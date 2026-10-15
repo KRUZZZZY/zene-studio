@@ -44,7 +44,7 @@ namespace {
 		if (beginIndex >= endIndex) { return {0, 0}; }
 
 		auto minPeak = std::min(frames[beginIndex].left(), frames[beginIndex].right());
-		auto maxPeak = minPeak;
+		auto maxPeak = std::max(frames[beginIndex].left(), frames[beginIndex].right());
 
 		for (auto index = beginIndex + 1; index < endIndex; ++index)
 		{
