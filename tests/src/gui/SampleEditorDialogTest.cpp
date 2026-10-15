@@ -236,6 +236,26 @@ private slots:
 		QVERIFY(!bounds.contains("finerThumbnail->"));
 	}
 
+	void originalBufferFallbackAggregatesEveryInterleavedChannel()
+	{
+		std::vector<SampleFrame> frames(100);
+		std::fill(frames.begin(), frames.begin() + 50, SampleFrame(0.5f, 0.5f));
+		std::fill(frames.begin() + 50, frames.end(), SampleFrame(-0.5f, -0.5f));
+		const Sample sample{std::make_shared<SampleBuffer>(frames.data(), frames.size(), Rate)};
+		const SampleThumbnail thumbnail{sample};
+		QImage image(21, 20, QImage::Format_ARGB32_Premultiplied);
+		image.fill(Qt::transparent);
+		QPainter painter(&image);
+		painter.setPen(QPen(Qt::white, 3));
+		thumbnail.visualize({.sampleRect = image.rect()}, painter);
+		painter.end();
+
+		// Past the finest cached thumbnail the original buffer is read as frames: column 10 spans frames 47..52,
+		// which straddle the sign change, so both halves of the interleaved sample must reach the waveform.
+		QCOMPARE(image.pixelColor(10, 6), QColor(Qt::white));
+		QCOMPARE(image.pixelColor(10, 14), QColor(Qt::white));
+	}
+
 	void textReadsAndTypesInEachUnit()
 	{
 		const samplerange::Context ctx{Rate, 0};

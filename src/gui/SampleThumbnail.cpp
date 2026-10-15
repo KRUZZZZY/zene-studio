@@ -37,6 +37,26 @@ namespace {
 
 namespace lmms::gui {
 
+namespace {
+	//!< Returns the smallest and the largest sample value within the channel-interleaved frames [beginIndex, endIndex).
+	std::pair<sample_t, sample_t> peakOfFrameRange(const SampleFrame* frames, size_t beginIndex, size_t endIndex)
+	{
+		if (beginIndex >= endIndex) { return {0, 0}; }
+
+		auto minPeak = std::min(frames[beginIndex].left(), frames[beginIndex].right());
+		auto maxPeak = minPeak;
+
+		for (auto index = beginIndex + 1; index < endIndex; ++index)
+		{
+			const auto& frame = frames[index];
+			minPeak = std::min(minPeak, std::min(frame.left(), frame.right()));
+			maxPeak = std::max(maxPeak, std::max(frame.left(), frame.right()));
+		}
+
+		return {minPeak, maxPeak};
+	}
+}
+
 SampleThumbnail::Thumbnail::Thumbnail(std::vector<Peak> peaks, double samplesPerPeak)
 	: m_peaks(std::move(peaks))
 	, m_samplesPerPeak(samplesPerPeak)
@@ -155,10 +175,10 @@ void SampleThumbnail::visualize(VisualizeParameters parameters, QPainter& painte
 
 			if (useOriginalBuffer)
 			{
-				const auto flatBuffer = m_buffer->data()->data();
-				const auto [min, max] = std::minmax_element(flatBuffer + beginIndex, flatBuffer + endIndex);
-				minPeak = *min;
-				maxPeak = *max;
+				// The source is the original buffer: index it by frame so every channel of every frame is aggregated.
+				const auto [min, max] = peakOfFrameRange(m_buffer->data(), beginIndex, endIndex);
+				minPeak = min;
+				maxPeak = max;
 			}
 			else
 			{
