@@ -148,6 +148,9 @@ set(LMMS_TESTS
 	src/core/BounceInPlaceTest.cpp
 	# Default bounce paths must keep separate unsaved projects from replacing each other's files.
 	src/core/ControlBounceSupportTest.cpp
+	# Cluster new-p14-49: what a queued bounce's mixer dependency set covers, case by case (an output bus, an
+	# upstream sender's latency, a switched-off send, strip metadata, an independent VCA group).
+	src/core/BounceMixerDependencyTest.cpp
 	# The single-track arm (track.set_arm) and its batch sibling: the capture writes a take
 	# that outlives it, so control.undo refuses both instead of disarming and leaving the
 	# take behind.
@@ -3759,6 +3762,24 @@ target_compile_definitions(ControlPluginBusesTest PRIVATE
 	LMMS_BUSES_TEST_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
 add_dependencies(ControlPluginBusesTest buses_test_instrument)
 set_target_properties(ControlPluginBusesTest PROPERTIES ENABLE_EXPORTS ON)
+
+# Cluster new-p14-49: ControlBounceSupportTest measures what a queued bounce's mixer dependency set covers.
+# Two of its cases need a real device and a real multi-output instrument, so the test is told where the build
+# puts them and depends on the targets that make them; every other case runs without a plugin.
+target_compile_definitions(ControlBounceSupportTest PRIVATE
+	ZENE_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+	ZENE_TEST_BUSES_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
+add_dependencies(ControlBounceSupportTest buses_test_instrument amplifier)
+# The modules resolve the core's symbols from the loading binary, exactly as ControlPluginBusesTest's do.
+set_target_properties(ControlBounceSupportTest PROPERTIES ENABLE_EXPORTS ON)
+
+# The dependency-set half of the same cluster (tests/src/core/BounceMixerDependencyTest.cpp) loads the
+# multi-output instrument too; the effect fixture is not needed there.
+target_compile_definitions(BounceMixerDependencyTest PRIVATE
+	ZENE_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins"
+	ZENE_TEST_BUSES_INSTRUMENT_DIR="${CMAKE_CURRENT_BINARY_DIR}/buses-test-instrument")
+add_dependencies(BounceMixerDependencyTest buses_test_instrument)
+set_target_properties(BounceMixerDependencyTest PROPERTIES ENABLE_EXPORTS ON)
 
 # ---------------------------------------------------------------------------
 # tests/src/plugins/FakeHostModule.cpp: stand-ins for the CLAP and VST3 host modules (clapeffect, vst3effect,

@@ -33,14 +33,21 @@
 #include <QDir>
 #include <QDomDocument>
 #include <QFileInfo>
+#include <QMap>
 #include <QSet>
+#include <QStringList>
 #include <QTextStream>
 
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "HardwareIo.h"
+#include "Instrument.h"
+#include "InstrumentOutputBuses.h"
+#include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "Song.h"
 #include "Track.h"
+#include "VcaGroup.h"
 
 namespace lmms::control
 {
@@ -148,65 +155,215 @@ QJsonObject renderJson(const BounceInPlace::Result& rendered)
 namespace
 {
 
-//! Every channel @a index and, transitively, every channel it sends into: a bus's devices colour a track's
-//! bounce as much as the track's own channel does. A send loop (the mixer permits feedback mode) is cut at the
-//! first revisit, the way ControlCommandsLowLatency's scope walk cuts it on the same graph.
-void addChannelAndReceivers(int index, QSet<int>* visited, std::vector<int>* indexes)
+//! The stable ids of the mixer's channels, by the position they hold now. A route the product writes as a
+//! position is rewritten to these, so moving a strip or deleting an unrelated one cannot change the hash.
+std::vector<int> channelIdsByIndex(Mixer* mixer)
 {
-	Mixer* mixer = Engine::mixer();
-	if (mixer == nullptr || index < 0 || index >= static_cast<int>(mixer->numChannels())
-		|| visited->contains(index))
+	std::vector<int> ids;
+	if (mixer == nullptr) { return ids; }
+	for (int index = 0; index < static_cast<int>(mixer->numChannels()); ++index)
 	{
-		return;
+		ids.push_back(mixer->mixerChannel(index)->id());
 	}
-	visited->insert(index);
-	indexes->push_back(index);
-	for (const MixerRoute* send : mixer->mixerChannel(index)->m_sends)
+	return ids;
+}
+
+int indexOfChannelId(int id, const std::vector<int>& idsByIndex)
+{
+	const auto found = std::find(idsByIndex.begin(), idsByIndex.end(), id);
+	return found == idsByIndex.end() ? -1 : static_cast<int>(found - idsByIndex.begin());
+}
+
+//! @a element's route reference @a attribute - one channel position, or a comma-separated list of them (a
+//! bus's `sources`) - as the stable ids of the channels it names.
+void stableIdReferences(QDomElement& element, const std::vector<int>& idsByIndex, const QString& attribute)
+{
+	const QString text = element.attribute(attribute);
+	if (text.isEmpty()) { return; }
+	QStringList ids;
+	for (const QString& part : text.split(QLatin1Char(','), Qt::SkipEmptyParts))
 	{
-		addChannelAndReceivers(send->receiverIndex(), visited, indexes);
+		bool ok = false;
+		const int index = part.trimmed().toInt(&ok);
+		if (!ok) { ids.append(part); continue; }
+		const int id = index >= 0 && index < static_cast<int>(idsByIndex.size()) ? idsByIndex[index] : -1;
+		ids.append(QString::number(id));
+	}
+	element.setAttribute(attribute, ids.join(QLatin1Char(',')));
+}
+
+/*! One channel element, made comparable: `num` is its position, and `name`, `color`, `note` and `metermode`
+ *  label it or say what its meter shows - none of them is audio. The route references go to stable ids.
+ *  Everything else - devices, rack, inserts, fader, pan, mute, solo, strip, sends - is what the render reads. */
+void normalizeChannel(QDomElement& channel, const std::vector<int>& idsByIndex)
+{
+	for (const char* attribute : {"name", "color", "note", "metermode", "num"})
+	{
+		channel.removeAttribute(QLatin1String(attribute));
+	}
+	for (QDomElement child = channel.firstChildElement(); !child.isNull(); child = child.nextSiblingElement())
+	{
+		if (child.tagName() == QLatin1String("send") || child.tagName() == QLatin1String("sidechain-send"))
+		{
+			stableIdReferences(child, idsByIndex, QStringLiteral("channel"));
+		}
+		else if (child.tagName() == QLatin1String("bus"))
+		{
+			stableIdReferences(child, idsByIndex, QStringLiteral("sources"));
+		}
 	}
 }
 
-/*! The state of the channels @a ids name, and of the mixer's own sections (its VCA groups, cue masters and
- *  downmix options), as one hash.
+/*! Every channel @a index and, transitively, every channel its audio flows on to: an enabled regular send
+ *  carries the sender's audio into its receiver's output. A sidechain send does not - it feeds the receiver's
+ *  devices, never its sum - and a switched-off send carries nothing at all. A feedback loop (which the mixer
+ *  permits) is cut at the first revisit. */
+void addAudioChannels(int index, const std::vector<int>& idsByIndex, QSet<int>* audio)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr || index < 0 || index >= static_cast<int>(idsByIndex.size()) || audio->contains(index))
+	{
+		return;
+	}
+	audio->insert(index);
+	for (const MixerRoute* send : mixer->mixerChannel(index)->m_sends)
+	{
+		if (!send->enabled()) { continue; }
+		addAudioChannels(send->receiverIndex(), idsByIndex, audio);
+	}
+}
+
+/*! The channels whose own latency raises the alignment point of a channel already on the render's path: an
+ *  enabled, non-feedback send and a non-deferred sidechain send are exactly the edges Mixer::resolveLatency
+ *  counts (src/core/Mixer.cpp:2260-2288), and it is transitive because an upstream chain's latency reaches the
+ *  summing point through everything between them. A muted source arrangement track does not remove this: its
+ *  channel's chain still sets the alignment the whole path is delayed by. */
+void addLatencyChannels(int index, const std::vector<int>& idsByIndex, QSet<int>* latency)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr || index < 0 || index >= static_cast<int>(idsByIndex.size()) || latency->contains(index))
+	{
+		return;
+	}
+	latency->insert(index);
+	MixerChannel* channel = mixer->mixerChannel(index);
+	for (const MixerRoute* route : channel->m_receives)
+	{
+		if (!route->enabled() || route->feedback()) { continue; }
+		addLatencyChannels(route->senderIndex(), idsByIndex, latency);
+	}
+	for (const MixerSidechainRoute* route : channel->m_sidechainReceives)
+	{
+		if (route->deferred()) { continue; }
+		addLatencyChannels(route->senderIndex(), idsByIndex, latency);
+	}
+}
+
+//! What one channel contributes to the alignment of everything downstream of it, with its outgoing edges as
+//! stable ids (a pre-fader send is tapped ahead of the post chain, so the flag is latency state too).
+QString latencyText(MixerChannel* channel, const std::vector<int>& idsByIndex)
+{
+	QStringList edges;
+	for (const MixerRoute* send : channel->m_sends)
+	{
+		const int receiver = send->receiverIndex();
+		const QString id = QString::number(receiver >= 0 && receiver < static_cast<int>(idsByIndex.size())
+			? idsByIndex[receiver] : -1);
+		edges.append(QStringLiteral("send %1 %2").arg(id).arg(send->enabled() ? (send->preFader() ? 2 : 1) : 0));
+	}
+	for (const MixerSidechainRoute* route : channel->m_sidechainSends)
+	{
+		const int receiver = route->receiverIndex();
+		const QString id = QString::number(receiver >= 0 && receiver < static_cast<int>(idsByIndex.size())
+			? idsByIndex[receiver] : -1);
+		edges.append(QStringLiteral("sidechain %1 %2").arg(id).arg(route->deferred() ? 0 : 1));
+	}
+	edges.sort();
+	return QStringLiteral("channel %1 fx %2 post %3 insert %4 offset %5 %6\n").arg(channel->id())
+		.arg(channel->m_fxChain.latencyFrames()).arg(channel->m_postInserts.chain().latencyFrames())
+		.arg(hardwareio::insertLatency(*channel)).arg(channel->offsetFrames()).arg(edges.join(QLatin1Char(',')));
+}
+
+//! Keeps the VCA groups a channel on the render's path belongs to - and the groups those are nested in, whose
+//! own gain scales them - and drops every other group, whose gain no path channel hears.
+void keepPathVcaGroups(Mixer* mixer, QDomElement& root, const QSet<int>& onPath, const std::vector<int>& idsByIndex)
+{
+	QSet<int> kept;
+	for (VcaGroup* group : mixer->vcaGroups())
+	{
+		for (const mix_ch_t member : group->members())
+		{
+			if (member >= 0 && member < static_cast<int>(idsByIndex.size()) && onPath.contains(idsByIndex[member]))
+			{
+				kept.insert(group->id());
+				break;
+			}
+		}
+	}
+	for (bool grew = true; grew;)
+	{
+		grew = false;
+		for (VcaGroup* group : mixer->vcaGroups())
+		{
+			if (!kept.contains(group->id()) || group->parentId() < 0 || kept.contains(group->parentId())) { continue; }
+			kept.insert(group->parentId());
+			grew = true;
+		}
+	}
+	for (QDomElement element = root.firstChildElement(QStringLiteral("vcagroup")); !element.isNull();)
+	{
+		const QDomElement next = element.nextSiblingElement(QStringLiteral("vcagroup"));
+		if (!kept.contains(element.attribute(QStringLiteral("id")).toInt()))
+		{
+			root.removeChild(element);
+		}
+		else
+		{
+			element.removeAttribute(QStringLiteral("name"));  // a label, not a gain
+			for (QDomElement member = element.firstChildElement(QStringLiteral("member")); !member.isNull();
+				 member = member.nextSiblingElement(QStringLiteral("member")))
+			{
+				stableIdReferences(member, idsByIndex, QStringLiteral("channel"));
+			}
+		}
+		element = next;
+	}
+}
+
+/*! The state the channels @a channels name render the audio through: their own persisted state, the mixer's
+ *  other audio sections (cue masters, downmix options), and the alignment their upstream channels impose.
  *
  *  Taken from ONE `Mixer::saveSettings` pass - the elements a project save writes, which is what the child
- *  render reads back - so this cannot drift from the audio. A channel no id names is dropped: its devices
- *  are not in the render, so an edit to it must not refuse a bounce. On the channels that stay, `name`,
- *  `color` and `num` go before the hashing, because a label or a position is not audio: renaming or moving
- *  a channel must not fail a bounce either.
+ *  render reads back - so this cannot drift from the audio. A channel no id names is dropped: its devices are
+ *  not in the render, so an edit to it must not refuse a bounce.
  */
-QByteArray mixerState(const std::vector<int>& ids)
+QByteArray mixerState(const std::vector<int>& channels)
 {
 	Mixer* mixer = Engine::mixer();
 	if (mixer == nullptr) { return QByteArray(); }
+	const std::vector<int> idsByIndex = channelIdsByIndex(mixer);
 	QDomDocument document;
 	QDomElement root = document.createElement(QStringLiteral("zene-mixer-snapshot"));
 	document.appendChild(root);
 	mixer->saveSettings(document, root);
+	QSet<int> onPath;
+	for (const int id : channels) { onPath.insert(id); }
 	for (QDomElement channel = root.firstChildElement(QStringLiteral("mixerchannel")); !channel.isNull();)
 	{
 		const QDomElement next = channel.nextSiblingElement(QStringLiteral("mixerchannel"));
-		if (std::find(ids.begin(), ids.end(), channel.attribute(QStringLiteral("id")).toInt()) == ids.end())
-		{
-			root.removeChild(channel);
-		}
-		else
-		{
-			channel.removeAttribute(QStringLiteral("name"));
-			channel.removeAttribute(QStringLiteral("color"));
-			channel.removeAttribute(QStringLiteral("num"));
-		}
+		if (onPath.contains(channel.attribute(QStringLiteral("id")).toInt())) { normalizeChannel(channel, idsByIndex); }
+		else { root.removeChild(channel); }
 		channel = next;
 	}
-	for (QDomElement group = root.firstChildElement(QStringLiteral("vcagroup")); !group.isNull();
-		 group = group.nextSiblingElement(QStringLiteral("vcagroup")))
-	{
-		group.removeAttribute(QStringLiteral("name"));  // a label, not a gain
-	}
+	keepPathVcaGroups(mixer, root, onPath, idsByIndex);
 	QString text;
 	QTextStream stream(&text);
 	document.save(stream, 1);
+	QSet<int> latency;
+	for (const int id : channels) { addLatencyChannels(indexOfChannelId(id, idsByIndex), idsByIndex, &latency); }
+	QMap<int, QString> upstream;  // by stable id, so the strip's position cannot reorder it
+	for (const int index : latency) { upstream.insert(idsByIndex[index], latencyText(mixer->mixerChannel(index), idsByIndex)); }
+	for (const QString& line : upstream) { text += line; }
 	return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
 }
 
@@ -215,14 +372,27 @@ QByteArray mixerState(const std::vector<int>& ids)
 RenderMixerState captureRenderMixer(const std::vector<Track*>& tracks)
 {
 	RenderMixerState captured;
-	std::vector<int> indexes;
-	QSet<int> visited;
-	addChannelAndReceivers(0, &visited, &indexes);  // the master: the render's file is its output
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr) { return captured; }
+	const std::vector<int> idsByIndex = channelIdsByIndex(mixer);
+	QSet<int> audio;
+	addAudioChannels(0, idsByIndex, &audio);  // the master: the render's file is its output
 	for (Track* track : tracks)
 	{
-		if (IntModel* model = track->mixerChannelModel()) { addChannelAndReceivers(model->value(), &visited, &indexes); }
+		if (IntModel* model = track->mixerChannelModel()) { addAudioChannels(model->value(), idsByIndex, &audio); }
+		// MX-114: an extra output bus plays into a channel of its own, outside the track's route.
+		auto* instrumentTrack = dynamic_cast<InstrumentTrack*>(track);
+		Instrument* instrument = instrumentTrack != nullptr ? instrumentTrack->instrument() : nullptr;
+		InstrumentOutputBuses* buses = instrument != nullptr ? instrument->outputBuses() : nullptr;
+		for (int bus = 1; buses != nullptr && bus < buses->busCount(); ++bus)
+		{
+			addAudioChannels(indexOfChannelId(buses->routeOf(bus), idsByIndex), idsByIndex, &audio);
+		}
 	}
-	for (const int index : indexes) { captured.channels.push_back(Engine::mixer()->mixerChannel(index)->id()); }
+	QList<int> ids;
+	for (const int index : audio) { ids.append(idsByIndex[index]); }
+	std::sort(ids.begin(), ids.end());
+	for (const int id : ids) { captured.channels.push_back(id); }
 	captured.fingerprint = mixerState(captured.channels);
 	return captured;
 }
