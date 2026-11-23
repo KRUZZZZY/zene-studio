@@ -104,6 +104,52 @@ could not go into `ControlRenderJobTest.cpp`, which is at the gate-7 limit (497 
 
 ## Self-check
 
+* **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Reverted: `git apply -R logs/fix.patch` (EXIT 0) → `cmake --build build --target ControlBounceSupportTest -j4`
+  (EXIT 0) → `ctest -R "^ControlBounceSupportTest$"` **EXIT 8**, `aRoutedChannelChangeDuringBounceRefusesStaleAudio`
+  reports `Actual "done"` / `Expected "failed"` (`logs/test-4-red-without-fix.log`). Restored:
+  `git apply logs/fix.patch` (EXIT 0) → rebuild (EXIT 0) → same ctest command **EXIT 0**, "1/1 … Passed"
+  (`logs/test-5-green-with-fix.log`), and again in the final state (`logs/test-8-final-green.log`, EXIT 0).
+* **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values).**
+  The seam is the render-queue test stand-in already used by this suite: the child writes
+  `ZENE_FAKE_RENDER_PID_PATH` and then waits out `ZENE_FAKE_RENDER_DELAY_MS`
+  (`tests/src/core/ControlBounceSupportTest.cpp:106-126`). The test does not sleep: it waits for the pid file
+  (`QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(pidPath), 5000)`), performs the mixer edit, and then polls
+  `render.queue_report` until the job settles. The ordering the assertion depends on (edit before validation) is
+  established by the pid handshake; the delay only bounds the window, so no result depends on a measured duration.
+  Ordinals are not compared: the assertion is on the job's state and error text and on the track not being frozen.
+* **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+  consistent.** Cause: `targetStillMatches()` never looked at the mixer (E1-E5). Callers: both
+  `render.queue_bounce` (`ControlCommandsRenderBounce.cpp:536`) and `render.queue_add`'s output-only bounce
+  (`:540`) enter `queueBounceImpl()` → `prepareBounceJob()`, so all five operations are covered. Siblings
+  checked: `BatchFreeze` (its own check at `src/core/BatchFreeze.cpp:88-96`) has the same gap and is listed
+  under Other findings — it is a separate subsystem and not a caller of the function I changed;
+  `ControlCommandsTrackFlatten.cpp`, `ControlCommandsBounceLand.cpp` and `ControlCommandsFreeze.cpp` only call
+  the shared helpers, whose signatures are unchanged apart from the new declarations; the header's other users
+  (`ControlCommandsRangeBounce.cpp`, `ControlCommandsFreeze.cpp`, `ControlCommandsBusFreeze.cpp`,
+  `ControlCommandsSubprocesses`-side users, and the test) were rebuilt by build-2/build-6 and pass.
+* **No collateral damage: old projects and saved data still load as before, and any limit or check you added
+  does not hit other callers that legitimately exceed it.** Nothing on the load or save path changed: the fix
+  only *reads* the mixer through the product's own `Mixer::saveSettings()`, and the `ProjectIds::observe()` it
+  performs on ids that are already live is a no-op (the ids were allocated through the same counter, and a
+  bounce already serialises the project before queueing). The new refusal is limited to the channels the render
+  actually runs through, by stable id; renaming, recolouring or re-ordering a channel is normalised away, and
+  `anUnrelatedChannelChangeDuringBounceStillLands` shows a channel off the path can be edited while the job
+  finishes. The whole bounce family (`BounceInPlaceTest`, `ControlBounceRenderTest`, `ControlRenderJobTest`,
+  `BatchFreezeTest`, `MixerBusFreezeTest`, `MixerStripTest`, `RenderJobQueueTest`) passes
+  (`logs/test-6-family-final.log`, `logs/test-7-more.log`), including the save-during-render case whose refusal
+  comes from the install step, not from this check.
+* **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+  shows it.** Not applicable: the verdict is FIXED (REAL), evidenced by E1-E7.
+* **Sibling commands in the command files you changed — confirm each is consistent with your fix (or say why it
+  is not affected).** The only command file I changed is `src/core/ControlCommandsRenderBounce.cpp`, which
+  registers `render.queue_bounce` (and is reached by `render.queue_add`'s output-only bounce): both now validate
+  the mixer dependency before landing, which is the same contract for either entry point — a job that would land
+  audio rendered from a mixer state the project no longer has refuses with
+  `a mixer channel the render runs through changed while the render was running; no edit was applied` and leaves
+  the destination and the session untouched. The `app.*`, `arrangement.*` commands the check lists come from
+  other files in this branch's diff, none of which this commit touches (`git show --stat ab029dcd` names four
+  files plus this report); they are not affected.
 * **Does the new check reject a legitimate caller?** No: `anUnrelatedChannelChangeDuringBounceStillLands`
   proves a channel off the render's path is ignored, and label/position attributes are removed before hashing.
 * **Undo.** Unchanged: the refusal path returns before `installPreparedOutput()` and before the journal edit
