@@ -27,6 +27,7 @@
 
 #include <vector>
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -65,6 +66,26 @@ LMMS_EXPORT void insertFrozenRecovery(Track* track, QJsonObject* report);
 //! moved to @a index in the song's list (left at the end when @a index is negative); nullptr when it
 //! could not be made (ControlCommandsTrackFlatten.cpp).
 LMMS_EXPORT Track* landAudioTrack(const QString& name, const QString& path, tick_t at, int index);
+
+/*! The mixer a bounce's audio is rendered through, captured when the job is queued (cluster new-p14-49).
+ *
+ *  A bounce renders the tracks' contribution to the mix in a child process: their own devices, faders, pans
+ *  and sends, through their channels' devices, every bus in between, and the master. All of that channel
+ *  state is baked into the audio the job lands, and NONE of it is in a track's XML - which carries the
+ *  track's route (`mixch`) and nothing of the channel - so a stale-job check has to compare this as well.
+ */
+struct RenderMixerState
+{
+	std::vector<int> channels;  //!< the stable ids (ch-<n>) of the channels on the render's path
+	QByteArray fingerprint;     //!< their state, and the mixer's own sections, hashed
+};
+
+//! Capture the mixer state @a tracks are rendered through: the master (the child render's file is its
+//! output), each track's own channel, and every channel those send into, transitively.
+LMMS_EXPORT RenderMixerState captureRenderMixer(const std::vector<Track*>& tracks);
+
+//! Empty while the mixer still holds the state of @a captured; otherwise the refusal text.
+LMMS_EXPORT QString renderMixerChanged(const RenderMixerState& captured);
 
 } // namespace control
 

@@ -29,11 +29,16 @@
 
 #include <algorithm>
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QDomDocument>
 #include <QFileInfo>
+#include <QSet>
+#include <QTextStream>
 
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "Mixer.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -138,6 +143,95 @@ QJsonObject renderJson(const BounceInPlace::Result& rendered)
 	result.insert(QStringLiteral("start_ticks"), static_cast<qint64>(rendered.range.start));
 	result.insert(QStringLiteral("end_ticks"), static_cast<qint64>(rendered.range.end));
 	return result;
+}
+
+namespace
+{
+
+//! Every channel @a index and, transitively, every channel it sends into: a bus's devices colour a track's
+//! bounce as much as the track's own channel does. A send loop (the mixer permits feedback mode) is cut at the
+//! first revisit, the way ControlCommandsLowLatency's scope walk cuts it on the same graph.
+void addChannelAndReceivers(int index, QSet<int>* visited, std::vector<int>* indexes)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr || index < 0 || index >= static_cast<int>(mixer->numChannels())
+		|| visited->contains(index))
+	{
+		return;
+	}
+	visited->insert(index);
+	indexes->push_back(index);
+	for (const MixerRoute* send : mixer->mixerChannel(index)->m_sends)
+	{
+		addChannelAndReceivers(send->receiverIndex(), visited, indexes);
+	}
+}
+
+/*! The state of the channels @a ids name, and of the mixer's own sections (its VCA groups, cue masters and
+ *  downmix options), as one hash.
+ *
+ *  Taken from ONE `Mixer::saveSettings` pass - the elements a project save writes, which is what the child
+ *  render reads back - so this cannot drift from the audio. A channel no id names is dropped: its devices
+ *  are not in the render, so an edit to it must not refuse a bounce. On the channels that stay, `name`,
+ *  `color` and `num` go before the hashing, because a label or a position is not audio: renaming or moving
+ *  a channel must not fail a bounce either.
+ */
+QByteArray mixerState(const std::vector<int>& ids)
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr) { return QByteArray(); }
+	QDomDocument document;
+	QDomElement root = document.createElement(QStringLiteral("zene-mixer-snapshot"));
+	document.appendChild(root);
+	mixer->saveSettings(document, root);
+	for (QDomElement channel = root.firstChildElement(QStringLiteral("mixerchannel")); !channel.isNull();)
+	{
+		const QDomElement next = channel.nextSiblingElement(QStringLiteral("mixerchannel"));
+		if (std::find(ids.begin(), ids.end(), channel.attribute(QStringLiteral("id")).toInt()) == ids.end())
+		{
+			root.removeChild(channel);
+		}
+		else
+		{
+			channel.removeAttribute(QStringLiteral("name"));
+			channel.removeAttribute(QStringLiteral("color"));
+			channel.removeAttribute(QStringLiteral("num"));
+		}
+		channel = next;
+	}
+	for (QDomElement group = root.firstChildElement(QStringLiteral("vcagroup")); !group.isNull();
+		 group = group.nextSiblingElement(QStringLiteral("vcagroup")))
+	{
+		group.removeAttribute(QStringLiteral("name"));  // a label, not a gain
+	}
+	QString text;
+	QTextStream stream(&text);
+	document.save(stream, 1);
+	return QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
+}
+
+} // namespace
+
+RenderMixerState captureRenderMixer(const std::vector<Track*>& tracks)
+{
+	RenderMixerState captured;
+	std::vector<int> indexes;
+	QSet<int> visited;
+	addChannelAndReceivers(0, &visited, &indexes);  // the master: the render's file is its output
+	for (Track* track : tracks)
+	{
+		if (IntModel* model = track->mixerChannelModel()) { addChannelAndReceivers(model->value(), &visited, &indexes); }
+	}
+	for (const int index : indexes) { captured.channels.push_back(Engine::mixer()->mixerChannel(index)->id()); }
+	captured.fingerprint = mixerState(captured.channels);
+	return captured;
+}
+
+QString renderMixerChanged(const RenderMixerState& captured)
+{
+	if (mixerState(captured.channels) == captured.fingerprint) { return QString(); }
+	return QStringLiteral("a mixer channel the render runs through changed while the render was running; "
+		"no edit was applied");
 }
 
 } // namespace lmms::control

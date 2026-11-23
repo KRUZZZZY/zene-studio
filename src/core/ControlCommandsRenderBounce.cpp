@@ -78,6 +78,8 @@ struct BounceContext
 	TempoMap tempoMap;
 	bool rangeAllTracks = true;
 	QVector<int> rangeTrackIds;
+	//! The mixer state the render bakes in (its channels' devices, faders and routing), captured with the job.
+	RenderMixerState mixer;
 };
 
 struct RangeLanding
@@ -177,6 +179,14 @@ bool targetStillMatches(const BounceContext& context, QString* error)
 		}
 	}
 	if (context.operation == QLatin1String("range_bounce") && !rangeStillMatches(context, error)) { return false; }
+	// A channel's devices and fader are in the render as much as the track's own are, and no track fingerprint
+	// carries them (cluster new-p14-49).
+	const QString mixerProblem = renderMixerChanged(context.mixer);
+	if (!mixerProblem.isEmpty())
+	{
+		*error = mixerProblem;
+		return false;
+	}
 	return tempoStillMatches(context, error);
 }
 
@@ -473,6 +483,7 @@ bool prepareBounceJob(const QJsonObject& args, const std::shared_ptr<BounceConte
 		}
 		context->targets[i].fingerprint = fingerprint.toLatin1();
 	}
+	context->mixer = captureRenderMixer(renderTracks);
 
 	job->kind = RenderJob::Kind::Bounce;
 	job->operation = context->operation;
