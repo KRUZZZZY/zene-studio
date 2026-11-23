@@ -66,6 +66,12 @@ does not fail a running bounce.
 | 14 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `logs/gates-1.log` |
 | 15 | `ctest -R "^ControlBounceSupportTest$"` (final state) | 0 | `logs/test-8-final-green.log` |
 
+Rows 1-4 are the first draft of the test: its track routing did not take (`InstrumentTrack`'s
+`m_mixerChannelModel` range is sized at construction, when the mixer still has only the master, so `setValue()`
+clamped to master and the mutated channel was not on the render's path). The test now widens that range and
+asserts the route took (`QCOMPARE(source->mixerChannelModel()->value(), index)`). The authoritative RED/GREEN
+are rows 6-10, run with the corrected test.
+
 Run 11's exit is 8 because `RenderJobQueueTest` and `MixerStripTest` had no binary yet in this worktree
 ("Not Run"); both were built and run in 12 and passed. The seven tests that did run in 11 all passed,
 including `ControlCommandsSnapshot` (no command was added) and `ControlRenderJobTest`'s
