@@ -1,176 +1,153 @@
-ALREADY-FIXED
+FIXED
 
 # cluster-ci-a70284ef7d26941c-port: Port: CI regression, build / macos-x86_64
 
-ci-a70284ef7d26941c-port: ALREADY-FIXED
+ci-a70284ef7d26941c-port: FIXED
 
-## The original failure
+## What was wrong and what this commit does
 
-The cluster is the hosted `macos-x86_64` build on train `050/m0-train-34` at
-`31f559ab479dcd1b822545aae477222f58f32c0d` (run 43764792400, job
-132967358962). The job log is
-`/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/train-ci/31f559ab479dcd1b822545aae477222f58f32c0d/run-43764792400-job-132967358962.log`;
-the fatal lines are 6998-7007:
+The original hosted `macos-x86_64` failure was a Qt 5 test-source compile error:
+`tests/src/gui/RowTableViewTest.cpp` called `QAbstractItemView::itemDelegateForIndex`, which
+Qt 6 introduced and Qt 5.15 does not have. That exact Qt 5 compile error is already repaired
+on this branch by ancestor `f3b5426267a4c253cb6c30cfa857554a574895ab`
+(`git merge-base --is-ancestor ... HEAD` EXIT=0 in `logs/evidence-1.log`), which replaced both
+calls with Qt 5's `itemDelegate(const QModelIndex&)`.
 
-```
-tests/src/gui/RowTableViewTest.cpp:54:59: error: no member named 'itemDelegateForIndex' in 'lmms::gui::RowTableView'
-tests/src/gui/RowTableViewTest.cpp:57:17: error: no member named 'itemDelegateForIndex' in 'lmms::gui::RowTableView'
-2 errors generated.
-make[2]: *** [tests/CMakeFiles/RowTableViewTest.dir/src/gui/RowTableViewTest.cpp.o] Error 1
-```
+The accepted sibling fix (`26a5b4d572`, cluster `ci-1755c410599471fe-port`) is a version-guarded
+port, not an unconditional Qt 5 spelling: Qt 6 marks `itemDelegate(index)` deprecated, so the
+Qt 6 side must use `itemDelegateForIndex(index)`. The branch had only the unconditional Qt 5
+half, and its portability check accepted that spelling. This commit applies the accepted port
+exactly:
 
-The same two lines at that revision used
-`view.itemDelegateForIndex(model.index(...))` (`git show
-31f559ab:tests/src/gui/RowTableViewTest.cpp`, lines 54 and 57). The hosted job
-builds against Qt 5.15 (`/usr/local/opt/qt@5`); `itemDelegateForIndex` is a Qt 6
-addition. Qt 5.15 declares `QAbstractItemView::itemDelegate()` and
-`itemDelegate(const QModelIndex&)` (`/usr/include/qt/QtWidgets/qabstractitemview.h:137,226`)
-and has no `itemDelegateForIndex`. Qt 6.12 keeps the index-taking
-`itemDelegate` as a deprecated inline forwarder and adds the virtual
-`itemDelegateForIndex` (`/usr/include/qt6/QtWidgets/qabstractitemview.h:203-208`).
-The Qt 5 spelling therefore existed only on Qt 6.
+* `tests/src/gui/RowTableViewTest.cpp:32-40` adds `rowDelegate()`; `QT_VERSION >= 6` uses
+  `itemDelegateForIndex(index)`, Qt 5 uses `itemDelegate(index)`.
+* `tests/src/gui/RowTableViewTest.cpp:64,67` route both inserted-row assertions through it.
+* `tests/train-51-portability-check.py:69-135` extracts the helper and the shipped assertions,
+  compiles them against Qt 5.15 and Qt 6 with `-Werror=deprecated-declarations`, requires
+  exactly two `rowDelegate(view, ...)` calls and no direct `itemDelegate` in the assertions
+  (`:91-96`), and keeps both negative controls:
+  * `:128-129` the Qt 5 branch spelled `itemDelegateForIndex` must fail on Qt 5;
+  * `:133-135` the Qt 6 branch spelled `itemDelegate(index)` must fail on Qt 6 with a
+    `deprecated` diagnostic.
 
-## Why this branch is already fixed
-
-Commit `f3b5426267a4c253cb6c30cfa857554a574895ab` ("fix(train-sol): Fixed four
-test compilation defects across seven hosted jobs ...") is an ancestor of HEAD
-(`git merge-base --is-ancestor f3b5426267 HEAD` exited 0). Its repair is already
-in this branch:
-
-- `tests/src/gui/RowTableViewTest.cpp:54,57` now calls
-  `view.itemDelegate(model.index(...))`, which Qt 5.15 and Qt 6 both accept.
-  The two inserted-row delegate comparisons and their assertions are unchanged.
-- `tests/train-51-portability-check.py:84-95` is the regression added with that
-  repair. It compiles the source-derived assertions against Qt 5 and Qt 6, then
-  replaces `itemDelegate(` with `itemDelegateForIndex(` and requires that old
-  spelling to fail under Qt 5.
-- `tests/CMakeLists.txt:6558-6564` registers it as CTest `Train51Portability`.
-- The only remaining `itemDelegateForIndex` text in the tree is the checker's
-  deliberate negative-control replacement at
-  `tests/train-51-portability-check.py:93`; the product and test sources use
-  the Qt 5/6-compatible spelling.
-
-The repair report from that commit is
-`docs/qwen-fixes-2026-10/sol-train-34-hosted-portability-51.md`.
+The result is blob-identical to the accepted sibling: local `RowTableViewTest.cpp` is
+`a3c5a749219a8732c98681e0da04e09311d2d30b` and the checker is
+`90d29c1fd39aba86549f34597917622663ea5b31`, equal to the two files in `26a5b4d572`
+(`logs/evidence-1.log`).
 
 ## Test matrix
 
-| path | coverage | result |
+| path | coverage | evidence |
 | --- | --- | --- |
-| normal | fixed `itemDelegate(index)` compiles against Qt 5.15.19 and Qt 6.12.0 | PASS (`row-qt5-fixed`, `row-qt6-fixed`) |
-| failure | old `itemDelegateForIndex` spelling must fail against Qt 5.15.19 | PASS as a negative control (`row-qt5-original: failed as expected`) |
-| exhaustion | no runtime resource or capacity path; this is a source-level API spelling | not applicable |
-| reconfiguration | no model/plugin/device reconfiguration path changes | not applicable |
-| audio thread | no product or render code is touched; the change is confined to test sources | not applicable |
-| supported platforms | Qt 5.15 and Qt 6 both compile the fixed assertions; the macOS x86_64 job is the Qt 5.15 case | PASS |
+| normal, Qt 6 | `RowTableViewTest` builds and the family passes 2/2 | `logs/build-1-green.log` EXIT=0; `logs/test-1-green.log` EXIT=0 |
+| normal, Qt 5 | full Qt 5.15.19 `moc` + `c++` translation-unit build of `RowTableViewTest.cpp` and `RowTableView.cpp`, offscreen run | `logs/test-4-qt5-tu.log`: `MOC_HEADER_EXIT=0`, `MOC_TEST_EXIT=0`, `COMPILE_EXIT=0`, `RUN_EXIT=0`, `Totals: 6 passed, 0 failed` |
+| failure, Qt 5 spelling | helper's Qt 5 branch replaced with `itemDelegateForIndex` must fail on Qt 5 | `logs/check-1-green.log`: `PASS row-qt5-original: failed as expected` |
+| failure, Qt 6 spelling | helper's Qt 6 branch replaced with deprecated `itemDelegate(index)` must fail on Qt 6 with a `deprecated` diagnostic | `logs/check-1-green.log`: `PASS row-qt6-deprecated-original: failed as expected` |
+| exhaustion | not applicable: compile-time `QT_VERSION` selection, no runtime resource or capacity path | - |
+| reconfiguration | not applicable: no model, plugin or device reconfiguration path changes | - |
+| audio thread | not applicable: test sources and a compiler probe only; no render, play, mixer or period path is touched | - |
+| supported platforms | helper uses only `QT_VERSION_CHECK`, `QModelIndex`, `QAbstractItemDelegate`; proof covers Qt 5.15.19 and Qt 6.12.0 | `logs/evidence-1.log`, `logs/test-4-qt5-tu.log` |
 
-## Commands and EXIT codes
+## Commands and EXIT codes (copied from the logs)
 
 All logs are in
-`/home/kruzzzzy/.config/kads/zene/state/runs/ci-a70284ef7d26941c-port.r2/logs`.
+`/home/kruzzzzy/.config/kads/zene/state/runs/ci-a70284ef7d26941c-port.r3/logs/`.
 
 | step | command | EXIT |
-| --- | --- | --- |
-| build target | `cmake --build build --target RowTableViewTest -j4 > logs/build-1.log 2>&1` | 0 |
-| run target and regression | from `build/tests`: `ctest -R '^(RowTableViewTest|Train51Portability)$' --output-on-failure > logs/test-1.log 2>&1` | 0 (2/2 passed) |
-| raw portability checker | `TMPDIR=logs/tmp-check python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-1.log 2>&1` | 0 |
-| Qt versions and headers | `pkg-config --modversion Qt5Test Qt5Widgets Qt6Test Qt6Widgets` plus the Qt 5/6 header ranges, saved to `logs/qt-versions-1.log` | 0 |
-| fix ancestry | `git merge-base --is-ancestor f3b5426267... HEAD` | 0 |
-| failing revision ancestry | `git merge-base --is-ancestor 31f559ab... HEAD` | 0 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 (`RESULT: PASS`, all 8 rows) |
-| RED, old spelling restored | from `build/tests`: `ctest -R '^Train51Portability$' --output-on-failure > logs/test-2-red.log 2>&1` | 8 |
-| RED, raw checker | `TMPDIR=logs/tmp-red python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-2-red.log 2>&1` | 1 |
-| restore committed source | `cp logs/rowtableview-fixed.cpp tests/src/gui/RowTableViewTest.cpp`; `cmp` against the backup; `git diff --exit-code -- tests/src/gui/RowTableViewTest.cpp` | 0; 0; 0 |
-| GREEN rebuild | `cmake --build build --target RowTableViewTest -j4 > logs/build-2-green.log 2>&1` | 0 |
-| GREEN target and regression | from `build/tests`: `ctest -R '^(RowTableViewTest|Train51Portability)$' --output-on-failure > logs/test-3-green.log 2>&1` | 0 (2/2 passed) |
-| GREEN, raw checker | `TMPDIR=logs/tmp-green2 python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-4-green.log 2>&1` | 0 |
+| --- | --- | ---: |
+| apply fix | `git apply logs/port.patch` (two-file accepted port) | 0 |
+| build, fix present | `cmake --build build --target RowTableViewTest -j4 > logs/build-1-green.log 2>&1` | 0 |
+| family, fix present | from `build/tests`: `ctest -R '^(RowTableViewTest\|Train51Portability)$' --output-on-failure > logs/test-1-green.log 2>&1` | 0 (2/2 passed) |
+| raw checker | `TMPDIR=logs/tmp-check python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-1-green.log 2>&1` | 0 (all 12 probes) |
+| ancestry | `git merge-base --is-ancestor f3b5426267... HEAD` | 0 |
+| blob equality | `git hash-object` of both files vs `git show 26a5b4d572:<path>` | equal |
+| 4b make patch | `git diff -- tests/src/gui/RowTableViewTest.cpp > logs/fix.patch` | 0 |
+| 4b reverse helper | `git apply -R logs/fix.patch` | 0 |
+| 4b rebuild without helper | `cmake --build build --target RowTableViewTest -j4 > logs/build-2-red.log 2>&1` | 0 |
+| 4b RED | from `build/tests`: `ctest -R '^(RowTableViewTest\|Train51Portability)$' --output-on-failure > logs/test-2-red.log 2>&1` | **8** (Train51Portability failed) |
+| 4b restore | `git apply logs/fix.patch` | 0 |
+| 4b rebuild with helper | `cmake --build build --target RowTableViewTest -j4 > logs/build-3-green.log 2>&1` | 0 |
+| 4b GREEN | from `build/tests`: `ctest -R '^(RowTableViewTest\|Train51Portability)$' --output-on-failure > logs/test-3-green.log 2>&1` | 0 (2/2 passed) |
+| Qt 5 full TU | `moc-qt5` header + test, `c++ -std=c++20 $(pkg-config --cflags/--libs Qt5Test Qt5Widgets) -Iinclude`, offscreen run > `logs/test-4-qt5-tu.log` | 0 (6 passed) |
+| gates | `python3 .../feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 (`RESULT: PASS`, all 8 rows) |
 
-`logs/check-1.log` records the red/green controls:
+The RED output (`logs/test-2-red.log`) is the defect the guard catches when the helper is
+reverted while the strengthened checker stays:
+
+```
+train51 portability check: row-qt6-fixed: expected compile success; exit 1:
+... error: 'QAbstractItemDelegate* QAbstractItemView::itemDelegate(const QModelIndex&) const'
+is deprecated: Use itemDelegateForIndex instead [-Werror=deprecated-declarations]
+...
+PASS row-qt5-fixed: compiled
+50% tests passed, 1 tests failed out of 2
+833 - Train51Portability (Failed)
+```
+
+The GREEN checker run (`logs/check-1-green.log`) shows all four row probes, including both
+required negative controls:
 
 ```
 PASS row-qt5-fixed: compiled
 PASS row-qt6-fixed: compiled
 PASS row-qt5-original: failed as expected
-PASS midi-windows-fixed: compiled
-PASS midi-windows-original: failed as expected
-PASS sfz-windows-fixed: compiled
-PASS sfz-windows-original: failed as expected
-PASS touch-qualified-fixed: compiled
-PASS touch-unqualified-original: failed as expected
-PASS mixer-faders-qt5: compiled
-PASS mixer-faders-qt6: compiled
+PASS row-qt6-deprecated-original: failed as expected
 ```
 
-The local Qt versions used by that checker are Qt 5.15.19 and Qt 6.12.0
-(`logs/qt-versions-1.log`), and the Qt 5 header has no
-`itemDelegateForIndex` declaration.
+## Completeness and collateral
 
-## Registration
+The original failure had exactly two call sites; both now call the single helper
+(`RowTableViewTest.cpp:64,67`). The helper's Qt 5 branch is the API the branch already used,
+so the Qt 5 lane keeps the same effective delegate, and its Qt 6 branch is the API named by
+the Qt 6 deprecation message. No product, project/save format, mixer limit, command, undo step
+or audio-thread path changes; the diff is confined to two already-registered test files and a
+registration comment. `RowTableViewTest`'s assertions are unchanged in meaning (the inserted
+row's delegate equals the pre-existing row's).
 
-This report is listed in `tests/fork-sources.txt`. No product code or test source
-file was changed in this job; the only working-tree changes are this report and
-its `tests/fork-sources.txt` entry. The fix itself came from commit
-`f3b5426267`, which is already on the branch, so there is no new
-`tests/upstream-modifications.txt` entry. `feature_check.py` passed all eight
-gates (`logs/gates-1.log`).
+Registration was already correct and remains so: `tests/fork-sources.txt:974` lists the
+checker, and `tests/upstream-modifications.txt:33` lists the rewritten test with a matching
+reason. The `fork-sources.txt` report comment was updated because it still described the old
+unconditional spelling; the file still ends with a newline.
 
 ## Self-check
 
-- **The regression fails with the product change reverted and passes with it.**
-  No product change was made in this job. I temporarily restored the failing
-  revision's two `itemDelegateForIndex` calls in
-  `tests/src/gui/RowTableViewTest.cpp` (the committed source is backed up at
-  `logs/rowtableview-fixed.cpp`). With that old spelling,
-  `ctest -R '^Train51Portability$'` exited 8 (`logs/test-2-red.log`) with
-  `train51 portability check: RowTableViewTest no longer has both effective
-  index-delegate assertions`, and the raw checker exited 1
-  (`logs/check-2-red.log`). I restored the committed source (`cmp` exit 0,
-  `git diff --exit-code` exit 0), rebuilt (exit 0), and reran: CTest exited 0
-  with 2/2 passed (`logs/test-3-green.log`) and the raw checker exited 0
-  (`logs/check-4-green.log`), including `PASS row-qt5-fixed: compiled` and
-  `PASS row-qt5-original: failed as expected`. The hosted failing revision
-  `31f559ab` is in this branch's history and its log is quoted above.
-- **The test is deterministic.** It is a pure compile probe: `c++ -std=c++20`
-  against `pkg-config` Qt 5.15 and Qt 6 headers, using a temporary directory.
-  There is no wall clock, sleep, thread or runtime state. The Qt 5 rejection is
-  the checker's explicit negative control, not timing-dependent.
-- **The fix is at the cause and complete.** The original cause was the two
-  `itemDelegateForIndex` calls in the test. The current source uses the
-  Qt 5/6-compatible `itemDelegate(const QModelIndex&)` at
-  `tests/src/gui/RowTableViewTest.cpp:54,57`; a tree search finds
-  `itemDelegateForIndex` only in the checker's intentional replacement at
-  `tests/train-51-portability-check.py:93`. The same `Train51Portability` run
-  also exercises the three other hosted-test repairs from `f3b5426267`
-  (`MidiOutTimingTest`, `SfzDistoBuffersTest`, `TouchLayoutTest`), and all
-  pass.
-- **No collateral damage.** The repair changes only test source and its
-  registration; it does not touch product code, saved project data, limits,
-  undo state or control commands. The two delegate assertions are retained
-  verbatim. On Qt 6 the index-taking `itemDelegate` is deprecated but remains
-  available; on Qt 5 it is the supported API.
-- **ALREADY-FIXED evidence.** `tests/src/gui/RowTableViewTest.cpp:54,57` and
-  `tests/train-51-portability-check.py:84-95`, both from commit
-  `f3b5426267`, which is an ancestor of HEAD. The failing revision's source is
-  quoted from `git show 31f559ab:tests/src/gui/RowTableViewTest.cpp`.
-- **Sibling commands.** The pre-submit list (`app.about` ... `app.tasks`,
-  `arrangement.fit_tracks`, `arrangement.get_state`) comes from the branch's
-  diff against its base, which contains the train merges, not from this job.
-  This job's commits change only this report and the `tests/fork-sources.txt`
-  entry for it (`git diff --name-only 9913d36d53..HEAD` lists exactly those
-  two paths). No control-command file was changed, so no sibling command is
-  affected and the `ControlCommandsSnapshot` does not move.
+* **Regression fails with the product change reverted and passes restored.** With the helper
+  hunk reversed (`git apply -R logs/fix.patch`, EXIT=0) and rebuilt (EXIT=0), the family exits
+  8: `Train51Portability` fails on the Qt 6 deprecation (`logs/test-2-red.log`). Restored
+  (`git apply logs/fix.patch`, EXIT=0) and rebuilt (EXIT=0), it exits 0 2/2
+  (`logs/test-3-green.log`). The same green checker run also passes the Qt 5 and Qt 6 fixed
+  probes and both failing controls (`logs/check-1-green.log`).
+* **Deterministic.** The regression is a compile-only probe plus one synchronous QtTest. It
+  derives the helper and assertions from the shipped source, injects exact Qt 5/Qt 6 flags via
+  `pkg-config`, and mutates one exact source spelling per negative control. There is no clock,
+  sleep, thread, random input or network.
+* **At the cause and complete.** Both former call sites go through the one helper; the
+  checker requires two `rowDelegate(view, ...)` calls and no direct `itemDelegate`, so neither
+  assertion can bypass it. Both helper branches have a negative control, and the local blobs
+  equal the accepted sibling `26a5b4d572` (`logs/evidence-1.log`).
+* **No collateral damage.** Test-only change. No saved-data, limit, command, undo or audio
+  path is touched. The Qt 5 run is 6 passed / 0 failed (`logs/test-4-qt5-tu.log`).
+* **ALREADY-FIXED/FALSE-POSITIVE.** Not the verdict: the original Qt 5 compile error was
+  already repaired by ancestor `f3b5426267` (ancestry EXIT=0), but the accepted version-guarded
+  port was absent and the branch's own strengthened contract fails without it
+  (`logs/test-2-red.log`), so this commit applies and pins the missing half.
+
+## Gates
+
+`feature_check.py` exited 0 (`logs/gates-1.log`):
+
+```
+PASS  fork-sources            exit 0
+PASS  all-sources-reproduce   exit 0
+PASS  no-upstream-regression  exit 0
+PASS  check-namespace         exit 0
+PASS  no-tautology            exit 0
+PASS  doc-figures             exit 0
+PASS  complexity              no new item in your files
+PASS  file-length             no new item in your files
+RESULT: PASS
+```
 
 ## Other findings
 
-- The Qt 6 build prints a deprecation warning for
-  `QAbstractItemView::itemDelegate(const QModelIndex&)`
-  (`/usr/include/qt6/QtWidgets/qabstractitemview.h:203-206`). That overload is
-  still present and is the only spelling available in Qt 5.15, so keeping it
-  is intentional for the supported Qt 5 build. It is not a warning-as-error in
-  the affected target.
-- One raw-checker invocation was made from `build/tests` with a
-  worktree-relative script path and exited 2 (`can't open file
-  .../build/tests/tests/train-51-portability-check.py`); it was a wrapper-path
-  mistake, not a test result. The correctly rooted run is
-  `logs/check-4-green.log`, exit 0. CTest runs the checker with the source root
-  and was unaffected.
+None.

@@ -2,7 +2,9 @@
 """Red/green compiler regressions for hosted test-source failures.
 
 Covers the four case51 failures plus the Qt 5.15 portability of the
-MixerSendsOnFadersTest faders answer (cluster ci-ec26fd9bddef0dd4).
+MixerSendsOnFadersTest faders answer (cluster ci-ec26fd9bddef0dd4).  The row
+probe also proves the Qt 6 itemDelegate deprecation fails under
+-Werror=deprecated-declarations.
 """
 
 # Copyright (c) 2026 Zene Studio contributors
@@ -64,35 +66,73 @@ def pkg_exists(pkg, modules):
     return tool is not None and invoke([tool, "--exists", *modules]).returncode == 0
 
 
-def row_probe(root, compiler, temporary):
-    source = (root / "tests/src/gui/RowTableViewTest.cpp").read_text(encoding="utf-8")
-    begin = source.index("\t\tconst QAbstractItemDelegate* existingRowDelegate =")
-    end = source.index("\n\t}", begin)
-    assertions = source[begin:end]
-    if assertions.count("itemDelegate(") != 2:
-        fail("RowTableViewTest no longer has both effective index-delegate assertions")
-    fixture = """#include <QtTest>
+def row_helper(source):
+    start = source.find("static const QAbstractItemDelegate* rowDelegate(")
+    if start < 0:
+        return ""
+    return source[start:source.index("\n}\n", start) + 3].replace(
+        "const RowTableView&", "const QTableView&")
+
+
+def row_fixture(helper, assertions):
+    return """#include <QtTest>
 #include <QStandardItemModel>
 #include <QTableView>
+%s
 void probe() {
     QStandardItemModel model(1, 1);
     QTableView view;
     view.setModel(&model);
 %s
 }
-""" % assertions
-    qt5 = pkg_flags("pkg-config", ["Qt5Test", "Qt5Widgets"])
-    compile_source(compiler, fixture, temporary, "row-qt5-fixed", success=True,
-                   flags=[*qt5, "-fPIC"])
-    if pkg_exists("pkg-config", ["Qt6Test", "Qt6Widgets"]):
-        qt6 = pkg_flags("pkg-config", ["Qt6Test", "Qt6Widgets"])
-        compile_source(compiler, fixture, temporary, "row-qt6-fixed", success=True,
-                       flags=[*qt6, "-fPIC"])
-    else:
+""" % (helper, assertions)
+
+
+def row_check_structure(helper, assertions):
+    if assertions.count("rowDelegate(view, ") != 2 or "itemDelegate" in assertions:
+        fail("RowTableViewTest assertions must call rowDelegate(view, ...) exactly twice "
+             "and never itemDelegate directly")
+    if not helper:
+        fail("RowTableViewTest is missing the rowDelegate Qt 5/Qt 6 helper")
+
+
+def row_mutate(fixture, old, new):
+    mutated = fixture.replace(old, new)
+    if mutated == fixture:
+        fail(f"row negative control did not find {old!r} in the fixture")
+    return mutated
+
+
+def row_qt6_flags():
+    if not pkg_exists("pkg-config", ["Qt6Test", "Qt6Widgets"]):
         print("OMITTED row-qt6-fixed: Qt6Test/Qt6Widgets unavailable")
-    original = fixture.replace("itemDelegate(", "itemDelegateForIndex(")
-    compile_source(compiler, original, temporary, "row-qt5-original", success=False,
-                   flags=[*qt5, "-fPIC"])
+        return None
+    return [*pkg_flags("pkg-config", ["Qt6Test", "Qt6Widgets"]), "-fPIC",
+            "-Werror=deprecated-declarations"]
+
+
+def row_probe(root, compiler, temporary):
+    source = (root / "tests/src/gui/RowTableViewTest.cpp").read_text(encoding="utf-8")
+    begin = source.index("\t\tconst QAbstractItemDelegate* existingRowDelegate =")
+    assertions = source[begin:source.index("\n\t}", begin)]
+    helper = row_helper(source)
+    fixture = row_fixture(helper, assertions)
+    qt5 = [*pkg_flags("pkg-config", ["Qt5Test", "Qt5Widgets"]), "-fPIC",
+           "-Werror=deprecated-declarations"]
+    compile_source(compiler, fixture, temporary, "row-qt5-fixed", success=True, flags=qt5)
+    qt6 = row_qt6_flags()
+    if qt6 is not None:
+        compile_source(compiler, fixture, temporary, "row-qt6-fixed", success=True,
+                       flags=qt6)
+    row_check_structure(helper, assertions)
+    original = row_mutate(fixture, "view.itemDelegate(index)", "view.itemDelegateForIndex(index)")
+    compile_source(compiler, original, temporary, "row-qt5-original", success=False, flags=qt5)
+    if qt6 is None:
+        print("OMITTED row-qt6-deprecated-original: Qt6Test/Qt6Widgets unavailable")
+        return
+    deprecated = row_mutate(fixture, "view.itemDelegateForIndex(index)", "view.itemDelegate(index)")
+    compile_source(compiler, deprecated, temporary, "row-qt6-deprecated-original",
+                   success=False, flags=qt6, expected_diagnostic=("deprecated",))
 
 
 def midi_probe(root, compiler, temporary):
