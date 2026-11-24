@@ -78,6 +78,12 @@ All logs are in
 | fix ancestry | `git merge-base --is-ancestor f3b5426267... HEAD` | 0 |
 | failing revision ancestry | `git merge-base --is-ancestor 31f559ab... HEAD` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 (`RESULT: PASS`, all 8 rows) |
+| RED, old spelling restored | from `build/tests`: `ctest -R '^Train51Portability$' --output-on-failure > logs/test-2-red.log 2>&1` | 8 |
+| RED, raw checker | `TMPDIR=logs/tmp-red python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-2-red.log 2>&1` | 1 |
+| restore committed source | `cp logs/rowtableview-fixed.cpp tests/src/gui/RowTableViewTest.cpp`; `cmp` against the backup; `git diff --exit-code -- tests/src/gui/RowTableViewTest.cpp` | 0; 0; 0 |
+| GREEN rebuild | `cmake --build build --target RowTableViewTest -j4 > logs/build-2-green.log 2>&1` | 0 |
+| GREEN target and regression | from `build/tests`: `ctest -R '^(RowTableViewTest|Train51Portability)$' --output-on-failure > logs/test-3-green.log 2>&1` | 0 (2/2 passed) |
+| GREEN, raw checker | `TMPDIR=logs/tmp-green2 python3 tests/train-51-portability-check.py --source-root "$PWD" > logs/check-4-green.log 2>&1` | 0 |
 
 `logs/check-1.log` records the red/green controls:
 
@@ -111,15 +117,19 @@ gates (`logs/gates-1.log`).
 ## Self-check
 
 - **The regression fails with the product change reverted and passes with it.**
-  No product change was made in this job. The existing `Train51Portability`
-  check already encodes the red/green proof: it compiles the current
-  `itemDelegate(index)` assertions successfully on Qt 5.15.19 and Qt 6.12.0,
-  then derives the old `itemDelegateForIndex` spelling and requires compilation
-  to fail under Qt 5.15.19. The observed controls are `PASS row-qt5-fixed:
-  compiled`, `PASS row-qt6-fixed: compiled`, and `PASS row-qt5-original: failed
-  as expected` (`logs/check-1.log`). The raw checker and CTest both exited 0;
-  the hosted failing revision `31f559ab` is in this branch's history and its
-  log is quoted above.
+  No product change was made in this job. I temporarily restored the failing
+  revision's two `itemDelegateForIndex` calls in
+  `tests/src/gui/RowTableViewTest.cpp` (the committed source is backed up at
+  `logs/rowtableview-fixed.cpp`). With that old spelling,
+  `ctest -R '^Train51Portability$'` exited 8 (`logs/test-2-red.log`) with
+  `train51 portability check: RowTableViewTest no longer has both effective
+  index-delegate assertions`, and the raw checker exited 1
+  (`logs/check-2-red.log`). I restored the committed source (`cmp` exit 0,
+  `git diff --exit-code` exit 0), rebuilt (exit 0), and reran: CTest exited 0
+  with 2/2 passed (`logs/test-3-green.log`) and the raw checker exited 0
+  (`logs/check-4-green.log`), including `PASS row-qt5-fixed: compiled` and
+  `PASS row-qt5-original: failed as expected`. The hosted failing revision
+  `31f559ab` is in this branch's history and its log is quoted above.
 - **The test is deterministic.** It is a pure compile probe: `c++ -std=c++20`
   against `pkg-config` Qt 5.15 and Qt 6 headers, using a temporary directory.
   There is no wall clock, sleep, thread or runtime state. The Qt 5 rejection is
@@ -142,9 +152,13 @@ gates (`logs/gates-1.log`).
   `tests/train-51-portability-check.py:84-95`, both from commit
   `f3b5426267`, which is an ancestor of HEAD. The failing revision's source is
   quoted from `git show 31f559ab:tests/src/gui/RowTableViewTest.cpp`.
-- **Sibling commands.** No control-command file was changed. This job changes
-  only this report and the `tests/fork-sources.txt` entry for it, so the
-  `ControlCommandsSnapshot` does not move.
+- **Sibling commands.** The pre-submit list (`app.about` ... `app.tasks`,
+  `arrangement.fit_tracks`, `arrangement.get_state`) comes from the branch's
+  diff against its base, which contains the train merges, not from this job.
+  This job's commits change only this report and the `tests/fork-sources.txt`
+  entry for it (`git diff --name-only HEAD^ HEAD` lists exactly those two
+  paths). No control-command file was changed, so no sibling command is
+  affected and the `ControlCommandsSnapshot` does not move.
 
 ## Other findings
 
@@ -154,3 +168,9 @@ gates (`logs/gates-1.log`).
   still present and is the only spelling available in Qt 5.15, so keeping it
   is intentional for the supported Qt 5 build. It is not a warning-as-error in
   the affected target.
+- One raw-checker invocation was made from `build/tests` with a
+  worktree-relative script path and exited 2 (`can't open file
+  .../build/tests/tests/train-51-portability-check.py`); it was a wrapper-path
+  mistake, not a test result. The correctly rooted run is
+  `logs/check-4-green.log`, exit 0. CTest runs the checker with the source root
+  and was unaffected.
