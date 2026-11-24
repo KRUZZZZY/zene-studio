@@ -4074,6 +4074,11 @@ tests/Qt5QStringListSizeConstructorCheck.py
 # cluster ci-8764ffa3b495466c-port: repair report and verification evidence.
 docs/qwen-fixes-2026-10/cluster-ci-8764ffa3b495466c-port.md
 
+# cluster ci-a70284ef7d26941c-port: macOS x86_64 build; RowTableViewTest's itemDelegateForIndex
+# is Qt 6-only and the train-51 repair already uses the Qt 5/6 itemDelegate(index) spelling.
+# The existing Train51Portability check compiles both and rejects the old spelling.
+docs/qwen-fixes-2026-10/cluster-ci-a70284ef7d26941c-port.md
+
 # Cluster ci-3eb9bda8aa6785a3-port: mingw64 unused gig allocation helper; report records the guard and the no-POSIX-hook compile check.
 docs/qwen-fixes-2026-10/cluster-ci-3eb9bda8aa6785a3-port.md
 # cluster ci-c487f7d0c9f0a1ac (2026-11): every target compiling the NAM engine must carry the Eigen
