@@ -49,7 +49,10 @@ All commands ran in this worktree; every log is in
 | 9 | revert via the inverse patch + `cmake --build build --target ImportTrackIoTest -j4` | **0** | `build-green-4.log` |
 | 10 | `cd build/tests && ctest -R 'Qt5QStringList\|^ImportTrackIoTest$' --output-on-failure` restored | **0** — 5/5 passed | `test-green-3.log` |
 | 11 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — all eight rows PASS | `feature-check-1.log`, `feature-check-2.log` |
-| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> ci-623e9e3a015cd5b1-port` | **0** — `RESULT: PASS - submit` | `submit-check-1.log` |
+| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> ci-623e9e3a015cd5b1-port` | **0** — `RESULT: PASS - submit` | `submit-check-1.log`, `submit-check-2.log` |
+
+Rows 6 and 10 write `\|` only because a literal `|` would split the Markdown table; the
+executed regex used `|`.
 
 The red run in step 8 produced the hosted diagnostic verbatim:
 
