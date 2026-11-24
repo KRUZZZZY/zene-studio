@@ -131,6 +131,11 @@ unconditional spelling; the file still ends with a newline.
   already repaired by ancestor `f3b5426267` (ancestry EXIT=0), but the accepted version-guarded
   port was absent and the branch's own strengthened contract fails without it
   (`logs/test-2-red.log`), so this commit applies and pins the missing half.
+* **Sibling commands.** This commit changes no command or control file: `git show --stat`
+  lists only `tests/src/gui/RowTableViewTest.cpp`, `tests/train-51-portability-check.py`,
+  `tests/fork-sources.txt` and this report. The `app.*` and `arrangement.*` commands the
+  submit check lists come from the branch's merge base, not from this change; their schema,
+  handlers and reversibility classes are untouched and unaffected.
 
 ## Gates
 
