@@ -46,7 +46,9 @@ sound-shaping `<eldata>` path, and counts allocations/frees in the first filtere
 period with the existing allocation probe. It covers `LowPass`, `HiPass`,
 `DoubleLowPass` and `DoubleMoog`. A dry reference renders the same signal with the filter
 off, and the test requires the filtered output to differ, so it cannot pass vacuously.
-No sleeps, wall-clock timing or races are used.
+The seam is the existing thread-local `AllocationProbe` global `operator new`/`delete`
+counters; frames (64), note, filter type and signal are fixed inputs. No sleeps,
+wall-clock timing, threads or races are used.
 
 ### Test matrix
 
@@ -114,14 +116,29 @@ regression. No new product file was added; the test source is already in
 
 - Decision with evidence: REAL, cited at the pre-fix `InstrumentSoundShaping.cpp:140-144`,
   `NotePlayHandle.h:58` and `BasicFilters.h:286-291`.
-- Regression fails without the fix and passes with it: `test-1-red.log` and
-  `test-3-red-revert.log` EXIT=8, `test-2-green.log` and `test-4-green-reapply.log`
-  EXIT=0, all running `theFirstFilteredPeriodAllocatesNothing`.
+- The regression test FAILS with the product change reverted and PASSES with it:
+  `test-1-red.log` and `test-3-red-revert.log` EXIT=8; `test-2-green.log` and
+  `test-4-green-reapply.log` EXIT=0. All four runs execute
+  `theFirstFilteredPeriodAllocatesNothing`, and the red failure is the recorded
+  `filter type 0 allocated 1 times` assertion.
+- The test is deterministic: it uses the existing thread-local allocation probe
+  (`AllocationProbe.h`) around the real render call with fixed 64-frame periods and a
+  fixed signal. There are no sleeps, clocks, timers or second threads; the dry output is
+  a fixed-reference comparison made in the same test.
 - Every caller checked: `n->m_filter` is only used by
   `InstrumentSoundShaping::processAudioBuffer`; `setFilterType`'s other callers
-  (`DualFilter`, `LOMM`, tests) use the unchanged one-argument overload.
-- No collateral damage: the clean related family is 4/4 and both `BasicFilters` plugin
-  slots pass.
+  (`DualFilter`, `LOMM`, tests) use the unchanged one-argument overload, and the
+  `clearHistory`/`setSampleRate`/`update` readers still use the same active stage.
+- No collateral damage: `InstrumentSoundShaping::loadSettings` is untouched, so old
+  projects load as before; the single-argument `setFilterType` still allocates and owns
+  its stage exactly as before, so no other caller is rejected or changed. The clean
+  related family is 4/4 (`test-6-family-clean.log`, EXIT=0) and both `BasicFilters`
+  plugin slots pass (`test-7-subfilter-slots.log`, EXIT=0).
+- The verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE; the pre-fix allocation sites
+  above and the RED runs are the evidence.
+- Sibling commands: this commit changes no `ControlCommands*`, `ControlRegistry*`,
+  `ControlReversibilityTable*` or `commands_snapshot.json` file, so the command family
+  is unaffected and no canary moved.
 - Realtime/undo/commands: no new audio-thread allocation, no command, no undo step.
 - Registration and gates: `feature-check-1.log` EXIT=0, `RESULT: PASS`.
 

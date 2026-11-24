@@ -316,11 +316,10 @@ private slots:
 	 *  for the double types). The first period of the first filtered note therefore
 	 *  called operator new on the render path, which can drop the period out.
 	 *
-	 *  Each type below drives the real track and note handle: one warm-up period
-	 *  with the filter off (so nothing but the filter setup is new), then the
-	 *  filter on and the first filtered period counted. The output must also differ
-	 *  from the dry period, or the filter was never applied and the count is
-	 *  meaningless.
+	 *  Each type below drives the real track and note handle: a dry reference track
+	 *  renders the same signal with the filter off, then a fresh measured track's
+	 *  first filtered period is counted. The output must also differ from the dry
+	 *  period, or the filter was never applied and the count is meaningless.
 	 */
 	void theFirstFilteredPeriodAllocatesNothing()
 	{
