@@ -156,8 +156,8 @@ gates (`logs/gates-1.log`).
   `arrangement.fit_tracks`, `arrangement.get_state`) comes from the branch's
   diff against its base, which contains the train merges, not from this job.
   This job's commits change only this report and the `tests/fork-sources.txt`
-  entry for it (`git diff --name-only HEAD^ HEAD` lists exactly those two
-  paths). No control-command file was changed, so no sibling command is
+  entry for it (`git diff --name-only 9913d36d53..HEAD` lists exactly those
+  two paths). No control-command file was changed, so no sibling command is
   affected and the `ControlCommandsSnapshot` does not move.
 
 ## Other findings
