@@ -41,9 +41,12 @@
  */
 
 #include <QtTest>
+#include <QDomDocument>
 
 #include <atomic>
+#include <cmath>
 #include <memory>
+#include <vector>
 
 #include "../core/AllocationProbe.h"
 #include "AudioDevice.h"
@@ -109,6 +112,34 @@ private:
 	int m_noteOffs = 0;
 	bool m_sawMutexHeld = false;
 };
+
+//! Enables the track's instrument filter through the project-load path (the
+//! sound-shaping element the track's own settings carry), which is how a saved
+//! project reaches these models. InstrumentSoundShaping has no public accessor.
+void loadSoundShapingFilter(InstrumentTrack& track, int type, bool enabled)
+{
+	QDomDocument doc;
+	QDomElement settings = doc.createElement(QStringLiteral("instrumenttrack"));
+	QDomElement shaping = doc.createElement(QStringLiteral("eldata"));
+	shaping.setAttribute(QStringLiteral("ftype"), type);
+	shaping.setAttribute(QStringLiteral("fwet"), enabled ? 1 : 0);
+	shaping.setAttribute(QStringLiteral("fcut"), QStringLiteral("1000"));
+	shaping.setAttribute(QStringLiteral("fres"), QStringLiteral("0.5"));
+	settings.appendChild(shaping);
+	track.loadTrackSpecificSettings(settings);
+}
+
+//! A deterministic, non-constant stereo signal.
+std::vector<SampleFrame> testSignal(f_cnt_t frames)
+{
+	std::vector<SampleFrame> buffer(frames);
+	for (f_cnt_t frame = 0; frame < frames; ++frame)
+	{
+		const sample_t value = static_cast<sample_t>(frame % 7) / 7.0f - 0.5f;
+		buffer[frame][0] = buffer[frame][1] = value;
+	}
+	return buffer;
+}
 
 } // namespace
 
@@ -274,6 +305,82 @@ private slots:
 		track.processOutEvent(MidiEvent(MidiNoteOff, 0, 62, 0), TimePos(0), 0);
 		QVERIFY2(instrument->noteOffs() == offsBefore + 1,
 			"the note started after silenceAllNotes() never got its note-off");
+	}
+
+	/*! cluster new-p12-96: the first filtered period allocates nothing.
+	 *
+	 *  A note handle owns its filter state only while the instrument's filter is
+	 *  enabled. Before this fix the state was built lazily in
+	 *  InstrumentSoundShaping::processAudioBuffer - the audio thread - with
+	 *  std::make_unique (and BasicFilters::setFilterType allocated its second stage
+	 *  for the double types). The first period of the first filtered note therefore
+	 *  called operator new on the render path, which can drop the period out.
+	 *
+	 *  Each type below drives the real track and note handle: one warm-up period
+	 *  with the filter off (so nothing but the filter setup is new), then the
+	 *  filter on and the first filtered period counted. The output must also differ
+	 *  from the dry period, or the filter was never applied and the count is
+	 *  meaningless.
+	 */
+	void theFirstFilteredPeriodAllocatesNothing()
+	{
+		constexpr f_cnt_t frames = 64;
+		const BasicFilters<>::FilterType types[] = {
+			BasicFilters<>::FilterType::LowPass,
+			BasicFilters<>::FilterType::HiPass,
+			BasicFilters<>::FilterType::DoubleLowPass,
+			BasicFilters<>::FilterType::DoubleMoog,
+		};
+		for (const auto type : types)
+		{
+			// The dry reference: the same track path with the filter switched off.
+			InstrumentTrack dryTrack(Engine::getSong());
+			QVERIFY(dryTrack.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(dryTrack, static_cast<int>(type), false);
+			auto dryDetuning = std::make_shared<DetuningHelper>();
+			const Note dryNote(TimePos(48), TimePos(0), 60, volume_t(100), DefaultPanning, dryDetuning);
+			NotePlayHandle* dryHandle = NotePlayHandleManager::acquire(&dryTrack, 0, frames, dryNote,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(dryHandle != nullptr);
+			std::vector<SampleFrame> dry = testSignal(frames);
+			dryTrack.processAudioBuffer(dry.data(), frames, dryHandle);
+
+			// The measured track: the filter is on before the note handle exists.
+			InstrumentTrack track(Engine::getSong());
+			QVERIFY(track.loadInstrument(QStringLiteral("no_such_instrument_in_this_test")) != nullptr);
+			loadSoundShapingFilter(track, static_cast<int>(type), true);
+			auto detuning = std::make_shared<DetuningHelper>();
+			const Note note(TimePos(48), TimePos(0), 60, volume_t(100), DefaultPanning, detuning);
+			NotePlayHandle* handle = NotePlayHandleManager::acquire(&track, 0, frames, note,
+					nullptr, 0, NotePlayHandle::Origin::MidiInput);
+			QVERIFY(handle != nullptr);
+			std::vector<SampleFrame> filtered = testSignal(frames);
+
+			test::resetAllocationCount();
+			test::tlCountAllocations = true;
+			track.processAudioBuffer(filtered.data(), frames, handle);
+			test::tlCountAllocations = false;
+
+			const auto typeName = QString::number(static_cast<int>(type));
+			QVERIFY2(test::tlAllocationCount == 0,
+					qPrintable(QStringLiteral("the first filtered period of filter type %1 allocated %2 times")
+							.arg(typeName).arg(test::tlAllocationCount)));
+			QVERIFY2(test::tlFreeCount == 0,
+					qPrintable(QStringLiteral("the first filtered period of filter type %1 freed %2 times")
+							.arg(typeName).arg(test::tlFreeCount)));
+
+			bool differs = false;
+			for (f_cnt_t frame = 0; frame < frames; ++frame)
+			{
+				if (filtered[frame][0] != dry[frame][0] || filtered[frame][1] != dry[frame][1])
+				{
+					differs = true;
+					break;
+				}
+			}
+			QVERIFY2(differs, qPrintable(QStringLiteral("filter type %1 did not change the rendered audio")
+					.arg(typeName)));
+		}
 	}
 };
 
