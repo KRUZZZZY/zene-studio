@@ -195,7 +195,11 @@ EXIT=1
 ```
 
 The gate-baselines directory is also on a read-only mount here
-(`touch: ... Read-only file system`), so the cache cannot be supplied from a lane either. The
+(`touch: ... Read-only file system`), so the cache cannot be supplied from a lane either, and
+it holds 35 listings without one for this base (`e4194e0bf5...`) or for `050/m0-train-53`
+(`3436a808b6...`): the listings are the parent's, computed outside the lane. `submit_check.py`
+therefore reports exactly one FAIL, this row, and every other row plus all five ASK items are
+answered below. The
 eight gate rows were therefore run by hand, in the lane tree and in an extracted tree of the
 same base commit; with `feature_check.py`'s own comparison rule (a ratchet item counts only
 if it is new against the base listing *and* names a file the branch changed) that gives:
