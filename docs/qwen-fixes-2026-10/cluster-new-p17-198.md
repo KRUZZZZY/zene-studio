@@ -75,7 +75,45 @@ changed here (changing it would be a behaviour change outside this bug).
 
 ## Gates
 
-(filled in after the gate run)
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> >
+  logs/gates-1.log 2>&1; echo EXIT=$?` -> `EXIT=1`. The gate did not run: it died before printing
+  its table, because the session's bunny-guard refused the script's own baseline checkout:
+  ```
+  bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 9913d36d5397025d1b7092097f50f6d50c652dc4' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12). ...
+    File ".../feature_check.py", line 60, in base_listings
+  subprocess.CalledProcessError: Command '['git', '-C', '.../gate-baselines/tree', 'checkout', '-q', '--detach', '9913d36d...']' returned non-zero exit status 97.
+  ```
+  **Gates step: BLOCKED by the environment** (the gate needs a `git checkout` in a tree outside this
+  worktree, which this lane may not run; not worked around, per the run rules). The diff of this
+  branch is this report only (no product, test, CMake or list file changed), so no complexity,
+  file-length or registration item can be new in it; this is reasoning, not a gate result.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-198 >
+  logs/submit-1.log 2>&1; echo EXIT=$?` -> `EXIT=1` (FAIL: missing Self-check section, which this
+  revision adds; FAIL: gates, for the reason above).
+
+## Self-check
+
+- *Regression test fails without the fix and passes with it:* not applicable. The verdict is
+  FALSE-POSITIVE and no product code changed, so there is no fix to revert and no test that could
+  fail on the current code. A test that adds >256 events to an SDK `EventList` would pass on this
+  branch; it would only pin the third-party SDK, not a Zene defect.
+- *Deterministic test:* not applicable (no test added), for the same reason.
+- *Fix at the cause and complete, callers and siblings checked:* no fix. The siblings of the cited
+  member were checked: `inputEvents`, `chunkEvents`, `deferredEvents` and `outputEvents` are all the
+  same SDK `EventList` with capacity `kMaxMidiEventsPerBlock` (`Vst3HostInternals.h:99,103,106,108`),
+  so the same fixed-array argument covers all four; `setMaxSize` is never called in
+  `plugins/Vst3Effect/` (fff search, no matches).
+- *No collateral damage:* nothing in the product changed; projects and saved data are untouched.
+- *FALSE-POSITIVE evidence:* SDK `build/vst3sdk/public.sdk/source/vst/hosting/eventlist.cpp`
+  (`EventList::addEvent`: copies into `events[fillCount]` only while `maxSize > fillCount`, else
+  returns `kResultFalse`; `setMaxSize` is the only `new`) at the pinned `v3.8.1_build_84` /
+  `3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96` (`cmake/modules/Vst3Sdk.cmake:6,28`); host use at
+  `plugins/Vst3Effect/Vst3Host.cpp:713-716` and `:799-811`; contract recorded at
+  `docs/INSTRUMENT-HOSTING-SPEC.md:522`.
+
+Delegation: Haiku ran `feature_check.py` and `submit_check.py` and summarised both logs (I re-read
+`gates-1.log` myself to confirm the guard refusal). Sonnet and DeepSeek were not used: the verdict
+needed no product change, test or build, so there was no engineering to hand down.
 
 ## Other findings
 
