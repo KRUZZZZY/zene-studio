@@ -215,6 +215,12 @@ if it is new against the base listing *and* names a file the branch changed) tha
 | complexity | PASS (no new item: no REGRESSION line in either tree, `lizard` absent in both) |
 | file-length | PASS (no new item: the check prints `no regressions`) |
 
+`build-1-green.log` and `build-2-green.log` are two earlier attempts of the same build: the
+first was killed by this session's 300 s call timeout while it queued for a build slot, the
+second failed to compile because the generated test source contained a literal `%%` instead
+of `%`. The generator was fixed (`delivery-merge.log`), the recorded cycle above is the clean
+one, and no red result is being hidden: the only intended RED is `test-2-red-reverted.log`.
+
 ## Registration
 
 `tests/upstream-modifications.txt` carries one line each for `include/NotePlayHandle.h`,
