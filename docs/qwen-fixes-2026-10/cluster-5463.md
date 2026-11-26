@@ -33,7 +33,16 @@ FIXED
 | 4b rebuild + run without fix | `cmake --build build --target AudioPortAudioInputPathTest -j4 > logs/build-4-revert.log`; `ctest -R '^AudioPortAudioInputPathTest$' > logs/test-4-revert.log` | build 0, test 8 (FAILED) |
 | 4b reapply | `git apply logs/fix.patch` | 0 |
 | 4b rebuild + run with fix | `cmake --build build --target zene AudioPortAudioInputPathTest -j4 > logs/build-5-reapply.log`; `ctest ... > logs/test-5-reapply.log` | build 0, test 0 |
-| Gates | `python3 .../feature_check.py <worktree> > logs/gates-1.log` | 0, RESULT: PASS (8 PASS) |
+| Gates (first run, new test untracked) | `python3 .../feature_check.py <worktree> > logs/gates-1.log` | 0, PASS |
+| Gates (after commit) | same, `logs/gates-2.log` | 1: fork-sources and all-sources-reproduce FAIL, the derived `tests/all-sources.txt` lacked the new test |
+| Gates (after adding the line to `tests/all-sources.txt`, committed) | same, `logs/gates-3.log` | 0, RESULT: PASS (8 PASS) |
+
+## Self-check
+- Fails without the fix, passes with it: `logs/test-4-revert.log` EXIT=8 (fix reverted via `git apply -R logs/fix.patch`, 3 cases failed); `logs/test-5-reapply.log` EXIT=0 after `git apply`. First RED (`test-1-red.log`) was also EXIT=8.
+- Deterministic: no clock, sleep or thread. `Pa_*` are replaced by fakes defined in the test executable (`isFormatSupportedResult`, `openStreamResult` are the injected values); the stream is never started, so `processCallback` never runs.
+- Cause and siblings: the cause is the missing publish in `AudioPortAudio`; JACK (`AudioJack.cpp:130,344`) and ALSA (`AudioAlsa.cpp:371-533`) are the siblings and already publish. All three `AudioPortAudio` failure returns and the destructor are covered. `AudioSdl` sets `m_supportsCapture` (`AudioSdl.cpp:111`) and does not publish either; I did not change it (a separate backend, outside this finding).
+- No collateral damage: no saved format or config key changes; `AudioInputPath::configuredPlan()` is only read (to carry the configured left/right pair, as JACK does). The only observable change is `AudioInputPath::live()` / `recordableChannelCount()` while a PortAudio device is the active backend. Output-only PortAudio setups keep the default 2 and now additionally report an "unavailable" reason.
+- Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE question does not apply.
 
 ## Notes
 - No new control command; no audio-thread change; the `Pa_*` fakes live only in the test executable.
@@ -41,4 +50,5 @@ FIXED
 - Delegation: Haiku was unavailable. DeepSeek ran two build/test jobs: the first was blocked by the configure guard (no reconfigure needed; building an existing test regenerates the tree); the second built and ran the green test and family. I re-ran every number quoted above myself, and wrote the logs, because DeepSeek reported the log folder as read-only from its shell (it is writable from mine).
 
 ## Other findings
+- `AudioSdl` sets `m_supportsCapture = true` (`src/core/audio/AudioSdl.cpp:111`) but, by grep of `AudioInputPath::publish`, does not publish its capture state: probably the same defect for SDL.
 - `docs/bunny-fixes-2026-10-05/engine/batch-23.md` still says PortAudio is not built in this tree; stale, not touched.
