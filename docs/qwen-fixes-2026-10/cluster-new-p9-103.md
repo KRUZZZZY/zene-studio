@@ -125,8 +125,21 @@ be a core-ids defect, not a panel defect.
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-103 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p9-103.r1/logs/feature-check-1.log 2>&1; echo EXIT=$? >> /home/kruzzzzy/.config/kads/zene/state/runs/new-p9-103.r1/logs/feature-check-1.log
 ```
 
-Result: `logs/feature-check-1.log` ends `RESULT: PASS` with `EXIT=0`; every row PASS (table copied
-there, and in the command table below).
+Result, copied from `logs/feature-check-1.log` (which ends `RESULT: PASS` and `EXIT=0`):
+
+```
+feature-check kads-new-p9-103 (base 3436a808b, 1 changed files; logs in .../build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+EXIT=0
+```
 
 ## Commands and EXIT codes
 
@@ -135,15 +148,27 @@ with `L=/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-103.r1/logs`.
 
 | Step | Command | Log | EXIT |
 |---|---|---|---|
-| Build the reproduction | `cmake --build build --target DevicePanelTest -j4` | `build-1.log` | 0 |
-| Run the family (flawed slot) | `cd build/tests && ctest -R DevicePanelTest --output-on-failure` | `test-1.log` | 8 (my slot's last phase, quoted above) |
-| Build the corrected slot | `cmake --build build --target DevicePanelTest -j4` | `build-2.log` | 0 |
-| Run the family | `cd build/tests && ctest -R DevicePanelTest --output-on-failure` | `test-2.log` | 0 |
-| Run the slot alone | `QT_QPA_PLATFORM=offscreen ./DevicePanelTest aReusedCardAfterASiblingUnloadKeepsTheCurrentId` (from `build/tests`) | `test-3.log` | 0 |
-| Rebuild after the revert | `cmake --build build --target zene DevicePanelTest -j4` | `build-3.log` | 0 |
-| Run the family on the reverted tree | `cd build/tests && ctest -R DevicePanelTest --output-on-failure` | `test-4.log` | 0 |
-| Gates | `python3 …/feature_check.py <worktree>` | `feature-check-1.log` | 0 (`RESULT: PASS`) |
-| Commit | `git add docs/qwen-fixes-2026-10/cluster-new-p9-103.md && git commit -m "docs(cluster new-p9-103): …"` | `git-record-1.log` | recorded there |
+Every command below had its `echo EXIT=$? >> <log>` appended to its own log, so the code in the
+table is the one written by the command, not by a pipe.
+
+| Step | Command | Log | EXIT |
+|---|---|---|---|
+| Build the reproduction | `cmake --build build --target DevicePanelTest -j4 > $L/build-1.log 2>&1; echo EXIT=$? >> $L/build-1.log` | `build-1.log` | 0 |
+| Run the family (flawed slot) | `cd build/tests && ctest -R DevicePanelTest --output-on-failure > $L/test-1.log 2>&1; echo EXIT=$? >> $L/test-1.log` | `test-1.log` | 8 (my slot's last phase, quoted above) |
+| Build the corrected slot | `cmake --build build --target DevicePanelTest -j4 > $L/build-2.log 2>&1; echo EXIT=$? >> $L/build-2.log` | `build-2.log` | 0 |
+| Run the family | `cd build/tests && ctest -R DevicePanelTest --output-on-failure > $L/test-2.log 2>&1; echo EXIT=$? >> $L/test-2.log` | `test-2.log` | 0 |
+| Run the slot alone | `cd build/tests && QT_QPA_PLATFORM=offscreen ./DevicePanelTest aReusedCardAfterASiblingUnloadKeepsTheCurrentId > $L/test-3.log 2>&1; echo EXIT=$? >> $L/test-3.log` | `test-3.log` | 0 |
+| Save the reproduction, revert it | `git diff -- tests/src/gui/DevicePanelTest.cpp > $L/repro-test.patch; git checkout -- tests/src/gui/DevicePanelTest.cpp; git status --porcelain` | `repro-test.patch` (83 lines), empty status | 0 / 0 |
+| Rebuild after the revert | `cmake --build build --target zene DevicePanelTest -j4 > $L/build-3.log 2>&1; echo EXIT=$? >> $L/build-3.log` | `build-3.log` | 0 |
+| Run the family on the reverted tree | `cd build/tests && ctest -R DevicePanelTest --output-on-failure > $L/test-4.log 2>&1; echo EXIT=$? >> $L/test-4.log` | `test-4.log` | 0 |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check-1.log 2>&1; echo EXIT=$? >> $L/feature-check-1.log` | `feature-check-1.log` | 0 (`RESULT: PASS`) |
+| Commit | `git add docs/qwen-fixes-2026-10/cluster-new-p9-103.md; echo GIT_ADD_EXIT=$? >> $L/git-record-1.log; git commit -m "docs(cluster new-p9-103): FALSE-POSITIVE - a reused card cannot keep a stale fx-id" …; echo GIT_COMMIT_EXIT=$? >> $L/git-record-1.log; git status --short >> …; echo GIT_STATUS_EXIT=$? >> …; git rev-parse HEAD >> …; echo GIT_REV_EXIT=$? >> …` | `git-record-1.log` | `GIT_ADD_EXIT=0`, `GIT_COMMIT_EXIT=0` (`1 file changed, 198 insertions(+)`), `GIT_STATUS_EXIT=0` (no output: clean), `GIT_REV_EXIT=0`, HEAD `9948b305b626243a8cbf69eb08788b658a390c1d` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-103 > $L/submit-check-1.log 2>&1; echo EXIT=$? >> $L/submit-check-1.log` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`; 5 PASS rows, 0 FAIL; its five ASK items are answered in the Self-check below) |
+
+The commit row above is the report-only commit; the branch head the manifest
+(`logs/proof.json`) names is the later docs-correction commit that carries this table, so no
+product file is touched after the commit the manifest points at (there are no product files at
+all).
 
 ## Self-check
 
