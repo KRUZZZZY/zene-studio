@@ -89,7 +89,9 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-89.r1/logs`
 | Registration only | `bash tests/all-sources-reproduce.sh` / `bash tests/fork-sources-gate.sh` | 0 / 0 | `gate-2-all-sources.log`, `gate-3-fork-sources.log` |
 
 The full pre-commit check before this report existed (`submit-1-preflight.log`) is expected to fail
-on the missing report/commit; the post-commit run is quoted in `## Self-check`.
+on the missing report/commit; the post-commit run is quoted in `## Final state`. The early
+`DeviceCopyTest` cycle (build-3/4/5/6, test-3/4/6/7) is the same red/green proof from the first
+placement, kept in the log folder for the record.
 
 ## Test matrix
 
@@ -146,7 +148,7 @@ on the missing report/commit; the post-commit run is quoted in `## Self-check`.
 
 - `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-89` — every checked
   item PASS (commits on the branch, working tree clean, report, tests changed, gates), no FAIL
-  (`submit-2-postcommit.log`, EXIT 0).
+  (`submit-3-final.log`, EXIT 0).
 
 ## Other findings
 
