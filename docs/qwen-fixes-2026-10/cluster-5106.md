@@ -38,3 +38,16 @@ rests on reading the code above).
   copy this finding names, and I did not change it.
 
 Delegation: none. Haiku was unavailable this session, and the verdict needed only a code read.
+
+## Self-check
+
+- Regression test fails without the fix / passes with it: not applicable. The verdict is ALREADY-FIXED; I changed no
+  product code, so there is no revert to run and no exit-code pair. The proof is the code reference below.
+- Determinism: no test added, so nothing timing-dependent.
+- Fix at the cause and complete: the one mono mix is `src/core/ImportDetection.cpp:161-162`, bounded by `bound * sampleRate`.
+  All three callers (ControlCommandsDetect.cpp:119, ControlCommandsDetectApply.cpp:114, LoopImportWarp.cpp:127)
+  use `analyseAudioFile`, so they share it. `monoMix` (ImportDetection.cpp:103) has no other caller in the search I ran
+  (`monoMix` matched only ImportDetection.cpp).
+- Collateral damage: none, no change made.
+- ALREADY-FIXED evidence: `src/core/ImportDetection.cpp:159-162` (`analysed = min(frames.size(), bound*sampleRate)`;
+  `monoMix(frames.data(), analysed)`), added in commit 57980beef4.
