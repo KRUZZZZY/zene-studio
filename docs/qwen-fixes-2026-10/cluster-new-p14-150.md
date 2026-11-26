@@ -90,7 +90,7 @@ Every command was run from the worktree with its output sent to
 | test-8 (GREEN) | `cd build/tests && ./LinkPhaseLockTest joiningARunningSessionDoesNotCountIn joiningBehindTheSessionBeatDoesNotCountIn` | test-8-restored-green-slots.log | 0 |
 | test-9 (GREEN) | `cd build/tests && ctest -R '^LinkPhaseLockTest$' --output-on-failure` | test-9-restored-green-ctest.log | 0 |
 | gates | `python3 .../qwen/feature_check.py <worktree>` | feature-check.log | 0, `RESULT: PASS` |
-| submit-check | `python3 .../qwen/submit_check.py <worktree> new-p14-150` | submit-check-1.log, submit-check-2.log | see below |
+| submit-check | `python3 .../qwen/submit_check.py <worktree> new-p14-150` | submit-check-1.log, submit-check-2.log | 1 (before report/commit), 0 (`RESULT: PASS - submit`) |
 
 What the logs show:
 
@@ -117,6 +117,11 @@ What the logs show:
   both slots `PASS`, `100% tests passed out of 1`.
 - **feature-check.log**: `RESULT: PASS`, all eight gates PASS, `complexity` and
   `file-length` report "no new item in your files", EXIT 0.
+- **submit-check-1.log**: `RESULT: FAIL` EXIT 1 with five items, all of them the missing
+  commit, the dirty tree and the missing report — run before this commit existed.
+- **submit-check-2.log** (after the commit): `PASS` for commits on the branch, working
+  tree clean, report present, tests added or changed, and gates; `RESULT: PASS - submit`,
+  EXIT 0.
 
 `git status --short` is clean after the commit below.
 
