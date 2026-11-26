@@ -27,3 +27,10 @@ Honest limit: without the fix the red is a build failure (the set overload does 
 None.
 
 Delegation: Haiku ran the first green build and `ctest -R RecordingPass` (build-1/test-1); I verified the result in test-1.log. All red/green revert runs and gates I ran myself.
+
+## Self-check
+- Red/green: with `fix.patch` (include/ + src/) reverted, `cmake --build build --target RecordingPassTest` EXIT=2 (build-red.log: no unordered_set overload); with it applied, build EXIT=0 and `ctest -R RecordingPass` EXIT=0 (test-2.log). The red is a compile failure, not a runtime assertion, as stated above.
+- Deterministic: no timing, sleeps, threads or randomness; fixed note positions/ids, the mode set via `recordoptions::setOptions`.
+- Complete: both callers of `replaceOverlapped` (`MidiTakeRecorder.cpp` `replaceUnder`, `PianoRoll.cpp` `PianoRoll::replaceOverlapped`/`notePassStart`) now use the set; the only other user of the vector form is the existing test, which still compiles and passes via the retained vector overload. `m_notesBeforePass` has no other uses (fff search: PianoRoll.cpp:4633-4644 only).
+- No collateral damage: no saved-data, project-format or limit change; erase semantics identical (Replace only, any pitch, notes only; Overdub/null clip -> 0). PianoRollRecordTest and MidiTakeRecordTest pass (test-3.log).
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
