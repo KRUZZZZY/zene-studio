@@ -528,6 +528,99 @@ private slots:
 					.arg( wanted, 0, 'f', 4 ) ) );
 	}
 
+	//! Q050-016: an axis with no points is not in the stream at all
+	//! (include/MpeExpression.h:115-117, and the note's scalar snapshot is what
+	//! it holds), so a stream on ONE axis must compose with the captured
+	//! scalars on the others. The empty axes are not scheduled by the stream;
+	//! their snapshot leaves with the note-on, exactly as it does for a note
+	//! that carries no stream (NotePlayHandle::sendMpeExpressionMidi), and
+	//! exactly once - the stream path must not repeat it.
+	void anEmptyStreamAxisKeepsTheCapturedScalar()
+	{
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+
+		Engine::getSong()->tempoModel().setValue( 999 );
+		Engine::updateFramesPerTick();
+		const float framesPerTick = Engine::framesPerTick();
+		QVERIFY( framesPerTick > 0.f );
+		const f_cnt_t frames = m_frames * 8;
+
+		// The composed note: a pitch stream, captured pressure and timbre, and
+		// no points on either of the two other axes.
+		Note note( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		MpeExpressionStream stream;
+		stream.setPitch( { { 1, 1200 } } );
+		note.setMpeStream( stream );
+		note.setMpeExpression( MpeNoteExpression{ 0, 64, 32 } );
+		QVERIFY( note.hasMpeStream() );
+		QVERIFY( !note.mpeStream().hasPressure() );
+		QVERIFY( !note.mpeStream().hasTimbre() );
+
+		NotePlayHandle handle( m_track, 0, frames, note, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		renderBlock( &handle );
+
+		const int channel = handle.midiChannel();
+		std::fprintf( stdout, "MPE_EVIDENCE empty axis channel=%d pressure=%d@%llu(count %d) "
+			"timbre=%d@%llu(count %d) pitch=%d\n", channel,
+			probe->value( lmms::testmpe::Axis::Pressure, channel ),
+			static_cast<unsigned long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, channel ) ),
+			probe->eventCount( lmms::testmpe::Axis::Pressure, channel ),
+			probe->value( lmms::testmpe::Axis::Timbre, channel ),
+			static_cast<unsigned long long>( probe->lastOffset( lmms::testmpe::Axis::Timbre, channel ) ),
+			probe->eventCount( lmms::testmpe::Axis::Timbre, channel ),
+			probe->value( lmms::testmpe::Axis::Pitch, channel ) );
+		std::fflush( stdout );
+
+		// The captured snapshots reach the instrument with the note-on: the
+		// finding's pressure 64 and the timbre beside it, once each, at the
+		// note-on's offset 0 (the note starts at position 0).
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, channel ), 64 );
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Timbre, channel ), 32 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, channel ), 1 );
+		QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Timbre, channel ), 1 );
+		QCOMPARE( static_cast<long long>(
+			probe->lastOffset( lmms::testmpe::Axis::Pressure, channel ) ), 0LL );
+		QCOMPARE( static_cast<long long>(
+			probe->lastOffset( lmms::testmpe::Axis::Timbre, channel ) ), 0LL );
+		// ... and the axis that does carry points is the stream's.
+		QCOMPARE( probe->value( lmms::testmpe::Axis::Pitch, channel ), 1200 );
+
+		// The third axis, the other way round: a captured pitch bend beside a
+		// stream on another axis. A bend is applied as the note's frequency
+		// ratio (MpeExpressionStreamPlayback.cpp:128-136), so it must reach a
+		// frequency-driven instrument exactly as it does with no stream at all.
+		Note plain( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		NotePlayHandle plainHandle( m_track, 0, frames, plain, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		plainHandle.setFrequencyUpdate();
+		renderBlock( &plainHandle );
+
+		Note bent( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+		MpeExpressionStream pressureStream;
+		pressureStream.setPressure( { { 1, 100 } } );
+		bent.setMpeStream( pressureStream );
+		bent.setMpePitchCents( 1200 );
+		QVERIFY( bent.hasMpeStream() );
+		QVERIFY( !bent.mpeStream().hasPitch() );
+		NotePlayHandle bentHandle( m_track, 0, frames, bent, nullptr, -1,
+			NotePlayHandle::Origin::MidiClip );
+		bentHandle.setFrequencyUpdate();
+		renderBlock( &bentHandle );
+
+		std::fprintf( stdout, "MPE_EVIDENCE empty pitch axis plain=%.4f bent=%.4f ratio=%.4f\n",
+			plainHandle.frequency(), bentHandle.frequency(),
+			bentHandle.frequency() / plainHandle.frequency() );
+		std::fflush( stdout );
+		QVERIFY( plainHandle.frequency() > 0.f );
+		QVERIFY2( std::fabs( bentHandle.frequency() / plainHandle.frequency() - 2.0f ) < 1e-3f,
+			qPrintable( QStringLiteral( "the captured bend beside a pressure stream did not reach "
+				"the frequency: %1 Hz against %2 Hz plain (wanted 2x)" )
+				.arg( bentHandle.frequency(), 0, 'f', 4 )
+				.arg( plainHandle.frequency(), 0, 'f', 4 ) ) );
+	}
+
 	//! new-p20-84 (realtime): a period seeks to the stream points that are in
 	//! its window instead of walking every earlier point again. The counter the
 	//! LMMS_TESTING seam increments is deterministic work, not time: a history
