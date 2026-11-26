@@ -69,41 +69,53 @@ void RenderManager::renderNextTrack()
 	if (m_activeRenderer && m_activeRenderer->hasWriteError()) { m_writeFailed = true; }
 	m_activeRenderer.reset();
 
-	if (m_tracksToRender.empty())
+	Track* renderTrack = popNextLiveTrack();
+	if (renderTrack == nullptr)
 	{
 		// nothing left to render
 		restoreMutedState();
 		endStemExport();
 		emit finished();
+		return;
+	}
+
+	// mute everything but the track we are about to render
+	for (const auto& track : m_unmuted)
+	{
+		if (track) { track->setMuted(track != renderTrack); }
+	}
+
+	QString path;
+	if (m_exportingStems)
+	{
+		// Stems are queued in track order (see exportStems), so the counter
+		// gives each file the number of the track it came from.
+		path = pathForStem(renderTrack, ++m_stemsRendered, m_stemTotal);
 	}
 	else
 	{
-		// pop the next track from our rendering queue
-		Track* renderTrack = m_tracksToRender.back();
-		m_tracksToRender.pop_back();
-
-		// mute everything but the track we are about to render
-		for (auto track : m_unmuted)
-		{
-			track->setMuted(track != renderTrack);
-		}
-
-		QString path;
-		if (m_exportingStems)
-		{
-			// Stems are queued in track order (see exportStems), so the counter
-			// gives each file the number of the track it came from.
-			path = pathForStem(renderTrack, ++m_stemsRendered, m_stemTotal);
-		}
-		else
-		{
-			// for multi-render, prefix each output file with a different number
-			int trackNum = m_tracksToRender.size() + 1;
-			path = pathForTrack(renderTrack, trackNum);
-		}
-
-		render( path );
+		// for multi-render, prefix each output file with a different number
+		int trackNum = m_tracksToRender.size() + 1;
+		path = pathForTrack(renderTrack, trackNum);
 	}
+
+	render( path );
+}
+
+// Pop the rendering queue up to the next track that still exists. A queued track
+// deleted while an earlier one rendered reads back as null and is dropped; as a
+// stem it still uses up its number, so the files after it keep their track-order
+// index. Null when the queue is exhausted.
+Track* RenderManager::popNextLiveTrack()
+{
+	while (!m_tracksToRender.empty())
+	{
+		Track* track = m_tracksToRender.back();
+		m_tracksToRender.pop_back();
+		if (track) { return track; }
+		if (m_exportingStems) { ++m_stemsRendered; }
+	}
+	return nullptr;
 }
 
 // Collect every unmuted Instrument/Sample track, from the song editor and from
@@ -246,7 +258,8 @@ void RenderManager::restoreMutedState()
 	{
 		Track* restoreTrack = m_unmuted.back();
 		m_unmuted.pop_back();
-		restoreTrack->setMuted( false );
+		// A track deleted during the export is gone: nothing to restore.
+		if (restoreTrack) { restoreTrack->setMuted( false ); }
 	}
 }
 
