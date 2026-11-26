@@ -157,6 +157,49 @@ private slots:
 		QCOMPARE(out.moveBeats, 0.5);
 	}
 
+	/*! Joining a session that is already playing NEVER counts in, wherever the
+	 *  play head is: the join picks the quantum-aligned offset
+	 *  (include/LinkPhaseLock.h), so the count-in Hold is the local start's and
+	 *  nobody else's. A play head at 9.5 joining a session reading 8.5 (started
+	 *  at its beat 8) catches up in one jump to 8.5 - it is not held for a beat
+	 *  until the session reaches 9.5. The next period must not fall into the
+	 *  Hold either, or the count-in has only moved one period later. */
+	void joiningARunningSessionDoesNotCountIn()
+	{
+		// The same numbers as a LOCAL start: that one still counts in.
+		PhaseLock local;
+		QCOMPARE(local.step(at(8.5, 9.5, true)).action, PhaseAction::Hold);
+
+		PhaseLock lock;
+		PhaseLockInput in = at(8.5, 9.5, true);
+		in.joinRunning = true;
+		in.sessionStartBeat = 8.0;
+		const auto out = lock.step(in);
+		QCOMPARE(out.action, PhaseAction::Jump);
+		QCOMPARE(out.targetBeat, 8.5);
+		QCOMPARE(out.moveBeats, -1.0);
+		QVERIFY(lock.locked());
+
+		const auto next = lock.step(at(8.51, 8.51));
+		QCOMPARE(next.action, PhaseAction::Nudge);
+	}
+
+	/*! The same join with the play head BEHIND the session's beat (1.0 against
+	 *  8.5, session started at its beat 8): also one jump, to 0.5, the aligned
+	 *  position nearest the play head - not a Hold that waits for the session to
+	 *  reach 1.0. */
+	void joiningBehindTheSessionBeatDoesNotCountIn()
+	{
+		PhaseLock lock;
+		PhaseLockInput in = at(8.5, 1.0, true);
+		in.joinRunning = true;
+		in.sessionStartBeat = 8.0;
+		const auto out = lock.step(in);
+		QCOMPARE(out.action, PhaseAction::Jump);
+		QCOMPARE(out.targetBeat, 0.5);
+		QCOMPARE(out.moveBeats, -0.5);
+	}
+
 	//! Locked: a small error is corrected by at most 5 % of one period.
 	void aLockedHeadIsNudgedWithinTheBound()
 	{
