@@ -56,3 +56,22 @@ Delegation: Haiku ran every build and ctest (red, green, family, 4b red/green wi
 - **Complete, siblings consistent:** every command that obtains an automation clip was checked. Through `automationClipForEdit`, hence the new migration: add_point, draw_shape, transform, thin, write_to_end, controller convert. Existing-clip-only and persisting an edit, hence the refusal: remove_point, clear, set_curve, move_point, ramp_set. Not affected: get_state, ramp_get, last_touched (read only); record_mode_set (the record flag is not written by `AutomationClip::saveSettings`, so no edit is lost); mode_set (the mode is a property of the model, saved with it); add_trim and lane_add (`createLane`, ControlCommandsAutomationLanes.cpp:69, always make a new clip on a regular saved track and never touch an existing one); lanes_set_collapsed, editor_mode, latency_compensation (no clip curve is edited).
 - **No collateral damage:** loading and saving are untouched, so old projects load exactly as before. The new refusal fires only for a clip on the hidden global track, which never reaches a saved file. The family run (ControlAutomationModesTest, AutomationLanesTest, AutomationLaneChildrenTest, AutomationTrackTest, AutomationThinTest, MixerStripTest) passed 6/6 (test-family-1.log, EXIT 0). The global clip is left in place by the migration, so undo restores the exact prior state.
 - **Verdict is REAL**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
+
+## Round 2: complexity ratchet (sent back by the external check)
+
+The external check reported `RATCHET REGRESSION: new function over target: lmms::movePoint@149-197@src/core/ControlCommandsAutomationTools.cpp (CCN 11)`. My round-1 refusal line was the 11th decision in `movePoint`. Fix: the destination/value/occupied-tick validation moved verbatim into a new helper `moveRefusal` (`ControlCommandsAutomationTools.cpp`, before `movePoint`), called once; the check order (destination before the clip, range, occupied tick) and every message are unchanged. Counting decisions by hand: `movePoint` is now CCN 8 (resolve, unsaved refusal, origin ternary, not-found `if` with two `||`, refused `if`, plus 1), `moveRefusal` is CCN 4. `lizard` is not installed on this box (`bash tests/complexity-gate.sh` exit 2: "lizard is not installed"), so the exact tool figure is unverified here; `feature_check.py` reports its complexity gate PASS (gates-1.log) but it passed in round 1 too, so I rely on the hand count.
+
+Round-2 commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/5582.r2/logs; fix.patch is `git diff 3436a808b6 HEAD -- src include`):
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| GREEN build | `cmake --build build --target zene tripleoscillator AutomationWriteToEndTest ControlAutomationModesTest AutomationLanesTest AutomationLaneChildrenTest AutomationTrackTest AutomationThinTest MixerStripTest -j4` | 0 | build-green-1.log |
+| GREEN | `ctest -R '^AutomationWriteToEndTest$' --output-on-failure` (build/tests) | 0 | test-green-1.log |
+| Family | `ctest -R '^(ControlAutomationModesTest\|AutomationLanesTest\|AutomationLaneChildrenTest\|AutomationTrackTest\|AutomationThinTest\|MixerStripTest)$'` | 0 (6/6) | test-family-1.log |
+| 4b reverse | `git apply -R logs/fix.patch` | 0 | fix.patch |
+| 4b RED | rebuild (build-4b-red.log, EXIT 0), `ctest -R '^AutomationWriteToEndTest$'` | 8 (`edited != global` at AutomationWriteToEndTest.cpp:178; `!refused.ok` for automation.remove_point at :217) | test-4b-red.log |
+| 4b re-apply | `git apply logs/fix.patch`, then `git status --short` printed nothing | 0 | |
+| 4b GREEN | rebuild (build-4b-green.log, EXIT 0), `ctest -R '^AutomationWriteToEndTest$'` | 0 | test-4b-green.log |
+| Gates | `python3 .../qwen/feature_check.py <worktree>` | 0, RESULT: PASS | gates-1.log |
+
+Delegation (round 2): Haiku ran the green build, the test family and the 4b reverse/re-apply cycle; I made the refactor and read the logs and the gate table.
