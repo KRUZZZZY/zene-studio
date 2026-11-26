@@ -216,12 +216,29 @@ public:
 	 *  production. */
 	static void setPublicationStartHook( PublicationHook _hook );
 
-	/*! TEST SEAM. The destructor calls this hook once, on the thread that
-	 *  destroys the parameters, before it waits for the readers that still
-	 *  hold a snapshot, so a test can see that the teardown waits for a claim
-	 *  instead of freeing the snapshot underneath its holder. The hook is
-	 *  empty in production. */
-	static void setTeardownHook( PublicationHook _hook );
+	/*! The stages of the teardown, in the order the destructor reaches them:
+	 *  the wait for the readers that still hold a snapshot, the free of the
+	 *  snapshots, the free of the LFO shape cache. A test uses them to decide
+	 *  on the order of events instead of on a clock. */
+	enum class TeardownStage
+	{
+		WaitingForReaders,
+		SnapshotsFreed,
+		CacheFreed
+	};
+
+	/*! TEST SEAM. The destructor calls this hook on the thread that destroys
+	 *  the parameters, once per teardown stage, so a test can see that nothing
+	 *  a reader uses is freed while a reader still holds a snapshot. Empty in
+	 *  production. */
+	using TeardownHook = std::function<void( TeardownStage )>;
+	static void setTeardownHook( TeardownHook _hook );
+
+	/*! TEST SEAM. fillLfoLevel() calls this probe before it uses the cached LFO
+	 *  shape data, so a test can hold an audio-path reader inside the call and
+	 *  watch what the teardown does meanwhile. Null in production, so the audio
+	 *  path pays one null-pointer test and nothing else. */
+	static void setLfoCacheProbe( void ( * _probe )() );
 
 	/*! TEST SEAM. How many readers hold a published snapshot right now (the
 	 *  audio path, and the seam above). A test uses it to see whether the

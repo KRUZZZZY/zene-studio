@@ -56,7 +56,9 @@ namespace
 //! the destructor calls the teardown one before it waits for the readers.
 std::function<void()> g_publicationHook;
 std::function<void()> g_publicationStartHook;
-std::function<void()> g_teardownHook;
+std::function<void( EnvelopeAndLfoParameters::TeardownStage )> g_teardownHook;
+//! The audio path's probe, called by fillLfoLevel() before it uses the cache.
+void ( * s_lfoCacheProbe )() = nullptr;
 } // namespace
 
 
@@ -201,6 +203,7 @@ EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 	m_x100Model.disconnect( this );
 
 	delete[] m_lfoShapeData;
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::CacheFreed ); }
 
 	// The published snapshots: the current one and the retired ones a reader
 	// may still hold. Taking the pointer away tells a reader that arrives now
@@ -214,6 +217,7 @@ EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 		delete state;
 	}
 	m_retiredAudioStates.clear();
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::SnapshotsFreed ); }
 
 	instances()->remove( this );
 
@@ -328,6 +332,9 @@ inline void EnvelopeAndLfoParameters::fillLfoLevel( float * _buf,
 		return;
 	}
 	_frame -= _state.lfoPredelayFrames;
+
+	// The test seam pins the audio path here, just before it uses the cache.
+	if( s_lfoCacheProbe != nullptr ) { s_lfoCacheProbe(); }
 
 	// The cached shape data is used only for the snapshot it was built from
 	// and for the phase it was built at: a snapshot that was published while
@@ -636,9 +643,17 @@ void EnvelopeAndLfoParameters::setPublicationStartHook( PublicationHook _hook )
 
 
 
-void EnvelopeAndLfoParameters::setTeardownHook( PublicationHook _hook )
+void EnvelopeAndLfoParameters::setTeardownHook( TeardownHook _hook )
 {
 	g_teardownHook = std::move( _hook );
+}
+
+
+
+
+void EnvelopeAndLfoParameters::setLfoCacheProbe( void ( * _probe )() )
+{
+	s_lfoCacheProbe = _probe;
 }
 
 
@@ -699,7 +714,7 @@ void EnvelopeAndLfoParameters::drainAudioStateReaders()
 {
 	// the test seam sees the wait before it starts, so a test can hold a claim
 	// and decide on the order of events instead of on a clock.
-	if( g_teardownHook ) { g_teardownHook(); }
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::WaitingForReaders ); }
 	while( m_audioStateReaders.load(std::memory_order_seq_cst) != 0 )
 	{
 		std::this_thread::yield();

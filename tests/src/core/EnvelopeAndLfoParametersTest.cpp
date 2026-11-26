@@ -78,6 +78,27 @@ void loadSettings(EnvelopeAndLfoParameters& parameters, bool hasWaveAttribute, c
 	parameters.loadSettings(settings);
 }
 
+/*! The audio path's probe handshake: the reader reports that it is inside
+ *  fillLfoLevel() and waits for the test to let it continue. Plain atomics and
+ *  no clock, so the reader is held at a known point of the render call. */
+std::atomic<bool> g_readerInsideFillLfoLevel{false};
+std::atomic<bool> g_readerMayContinue{false};
+
+void holdTheReaderInsideFillLfoLevel()
+{
+	g_readerInsideFillLfoLevel.store(true, std::memory_order_release);
+	while (!g_readerMayContinue.load(std::memory_order_acquire))
+	{
+		std::this_thread::yield();
+	}
+}
+
+void resetReaderProbeHandshake()
+{
+	g_readerInsideFillLfoLevel.store(false, std::memory_order_release);
+	g_readerMayContinue.store(false, std::memory_order_release);
+}
+
 } // namespace
 
 class EnvelopeAndLfoParametersTest : public QObject
@@ -350,15 +371,13 @@ private slots:
 		QCOMPARE(parameters.audioStateReaders(), 0);
 	}
 
-	/*! The destructor must not free a published snapshot that a reader still
-	 *  holds. It takes the snapshot away (so a reader that arrives afterwards
-	 *  finds none) and then waits until the claims that are still out have
-	 *  come back. The test holds a snapshot exactly as the audio path does
-	 *  while it fills a level - also the retired one a publication leaves
-	 *  behind - and destroys the parameters on another thread. The teardown
-	 *  seam reports the wait, so the test decides on the order of events and
-	 *  not on a clock: the destructor either reports that it is waiting, or it
-	 *  has already freed the snapshot underneath the holder. */
+	/*! The teardown must not free what a reader uses - the published snapshot,
+	 *  the retired ones, the LFO shape cache - while a reader still holds a
+	 *  snapshot. It closes the snapshot first (no new claim), waits for the
+	 *  claims that are still out, and only then frees. The test holds a claim
+	 *  exactly as the audio path does while it fills a level and destroys the
+	 *  parameters on another thread; the staged teardown hook says what the
+	 *  destructor did, so the order of events is asserted and not timed. */
 	void theDestructorWaitsForTheReaderThatHoldsASnapshot()
 	{
 		EnvelopeAndLfoParameters* const parameters =
@@ -371,36 +390,183 @@ private slots:
 		parameters->updateSampleVars();
 		QCOMPARE(parameters->audioStateReaders(), 1);
 
-		std::atomic<bool> teardownStarted{false};
+		std::atomic<bool> waitingSeen{false};
+		std::atomic<bool> freedBeforeWait{false};
 		std::atomic<bool> destroyed{false};
-		EnvelopeAndLfoParameters::setTeardownHook([&teardownStarted]() {
-			teardownStarted.store(true, std::memory_order_release);
-		});
+		EnvelopeAndLfoParameters::setTeardownHook(
+			[&waitingSeen, &freedBeforeWait](EnvelopeAndLfoParameters::TeardownStage stage) {
+				if (stage == EnvelopeAndLfoParameters::TeardownStage::WaitingForReaders)
+				{
+					waitingSeen.store(true, std::memory_order_release);
+					return;
+				}
+				// a snapshot or the cache was freed: it must not happen before
+				// the wait, because a reader may still be using both
+				if (!waitingSeen.load(std::memory_order_acquire))
+				{
+					freedBeforeWait.store(true, std::memory_order_release);
+				}
+			});
 
 		std::thread destroyer([parameters, &destroyed]() {
 			delete parameters;
 			destroyed.store(true, std::memory_order_release);
 		});
 
-		// No timing and no deadline: without the wait the destructor reports
-		// nothing and the parameters are already gone, which ends the loop as
-		// well.
-		while (!teardownStarted.load(std::memory_order_acquire) &&
+		// No clock and no deadline: the wait is reported by the destructor
+		// itself, and a destructor without a wait completes instead and ends
+		// this loop as well.
+		while (!waitingSeen.load(std::memory_order_acquire) &&
 				!destroyed.load(std::memory_order_acquire))
 		{
 			std::this_thread::yield();
 		}
 
-		const bool waiting = teardownStarted.load(std::memory_order_acquire);
-		// while the teardown waits, the holder gives its claim back; it is the
-		// last claim, so the destructor can go on and free the snapshots
+		const bool waiting = waitingSeen.load(std::memory_order_acquire);
+		// destruction has not completed while the claim is held
+		const bool blocked = !destroyed.load(std::memory_order_acquire);
+		// while the teardown waits, the holder gives its last claim back; the
+		// object is alive because the destructor is blocked in its own body
 		if (waiting) { parameters->releaseHeldAudioState(); }
 		destroyer.join();
 		EnvelopeAndLfoParameters::setTeardownHook(nullptr);
 
 		QVERIFY2(waiting,
-			"the destructor freed the published snapshot while a reader still "
-			"held it");
+			"the destructor did not wait for the reader that held a snapshot");
+		QVERIFY2(blocked,
+			"the destructor completed while a reader still held a snapshot");
+		QVERIFY2(!freedBeforeWait.load(std::memory_order_acquire),
+			"the destructor freed a snapshot or the LFO shape cache before it "
+			"waited for the reader");
+		QVERIFY(destroyed.load(std::memory_order_acquire));
+	}
+
+	/*! A reader that finds no published snapshot must not leave a claim behind:
+	 *  the destructor waits for every claim, so a leaked one would hang the
+	 *  teardown. Every accessor of the snapshot is driven with the snapshot
+	 *  taken away (the seam detachAudioState()), and each one has to answer and
+	 *  leave the count at zero. */
+	void aReaderThatFindsNoSnapshotLeavesNoClaimBehind()
+	{
+		EnvelopeAndLfoParameters* const parameters =
+			new EnvelopeAndLfoParameters(0.0f, nullptr);
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		std::vector<float> level(frames, 7.0f);
+
+		parameters->detachAudioState();
+
+		parameters->fillLevel(level.data(), 0, std::numeric_limits<f_cnt_t>::max(), frames);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QVERIFY(!parameters->holdAudioState());
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QCOMPARE(parameters->PAHD_Frames(), 0);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QCOMPARE(parameters->releaseFrames(), 0);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QCOMPARE(parameters->getLfoPredelayFrames(), 0);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QCOMPARE(parameters->getLfoAttackFrames(), 0);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		QCOMPARE(parameters->getLfoOscillationFrames(), 1);
+		QCOMPARE(parameters->audioStateReaders(), 0);
+		parameters->getLfoUserWave();
+		QCOMPARE(parameters->audioStateReaders(), 0);
+
+		// the claims are balanced, so the teardown completes
+		std::atomic<bool> destroyed{false};
+		std::thread destroyer([parameters, &destroyed]() {
+			delete parameters;
+			destroyed.store(true, std::memory_order_release);
+		});
+		destroyer.join();
+		QVERIFY(destroyed.load(std::memory_order_acquire));
+	}
+
+	/*! The teardown must not free the LFO shape cache while the audio path is
+	 *  inside fillLfoLevel() and about to use it. The probe seam pins the reader
+	 *  there (a valid cache, so the reader reads it and does not rebuild it),
+	 *  the teardown is started while the reader holds its claim, and the test
+	 *  checks that nothing was freed before the wait and that the reader
+	 *  finishes normally once it is let go. */
+	void theDestructorKeepsTheLfoCacheForAReaderThatIsInsideFillLevel()
+	{
+		EnvelopeAndLfoParameters* const parameters =
+			new EnvelopeAndLfoParameters(0.0f, nullptr);
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		parameters->getLfoAmountModel().setValue(1.0f);
+
+		// build the cache for the published snapshot and the current phase, so
+		// the held reader only reads it
+		std::vector<float> warm(frames, 0.0f);
+		parameters->fillLevel(warm.data(), 0, std::numeric_limits<f_cnt_t>::max(), frames);
+
+		resetReaderProbeHandshake();
+		std::atomic<bool> readerReturned{false};
+		std::atomic<bool> waitingSeen{false};
+		std::atomic<bool> cacheFreedBeforeWait{false};
+		std::atomic<bool> destroyed{false};
+
+		EnvelopeAndLfoParameters::setTeardownHook(
+			[&waitingSeen, &cacheFreedBeforeWait](EnvelopeAndLfoParameters::TeardownStage stage) {
+				if (stage == EnvelopeAndLfoParameters::TeardownStage::WaitingForReaders)
+				{
+					waitingSeen.store(true, std::memory_order_release);
+					return;
+				}
+				if (stage == EnvelopeAndLfoParameters::TeardownStage::CacheFreed &&
+					!waitingSeen.load(std::memory_order_acquire))
+				{
+					cacheFreedBeforeWait.store(true, std::memory_order_release);
+				}
+			});
+		EnvelopeAndLfoParameters::setLfoCacheProbe(&holdTheReaderInsideFillLfoLevel);
+
+		std::thread reader([parameters, &readerReturned]() {
+			const auto period = Engine::audioEngine()->framesPerPeriod();
+			std::vector<float> level(period, 0.0f);
+			parameters->fillLevel(level.data(), 0, std::numeric_limits<f_cnt_t>::max(), period);
+			readerReturned.store(true, std::memory_order_release);
+		});
+
+		// the reader is inside fillLfoLevel() with a claim out before the
+		// teardown starts
+		while (!g_readerInsideFillLfoLevel.load(std::memory_order_acquire))
+		{
+			std::this_thread::yield();
+		}
+
+		std::thread destroyer([parameters, &destroyed]() {
+			delete parameters;
+			destroyed.store(true, std::memory_order_release);
+		});
+
+		while (!waitingSeen.load(std::memory_order_acquire) &&
+				!destroyed.load(std::memory_order_acquire))
+		{
+			std::this_thread::yield();
+		}
+
+		const bool waiting = waitingSeen.load(std::memory_order_acquire);
+		const bool cacheKept =
+			!cacheFreedBeforeWait.load(std::memory_order_acquire);
+		const bool blocked = !destroyed.load(std::memory_order_acquire);
+
+		// the reader may use the cache now: the teardown has not freed it
+		g_readerMayContinue.store(true, std::memory_order_release);
+		reader.join();
+		destroyer.join();
+		EnvelopeAndLfoParameters::setLfoCacheProbe(nullptr);
+		EnvelopeAndLfoParameters::setTeardownHook(nullptr);
+		resetReaderProbeHandshake();
+
+		QVERIFY2(waiting,
+			"the destructor did not wait for the audio path inside fillLfoLevel()");
+		QVERIFY2(blocked,
+			"the destructor completed while the audio path was inside fillLfoLevel()");
+		QVERIFY2(cacheKept,
+			"the destructor freed the LFO shape cache before it waited for the "
+			"audio path that was using it");
+		QVERIFY(readerReturned.load(std::memory_order_acquire));
 		QVERIFY(destroyed.load(std::memory_order_acquire));
 	}
 
