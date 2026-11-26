@@ -112,11 +112,62 @@ read-only here (`touch /home/kruzzzzy/.cache/probe-5298` -> "Read-only file syst
 shows the same three failures with the product change REVERTED, and the safe-start case in that file
 (`safeStartAcknowledgeNeedsTheOffer`) passes in both runs.
 
+## Re-verification in a second session (22:01-22:07 UTC, logs `r2-*` and `r3-*`)
+
+The RED/GREEN pair above was produced in the session that wrote the fix. A later session re-ran the
+whole proof from the committed tree (`git status` clean, `HEAD` = the fix commit) without trusting the
+earlier result. Every log is in
+`/home/kruzzzzy/.config/kads/zene/state/runs/5298.r1/logs`.
+
+| # | Command | Log | EXIT |
+| --- | --- | --- | --- |
+| 1 | `cmake --build build --target zene SafeStartTest -j4` | `r2-build-1-baseline.log` | 0 |
+| 2 | `cd build/tests && ctest -R 'SafeStart' --output-on-failure` (baseline, fix in place) | `r2-test-1-baseline.log` | **0** (2/2) |
+| 3 | `git apply -R .../logs/fix.patch` (product code reverted) | `r2-4b-1-reverse.log` | 0 |
+| 4 | `cmake --build build --target SafeStartTest -j4` | `r2-build-2-red.log` | 0 |
+| 5 | `cd build/tests && ctest -R '^SafeStartTest$' --output-on-failure` (RED) | `r2-test-2-red.log` | **8** |
+| 6 | `git apply .../logs/fix.patch` (restored) | `r2-4b-2-reapply.log` | 0 |
+| 7 | `cmake --build build --target zene SafeStartTest SafeStartLoadPathTest ControlSuccessPathsTest PluginQuarantineMenuTest -j4` | `r2-build-3-green.log` | 0 |
+| 8 | `cd build/tests && ctest -R '^SafeStartTest$' --output-on-failure` (GREEN) | `r2-test-3-green.log` | **0** |
+| 9 | `cd build/tests && ./SafeStartTest acknowledgementThatCannotBeRemovedDoesNotMaskLaterCrashes` | `r2-test-4-single.log` | **0** |
+| 10 | `cd build/tests && ctest -R 'SafeStart' --output-on-failure` | `r2-test-5-family.log` | **0** (2/2) |
+| 11 | `cd build/tests && ctest -R '^(ControlSuccessPathsTest\|PluginQuarantineMenuTest)$' --output-on-failure` | `r2-test-6-includers.log` | **8** (3 sandbox failures, see below) |
+
+The RED run's exact line, quoted from `r2-test-2-red.log`:
+
+```
+FAIL!  : SafeStartTest::acknowledgementThatCannotBeRemovedDoesNotMaskLaterCrashes() 'safeStartActive()' returned FALSE. (an acknowledgement that could not be removed must not suppress the safe start)
+Totals: 20 passed, 1 failed, 0 skipped, 0 blacklisted, 443ms
+0% tests passed, 1 tests failed out of 1
+```
+
+With the fix restored (`r2-test-3-green.log`, `r2-test-4-single.log`): `100% tests passed out of 1`,
+`PASS : SafeStartTest::acknowledgementThatCannotBeRemovedDoesNotMaskLaterCrashes()`,
+`Totals: 3 passed, 0 failed`, both `EXIT=0`, with four `safe-start: the acknowledgement at ... cannot be
+removed, so this session runs safe and the next launch tries again` warnings - one per launch that hit
+the obstruction.
+
+Step 11's three failures are the sandbox, checked directly in that session: `ControlSuccessPathsTest`
+fails `controllerFeedbackTakeoverAndTemplates`, `failedBuiltInDocumentKeepsCurrentSession` and
+`failedBuiltInDocumentSaveKeepsCurrentSession` because `$HOME/.cache` and `$HOME/Documents` are
+read-only (`touch /home/kruzzzzy/.cache/probe-5298` -> `Read-only file system`, `EXIT=1`;
+`mkdir -p /home/kruzzzzy/Documents/probe-5298` -> `Read-only file system`, `EXIT=1`), while
+`PluginQuarantineMenuTest` passes and so does `ControlSuccessPathsTest`'s safe-start case.
+
+After that run the worktree was found reverted again; it was restored with `git apply fix.patch`
+(`EXIT=0`) and the green result and the gates were re-run on the restored tree:
+
+| # | Command | Log | EXIT |
+| --- | --- | --- | --- |
+| 12 | `cmake --build build --target zene SafeStartTest -j4` | `r3-build-1-green.log` | 0 |
+| 13 | `cd build/tests && ctest -R '^SafeStartTest$' --output-on-failure` | `r3-test-1-green.log` | **0** |
+| 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | `r3-gate-feature-check.log` | **0** |
+
 ## Gates
 
 | Command | Result |
 | --- | --- |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | `EXIT=0`, `RESULT: PASS`; fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all PASS, complexity and file-length "no new item in your files" (`gate-feature-check.log`) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | `EXIT=0`, `RESULT: PASS`; fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all PASS, complexity and file-length "no new item in your files" (`gate-feature-check.log`; re-run on the restored tree in `r3-gate-feature-check.log`, same table, `EXIT=0`) |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> 5298` | `EXIT=0`, `RESULT: PASS - submit`; commits on the branch, working tree clean, report, tests added or changed and gates all PASS, no FAIL left (`submit-check.log`). The pre-commit dry run (`submit-check-dry.log`, `EXIT=1`) failed only on "nothing committed since the base", "working tree clean", "report ... missing", "report has a Self-check section" and "tests added or changed" - all of which the commit creates |
 
 ## Self-check
@@ -125,7 +176,10 @@ shows the same three failures with the product change REVERTED, and the safe-sta
   RED without the fix: `ctest -R '^SafeStartTest$'` `EXIT=8` twice - once test-first (`test-1-red.log`,
   the product files still at HEAD) and once after `git apply -R fix.patch` + rebuild
   (`test-6-4b-reverted.log`). GREEN with it: `EXIT=0` in `test-2-green.log`, `test-3-single-green.log`
-  and `test-7-4b-restored.log`. All four logs are quoted above.
+  and `test-7-4b-restored.log`. All four logs are quoted above. A second session reproduced the pair from
+  the committed tree, reversing and re-applying the same `fix.patch`: RED `EXIT=8`
+  (`r2-test-2-red.log`), GREEN `EXIT=0` (`r2-test-3-green.log`, `r2-test-4-single.log`,
+  `r2-test-5-family.log`, `r3-test-1-green.log`).
 - **The test is deterministic (seam or injected values).** No wall clock, sleep, thread or signal is
   used, and no product seam had to be added: the failure is produced by a non-empty directory at the
   acknowledgement path (`tests/src/core/SafeStartTest.cpp:651-661`), which the test asserts
@@ -154,6 +208,16 @@ shows the same three failures with the product change REVERTED, and the safe-sta
 
 ## Other findings (not fixed here)
 
+- The worktree was mutated from outside this job while it ran: `include/SafeStart.h` and
+  `src/core/SafeStart.cpp` were reverted to pre-fix content at `22:05:39` and `22:08:39 UTC` (same
+  `mtime` on both, each time after a green run and while no command here wrote to `src/` or `include/`),
+  restored again at `22:09:13`, and the branch itself was moved back by `git reset` to `422315d2fb` at
+  `22:09:50` (`git reflog`: `reset: moving to 422315d2fb...`). No visible process has this worktree as
+  its cwd (`/proc/*/cwd` scan shows only this session's runtime), so the actor is above this container -
+  most likely a second live session on the same `kads-5298` worktree running its own reverse/apply step
+  and a closing reset. The committed fix (`c491ba9e`) was never affected; only the working tree and, for
+  that reset, a docs-only commit of this session's re-verification were. Each flip was caught by the
+  pre-submit check's "working tree clean" row and re-verified. Do not run two sessions on one worktree.
 - `src/core/SafeStart.cpp:425-426` (`endSession`) and `:553-554` (`clear`) ignore `QFile::remove`'s
   result as well. Neither masks a later crash (see the self-check), and `safestart.clear`'s handler
   checks the disk, so they are left alone to keep this diff at the cause.
