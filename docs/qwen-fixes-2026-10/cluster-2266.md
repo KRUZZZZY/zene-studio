@@ -93,7 +93,7 @@ code-reference claim rather than a regression test.
 | 1 | `cmake --build build --target JournallingObjectRestoreTest UndoHistoryPersistenceTest -j4` | `build-1.log` | 0 |
 | 2 | `ctest -R '^(JournallingObjectRestoreTest\|UndoHistoryPersistenceTest)$' --output-on-failure` (from `build/tests`) | `test-1.log` | 0 (2/2 passed) |
 | 3 | `python3 .../feature_check.py <worktree>` | `gates-1.log` | 0 (`RESULT: PASS`, all eight rows PASS) |
-| 4 | `python3 .../submit_check.py <worktree> 2266` | `submit-check-2.log` | PENDING |
+| 4 | `python3 .../submit_check.py <worktree> 2266` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`, all five rows PASS, five ASK items answered above) |
 
 The code reads used as evidence are in `logs/evidence-1-code.log` and
 `logs/evidence-2-history.log` (both EXIT 0).
