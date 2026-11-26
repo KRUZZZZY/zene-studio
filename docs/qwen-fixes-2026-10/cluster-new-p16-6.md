@@ -99,6 +99,37 @@ Totals: 9 passed, 1 failed
 `PASS check-namespace`, `PASS no-tautology`, `PASS doc-figures`, `PASS complexity` (no new item in my files),
 `PASS file-length` (no new item in my files) — `RESULT: PASS`.
 
+## Re-verification on the final tree (later session, fresh logs)
+
+The whole proof was re-run against commit `8b78c5ce1b` (the tree as committed), so the RED/GREEN claim does not rest on
+the earlier session's logs alone. Nothing in the source changed: the patch below is the committed product change
+diffed against base `3436a808b6`, reversed out of the working tree and applied back.
+
+| Step | Exact command | Exit | Log |
+|---|---|---:|---|
+| Write the product-only patch against the base | `git diff 3436a808b6 HEAD -- src/core/ControlCommandsClipEdits.cpp > …/logs/fix-2.patch` (20 lines) | 0 | this table |
+| Reverse it | `git apply -R /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-6.r1/logs/fix-2.patch` | 0 | this table |
+| Rebuild without the fix | `cmake --build build --target zene ClipOffsetFadePairTest -j4` | 0 | `build-5-red.log` |
+| **RED with the fix reverted** | `cd build/tests && ctest -R ClipOffsetFadePairTest --output-on-failure` | 8 | `test-14-red.log` |
+| Re-apply it | `git apply /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-6.r1/logs/fix-2.patch` | 0 | this table |
+| Rebuild with the fix | `cmake --build build --target zene ClipOffsetFadePairTest -j4` | 0 | `build-6-green.log` |
+| **GREEN with the fix** | `cd build/tests && ctest -R ClipOffsetFadePairTest --output-on-failure` | 0 | `test-15-green.log` |
+| Family on the final tree | the 19-test selector from the table above | 0 (19/19 passed) | `test-18-family-final.log` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`) | `gates-4.log` |
+
+The RED run names the same assertion as before, so the test is still failing for the bug and not for its surroundings:
+
+```
+FAIL!  : ClipOffsetFadePairTest::aLengthEditCannotTurnAPairIntoEdgeFades() '!zeroed.ok' returned FALSE. (fade_in)
+   Loc: [../../tests/src/core/ClipOffsetFadePairTest.cpp(152)]
+```
+
+Two selector mistakes in this session, kept because the exit codes are part of the record: `ctest -R Clip`
+(`test-16-family.log`, exit 8) matches 1000+ names, among them binaries never built in this tree ("Not Run") and
+`NoFfmpegVideoClipsCompileCheck (Failed)`, none of them in this change; and a selector whose pipes were passed as
+`\|` matched nothing (`test-17-family-final.log`, exit 0 with "No tests were found", which proves nothing). The
+19-test selector in `test-18-family-final.log` replaces both.
+
 ## Iteration notes (so the logs above are not the whole story)
 
 - The first form of the fix (commit `596df60a5b`) used a named helper `keepsOffsetFades`; it was green
