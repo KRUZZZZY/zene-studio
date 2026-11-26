@@ -32,3 +32,18 @@ patch revert/reapply, the green rerun (build-3/test-3), the gates and this repor
 - `MidiClip::addSteps()` (MidiClip.cpp:622) and `cloneSteps()` (:630) grow `m_steps` without a bound, so a
   pattern can be grown past what the loader now accepts. Reaching int overflow takes about 10^7 bars of
   interactive growth, so it is not practical, but the two paths do not share a limit. Not changed here.
+
+## Self-check
+- Red/green: with fd5ad97ba0's MidiClip.cpp change reverted, `ctest -R ClipSerialisationTest` EXIT=8
+  (`aMultiBarStepCountSurvivesALoad`: loaded 16, expected 256); with it applied EXIT=0 (test-1.log, test-3.log).
+- Deterministic: the test builds an element, sets a literal `steps` attribute (256, 1024) and compares the
+  saved attribute after `restoreState`. No clock, sleep, thread or random input.
+- Cause and siblings: the only reader of the `steps` attribute is `MidiClip::loadSettings` (MidiClip.cpp:547). The
+  length arithmetic at :174 multiplies `m_steps * ticksPerBar()`; the bound INT_MAX/(2*ticksPerBar()) keeps that and
+  the `cloneSteps` doubling (:630) inside int. `addSteps` (:622) and `cloneSteps` (:630) are unbounded, listed
+  under Other findings; I changed none of them.
+- Collateral: loads of 1..bound are verbatim, as before the original cap (any saved multi-bar pattern loads
+  exactly). Only 0, negative and over-bound values reset to `stepsPerBar()`, which is the old behaviour for 0.
+  No caller legitimately exceeds the bound, since it is the int-overflow limit.
+- ALREADY-FIXED evidence: src/tracks/MidiClip.cpp:547-549 and the tests at
+  tests/src/core/ClipSerialisationTest.cpp:415 and :449.
