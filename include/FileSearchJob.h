@@ -62,6 +62,13 @@ public:
 	//! Callers can connect to the provided signals to interact with the search and its progress.
 	void search(Task task, quint64 generation);
 
+#ifdef LMMS_TESTING
+	//! Test seam: whether a committed search task is still held. The next search() waits for it,
+	//! so a scan whose query the user abandoned shows up here until it is collected or cancelled.
+	//! Compiled out of the shipped build.
+	bool hasActiveSearchForTesting() const { return m_task.valid(); }
+#endif
+
 signals:
 	//! Emitted when the search job has found a matching path.
 	void foundMatch(quint64 generation, const QString& path);
