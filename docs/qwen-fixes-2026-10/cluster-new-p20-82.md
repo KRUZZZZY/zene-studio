@@ -206,6 +206,25 @@ no product change to make):
   no handler, so no sibling command's behaviour or reversibility class moves and
   the `ControlCommandsSnapshot` canary is untouched.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-82
+new-p20-82 > logs/submit-check-1.log 2>&1` — EXIT=0:
+
+```
+PRE-SUBMIT CHECK for new-p20-82
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p20-82.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+No FAIL row is left, and the five ASK items are the ones answered in the Self-check
+above.
+
 ## Other findings
 
 - `docs/MPE.md:164-175` records that a captured scalar *bend* is inaudible on
