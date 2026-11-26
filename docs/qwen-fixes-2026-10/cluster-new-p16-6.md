@@ -148,7 +148,14 @@ Two selector mistakes in this session, kept because the exit codes are part of t
   (product untouched, before any fix) and `test-11-red-v2.log` exit 8 (product change reversed with `git apply -R`,
   exit 0, rebuild exit 0). GREEN: `test-12-green-v2.log` exit 0 after `git apply` exit 0 and rebuild exit 0. Both RED
   runs name the new test and the same assertion; the family runs around them are `test-8-family-v2.log` and
-  `test-13-family-final-v2.log`, both exit 0.
+  `test-13-family-final-v2.log`, both exit 0. Re-run from the committed tree in a later session:
+  `git apply -R …/fix-2.patch` exit 0 + `cmake --build build --target zene ClipOffsetFadePairTest -j4` exit 0 →
+  `test-14-red.log` **exit 8**, `FAIL! … aLengthEditCannotTurnAPairIntoEdgeFades() '!zeroed.ok' returned FALSE.
+  (fade_in)`; then `git apply …/fix-2.patch` exit 0 + the same build exit 0 → `test-15-green.log` **exit 0**, and
+  `test-18-family-final.log` exit 0 with "100% tests passed out of 19".
+- **Registration.** `src/core/ControlCommandsClipEdits.cpp` and `tests/src/core/ClipOffsetFadePairTest.cpp` are both
+  already listed in `tests/fork-sources.txt` (fork-new files), so no registration line was added or needed;
+  `gates-4.log` (`fork-sources` PASS, `all-sources-reproduce` PASS, exit 0) re-checks it on the committed tree.
 - **Deterministic.** No sleeps, no wall-clock, no threads: the test builds its own 400-tick `SampleClip`, drives
   `ControlRegistry::invoke` on the control thread and reads `Clip::clipEdits()` plus the pure function
   `withValidOffsetFades`. No timestamps are involved; nothing runs on the audio thread.
