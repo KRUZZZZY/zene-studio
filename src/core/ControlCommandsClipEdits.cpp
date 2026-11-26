@@ -227,27 +227,16 @@ void insertOffsets(QJsonObject* result, const ClipEdits& out, const ClipEdits& i
 	if (in.fadeInOffsetTicks != 0) { result->insert(QStringLiteral("in_fade_in_offset"), in.fadeInOffsetTicks); }
 }
 
-//! Whether the render uses \p edits' offsets at all: withValidOffsetFades drops a lone offset, or one next to a
-//! zero-length ramp, and then draws both ramps at the clip's edges instead.
-bool keepsOffsetFades(const ClipEdits& edits, tick_t lengthTicks)
-{
-	const ClipEdits kept = withValidOffsetFades(edits, lengthTicks);
-	return kept.fadeInOffsetTicks != 0 || kept.fadeOutOffsetTicks != 0;
-}
-
 /*! An offset fade is a pair (withValidOffsetFades): a fade-out that ends early needs a fade-in that starts where it
  *  ends, or the gain would step there. Refused when \p edits has a lone one or a mismatched one. */
 bool offsetFadesArePaired(const ClipRef& ref, const ClipEdits& before, const ClipEdits& edits, ControlResult* error)
 {
-	const tick_t length = ref.clip->length().getTicks();
+	const ClipEdits kept = withValidOffsetFades(edits, ref.clip->length().getTicks());  // the pair the render will use
 	// Offsets the caller did not touch are not its to answer for (a clip resized after a crossfade is repaired at
-	// render). The pair is those two offsets AND the two ramp lengths though, so a LENGTH edit that would stop the
-	// render using the offsets - a ramp taken to 0 - is the caller's: accepting it stored a pair that renders as the
-	// clip's edge fades, both ramps moved, while the reply still reported the offsets.
-	const bool sameOffsets = edits.fadeInOffsetTicks == before.fadeInOffsetTicks
-		&& edits.fadeOutOffsetTicks == before.fadeOutOffsetTicks;
-	if (sameOffsets && keepsOffsetFades(before, length) == keepsOffsetFades(edits, length)) { return true; }
-	if (withValidOffsetFades(edits, length) == edits) { return true; }
+	// render) - but only while the render still keeps them. The pair is those two offsets AND the two ramp lengths, so
+	// a length taken to 0 drops the WHOLE pair there and draws both ramps at the clip's edges, where the caller meant
+	// to shorten one ramp; that edit is the caller's, and it is refused like a newly lone offset.
+	if (kept == edits || (kept.fadeInOffsetTicks != 0 && edits.fadeInOffsetTicks == before.fadeInOffsetTicks && edits.fadeOutOffsetTicks == before.fadeOutOffsetTicks)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 		QStringLiteral("an offset fade is a pair: set fade_in_offset and fade_out_offset together, both ramps above 0, with "
 			"the fade-in starting where the fade-out ends (fade_in_offset = the clip's length %1 - fade_out_offset); a fade-out "
