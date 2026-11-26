@@ -216,6 +216,13 @@ public:
 	 *  production. */
 	static void setPublicationStartHook( PublicationHook _hook );
 
+	/*! TEST SEAM. The destructor calls this hook once, on the thread that
+	 *  destroys the parameters, before it waits for the readers that still
+	 *  hold a snapshot, so a test can see that the teardown waits for a claim
+	 *  instead of freeing the snapshot underneath its holder. The hook is
+	 *  empty in production. */
+	static void setTeardownHook( PublicationHook _hook );
+
 	/*! TEST SEAM. How many readers hold a published snapshot right now (the
 	 *  audio path, and the seam above). A test uses it to see whether the
 	 *  audio path claimed the snapshot while the publisher was held. */
@@ -316,6 +323,8 @@ private:
 	void rebuildAudioState();
 	void publishAudioState( std::unique_ptr<AudioState> _state );
 	void reclaimRetiredAudioStates();
+	//! The teardown's side: wait until no reader holds a snapshot any more.
+	void drainAudioStateReaders();
 	std::vector<sample_t> takeEnvBuffer( std::size_t _samples );
 
 

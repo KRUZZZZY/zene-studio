@@ -27,6 +27,8 @@
 #include <QDomElement>
 #include <QFileInfo>
 
+#include <thread>
+
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Oscillator.h"
@@ -50,9 +52,11 @@ std::atomic<std::uint64_t> EnvelopeAndLfoParameters::s_frameCounterAtReset { 0 }
 
 namespace
 {
-//! The test seams: the publisher calls them while it publishes a snapshot.
+//! The test seams: the publisher calls them while it publishes a snapshot,
+//! the destructor calls the teardown one before it waits for the readers.
 std::function<void()> g_publicationHook;
 std::function<void()> g_publicationStartHook;
+std::function<void()> g_teardownHook;
 } // namespace
 
 
@@ -628,6 +632,14 @@ void EnvelopeAndLfoParameters::setPublicationStartHook( PublicationHook _hook )
 
 
 
+void EnvelopeAndLfoParameters::setTeardownHook( PublicationHook _hook )
+{
+	g_teardownHook = std::move( _hook );
+}
+
+
+
+
 void EnvelopeAndLfoParameters::publishAudioState( std::unique_ptr<AudioState> _state )
 {
 	_state->version = m_publicationCounter.fetch_add( 1, std::memory_order_relaxed ) + 1;
@@ -669,6 +681,25 @@ void EnvelopeAndLfoParameters::reclaimRetiredAudioStates()
 		delete state;
 	}
 	m_retiredAudioStates.clear();
+}
+
+
+
+
+// A reader holds a snapshot for the length of one fillLevel() call, so the
+// claim that is still out comes back on its own; the wait is for that one
+// period and not for an unbounded writer. The destructor runs on the thread
+// that destroys the parameters, never on the audio path, so it may yield -
+// and it allocates, locks and logs nothing while it waits.
+void EnvelopeAndLfoParameters::drainAudioStateReaders()
+{
+	// the test seam sees the wait before it starts, so a test can hold a claim
+	// and decide on the order of events instead of on a clock.
+	if( g_teardownHook ) { g_teardownHook(); }
+	while( m_audioStateReaders.load(std::memory_order_seq_cst) != 0 )
+	{
+		std::this_thread::yield();
+	}
 }
 
 
