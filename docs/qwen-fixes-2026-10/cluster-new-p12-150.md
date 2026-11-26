@@ -25,6 +25,14 @@ No product code changed and no test was added. Nothing was built or run: the ver
 
 ## Self-check
 
-Filled in after running the completion check; see below.
+- Regression test fail/pass: not applicable. The verdict is FALSE-POSITIVE, there is no product change to revert, and no test was written (`submit_check.py` reported it as a claim-only closure).
+- Determinism: no test was added.
+- Cause and completeness: no fix. The only users of `m_nsf` are `plugins/Nes/Nes.cpp:97`, `:407` and `:425`; the same pattern in `tests/reference/Nes/Nes.cpp` is a frozen reference and untouched.
+- Collateral damage: none, because no product file changed. The fork-sources registration of this report is the only non-doc edit.
+- Code that shows the verdict: `plugins/Nes/Nes.h:62` (constant 0.05), `plugins/Nes/Nes.cpp:97,407,425` (one-pole filter, stable while `m_nsf < 1`), `include/AudioEngine.h:86` (rates up to 192000, giving `m_nsf` = 0.218).
+
+## Commands
+
+- `python3 submit_check.py <worktree> new-p12-150 > logs/submit-1.log 2>&1`: EXIT=0, `RESULT: PASS - submit`. It includes the feature_check gates, all PASS.
 
 Delegation: none. Haiku was unavailable this session. DeepSeek was not used because there were no builds or tests to run, since the verdict needs no product change.
