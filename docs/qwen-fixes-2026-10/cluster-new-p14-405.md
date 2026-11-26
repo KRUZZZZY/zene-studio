@@ -151,15 +151,42 @@ No new files, no control commands, no undo changes, no `src/core/Song*`/`/Record
 
 ## Self-check
 
-- **Verdict backed by evidence** — REAL, table above; both the guard and the surviving stale samples are cited
-  in the product code, and the new test reproduces 0.5-shaped stale samples before the fix.
-- **Test fails without the fix, passes with it** — four runs recorded above (EXIT 8 / EXIT 0 twice, with the
-  product diff reversed in between, `git diff --stat` empty then restored).
-- **Cause-level and complete** — the clear moved, not duplicated; non-zero-input output is unchanged; the
-  interleaved overload and `receive()` are justified as out of scope above.
-- **No collateral damage** — same number of clears per period, no saved data touched, no new limit or check.
-- **Realtime / undo / commands** — no allocation, lock, wait or log added; no undo or control-command change.
-- **Gates** — feature_check RESULT: PASS (table above, EXIT=0).
+Answers to the completion check's five ASK items (`submit_check.py`, `logs/submit-1.log`: 5/5 checks PASS,
+`RESULT: PASS - submit`):
+
+1. **The regression test fails with the product change reverted and passes with it.**
+   Reverted: `git apply -R logs/fix.patch` EXIT=0, rebuild EXIT=0, `ctest -R '^PluginAudioPortsTest$'`
+   **EXIT=8** — `FAIL! : PluginAudioPortsTest::dynamicInplaceZeroInputClearsProcessorInput() 'allSilent'
+   returned FALSE. ()`, `Loc: [../../tests/src/core/PluginAudioPortsTest.cpp(450)]` (`logs/test-red-2.log`).
+   Restored: `git apply logs/fix.patch` EXIT=0, rebuild EXIT=0, same ctest **EXIT=0** — `100% tests passed,
+   0 tests failed out of 1` (`logs/test-green-2.log`). The first RED run against the untouched base is the
+   same failure (`logs/test-red-1.log`, EXIT=8).
+2. **The test is deterministic.** No wall-clock timing, sleeps, threads, sockets or file I/O: one synchronous
+   `Router::process()` call per phase with injected values — channel counts `(2,2)` then `(0,2)`, pins
+   `(0→0)` and `(1→1)`, constant bus samples 0.5 (phase 1) and 0.25/−0.25 (phase 2), and the frame count read
+   once from `Engine::audioEngine()->framesPerPeriod()`. Assertions read `inOut.sample(c, f)` and
+   `inOut.channels()`; the only seam is the router's own `process()` entry point. Four runs this session
+   (RED twice at EXIT=8, GREEN twice at EXIT=0, the family run included) gave identical results.
+3. **The fix is at the cause and complete.** `send()` has exactly one caller, `processNormally()`
+   (`include/AudioPorts.h:842`); `processWithDirectRouting()` never calls it. Siblings checked and left as
+   they are: the interleaved `send()` guard (`:643`) cannot see a zero runtime input count because
+   interleaved settings require static 0/2 counts (`include/AudioPortsSettings.h:190-195`) and
+   `processNormally()` skips `send()` entirely when `settings.inputs == 0`; the planar `receive()` zero-output
+   guard (`:504`) is the documented passthrough and clears no processor buffer. Test coverage spans planar
+   static (1×1, 4×4), interleaved in-place (2×2), dynamic non-in-place and dynamic in-place.
+4. **No collateral damage.** With a non-zero input count the same samples are cleared exactly once and then
+   routed, so the output is bit-identical to before; only the zero-input case changes, from stale to silence.
+   No file format, XML node, saved value, command or limit was touched, so old projects and saved data load
+   exactly as before, and no new check can reject a caller. The whole ctest family passes
+   (`logs/test-green-1.log`, EXIT=0: AudioPortsModelTest, AudioPortsTest, PluginAudioPortsTest,
+   RemotePluginAudioPortsTest).
+5. **ALREADY-FIXED / FALSE-POSITIVE do not apply.** The verdict is FIXED: before the change the guard at
+   `include/AudioPorts.h:431` returned before the function's only clear (then at `:443-444`), and the RED run
+   above reproduced the stale samples.
+
+- **Realtime / undo / commands** — the clear is the same `std::fill_n` moved earlier; no allocation, lock,
+  wait or log added; no undo or control-command change.
+- **Gates** — feature_check `RESULT: PASS`, EXIT=0, all 8 gates PASS (`logs/gate-2.log`, 3 changed files).
 
 ## Other findings
 
