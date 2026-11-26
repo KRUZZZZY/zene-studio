@@ -2,144 +2,138 @@ FIXED
 
 # Cluster new-p21-152
 
-`~EnvelopeAndLfoParameters()` deleted the published snapshot and every retired
-one without ever asking the reader count, so a reader that still held one - the
-audio path inside `fillLevel()`, or the `holdAudioState()` test seam - was left
-with a freed snapshot. The destructor now takes the published snapshot away
-(so a reader that arrives afterwards finds none) and waits until the claims
-that are still out have come back before it frees anything.
+`~EnvelopeAndLfoParameters()` freed the published snapshot and every retired
+one without honouring its own reader count, so a reader that still held one -
+the audio path in `fillLevel()`/`fillLfoLevel()`, or the `holdAudioState()`
+seam - was left on freed memory. Round 1 added a wait for the readers but left
+three defects that the review of round 1 named; round 2 replaces the claim
+protocol and the teardown order and adds deterministic regressions for all
+three.
 
 ## Verdict: REAL
 
 The class states the invariant itself:
 
-- `include/EnvelopeAndLfoParameters.h:298-299` - "How many readers hold a
+- `include/EnvelopeAndLfoParameters.h:315-318` - "How many readers hold a
   published snapshot (the audio thread, and the test seam above). A snapshot is
   freed only when this is zero."
 - The writer path honours it: `reclaimRetiredAudioStates()`
-  (`src/core/EnvelopeAndLfoParameters.cpp:665-672`) frees a retired snapshot
-  only when `m_audioStateReaders` is 0.
-- The reader path is built around it: `acquireAudioState()` raises the count
-  before it loads the pointer (`src/core/EnvelopeAndLfoParameters.cpp:740`),
-  `releaseAudioState()` lowers it after the read (`:749`). `fillLevel()` claims
-  at `:362` and gives the claim back on both of its exits (`:374`, `:405`);
-  the seam claims in `holdAudioState()` (`:755-761`).
+  (`src/core/EnvelopeAndLfoParameters.cpp:686-695`) frees a retired snapshot only
+  when no reader is counted.
+- The reader path claims before it reads and releases after
+  (`acquireAudioState()`, `:762-792`; `releaseAudioState()`, `:795-798`), and
+  `fillLevel()` holds the claim across `fillLfoLevel()` and the envelope loop
+  (`:372`, `:424`).
+- Before round 1 the destructor was the one path that ignored the count:
+  `delete m_audioState.exchange(nullptr);` plus a `delete` per retired snapshot.
+  That is the use-after-free the finding describes; the regression reproduces
+  it (`logs/test-1-red-seam.log`, `logs/test-3-red-after-reverse.log`).
 
-Before the fix the destructor was the one path that ignored the count
-(`src/core/EnvelopeAndLfoParameters.cpp:205-212`, the code the finding points
-at):
+Reachability, stated precisely: a track deletion destroys its instrument and
+therefore these parameters on the control thread while the engine exists
+(`TrackContainerView::deleteTrackView()`, `src/gui/editors/TrackContainerView.cpp:462-464`),
+and that path holds the engine change lock that parks the render period
+(`AudioEngine::renderNextPeriod()`, `src/core/AudioEngine.cpp:1224`; the mutex
+is a `std::recursive_mutex`, `include/AudioEngine.h:994`). The class itself
+requires neither the lock nor a drained count, so it cannot rely on that; the
+teardown now makes its own invariant true.
 
-```cpp
-// The published snapshots: the current one and the retired ones a reader
-// may still hold. The object is going away, so no reader may hold them.
-delete m_audioState.exchange(nullptr);
-for (AudioState* state : m_retiredAudioStates)
-{
-    delete state;
-}
-```
+## Round 1 defects that the review named, and what round 2 does about them
 
-That is a use-after-free for a reader that claimed a snapshot before the free:
-`fillLevel()` then reads `state->pahdEnv` / `state->rEnv` / `state->sustainLevel`
-out of freed memory (`:380-405`), and the seam's documentation says exactly
-what must not happen - "while a snapshot is held, the parameters it carries
-must not be freed underneath the holder"
-(`include/EnvelopeAndLfoParameters.h:192-199`).
-
-Reachability, stated precisely:
-
-- Deleting a track destroys its instrument and therefore these parameters on
-  the control thread while the engine exists:
-  `TrackContainerView::deleteTrackView()` (`src/gui/editors/TrackContainerView.cpp:462-464`)
-  runs `requestChangeInModel(); delete t; doneChangeInModel();`.
-- That lock is what parks the render period: `AudioEngine::renderNextPeriod()`
-  takes the same `m_changeMutex` for the whole period
-  (`src/core/AudioEngine.cpp:1224`; the mutex is a `std::recursive_mutex`,
-  `include/AudioEngine.h:994`), and freeing render-visible memory under it is
-  the documented rule at `src/core/AudioEngine.cpp:725`.
-- So on *that* path the audio thread is parked when the frees happen. But the
-  class neither requires that lock nor checks it, and the destructor itself
-  took neither the lock nor the reader count: a caller that destroys the
-  parameters without the engine lock, and any holder of the seam, gets a freed
-  snapshot. The destructor is the only place that breaks the invariant it
-  documents, and the wait added here is what makes the invariant true for
-  every caller.
-
-The regression proves the violation without a race: while the seam holds a
-snapshot, the destruction of the parameters completes instead of waiting, so
-the snapshot is freed underneath its holder (RED: `test-1-red.log`, and again
-after the product change was reverted: `test-3-red-after-reverse.log`).
+1. **A null snapshot leaked a claim, and the wait then hung.** Round 1 raised
+   the count and only then loaded the pointer, so an accessor that saw null
+   returned without giving the claim back (`PAHD_Frames()`, `releaseFrames()`,
+   `getLfo*Frames()`, `getLfoUserWave()`, `holdAudioState()`, and the null
+   branch of `fillLevel()`); the destructor's wait could never finish.
+   Round 2: `acquireAudioState()` raises the count only while the snapshot is
+   open, and gives the claim back itself when the load finds none
+   (`src/core/EnvelopeAndLfoParameters.cpp:762-792`). Every caller now sees
+   null *with no claim held*, and `fillLevel()`'s null branch no longer releases
+   anything (`:379-388`). The count is one value: a high `ClosedBit` marks a
+   closed snapshot and the low bits count readers
+   (`include/EnvelopeAndLfoParameters.h:348-352`).
+2. **The destructor freed the LFO shape cache before it drained.**
+   `fillLfoLevel()` reads and rebuilds `m_lfoShapeData` (`:340-360`) while it
+   holds a snapshot, so round 1 freed an array a live reader was using.
+   Round 2 reorders the teardown: close, exchange to null, wait, free the
+   snapshots, then (after the disconnects) free the cache
+   (`src/core/EnvelopeAndLfoParameters.cpp:189-225`). Nothing a reader touches
+   is freed before the wait.
+3. **The holder's release was not the last touch of the object, and the test
+   did not prove the wait.** `releaseHeldAudioState()` decremented first and
+   then wrote `m_heldAudioState`, so a teardown that saw zero could free the
+   object before that write. Round 2 clears the field first and releases last
+   (`:814-822`). The regression now asserts that the teardown reached the wait,
+   that nothing was freed before it, and that destruction has not completed
+   while the claim is still held (see the test matrix).
 
 ## The fix
 
-`src/core/EnvelopeAndLfoParameters.cpp:205-215` (and the helper at `:693-707`):
+`src/core/EnvelopeAndLfoParameters.cpp:189-225` (destructor):
 
 ```cpp
-AudioState * const published = m_audioState.exchange(nullptr);
+closeAudioState();
+AudioState * const published = m_audioState.exchange( nullptr );
 drainAudioStateReaders();
 delete published;
-for (AudioState* state : m_retiredAudioStates)
-{
-    delete state;
-}
+for (AudioState* state : m_retiredAudioStates) { delete state; }
 m_retiredAudioStates.clear();
+if (g_teardownHook) { g_teardownHook(TeardownStage::SnapshotsFreed); }
+// ... model disconnects ...
+delete[] m_lfoShapeData;
+if (g_teardownHook) { g_teardownHook(TeardownStage::CacheFreed); }
 ```
 
-```cpp
-void EnvelopeAndLfoParameters::drainAudioStateReaders()
-{
-    if( g_teardownHook ) { g_teardownHook(); }
-    while( m_audioStateReaders.load(std::memory_order_seq_cst) != 0 )
-    {
-        std::this_thread::yield();
-    }
-}
-```
+- `closeAudioState()` (`:714-717`) sets the closed bit, so no reader can take a
+  new claim while the teardown waits. Without it a claim taken after the wait
+  saw zero would let the free happen underneath that reader.
+- `drainAudioStateReaders()` (`:727-737`) reports `WaitingForReaders` and waits
+  for the count part to reach zero. A claim is out for one `fillLevel()` call
+  at most, so the wait is bounded by that call; it runs on the destroying
+  thread, never on the audio path, and allocates, locks and logs nothing.
+- The claim protocol (`:762-792`) is a lock-free compare-exchange loop that
+  retries only against another claim, never against the publisher, and never
+  allocates.
+- The audio path gained one null function-pointer test
+  (`if (s_lfoCacheProbe != nullptr) { s_lfoCacheProbe(); }`, `:340`), the same
+  pattern `TempoMap` uses for its probes. Nothing else on the audio path
+  changed: `fillLfoLevel()`, `fillLevel()`, `acquireAudioState()` and
+  `releaseAudioState()` still do not allocate, lock, wait or log.
 
-- The exchange first, so a reader that arrives during the teardown loads null
-  and gives its claim back at once; this is the same order the class already
-  used and the same one the `fillLevel()` null branch was written for
-  (`src/core/EnvelopeAndLfoParameters.cpp:368-375`).
-- Then the wait. A claim is out for the length of one `fillLevel()` call, so
-  the wait is bounded by that claim, not by the writer. It runs on the thread
-  that destroys the parameters, never on the audio path; it allocates, locks
-  and logs nothing.
-- The test seam `setTeardownHook()` (`include/EnvelopeAndLfoParameters.h:219-224`,
-  definition `src/core/EnvelopeAndLfoParameters.cpp:639-642`) reports the wait
-  before it starts, so the regression decides on the order of events instead
-  of on a clock. Empty in production.
-- The seam comment of `detachAudioState()` was corrected: it takes the
-  snapshots away the way the destructor does, but - unlike the destructor - it
-  does not wait, and its tests call it where no claim is out
-  (`src/core/EnvelopeAndLfoParameters.cpp:778-791`).
+Seam declarations: `TeardownStage` and `setTeardownHook()`
+(`include/EnvelopeAndLfoParameters.h:223-235`), `setLfoCacheProbe()`
+(`:241`), `audioStateReaders()` now masks the closed bit (`:246-249`).
 
-No audio-thread code changed. `acquireAudioState()`, `releaseAudioState()`,
-`fillLevel()`, `publishAudioState()` and `reclaimRetiredAudioStates()` are
-untouched, so nothing on the audio path allocates, frees, locks, waits or logs
-because of this change.
+Sibling check: `reclaimRetiredAudioStates()` still tests the raw count. It is
+only reached from `publishAudioState()`, which the destructor never calls after
+`closeAudioState()`, so on every reachable state the raw value and the count
+part agree there; it was left untouched to keep the diff to the teardown and
+the claim.
 
 ## Test matrix
 
 | Path | Covered by |
 | --- | --- |
-| Normal | `EnvelopeAndLfoParametersTest` existing slots (claim/publication/`fillLevel`, shape cache, user wave, LFO phase) plus the new slot, which drives claim, publication and teardown in that order |
-| Failure (the bug) | `theDestructorWaitsForTheReaderThatHoldsASnapshot`: a claim is held, the parameters are destroyed on another thread; without the wait the destructor reports nothing and completes while the claim is out |
-| Exhaustion | no claim out: the drain loop is left immediately - every other `EnvelopeAndLfoParameters` destruction in the suite (and the app) takes that path; no spin, no delay |
-| Reconfiguration | the same slot publishes with `updateSampleVars()` while the claim is out, so the held snapshot is *retired* and the destructor has to free both the published and the retired one after the wait |
-| Audio-thread constraints | the destructor and the helper run on the destroying thread only; the audio path is unchanged; `feature_check` complexity/file-length/tautology gates PASS |
-| Supported platforms | no platform-specific API (`std::this_thread::yield` is C++11, C++20 here); the header change rebuilt `zene` and five test targets |
+| Normal | the existing slots (claim/publication/`fillLevel`, shape cache, user wave, LFO phase, `theAudioPathDoesNotWaitForAPublisher`) plus the warm `fillLevel()` of the cache slot |
+| Failure (the bug) | `theDestructorWaitsForTheReaderThatHoldsASnapshot`: a claim is held (the held snapshot is retired by a publication), the parameters are destroyed on another thread; the teardown must report the wait, must not have freed a snapshot or the cache, and must not have completed while the claim is held |
+| Exhaustion / null snapshot | `aReaderThatFindsNoSnapshotLeavesNoClaimBehind`: with the snapshot detached, every accessor answers and leaves the count at 0, then the object is destroyed on another thread and joined - a leaked claim would hang here |
+| Reconfiguration | the same failure slot publishes with `updateSampleVars()` while the claim is out, so the destructor must free the retired snapshot too, and only after the wait |
+| In-flight audio reader and the cache | `theDestructorKeepsTheLfoCacheForAReaderThatIsInsideFillLevel`: the probe pins `fillLfoLevel()` before it uses the cache, the teardown starts while that reader holds its claim, and the test asserts the wait came first, that the cache was not freed, and that the reader finishes normally once it is let go |
+| Audio-thread constraints | the claim is a lock-free CAS loop, the probe is one null-pointer test, the teardown runs on the destroying thread; `feature_check` complexity/file-length/tautology gates PASS |
+| Supported platforms | no platform-specific code (`std::atomic<int>`, `std::this_thread::yield`, `std::function` are C++20 and Qt-version independent); the header change rebuilt `zene` and five test targets. Only Linux was run - see Self-check |
 
 ## Exact commands and exit codes
 
 Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-152`.
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-152.r1/logs`. The
-seam was committed first (`fd5c55fba7 test-seam(new-p21-152)`) so that the
-reverse-patch run is a behavioural failure and not a build failure.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-152.r2/logs`. The
+seam (staged teardown hook, audio-path probe) is committed first
+(`b377404d9c test-seam(new-p21-152)`) so that the reverse-patch run is a
+behavioural failure and not a build failure.
 
 | Phase | Exact command | Exit |
 | --- | --- | ---: |
-| RED build (seam only) | `cmake --build build --target EnvelopeAndLfoParametersTest -j4 > .../logs/build-1-red.log 2>&1; echo EXIT=$?` | 0 |
-| RED run | `cd build/tests && ctest -R '^EnvelopeAndLfoParametersTest$' --output-on-failure > .../logs/test-1-red.log 2>&1; echo EXIT=$?` | 8 |
+| RED build (seam + tests, no fix) | `cmake --build build --target EnvelopeAndLfoParametersTest -j4 > .../logs/build-1-seam.log 2>&1; echo EXIT=$?` | 0 |
+| RED run | `cd build/tests && ctest -R '^EnvelopeAndLfoParametersTest$' --output-on-failure > .../logs/test-1-red-seam.log 2>&1; echo EXIT=$?` | 8 |
 | GREEN build | `cmake --build build --target EnvelopeAndLfoParametersTest -j4 > .../logs/build-2-green.log 2>&1; echo EXIT=$?` | 0 |
 | GREEN run | `ctest -R '^EnvelopeAndLfoParametersTest$' --output-on-failure > .../logs/test-2-green.log 2>&1; echo EXIT=$?` | 0 |
 | Save product patch | `git diff -- src/core/EnvelopeAndLfoParameters.cpp include/EnvelopeAndLfoParameters.h > .../logs/fix.patch; echo SAVE_EXIT=$?` | 0 |
@@ -153,19 +147,18 @@ reverse-patch run is a behavioural failure and not a build failure.
 | Family tests | `cd build/tests && ctest -R '^(EnvelopeAndLfoParametersTest\|LfoControllerUserWaveTest\|ModulationLayerTest\|ModulationRateTest\|SamplerEnvelopeTest)$' --output-on-failure > .../logs/test-5-family.log 2>&1; echo EXIT=$?` | 0 |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/feature-check-1.log 2>&1; echo EXIT=$?` | 0 |
 
-RED output (`test-1-red.log`, and the same line in
-`test-3-red-after-reverse.log`):
+The RED output is the same in both failing runs
+(`test-1-red-seam.log`, `test-3-red-after-reverse.log`):
 
 ```
-FAIL!  : EnvelopeAndLfoParametersTest::theDestructorWaitsForTheReaderThatHoldsASnapshot() 'waiting' returned FALSE. (the destructor freed the published snapshot while a reader still held it)
+FAIL!  : ...::theDestructorWaitsForTheReaderThatHoldsASnapshot() '!freedBeforeWait...' returned FALSE.
+FAIL!  : ...::aReaderThatFindsNoSnapshotLeavesNoClaimBehind() Compared values are not the same
+FAIL!  : ...::theDestructorKeepsTheLfoCacheForAReaderThatIsInsideFillLevel() 'cacheKept' returned FALSE.
 0% tests passed, 1 tests failed out of 1
 ```
 
-GREEN output (`test-2-green.log`, `test-4-green-reapply.log`):
-`100% tests passed out of 1`. Family output (`test-5-family.log`):
-`100% tests passed out of 5` (`EnvelopeAndLfoParametersTest`,
-`LfoControllerUserWaveTest`, `ModulationLayerTest`, `ModulationRateTest`,
-`SamplerEnvelopeTest`).
+GREEN runs report `100% tests passed out of 1`; the family reports
+`100% tests passed out of 5`.
 
 ## Gates
 
@@ -184,71 +177,74 @@ PASS  file-length             no new item in your files
 RESULT: PASS
 ```
 
-Registration: `tests/upstream-modifications.txt` lines 6157-6158 name
-`include/EnvelopeAndLfoParameters.h` and `src/core/EnvelopeAndLfoParameters.cpp`
-for this cluster with the regression slot; the test file is fork-new and is
-already in `tests/fork-sources.txt:2829`.
+Registration: `tests/upstream-modifications.txt` names both changed header and
+source for this cluster (the round-2 lines are the last two entries for these
+files); the test file is fork-new and is in `tests/fork-sources.txt:2829`.
 
 ## Self-check
 
 - **The regression fails with the product change reverted and passes with it.**
-  Reverting only the product diff (`fix.patch`, the destructor change) and
-  rebuilding gave `ctest` EXIT=8 with the `FAIL!` line quoted above
+  Reverting the round-2 product diff (`fix.patch`) and rebuilding gave `ctest`
+  EXIT=8 with the three `FAIL!` lines above
   (`test-3-red-after-reverse.log`); reapplying it and rebuilding gave
   `100% tests passed` with EXIT=0 (`test-4-green-reapply.log`). The first RED,
   before the fix existed, was the same failure with EXIT=8
-  (`test-1-red.log`).
-- **The test is deterministic.** It uses the seam `holdAudioState()` to stand in
-  for the audio path, destroys the parameters on a second thread, and learns
-  from `setTeardownHook()` that the destructor reached the wait; the wait is
-  then over because the claim is given back. There is no sleep, no clock, no
-  deadline: without the wait the destructor reports nothing and completes, which
-  ends the same loop, and the assertion fails. `fillLevel()` is never called on
-  a freed snapshot in the failing run: the slot returns before it touches the
-  holder again.
-- **The fix is at the cause and complete.** The cause is the destructor freeing
-  under a live claim. Every other free of a snapshot goes through
-  `reclaimRetiredAudioStates()` (`:665-672`), which already checks the count, and
-  `detachAudioState()` (`:783-791`) is a test seam documented as not waiting. All
-  readers are covered by the one count: `fillLevel()` (`:362`-`:400`), the seam
-  (`:755-761`), and the frame accessors `PAHD_Frames()` / `releaseFrames()` /
-  `getLfo*Frames()` / `getLfoUserWave()`, which all claim and release around a
-  single read. Nothing else in the class frees a snapshot.
+  (`test-1-red-seam.log`). The reversal is not "the hook is no longer called":
+  the hook still fires (the wait is still reported), and the failures are the
+  order of the frees, the leaked claim, and the cache freed under a live
+  reader.
+- **The test is deterministic: no wall clock, no sleeps, no race.** The claim is
+  held by the seam `holdAudioState()`, the reader is pinned inside
+  `fillLfoLevel()` by the `setLfoCacheProbe()` probe and released by a plain
+  atomic handshake, and the order of the teardown is reported by
+  `setTeardownHook()` stages. The wait loops end on a flag the destructor
+  itself sets, and on a destructor without the wait the object is gone, which
+  ends the loop too - no deadline is needed in either direction. The last claim
+  is released with `releaseHeldAudioState()`, whose write now happens before
+  the decrement (`src/core/EnvelopeAndLfoParameters.cpp:814-822`), so the
+  teardown cannot free the object under the holder's last write.
+- **The fix is at the cause and complete: every caller and sibling checked.**
+  The cause is the free without a drained count, on a snapshot a reader may
+  hold. Every accessor of the snapshot was audited to leave no claim behind on
+  a null return: `fillLevel()` (`:372-388`), `holdAudioState()` (`:803-810`),
+  `PAHD_Frames()` (`:845-852`), `releaseFrames()` (`:857-864`),
+  `getLfoPredelayFrames()`, `getLfoAttackFrames()`,
+  `getLfoOscillationFrames()`, `getLfoUserWave()` - all of them now get null
+  only when no claim was taken, because `acquireAudioState()` balances it.
+  Nothing else frees a snapshot or the cache: `reclaimRetiredAudioStates()`
+  (writer side, checks the count), `detachAudioState()` (test seam, documented
+  as not waiting), and the destructor (now ordered close, wait, free).
 - **No collateral damage.** No save/load path, model default, validator, limit
-  or command changed; old projects load exactly as before (the DOM attribute
-  code is untouched). The drain runs only in the destructor and returns at once
-  when the count is zero, which is the state of every destruction in the app
-  when the engine is parked by the change lock. The destructor does not take a
-  new lock, so it cannot deadlock against teardown paths that already hold the
-  engine's change lock (`TrackContainerView.cpp:462-464`).
-- **Nothing new on the audio thread.** The destructor and
-  `drainAudioStateReaders()` are control-thread only; the audio path's
-  `acquireAudioState()`/`releaseAudioState()`/`fillLevel()` are byte-for-byte
-  unchanged. No command was added, so the ControlCommandsSnapshot canary is
-  untouched.
+  or command changed, so old projects load exactly as before. The count carries
+  the closed bit only during destruction, and `audioStateReaders()` masks it, so
+  the seam and the publication path keep their meaning. The destructor takes no
+  new lock, so it cannot deadlock against the teardown paths that already hold
+  the engine change lock (`TrackContainerView.cpp:462-464`), and the wait is
+  bounded by one render period.
+- **Nothing new on the audio thread.** The audio path gained one null
+  function-pointer test; the claim loop is lock-free and bounded. No command was
+  added, so the ControlCommandsSnapshot canary is untouched, and no undo path
+  changed.
+- **If the verdict were ALREADY-FIXED or FALSE-POSITIVE:** it is FIXED, so this
+  item does not apply; the evidence is the "Verdict: REAL" section with the
+  invariant (`include/EnvelopeAndLfoParameters.h:315-318`) and the code that
+  broke it.
 - **Registration and gates** pass as quoted above.
-- **If the verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended
-  contract that shows it.** The verdict is FIXED, so this item does not apply;
-  the REAL evidence is under "Verdict: REAL" - the documented invariant at
-  `include/EnvelopeAndLfoParameters.h:298-299`, the writer path that honours it
-  at `src/core/EnvelopeAndLfoParameters.cpp:665-672`, the reader protocol at
-  `:740` and `:749`, and the destructor that broke it at `:205-212` before this
-  change.
+- **Platforms.** The box is Linux only, so macOS and Windows were not run; the
+  change uses no platform API, only `std::atomic<int>`,
+  `std::this_thread::yield` and `std::function`, which are C++20 standard and
+  already used in this file and in `TempoMap`. This is stated as unverified for
+  those platforms rather than claimed.
 - **Local TSan does not run on this box**, so the ordering is argued from the
-  code: every reader count access is `seq_cst`, the claim is raised before the
-  pointer load and lowered after the read, and the destructor's wait is
-  therefore a deadlock-free quiescence wait for claims that a bounded
-  `fillLevel()` call gives back on its own. A reader that *starts* after the
-  destructor's exchange loads null and dereferences nothing; a reader that
-  starts after the destructor's last check is the object-lifetime problem every
-  teardown of a live model has, which the engine's change lock
-  (`AudioEngine.cpp:1224`) and the caller (`TrackContainerView.cpp:462-464`)
-  own - not this class.
+  code: every access to the count is `seq_cst`, the claim is a
+  compare-exchange that sees the closed bit, and the wait only ends when the
+  count part is zero with the closed bit set, after which no claim can be
+  taken. A reader that arrives after the close loads null, takes no claim and
+  touches no snapshot.
 
 ## Other findings
 
-- `EnvelopeAndLfoParametersTest.cpp` has no case for the destructor's retired
-  list growing past one entry while several claims are out; the new slot covers
-  one claim over one publication, which is the shape of the bug.
-- `detachAudioState()` still frees without waiting; it is a test seam and every
-  caller uses it with no claim out, so it was left as it is and documented.
+- `detachAudioState()` still frees the snapshot without waiting; it is a test
+  seam used only where no claim is out, and its comment now says so.
+- `reclaimRetiredAudioStates()` keeps the raw count test; reachable only from
+  the writer side, which never runs after `closeAudioState()`.

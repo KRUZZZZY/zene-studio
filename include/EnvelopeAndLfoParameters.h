@@ -245,7 +245,7 @@ public:
 	 *  audio path claimed the snapshot while the publisher was held. */
 	int audioStateReaders() const
 	{
-		return m_audioStateReaders.load(std::memory_order_seq_cst);
+		return m_audioStateReaders.load(std::memory_order_seq_cst) & ~ClosedBit;
 	}
 
 public slots:
@@ -313,7 +313,9 @@ private:
 	//! built from one of them can be recognised as stale.
 	std::atomic<std::uint64_t> m_publicationCounter;
 	//! How many readers hold a published snapshot (the audio thread, and the
-	//! test seam above). A snapshot is freed only when this is zero.
+	//! test seam above), with ClosedBit set once the teardown has begun. A
+	//! snapshot is freed only when the count part is zero and no new claim can
+	//! be taken any more.
 	mutable std::atomic<int> m_audioStateReaders;
 	//! The published snapshots that may still be held by a reader.
 	std::vector<AudioState*> m_retiredAudioStates;
@@ -340,7 +342,13 @@ private:
 	void rebuildAudioState();
 	void publishAudioState( std::unique_ptr<AudioState> _state );
 	void reclaimRetiredAudioStates();
-	//! The teardown's side: wait until no reader holds a snapshot any more.
+	//! The high bit of m_audioStateReaders: set once the teardown has begun, so
+	//! that no new reader can claim a snapshot while the readers that still
+	//! hold one are waited for. The low bits count those readers.
+	constexpr static int ClosedBit = 1 << 30;
+	//! The teardown's side: refuse new claims, then wait until no reader holds
+	//! a snapshot any more.
+	void closeAudioState();
 	void drainAudioStateReaders();
 	std::vector<sample_t> takeEnvBuffer( std::size_t _samples );
 

@@ -188,6 +188,23 @@ EnvelopeAndLfoParameters::EnvelopeAndLfoParameters(
 
 EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 {
+	// The teardown closes the snapshot first - from here on no reader can claim
+	// one - and waits for the readers that still hold one before anything they
+	// use is freed: the published snapshot, the retired ones, the LFO shape
+	// cache that fillLfoLevel() reads and rebuilds, and the models. A reader is
+	// inside fillLevel() for one period at most and gives its claim back on its
+	// own, so the wait is bounded by that period and not by a writer.
+	closeAudioState();
+	AudioState * const published = m_audioState.exchange( nullptr );
+	drainAudioStateReaders();
+	delete published;
+	for (AudioState* state : m_retiredAudioStates)
+	{
+		delete state;
+	}
+	m_retiredAudioStates.clear();
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::SnapshotsFreed ); }
+
 	m_predelayModel.disconnect( this );
 	m_attackModel.disconnect( this );
 	m_holdModel.disconnect( this );
@@ -204,20 +221,6 @@ EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 
 	delete[] m_lfoShapeData;
 	if( g_teardownHook ) { g_teardownHook( TeardownStage::CacheFreed ); }
-
-	// The published snapshots: the current one and the retired ones a reader
-	// may still hold. Taking the pointer away tells a reader that arrives now
-	// that there is no snapshot any more; the readers that claimed one before
-	// that are waited for, so no snapshot is freed underneath its holder.
-	AudioState * const published = m_audioState.exchange(nullptr);
-	drainAudioStateReaders();
-	delete published;
-	for (AudioState* state : m_retiredAudioStates)
-	{
-		delete state;
-	}
-	m_retiredAudioStates.clear();
-	if( g_teardownHook ) { g_teardownHook( TeardownStage::SnapshotsFreed ); }
 
 	instances()->remove( this );
 
@@ -368,17 +371,17 @@ void EnvelopeAndLfoParameters::fillLevel( float * _buf, f_cnt_t _frame,
 	// published parameter snapshot, which the writer hands over atomically.
 	const AudioState * const state = acquireAudioState();
 
-	// The destructor takes the published snapshot away before the object is
-	// gone, so a late audio-path call can find none. It still fills the whole
-	// period with a defined level and gives its claim back: the caller's
-	// buffer is never left unwritten.
+	// The teardown closes the snapshot before the object is gone, so a late
+	// audio-path call can find none. Such a call holds no claim - the claim and
+	// the snapshot are taken together - so it gives none back; it still fills
+	// the whole period with a defined level, so the caller's buffer is never
+	// left unwritten.
 	if( state == nullptr )
 	{
 		for( f_cnt_t offset = 0; offset < _frames; ++offset )
 		{
 			_buf[offset] = 0.0f;
 		}
-		releaseAudioState();
 		return;
 	}
 
@@ -705,6 +708,17 @@ void EnvelopeAndLfoParameters::reclaimRetiredAudioStates()
 
 
 
+// The teardown refuses new claims before it waits. Without that, a reader
+// could raise the count after the wait saw zero, and the snapshot would be
+// freed underneath it.
+void EnvelopeAndLfoParameters::closeAudioState()
+{
+	m_audioStateReaders.fetch_or( ClosedBit, std::memory_order_seq_cst );
+}
+
+
+
+
 // A reader holds a snapshot for the length of one fillLevel() call, so the
 // claim that is still out comes back on its own; the wait is for that one
 // period and not for an unbounded writer. The destructor runs on the thread
@@ -715,7 +729,7 @@ void EnvelopeAndLfoParameters::drainAudioStateReaders()
 	// the test seam sees the wait before it starts, so a test can hold a claim
 	// and decide on the order of events instead of on a clock.
 	if( g_teardownHook ) { g_teardownHook( TeardownStage::WaitingForReaders ); }
-	while( m_audioStateReaders.load(std::memory_order_seq_cst) != 0 )
+	while( ( m_audioStateReaders.load( std::memory_order_seq_cst ) & ~ClosedBit ) != 0 )
 	{
 		std::this_thread::yield();
 	}
@@ -747,13 +761,32 @@ std::vector<sample_t> EnvelopeAndLfoParameters::takeEnvBuffer( std::size_t _samp
 // the writer from freeing a snapshot that is still in use.
 const EnvelopeAndLfoParameters::AudioState* EnvelopeAndLfoParameters::acquireAudioState() const noexcept
 {
-	// The claim of the published snapshot is a fixed number of atomic
-	// operations: it never waits for the publisher, it never retries and it
-	// never allocates. The reader count is raised before the snapshot is read,
-	// so the publisher cannot free a snapshot that this reader is about to
-	// use: it either sees the count, or this reader reads the new snapshot.
-	m_audioStateReaders.fetch_add( 1, std::memory_order_seq_cst );
-	return m_audioState.load( std::memory_order_seq_cst );
+	// The claim of the published snapshot is a bounded number of atomic
+	// operations: it never waits for the publisher, it never retries on a
+	// snapshot and it never allocates. The reader count is raised before the
+	// snapshot is read, so the publisher cannot free a snapshot that this
+	// reader is about to use: it either sees the count, or this reader reads
+	// the new snapshot.
+	//
+	// The count is only raised while the teardown has not begun: a claim taken
+	// after it began could not be told apart from one the teardown is waiting
+	// for. A reader that arrives then gets no snapshot - and no claim, so it
+	// has nothing to give back.
+	int count = m_audioStateReaders.load( std::memory_order_seq_cst );
+	while( ( count & ClosedBit ) == 0 )
+	{
+		if( m_audioStateReaders.compare_exchange_weak( count, count + 1,
+					std::memory_order_seq_cst, std::memory_order_seq_cst ) )
+		{
+			const AudioState * const state = m_audioState.load( std::memory_order_seq_cst );
+			if( state != nullptr ) { return state; }
+			// no snapshot published: the claim is given back here, so a caller
+			// that sees null holds no claim and gives none back
+			releaseAudioState();
+			return nullptr;
+		}
+	}
+	return nullptr;
 }
 
 
@@ -780,11 +813,11 @@ bool EnvelopeAndLfoParameters::holdAudioState()
 
 void EnvelopeAndLfoParameters::releaseHeldAudioState()
 {
-	if( m_heldAudioState != nullptr )
-	{
-		releaseAudioState();
-		m_heldAudioState = nullptr;
-	}
+	// The claim is given back last: the teardown that sees the count drop to
+	// zero may free the object, so nothing of the holder may come after it.
+	const AudioState * const held = m_heldAudioState;
+	m_heldAudioState = nullptr;
+	if( held != nullptr ) { releaseAudioState(); }
 }
 
 
@@ -793,8 +826,9 @@ void EnvelopeAndLfoParameters::releaseHeldAudioState()
 // The published snapshot and the retired ones are taken away the way the
 // destructor takes them - the pointer is exchanged to null first - so a test
 // can drive the audio path when no snapshot is published. Unlike the
-// destructor this seam does not wait for a reader: its tests call it where no
-// claim is out.
+// destructor this seam neither closes the snapshot nor waits for a reader: a
+// late claim finds null and gives its claim back in acquireAudioState(), and
+// the seam is only used where no claim is out.
 void EnvelopeAndLfoParameters::detachAudioState()
 {
 	delete m_audioState.exchange( nullptr );
