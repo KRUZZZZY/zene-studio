@@ -180,6 +180,28 @@ bool namesOpenProject(const QString& outPath)
 	return !project.isEmpty() && BounceInPlace::namesTheSameFile(project, outPath);
 }
 
+/*! Puts the previous output that installPreparedOutput kept aside back where it was, and forgets
+ *  it only once it is really back. A restore that does not happen keeps backupPath and
+ *  replacedPrevious: that file IS the previous output and this value object is the only record of
+ *  its name, so clearing them leaves the take under a name nobody knows. @a error receives the name
+ *  it is still under. Returns true when there was nothing to restore, or it was restored.
+ */
+bool restorePreviousOutput(BounceInPlace::PreparedRender* prepared, QString* error)
+{
+	if (!prepared->replacedPrevious) { return true; }
+	if (!QFile::rename(prepared->backupPath, prepared->outputPath))
+	{
+		if (error != nullptr)
+		{
+			*error = QStringLiteral("the previous output is still at '%1'").arg(prepared->backupPath);
+		}
+		return false;
+	}
+	prepared->replacedPrevious = false;
+	prepared->backupPath.clear();
+	return true;
+}
+
 //! Everything that can refuse, checked before anything is written (SPEC A16: a
 //! refusal leaves no file behind). Empty when the request is usable.
 QString validateRequest(const std::vector<Track*>& tracks, const QString& outPath)
@@ -418,35 +440,6 @@ BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& 
 	if (!result.ok) { *error = result.error; }
 	return result;
 }
-
-namespace
-{
-
-/*! Puts the previous output that installPreparedOutput kept aside back where it was, and forgets
- *  it only once it is really back. A restore that does not happen keeps backupPath and
- *  replacedPrevious: that file IS the previous output and this value object is the only record of
- *  its name, so clearing them leaves the take under a name nobody knows. @a error receives the
- *  reason and the name it is still under. Returns true when there was nothing to restore, or it
- *  was restored.
- */
-bool restorePreviousOutput(BounceInPlace::PreparedRender* prepared, QString* error)
-{
-	if (!prepared->replacedPrevious) { return true; }
-	if (QFile::rename(prepared->backupPath, prepared->outputPath))
-	{
-		prepared->replacedPrevious = false;
-		prepared->backupPath.clear();
-		return true;
-	}
-	if (error != nullptr)
-	{
-		*error = QStringLiteral("the previous output could not be put back and is still at '%1'")
-			.arg(prepared->backupPath);
-	}
-	return false;
-}
-
-} // namespace
 
 bool BounceInPlace::installPreparedOutput(PreparedRender* prepared, QString* error)
 {
