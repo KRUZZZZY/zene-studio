@@ -296,6 +296,57 @@ private slots:
 		QVERIFY(!subject->clipEdits().hasAudioLoop());
 	}
 
+	//! BUG new-p16-326: a loop is checked against the clip's trimmed window [sourceIn, sourceOut), not the whole file.
+	//! The clip is trimmed to source ticks 16..48 of the 64-tick staircase; a loop reaching past tick 48 (still inside
+	//! the file) or starting before tick 16 would play audio the trim excluded.
+	void aLoopOutsideTheTrimmedWindowIsRefused()
+	{
+		SampleClip* subject = buildTrimmed();
+		const QString id = control::clipIdOf(subject);
+		// Starts 8 ticks into the window (source tick 24), runs 32 ticks: ends at source tick 56, past the out-point.
+		const ControlResult past = run(QStringLiteral("clip.set_loop"), {{QStringLiteral("clip"), id},
+			{QStringLiteral("start"), 8}, {QStringLiteral("length"), 32}});
+		QCOMPARE(past.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(!subject->clipEdits().hasAudioLoop());
+		// Starts 8 ticks BEFORE the in-point (source tick 8: inside the file, outside the window).
+		ClipEdits edits = subject->clipEdits();
+		QString message;
+		QVERIFY(!audioloop::withLoop(*subject, -8, 8, &edits, &message));
+		QVERIFY(!message.isEmpty());
+		QVERIFY(!edits.hasAudioLoop());
+		// A loop filling the window exactly is accepted, and engaged.
+		QVERIFY(audioloop::withLoop(*subject, 0, 32, &edits, &message));
+		QVERIFY2(run(QStringLiteral("clip.set_loop"), {{QStringLiteral("clip"), id}, {QStringLiteral("start"), 0},
+			{QStringLiteral("length"), 32}}).ok, "a loop over exactly the window must be accepted");
+		QVERIFY(audioloop::engaged(*subject));
+	}
+
+	//! engaged() applies the same window: a loop saved outside the window (an older project, or a window trimmed after
+	//! the loop was set) does not play, whatever the file holds.
+	void aLoopOutsideTheTrimmedWindowIsNotEngaged()
+	{
+		SampleClip* subject = buildTrimmed();
+		const auto tick = static_cast<std::int64_t>(std::llround(framesPerTick() * kStepTicks)) / kStepTicks;
+		const std::int64_t in = subject->sampleWindow().sourceIn;
+		ClipEdits edits = subject->clipEdits();
+		edits.audioLoopStart = in - 8 * tick;  // before the in-point, inside the file
+		edits.audioLoopFrames = 8 * tick;
+		subject->setClipEdits(edits);
+		QVERIFY(!audioloop::engaged(*subject));
+		edits.audioLoopStart = in + 24 * tick;  // ends 8 ticks past the out-point, inside the file
+		edits.audioLoopFrames = 16 * tick;
+		subject->setClipEdits(edits);
+		QVERIFY(!audioloop::engaged(*subject));
+		edits.audioLoopStart = in + 8 * tick;  // inside the window
+		edits.audioLoopFrames = 16 * tick;
+		subject->setClipEdits(edits);
+		QVERIFY(audioloop::engaged(*subject));
+		// Trimming the window in further, past the loop's start, takes the loop out of play.
+		const auto step = static_cast<f_cnt_t>(std::llround(kStepTicks * framesPerTick()));
+		subject->setSampleWindow(SampleWindow(static_cast<f_cnt_t>(3 * step), static_cast<f_cnt_t>(6 * step)));
+		QVERIFY(!audioloop::engaged(*subject));
+	}
+
 	//! A rotation by INT_MIN ticks turns the content by its magnitude in frames (-INT_MIN is 2^31 ticks, widened before
 	//! the sign is taken), wrapped into the clip's loop. It used to read as a rotation by nothing. The loop is 48 ticks:
 	//! 2^31 is not a whole number of its turns (2^31 mod 48 = 32), so the turn is visible.
@@ -327,6 +378,15 @@ private:
 		clip->changeLength(TimePos(ticks));
 		clip->setAutoResize(false);
 		song()->updateLength();
+		return clip;
+	}
+
+	//! A clip trimmed to source ticks 16..48 of the 64-tick staircase (its length follows the window: 32 ticks).
+	SampleClip* buildTrimmed()
+	{
+		SampleClip* clip = buildSong(160);
+		const auto step = static_cast<f_cnt_t>(std::llround(kStepTicks * framesPerTick()));
+		clip->setSampleWindow(SampleWindow(static_cast<f_cnt_t>(2 * step), static_cast<f_cnt_t>(6 * step)));
 		return clip;
 	}
 
