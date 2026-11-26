@@ -146,6 +146,27 @@ void putMovedNode(AutomationClip* clip, tick_t to, const AutomationNode& source,
 	}
 }
 
+//! Why the point at local @a ticks of @a clip cannot move to song tick @a toSong holding @a value
+//! (a destination before the clip, a value outside the control's range, an occupied tick), or success.
+ControlResult moveRefusal(const AutomationParameter& parameter, const AutomationClip* clip, tick_t ticks,
+	tick_t toSong, double value)
+{
+	const int origin = clip->startPosition().getTicks();
+	const auto to = toSong - origin;
+	if (to < 0)
+	{
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("destination tick %1 is before automation clip start at %2")
+				.arg(static_cast<qint64>(toSong)).arg(static_cast<qint64>(origin)));
+	}
+	// Written as "inside the range", not "outside it": NaN fails both comparisons, so it is refused with the rest.
+	if (!(value >= parameter.model->minValue<float>() && value <= parameter.model->maxValue<float>()))
+	{
+		return automatableRangeRefusal(parameter.model, value);
+	}
+	return occupiedDestination(clip, ticks, to, parameter.id(), toSong);
+}
+
 ControlResult movePoint(const QJsonObject& args)
 {
 	ControlTarget target;
@@ -171,18 +192,7 @@ ControlResult movePoint(const QJsonObject& args)
 	const float old = oldNode.getInValue();
 	const auto to = toSong - origin;
 	const double value = args.value(QStringLiteral("new_value")).toDouble(parameter.model->scaledValue(old));
-	if (to < 0)
-	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("destination tick %1 is before automation clip start at %2")
-				.arg(static_cast<qint64>(toSong)).arg(static_cast<qint64>(origin)));
-	}
-	// Written as "inside the range", not "outside it": NaN fails both comparisons, so it is refused with the rest.
-	if (!(value >= parameter.model->minValue<float>() && value <= parameter.model->maxValue<float>()))
-	{
-		return automatableRangeRefusal(parameter.model, value);
-	}
-	if (const ControlResult taken = occupiedDestination(clip, ticks, to, parameter.id(), toSong); !taken.ok) { return taken; }
+	if (const ControlResult refused = moveRefusal(parameter, clip, ticks, toSong, value); !refused.ok) { return refused; }
 	const QJsonArray before = automationPointsJson(clip, parameter.model);
 	// Moving the node keeps its out side when it is discontinuous, and a requested new in value
 	// moves only that side, as it does in AutomationClip::setDragValue().
