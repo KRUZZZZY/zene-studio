@@ -6458,6 +6458,20 @@ if(TARGET carlabase)
 	target_compile_features(CarlaVst2LegacyStateTest PRIVATE cxx_std_20)
 endif()
 
+# cluster new-p16-314: the Carla parameter view's knob and spacer cleanup must not wrap its index on plug-ins
+# with more than 32,767 layout items or 65,535 parameters. Header-only helper, so no Carla library is needed.
+add_executable(CarlaKnobCleanupTest src/plugins/CarlaKnobCleanupTest.cpp)
+add_test(NAME CarlaKnobCleanupTest COMMAND CarlaKnobCleanupTest)
+set_tests_properties(CarlaKnobCleanupTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 120)
+target_include_directories(CarlaKnobCleanupTest PRIVATE
+	${CMAKE_SOURCE_DIR}/plugins/CarlaBase)
+target_link_libraries(CarlaKnobCleanupTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY})
+target_compile_features(CarlaKnobCleanupTest PRIVATE cxx_std_20)
+
 # The raw ReverbSC support loop is a separate C source, so compile that exact
 # implementation into its focused streaming regression test.
 add_executable(ReverbSCRawProcessingTest
