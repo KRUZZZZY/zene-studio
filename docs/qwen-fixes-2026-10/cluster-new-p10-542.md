@@ -4,20 +4,24 @@ FIXED
 
 ## Verdict
 
-FIXED. `BSynth::nextStringSample` (`plugins/BitInvader/BitInvader.cpp:132-152`) now takes its
+FIXED. `BSynth::nextStringSample` (`plugins/BitInvader/BitInvader.cpp:132-153`) now takes its
 step from a frequency it reads once and only when that frequency, the sample rate and the
 wavetable length are usable, and it wraps the read position with `std::fmod` plus one
 correction instead of subtracting one period per iteration. The step is 0 for a frequency
 that is not finite, not positive, or whose division overflows, so such a note holds its read
 position instead of looping. Regression:
 `BitInvaderAllocationTest::extremeNoteFrequencyKeepsTheRenderBounded`
-(`tests/src/plugins/BitInvaderAllocationTest.cpp:247`), with a 2 s watchdog so the run
-without the fix reports instead of hanging.
+(`tests/src/plugins/BitInvaderAllocationTest.cpp:384-415`), split into small helpers so the
+complexity ratchet stays green (CCN 3, was 15), with a 2 s watchdog so the run without the
+fix reports instead of hanging.
+
+The product change is the commit before this report (`0201d517c4`); this round adds the
+helper split of the regression and the evidence below.
 
 ## Evidence — the bug is real, not a false positive
 
 The code the finding names, as it stood on this branch's base (`git show
-HEAD:plugins/BitInvader/BitInvader.cpp`, lines 100-111):
+3436a808b6:plugins/BitInvader/BitInvader.cpp`, lines 100-111):
 
 ```cpp
 sample_t BSynth::nextStringSample( float sample_length )
@@ -53,7 +57,7 @@ sample_t BSynth::nextStringSample( float sample_length )
     regression asserts that such a frequency reaches the handle:
     `tuned.handle().frequency() > 1.0e29f` after
     `SessionTuning::setNoteFrequency(DefaultKey, 1e30, ...)`
-    (`tests/src/plugins/BitInvaderAllocationTest.cpp:270-279`).
+    (`tests/src/plugins/BitInvaderAllocationTest.cpp:391-399`).
   - The only caller is `BitInvader::playNoteImpl`
     (`plugins/BitInvader/BitInvader.cpp:325`), one `nextStringSample` call per output frame
     on the audio thread.
@@ -63,18 +67,18 @@ sample_t BSynth::nextStringSample( float sample_length )
 
 ## The fix
 
-`plugins/BitInvader/BitInvader.cpp:58-83` — two file-local helpers:
+`plugins/BitInvader/BitInvader.cpp:58-85` — two file-local helpers:
 
-- `wavetableStep(sample_length, frequency, sample_rate)` reads the frequency once and returns
-  `0` unless `std::isfinite(frequency) && frequency > 0 && sample_rate > 0 &&
+- `wavetableStep(sample_length, frequency, sample_rate)` (`:61-70`, CCN 6) reads the frequency
+  once and returns `0` unless `std::isfinite(frequency) && frequency > 0 && sample_rate > 0 &&
   sample_length > 0`; it also rejects a step whose division overflows
   (`!std::isfinite(step) => 0`).
-- `wrappedWavetableIndex(index, length)` wraps with `std::fmod`, corrects the sign `fmod`
-  keeps from the dividend, corrects the one rounding case that lands exactly on `length`, and
-  returns a value in `[0, length)` — `0` when there is no usable length.
+- `wrappedWavetableIndex(index, length)` (`:73-83`, CCN 6) wraps with `std::fmod`, corrects
+  the sign `fmod` keeps from the dividend, corrects the one rounding case that lands exactly
+  on `length`, and returns a value in `[0, length)` — `0` when there is no usable length.
 
-`plugins/BitInvader/BitInvader.cpp:132-152` — `nextStringSample` uses those two, so the
-float-to-int cast is always performed on a value clamped into `[0, sample_length)`, and
+`plugins/BitInvader/BitInvader.cpp:132-153` — `nextStringSample` (CCN 3) uses those two, so
+the float-to-int cast is always performed on a value clamped into `[0, sample_length)`, and
 `sample_length <= 0` can no longer reach the cast or a division.
 
 Behaviour outside the bug is unchanged:
@@ -87,7 +91,9 @@ Behaviour outside the bug is unchanged:
   `PluginPortsMigrationTest::migratedPluginsPreserveBehaviour` PASSed, rendering 32768 samples
   through BitInvader and through the frozen pre-migration `partc_ref_bitinvader` module with
   the same digest — `bitinvader: 32768 samples | ... | sha256 migrated=4867c4e050125a70...
-  reference=4867c4e050125a70...` (`test-partc-1.log:983`, slot result at line 999).
+  reference=4867c4e050125a70...` (`test-partc-1.log:983`, slot result at line 999). That run
+  is from round 7 and the product file has not changed since (`0201d517c4` holds it), so the
+  comparison still covers this code; this round did not rebuild the Part C modules again.
 - A frequency of exactly 0 (an unmapped microtuner key, `NotePlayHandle.cpp:695/711`) already
   produced step 0 before (`sample_length / (sample_rate / 0)` is `sample_length / inf`), and
   it still does; the read position stays at 0 and the same `sample_shape[0]` is returned.
@@ -110,40 +116,64 @@ Behaviour outside the bug is unchanged:
 | supported platforms | `std::isfinite`/`std::fmod`/`std::thread`/`std::future` are standard C++20; no platform-specific code, and the test target is already registered for every platform (`tests/CMakeLists.txt:1718-1725, 2716-2725`) |
 
 The test injects the pitch state instead of waiting for it: `frequency()` hands out the
-handle's own `m_frequency` reference, so the slot writes the four values directly
-(`tests/src/plugins/BitInvaderAllocationTest.cpp:290`) and asserts reachability of the `1e30`
-value through the session tuning table. The 2 s watchdog is a bound on a render that never
-returns, not a timing assertion: no sleeps, no timing comparisons, and the worker's result is
-read only after `join`. If a render is stuck the worker is detached and its two state holders
-are leaked on purpose, so the stuck worker never reaches freed memory.
+handle's own `m_frequency` reference, so `PitchProbes::PitchProbes`
+(`tests/src/plugins/BitInvaderAllocationTest.cpp:208-220`) writes the four values directly,
+and the slot shows the `1e30` value reaches a real note through the session tuning table. The
+2 s watchdog is a bound on a render that never returns, not a timing assertion: no sleeps, no
+timing comparisons, and the worker's result is read only after `join`. If a render is stuck
+the worker is detached and its two state holders are leaked on purpose, so the stuck worker
+never reaches freed memory.
+
+The checks are split so no new function is over the per-method ratchet target (CCN 10):
+`extremeNoteFrequencyKeepsTheRenderBounded` is CCN 3, and the helpers `faultOf` (6),
+`renderOnePitch` (3), `watchedRendersFinish` (3), `renderFaultMessage` (3),
+`PitchProbes::PitchProbes` (2), `PitchProbes::keepAliveForAStuckWorker` (3) and
+`finishesWithin` (2) are all inside it. Every assertion that was in the round-7 slot is still
+there: the watchdog, the in-range check, the hold-the-position check and the messages.
 
 ## Commands and exit codes
 
 All from the worktree root unless a `cd` is shown; every log is in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-542.r7/logs/`.
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-542.r8/logs/`.
 
 | command | log | EXIT |
 | --- | --- | --- |
-| `cmake --build build --target BitInvaderAllocationTest -j4` (test added, fix not yet written) | build-red-2.log | 0 |
-| `cd build/tests && ctest -R BitInvaderAllocationTest --output-on-failure --timeout 300` | test-red-1.log | 8 (new slot fails: watchdog) |
-| `cmake --build build --target BitInvaderAllocationTest BitInvaderLoadSettingsTest BitInvaderViewLengthTest zene -j4` | build-green-1.log | 0 |
-| `cd build/tests && ctest -R BitInvader --output-on-failure --timeout 300` | test-green-1.log | 8 (my first assertion was too strict: it required the `1e30` case to hold its position; corrected in the test) |
-| `cmake --build build --target BitInvaderAllocationTest -j4` | build-green-2.log | 0 |
-| `cd build/tests && ctest -R BitInvader --output-on-failure --timeout 300` | test-green-2.log | 0 (3/3 pass) |
-| `git diff -- plugins/BitInvader/BitInvader.cpp > .../logs/fix.patch` then `git apply -R .../logs/fix.patch` | patch-revert-1.log | 0 / 0 |
+| `cmake --build build --target BitInvaderAllocationTest BitInvaderLoadSettingsTest BitInvaderViewLengthTest -j4` (split test) | build-1.log | 0 |
+| `cd build/tests && ctest -R BitInvader --output-on-failure --timeout 300` | test-green-1.log | 0 (3/3 pass) |
+| `git diff 3436a808b6 -- plugins/BitInvader/BitInvader.cpp > .../logs/fix.patch` then `git apply -R .../logs/fix.patch` | patch-revert-1.log | 0 / 0 |
 | `cmake --build build --target BitInvaderAllocationTest -j4` (fix reverted) | build-revert-1.log | 0 |
 | `cd build/tests && ctest -R BitInvaderAllocationTest --output-on-failure --timeout 300` | test-revert-1.log | 8 (watchdog message above) |
 | `git apply .../logs/fix.patch` | patch-reapply-1.log | 0 |
 | `cmake --build build --target BitInvaderAllocationTest -j4` | build-reapply-1.log | 0 |
 | `cd build/tests && ctest -R BitInvader --output-on-failure --timeout 300` | test-reapply-1.log | 0 (3/3 pass) |
-| `cmake --build build --target PluginPortsMigrationTest PluginPortsMigrationReference -j4` | build-partc-1.log | 0 |
-| `cd build/tests && ctest -R PluginPortsMigrationTest --output-on-failure --timeout 1800` | test-partc-1.log | 8 (the BitInvader comparison PASSed; four other slots failed, see Other findings) |
+| `bash tests/complexity-gate.sh --check` before the split | complexity-check-before.log | 2 (`lizard is not installed — run: pip install lizard`) |
+| `PATH=<venv>/bin:$PATH bash tests/complexity-gate.sh --check` after the split | complexity-check-after.log | 0 (`PASS (check mode: no regressions; baseline not written)`) |
+| `<venv>/bin/lizard tests/src/plugins/BitInvaderAllocationTest.cpp plugins/BitInvader/BitInvader.cpp` | lizard-ccn.log | 0 |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | 0 |
+| both gates re-run after this report was written: `PATH=<venv>/bin:$PATH bash tests/complexity-gate.sh --check` and `python3 .../feature_check.py <worktree>` | complexity-check-final.log, gates-2.log | 0 / 0 |
 
-Gate table (`gates-1.log`):
+The `lizard` used for the two rows above was installed for this session only, in a throwaway
+virtualenv under the log folder (`venv/`, deleted after the runs); the worktree and the
+repository's tools were not modified. Measured numbers (lizard output in `lizard-ccn.log`):
 
 ```
-feature-check kads-new-p10-542 (base 3436a808b, 2 changed files; logs in .../build/feature-check)
+lmms::BitInvaderAllocationTest::extremeNoteFrequencyKeepsTheRenderBounded@384-415  CCN 3
+lmms::faultOf@237-248                         CCN 6
+lmms::renderOnePitch@251-263                  CCN 3
+lmms::watchedRendersFinish@268-282            CCN 3
+lmms::renderFaultMessage@285-299              CCN 3
+lmms::PitchProbes::PitchProbes@208-220        CCN 2
+lmms::PitchProbes::keepAliveForAStuckWorker@225-229  CCN 3
+lmms::wavetableStep@61-70 (product)           CCN 6
+lmms::wrappedWavetableIndex@73-83 (product)   CCN 6
+lmms::BSynth::nextStringSample@132-153        CCN 3
+```
+
+Gate table (`gates-2.log`, the run after this report was written; `gates-1.log` reports the
+same result for the code):
+
+```
+feature-check kads-new-p10-542 (base 3436a808b, 4 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -162,19 +192,29 @@ no control command.
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
+  `git diff 3436a808b6 -- plugins/BitInvader/BitInvader.cpp > fix.patch` EXIT 0 (61 lines),
   `git apply -R fix.patch` EXIT 0, build EXIT 0, `ctest -R BitInvaderAllocationTest` EXIT 8
   with `'finished' returned FALSE. (a malformed note frequency must not stall
   nextStringSample: the render did not finish inside the 2 s watchdog)`. Re-applied:
-  `git apply fix.patch` EXIT 0, build EXIT 0, `ctest -R BitInvader` EXIT 0 (3/3 pass). Both
-  runs are in `test-revert-1.log` / `test-reapply-1.log`.
+  `git apply fix.patch` EXIT 0, build EXIT 0, `ctest -R BitInvader` EXIT 0 (3/3 pass). Logs:
+  `patch-revert-1.log`, `build-revert-1.log`, `test-revert-1.log`, `patch-reapply-1.log`,
+  `build-reapply-1.log`, `test-reapply-1.log`.
+- **The complexity ratchet passes, measured, not assumed.** The round-7 submit was sent back
+  because `tests/complexity-gate.sh` measured the new slot at CCN 15. The slot now delegates
+  to the helpers listed above; the same script, run here with lizard on `PATH`, reports
+  `PASS (check mode: no regressions; baseline not written)` and exits 0
+  (`complexity-check-after.log`), and lizard measures every new function at CCN 6 or less
+  (`lizard-ccn.log`). The baseline was not touched, no gate was weakened, and every assertion
+  from the round-7 test is still in the split version.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** It injects the pitch
-  values it needs — the four frequencies are written through the `frequency()` reference and
-  the `1e30` value is shown reachable through `SessionTuning::setNoteFrequency`. The 2 s
-  watchdog only stops a render that never returns (a `std::packaged_task` on one
-  `std::thread`, `wait_for`, then `join`); it asserts nothing about speed, and no slot sleeps.
-  The worker owns its render states, writes only atomics, and the main thread reads them
-  after the join; on timeout the states are leaked so the detached worker sees no freed
-  memory.
+  values it needs — the four frequencies are written through the `frequency()` reference
+  (`tests/src/plugins/BitInvaderAllocationTest.cpp:216`) and the `1e30` value is shown
+  reachable through `SessionTuning::setNoteFrequency` (`:391-399`). The 2 s watchdog only
+  stops a render that never returns (a `std::packaged_task` on one `std::thread`,
+  `wait_for`, then `join`); it asserts nothing about speed, and no slot sleeps. The worker
+  owns its render states, writes only the one report, and the main thread reads it after the
+  join; on timeout the states are leaked so the detached worker sees no freed memory and the
+  slot returns before touching the report.
 - **The fix is at the cause and complete; every caller and sibling checked.**
   `nextStringSample` has exactly one caller, `BitInvader::playNoteImpl`
   (`plugins/BitInvader/BitInvader.cpp:325`); `sample_realindex` is read and written nowhere
@@ -197,12 +237,12 @@ no control command.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable — the verdict is FIXED, and the
   before code and the failing run above are the evidence for it.
 
-Reviewer diagnostic checkpoint, items 1-3 (lane/model routing, the `qwenfix.fix_one`
-no-commit retry, and its preamble) are harness changes outside this worktree
-(`/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/`); I did not edit them, and the lane model
-identity is not exposed to the worktree, so I cannot record it from evidence. Item 4 is
-respected: this round is the single bug new-p10-542, with no work on new-p10-541 or
-new-p14-422. Item 5 is the change described above, landed in one pass.
+Reviewer diagnostic checkpoint of round 7, items 1-3 (lane/model routing, the
+`qwenfix.fix_one` no-commit retry and its preamble) are harness changes outside this
+worktree (`/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/`); I did not edit them, and the
+lane model identity is not exposed to the worktree, so I cannot record it from evidence. Item
+4 is respected: this round is still the single bug new-p10-542. Item 5 is the change
+described above.
 
 ## Other findings
 
@@ -217,7 +257,11 @@ new-p14-422. Item 5 is the change described above, landed in one pass.
 - `PluginPortsMigrationTest` also fails four slots that have nothing to do with this change:
   `malletsVoiceLimitIsEnforcedPerInstrument`, `malletsVoiceLimitSurvivesDeviceChange`,
   `nonRealtimeLadspaEffectsAreInvalid` (SWH Decimator fixture not loaded) and
-  `slice8PluginsAreLiveAndExact` (malletsstk rendered silence) — `test-partc-1.log:2536,
-  3306, 5641, 12595`. They render Mallets/STK and LADSPA fixtures, never a BitInvader, and
-  share no code with this diff, so they are pre-existing on this box and belong to their own
-  units. Not touched here.
+  `slice8PluginsAreLiveAndExact` (malletsstk rendered silence) — round 7's log
+  `test-partc-1.log:2536, 3306, 5641, 12595`. They render Mallets/STK and LADSPA fixtures,
+  never a BitInvader, and share no code with this diff, so they are pre-existing on this box
+  and belong to their own units. Not touched here.
+- `tests/complexity-gate.sh` cannot run on a stock machine in this environment: lizard is not
+  installed, so the gate exits 2 with `lizard is not installed — run: pip install lizard`
+  (`complexity-check-before.log`). This session installed it into a throwaway venv under the
+  log folder to measure; the repository was not changed.
