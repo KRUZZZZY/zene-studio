@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <system_error>
 #include <thread>
 
 #include <QDateTime>
@@ -49,7 +50,18 @@ std::map<const Effect*, TakeRecorder*>& registry()
 	return recorders;
 }
 
+#ifdef LMMS_TESTING
+std::atomic<bool> s_failNextWriterThreadStart{false};
+#endif
+
 } // namespace
+
+#ifdef LMMS_TESTING
+void TakeRecorder::failNextWriterThreadStartForTesting() noexcept
+{
+	s_failNextWriterThreadStart.store(true, std::memory_order_release);
+}
+#endif
 
 TakeRecorder::TakeRecorder() :
 	m_ring(RingFrames * 2, 0.f),
@@ -102,8 +114,28 @@ bool TakeRecorder::start(const QString& path, int sampleRate, QString* why)
 	m_written.store(0, std::memory_order_relaxed);
 	m_dropped.store(0, std::memory_order_relaxed);
 	m_stopping.store(false, std::memory_order_relaxed);
+	try
+	{
+#ifdef LMMS_TESTING
+		if (s_failNextWriterThreadStart.exchange(false, std::memory_order_acq_rel))
+		{
+			throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+		}
+#endif
+		m_thread = std::thread([this] { writerLoop(); });
+	}
+	catch (const std::system_error& failed)
+	{
+		// No writer thread means no take: close the file this start() opened and drop the empty one it
+		// created, as the sf_open failure above does. Left open, the handle is lost to the next start()
+		// that overwrites m_file, and m_lastTake would name a take that recorded nothing.
+		sf_close(m_file);
+		m_file = nullptr;
+		QFile::remove(path);
+		if (why != nullptr) { *why = QStringLiteral("cannot write %1: %2").arg(path, QString::fromUtf8(failed.what())); }
+		return false;
+	}
 	m_lastTake = path;
-	m_thread = std::thread([this] { writerLoop(); });
 	m_recording.store(true, std::memory_order_release);
 	return true;
 }

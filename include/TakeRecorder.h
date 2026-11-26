@@ -61,7 +61,7 @@ public:
 	TakeRecorder& operator=(const TakeRecorder&) = delete;
 
 	//! Open @a path as a stereo take at @a sampleRate and start writing; false (with @a why) when one
-	//! is already being written or the file cannot be opened.
+	//! is already being written, the file cannot be opened, or the writer thread cannot be started.
 	bool start(const QString& path, int sampleRate, QString* why);
 	//! Write out what is left and close the take. Idempotent.
 	void stop();
@@ -85,6 +85,11 @@ public:
 
 	//! A new take's default path: the user's sample folder, Recordings/, by the time it started.
 	static QString defaultTakePath();
+
+#ifdef LMMS_TESTING
+	//! Inject one portable writer-thread start failure for the lifecycle regression test.
+	static void failNextWriterThreadStartForTesting() noexcept;
+#endif
 
 private:
 	void writerLoop();
