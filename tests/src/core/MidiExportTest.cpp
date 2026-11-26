@@ -561,6 +561,53 @@ private slots:
 #endif
 	}
 
+	/*! A temporary file that holds NOTHING is not an export. The kernel refuses every byte the
+	 *  export writes (the file size limit is 0), so the temporary file this call created stays
+	 *  zero bytes long. The command must be refused, the empty file removed, and the previous
+	 *  export at the target left byte for byte: an empty file is never installed over it and
+	 *  reported as a successful export. The refusal is a kernel rule, not a broken filesystem. */
+	void anEmptyTemporaryFileIsNeverInstalled()
+	{
+#ifdef Q_OS_UNIX
+		// The export works at all in this process (the filter loads), so the refusal below
+		// is the empty temporary file and nothing else.
+		const ControlResult works = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), m_dir.filePath(QStringLiteral("works.mid"))}});
+		QVERIFY2(works.ok, qPrintable(works.errorMessage));
+
+		const QString path = m_dir.filePath(QStringLiteral("empty-export.mid"));
+		const QByteArray previous("PREVIOUS-EXPORT-BYTES");
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			QVERIFY(file.write(previous) == previous.size());
+		}
+
+		QString tempPath;
+		control::setControlExportMidiTempPathHook([&](const QString& p) { tempPath = p; });
+		ControlResult result;
+		{
+			// Not one byte may be written: the temporary file this call creates stays empty.
+			// The limit is released before the assertions, so their output is never refused.
+			FileSizeLimit limit(0);
+			QVERIFY2(limit.applied(), "could not stop writes for the empty-file case");
+			result = run(QStringLiteral("project.export_midi"), {{QStringLiteral("path"), path}});
+			control::setControlExportMidiTempPathHook(nullptr);
+		}
+
+		QVERIFY2(!result.ok, "the export reported success for an empty temporary file");
+		QVERIFY(!tempPath.isEmpty());
+		// The empty output this call created is removed.
+		QVERIFY2(!QFileInfo::exists(tempPath), "the empty temporary file was left behind");
+		// The previous export is still there, byte for byte.
+		QFile kept(path);
+		QVERIFY(kept.open(QIODevice::ReadOnly));
+		QCOMPARE(kept.readAll(), previous);
+#else
+		QSKIP("refusing a write needs a POSIX file size limit (RLIMIT_FSIZE)");
+#endif
+	}
+
 	//! Zero pattern steps: writePatternClip() divides by `steps * 12`. The loader keeps a clip's step count at
 	//! one bar or more (MidiClip::loadSettings), so the export never divides by zero. This runs the pattern path
 	//! with a note in a pattern-store clip restored from a project element that says steps="0".
