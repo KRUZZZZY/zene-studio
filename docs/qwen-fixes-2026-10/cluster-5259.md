@@ -29,3 +29,11 @@ Delegation: none. No build or test run was needed for a read-only verdict; the o
 ## Other findings
 
 - `RackZoneFeed::releaseClaimed` releases a claimed note's buffer even when `addNote` could not add it (wrong block size). The block size always equals the period size in production, so this is not reachable there, and an existing test pins it.
+
+## Self-check
+
+- **Regression test fails without the fix and passes with it:** not applicable. The verdict is FALSE-POSITIVE, no product code changed, and no test was added (the diff of this branch against its base is this report only).
+- **Deterministic test:** not applicable, no test added.
+- **Fix at the cause and complete:** not applicable, no fix. The only caller of `run()` in product code is src/core/AudioBusHandle.cpp:247; the other users are tests (tests/src/core/RackZoneFeedRunTest.cpp, tests/src/core/RackZoneRoutingTest.cpp). I found no other caller with the fff search.
+- **No collateral damage:** nothing changed, so saved data and other callers load and behave as before.
+- **Verdict evidence (FALSE-POSITIVE):** src/core/AudioBusHandle.cpp:79 and include/AudioBusHandle.h:198-199 (`m_bus` is a view over `m_buffer`, the scratch block), src/core/AudioBusHandle.cpp:234 (bus already silenced before the feed), :247 (the only effect of a true result is zeroing that block), :248-264 (common path mixed in afterwards); src/core/NotePlayHandle.cpp:127-130 and src/core/PlayHandle.cpp:56-65 (single-streamed notes have no per-note buffer); include/RackZoneFeed.h:61-63 and :83-86 (the contract). Not verified by execution.
