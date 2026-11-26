@@ -181,6 +181,82 @@ Registration: `tests/upstream-modifications.txt` names both changed header and
 source for this cluster (the round-2 lines are the last two entries for these
 files); the test file is fork-new and is in `tests/fork-sources.txt:2829`.
 
+## Round 3: diagnostic checkpoint (seam and tests only; product ordering untouched)
+
+The product order is unchanged since round 2: `closeAudioState()`, exchange of
+`m_audioState` to null, `drainAudioStateReaders()`, free of the snapshots, free
+of the LFO cache. Round 3 changes only the test seams and the tests, so the
+tests prove the wait and not just that a hook was called.
+
+Seams (`src/core/EnvelopeAndLfoParameters.cpp`, `include/EnvelopeAndLfoParameters.h`):
+
+- `TeardownStage::ReaderStillHeld` fires from inside the drain loop on every turn
+  that finds the masked reader count non-zero (`drainAudioStateReaders()`).
+- `setClaimProbe()`: `acquireAudioState()` calls a null-in-production probe right
+  after its successful CAS and before the `m_audioState` load, so a test can pin a
+  reader exactly there.
+
+Tests (`tests/src/core/EnvelopeAndLfoParametersTest.cpp`): a `TeardownRecorder`
+records the teardown stages in order. The test sets a `released` flag
+immediately before it releases the held claim; every recorded stage carries the
+value of that flag at the time it fired. The assertions are: the order is
+WaitingForReaders, ReaderStillHeld, SnapshotsFreed, CacheFreed; ReaderStillHeld was
+seen; SnapshotsFreed and CacheFreed were recorded with `released == true`. The test
+thread leaves its wait loop only on ReaderStillHeld (or on completion of a
+destructor that does not wait), so there is no instant "not finished yet" check
+and no clock. The objects are destroyed in place (`ParametersSlot`: explicit
+destructor call on storage that outlives the readers), and the holder never
+touches the object after its last decrement (`releaseHeldAudioState()` clears the
+holder first and decrements last, `src/core/EnvelopeAndLfoParameters.cpp`).
+
+- `theDestructorWaitsForTheReaderThatHoldsASnapshot` - claim held by the seam.
+- `theDestructorKeepsTheLfoCacheForAReaderThatIsInsideFillLevel` - reader pinned
+  in `fillLfoLevel()`, using the cache.
+- `aReaderBetweenItsClaimAndItsLoadGivesTheClaimBackWhenTheSnapshotIsGone` (new) -
+  reader pinned between its CAS and its load while the teardown runs; the
+  teardown has already exchanged the snapshot to null when it fires
+  ReaderStillHeld, so the reader loads null, must give its claim back, and
+  `holdAudioState()` must return false; a leaked claim would hang the teardown.
+
+Evidence (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-152.r3/logs`):
+
+| Phase | Command | Exit |
+| --- | --- | ---: |
+| Seam + tests commit `d35344ebe7`, build | `cmake --build build --target zene EnvelopeAndLfoParametersTest -j4 > logs/build-10.log` | 0 |
+| GREEN | `ctest -R EnvelopeAndLfoParametersTest --output-on-failure > logs/test-10.log` | 0 |
+| GREEN repeated (20 runs) | `ctest -R EnvelopeAndLfoParametersTest --repeat until-fail:20 --timeout 120 > logs/test-10-repeat.log` | 0 |
+| Drain loop deleted (`logs/loopdeleted.patch`), build | `cmake --build build --target zene EnvelopeAndLfoParametersTest -j4 > logs/build-11-red.log` | 0 |
+| RED, 6 runs | `ctest -R EnvelopeAndLfoParametersTest --output-on-failure > logs/test-11-red.log` and `test-11-red-run1..5.log` | 8 each |
+| RED per slot, build | `cmake --build build --target EnvelopeAndLfoParametersTest -j4 > logs/build-14-red.log` | 0 |
+| RED per slot (3 runs each, binary run directly with the slot name) | `logs/test-14-slot{1,2,3}-run{1,2,3}.log` | slots 1 and 3: 1, slot 2: 134 |
+| Restore | `git apply -R logs/loopdeleted.patch` | 0 |
+| GREEN after restoration (rebuild) | `cmake --build build --target zene <5 family targets> -j4 > logs/build-15-restored.log` | 0 |
+| GREEN family (5 tests) | `ctest -R '^(EnvelopeAndLfoParametersTest\|LfoControllerUserWaveTest\|ModulationLayerTest\|ModulationRateTest\|SamplerEnvelopeTest)$' > logs/test-15-restored-family.log` | 0 |
+| GREEN repeated (30 runs) | `ctest -R '^EnvelopeAndLfoParametersTest$' --repeat until-fail:30 --timeout 120 > logs/test-15-restored-repeat30.log` | 0 |
+| Gates | `feature_check.py <worktree> > logs/feature-check-10.log` | 0 (RESULT: PASS) |
+
+What the reversed (loop-deleted) run shows, as seen in the logs:
+
+- Slot 1: `FAIL! ... 'recorder.stillHeldSeen()' returned FALSE. (the destructor never found the claim still held: it did not wait for the reader)`, EXIT 1 in all three direct runs.
+- Slot 3: `FAIL! ... 'recorder.stillHeldSeen()' returned FALSE. (the destructor never found the reader's claim still out ...)`, EXIT 1 in all three runs.
+- Slot 2: the process aborts with `tcache_thread_shutdown(): unaligned tcache chunk detected` / SIGABRT (EXIT 134) in all three runs, before an assertion is reported: with the wait deleted the teardown frees the LFO cache under the pinned reader, which is the bug itself showing as heap corruption. In the full ctest runs the first FAIL! (slot 1) is printed and the abort follows.
+- The red is the wait operating, not a hook no longer being called: in the loop-deleted build the other hook stages still fire, and the failure is that no claim was ever found held and that frees are not ordered after the release.
+
+Not run, and why: ASAN. A separate ASAN build tree needs `cmake -S . -B <dir>`; the
+bunny-guard refused it (`bunny-guard: configuring is the parent's job; the lane
+build tree is already configured. Use 'cmake --build build --target <t>'.`,
+`logs/asan-configure.log`, exit 97), and I did not look for a way around it. TSan
+does not run on this box. The race reasoning is by design: the count and the
+closed bit are one `std::atomic<int>` with seq_cst operations, a reader either
+CASes before the close (and is waited for, and gives the claim back itself on a
+null load) or sees the closed bit and takes no claim.
+
+Delegation: Haiku ran the green build/test/repeat (build-10, test-10, test-10-repeat),
+the loop-deleted red runs (build-11, test-11), the family build/run (build-13), and the
+per-slot red runs (build-14, test-14); DeepSeek ran the post-restoration rebuild and
+family/repeat runs (build-15, test-15). I wrote the seams and the tests, and read
+the logs for the claims above.
+
 ## Self-check
 
 - **The regression fails with the product change reverted and passes with it.**
@@ -248,3 +324,4 @@ files); the test file is fork-new and is in `tests/fork-sources.txt:2829`.
   seam used only where no claim is out, and its comment now says so.
 - `reclaimRetiredAudioStates()` keeps the raw count test; reachable only from
   the writer side, which never runs after `closeAudioState()`.
+- ASAN was not run (BLOCKED by the build guard, see Round 3); TSan does not run on this box.
