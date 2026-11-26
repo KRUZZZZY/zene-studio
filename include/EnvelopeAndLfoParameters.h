@@ -217,12 +217,15 @@ public:
 	static void setPublicationStartHook( PublicationHook _hook );
 
 	/*! The stages of the teardown, in the order the destructor reaches them:
-	 *  the wait for the readers that still hold a snapshot, the free of the
-	 *  snapshots, the free of the LFO shape cache. A test uses them to decide
-	 *  on the order of events instead of on a clock. */
+	 *  the start of the wait for the readers that still hold a snapshot, the
+	 *  wait itself (ReaderStillHeld fires from inside the wait loop, each time
+	 *  it finds a claim still out), the free of the snapshots, the free of the
+	 *  LFO shape cache. A test uses them to decide on the order of events
+	 *  instead of on a clock. */
 	enum class TeardownStage
 	{
 		WaitingForReaders,
+		ReaderStillHeld,
 		SnapshotsFreed,
 		CacheFreed
 	};
@@ -239,6 +242,11 @@ public:
 	 *  watch what the teardown does meanwhile. Null in production, so the audio
 	 *  path pays one null-pointer test and nothing else. */
 	static void setLfoCacheProbe( void ( * _probe )() );
+
+	/*! TEST SEAM. acquireAudioState() calls this probe right after its claim
+	 *  succeeded and before it loads the published snapshot, so a test can hold
+	 *  a reader between the two while the teardown runs. Null in production. */
+	static void setClaimProbe( void ( * _probe )() );
 
 	/*! TEST SEAM. How many readers hold a published snapshot right now (the
 	 *  audio path, and the seam above). A test uses it to see whether the

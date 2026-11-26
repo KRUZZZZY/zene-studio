@@ -59,6 +59,8 @@ std::function<void()> g_publicationStartHook;
 std::function<void( EnvelopeAndLfoParameters::TeardownStage )> g_teardownHook;
 //! The audio path's probe, called by fillLfoLevel() before it uses the cache.
 void ( * s_lfoCacheProbe )() = nullptr;
+//! The claim probe, called by acquireAudioState() between its claim and its load.
+void ( * s_claimProbe )() = nullptr;
 } // namespace
 
 
@@ -662,6 +664,14 @@ void EnvelopeAndLfoParameters::setLfoCacheProbe( void ( * _probe )() )
 
 
 
+void EnvelopeAndLfoParameters::setClaimProbe( void ( * _probe )() )
+{
+	s_claimProbe = _probe;
+}
+
+
+
+
 void EnvelopeAndLfoParameters::publishAudioState( std::unique_ptr<AudioState> _state )
 {
 	_state->version = m_publicationCounter.fetch_add( 1, std::memory_order_relaxed ) + 1;
@@ -731,6 +741,8 @@ void EnvelopeAndLfoParameters::drainAudioStateReaders()
 	if( g_teardownHook ) { g_teardownHook( TeardownStage::WaitingForReaders ); }
 	while( ( m_audioStateReaders.load( std::memory_order_seq_cst ) & ~ClosedBit ) != 0 )
 	{
+		// the seam sees every turn of the loop that finds a claim still out
+		if( g_teardownHook ) { g_teardownHook( TeardownStage::ReaderStillHeld ); }
 		std::this_thread::yield();
 	}
 }
@@ -778,6 +790,8 @@ const EnvelopeAndLfoParameters::AudioState* EnvelopeAndLfoParameters::acquireAud
 		if( m_audioStateReaders.compare_exchange_weak( count, count + 1,
 					std::memory_order_seq_cst, std::memory_order_seq_cst ) )
 		{
+			// the test seam holds the reader here, between claim and load
+			if( s_claimProbe != nullptr ) { s_claimProbe(); }
 			const AudioState * const state = m_audioState.load( std::memory_order_seq_cst );
 			if( state != nullptr ) { return state; }
 			// no snapshot published: the claim is given back here, so a caller
