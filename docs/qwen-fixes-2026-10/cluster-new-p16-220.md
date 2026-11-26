@@ -190,6 +190,9 @@ throwaway venv outside the worktree (`$TMPDIR/lizard-venv`) and ran the gate and
   introduces no new shared state, so there is no new race to reason about.
 - **Undo.** No control command, transaction or undo code touched; launch state is not part of undo (same
   `ControlReversibilityTableSessionView.cpp:100` note). Undo depth is unchanged by this fix.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-220` ->
+  `RESULT: PASS - submit`, EXIT 0, every mechanical row PASS (`…/logs/submit-check-2.log`); the gate table from
+  `feature_check.py` is `RESULT: PASS`, EXIT 0 (`…/logs/feature-check-3.log`).
 - **Portability (Qt 5.15 / MSVC / macOS).** Only `<cstdint>` and `<limits>` added; no Qt API, no `windows.h` macro name,
   no `std::filesystem`.
 
