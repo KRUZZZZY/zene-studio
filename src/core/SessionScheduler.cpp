@@ -24,6 +24,9 @@
 
 #include "SessionScheduler.h"
 
+#include <cstdint>
+#include <limits>
+
 namespace lmms
 {
 
@@ -216,10 +219,23 @@ LaunchEvent advanceLaunchState( SlotLaunchState& state, LaunchMode mode,
 	if( mode == LaunchMode::Repeat && state.phase == SlotPhase::Playing && state.held
 		&& state.retriggerTicks > 0 )
 	{
-		const tick_t next = state.startedTick + state.retriggerTicks;
-		if( ctx.positionTicks >= next )
+		// One width wider than `tick_t` (32-bit, include/LmmsTypes.h:35): the
+		// sum needs 33 bits near the end of the range, and the wrapped line was
+		// negative - which `positionTicks >= next` reads as "already reached",
+		// so the clip restarted on every period from there on. A line past the
+		// last representable tick is unreachable (the clock it is compared with
+		// is a `tick_t` too), so the slot simply keeps playing: the last grid
+		// line that fits still retriggers, and nothing after it does.
+		const std::int64_t next = static_cast<std::int64_t>( state.startedTick )
+			+ static_cast<std::int64_t>( state.retriggerTicks );
+		if( next > std::numeric_limits<tick_t>::max() )
 		{
-			state.startedTick = next;
+			return LaunchEvent::None;
+		}
+		const tick_t nextTick = static_cast<tick_t>( next );
+		if( ctx.positionTicks >= nextTick )
+		{
+			state.startedTick = nextTick;
 			++state.startCount;
 			return LaunchEvent::Retriggered;
 		}
