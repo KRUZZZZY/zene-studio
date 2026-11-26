@@ -107,6 +107,18 @@ All from `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-204.r7/logs/`; non
 | 14 | `python3 .../qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1` | 0 | 8 PASS rows, `RESULT: PASS` |
 | 15 | probe `[ -x ]` for `ConvolutionFftwPlanScopeTest SampleBufferBase64Test SampleBufferNoEngineTest` in `build/tests` | 0 | `logs/test-7.log`: 0 of 3 present, so they are not built in this tree and were not run (they are registered but have no executable, which ctest would report as "Unable to find executable", not as a result) |
 
+### Committed state, re-verified
+
+After the fix commit `32c5b8f37c` (the one the proof manifest names), rebuilt and rerun from that exact
+tree; `git rev-parse HEAD` was `32c5b8f37c41446e638941b1e7dd64cd762babbe` before and after the build.
+
+| # | Command | Exit | Evidence |
+|---|---|---|---|
+| 16 | `cmake --build build --target zene SampleBufferResampleTest convolutionreverb -j4 > logs/build-5.log 2>&1` | 0 | rebuilt from the commit |
+| 17 | `cd build/tests && ./SampleBufferResampleTest > logs/test-8.log 2>&1` | 0 | `Totals: 11 passed, 0 failed`; both new cases `PASS` |
+| 18 | `cd build/tests && ctest -R SampleBufferResampleTest --output-on-failure > logs/test-9.log 2>&1` | 0 | `100% tests passed out of 1` |
+| 19 | `python3 .../qwen/submit_check.py <worktree> new-p16-204 > logs/submit-check-1.log 2>&1` | 0 | 5 PASS rows, no FAIL, `RESULT: PASS - submit` |
+
 ### 4b, verbatim from the logs
 
 - Without the product fix (`git apply -R`, exit 0), `test-4.log`:
