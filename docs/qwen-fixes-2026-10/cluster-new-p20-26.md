@@ -162,6 +162,22 @@ fork-NEW (`tests/fork-sources.txt:1956`), and the test is an existing file
 (`tests/src/core/WarpQuantizeTest.cpp`, registered at `tests/CMakeLists.txt:1024`). No list file
 needed an entry.
 
+**9. Pre-submit check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+<worktree> new-p20-26` → EXIT **0**, log `submit-1.log`:
+
+```
+PRE-SUBMIT CHECK for new-p20-26
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p20-26.md
+  PASS  tests added or changed - tests/src/core/WarpQuantizeTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The six ASK items are items 1-6 above, in their order; item 6 answers the sibling list verbatim
+(`warp.add`, `warp.list`, `warp.move`, `warp.quantize`, `warp.remove`, `warp.set`, `warp.stretch`).
+
 ## Other findings
 
 - `groove.quantize` (`src/core/ControlCommandsGrooveEdit.cpp:328-373`) quantises
