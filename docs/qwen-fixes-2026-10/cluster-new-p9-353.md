@@ -102,8 +102,11 @@ there is no clock, no sleep, no thread and no ordering assumption.
 | `step4b-restore.log` | `git apply .../logs/fix.patch` | 0 |
 | `build-5.log` | `cmake --build build --target AudioPluginTest PatmanLoadTest -j4` (fix restored) | 0 |
 | `test-6.log` | `cd build/tests && ctest -R "^(AudioPluginTest|PatmanLoadTest)$" --output-on-failure` — **GREEN** | 0 (2/2 passed) |
-| `gates-1.log` | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — `RESULT: PASS` | 0 |
+| `gates-1.log` | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (3 changed files, before the report) — `RESULT: PASS` | 0 |
+| `gates-2.log` | same command with the report in place (4 changed files) — `RESULT: PASS`, every gate PASS | 0 |
+| `test-7.log` | `cd build/tests && ./AudioPluginTest` (whole binary, fixed tree) — `Totals: 29 passed, 0 failed, 0 skipped, 0 blacklisted` | 0 |
 | `submit-1.log` | pre-submit check before the commit/report existed (`5 item(s) to fix`) | 1 |
+| `submit-2.log` | `python3 .../submit_check.py <worktree> new-p9-353` after the commit — `RESULT: PASS - submit` | 0 |
 
 The RED output, verbatim from `test-2.log` and `test-5.log`:
 
@@ -150,7 +153,9 @@ fix.
   before. No shared limit was added — the predicate is per sample, and a
   multi-sample patch keeps every sample it parsed. The existing
   `PatmanLoadTest` (truncated/oversized payloads, render-period handoff) and the
-  other 27 `AudioPluginTest` functions still pass (`test-6.log`).
+  other 26 `AudioPluginTest` functions still pass: `test-7.log` runs the whole
+  binary, `Totals: 29 passed, 0 failed, 0 skipped, 0 blacklisted`, exit 0 (27 test
+  functions, one of them the new one, plus `initTestCase`/`cleanupTestCase`).
   The one intended behaviour change: a patch whose loop does not fit its sample
   now loops the whole sample instead of reading past the buffer.
 - **"ALREADY-FIXED / FALSE-POSITIVE: the code that shows it."** Not applicable;
