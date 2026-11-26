@@ -122,6 +122,23 @@ feature-check kads-new-p21-85 (base 3436a808b, 1 changed files; logs in .../logs
 RESULT: PASS
 ```
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-85`, run after the first
+commit of this report, EXIT=0 (`logs/submit-1.log`):
+
+```
+PRE-SUBMIT CHECK for new-p21-85
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-85.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five `ASK` items that run printed are answered, in order, by the `## Self-check` bullets below.
+
 ## Self-check
 
 - **Regression test fails with the product change reverted, passes with it.** There is no product change: the verdict is
