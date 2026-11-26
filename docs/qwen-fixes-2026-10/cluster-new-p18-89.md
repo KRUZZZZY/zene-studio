@@ -131,8 +131,22 @@ on the missing report/commit; the post-commit run is quoted in `## Self-check`.
   clamps to 0); only 113..120 change behaviour, and those were the defect. The command is
   non-mutating (`ControlReversibilityTableDevices.cpp:60-62`) and this fix adds no journal step and
   no command id.
+- **Sibling commands in the command file I changed** (`remote.*`, all in
+  `src/core/ControlCommandsRemote.cpp`): `remote.connect` — the fixed path, schema and clamp now both
+  bound `first_cc` to 112. `remote.disconnect` — takes no `first_cc` and only resets the surface.
+  `remote.target` — sets the target and `follow`, never `first_cc`. `remote.page` — only the page
+  index (0..1024, clamped to the pages there are), which is independent of the CC bound.
+  `remote.state` — reads `m_firstCc` and now reports 0..112 (`RemoteControls.cpp:191`); it writes
+  nothing. All five stay non-mutating and keep their reversibility classes
+  (`ControlReversibilityTableDevices.cpp:60-66`).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED. The pre-fix code is cited
   above (`RemoteControls.cpp:94` at base `3436a808b`, `ControlCommandsRemote.cpp:112`).
+
+## Final state
+
+- `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-89` — every checked
+  item PASS (commits on the branch, working tree clean, report, tests changed, gates), no FAIL
+  (`submit-2-postcommit.log`, EXIT 0).
 
 ## Other findings
 
