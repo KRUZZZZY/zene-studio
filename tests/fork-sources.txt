@@ -1660,6 +1660,7 @@ src/core/AutomationLatency.cpp
 src/core/AutomationRamp.cpp
 src/core/AutomationSwitches.cpp
 src/core/BounceInPlace.cpp
+src/core/BounceOutputs.cpp
 src/core/BrowserCatalog.cpp
 src/core/BrowserFeatures.cpp
 src/core/BrowserIndex.cpp
@@ -2749,6 +2750,7 @@ tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BiquadSectionTest.cpp
 tests/src/core/BounceInPlaceTest.cpp
+tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/AutomationThinTest.cpp

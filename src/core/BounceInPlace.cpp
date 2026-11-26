@@ -171,37 +171,6 @@ bool runCliRender(const QString& projectPath, const QString& out, int sampleRate
 	return finished;
 }
 
-//! True when \a outPath names the session the user has open. The render is installed over
-//! \a outPath, so that name would replace the session file with the audio. The same
-//! file-identity test as trimWav's guard applies, so a symlink or hard link to it is refused too.
-bool namesOpenProject(const QString& outPath)
-{
-	const QString project = Engine::getSong()->projectFileName();
-	return !project.isEmpty() && BounceInPlace::namesTheSameFile(project, outPath);
-}
-
-/*! Puts the previous output that installPreparedOutput kept aside back where it was, and forgets
- *  it only once it is really back. A restore that does not happen keeps backupPath and
- *  replacedPrevious: that file IS the previous output and this value object is the only record of
- *  its name, so clearing them leaves the take under a name nobody knows. @a error receives the name
- *  it is still under. Returns true when there was nothing to restore, or it was restored.
- */
-bool restorePreviousOutput(BounceInPlace::PreparedRender* prepared, QString* error)
-{
-	if (!prepared->replacedPrevious) { return true; }
-	if (!QFile::rename(prepared->backupPath, prepared->outputPath))
-	{
-		if (error != nullptr)
-		{
-			*error = QStringLiteral("the previous output is still at '%1'").arg(prepared->backupPath);
-		}
-		return false;
-	}
-	prepared->replacedPrevious = false;
-	prepared->backupPath.clear();
-	return true;
-}
-
 //! Everything that can refuse, checked before anything is written (SPEC A16: a
 //! refusal leaves no file behind). Empty when the request is usable.
 QString validateRequest(const std::vector<Track*>& tracks, const QString& outPath)
@@ -216,7 +185,7 @@ QString validateRequest(const std::vector<Track*>& tracks, const QString& outPat
 	{
 		return QStringLiteral("the track has no clips: there is nothing to render");
 	}
-	if (namesOpenProject(outPath))
+	if (BounceInPlace::namesOpenProject(outPath))
 	{
 		return QStringLiteral("the output path is the open project file: a bounce would replace the session");
 	}
@@ -439,65 +408,6 @@ BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& 
 	Result result = collectResult(prepared.stagedPath, prepared, written, prepared.trimmed);
 	if (!result.ok) { *error = result.error; }
 	return result;
-}
-
-bool BounceInPlace::installPreparedOutput(PreparedRender* prepared, QString* error)
-{
-	if (prepared == nullptr || error == nullptr) { return false; }
-	if (Engine::getSong() != nullptr && namesOpenProject(prepared->outputPath))
-	{
-		*error = QStringLiteral("the output path is the open project file: a bounce would replace the session");
-		return false;
-	}
-	if (QFileInfo::exists(prepared->outputPath))
-	{
-		prepared->backupPath = prepared->outputPath + QStringLiteral(".backup.")
-			+ QUuid::createUuid().toString(QUuid::WithoutBraces);
-		if (!QFile::rename(prepared->outputPath, prepared->backupPath))
-		{
-			*error = QStringLiteral("could not preserve the existing output file");
-			return false;
-		}
-		prepared->replacedPrevious = true;
-	}
-	if (!QFile::rename(prepared->stagedPath, prepared->outputPath))
-	{
-		*error = QStringLiteral("could not install the completed render");
-		// A restore that does not happen keeps the preserved output and its name; say where it is.
-		QString restoreError;
-		if (!restorePreviousOutput(prepared, &restoreError)) { *error += QStringLiteral("; ") + restoreError; }
-		return false;
-	}
-	prepared->installed = true;
-	return true;
-}
-
-void BounceInPlace::commitPreparedOutput(PreparedRender* prepared)
-{
-	if (prepared == nullptr) { return; }
-	if (prepared->replacedPrevious) { QFile::remove(prepared->backupPath); }
-	prepared->backupPath.clear();
-	prepared->replacedPrevious = false;
-	prepared->installed = false;
-}
-
-bool BounceInPlace::rollbackPreparedOutput(PreparedRender* prepared, QString* error)
-{
-	if (prepared == nullptr || !prepared->installed) { return true; }
-	QFile::remove(prepared->outputPath);
-	// A restore that fails keeps the preserved file's name AND the installed flag, so this call
-	// can be made again once the destination takes the file back.
-	if (!restorePreviousOutput(prepared, error)) { return false; }
-	prepared->installed = false;
-	return true;
-}
-
-void BounceInPlace::discardPreparedRender(PreparedRender* prepared)
-{
-	if (prepared == nullptr) { return; }
-	if (!prepared->installed) { QFile::remove(prepared->stagedPath); }
-	if (prepared->scratch) { prepared->scratch->remove(); }
-	prepared->scratch.reset();
 }
 
 BounceInPlace::Result BounceInPlace::renderTrack(Track* track, const QString& outPath)

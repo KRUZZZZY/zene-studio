@@ -157,10 +157,16 @@ public:
 	static bool installPreparedOutput(PreparedRender* prepared, QString* error);
 	static void commitPreparedOutput(PreparedRender* prepared);
 	/*! Puts a preserved previous output back - after a failed install, or after an install that
-	 *  is being undone. Returns false, keeping backupPath and replacedPrevious and leaving the
-	 *  render marked installed so the call can be retried, when the previous output could not be
-	 *  put back: it is still under backupPath, and @a error says so and names it. */
-	static bool rollbackPreparedOutput(PreparedRender* prepared, QString* error = nullptr);
+	 *  is being undone. Clears `installed` as soon as the installed render is really gone, so a
+	 *  retry can never delete a file that appeared at the destination after a failure; it refuses
+	 *  to restore onto an occupied destination, and keeps backupPath and replacedPrevious - naming
+	 *  the backup in @a error - until a rename actually succeeds. Returns false with that retained
+	 *  state reachable when the previous output is not back yet. Defined in BounceOutputs.cpp. */
+	static bool rollbackPreparedOutput(PreparedRender* prepared, QString* error);
+	//! Appends @a detail to @a error after `; ` (or alone when @a error is empty); ignores an empty detail.
+	static void appendReason(QString* error, const QString& detail);
+	//! True when @a outPath names the session the user has open, which a bounce must not replace.
+	static bool namesOpenProject(const QString& outPath);
 	//! Remove all job-owned scratch and any uncommitted staged output.
 	static void discardPreparedRender(PreparedRender* prepared);
 

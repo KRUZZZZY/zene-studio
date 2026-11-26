@@ -45,6 +45,8 @@ class QTimer;
 namespace lmms
 {
 
+class ProjectJournal;
+
 //! One queued job: a render of a project file, or a conversion of an audio file.
 struct LMMS_EXPORT RenderJob
 {
@@ -127,6 +129,12 @@ public:
 	const RenderJob* job(int id) const;
 	//! Decode @a job's source and write it as @a job asks; empty on success, else the reason.
 	static QString convert(const RenderJob& job);
+	/*! Undoes a finished bounce's install on @a prepared: the journal edit first when one was opened,
+	 *  then the files. Returns the reason the previous output could not be put back - naming the
+	 *  backup that still holds it - or empty when it is back or there was none; applyFinishedBounce
+	 *  appends it to the job's error, and @a prepared is the job's own value so that path survives. */
+	static QString rollbackBouncedEdit(BounceInPlace::PreparedRender* prepared, ProjectJournal* journal,
+			quint64 serialBefore);
 
 private:
 	RenderQueue() = default;
@@ -144,8 +152,8 @@ private:
 	void beginBounceFinalization(int id);
 	void finishBounce(int id, BounceInPlace::PreparedRender prepared, BounceInPlace::Result rendered,
 		const QString& error);
-	bool applyFinishedBounce(RenderJob& job, BounceInPlace::PreparedRender* prepared,
-		const BounceInPlace::Result& rendered, QJsonObject* applied, QString* error);
+	bool applyFinishedBounce(RenderJob& job, const BounceInPlace::Result& rendered, QJsonObject* applied,
+		QString* error);
 	void failBounce(RenderJob& job, int id, const QString& error);
 	void finishBounceJob(RenderJob& job, RenderJob::State state, const QString& error);
 	void cancelQueued(RenderJob& job);

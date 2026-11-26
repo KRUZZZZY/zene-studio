@@ -232,15 +232,16 @@ private slots:
 			QStringList());
 	}
 
-	/*! A restore that cannot happen must not lose the previous output. The rollback removes the new render
-	 *  and puts the preserved take back; when the destination cannot take it, the backup path and the
-	 *  replacement flag have to survive, because they are the only record of where the previous output is -
-	 *  clearing them left the old take under `<out>.backup.<uuid>` with nobody knowing the name, and the
-	 *  retry below could never happen.
+	/*! A rollback that cannot happen must not lose the previous output. It removes the new render first and
+	 *  puts the preserved take back; while either step cannot be done, the backup path and the replacement
+	 *  flag have to survive, because they are the only record of where the previous output is - clearing
+	 *  them left the old take under `<out>.backup.<uuid>` with nobody knowing the name, and the retry below
+	 *  could never happen.
 	 *
-	 *  The failure is forced with a NON-EMPTY DIRECTORY at the destination: rename(2) refuses to replace a
-	 *  non-empty directory with a file on Linux, macOS and Windows alike, so no second process, no thread and
-	 *  no timing is involved. Clearing it is the same fix a user makes before retrying.
+	 *  The failure is forced with a NON-EMPTY DIRECTORY at the destination: QFile::remove cannot remove it,
+	 *  so the rollback reports that the render could not be removed and keeps the installed flag, on Linux,
+	 *  macOS and Windows alike. No second process, no thread and no timing is involved. Clearing it is the
+	 *  same fix a user makes before retrying.
 	 */
 	void rollbackKeepsThePreviousOutputWhenItCannotBePutBack()
 	{
@@ -257,25 +258,78 @@ private slots:
 		QVERIFY(!prepared.backupPath.isEmpty());
 		QCOMPARE(readFile(prepared.outputPath), QByteArray("new render"));
 
-		// Block the destination: a non-empty directory cannot be replaced by the restored file.
+		// Block the destination: a non-empty directory cannot be replaced by the restored file, and it
+		// cannot be removed either, so the installed render is still there and stays marked installed.
 		QVERIFY(QFile::remove(prepared.outputPath));
 		QVERIFY(QDir().mkpath(prepared.outputPath));
 		QVERIFY(writeFile(QDir(prepared.outputPath).filePath(QStringLiteral("blocker")), "x"));
 
-		BounceInPlace::rollbackPreparedOutput(&prepared);
-
+		QVERIFY2(!BounceInPlace::rollbackPreparedOutput(&prepared, &error), "the rollback removed a directory");
+		QVERIFY2(error.contains(prepared.outputPath), qPrintable(error));
+		QVERIFY2(prepared.installed, "the render is still at the destination, so the rollback must keep the flag");
 		QVERIFY2(!prepared.backupPath.isEmpty(), "the rollback forgot where the previous output went");
 		QVERIFY2(prepared.replacedPrevious, "the rollback forgot that the output had been replaced");
 		QCOMPARE(readFile(prepared.backupPath), QByteArray("previous output"));
 
 		// The destination is usable again: the retained state is enough to put the previous output back.
 		QVERIFY(QDir(prepared.outputPath).removeRecursively());
-		BounceInPlace::rollbackPreparedOutput(&prepared);
+		error.clear();
+		QVERIFY2(BounceInPlace::rollbackPreparedOutput(&prepared, &error), qPrintable(error));
 
 		QCOMPARE(readFile(prepared.outputPath), QByteArray("previous output"));
 		QVERIFY(prepared.backupPath.isEmpty());
 		QVERIFY(!prepared.replacedPrevious);
 		QVERIFY(!prepared.installed);
+	}
+
+	/*! A retry must not delete a file that appeared at the destination after a failed rollback. The
+	 *  render is removed first, so the flag that arms that removal has to go with it: when the restore
+	 *  then cannot happen, a file written at the destination since belongs to the user, and the retry
+	 *  has to refuse to overwrite it while still naming the backup that holds the previous output.
+	 *
+	 *  Both states are made with the filesystem alone - the preserved take is missing, then a plain
+	 *  file stands where it should go - so there is no second process, no thread and no timing. */
+	void retryAfterAFailedRestoreKeepsAFileCreatedSince()
+	{
+		BounceInPlace::PreparedRender prepared;
+		prepared.outputPath = out(QStringLiteral("late.wav"));
+		prepared.stagedPath = out(QStringLiteral("late.wav.part.staged.wav"));
+		QVERIFY(writeFile(prepared.outputPath, "previous output"));
+		QVERIFY(writeFile(prepared.stagedPath, "new render"));
+
+		QString error;
+		QVERIFY2(BounceInPlace::installPreparedOutput(&prepared, &error), qPrintable(error));
+		QVERIFY(prepared.installed);
+		QVERIFY(prepared.replacedPrevious);
+		const QString backup = prepared.backupPath;
+		QVERIFY(!backup.isEmpty());
+
+		// The preserved take is not there any more, so the restore cannot happen; the render still goes.
+		QVERIFY(QFile::remove(backup));
+		QVERIFY2(!BounceInPlace::rollbackPreparedOutput(&prepared, &error), "the rollback reported a restore");
+		QVERIFY2(error.contains(backup), qPrintable(error));
+		QVERIFY2(!prepared.installed, "the render was removed, so the rollback must not claim it is installed");
+		QVERIFY(prepared.replacedPrevious);
+		QCOMPARE(prepared.backupPath, backup);
+
+		// Work written at the destination after the failure is not ours: the retry must keep it.
+		QVERIFY(writeFile(prepared.outputPath, "written after the failure"));
+		error.clear();
+		QVERIFY2(!BounceInPlace::rollbackPreparedOutput(&prepared, &error), "the retry reported a restore");
+		QCOMPARE(readFile(prepared.outputPath), QByteArray("written after the failure"));
+		QVERIFY2(error.contains(prepared.outputPath), qPrintable(error));
+		QVERIFY2(error.contains(backup), qPrintable(error));
+		QVERIFY(prepared.replacedPrevious);
+		QCOMPARE(prepared.backupPath, backup);
+
+		// With the take back where the value object names it, the retained state restores it.
+		QVERIFY(writeFile(backup, "previous output"));
+		QVERIFY(QFile::remove(prepared.outputPath));
+		error.clear();
+		QVERIFY2(BounceInPlace::rollbackPreparedOutput(&prepared, &error), qPrintable(error));
+		QCOMPARE(readFile(prepared.outputPath), QByteArray("previous output"));
+		QVERIFY(prepared.backupPath.isEmpty());
+		QVERIFY(!prepared.replacedPrevious);
 	}
 
 	void outputPathAbsoluteSyntaxFollowsThePlatform()
