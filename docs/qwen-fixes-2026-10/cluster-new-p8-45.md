@@ -31,7 +31,12 @@ Not covered by a test: `voice_set` and the instrument-route bind (they need an i
 - Gates `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS, all 8 rows PASS (gates.log).
 
 ## Self-check
-(see submit_check output; answered below if any "?" items were raised)
+- Red/green: reverted product change -> ctest EXIT=8 (`16 passed, 1 failed`, test-revert.log); with it -> EXIT=0 (test-reapply.log).
+- Deterministic: no timing/sleeps; the test only toggles the clean flag via `Song::noteProjectSaved` and runs commands synchronously through `run()`.
+- Complete: every `editModulationLayer` call in a handler path is covered (Modulator.cpp x3, Routes.cpp x4, Voices.cpp setVoice + instrument route); the undo/redo closures call `editModulationLayer` directly and are untouched; formula/trigger already set it (Tools.cpp:126).
+- No collateral: only a dirty flag is set; no save format, limit or check changed. No-op/refused paths return before the record helpers, so they stay clean (asserted for a refused remove).
+- Siblings: create, remove, rate_set, target_set, depth_set, per_sample_set, target_remove, voice_set, instrument_target_set fixed; formula_set and trigger_set already call setModified (ControlCommandsModulatorTools.cpp:126); get_state is read-only (mutating=false).
+- Not ALREADY-FIXED/FALSE-POSITIVE.
 
 ## Other findings
 None.
