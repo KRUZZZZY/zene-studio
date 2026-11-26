@@ -203,8 +203,12 @@ EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 	delete[] m_lfoShapeData;
 
 	// The published snapshots: the current one and the retired ones a reader
-	// may still hold. The object is going away, so no reader may hold them.
-	delete m_audioState.exchange(nullptr);
+	// may still hold. Taking the pointer away tells a reader that arrives now
+	// that there is no snapshot any more; the readers that claimed one before
+	// that are waited for, so no snapshot is freed underneath its holder.
+	AudioState * const published = m_audioState.exchange(nullptr);
+	drainAudioStateReaders();
+	delete published;
 	for (AudioState* state : m_retiredAudioStates)
 	{
 		delete state;
@@ -772,8 +776,10 @@ void EnvelopeAndLfoParameters::releaseHeldAudioState()
 
 
 // The published snapshot and the retired ones are taken away the way the
-// destructor takes them, so a test can drive the audio path when no snapshot
-// is published.
+// destructor takes them - the pointer is exchanged to null first - so a test
+// can drive the audio path when no snapshot is published. Unlike the
+// destructor this seam does not wait for a reader: its tests call it where no
+// claim is out.
 void EnvelopeAndLfoParameters::detachAudioState()
 {
 	delete m_audioState.exchange( nullptr );

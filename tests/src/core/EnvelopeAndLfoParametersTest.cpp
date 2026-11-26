@@ -350,6 +350,60 @@ private slots:
 		QCOMPARE(parameters.audioStateReaders(), 0);
 	}
 
+	/*! The destructor must not free a published snapshot that a reader still
+	 *  holds. It takes the snapshot away (so a reader that arrives afterwards
+	 *  finds none) and then waits until the claims that are still out have
+	 *  come back. The test holds a snapshot exactly as the audio path does
+	 *  while it fills a level - also the retired one a publication leaves
+	 *  behind - and destroys the parameters on another thread. The teardown
+	 *  seam reports the wait, so the test decides on the order of events and
+	 *  not on a clock: the destructor either reports that it is waiting, or it
+	 *  has already freed the snapshot underneath the holder. */
+	void theDestructorWaitsForTheReaderThatHoldsASnapshot()
+	{
+		EnvelopeAndLfoParameters* const parameters =
+			new EnvelopeAndLfoParameters(0.0f, nullptr);
+		QVERIFY(parameters->holdAudioState());
+		QCOMPARE(parameters->audioStateReaders(), 1);
+
+		// the held snapshot becomes a retired one: the destructor has to free
+		// those as well
+		parameters->updateSampleVars();
+		QCOMPARE(parameters->audioStateReaders(), 1);
+
+		std::atomic<bool> teardownStarted{false};
+		std::atomic<bool> destroyed{false};
+		EnvelopeAndLfoParameters::setTeardownHook([&teardownStarted]() {
+			teardownStarted.store(true, std::memory_order_release);
+		});
+
+		std::thread destroyer([parameters, &destroyed]() {
+			delete parameters;
+			destroyed.store(true, std::memory_order_release);
+		});
+
+		// No timing and no deadline: without the wait the destructor reports
+		// nothing and the parameters are already gone, which ends the loop as
+		// well.
+		while (!teardownStarted.load(std::memory_order_acquire) &&
+				!destroyed.load(std::memory_order_acquire))
+		{
+			std::this_thread::yield();
+		}
+
+		const bool waiting = teardownStarted.load(std::memory_order_acquire);
+		// while the teardown waits, the holder gives its claim back; it is the
+		// last claim, so the destructor can go on and free the snapshots
+		if (waiting) { parameters->releaseHeldAudioState(); }
+		destroyer.join();
+		EnvelopeAndLfoParameters::setTeardownHook(nullptr);
+
+		QVERIFY2(waiting,
+			"the destructor freed the published snapshot while a reader still "
+			"held it");
+		QVERIFY(destroyed.load(std::memory_order_acquire));
+	}
+
 private:
 	QTemporaryDir m_tempDir;
 	QString m_wavePath;
