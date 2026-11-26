@@ -153,6 +153,7 @@ ControlResult movePoint(const QJsonObject& args)
 	ControlResult error;
 	if (!resolveAutomationParameter(args, &target, &parameter, &error)) { return error; }
 	AutomationClip* clip = existingAutomationClip(parameter.model);
+	if (automationClipIsUnsaved(clip)) { return unsavedAutomationClipRefusal(parameter.id()); }
 	// A time map is keyed by CLIP-LOCAL ticks, so both the point named by 'ticks' and the
 	// destination are song ticks on the way in and local ticks inside the clip - the same
 	// conversion automation.set_curve (ControlCommandsAutomationLanes.cpp:209),

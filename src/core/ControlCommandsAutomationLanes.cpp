@@ -211,7 +211,8 @@ ControlResult setCurve(const QJsonObject& args)
 	ControlResult error;
 	if (!resolveAutomationParameter(args, &target, &parameter, &error)) { return error; }
 	AutomationClip* clip = existingAutomationClip(parameter.model);
-	const int at = args.value(QStringLiteral("ticks")).toInt() - (clip != nullptr ? clip->startPosition().getTicks() : 0);
+	if (automationClipIsUnsaved(clip)) { return unsavedAutomationClipRefusal(parameter.id()); }
+	const int at =args.value(QStringLiteral("ticks")).toInt() - (clip != nullptr ? clip->startPosition().getTicks() : 0);
 	if (clip == nullptr || !clip->getTimeMap().contains(at))
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no automation point at that tick"));
