@@ -110,6 +110,9 @@ feature-check kads-new-p9-152 (base 3436a808b, 1 changed files; logs in .../buil
 RESULT: PASS
 ```
 
+Re-run on the committed tree with both changed files (`logs/gate-2.log`): the same table,
+`RESULT: PASS`, EXIT=0.
+
 ## Test matrix (step 3)
 
 | Path | Covered by |
