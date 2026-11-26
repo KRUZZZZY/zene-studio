@@ -176,6 +176,12 @@ static bool gain_params_get_info(const clap_plugin_t* plugin, uint32_t index, cl
 	if (index == 0)
 	{
 		gain_param_info(info, PARAM_GAIN, self->renamed ? "Level" : "Gain", 1.0, 1.0);
+		/* cluster new-p12-345: once the info rescan is under way (renamed), Gain's DEFAULT changes while its
+		   shape - the range and the flags - stays the same, so the host takes the in-place
+		   refreshParamInfo path and writes the descriptor's default field while the audio thread may be
+		   processing the effect. */
+		const char* rescanDefault = getenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+		if (self->renamed && rescanDefault != NULL) { info->default_value = atof(rescanDefault); }
 		return true;
 	}
 	if (self->extended) { return gain_params_get_extended_info(index, info); }

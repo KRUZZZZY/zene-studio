@@ -79,11 +79,18 @@ inline auto normalize(const ParamDescriptor& descriptor, double value) -> float
 //! A value on its way into a parameter slot, from either boundary (the caller and the plug-in's own
 //! reported value). std::clamp does NOT sanitize NaN - every comparison against it is false, so a
 //! non-finite value would be returned unchanged and then handed to the processor as a
-//! CLAP_EVENT_PARAM_VALUE. A value that is not a number falls back to the descriptor's default.
+//! CLAP_EVENT_PARAM_VALUE. A value that is not a number becomes @a fallback.
+inline auto sanitizedValue(const ParamDescriptor& descriptor, double value, double fallback) -> double
+{
+	return std::isfinite(value) ? std::clamp(value, descriptor.minValue, descriptor.maxValue) : fallback;
+}
+
+//! The main-thread boundaries, where no one writes the descriptor while they run: its own default is the
+//! fallback. The audio thread passes ParamSlot::defaultValue instead, because an info rescan writes that
+//! default field in place on the main thread.
 inline auto sanitizedValue(const ParamDescriptor& descriptor, double value) -> double
 {
-	return std::isfinite(value) ? std::clamp(value, descriptor.minValue, descriptor.maxValue)
-							   : descriptor.defaultValue;
+	return sanitizedValue(descriptor, value, descriptor.defaultValue);
 }
 
 //! Static identity of one CLAP class inside a module. DECLARED here and
@@ -130,6 +137,12 @@ struct HostedPlugin::Impl
 		//! The revision process() last handed the plug-in (stress-4): while it is behind `revision` the
 		//! host's own change has not reached the plug-in yet, and a rescan's read-back must not replace it.
 		std::atomic<std::uint32_t> delivered{0};
+		//! The descriptor's default value, mirrored for the audio thread: an info rescan writes
+		//! `params[i].defaultValue` in place on the main thread while process() may run (refreshParamInfo),
+		//! so the fallback a non-finite output-event report takes is read from this atomic, not from that
+		//! field. Written by scanParams() and by the in-place refresh; the range it is clamped to is stable
+		//! while the plug-in is active (a range change goes the deactivated full-rescan way).
+		std::atomic<double> defaultValue{0.0};
 		//! The begin and end marks the plug-in reported (Q050-214), drained by the GUI poll.
 		PluginParamGesture gesture;
 	};
@@ -542,12 +555,15 @@ struct HostedPlugin::Impl
 			{
 				// Plug-in -> host change: publish the value without bumping the
 				// revision, otherwise the host would echo it back next block.
-				// The reported value is the third way into a slot, so it goes
-				// through the same sanitizer as the caller's and the read-back's:
-				// a non-finite or out-of-range report never sits in the slot the
-				// GUI, the gesture record and <parameters> saving read.
-				self->paramSlots[index].value.store(
-					sanitizedValue(self->params[static_cast<std::size_t>(index)], value->value),
+				// It is one more way into a slot, so it goes through the same
+				// sanitizer as the caller's and the read-back's. The fallback for
+				// a non-finite report comes from the slot's mirrored default: an
+				// active info rescan writes the descriptor's own default on the
+				// main thread, so reading that field here would race with it.
+				const auto slot = static_cast<std::size_t>(index);
+				self->paramSlots[slot].value.store(
+					sanitizedValue(self->params[slot], value->value,
+						self->paramSlots[slot].defaultValue.load(std::memory_order_relaxed)),
 					std::memory_order_relaxed);
 			}
 		}

@@ -3,103 +3,143 @@ FIXED
 # Cluster new-p12-345: a plug-in's parameter output event could publish a NaN
 
 `HostedPlugin::Impl::outEventsTryPush` stored a `CLAP_EVENT_PARAM_VALUE` the plug-in pushed through
-`clap_process.out_events` into the parameter slot verbatim. It now goes through `sanitizedValue()` against
-that parameter's descriptor, like the other ways into a slot. A NaN or an out-of-range report can no longer
-sit in the slot the GUI, the gesture record and `<parameters>` saving read.
+`clap_process.out_events` into the parameter slot verbatim. It now sanitizes it against that parameter's
+descriptor, like every other way into a slot, and the fallback a non-finite report takes is read from an atomic
+mirror inside the slot - never from the descriptor field an active info rescan writes on the main thread.
 
-The finding's "the next process call can send it back to the plug-in" does not hold on this base:
-`outEventsTryPush` deliberately does not bump the slot's revision, and `setParamPlain` is the only writer that
-does (`ClapHostParams.cpp:245`), so `process()` (`ClapHost.cpp:379-390`) skips an unchanged revision. The
-store itself is the defect and the loop below shows it: after one process block the slot held `nan`.
+## Round 2: the review's race, and why it was right
 
-## File evidence (before the fix)
+Round 1 called `sanitizedValue(descriptor, value)` from the audio-thread callback. That reads
+`descriptor.defaultValue` when the reported value is not finite, and `refreshParamInfo()` writes exactly that
+field in place on the main thread (`plugins/ClapEffect/ClapHostParams.cpp:170-184`) while the effect may be
+processing: `ClapEffectControls::poll()` services the plug-in's rescan requests with `serviceMainThread()`
+(`plugins/ClapEffect/ClapEffectControls.cpp:63-64`). So a NaN report that arrived during an active
+`CLAP_PARAM_RESCAN_INFO` raced with a plain `double` write - the reviewer's point.
 
-- `plugins/ClapEffect/ClapHostInternals.h:78-88`: `sanitizedValue()` is documented as the gate for "a value on
-  its way into a parameter slot, from either boundary (the caller and the plug-in's own reported value)",
-  because `std::clamp` does not sanitize NaN.
-- `plugins/ClapEffect/ClapHostInternals.h:542-545` (historical line 496): `outEventsTryPush` called
-  `self->paramSlots[index].value.store(value->value, ...)` - the plug-in's reported double, unsanitized.
-  The other three writers all sanitize: `scanParams` (`ClapHostParams.cpp:143`), `setParamPlain`
-  (`ClapHostParams.cpp:241`), `mirrorParamValues` (`ClapHostInternals.h:469-471`).
-- Consumers of that slot: `paramPlain` (`ClapHostParams.cpp:197-202`, read by the GUI and written into
+The correction:
+
+- `ParamSlot::defaultValue` (`plugins/ClapEffect/ClapHostInternals.h:138-145`) is a `std::atomic<double>`
+  mirror of the descriptor's default.
+- It is written by both places that write `params[i].defaultValue`: the scan that builds the slots
+  (`ClapHostParams.cpp:146`) and the in-place info refresh (`ClapHostParams.cpp:183`). No other code writes
+  that field of the live list: the other assignment is in `sanitizedRange` (`ClapHostParams.cpp:78-82`), which
+  writes a fresh local descriptor inside `descriptorOf` before it enters the vector.
+- `outEventsTryPush` passes the mirror as the fallback and reads no descriptor default
+  (`ClapHostInternals.h:564-567`, the load at `:566`).
+- `sanitizedValue` keeps one implementation: `sanitizedValue(descriptor, value, fallback)`
+  (`ClapHostInternals.h:82-86`, used by the audio path with the mirror) and the main-thread overload
+  `sanitizedValue(descriptor, value)` that passes `descriptor.defaultValue` (`:88-94`), where no one writes the
+  descriptor while it runs. Sanitization semantics are unchanged: finite in-range values stored exactly,
+  out-of-range clamped, non-finite becomes the descriptor's current default.
+- What the audio path still reads plainly is the range (`minValue`, `maxValue`). A range change cannot be
+  applied in place: `sameShape` (`ClapHostParams.cpp:110-113`) rejects it, and the full rescan re-reads the list
+  only after `prepare()` deactivated the plug-in (`ClapHostLifecycle.cpp:62-65`, `rescanWhileInactive()` before
+  `activate()`). Those two fields are therefore stable while the audio thread runs.
+- Realtime: the mirror is an atomic load/store on a preallocated array. No allocation, lock, wait or logging is
+  added; `refreshParamInfo()` already allocated its `fresh` vector on the main thread before this change.
+
+TSan does not run on this box, so the race itself cannot be observed locally; the proof is which memory the
+audio path touches, as cited above, plus the rescan-path test below.
+
+## File evidence (the original defect)
+
+- `plugins/ClapEffect/ClapHostInternals.h:82-94`: `sanitizedValue()` is the gate for "a value on its way into a
+  parameter slot, from either boundary (the caller and the plug-in's own reported value)", because `std::clamp`
+  does not sanitize NaN.
+- Before round 1, `outEventsTryPush` at `:542-545` stored `value->value` with no sanitizer. The other three
+  writers already sanitized: `scanParams` (`ClapHostParams.cpp:143-146`), `setParamPlain`
+  (`ClapHostParams.cpp:246-249`), `mirrorParamValues` (`ClapHostInternals.h:483`).
+- Consumers of the slot: `paramPlain` (`ClapHostParams.cpp:202-207`, read by the GUI and written into
   `<parameters>` by `ClapParamModelList::saveValues`, `plugins/ClapEffect/ClapParameter.cpp:182`),
-  `paramNormalized` (`ClapHostParams.cpp:215-220`, `normalize()` of a NaN is a NaN float) and the gesture
-  record (`markGesture`, `ClapHostInternals.h:514-524`).
+  `paramNormalized` (`ClapHostParams.cpp:218-223`, `normalize()` of a NaN is a NaN float) and the gesture record
+  (`markGesture`, `ClapHostInternals.h:529-539`).
+- The finding's "the next process call can send it back to the plug-in" does not hold on this base:
+  `outEventsTryPush` deliberately does not bump the revision, and `setParamPlain` is its only writer
+  (`ClapHostParams.cpp:250`), so `process()` (`ClapHost.cpp:379-390`) skips an unchanged revision. The store
+  itself is the defect, and the RED runs show a slot holding `nan`.
 
-## The fix
+## Regression tests
 
-`plugins/ClapEffect/ClapHostInternals.h:545-551`: the output-event branch stores
-`sanitizedValue(self->params[index], value->value)`. In-range finite values are unchanged; a non-finite value
-falls back to the descriptor's default, an out-of-range one is clamped - the same rule the read-back already
-applied. `sanitizedValue` is `std::isfinite` + `std::clamp` on the value: no allocation, no lock, no logging,
-so the audio thread (the same callback runs from `process()`) stays real-time safe. `params` and `paramSlots`
-are rebuilt only on the main thread while deactivated, which the callback's existing `indexOfParam` walk
-already relied on.
+`tests/src/plugins/ClapHostTest.cpp` (both cases in the existing CLAP host test):
 
-Siblings checked: all four writes into `paramSlots[].value` (`value.store` at `ClapHostInternals.h:470,549`
-and `ClapHostParams.cpp:145,244`); the other path into the same callback is the host's own flush
-(`ClapHostParams.cpp:377`), which uses this same `outEventsTryPush`. No command, snapshot or undo path is
-touched; the fix is one atomic store, as before.
+1. `testAParamValueThePluginReportsIsSanitized` (`:1355-1402`) - the original defect. Drives `process()` with
+   the fixture's `CLAP_TEST_GESTURE` script (`tests/data/clap-test-plugin/clap-test-gesture.h:60-86`) through
+   `1 0.25` (normal path, stored exactly), `2 nan` (falls back to the descriptor default), `3 5`, `4 -1e6`
+   (clamped to max and min), and reads the slot right after `process()` so a read-back cannot mask it.
+2. `testTheNonFiniteFallbackFollowsAnInfoRescan` (`tests/src/plugins/ClapHostTest.cpp:1412-1446`) - the round-2
+   rescan path. The fixture gains a switch (`tests/data/clap-test-plugin/clap-test-gain.c:178-185`,
+   `CLAP_TEST_GAIN_DEFAULT_ON_RESCAN`): once the info rescan is under way it changes Gain's **default only**,
+   keeping the range and flags, so the host takes the in-place `refreshParamInfo()` path rather than the
+   deactivated full rescan. The case asserts the descriptor's default became 0.25, then reports a NaN through
+   an output event and requires the stored value to be 0.25 - i.e. the fallback followed the rescan through
+   the mirror.
 
-## Regression test
-
-`tests/src/plugins/ClapHostTest.cpp:1355-1402`, case `testAParamValueThePluginReportsIsSanitized`. It loads the
-in-tree `clap-test-gain` fixture, prepares it, and drives `process()` with the fixture's existing
-`CLAP_TEST_GESTURE` script (`tests/data/clap-test-plugin/clap-test-gesture.h:60-86`), which pushes a
-`CLAP_EVENT_PARAM_VALUE` for the token named: `1 0.25` (normal path, stored exactly), `2 nan` (non-finite,
-must fall back to the descriptor default), `3 5` and `4 -1e6` (out of range, clamped to max and min). The value
-is read immediately after `process()` - a `serviceMainThread()` in between would re-read the plug-in's values
-through `mirrorParamValues` and mask the defect. No timing, sleeps, threads or injected wall clock: the fixture
-is scripted by an environment variable and the test is synchronous. `cleanup()` also clears the switch now.
+Both are synchronous, with no timers, sleeps, threads or wall clock; the fixture is scripted by environment
+variables. The negative control below shows case 2 is load-bearing for the rescan branch, and case 1 is
+load-bearing for the store: with the whole product change reversed, both fail on the NaN assertion.
 
 ### Test matrix
 
 | Path | Case | Where |
 | --- | --- | --- |
-| normal | finite, in-range report stored verbatim | new case, first assertion |
-| failure | NaN report -> default; `5` -> max; `-1e6` -> min | new case |
-| exhaustion | the callback has no queue and no capacity: one slot write per event, always returns true; the fixture pushes one event per block | code inspection, no new branch |
-| reconfiguration | `prepare()` re-sizes the slots and `paramEvents`; rescans and read-back | existing `testParameterRescansRereadTheList`, `testARescanKeepsAHostValueNotYetDelivered` (both pass) |
-| audio thread | sanitizer is scalar comparison + clamp, no alloc/lock/log; callback already ran on the audio thread | inspection + the gate table |
-| platforms | standard C++20 in the header (no Qt, no platform API); the test uses QtTest and `qputenv`, already used in this file | gate table |
+| normal | finite, in-range report stored verbatim | case 1, first assertion |
+| failure | NaN report -> default; `5` -> max; `-1e6` -> min | case 1 |
+| reconfiguration | default changed by an in-place info rescan; the fallback follows it | case 2 |
+| exhaustion | the callback has no queue or capacity: one slot write per event, always returns true | code inspection |
+| audio thread | atomic mirror + descriptor range only; no allocation, lock, wait or log added | code inspection + gate table |
+| platforms | standard C++20 and the existing CLAP C fixture; no Qt API added to the host, no platform API | gate table |
 
 ## Commands and exit codes
 
-All commands ran in this worktree on 2026-11-26. Logs are in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-345.r1/logs/`. Build and gate commands ran from the
+All commands ran on 2026-11-26 in this worktree. Logs are in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-345.r2/logs/`. Build and gate commands ran from the
 worktree root, tests from `build/tests`.
 
 | Step | Exact command | EXIT |
 | --- | --- | --- |
-| build, test added, no fix yet | `cmake --build build --target ClapHostTest -j4 > LOGS/build-1.log 2>&1` | 0 |
-| RED, original code | `ctest -R '^ClapHostTest$' --output-on-failure > LOGS/test-1-red.log 2>&1` | 8 |
-| build, with the fix (every target that includes the header) | `cmake --build build --target zene clapeffect clapinstrument ClapHostTest ClapEffectIntegrationTest ClapNoteQueueTest ClapInstrumentViewTest ClapLoaderErrorTest ClapBusMapTest PluginGestureUndoTest PluginParamGestureTest -j4 > LOGS/build-2.log 2>&1` | 0 |
-| GREEN, family | `ctest -R 'ClapHostTest\|ClapEffectIntegrationTest\|ClapNoteQueueTest\|ClapInstrumentViewTest\|ClapLoaderErrorTest\|ClapBusMapTest\|PluginGestureUndoTest\|PluginParamGestureTest' --output-on-failure > LOGS/test-2-green.log 2>&1` | 0 (8/8 passed) |
-| GREEN, the case alone | `./ClapHostTest testAParamValueThePluginReportsIsSanitized > LOGS/test-3-green-single.log 2>&1` | 0 (3 passed) |
-| 4b: capture and remove the product hunk | `git diff -- plugins/ClapEffect/ClapHostInternals.h > LOGS/fix.patch` | 0 |
-| 4b: remove | `git apply -R LOGS/fix.patch` | 0 |
-| 4b: rebuild without the fix | `cmake --build build --target ClapHostTest -j4 > LOGS/build-3-reverted.log 2>&1` | 0 |
-| 4b: RED again | `./ClapHostTest testAParamValueThePluginReportsIsSanitized > LOGS/test-4-red-reverted.log 2>&1` | 1 |
+| build, fix in place | `cmake --build build --target ClapHostTest -j4 > LOGS/build-1.log 2>&1` | 0 |
+| GREEN, both cases | `./ClapHostTest testAParamValueThePluginReportsIsSanitized testTheNonFiniteFallbackFollowsAnInfoRescan > LOGS/test-1-green-both.log 2>&1` | 0 (4 passed) |
+| negative control: drop the `refreshParamInfo` mirror store, rebuild | `cmake --build build --target ClapHostTest -j4 > LOGS/build-2-negative-control.log 2>&1` | 0 |
+| negative control: run | same `./ClapHostTest ...` command, `> LOGS/test-2-negative-control.log` | 1 |
+| 4b: patch against the branch base | `git diff 3436a808b6 -- plugins/ClapEffect/ClapHostInternals.h plugins/ClapEffect/ClapHostParams.cpp > LOGS/fix.patch` | 0 |
+| 4b: remove the whole product change | `git apply -R LOGS/fix.patch` | 0 |
+| 4b: rebuild without it | `cmake --build build --target ClapHostTest -j4 > LOGS/build-3-reverted.log 2>&1` | 0 |
+| 4b: RED, both cases | `./ClapHostTest testAParamValueThePluginReportsIsSanitized testTheNonFiniteFallbackFollowsAnInfoRescan > LOGS/test-3-red-reverted.log 2>&1` | 2 (both failed) |
 | 4b: restore | `git apply LOGS/fix.patch` | 0 |
-| 4b: rebuild with the fix | `cmake --build build --target zene clapeffect clapinstrument ClapHostTest ClapEffectIntegrationTest ClapNoteQueueTest ClapInstrumentViewTest ClapLoaderErrorTest ClapBusMapTest PluginGestureUndoTest PluginParamGestureTest -j4 > LOGS/build-4-restored.log 2>&1` | 0 |
-| 4b: GREEN again | `./ClapHostTest testAParamValueThePluginReportsIsSanitized > LOGS/test-5-green-restored.log 2>&1` | 0 |
-| 4b: family again | `ctest -R 'ClapHostTest\|ClapEffectIntegrationTest\|ClapNoteQueueTest\|ClapInstrumentViewTest\|ClapLoaderErrorTest\|ClapBusMapTest\|PluginGestureUndoTest\|PluginParamGestureTest' --output-on-failure > LOGS/test-6-green-family.log 2>&1` | 0 |
+| 4b: rebuild every target that includes the header | `cmake --build build --target zene clapeffect clapinstrument ClapHostTest ClapEffectIntegrationTest ClapNoteQueueTest ClapInstrumentViewTest ClapLoaderErrorTest ClapBusMapTest PluginGestureUndoTest PluginParamGestureTest -j4 > LOGS/build-4-restored.log 2>&1` | 0 |
+| 4b: GREEN, both cases | same two-case command, `> LOGS/test-4-green-restored.log` | 0 (4 passed) |
+| GREEN, family | `ctest -R 'ClapHostTest\|ClapEffectIntegrationTest\|ClapNoteQueueTest\|ClapInstrumentViewTest\|ClapLoaderErrorTest\|ClapBusMapTest\|PluginGestureUndoTest\|PluginParamGestureTest' --output-on-failure > LOGS/test-5-green-family.log 2>&1` | 0 (8/8 passed) |
 | gates | `FEATURE_CHECK_LOG_DIR=LOGS/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/feature-check.log 2>&1` | 0 |
 
-`git diff`, `git apply -R`, `git apply` and both 4b builds appended their codes to `LOGS/4b.log` (lines 1-15),
-which is the unpiped record: `git diff EXIT=0`, `git apply -R EXIT=0`, `cmake --build --target ClapHostTest
-EXIT=0`, reverted test `EXIT=1`, `git apply EXIT=0`, restored build `EXIT=0`, restored test `EXIT=0`, family
-`EXIT=0`.
+Unpiped codes are appended to `LOGS/4b.log` and `LOGS/negative-control.log`. Their record:
+`git apply -R EXIT=0`, `build reverted EXIT=0`, `reverted cases EXIT=2`, `git apply EXIT=0`,
+`build restored EXIT=0`, `restored cases EXIT=0`, `family ctest EXIT=0`; and for the negative control
+`build EXIT=0`, `negative-control test EXIT=1`.
 
-The RED output (both runs, identical):
+The RED output (product change fully reversed, both cases):
 
 ```
 FAIL!  : lmms::clap::ClapHostTest::testAParamValueThePluginReportsIsSanitized() 'std::isfinite(afterNaN)' returned FALSE. (a NaN the plug-in reported through an output event was stored: nan)
-   Loc: [../../tests/src/plugins/ClapHostTest.cpp(1383)]
-Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 1ms
+   Loc: [../../tests/src/plugins/ClapHostTest.cpp(1386)]
+FAIL!  : lmms::clap::ClapHostTest::testTheNonFiniteFallbackFollowsAnInfoRescan() 'std::isfinite(held)' returned FALSE. (a NaN the plug-in reported through an output event was stored: nan)
+   Loc: [../../tests/src/plugins/ClapHostTest.cpp(1438)]
+Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted, 2ms
 ```
 
-The gate table (`LOGS/feature-check.log`, unpiped `EXIT=0`):
+The negative control (mirror store in `refreshParamInfo` removed, round-1 store still sanitizing):
+
+```
+PASS   : lmms::clap::ClapHostTest::testAParamValueThePluginReportsIsSanitized()
+FAIL!  : lmms::clap::ClapHostTest::testTheNonFiniteFallbackFollowsAnInfoRescan() 'std::abs(held - 0.25) < 1e-12' returned FALSE. (the fallback did not follow the info rescan: 1 (default 0.25))
+   Loc: [../../tests/src/plugins/ClapHostTest.cpp(1440)]
+Totals: 3 passed, 1 failed, 0 skipped, 0 blacklisted, 0ms
+```
+
+An earlier 4b attempt in `LOGS/4b.log` ("reverted cases EXIT=0") took the patch against HEAD, which already
+holds the round-1 fix, so it only removed the round-2 delta and the round-1 sanitizer still ran. The recorded
+4b run is the one above, with the patch taken against the branch base `3436a808b`, where no fix exists.
+
+The gate table (`LOGS/feature-check.log`, unpiped `feature_check EXIT=0`):
 
 ```
   PASS  fork-sources            exit 0
@@ -113,31 +153,52 @@ The gate table (`LOGS/feature-check.log`, unpiped `EXIT=0`):
 RESULT: PASS
 ```
 
-Registration: `plugins/ClapEffect/ClapHostInternals.h` is already a fork product file
-(`tests/fork-sources.txt:1523`) with an inherited-change entry (`tests/upstream-modifications.txt:2595`), and
-`tests/src/plugins/ClapHostTest.cpp` is already registered (`tests/upstream-modifications.txt:1119-1122`). No
-new file, so no list change was needed; both gates confirm it.
+Registration: `plugins/ClapEffect/ClapHostInternals.h` (`tests/fork-sources.txt:1523`,
+`tests/upstream-modifications.txt:2595`), `plugins/ClapEffect/ClapHostParams.cpp`
+(`tests/fork-sources.txt:1526`), `tests/data/clap-test-plugin/clap-test-gain.c`
+(`tests/upstream-modifications.txt:2770`) and `tests/src/plugins/ClapHostTest.cpp`
+(`tests/upstream-modifications.txt:1119`) are all already registered; the four gates above confirm it. No new
+file was added.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Yes. Product hunk only in
-  `plugins/ClapEffect/ClapHostInternals.h`; `git apply -R` (EXIT 0) + rebuild (EXIT 0) -> test EXIT 1 with the
-  NaN stored; `git apply` (EXIT 0) + rebuild (EXIT 0) -> test EXIT 0, family ctest EXIT 0.
-- **Deterministic.** No timing, sleeps, threads or wall clock. The fixture is scripted by
-  `CLAP_TEST_GESTURE` (`clap-test-gesture.h`), and the measurement is the slot read straight after one
-  synchronous `process()` call. The suite ran in 0 ms.
-- **Fix at the cause and complete.** The cause is the one unsanitized store in `outEventsTryPush`
-  (`ClapHostInternals.h:542-545` before). All four writes into `paramSlots[].value` were grepped and are now
-  sanitized; the second caller of the same callback (the flush in `ClapHostParams.cpp:377`) inherits the fix.
-- **No collateral damage.** No format or save-schema change. A finite value inside the descriptor's range is
-  stored exactly (the test's `0.25` assertion); only a value the CLAP parameter contract says a plug-in cannot
-  report is altered, and the read-back path already altered exactly those. `<parameters>` can no longer contain
-  `nan`. Nothing outside this branch changed.
-- **Verdict evidence.** Not an ALREADY-FIXED or FALSE-POSITIVE claim: the pre-fix store is cited above and the
-  RED runs show the stored `nan`.
+- **The regression test FAILS with the product change reverted and PASSES with it.** Yes. Patch against the
+  branch base `3436a808b` covering both product files: `git apply -R` (EXIT 0), rebuild (EXIT 0), two-case run
+  EXIT 2 with both cases failing on the stored `nan`; `git apply` (EXIT 0), rebuild of every header target
+  (EXIT 0), two-case run EXIT 0, family ctest EXIT 0.
+- **Deterministic.** No timing, sleeps, threads or wall clock. The fixture is scripted by `CLAP_TEST_GAIN_RESCAN`,
+  `CLAP_TEST_GAIN_DEFAULT_ON_RESCAN` and `CLAP_TEST_GESTURE`; every assertion is a synchronous read after one
+  `process()` or one `serviceMainThread()` call. Both cases ran in 0-1 ms.
+- **Fix at the cause and complete.** The cause is the unsanitized store in `outEventsTryPush`; round 2 removes
+  the audio-thread read of the descriptor default that the review found. All four writes into
+  `paramSlots[].value` and the one field this path needs are covered: the atomic mirror is written by both
+  writers of `params[i].defaultValue` (`ClapHostParams.cpp:146`, `:183`), and the second caller of the same
+  callback, the host flush (`ClapHostParams.cpp:382`), inherits the fix.
+- **No collateral damage.** No format or save-schema change: `<parameters>` keeps the same ids and values, and
+  `nan` can no longer be written. A finite in-range value is stored exactly (case 1 asserts `0.25`); only a
+  value the CLAP parameter contract says a plug-in cannot report is altered. The fixture switch only applies
+  after an info rescan is under way (`self->renamed`), so the load-time descriptors of every other test are
+  unchanged - the whole family passes.
+- **Verdict evidence.** Not ALREADY-FIXED or FALSE-POSITIVE: the pre-fix store is cited above and the RED runs
+  show the stored `nan`.
+
+Reviewer's points, answered:
+
+- **The audio thread no longer reads `params[index].defaultValue`.** It reads the slot's atomic mirror
+  (`ClapHostInternals.h:566`) and the descriptor's range, which an info rescan cannot change
+  (`sameShape`, `ClapHostParams.cpp:110-113`); a range change is only applied after `prepare()` deactivated the
+  plug-in (`ClapHostLifecycle.cpp:62-65`). No allocation, lock, wait or logging was added.
+- **Sanitization semantics preserved.** Non-finite still becomes the descriptor's default - the current one,
+  after an info rescan - and out-of-range values are still clamped; the 3-arg `sanitizedValue` and the
+  main-thread overload share one implementation.
+- **The rescan and output-event paths are verified.** Case 2 drives the in-place info rescan with a changed
+  default and then a NaN output event; the negative control shows it fails when the rescan's mirror store is
+  missing.
+- **Focused green and product-reversed red repeated.** 8/8 family green (EXIT 0), both cases red with the
+  product change fully reversed (EXIT 2), green restored (EXIT 0).
 
 ## Other findings
 
 - `tests/src/plugins/ClapHostTest.cpp` includes `<limits>` four times (lines 30-35). Harmless, left alone.
 - The fixture's `gain_params_flush` ignores its output list, so the host-flush path into `outEventsTryPush`
-  (`ClapHostParams.cpp:377`) is covered by the same fix but not driven with a value event by any test.
+  (`ClapHostParams.cpp:382`) is covered by the same fix but not driven with a value event by any test.
