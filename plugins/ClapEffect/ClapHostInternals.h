@@ -542,7 +542,13 @@ struct HostedPlugin::Impl
 			{
 				// Plug-in -> host change: publish the value without bumping the
 				// revision, otherwise the host would echo it back next block.
-				self->paramSlots[index].value.store(value->value, std::memory_order_relaxed);
+				// The reported value is the third way into a slot, so it goes
+				// through the same sanitizer as the caller's and the read-back's:
+				// a non-finite or out-of-range report never sits in the slot the
+				// GUI, the gesture record and <parameters> saving read.
+				self->paramSlots[index].value.store(
+					sanitizedValue(self->params[static_cast<std::size_t>(index)], value->value),
+					std::memory_order_relaxed);
 			}
 		}
 		return true;

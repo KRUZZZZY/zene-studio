@@ -215,6 +215,7 @@ private slots:
 	void testANoteVelocityKeepsItsFraction();
 	void testAPluginClosedEditorIsReopened();
 	void testANonFiniteParamValueNeverReachesThePlugin();
+	void testAParamValueThePluginReportsIsSanitized();
 	void testReloadingAPluginWithoutNotePortsClearsTheCounters();
 	void testTheWindowSystemFollowsThePlatform();
 	void testTheEditorEmbedsOnEveryWindowSystem();
@@ -257,6 +258,7 @@ void ClapHostTest::cleanup()
 	qunsetenv("CLAP_TEST_GAIN_HUGE_RANGE");
 	qunsetenv("CLAP_TEST_GAIN_HUGE_STATE");
 	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
+	qunsetenv("CLAP_TEST_GESTURE");
 	m_plugin.setEditorScale(1.0);
 	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
 }
@@ -1348,6 +1350,53 @@ void lmms::clap::ClapHostTest::testANonFiniteParamValueNeverReachesThePlugin()
 		}
 	}
 	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
+}
+
+/*! A value the plug-in REPORTS through an output event (clap_process.out_events, a
+ *  CLAP_EVENT_PARAM_VALUE) is one more way into a parameter slot, and it must be sanitized like the
+ *  other two: the fixture pushes the token its CLAP_TEST_GESTURE script names (clap-test-gesture.h),
+ *  so this drives a non-finite report and two out-of-range ones. outEventsTryPush stored the reported
+ *  double verbatim, so a NaN sat in the slot that paramPlain (the GUI and <parameters> saving read it)
+ *  and the gesture record read. The value is read right after process(): a serviceMainThread would
+ *  re-read the plug-in's values through mirrorParamValues and hide the defect. */
+void lmms::clap::ClapHostTest::testAParamValueThePluginReportsIsSanitized()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.id, GainParamId);
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+
+	// --- the normal path: a finite, in-range report is stored as the plug-in sent it ---
+	qputenv("CLAP_TEST_GESTURE", "1 0.25");
+	process(plugin, noInputs, outputs, TestFrames);
+	QCOMPARE(plugin.paramPlain(GainParamId), 0.25);
+
+	// --- a non-finite report falls back to the descriptor's default, as it does on every other path ---
+	qputenv("CLAP_TEST_GESTURE", "2 nan");
+	process(plugin, noInputs, outputs, TestFrames);
+	const auto afterNaN = plugin.paramPlain(GainParamId);
+	QVERIFY2(std::isfinite(afterNaN),
+		qPrintable(QStringLiteral("a NaN the plug-in reported through an output event was stored: %1")
+			.arg(afterNaN)));
+	QCOMPARE(afterNaN, gain.defaultValue);
+
+	// --- an out-of-range report is clamped to the descriptor's range, not stored verbatim ---
+	qputenv("CLAP_TEST_GESTURE", "3 5");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.maxValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (max %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.maxValue)));
+	qputenv("CLAP_TEST_GESTURE", "4 -1e6");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.minValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (min %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.minValue)));
+	qunsetenv("CLAP_TEST_GESTURE");
 }
 
 /*! The per-instance note counters describe THIS instance, so reloading a plug-in that takes no
