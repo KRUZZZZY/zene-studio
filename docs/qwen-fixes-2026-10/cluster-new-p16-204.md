@@ -132,11 +132,17 @@ back" and "fall back to the source" are the same result.
 | 11 | `PYTHONPATH=logs/lizard-py python3 -m lizard --csv src/core/SampleBufferResample.cpp > logs/lizard-before.csv` / `> logs/lizard-after.csv` | 0 / 0 | CCN 11 before, 5/6/6 after (table above) |
 | 12 | `PYTHONPATH=logs/lizard-py bash tests/complexity-gate.sh --check > logs/complexity-1.log 2>&1` | 0 | `#TOTAL 28347 60`; `28347 functions in the fork scope; 60 exceed CCN 10`; no `REGRESSION:` line; `PASS (check mode: no regressions; baseline not written)` |
 | 13 | `PYTHONPATH=logs/lizard-py python3 .../qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1` | 0 | 8 PASS rows, `RESULT: PASS` |
+| 14 | commit `676fdb0044` (product + report), then `cmake --build build --target zene SampleBufferResampleTest convolutionreverb -j4 > logs/build-4.log 2>&1` | 0 | rebuilt from the commit; HEAD was `676fdb004444356c3bf906cacb507967a3674fc9` before and after |
+| 15 | `cd build/tests && ./SampleBufferResampleTest > logs/test-5.log 2>&1` and `ctest -R SampleBufferResampleTest --output-on-failure > logs/test-6.log 2>&1` | 0 / 0 | `Totals: 11 passed, 0 failed`; `100% tests passed out of 1`; `git status --porcelain` empty |
+| 16 | `python3 .../qwen/submit_check.py <worktree> new-p16-204 > logs/submit-check-1.log 2>&1` | 0 | 5 PASS rows, no FAIL, `RESULT: PASS - submit` |
 
 The `lizard-py` directory is the gate's own dependency installed into the log folder with
 `python3 -m pip install --target logs/lizard-py lizard` (exit 0). It is used only through `PYTHONPATH`:
 without it the complexity gate cannot import lizard and prints nothing, which is why round 7's local
 gate run showed "no new item in your files" while the external check measured 11.
+
+The proof manifest for this run, `r8/logs/proof.json`, names the commit that holds the product code
+measured above.
 
 ### Round 7 (unchanged evidence for the guards themselves), from `.../runs/new-p16-204.r7/logs/`
 
