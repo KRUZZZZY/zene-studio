@@ -6154,3 +6154,6 @@ include/StepRecorderWidget.h	cluster new-p16-242: m_ppb gets a default member in
 tests/src/gui/StepRecorderWidgetTest.cpp	cluster new-p16-242: adds a subprocess regression that paints after setPixelsPerBar(0) and must finish.
 src/tracks/SampleTrack.cpp	cluster 3503: a pattern-store pass whose seek lands at or past the clip window end schedules no handle and latches nothing (the arrangement branch already refuses an empty window); held by tests/src/tracks/SampleClipWindowTest.cpp patternPassPastTheWindowSchedulesNothing
 tests/CMakeLists.txt	cluster 3503: register SamplePatternPassWindowTest, the pattern-pass empty-window regression that does not fit SampleClipWindowTest.cpp under Gate 7.
+src/core/Song.cpp	cluster new-p16-235: Song::enforceLoop refuses an empty loop range (begin >= end) instead of moving the play head onto its own start every tick, so a loaded project whose loop is enabled with lp0pos == lp1pos plays on instead of being trapped; tests/src/core/SongEmptyLoopRangeTest.cpp proves it against a loop-free control run.
+tests/CMakeLists.txt	cluster new-p16-235: registers SongEmptyLoopRangeTest in the LMMS_TESTS list.
+tests/fork-sources.txt	cluster new-p16-235: registers the fork-NEW regression source tests/src/core/SongEmptyLoopRangeTest.cpp.
