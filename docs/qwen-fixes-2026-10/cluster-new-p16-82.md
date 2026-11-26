@@ -87,6 +87,46 @@ it as silence matches the sibling fix for the same defect in the strip meters (c
 non-finite peaks). Clamping to full scale would have been the alternative; the tests pin the chosen
 behaviour (`0.5f`, not `1.f`).
 
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Reverted (`git apply -R fix.patch`, then rebuild `10-build-nofix.log` EXIT=0): core
+  `11-test-nofix-core.log` EXIT=**8** (`FAIL! InputMeterTest::aNonFiniteSampleIsNotAPeak 'std::isfinite(left)'
+  returned FALSE`), GUI `12-test-nofix-gui.log` EXIT=**1** (`FAIL! MixerMeteringTest::anInfiniteInputFallsBackToSilence
+  'std::isfinite(left)' returned FALSE`). Reapplied (`git apply fix.patch` EXIT=0, rebuild
+  `13-build-green-final.log` EXIT=0): `14-test-green-final.log` EXIT=**0**, 3/3 tests passed
+  (`InputMeterTest`, `InputChannelMeterTest`, `MixerMeteringTest`); the single family runs are
+  `08-test-green-family.log` EXIT=**0** and `09-test-green-gui.log` EXIT=**0**. The original RED runs, before
+  any fix existed, are `03-test-red-core.log` EXIT=**8** and `04-test-red-gui.log` EXIT=**1**.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** No `QTest::qWait`, no `QTimer` wait,
+  no thread. The core test injects the sample values themselves (`std::numeric_limits<float>::infinity()`,
+  `quiet_NaN()` in `nonFinitePeriod()`) into a plain `std::array<SampleFrame, 256>` and reads them back
+  through `measure` / `live` / `take` / `watch` / `measureChannels` / `measureStereoChannels` /
+  `takeChannels`. The GUI test feeds the same injected period and then calls the public `InputLevelMeter::tick`
+  with the value `inputmeter::live` hands `poll()`; it never waits for the 40 ms poll timer, and it asserts
+  `level()`, which does not depend on elapsed time (only `held()` does). The only state it reads beyond the
+  injected values is the fall-off and hold set through `window.mixer_view` in the test itself.
+- **The fix is at the cause and complete.** The six meter cells (`s_left`, `s_right`, `s_liveLeft`,
+  `s_liveRight`, `s_watchLeft`, `s_watchRight`) and the 2 x 128 channel cells are written only by `raise()`
+  and `raiseChannel()` (`src/core/InputMeter.cpp:69-84`, `:118-121`), which are reached only from `measure`,
+  `measureChannels` and `measureStereoChannels` - all three now route through `magnitude()`
+  (`:101-102`, `:130`, `:143-144`). Every reader was checked: `src/gui/InputLevelMeter.cpp:89` (live),
+  `src/gui/MeterSpeech.cpp:145` (watch), `src/core/InputReadings.cpp:46` -> `src/gui/InputChannelMeters.cpp:79`
+  and `src/core/ControlCommandsInputMeters.cpp:51` (channels), and `take` (meter.input). The two ballistics
+  that divide by the fall-off, `InputLevelMeter::tick` (`src/gui/InputLevelMeter.cpp:73`) and
+  `InputChannelMeters::follow` (`src/gui/InputChannelMeters.cpp:52-56`), now receive finite readings and are
+  left unchanged, which keeps the change minimal and the contract of both classes intact.
+- **No collateral damage.** No saved data touches this path: no setting, project field or serialised value is
+  read or written by the change, so old projects load exactly as before, and `ux` options
+  (`ui/mixerview`) are untouched. The guard only rejects values that are not finite; every finite peak,
+  including one above full scale, still passes through unchanged and still latches the clip light
+  (`MixerMeteringTest::theInputMeterFollowsTheInput`, which ticks `1.f` and expects `clipped()`), and a NaN
+  sample still measures as silence exactly as before. The pre-existing `InputMeterTest` slots (finite peaks,
+  independent readers, null outputs, no input, the observation-window clear) and `InputChannelMeterTest` all
+  pass unchanged (`08-test-green-family.log`), and `measuringAllocatesNothing` still reports 0 allocations.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable, the verdict is FIXED, and the RED runs above
+  are the proof that the code on this branch had the defect.
+
 ## Other findings
 
 - `InputChannelMeters::follow` and `InputLevelMeter::tick` still divide by the fall-off without a guard of
