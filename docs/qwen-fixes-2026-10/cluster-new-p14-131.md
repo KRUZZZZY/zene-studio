@@ -79,3 +79,28 @@ Delegation: DeepSeek ran the build and test commands. Its report claimed the log
 read-only and that it had written its logs to /tmp. When I checked, the log folder was writable
 (`touch` EXIT 0) and the /tmp logs did not exist, so I could not use its results and reran
 every command myself. Sonnet and Haiku were unavailable this session (plan limit).
+
+## Self-check
+
+- **Test fails with the product change reverted and passes with it.** This cluster makes no
+  product change, so there is nothing of its own to revert. The fix and its regression test,
+  `ladspaEffectProcessLockTakesNoExclusiveMutex`, came in with `32335cfa8b`. That commit's
+  report, `docs/qwen-fixes-2026-10/cluster-4179.md` lines 63-80, records RED EXIT 1 and
+  GREEN EXIT 0, plus a second RED EXIT 1 / GREEN EXIT 0 revert cycle. I did not rerun that
+  revert cycle this session. This session I saw GREEN only: test-1.log, EXIT 0,
+  `PASS : ...ladspaEffectProcessLockTakesNoExclusiveMutex()`.
+- **Deterministic.** The test claims `processLock()` twice from a single thread. A QMutex is
+  non-recursive, so a mutex-based gate would refuse the second claim. The test uses no
+  threads, sleeps or clocks (PluginPortsMigrationTest.cpp:2095).
+- **At the cause and complete.** I changed nothing. I checked the existing fix's callers and
+  siblings. `include/AudioPlugin.h:121-123` declares the default hooks, and both call sites
+  (`AudioPlugin.h:166` and `:266`) treat `false` as "skip this block", with no wait. The only
+  writer of the handoff state is `changeSampleRate()` at `LadspaEffect.cpp:135-177`, which
+  runs on the GUI thread as the slot for `AudioEngine::sampleRateChanged`. No other code in
+  `plugins/LadspaEffect/` refers to a mutex (fff search for `m_pluginMutex`: 0 matches).
+- **No collateral damage.** This commit changes documentation only. `git show --stat HEAD`
+  lists one file under docs/. It changes no saved data, limits or checks.
+- **ALREADY-FIXED evidence.** `plugins/LadspaEffect/LadspaEffect.h:82-88` holds atomics in
+  place of the mutex. `plugins/LadspaEffect/LadspaEffect.cpp:288-304` is a lock-free
+  `processLock()`. `plugins/LadspaEffect/LadspaEffect.cpp:309-312` is `processUnlock()`.
+  `git merge-base --is-ancestor 32335cfa8b HEAD` returned EXIT 0.
