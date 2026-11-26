@@ -2,8 +2,6 @@ FIXED
 
 # Cluster new-p9-353 — "Patman trusts loop bounds from the patch file"
 
-Verdict word on line 1 as required; this section is the evidence.
-
 `plugins/Patman/Patman.cpp:488` now uses a patch-declared loop only when it fits
 the sample it belongs to. `PatmanInstrument::loadPatch()` read `loop_start` and
 `loop_end` out of the GF1 sample header and passed them straight to
@@ -63,7 +61,7 @@ code are unchanged.
 | failure | `loop_end` 1000 on a 4-frame sample: the `Sample` keeps `0..4` | `AudioPluginTest.cpp:968-972` |
 | failure | inverted loop (start 3, end 2): the `Sample` keeps `0..4` | `AudioPluginTest.cpp:974-978` |
 | reconfiguration | the same instrument loads a second and a third patch through the `setFile` slot; each new bank is checked (the loop above) | `AudioPluginTest.cpp:952-966` |
-| exhaustion | zero-frame sample: `loopEnd <= 0` cannot hold with `loopStart < loopEnd`, so the guard rejects, and `Sample::play()` returns false for an empty buffer (`src/core/Sample.cpp:101`) — nothing is rendered | reasoned from code, not separately tested |
+| exhaustion | zero-frame sample: `loopEnd <= 0` cannot hold with `loopStart < loopEnd`, so the guard rejects, and `Sample::play()` returns false for an empty buffer (`src/core/Sample.cpp:102`) — nothing is rendered | reasoned from code, not separately tested |
 | audio thread | no allocation, lock, wait or log added; the guard is a comparison executed at load time | `Patman.cpp:112-115`, `488` |
 | platforms | no platform-specific code touched (the Windows `patchFileTell`/`_fseeki64` block is untouched); the only build evidence this box can give is the Linux build below | build logs below |
 
@@ -136,15 +134,16 @@ fix.
   `SYNTHETIC_PLUGIN_PATH`, exactly as the two neighbouring Patman tests use it.
 - **"The fix is at the cause and complete: every caller and sibling checked."**
   The two setters have exactly one caller in the tree — this block
-  (`plugins/Patman/Patman.cpp:490-491`); the only other writer of loop points
-  is `Sample::setAllPointFrames()` (`include/Sample.h:131`), whose callers are
+  (`plugins/Patman/Patman.cpp:490-491`). The other writers of loop points do not
+  take file data: `Sample::setBuffer()` writes the whole-buffer defaults
+  (`include/Sample.h:137-144`), and `Sample::setAllPointFrames()`
+  (`include/Sample.h:131`) has two callers:
   `plugins/AudioFileProcessor/AudioFileProcessor.cpp:589` (points derived from
   0..1 models scaled by `sampleSize()`, so they cannot exceed it) and
   `src/core/ClipAudioLoop.cpp:205-206` (the clip audio loop, with its own edit
   validation). Neither reads a third-party file, so nothing else needed the
   check. The defaults a rejected loop falls back to are the constructor's
-  (`src/core/Sample.cpp:30-37`), which `Sample::render`'s `Loop::Off` arm also
-  uses.
+  (`src/core/Sample.cpp:30-37`): start 0, end `m_buffer->size()`.
 - **"No collateral damage."** A well-formed loop is set exactly as before
   (`inside` case, `AudioPluginTest.cpp:981-984`); a full-sample loop
   (`loop_start == 0 && loop_end == frames`) is byte-identical to the defaults,
