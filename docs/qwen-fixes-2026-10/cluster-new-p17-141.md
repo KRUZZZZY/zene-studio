@@ -89,3 +89,32 @@ product file was added, so no list changes.
   `is_always_lock_free` guard (also noted in `docs/MIDI-RETRO-CAPTURE.md:53`). The new assert in
   `RecorderTaps.cpp` and the one at `AutomatableModel.cpp:50` cover the same type transitively, but the header
   has no guard of its own. Out of scope here.
+
+## Self-check
+
+- **The test fails without the fix and passes with it.** Step 4b with `logs/fix.patch` (the
+  `src/core/RecorderTaps.cpp` diff only): reverted, rebuilt (EXIT 0), then
+  `./RecordToolsTest theTapTableAtomicsAreAlwaysLockFree` gave EXIT 1 (`logs/10-test-4b-red.log`: FAIL,
+  `static_assert(std::atomic<std::uint64_t>::is_always_lock_free` not found). Re-applied, rebuilt (EXIT 0),
+  same command, EXIT 0 (`logs/12-test-4b-green.log`: 3 passed, 0 failed).
+- **The test is deterministic.** It uses no clock, sleep or thread. It calls the UI-thread API
+  `recordertaps::set/get/tapped` on the pending table with fixed values (route 0; Master side 1; Channel id 7,
+  point 2, side 0). It deliberately does not call `beginPeriod()`, so it cannot race the engine's render
+  thread. It checks the compile-time constant `is_always_lock_free` and reads the source file at a path built
+  from `__FILE__`. It restores route 0 to the input with a `qScopeGuard`.
+- **The fix is at the cause and complete.** The cause is the atomic types the table and count are declared
+  with. The asserts sit next to them (`src/core/RecorderTaps.cpp:45-53`) and cover both atomic types in the
+  file (`Entry` `:45`, `tappedCount` `:95`). Every reader and writer (`set`, `get`, `tapped`, `beginPeriod`,
+  `audioTapped` `:145`, `channelAt` `:150`, `master` `:165`) uses those two types. They are consistent with the
+  project-wide assert at `src/core/AutomatableModel.cpp:50` and with the Bug 16 pattern
+  (`include/MidiHandoffQueue.h`, checked by `VestigeMidiHandoffTest`). The ring buffer on the same path is
+  listed under Other findings.
+- **No collateral damage.** This is a compile-time check only: no runtime code, saved format, packing,
+  command or undo path changed. The tap word and `pack()`/`unpack()` are unchanged, so routes and projects
+  load exactly as before. The asserts cannot reject a build that currently compiles, because the same 64-bit
+  assert already holds program-wide (`AutomatableModel.cpp:50`) and `std::atomic<int>` is lock-free on every
+  target that has a lock-free 64-bit atomic. Gates pass (`logs/13-feature-check.log`, EXIT 0). In
+  `RecordToolsTest`, 27 of 28 functions pass. The one failure, `theRemainingRecordTime`, also fails with the
+  fix reverted and when run alone (missing `~/Documents/Zene Studio`; see Other findings).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED. The report explains above
+  why the assert at `AutomatableModel.cpp:50` is a guard by accident, not one that belongs to this file.
