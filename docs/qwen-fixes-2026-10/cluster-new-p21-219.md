@@ -107,30 +107,48 @@ no-tautology, doc-figures PASS; complexity and file-length report "no new item i
 
 ## Self-check
 
-- **The regression test fails with the product change reverted and passes with it.** Without the
-  retry (step 7) it exits 1 on `Actual 300` vs `Expected 1024`; with it (steps 5, 9, 15) it exits 0.
-  The prescribed reverse patch (step 12) stops the build at the missing header, exit 2.
-- **The test is deterministic.** No sleep, no wall-clock timing, no thread: the writer is a scripted
-  callable (`{300, 724}`, `{0}`, `{256, 0}`, all-taken) handed to the same function production
-  calls, and the assertions are on call count, call offset and delivered samples.
-- **The fix is at the cause and complete.** `sendFramesInChunks` is the single copy loop and
-  `sendFrames` is its only caller; the ring's consumer `sendPending`
-  (`src/core/LinkAudioSocket.cpp:200`) already reads only what is queued; `txOverruns` keeps one
-  increment per period per `include/LinkAudioStream.h:168`; the sample-rate guard is untouched.
-- **No collateral damage.** No save/load, project format, command surface, config or wire format
-  changed; no control command was added. The visible behaviour change is confined to a period the
-  ring could not fully accept: it now reports the true offset instead of skipping frames. The other
-  21 cases in `LinkAudioStreamTest` pass in the same run (`test-2.log`), including the loopback
-  sample-exact exchange, the rate-change cases and `audioThreadAllocatesNothing`.
-- **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED, on the code above.
+Answers to the five ASK items `submit_check.py` prints for a bug fix (its run: `EXIT=0`,
+`RESULT: PASS - submit`, log `submit-check-1.log`).
+
+- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+  Reverted: exit **1** on `Actual 300` vs `Expected 1024` (step 7, `test-red-a.log`). Restored: exit
+  **0** (steps 5, 9, 15; `test-3-newcase-green.log`, `test-green-a.log`, `test-4b-green.log`). The
+  prescribed reverse patch (step 12) also stops the build, exit **2**, because it removes the header
+  the test includes; step 6-7 is the same revert at the seam, which keeps the build and fails the
+  behaviour.
+- **"The test is deterministic: no wall-clock timing, sleeps or races."**
+  The seam is the scripted writer passed to `sendFramesInChunks` (`{300, 724}`, `{0}`, `{256, 0}`,
+  and all-taken); the assertions are call count, call offset and the delivered samples. No thread,
+  no sleep, no `QTest::qWait`, no clock.
+- **"The fix is at the cause and complete: every caller and sibling of what you changed was checked
+  and stays consistent."** `sendFramesInChunks` (`include/LinkAudioSend.h:56`) has one caller,
+  `sendFrames` (`src/core/LinkAudioStream.cpp:184`), which has one caller, `process` (`:169`). The
+  ring's consumer `sendPending` (`src/core/LinkAudioSocket.cpp:200`) already reads only what is
+  queued and returns on an empty read. `txOverruns` keeps one increment per period
+  (`include/LinkAudioStream.h:168`). The sample-rate guard stays before the copy (`:180`).
+- **"No collateral damage: old projects and saved data still load as before, and any limit or check
+  you added does not hit other callers that legitimately exceed it."** No save/load, project format,
+  config, command surface or wire format changed, and no control command was added; the only
+  behaviour change is a period the ring could not fully accept, which now reports the true offset
+  instead of skipping frames. The other 21 cases of `LinkAudioStreamTest` pass in the same run
+  (`test-2.log`), including the loopback sample-exact exchange, the rate-change cases and
+  `audioThreadAllocatesNothing`.
+- **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract."**
+  Not claimed: the verdict is FIXED, on the pre-fix code at `src/core/LinkAudioStream.cpp:189-190`
+  (HEAD before this commit) and the contract at `include/LinkAudioStream.h:126-127`.
+
+Audio-thread constraint: the helper adds no allocation, lock, wait, log or I/O to `process()`;
+the buffer is the caller's preallocated `m_txBuf`, the writer is a stack lambda, and the existing
+`audioThreadAllocatesNothing` case still counts zero allocations in the same binary.
 
 ## Other findings
 
 - The brief said the build tree was configured and `zene` built, but
   `build/tests/LinkAudioStreamTest` did not exist; it was built first (step 1). No product change
   follows from that, only the extra build cycle.
-- The finding's own "fix" sentence says the remainder should be "counted as overflow"; the old
-  code already counted the period once. The counter is not the defect - the discarded frames are.
-- Unrelated, untouched: `AudioRing::read` in `addFromRing` ignores its return like the old send
-  loop did, but a short RX read there is the documented underrun path (it re-primes instead of
-  losing audio), so it is not the same defect.
+- The finding's own "fix" sentence says the remainder should be "counted as overflow"; the old code
+  already counted the period once (`written < count` -> one `m_txOverruns` per period). The counter
+  is not the defect - the discarded frames are.
+- Unrelated, untouched: `addFromRing` (`src/core/LinkAudioStream.cpp:189`) ignores `AudioRing::read`'s
+  return like the old send loop did, but a short RX read there is the documented underrun path (it
+  re-primes instead of losing audio), so it is not the same defect and is left as it is.
