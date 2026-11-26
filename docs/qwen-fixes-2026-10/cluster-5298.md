@@ -117,7 +117,7 @@ shows the same three failures with the product change REVERTED, and the safe-sta
 | Command | Result |
 | --- | --- |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | `EXIT=0`, `RESULT: PASS`; fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all PASS, complexity and file-length "no new item in your files" (`gate-feature-check.log`) |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> 5298` | recorded in the follow-up commit's log; the pre-commit dry run (`submit-check-dry.log`, `EXIT=1`) failed only on "nothing committed since the base", "working tree clean", "report ... missing", "report has a Self-check section" and "tests added or changed" - all of which this commit creates |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> 5298` | `EXIT=0`, `RESULT: PASS - submit`; commits on the branch, working tree clean, report, tests added or changed and gates all PASS, no FAIL left (`submit-check.log`). The pre-commit dry run (`submit-check-dry.log`, `EXIT=1`) failed only on "nothing committed since the base", "working tree clean", "report ... missing", "report has a Self-check section" and "tests added or changed" - all of which the commit creates |
 
 ## Self-check
 
