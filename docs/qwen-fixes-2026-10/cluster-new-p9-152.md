@@ -150,6 +150,28 @@ RESULT: PASS
   `:775-794` (`removeFromNoteOrder` patches neighbours), and commit `ffe21f4714` reachable from
   HEAD (`git merge-base --is-ancestor` EXIT=0).
 
+## Pre-submit check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-152
+> logs/submit-1.log 2>&1` exited 0 and printed:
+
+```
+PRE-SUBMIT CHECK for new-p9-152
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p9-152.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items are answered under Self-check above. The proof manifest is
+`logs/proof.json`: three `code-reference` artifacts (`plugins/GigPlayer/GigPlayer.cpp:956`,
+`:1074`, `:701`) and the `regression-test` artifact for
+`PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod`
+(`red_exit` 1, `green_exit` 0, with the commands that apply and revert
+`logs/reintroduce-skip.patch`).
+
 ## Other findings
 
 - `PluginPortsMigrationTest` has four failures in this build tree that have nothing to do with
