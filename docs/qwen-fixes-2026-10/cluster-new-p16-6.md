@@ -85,6 +85,7 @@ from `build/tests`. Every exit code is unpiped (`echo EXIT=$?` immediately after
 | Family on the final tree | the family selector above | 0 | `test-13-family-final-v2.log` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-2.log` |
 | File-length gate on its own | `bash tests/file-length-gate.sh --check` | 0 | `gate-file-length.log` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-6` | 0 | `submit-3.log` (`RESULT: PASS - submit`) |
 
 Both RED runs failed on the same assertion, which is the bug:
 
