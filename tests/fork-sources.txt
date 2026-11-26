@@ -760,7 +760,6 @@ docs/qwen-fixes-2026-10/sol-train-29-ci-registration-rebase.md
 
 
 # Failure 38: measured product units, complete fixture implementation headers and repair report.
-docs/qwen-fixes-2026-10/cluster-new-p16-314.md
 docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
@@ -3089,7 +3088,6 @@ tests/src/tracks/HeadlessGuiGuardTest.cpp
 # recording state is published for the audio thread), it collects the clips it plays into storage
 # reserved on the control thread, and the MPE expression a live note plays with is one atomic
 # snapshot. One file, three slots.
-tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
@@ -3281,6 +3279,7 @@ tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
 tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
+tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp

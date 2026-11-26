@@ -157,7 +157,6 @@
 # recipe produces was removed; the generated entry list now matches its declared scope.
 # Gate 7 repair: measured product translation units and complete test method implementations.
 # Gate 7 repair: final measured test implementation headers.
-docs/qwen-fixes-2026-10/cluster-new-p16-314.md
 include/AafImport.h
 include/AafImportMenu.h
 include/AbletonLinkBridge.h

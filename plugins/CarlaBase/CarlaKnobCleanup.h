@@ -24,26 +24,27 @@
 #define LMMS_CARLA_KNOB_CLEANUP_H
 
 #include <cstddef>
-#include <cstdint>
 
 namespace lmms
 {
 
 //! Closes every knob of @a knobs (a vector of pointers to widgets).
+/*! The index is a std::size_t: a uint16_t index wraps at 65,536 knobs and the loop never ends. */
 template<typename Knobs>
 void closeAllKnobs(const Knobs& knobs)
 {
-	for (uint16_t i = 0; i < knobs.size(); ++i)
+	for (std::size_t i = 0; i < knobs.size(); ++i)
 	{
 		knobs[i]->close();
 	}
 }
 
 //! Takes every item except item 0 out of @a layout and deletes the ones that are not widgets (spacers).
+/*! The index is an int like QLayout::count(); an int16_t wraps past 32,767 items. */
 template<typename Layout>
 void removeLayoutSpacers(Layout& layout)
 {
-	for (int16_t i = layout.count() - 1; i > 0; i--)
+	for (int i = layout.count() - 1; i > 0; i--)
 	{
 		auto item = layout.takeAt(i);
 		if (item->widget()) { continue; }
