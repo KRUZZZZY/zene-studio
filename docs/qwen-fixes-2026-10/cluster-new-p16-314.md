@@ -85,3 +85,18 @@ A 65,536-parameter Carla plug-in was not run end to end. No TSan on this box; th
 
 Delegation: none. Haiku was unavailable this session, and the DeepSeek worker was not used (builds and test runs were small
 enough to run directly).
+
+## Self-check
+
+- **Fails with the change reverted, passes with it:** reverted type change (`git apply -R fix.patch`): `ctest -R CarlaKnobCleanupTest`
+  EXIT=8 (test-4.log; the original-type baseline in test-2.log also EXIT=8, 3 failures); fix reapplied: EXIT=0 (test-5.log).
+- **Deterministic:** no clock, sleep, thread or widget. Stand-in knob/layout types are passed to the helpers; a fake `close()` throws once
+  it is called more often than the vector has elements, so a wrapped index fails at once instead of hanging. Fixed sizes: 300, 65,536,
+  65,553 knobs; 9 and 40,001 layout items.
+- **Cause and siblings:** the cause is the index types in `clearKnobs()` (Carla.cpp). Both loops (knobs, and the input and output layouts) go through the
+  one helper header and are fixed together. `filterKnobs()`/`refreshKnobs()` already index with `uint32_t`, `addKnob` takes `uint32_t`,
+  and the row/column counters are `uint32_t`; none wraps at these sizes. `CarlaKnobCleanup.h` is included only by Carla.cpp and the test.
+- **No collateral damage:** GUI-thread-only code; no saved data, project format, command, or audio-thread path touched. The loops keep their bounds
+  (item 0 skipped, widget items not deleted), so behaviour for plug-ins under the old limits is identical (the 300-knob and 9-item cases pass on both old and new types).
+  No limit or check was added.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; verdict is FIXED.
