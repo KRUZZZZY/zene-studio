@@ -50,3 +50,15 @@ Haiku found the two Windows slots in the test parts and ran build-1 and test-1. 
   PASS  file-length             no new item in your files
 RESULT: PASS
 ```
+
+## Self-check
+
+- Regression test fails with the product change reverted and passes with it: not applicable. The verdict is ALREADY-FIXED and I made no product change, so there is no fix to revert. The existing tests are the two Windows-only slots listed above. They were NOT run here because this Linux host cannot build them, so I do not claim a RED/GREEN result for them. The Linux `ControlShutdownHookTest` passed (EXIT=0, `test-1.log`).
+- Deterministic: I added no test. The existing Windows slots measure a real 30 s idle window with a +/-5 s tolerance and a real clock (`ControlShutdownHookTestParts1.h:126`, `:179`), so they are timing-based. I did not change them, and I could not run them.
+- Fix at the cause and complete: every client-side pipe wait has a deadline (`ControlServerWin32.cpp:253` read, `:198-199` write, `:655-661` dispatch). The only `INFINITE` wait is the acceptor (`:446-447`), which is not a client worker. The POSIX sibling is `ControlServer.cpp:324-339`, with the same subscriber exemption at `:334`.
+- Collateral damage: none, because no source or data changed.
+- Verdict evidence: `src/core/ControlServerWin32.cpp:182-205`, `:246-270`, `:520-540`, `:655-661`; `include/ControlServer.h:96`; commits `ad4affecad` and `24f2274d25`. The named-pipe code path is unverified natively on this host.
+
+## Other findings
+
+None.
