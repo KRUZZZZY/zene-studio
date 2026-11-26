@@ -1083,7 +1083,12 @@ private slots:
 	void gigplayerKeepsEveryOverlappingNote();
 	void gigplayerPlaysMoreThan512OverlappingNotes();
 	void gigplayerKeepsEveryLayerOfANote();
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
+	// Built only where the gigplayer module exists and a test host can load a
+	// plugin module (see testHostCanLoadPluginModules()); here it asserts
+	// without any skip.
 	void gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod();
+#endif
 	void gigplayerSurvivesGlobalVoicePoolExhaustion();
 	void dispersionRemainsStableAboveNyquist();
 	void dynamicsProcessorRejectsShortWaveShape();
@@ -3994,16 +3999,9 @@ void PluginPortsMigrationTest::gigplayerKeepsEveryLayerOfANote()
 //! started after the new file was published follows the released one in the
 //! order, and it has to sound in that very period. The dc fixture has a
 //! constant level, so any sound at all in the period is that note's onset.
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
 void PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod()
 {
-#ifndef PART_C_MIGRATED_gigplayer
-	QSKIP("GigPlayer is unavailable in this configuration");
-#else
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
 	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
 	lib->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
@@ -4013,10 +4011,10 @@ void PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSame
 
 	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
 		.filePath(QStringLiteral("data/gigproof/dc.gig"));
-	if (!QFileInfo{fixture}.exists())
-	{
-		QSKIP("the dc.gig fixture is not checked out");
-	}
+	// tests/data/gigproof/dc.gig is tracked with the sources, so a checkout
+	// always has it; a missing fixture is a broken tree, not a reason to pass.
+	QVERIFY2(QFileInfo::exists(fixture),
+		"tests/data/gigproof/dc.gig is missing from the checkout");
 
 	partc::prepareInstrumentEnvironment("gigplayer");
 	auto* track = new lmms::InstrumentTrack(lmms::Engine::getSong());
@@ -4085,8 +4083,8 @@ void PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSame
 		qPrintable(QString{"the note that followed the released note was skipped for one period: "
 			"the release period rendered %1, the next period rendered %2"}
 			.arg(releasePeriod, 0, 'g', 8).arg(followingPeriod, 0, 'g', 8)));
-#endif
 }
+#endif
 
 
 //! A note must survive a global voice-pool exhaustion and then play.
