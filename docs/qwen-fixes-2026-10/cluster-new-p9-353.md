@@ -82,7 +82,7 @@ bounds of the `Sample` the bank then holds (allowed by the existing
 Determinism: the test builds its own patch bytes, so every input is injected;
 there is no clock, no sleep, no thread and no ordering assumption.
 
-## Commands and results (copy of the logs in `new-p9-353.r1/logs`)
+## Commands and results (each row's log is in `new-p9-353.r1/logs`)
 
 | Log | Command | Exit |
 | --- | --- | --- |
@@ -104,13 +104,13 @@ there is no clock, no sleep, no thread and no ordering assumption.
 | `gates-2.log` | same command with the report in place (4 changed files) — `RESULT: PASS`, every gate PASS | 0 |
 | `gates-3.log` | same command after the first report correction (4 changed files) — `RESULT: PASS` | 0 |
 | `gates-4.log` | same command after the second report correction — `RESULT: PASS`, every gate PASS | 0 |
-| `gates-5.log` | same command on the committed final tree — `RESULT: PASS`, every gate PASS | 0 |
+| `gates-5.log` | same command on the tree of commit `30a89aaa` — `RESULT: PASS`, every gate PASS | 0 |
 | `test-7.log` | `cd build/tests && ./AudioPluginTest` (whole binary, fixed tree) — `Totals: 29 passed, 0 failed, 0 skipped, 0 blacklisted` | 0 |
 | `submit-1.log` | pre-submit check before the commit/report existed (`5 item(s) to fix`) | 1 |
 | `submit-2.log` | `python3 .../submit_check.py <worktree> new-p9-353` after the commit — `RESULT: PASS - submit` | 0 |
 | `submit-3.log` | same completion check after the report correction — `RESULT: PASS - submit` | 0 |
 | `submit-4.log` | same completion check after the second correction — `RESULT: PASS - submit` | 0 |
-| `submit-5.log` | same completion check on the committed final tree — `RESULT: PASS - submit` | 0 |
+| `submit-5.log` | same completion check on the tree of commit `30a89aaa` — `RESULT: PASS - submit` | 0 |
 
 The RED output, verbatim from `test-2.log` and `test-5.log`:
 
