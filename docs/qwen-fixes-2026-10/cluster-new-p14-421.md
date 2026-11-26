@@ -189,6 +189,57 @@ The two product files are inherited, so `tests/upstream-modifications.txt` got o
 (`include/BounceInPlace.h`, `src/core/BounceInPlace.cpp`, cluster new-p14-421, with the reason); that
 is the `no-upstream-regression` PASS above.
 
+## Re-verification at the branch head (second session)
+
+The fix was re-checked end to end at `3e7d24ee20` with the same commands, so the tables above are
+not taken on trust. `fix.patch` was regenerated from the fix's own base, because the product change
+is committed and `git diff` is empty now:
+
+| # | Command | Exit | Log |
+|---|---|---|---|
+| 23 | `git diff 79a9600e17^ HEAD -- include/BounceInPlace.h src/core/BounceInPlace.cpp > logs/fix.patch` (85 lines; `git apply -R --check` = 0) | 0 | `fix.patch` |
+| 24 | `cmake --build build --target zene BounceInPlaceTest -j4` (branch head, nothing reverted) | 0 | `01-build-green.log` |
+| 25 | `ctest -R '^BounceInPlaceTest$' --output-on-failure` (GREEN at head) | 0 | `02-ctest-green.log` |
+| 26 | `git apply -R logs/fix.patch` (product change removed) | 0 | `03-revert.log` |
+| 27 | `cmake --build build --target zene BounceInPlaceTest -j4` | 0 | `04-build-red.log` |
+| 28 | `ctest -R '^BounceInPlaceTest$' --output-on-failure` (RED, must fail) | 8 | `05-ctest-red.log` |
+| 29 | `git apply logs/fix.patch` (product change restored) | 0 | `06-reapply.log` |
+| 30 | `cmake --build build --target zene BounceInPlaceTest -j4` | 0 | `07-build-regreen.log` |
+| 31 | `ctest -R '^BounceInPlaceTest$' --output-on-failure` (GREEN again) | 0 | `08-ctest-regreen.log` |
+| 32 | `ctest -R 'Bounce' --output-on-failure` (family) | 0 | `14-ctest-bounce-family.log` |
+| 33 | `python3 .../feature_check.py <worktree>` | 0 | `10-feature-check.log` |
+
+Step 28's failure is the assertion the test exists for:
+
+```
+FAIL!  : BounceInPlaceTest::rollbackKeepsThePreviousOutputWhenItCannotBePutBack() '!prepared.backupPath.isEmpty()' returned FALSE. (the rollback forgot where the previous output went)
+   Loc: [../../tests/src/core/BounceInPlaceTest.cpp(267)]
+The following tests FAILED:
+         36 - BounceInPlaceTest (Failed)
+```
+
+After step 29 `git status --porcelain` printed nothing, so the re-applied patch restored the product
+files byte for byte. Step 32 ran `BounceInPlaceTest`, `ControlBounceSupportTest` and
+`ControlBounceRenderTest`: `100% tests passed out of 3`.
+
+A wider `ctest -R 'Bounce|Freeze'` (`09-ctest-family.log`, EXIT=8) reported two failures that belong
+to this build tree, not to the branch:
+
+- `MixerBusFreezeMenuTest` - `Not Run`: `build/tests/MixerBusFreezeMenuTest` does not exist in this
+  tree (`ls` says `No such file or directory`), so ctest cannot run it.
+- `ControlFreezeCommandsTranscript` - `Failed`: it stops before any bounce command with
+  `no audible instrument in this build: the audibility checks cannot run`, and its own transcript
+  shows why: `plugin.list {kind: instrument, loadable_only: true}` answered
+  `{"count":0,"devices":[]}`, while the unfiltered list holds only the 10 LADSPA example effects.
+  Run by hand the same script returns `EXIT=77` (`12-transcript-884-direct.log`), its own skip code
+  for a fixture it cannot build. Nothing in that run reaches `bounce.*` or `freeze.*`, and the
+  fixture loads no file this cluster changed, so the cause is the instrument plugins missing from
+  this lane's build tree; `LMMS_PLUGIN_DIR` may not be set to work around it.
+
+The pre-submit check's own first run (`00-submit-check.log`, EXIT=1) had one FAIL: `working tree
+clean - ?? Testing/`, a stray `Testing/` left by an earlier ctest run started from the worktree root.
+It was deleted (`rm -rf Testing`), not committed, and the second run is recorded at the end.
+
 ## Self-check
 
 Answers to the pre-submit check's questions, in its order:
@@ -200,7 +251,9 @@ Answers to the pre-submit check's questions, in its order:
    `17-ctest-green-final.log`): `EXIT=0`, 13 passed. The earlier cycle against the pre-compaction
    fix shows the same pair (`2-ctest-bounceinplacetest-red.log` EXIT=8, `4-ctest-...-green.log`
    EXIT=0). The verdict REAL is the pre-fix code itself: `79a9600e17^:src/core/BounceInPlace.cpp`
-   `:441-448` and `:462-470`, quoted above.
+   `:441-448` and `:462-470`, quoted above. The pair was reproduced once more at the branch head in
+   the second session (`05-ctest-red.log` EXIT=8 with the same `Loc: [...BounceInPlaceTest.cpp(267)]`,
+   `08-ctest-regreen.log` EXIT=0), see "Re-verification at the branch head".
 2. **The test is deterministic.** It uses no wall-clock timing, no sleep, no thread and no random
    value. The restore failure is produced by the filesystem alone: a non-empty directory is placed
    at the destination, and `rename(2)` refuses to replace a non-empty directory with a file on
