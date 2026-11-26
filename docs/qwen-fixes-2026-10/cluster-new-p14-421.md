@@ -191,28 +191,65 @@ is the `no-upstream-regression` PASS above.
 
 ## Self-check
 
-- **Does the fix change behaviour outside the bug?** The only behaviour change is on a failed
-  restore: state survives and the install's message gains a second clause. With a successful
-  restore the message, the cleared state and the returned values are what they were
-  (`failedInstallPutsThePreviousOutputBack`). `commitPreparedOutput` and `discardPreparedRender` are
-  byte-identical. No save format, schema, command id or undo step changed, so old projects load as
-  before.
+Answers to the pre-submit check's questions, in its order:
+
+1. **The regression test fails with the product change reverted and passes with it.** Reverted
+   (`git apply -R logs/fix.patch`, rebuilt, `15-ctest-red-final.log`): `EXIT=8`, with
+   `FAIL! : BounceInPlaceTest::rollbackKeepsThePreviousOutputWhenItCannotBePutBack()
+   '!prepared.backupPath.isEmpty()' returned FALSE.` Restored (`git apply logs/fix.patch`, rebuilt,
+   `17-ctest-green-final.log`): `EXIT=0`, 13 passed. The earlier cycle against the pre-compaction
+   fix shows the same pair (`2-ctest-bounceinplacetest-red.log` EXIT=8, `4-ctest-...-green.log`
+   EXIT=0). The verdict REAL is the pre-fix code itself: `79a9600e17^:src/core/BounceInPlace.cpp`
+   `:441-448` and `:462-470`, quoted above.
+2. **The test is deterministic.** It uses no wall-clock timing, no sleep, no thread and no random
+   value. The restore failure is produced by the filesystem alone: a non-empty directory is placed
+   at the destination, and `rename(2)` refuses to replace a non-empty directory with a file on
+   Linux, macOS and Windows, so `QFile::rename(backupPath, outputPath)` fails on the first try and
+   succeeds once the directory is removed (`QDir::removeRecursively`) for the retry leg. The
+   install-side test forces its failure the same way, with a staged path that was never written. No
+   test seam or injected clock was needed, and none was added to product code.
+3. **The fix is at the cause and complete; every caller and sibling checked.** Both places that
+   restored a preserved output (the failed install at `:463-470` and the rollback at `:484-493`)
+   now call the single `restorePreviousOutput()` (`:189-203`); neither clears `backupPath`/
+   `replacedPrevious` on failure any more. The callers (`BatchFreeze.cpp:102,110`,
+   `RenderQueueBounce.cpp:96,258`, `MixerBusFreeze.cpp:335`, `BounceInPlace.cpp:512`) compile
+   unchanged, keep the value object that holds the retained state, and pass the install's error on
+   to their caller. `commitPreparedOutput` and `discardPreparedRender` are unchanged, so the
+   retained backup is not deleted by a later commit or discard on any of those paths. The sibling
+   `ClipConsolidate::installWav` (`src/core/ClipConsolidate.cpp:105-129`) was checked and has the
+   same shape; it is a different function and command, so it is reported under Other findings
+   instead of being changed here.
+4. **No collateral damage.** With a successful restore the message is exactly
+   `could not install the completed render`, the state is cleared and the return values are what
+   they were (`failedInstallPutsThePreviousOutputBack`, which passes with and without the fix); a
+   rollback that restores successfully behaves as before. Nothing in the save format, the project
+   file, the schemas or the command table changed, so old projects load exactly as before. No limit
+   or check was added: `rollbackPreparedOutput` keeps its `!installed` no-op guard, and its new
+   return value is `true` in every case that used to be a silent success, so no caller that
+   legitimately succeeds can see a failure.
+5. **Verdict evidence (REAL, not ALREADY-FIXED/FALSE-POSITIVE).** The reported behaviour was still
+   in the code at the base commit: the restore's result is discarded and the two fields are cleared
+   unconditionally at `79a9600e17^:src/core/BounceInPlace.cpp:441-448`, with the same shape in the
+   rollback at `:462-470`. `git log -S'QFile::rename(prepared->backupPath' --oneline -- src/core/BounceInPlace.cpp`
+   (`21-history.log`, EXIT=0) lists exactly two commits: `f6498a18f3` (cluster 917, which introduced
+   the backup/restore) and `79a9600e17` (this job's fix) - there was no earlier repair of the ignored
+   result, which is why the verdict is REAL and not ALREADY-FIXED.
+
+Also:
+
 - **Realtime / undo / commands.** Nothing new runs per period; the change is file I/O on the
-  caller's thread, inside a function that already renamed files. No control command was added or
-  altered (the ControlCommandsSnapshot canary is untouched), and no undo step is created or merged
-  differently: the rollback is the same undo path as before.
-- **New limit or check that could reject legitimate callers?** None added. `rollbackPreparedOutput`
-  keeps its guard (`!installed` returns true) and its new return value is `true` in every case that
-  used to be a silent success.
-- **Retry semantics.** A failed rollback leaves `installed` set on purpose (documented in the
-  header) so the identical call can be repeated; `commitPreparedOutput` is never reached after a
-  failed rollback on any of the four install call sites, so the retained backup cannot be deleted by
-  a later commit on those paths.
+  caller's thread inside functions that already renamed files, and no code matching the realtime
+  paths (`processNextBuffer`, play handles, mixer channels) was touched. No control command was
+  added or altered, so the ControlCommandsSnapshot canary is untouched. No undo step is created,
+  merged or reordered: the rollback is the same undo path as before, called from the same place.
+- **Retry semantics.** A failed rollback deliberately leaves `installed` set (documented at
+  `include/BounceInPlace.h:159-163`) so the identical call can be repeated; the second leg of the new
+  test does exactly that.
 - **Unverified.** TSan does not run on this box, so the concurrency argument is by design only: the
-  new code touches no shared state - it operates on one caller-owned `PreparedRender` and two file
-  names - so there is no new cross-thread access to reason about. The install branch's
-  failed-restore combination is not exercised by a test (see the section above) for the filesystem
-  reason stated there.
+  new code touches no shared state - one caller-owned `PreparedRender` and two file names - so there
+  is no new cross-thread access. The install branch's failed-restore combination is not exercised by
+  a test (see "Why the install branch's failed-restore is not driven from a test"); the shared
+  helper it calls is covered through the rollback path.
 
 ## Other findings
 
