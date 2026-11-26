@@ -513,6 +513,7 @@ include/LfoGraph.h
 include/LibraryCellAudio.h
 include/LibraryCommandMenus.h
 include/LinkAudioFollower.h
+include/LinkAudioSend.h
 include/LinkAudioStream.h
 include/LinkPeerTransport.h
 include/LinkPhaseLock.h
