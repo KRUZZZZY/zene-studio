@@ -144,18 +144,18 @@ Gates:
   loop), `:610` (MIDI-clip loop), `:620` (the timeline wrap). All four go through the one guard; nothing else calls
   it (`grep enforceLoop` → only these plus the declaration at `include/Song.h:851`).
 - Consumers that already treat an empty range as "no loop", so the guard is consistent with them rather than a new
-  rule: `Track::updateFrozenVoiceCapacity` requires `loopEnd > loopBegin` (`src/core/Track.cpp:388`),
+  rule: `Track::updateFrozenVoiceCapacity` requires `loopEnd > loopBegin` (`src/core/Track.cpp:387`),
   `MidiTakeRecorder::loopLength() > 0` (`src/core/MidiTakeRecorder.cpp:206`), and `splitPasses` refuses
-  `loop <= 0` (`src/core/ControlCommandsCompGroup.cpp:262`).
+  `loop <= 0` (`src/core/ControlCommandsCompGroup.cpp:263`).
 - `Song::startExport`'s render-between/loop-render arithmetic (`src/core/Song.cpp:1348-1380`, `1028-1060`) reads the
   same empty pair. Pre-fix, an export with `m_loopRenderCount > 1` and an empty loop range could not advance past
   `loopBegin`, so `isExportDone()` (`getPlayPos() >= m_exportSongEnd`) could never become true and the export would
   not finish. With the guard the head advances to `m_exportSongEnd` and the export ends (one pass, as an empty loop
   allows). This is reasoning from the code, not a test; no test drives `setLoopRenderCount`.
 - `m_vstSyncController.startCycle(begin, end)` still announces the stored pair (empty included) at
-  `src/core/Song.cpp:617`. That is plugin-visible wire state read from the project, not the wrap decision, and
+  `src/core/Song.cpp:616-617`. That is plugin-visible wire state read from the project, not the wrap decision, and
   changing it would alter what a loaded project reports; deliberately untouched.
-- The loader and the save side (`src/core/Timeline.cpp:114-155`) are untouched, so stored data is read and written
+- The loader and the save side (`src/core/Timeline.cpp:111-154`) are untouched, so stored data is read and written
   exactly as before; only the transport's reaction to a range that holds nothing changed.
 
 ## Self-check
