@@ -103,6 +103,39 @@ Commits: `4c090c1036` (fix and test), the report commit follows it.
 
 ## Self-check
 
+The submit check's five ASK items, answered directly:
+
+1. **The test FAILS with the product change reverted and PASSES with it.** Reverted
+   (`git apply -R logs/fix.patch`, rebuild): `logs/build-3-reversed.log` EXIT=0 and
+   `logs/test-3-reversed.log` EXIT=8. With it (`git apply logs/fix.patch`, rebuild):
+   `logs/build-6-final.log` EXIT=0 and `logs/test-8-final.log` EXIT=0
+   (`PASS : SessionPerformTest::theSetlistReachesTheConfigFile()`).
+2. **Deterministic, with a named seam.** The seam is `ConfigManager::loadConfigFile(path)`,
+   the product's own `--config` override: `initTestCase`
+   (`tests/src/core/SessionPerformTest.cpp:136`) points the manager at a
+   `QTemporaryDir` file, so the test reads exactly the file the product wrote, in the same
+   thread. The injected values are the deterministic paths the test passes as `items`
+   (`/tmp/setlist-first.mmpz`, `/tmp/setlist-second.mmpz`) and the project it saves into
+   its own `QTemporaryDir`. No sleeps, timers, threads or wall-clock reads in the new slot.
+3. **At the cause and complete.** One writer (`storeSetlist`,
+   `src/core/ControlCommandsSessionPerform.cpp:223-228`) with three call sites, all
+   covered (`:248` the command, `:249` undo and redo, `:271` `setlist_go`). The siblings
+   were checked: the three preference writers that already save are followed
+   (`ControlCommandsSettings.cpp:101-107`, `ControlCommandsBrowserNavigation.cpp:146-153`,
+   `ControlCommandsSettingsPresets.cpp:143-150`); one sibling still missing its save
+   (`PluginOrganiser.cpp:125`) is listed under Other findings, not changed here.
+4. **No collateral damage.** No limit or check was added (the diff is one call, and no
+   early return); `ConfigManager` is unchanged, so an unreadable config file is still left
+   alone and every other writer behaves as before; the setlist is a preference and no
+   project file or `<zene>` attribute changed shape, so old projects and saved data load
+   as before (`theSetlistOpensItsProjects`' save -> open round trip still passes).
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, and
+   the evidence for the defect is `src/core/ControlCommandsSessionPerform.cpp:223-228`
+   before the fix (no `saveConfigFile`) against
+   `src/core/ControlReversibilityTableDevices.cpp:251-252` and the sibling writers above.
+
+Details:
+
 - **Red/green revert.** Done above: `git diff` -> `fix.patch` (only the product file),
   `git apply -R` EXIT=0, rebuild EXIT=0, test EXIT=8; `git apply` back EXIT=0, rebuild
   EXIT=0, test EXIT=0. The red run and the green run are the same ctest command.
