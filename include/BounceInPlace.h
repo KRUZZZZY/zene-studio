@@ -156,7 +156,11 @@ public:
 	//! Install the finished staged WAV, preserving any old destination for rollback.
 	static bool installPreparedOutput(PreparedRender* prepared, QString* error);
 	static void commitPreparedOutput(PreparedRender* prepared);
-	static void rollbackPreparedOutput(PreparedRender* prepared);
+	/*! Puts a preserved previous output back - after a failed install, or after an install that
+	 *  is being undone. Returns false, keeping backupPath and replacedPrevious and leaving the
+	 *  render marked installed so the call can be retried, when the previous output could not be
+	 *  put back: it is still under backupPath, and @a error says so and names it. */
+	static bool rollbackPreparedOutput(PreparedRender* prepared, QString* error = nullptr);
 	//! Remove all job-owned scratch and any uncommitted staged output.
 	static void discardPreparedRender(PreparedRender* prepared);
 

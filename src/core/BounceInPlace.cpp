@@ -419,6 +419,35 @@ BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& 
 	return result;
 }
 
+namespace
+{
+
+/*! Puts the previous output that installPreparedOutput kept aside back where it was, and forgets
+ *  it only once it is really back. A restore that does not happen keeps backupPath and
+ *  replacedPrevious: that file IS the previous output and this value object is the only record of
+ *  its name, so clearing them leaves the take under a name nobody knows. @a error receives the
+ *  reason and the name it is still under. Returns true when there was nothing to restore, or it
+ *  was restored.
+ */
+bool restorePreviousOutput(BounceInPlace::PreparedRender* prepared, QString* error)
+{
+	if (!prepared->replacedPrevious) { return true; }
+	if (QFile::rename(prepared->backupPath, prepared->outputPath))
+	{
+		prepared->replacedPrevious = false;
+		prepared->backupPath.clear();
+		return true;
+	}
+	if (error != nullptr)
+	{
+		*error = QStringLiteral("the previous output could not be put back and is still at '%1'")
+			.arg(prepared->backupPath);
+	}
+	return false;
+}
+
+} // namespace
+
 bool BounceInPlace::installPreparedOutput(PreparedRender* prepared, QString* error)
 {
 	if (prepared == nullptr || error == nullptr) { return false; }
@@ -440,10 +469,10 @@ bool BounceInPlace::installPreparedOutput(PreparedRender* prepared, QString* err
 	}
 	if (!QFile::rename(prepared->stagedPath, prepared->outputPath))
 	{
-		if (prepared->replacedPrevious) { QFile::rename(prepared->backupPath, prepared->outputPath); }
-		prepared->replacedPrevious = false;
-		prepared->backupPath.clear();
 		*error = QStringLiteral("could not install the completed render");
+		// A restore that does not happen keeps the preserved output and its name; say where it is.
+		QString restoreError;
+		if (!restorePreviousOutput(prepared, &restoreError)) { *error += QStringLiteral("; ") + restoreError; }
 		return false;
 	}
 	prepared->installed = true;
@@ -459,14 +488,15 @@ void BounceInPlace::commitPreparedOutput(PreparedRender* prepared)
 	prepared->installed = false;
 }
 
-void BounceInPlace::rollbackPreparedOutput(PreparedRender* prepared)
+bool BounceInPlace::rollbackPreparedOutput(PreparedRender* prepared, QString* error)
 {
-	if (prepared == nullptr || !prepared->installed) { return; }
+	if (prepared == nullptr || !prepared->installed) { return true; }
 	QFile::remove(prepared->outputPath);
-	if (prepared->replacedPrevious) { QFile::rename(prepared->backupPath, prepared->outputPath); }
-	prepared->backupPath.clear();
-	prepared->replacedPrevious = false;
+	// A restore that fails keeps the preserved file's name AND the installed flag, so this call
+	// can be made again once the destination takes the file back.
+	if (!restorePreviousOutput(prepared, error)) { return false; }
 	prepared->installed = false;
+	return true;
 }
 
 void BounceInPlace::discardPreparedRender(PreparedRender* prepared)

@@ -207,6 +207,77 @@ private slots:
 		QCOMPARE(QDir(QFileInfo(wav).absolutePath()).entryList({QStringLiteral("replace.wav.part.*")}, QDir::Files), QStringList());
 	}
 
+	/*! The install path's own failure branch: when the previous output CAN be put back, nothing about the
+	 *  contract changes - the old bytes are at the destination again, the state is cleared and the verdict is
+	 *  the one the callers already match on.
+	 */
+	void failedInstallPutsThePreviousOutputBack()
+	{
+		BounceInPlace::PreparedRender prepared;
+		prepared.outputPath = out(QStringLiteral("install.wav"));
+		// Never written: rename() from a name that does not exist fails, which is the install failure.
+		prepared.stagedPath = out(QStringLiteral("install.wav.part.missing.wav"));
+		QVERIFY(writeFile(prepared.outputPath, "previous output"));
+
+		QString error;
+		QVERIFY2(!BounceInPlace::installPreparedOutput(&prepared, &error), "the install reported success");
+		QCOMPARE(error, QStringLiteral("could not install the completed render"));
+		QCOMPARE(readFile(prepared.outputPath), QByteArray("previous output"));
+		QVERIFY2(prepared.backupPath.isEmpty(), "a completed restore left the backup name behind");
+		QVERIFY(!prepared.replacedPrevious);
+		QVERIFY(!prepared.installed);
+		// Nothing was left beside the destination either.
+		QCOMPARE(QDir(QFileInfo(prepared.outputPath).absolutePath())
+				 .entryList({QStringLiteral("install.wav.backup.*")}, QDir::Files),
+			QStringList());
+	}
+
+	/*! A restore that cannot happen must not lose the previous output. The rollback removes the new render
+	 *  and puts the preserved take back; when the destination cannot take it, the backup path and the
+	 *  replacement flag have to survive, because they are the only record of where the previous output is -
+	 *  clearing them left the old take under `<out>.backup.<uuid>` with nobody knowing the name, and the
+	 *  retry below could never happen.
+	 *
+	 *  The failure is forced with a NON-EMPTY DIRECTORY at the destination: rename(2) refuses to replace a
+	 *  non-empty directory with a file on Linux, macOS and Windows alike, so no second process, no thread and
+	 *  no timing is involved. Clearing it is the same fix a user makes before retrying.
+	 */
+	void rollbackKeepsThePreviousOutputWhenItCannotBePutBack()
+	{
+		BounceInPlace::PreparedRender prepared;
+		prepared.outputPath = out(QStringLiteral("keep.wav"));
+		prepared.stagedPath = out(QStringLiteral("keep.wav.part.staged.wav"));
+		QVERIFY(writeFile(prepared.outputPath, "previous output"));
+		QVERIFY(writeFile(prepared.stagedPath, "new render"));
+
+		QString error;
+		QVERIFY2(BounceInPlace::installPreparedOutput(&prepared, &error), qPrintable(error));
+		QVERIFY(prepared.installed);
+		QVERIFY(prepared.replacedPrevious);
+		QVERIFY(!prepared.backupPath.isEmpty());
+		QCOMPARE(readFile(prepared.outputPath), QByteArray("new render"));
+
+		// Block the destination: a non-empty directory cannot be replaced by the restored file.
+		QVERIFY(QFile::remove(prepared.outputPath));
+		QVERIFY(QDir().mkpath(prepared.outputPath));
+		QVERIFY(writeFile(QDir(prepared.outputPath).filePath(QStringLiteral("blocker")), "x"));
+
+		BounceInPlace::rollbackPreparedOutput(&prepared);
+
+		QVERIFY2(!prepared.backupPath.isEmpty(), "the rollback forgot where the previous output went");
+		QVERIFY2(prepared.replacedPrevious, "the rollback forgot that the output had been replaced");
+		QCOMPARE(readFile(prepared.backupPath), QByteArray("previous output"));
+
+		// The destination is usable again: the retained state is enough to put the previous output back.
+		QVERIFY(QDir(prepared.outputPath).removeRecursively());
+		BounceInPlace::rollbackPreparedOutput(&prepared);
+
+		QCOMPARE(readFile(prepared.outputPath), QByteArray("previous output"));
+		QVERIFY(prepared.backupPath.isEmpty());
+		QVERIFY(!prepared.replacedPrevious);
+		QVERIFY(!prepared.installed);
+	}
+
 	void outputPathAbsoluteSyntaxFollowsThePlatform()
 	{
 #ifdef Q_OS_WIN
