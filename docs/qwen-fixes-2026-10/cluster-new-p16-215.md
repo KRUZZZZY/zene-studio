@@ -42,7 +42,17 @@ no timing, no sleeps.
 
 ## Self-check
 
-(see submit_check output below if any "?" item is raised)
+submit_check.py (submit-1.log) EXIT=0, RESULT: PASS.
+
+- Fails without / passes with the fix: reverted run test-3.log EXIT=8 (FAILED), restored run test-4.log EXIT=0.
+- Deterministic: the test uses fixed tick values (192/384), a tempo derived from the song tempo (x2) and a closed-form
+  expected frame count from the engine rate; no clocks, sleeps or threads.
+- Complete: the only caller of `prepare()` in src is `src/core/SessionPlayback.cpp:217` (passes the song tempo, so its
+  result is unchanged); the only tempo-dependent conversions in `prepare()` are the warp (already used `tempo`) and the two
+  loop lines now fixed. Sibling `SessionAudioBake.cpp:45` already used the supplied tempo.
+- No collateral damage: for tempo == song tempo the scale factor is exactly 1.0 (same float result as before); no saved-data
+  format, limit or check changed; `tempo <= 0` still gives 0 frames.
+- Not an ALREADY-FIXED/FALSE-POSITIVE verdict.
 
 Delegation: Haiku ran the RED build+test, the GREEN build+test, the 4b revert/re-apply cycle and the sibling-family ctest
 run; I verified the logs (test-3/4/5 tails) and the git diff myself.
