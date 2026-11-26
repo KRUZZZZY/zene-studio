@@ -13,12 +13,12 @@ Round 1 called `sanitizedValue(descriptor, value)` from the audio-thread callbac
 `descriptor.defaultValue` when the reported value is not finite, and `refreshParamInfo()` writes exactly that
 field in place on the main thread (`plugins/ClapEffect/ClapHostParams.cpp:170-184`) while the effect may be
 processing: `ClapEffectControls::poll()` services the plug-in's rescan requests with `serviceMainThread()`
-(`plugins/ClapEffect/ClapEffectControls.cpp:63-64`). So a NaN report that arrived during an active
+(`plugins/ClapEffect/ClapEffectControls.cpp:63`). So a NaN report that arrived during an active
 `CLAP_PARAM_RESCAN_INFO` raced with a plain `double` write - the reviewer's point.
 
 The correction:
 
-- `ParamSlot::defaultValue` (`plugins/ClapEffect/ClapHostInternals.h:138-145`) is a `std::atomic<double>`
+- `ParamSlot::defaultValue` (`plugins/ClapEffect/ClapHostInternals.h:140-145`) is a `std::atomic<double>`
   mirror of the descriptor's default.
 - It is written by both places that write `params[i].defaultValue`: the scan that builds the slots
   (`ClapHostParams.cpp:146`) and the in-place info refresh (`ClapHostParams.cpp:183`). No other code writes
@@ -27,8 +27,8 @@ The correction:
 - `outEventsTryPush` passes the mirror as the fallback and reads no descriptor default
   (`ClapHostInternals.h:564-567`, the load at `:566`).
 - `sanitizedValue` keeps one implementation: `sanitizedValue(descriptor, value, fallback)`
-  (`ClapHostInternals.h:82-86`, used by the audio path with the mirror) and the main-thread overload
-  `sanitizedValue(descriptor, value)` that passes `descriptor.defaultValue` (`:88-94`), where no one writes the
+  (`ClapHostInternals.h:83-86`, used by the audio path with the mirror) and the main-thread overload
+  `sanitizedValue(descriptor, value)` that passes `descriptor.defaultValue` (`:91-94`), where no one writes the
   descriptor while it runs. Sanitization semantics are unchanged: finite in-range values stored exactly,
   out-of-range clamped, non-finite becomes the descriptor's current default.
 - What the audio path still reads plainly is the range (`minValue`, `maxValue`). A range change cannot be
@@ -43,7 +43,7 @@ audio path touches, as cited above, plus the rescan-path test below.
 
 ## File evidence (the original defect)
 
-- `plugins/ClapEffect/ClapHostInternals.h:82-94`: `sanitizedValue()` is the gate for "a value on its way into a
+- `plugins/ClapEffect/ClapHostInternals.h:79-94`: `sanitizedValue()` is the gate for "a value on its way into a
   parameter slot, from either boundary (the caller and the plug-in's own reported value)", because `std::clamp`
   does not sanitize NaN.
 - Before round 1, `outEventsTryPush` at `:542-545` stored `value->value` with no sanitizer. The other three
@@ -62,7 +62,7 @@ audio path touches, as cited above, plus the rescan-path test below.
 
 `tests/src/plugins/ClapHostTest.cpp` (both cases in the existing CLAP host test):
 
-1. `testAParamValueThePluginReportsIsSanitized` (`:1355-1402`) - the original defect. Drives `process()` with
+1. `testAParamValueThePluginReportsIsSanitized` (`:1358-1402`) - the original defect. Drives `process()` with
    the fixture's `CLAP_TEST_GESTURE` script (`tests/data/clap-test-plugin/clap-test-gesture.h:60-86`) through
    `1 0.25` (normal path, stored exactly), `2 nan` (falls back to the descriptor default), `3 5`, `4 -1e6`
    (clamped to max and min), and reads the slot right after `process()` so a read-back cannot mask it.
