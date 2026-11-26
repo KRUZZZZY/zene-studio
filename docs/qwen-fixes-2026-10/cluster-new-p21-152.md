@@ -227,6 +227,13 @@ already in `tests/fork-sources.txt:2829`.
   unchanged. No command was added, so the ControlCommandsSnapshot canary is
   untouched.
 - **Registration and gates** pass as quoted above.
+- **If the verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended
+  contract that shows it.** The verdict is FIXED, so this item does not apply;
+  the REAL evidence is under "Verdict: REAL" - the documented invariant at
+  `include/EnvelopeAndLfoParameters.h:298-299`, the writer path that honours it
+  at `src/core/EnvelopeAndLfoParameters.cpp:665-672`, the reader protocol at
+  `:740` and `:749`, and the destructor that broke it at `:205-212` before this
+  change.
 - **Local TSan does not run on this box**, so the ordering is argued from the
   code: every reader count access is `seq_cst`, the claim is raised before the
   pointer load and lowered after the read, and the destructor's wait is
