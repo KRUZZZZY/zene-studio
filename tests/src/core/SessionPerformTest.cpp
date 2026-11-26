@@ -28,10 +28,14 @@
 
 #include <QtTest>
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MarkerActions.h"
@@ -68,6 +72,23 @@ QJsonObject audioCell(int track, int scene)
 		{QStringLiteral("source"), QStringLiteral("loop%1.wav").arg(track)}};
 }
 
+/*! The <session setlist="..."/> the config file at @a path holds, as {items, index}: the setlist a restart
+ *  reads back. An empty object while the file holds none (or does not exist yet). */
+QJsonObject setlistInConfigFile(const QString& path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return {}; }
+	QXmlStreamReader xml(&file);
+	while (!xml.atEnd())
+	{
+		xml.readNext();
+		if (!xml.isStartElement() || xml.name().toString() != QLatin1String("session")) { continue; }
+		const QString stored = xml.attributes().value(QLatin1String("setlist")).toString();
+		return QJsonDocument::fromJson(stored.toUtf8()).object();
+	}
+	return {};
+}
+
 QStringList& markerActionWarnings()
 {
 	static QStringList warnings;
@@ -99,11 +120,20 @@ class SessionPerformTest : public QObject
 {
 	Q_OBJECT
 
+	QTemporaryDir m_config;
+
 private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		// session.setlist writes the config file ConfigManager chose. In a development build that is
+		// <build dir>/.zenestudio.xml, shared by every run from that build, and the tests never load it, so a
+		// save would rewrite it from the test's in-memory defaults. ConfigManager::loadConfigFile(path) is the
+		// product's own --config override: it points the manager at a file of this test's own (here one that
+		// does not exist yet), so every read and write below is to that file.
+		QVERIFY(m_config.isValid());
+		ConfigManager::inst()->loadConfigFile(m_config.filePath(QStringLiteral("zene-test-config.xml")));
 		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
 		for (const QJsonObject& cell : {audioCell(0, 0), audioCell(1, 1)}) { QVERIFY(run(QStringLiteral("session.set_slot"), cell).ok); }
 	}
@@ -331,6 +361,42 @@ private slots:
 		QTRY_COMPARE_WITH_TIMEOUT(song->sessionModel().globalLaunchQuantisation(), LaunchQuantisation::Bar, 1000);
 		song->stop();
 		QVERIFY(run(QStringLiteral("marker.remove"), {{QStringLiteral("marker"), marker}}).ok);
+	}
+
+	/*! Cluster 1247: the setlist is a preference, so every write of it - the command, its undo and its redo, and
+	 *  the index setlist_go advances - must reach the CONFIG FILE, the store a restart reads back, and not only
+	 *  the manager's in-memory map. Last: setlist_go opens a project and replaces the song. */
+	void theSetlistReachesTheConfigFile()
+	{
+		const QString configFile = m_config.filePath(QStringLiteral("zene-test-config.xml"));
+		const QString first = QStringLiteral("/tmp/setlist-first.mmpz");
+		const QString second = QStringLiteral("/tmp/setlist-second.mmpz");
+		const QJsonArray one{first};
+		const QJsonArray both{first, second};
+		const auto itemsOnDisk = [&configFile] { return setlistInConfigFile(configFile).value(QStringLiteral("items")).toArray(); };
+
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), one}}).ok);
+		QCOMPARE(itemsOnDisk(), one);
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), both}}).ok);
+		QCOMPARE(itemsOnDisk(), both);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the undo callback writes the config file too
+		QCOMPARE(itemsOnDisk(), one);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(itemsOnDisk(), both);
+
+		// setlist_go: the entry it opened is the one the file remembers for the next start. The open saved the
+		// config file itself, so a store that does not save leaves the index it had before the open here.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = dir.filePath(QStringLiteral("setlist-entry.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(project));
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{project}}}).ok);
+		QCOMPARE(itemsOnDisk(), QJsonArray{project});
+		QCOMPARE(setlistInConfigFile(configFile).value(QStringLiteral("index")).toInt(-1), -1);
+		const ControlResult went = run(QStringLiteral("session.setlist_go"));
+		QVERIFY2(went.ok, qPrintable(went.errorMessage));
+		QCOMPARE(went.result.value(QStringLiteral("index")).toInt(), 0);
+		QCOMPARE(setlistInConfigFile(configFile).value(QStringLiteral("index")).toInt(-1), 0);
 	}
 };
 

@@ -224,6 +224,7 @@ void storeSetlist(const QJsonObject& state)
 {
 	ConfigManager::inst()->setValue(QStringLiteral("session"), QStringLiteral("setlist"),
 		QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact)));
+	ConfigManager::inst()->saveConfigFile();  // as the other preferences are: a crash must not forget it
 }
 
 //! Whether every setlist entry is a project path: session.setlist_go opens it as one.
