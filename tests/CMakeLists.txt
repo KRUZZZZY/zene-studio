@@ -1975,6 +1975,12 @@ if(LMMS_HAVE_ALSA)
 	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqShutdownTest.cpp)
 endif()
 
+# cluster 5463: an open PortAudio input is published through AudioInputPath, so a record route can
+# select every channel the device granted (PortAudio is faked; no sound hardware).
+if(LMMS_HAVE_PORTAUDIO)
+	list(APPEND LMMS_TESTS src/core/AudioPortAudioInputPathTest.cpp)
+endif()
+
 # The OSS MIDI output guard needs the optional backend and its API.
 if(LMMS_HAVE_OSS)
 	list(APPEND LMMS_TESTS src/core/MidiOssTest.cpp)
