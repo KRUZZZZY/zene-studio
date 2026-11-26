@@ -1083,6 +1083,7 @@ private slots:
 	void gigplayerKeepsEveryOverlappingNote();
 	void gigplayerPlaysMoreThan512OverlappingNotes();
 	void gigplayerKeepsEveryLayerOfANote();
+	void gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod();
 	void gigplayerSurvivesGlobalVoicePoolExhaustion();
 	void dispersionRemainsStableAboveNyquist();
 	void dynamicsProcessorRejectsShortWaveShape();
@@ -3976,6 +3977,114 @@ void PluginPortsMigrationTest::gigplayerKeepsEveryLayerOfANote()
 		qPrintable(QString{"the note kept only a fraction of its matching layers: one layer "
 			"summed %1, twelve matching regions summed %2; the eight-voice cap is back"}
 			.arg(one, 0, 'g', 8).arg(twelve, 0, 'g', 8)));
+#endif
+}
+
+
+//! Releasing a note must not push the next note's onset one period late.
+//!
+//! The note walk used to erase a released note from its list and then let the
+//! loop increment the iterator, which skipped the note that took the erased
+//! note's place: a note started in that period stayed in the KeyDown state and
+//! began to sound one audio block later. The walk now remembers the next slot
+//! before it releases the current one.
+//!
+//! Opening another GIG file is a deterministic way to make the walk release a
+//! note: every note that belongs to the replaced file state is dropped. A note
+//! started after the new file was published follows the released one in the
+//! order, and it has to sound in that very period. The dc fixture has a
+//! constant level, so any sound at all in the period is that note's onset.
+void PluginPortsMigrationTest::gigplayerReleasingANoteStartsTheNextNoteInTheSamePeriod()
+{
+#ifndef PART_C_MIGRATED_gigplayer
+	QSKIP("GigPlayer is unavailable in this configuration");
+#else
+	if (!testHostCanLoadPluginModules())
+	{
+		QSKIP(PluginModuleHostSkipMessage);
+	}
+
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+
+	const QString fixture = QDir{QString{QT_TESTCASE_SOURCEDIR}}
+		.filePath(QStringLiteral("data/gigproof/dc.gig"));
+	if (!QFileInfo{fixture}.exists())
+	{
+		QSKIP("the dc.gig fixture is not checked out");
+	}
+
+	partc::prepareInstrumentEnvironment("gigplayer");
+	auto* track = new lmms::InstrumentTrack(lmms::Engine::getSong());
+	auto* instrument = static_cast<lmms::Instrument*>(entry(track, nullptr));
+	QVERIFY(instrument != nullptr);
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement(QStringLiteral("instrument"));
+	QDomElement saved = instrument->saveState(doc, root);
+	saved.setAttribute(QStringLiteral("src"), fixture);
+	saved.setAttribute(QStringLiteral("patch"), QStringLiteral("0"));
+	saved.setAttribute(QStringLiteral("bank"), QStringLiteral("0"));
+	instrument->restoreState(saved);
+
+	const auto frames = lmms::Engine::audioEngine()->framesPerPeriod();
+	constexpr int NoteLength = 4;
+	lmms::InstrumentTrack* instrumentTrack = instrument->instrumentTrack();
+	const lmms::Note note{lmms::TimePos{static_cast<lmms::tick_t>(frames * NoteLength)},
+		lmms::TimePos{0}, lmms::DefaultKey};
+	std::vector<lmms::SampleFrame> data(static_cast<std::size_t>(frames));
+	const std::span<lmms::SampleFrame> span{data};
+
+	const auto renderPeriod = [&]() -> double {
+		std::fill(data.begin(), data.end(), lmms::SampleFrame{0.0f, 0.0f});
+		instrument->play(span);
+
+		double energy = 0.0;
+		for (const auto& frame : data)
+		{
+			energy += std::fabs(frame.left()) + std::fabs(frame.right());
+		}
+		return energy;
+	};
+
+	lmms::NotePlayHandle* released = lmms::NotePlayHandleManager::acquire(
+		instrumentTrack, 0, frames * NoteLength, note);
+	instrument->playNote(released, span);
+	const double firstEnergy = renderPeriod();
+	QVERIFY2(firstEnergy > 1e-4,
+		qPrintable(QString{"the first note rendered silence, so there is no note to release: %1"}
+			.arg(firstEnergy, 0, 'g', 8)));
+
+	// A new file state. In the next period the walk releases the note above,
+	// because its samples belong to the file that was replaced.
+	QVERIFY2(QMetaObject::invokeMethod(instrument, "openFile", Qt::DirectConnection,
+			Q_ARG(QString, fixture), Q_ARG(bool, false)),
+		"opening the GIG file again failed");
+
+	lmms::NotePlayHandle* started = lmms::NotePlayHandleManager::acquire(
+		instrumentTrack, 0, frames * NoteLength, note);
+	std::fill(data.begin(), data.end(), lmms::SampleFrame{0.0f, 0.0f});
+	instrument->playNote(started, span);
+	const double releasePeriod = renderPeriod();
+	const double followingPeriod = renderPeriod();
+
+	lmms::NotePlayHandleManager::release(started);
+	lmms::NotePlayHandleManager::release(released);
+	delete instrument;
+	delete track;
+
+	QVERIFY2(followingPeriod > 1e-4,
+		qPrintable(QString{"the note after the released one never sounded: the release period "
+			"rendered %1, the next period rendered %2"}
+			.arg(releasePeriod, 0, 'g', 8).arg(followingPeriod, 0, 'g', 8)));
+	QVERIFY2(releasePeriod > 1e-4,
+		qPrintable(QString{"the note that followed the released note was skipped for one period: "
+			"the release period rendered %1, the next period rendered %2"}
+			.arg(releasePeriod, 0, 'g', 8).arg(followingPeriod, 0, 'g', 8)));
 #endif
 }
 
