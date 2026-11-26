@@ -97,6 +97,15 @@ private:
 	void copyIn(const SampleFrame* frames, f_cnt_t count) noexcept;
 	//! Writes the ring's frames from @a read on; false when there were none.
 	bool writeAvailable();
+	//! start()'s first step: creates @a path empty for a new take (an existing file is never truncated), or
+	//! reports the refusal through @a why and returns false.
+	bool createTakeFile(const QString& path, QString* why);
+	//! start()'s second step: opens @a path as the take's stereo WAV; a failure removes the file
+	//! createTakeFile() made, reports it through @a why and returns false.
+	bool openTakeFile(const QString& path, int sampleRate, QString* why);
+	//! start()'s last step: starts the disk-writer thread; a failure closes and removes the take
+	//! openTakeFile() opened, reports it through @a why and returns false.
+	bool startWriterThread(const QString& path, QString* why);
 
 	std::vector<float> m_ring;
 	std::vector<float> m_batch;

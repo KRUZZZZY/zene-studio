@@ -82,38 +82,57 @@ bool TakeRecorder::start(const QString& path, int sampleRate, QString* why)
 		if (why != nullptr) { *why = QStringLiteral("a take is being recorded already: %1").arg(m_lastTake); }
 		return false;
 	}
-	QDir().mkpath(QFileInfo(path).absolutePath());
-	// Create the file only if nothing is at the path yet: NewOnly makes the open fail on an existing file, so a
-	// take never truncates one and there is no check-then-open race. The empty file is then reopened for writing.
+	if (!createTakeFile(path, why) || !openTakeFile(path, sampleRate, why))
 	{
-		QFile created(path);
-		if (!created.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-		{
-			if (why != nullptr)
-			{
-				*why = QFileInfo::exists(path)
-					? QStringLiteral("%1 already exists: choose a new file; nothing was overwritten").arg(path)
-					: QStringLiteral("cannot write %1: %2").arg(path, created.errorString());
-			}
-			return false;
-		}
-	}
-	SF_INFO info{};
-	info.samplerate = sampleRate;
-	info.channels = 2;
-	info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_24;
-	m_file = sf_open(QFile::encodeName(path).constData(), SFM_WRITE, &info);
-	if (m_file == nullptr)
-	{
-		QFile::remove(path); // created empty just above, so removing it loses nothing
-		if (why != nullptr) { *why = QStringLiteral("cannot write %1: %2").arg(path, QString::fromUtf8(sf_strerror(nullptr))); }
 		return false;
 	}
+	// The ring's indices are reset before the writer thread exists, so the thread never reads a previous
+	// take's cursors.
 	m_write.store(0, std::memory_order_relaxed);
 	m_read.store(0, std::memory_order_relaxed);
 	m_written.store(0, std::memory_order_relaxed);
 	m_dropped.store(0, std::memory_order_relaxed);
 	m_stopping.store(false, std::memory_order_relaxed);
+	if (!startWriterThread(path, why))
+	{
+		return false;
+	}
+	m_lastTake = path;
+	m_recording.store(true, std::memory_order_release);
+	return true;
+}
+
+bool TakeRecorder::createTakeFile(const QString& path, QString* why)
+{
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	// Create the file only if nothing is at the path yet: NewOnly makes the open fail on an existing file, so a
+	// take never truncates one and there is no check-then-open race. The empty file is then reopened for writing.
+	QFile created(path);
+	if (created.open(QIODevice::WriteOnly | QIODevice::NewOnly)) { return true; }
+	if (why != nullptr)
+	{
+		*why = QFileInfo::exists(path)
+			? QStringLiteral("%1 already exists: choose a new file; nothing was overwritten").arg(path)
+			: QStringLiteral("cannot write %1: %2").arg(path, created.errorString());
+	}
+	return false;
+}
+
+bool TakeRecorder::openTakeFile(const QString& path, int sampleRate, QString* why)
+{
+	SF_INFO info{};
+	info.samplerate = sampleRate;
+	info.channels = 2;
+	info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_24;
+	m_file = sf_open(QFile::encodeName(path).constData(), SFM_WRITE, &info);
+	if (m_file != nullptr) { return true; }
+	QFile::remove(path); // created empty by createTakeFile(), so removing it loses nothing
+	if (why != nullptr) { *why = QStringLiteral("cannot write %1: %2").arg(path, QString::fromUtf8(sf_strerror(nullptr))); }
+	return false;
+}
+
+bool TakeRecorder::startWriterThread(const QString& path, QString* why)
+{
 	try
 	{
 #ifdef LMMS_TESTING
@@ -123,11 +142,12 @@ bool TakeRecorder::start(const QString& path, int sampleRate, QString* why)
 		}
 #endif
 		m_thread = std::thread([this] { writerLoop(); });
+		return true;
 	}
 	catch (const std::system_error& failed)
 	{
-		// No writer thread means no take: close the file this start() opened and drop the empty one it
-		// created, as the sf_open failure above does. Left open, the handle is lost to the next start()
+		// No writer thread means no take: close the file openTakeFile() opened and drop the empty one
+		// createTakeFile() made, as its own failure does. Left open, the handle is lost to the next start()
 		// that overwrites m_file, and m_lastTake would name a take that recorded nothing.
 		sf_close(m_file);
 		m_file = nullptr;
@@ -135,9 +155,6 @@ bool TakeRecorder::start(const QString& path, int sampleRate, QString* why)
 		if (why != nullptr) { *why = QStringLiteral("cannot write %1: %2").arg(path, QString::fromUtf8(failed.what())); }
 		return false;
 	}
-	m_lastTake = path;
-	m_recording.store(true, std::memory_order_release);
-	return true;
 }
 
 void TakeRecorder::stop()
