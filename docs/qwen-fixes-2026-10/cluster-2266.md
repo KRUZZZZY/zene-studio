@@ -66,7 +66,7 @@ only reachable from data the product does not write.
 |---|---|---|---|
 | `src/core/JournallingObject.cpp:133` | `<journallingObject id=...>` | `[2^23, 2^24)` (raw) | yes, the finding's site |
 | `src/core/AutomatableModel.cpp:429` | model element/form `id` | `[0, 2^23)` (file) or `[2^23, 2^24)` (snapshot) | yes |
-| `src/core/AutomatableModel.cpp:454` | `<name>-jid` snapshot attribute | `[0, 2^24)` | yes |
+| `src/core/AutomatableModel.cpp:454` | `<name>-jid` snapshot attribute | `[2^23, 2^24)` (raw `id()`, written at `:287`; absent when unjournalled) | yes |
 | `src/core/DataFile.cpp:3008` (`findIds`) | every `id` attribute, for `upgrade_1_0_99` | the writers above | yes |
 
 All four use `toInt()` on values the writers bound below `INT_MAX`; none needed a change.
@@ -77,7 +77,7 @@ All four use `toInt()` on values the writers bound below `INT_MAX`; none needed 
 |---|---|---|
 | normal restore | an object saved with a real id, restored twice, then an undo step naming it still applies | covered: `UndoHistoryPersistenceTest::aSavedHistoryUndoesToEveryPreEditState` calls `idRemappingSurvivesTwoRestores` (`tests/src/core/UndoHistoryPersistenceTest.cpp:278`) - green, `logs/test-1.log` |
 | failure (id > `INT_MAX`) | a supported way to obtain such an id | missing by construction: `allocID` cannot make one (`ProjectJournal.cpp:336`), the reader rejects one (`toInt` -> 0) and no writer emits one. A fixture would have to hand-write an id the format does not support, which is not a product contract and would not be a regression test for this code |
-| exhaustion | ids filling the 24-bit space | allocator loops with `tid++` before wrapping; no overflow into the sign bit; not touched by this finding |
+| exhaustion | ids filling the 24-bit space | every candidate is masked (`tid % EO_ID_MSB \| EO_ID_MSB`), so even a wrapped `tid` yields an id in `[2^23, 2^24)`; the space holds 8.4M ids and is not touched by this finding |
 | reconfiguration | a setting that changes the id space | none exists |
 | audio thread | n/a | `restoreState` runs on the load/undo path (GUI/control thread); this report changes no code, so nothing new can run anywhere |
 | platform builds | n/a | no change; the parse is `QString`/`QDom` API available on Qt 5.15 and Qt 6 |
