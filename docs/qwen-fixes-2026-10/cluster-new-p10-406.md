@@ -121,7 +121,8 @@ unpiped EXIT=0 — the bytes that produced it are the bytes committed.
 
 Registration: `src/core/TakeRecorder.cpp` (`tests/fork-sources.txt:2266`), `include/TakeRecorder.h`
 (`tests/fork-sources.txt:1437`) and `tests/src/core/ReceiverEffectTest.cpp` (`tests/fork-sources.txt:2963`) are already
-registered fork-NEW paths; the tree has three modified files and no new one, and both registration gates pass
+registered fork-NEW paths; this change modifies three existing source/test files and adds none, and both registration
+gates pass
 (`gates-2.log`), so no list entry was added.
 
 ## Realtime, undo and commands
