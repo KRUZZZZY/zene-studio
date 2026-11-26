@@ -30,6 +30,7 @@
 #include <QtTest>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "AllocationProbe.h"
@@ -158,6 +159,60 @@ private slots:
 		QCOMPARE(recorder.framesRecorded(), std::uint64_t{0});  // one period of head left, skipped here
 		feeder.push(recorder);
 		QCOMPARE(recorder.framesRecorded(), std::uint64_t{Period});
+	}
+
+	//! BUG 7, cluster new-p10-369: a frames-per-tick the take cannot use - NaN, infinity, or a rate whose
+	//! product with the span is past the range a frame target can name - leaves the take's length UNKNOWN
+	//! (0, the recorder's "not known yet"), never a wrapped-around 2^63-frame target no commit of frames can
+	//! reach. The take then ends at its stop instead of running on in Finishing for ever.
+	void anUnusableFramesPerTickNamesNoTakeLength()
+	{
+		const float unusable[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::max()};
+		for (const float rate : unusable)
+		{
+			// A fixed length: the cell still stops after its bar, and the take ends on that stop.
+			SessionAudioRecorder fixed;
+			QVERIFY(fixed.arm(0, 0, 192, 48000, 0));
+			QCOMPARE(fixed.slotStarted(0, 0, 0, rate), tick_t{192});
+			QCOMPARE(fixed.targetFrames(), std::uint64_t{0});
+			Feeder feeder;
+			feeder.push(fixed, 2);
+			QCOMPARE(fixed.framesRecorded(), std::uint64_t{2 * Period});
+			fixed.slotStopped(0, 0, 192);
+			QVERIFY(fixed.state() == State::Done);  // not stuck in Finishing on a target it can never reach
+			QCOMPARE(fixed.targetFrames(), std::uint64_t{0});
+			const auto take = fixed.takeFinished();
+			QVERIFY(take != nullptr);
+			QCOMPARE(take->size(), static_cast<std::size_t>(2 * Period));
+
+			// A take that ends on its stop: the span is unusable as well, and names no length either.
+			SessionAudioRecorder open;
+			QVERIFY(open.arm(1, 1, 0, 48000, 0));
+			QCOMPARE(open.slotStarted(1, 1, 0, rate), tick_t{0});
+			Feeder follower;
+			follower.push(open);
+			open.slotStopped(1, 1, 96);  // a 96-tick span at an unusable rate
+			QVERIFY(open.state() == State::Done);
+			QCOMPARE(open.targetFrames(), std::uint64_t{0});
+			QCOMPARE(open.takeFinished()->size(), static_cast<std::size_t>(Period));
+		}
+	}
+
+	//! The bound's other side: a rate that IS representable still names its length however large, and the
+	//! pre-existing "zero or below names nothing" boundary is unchanged. Passes before and after the fix; it
+	//! pins that the new check rejects only what a frame target cannot hold.
+	void aRepresentableFramesPerTickStillNamesItsLength()
+	{
+		SessionAudioRecorder large;
+		QVERIFY(large.arm(0, 0, 192, 48000, 0));
+		QCOMPARE(large.slotStarted(0, 0, 0, 1.0e9f), tick_t{192});
+		QCOMPARE(large.targetFrames(), std::uint64_t{192} * 1000000000ULL);
+
+		SessionAudioRecorder still;
+		QVERIFY(still.arm(0, 0, 192, 48000, 0));
+		QCOMPARE(still.slotStarted(0, 0, 0, 0.0f), tick_t{192});
+		QCOMPARE(still.targetFrames(), std::uint64_t{0});
 	}
 
 	//! The realtime rule: push(), slotStarted() and slotStopped() allocate nothing, in every state.
