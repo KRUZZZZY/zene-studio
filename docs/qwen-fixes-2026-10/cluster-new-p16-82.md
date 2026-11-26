@@ -68,6 +68,9 @@ session). Builds ran from the worktree, ctest from `build/tests`.
 | 4b: rebuild reapplied, product and tests | `cmake --build build --target zene InputMeterTest InputChannelMeterTest MixerMeteringTest -j4 > 13-build-green-final.log 2>&1` | **0** |
 | 4b: GREEN with the fix reapplied | `ctest -R '^(InputMeterTest\|InputChannelMeterTest\|MixerMeteringTest)$' --output-on-failure > 14-test-green-final.log 2>&1` | **0** - 3/3 passed |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 15-feature-check.log 2>&1` | **0** - `RESULT: PASS`; fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures PASS; complexity and file-length "no new item in your files" |
+| GREEN, the named GUI test on its own | `./MixerMeteringTest anInfiniteInputFallsBackToSilence > 17-test-green-gui-slot.log 2>&1` | **0** - `Totals: 3 passed, 0 failed` |
+| Pre-submit check, first run | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-82 > 16-submit-check-1.log 2>&1` | **1** - one FAIL: the report had no `Self-check` section; written and committed (`0b40d87b62`) |
+| Pre-submit check, after the Self-check | the same command, `18-submit-check-2.log` | **0** - `RESULT: PASS - submit` |
 
 `fix.patch` holds only `src/core/InputMeter.cpp`, so the reverts above never touched the tests: the two
 runs that failed did so with the new tests present and the product change absent.
