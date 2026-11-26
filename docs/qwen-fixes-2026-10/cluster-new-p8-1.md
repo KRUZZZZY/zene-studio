@@ -13,9 +13,10 @@ warning".
 ## Verdict: it does do this internally, twice over
 
 1. The call at `src/core/ControlCommandsControllerTemplates.cpp:246` is the one
-   implementation everything goes through (`controller.template_apply`, the
-   controller-template menu in `src/gui/ControllerTemplateMenu.cpp`, the tests),
-   and it marks the project itself: `ControllerSurface::applyTemplate`
+   implementation everything reaches - the command itself, the
+   controller-template menu (which triggers the command,
+   `src/gui/ControllerTemplateMenu.cpp:168`) and the tests - and it marks the
+   project itself: `ControllerSurface::applyTemplate`
    (`src/core/ControllerSurface.cpp:165`) ends with
 
    ```
@@ -54,8 +55,9 @@ warning".
    (`logs/blame-1.log`). There is no earlier revision of `applyTemplate()` to be
    "already fixed" from.
 
-No product file was changed. `git status` was clean apart from the test file and
-this report at the end of the session.
+No product file was changed: the commit that carries this report touches
+`tests/src/core/ControllerSurfaceTest.cpp` and `docs/qwen-fixes-2026-10/cluster-new-p8-1.md`
+only (`git show --stat`), and the working tree was clean when the session ended.
 
 ## What I did change, and why it is not a RED/GREEN regression test
 
