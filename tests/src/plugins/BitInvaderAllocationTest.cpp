@@ -8,9 +8,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <functional>
+#include <future>
+#include <limits>
 #include <memory>
 #include <span>
+#include <thread>
 #include <vector>
 
 #include <QDomDocument>
@@ -24,6 +31,7 @@
 #include "InstrumentTrack.h"
 #include "Note.h"
 #include "NotePlayHandle.h"
+#include "SessionTuning.h"
 #include "Song.h"
 #include "base64.h"
 
@@ -48,6 +56,40 @@ Wavetable squareWave()
 		shape[i] = i < shape.size() / 2 ? 1.0f : -1.0f;
 	}
 	return shape;
+}
+
+//! A wavetable whose every sample is its own index, so a rendered sample names the position
+//! the render read.
+Wavetable rampWave()
+{
+	Wavetable shape{};
+	for (std::size_t i = 0; i < shape.size(); ++i)
+	{
+		shape[i] = static_cast<float>(i);
+	}
+	return shape;
+}
+
+//! How long one watched render may take. The bound is a watchdog for a render that never
+//! returns, not a measurement: a correct render of these frames takes microseconds.
+constexpr std::chrono::milliseconds StuckRenderBudget{2000};
+
+//! Runs \a work on its own thread and reports whether it finished inside \a budget. A worker
+//! that does not finish is left detached, so the state it reads has to outlive the test run -
+//! the caller leaks it, because the case under test is a render that never returns.
+bool finishesWithin(std::chrono::milliseconds budget, std::function<void()> work)
+{
+	auto task = std::make_shared<std::packaged_task<void()>>(std::move(work));
+	auto finished = std::make_shared<std::future<void>>(task->get_future());
+	std::thread worker{[task] { (*task)(); }};
+	if (finished->wait_for(budget) != std::future_status::ready)
+	{
+		worker.detach();
+		return false;
+	}
+	worker.join();
+	finished->get();
+	return true;
 }
 
 //! Replaces the wavetable through a settings round trip, the way a project load does.
@@ -135,6 +177,7 @@ private slots:
 
 	void cleanupTestCase()
 	{
+		SessionTuning::instance()->reset();
 		Engine::getSong()->clearProject();
 		Engine::destroy();
 		NotePlayHandleManager::free();
@@ -195,6 +238,138 @@ private slots:
 		fresh.playPeriod();
 		QVERIFY2(!sameFrames(fresh.buffer(), untouchedFirst),
 			"a note started after the edit must use the new wavetable");
+	}
+
+	//! The step scales with the note frequency, and the wrap used to subtract one period per
+	//! iteration: an enormous frequency needed millions of subtractions per frame and an
+	//! infinite one never left the loop, so the audio thread never returned (cluster
+	//! new-p10-542). An unusable pitch must keep the render bounded and the sample finite.
+	void extremeNoteFrequencyKeepsTheRenderBounded()
+	{
+		struct Pitch
+		{
+			const char* name;
+			float frequency;
+			//! Whether this pitch still gives a step. The rest give none, so the read position
+			//! must stay where it is instead of being wrapped from a value the step produced.
+			bool advances;
+		};
+		const std::array<Pitch, 4> pitches{{
+			{"infinite", std::numeric_limits<float>::infinity(), false},
+			{"1e30", 1.0e30f, true},
+			{"NaN", std::numeric_limits<float>::quiet_NaN(), false},
+			{"negative", -440.0f, false},
+		}};
+
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		const auto rate = Engine::audioEngine()->baseSampleRate();
+
+		// 1e30 Hz is not hypothetical: the session tuning table accepts any finite positive
+		// frequency a float holds, and a note takes that frequency into its handle.
+		SessionTuning* const tuning = SessionTuning::instance();
+		QVERIFY2(tuning->setNoteFrequency(DefaultKey, 1.0e30, QStringLiteral("test"), nullptr),
+			"the session table must accept a frequency a float can hold");
+		{
+			HeldNote tuned{frames};
+			QVERIFY2(tuned.handle().frequency() > 1.0e29f,
+				qPrintable(QStringLiteral("a 1e30 Hz tuning must reach the note handle, took %1 Hz")
+					.arg(tuned.handle().frequency())));
+		}
+		tuning->reset();
+
+		// One render state per pitch. They are built here and leaked only if a render gets
+		// stuck, so a detached worker keeps reading valid memory.
+		Wavetable shape = rampWave();
+		std::vector<std::unique_ptr<HeldNote>> notes;
+		std::vector<std::unique_ptr<BSynth>> synths;
+		for (const auto& pitch : pitches)
+		{
+			notes.push_back(std::make_unique<HeldNote>(frames));
+			// frequency() hands out the handle's own state. Writing it injects the values an
+			// overflowing detune or MPE bend leaves in NotePlayHandle::updateFrequency().
+			const_cast<float&>(notes.back()->handle().frequency()) = pitch.frequency;
+			synths.push_back(std::make_unique<BSynth>(shape.data(), &notes.back()->handle(),
+				false, 1.0f, rate));
+		}
+
+		constexpr int RenderedFrames = 64;
+		std::atomic<int> failedCase{-1};
+		std::atomic<int> failedFrame{-1};
+		std::atomic<sample_t> failedSample{0.0f};
+		std::atomic<int> failure{0};
+
+		const bool finished = finishesWithin(StuckRenderBudget, [&] {
+			for (std::size_t c = 0; c < pitches.size(); ++c)
+			{
+				for (int frame = 0; frame < RenderedFrames; ++frame)
+				{
+					const sample_t sample = synths[c]->nextStringSample(
+						static_cast<float>(WavetableSamples));
+					// A non-interpolated render returns one of the wavetable's own samples, so a
+					// read position that left [0, sample_length) shows up as a value the ramp
+					// wavetable does not hold.
+					const bool insideTheWavetable = std::isfinite(sample)
+						&& sample >= shape.front() && sample <= shape.back();
+					const bool positionHeld = pitches[c].advances || sample == shape.front();
+					if (!insideTheWavetable || !positionHeld)
+					{
+						failure.store(insideTheWavetable ? 2 : 1);
+						failedCase.store(static_cast<int>(c));
+						failedFrame.store(frame);
+						failedSample.store(sample);
+						return;
+					}
+				}
+			}
+		});
+
+		if (!finished)
+		{
+			for (auto& note : notes) { note.release(); }
+			for (auto& synth : synths) { synth.release(); }
+		}
+		QVERIFY2(finished,
+			"a malformed note frequency must not stall nextStringSample: the render did not "
+			"finish inside the 2 s watchdog");
+
+		if (failedCase.load() >= 0)
+		{
+			const QString pitch = QString::fromLatin1(
+				pitches[static_cast<std::size_t>(failedCase.load())].name);
+			QFAIL(qPrintable(failure.load() == 1
+				? QStringLiteral("pitch %1 rendered %2 at frame %3, which the wavetable does not "
+						"hold: the read position left [0, %4)")
+					.arg(pitch).arg(failedSample.load()).arg(failedFrame.load())
+					.arg(WavetableSamples)
+				: QStringLiteral("pitch %1 rendered %2 at frame %3: a pitch without a step must "
+						"keep the read position at the wavetable's first sample %4")
+					.arg(pitch).arg(failedSample.load()).arg(failedFrame.load())
+					.arg(shape.front())));
+		}
+	}
+
+	//! The guard must not freeze a healthy note: an ordinary pitch still moves the read
+	//! position through the wavetable.
+	void normalNoteFrequencyStillAdvancesTheWavetable()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		const auto rate = Engine::audioEngine()->baseSampleRate();
+		Wavetable shape = squareWave();
+		HeldNote note{frames};
+		QVERIFY2(note.handle().frequency() > 0.0f,
+			qPrintable(QStringLiteral("the fixture note must carry a real frequency, took %1 Hz")
+				.arg(note.handle().frequency())));
+
+		BSynth synth{shape.data(), &note.handle(), false, 1.0f, rate};
+		std::array<sample_t, 64> rendered{};
+		for (auto& sample : rendered)
+		{
+			sample = synth.nextStringSample(static_cast<float>(WavetableSamples));
+		}
+
+		const bool moved = std::any_of(rendered.begin(), rendered.end(),
+			[first = rendered[0]](sample_t sample) { return sample != first; });
+		QVERIFY2(moved, "a note with a real frequency must move through the wavetable");
 	}
 };
 
