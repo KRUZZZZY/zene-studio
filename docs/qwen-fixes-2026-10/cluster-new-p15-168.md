@@ -112,7 +112,35 @@ ExportProjectDialogPresetTest, ExportQualityControlsTest), along with zene.
 
 ## Self-check
 
-(Answers to the items submit_check raises; see the end of this file once it has run.)
+submit_check.py: RESULT: PASS - submit, EXIT=0 (logs/16-submit-check.log). Its "?" items:
+
+- **Fails without the fix, passes with it:** reverted with `git apply -R logs/fix.patch`
+  (EXIT 0), rebuilt (EXIT 0): `ctest -R '^StemExportTest$'` EXIT=8, SIGABRT
+  `pure virtual method called` in `lmms::RenderManager::renderNextTrack()`
+  (logs/09-test-4b-red.log). Re-applied with `git apply logs/fix.patch` (EXIT 0), rebuilt
+  (EXIT 0): EXIT=0 (logs/12-test-4b-green.log). Named run:
+  `PASS : StemExportTest::deletedQueuedTrackIsSkipped()` (logs/14-test-named.log).
+- **Deterministic:** the seam is the event loop itself. `exportStems()` returns while
+  the first render's `finished()` is still queued to the test thread, so the
+  `delete pad` always happens before the next `renderNextTrack()`. There are no sleeps
+  and no timing assertions. The only timer is the harness's 120 s hang guard, and a
+  timeout fails the test (`QVERIFY2(finished, ...)`) rather than passing it.
+- **At the cause, complete:** both vectors changed type in the header, and the
+  definition changed with it. Every dereference site was checked: renderNextTrack's
+  mute loop, `pathForStem`/`pathForTrack` (live pointer only), `restoreMutedState()`
+  (also reached from `abortProcessing()`). `updateConsoleProgress()` reads only the
+  sizes. Both numbering paths stay consistent: the stem counter is incremented for
+  skipped stems, and the per-track number is derived from the queue size. Every
+  target that includes `RenderManager.h` was rebuilt, and its tests pass
+  (logs/07-test-family.log; the one failure, MasteringSequenceTest, fails identically
+  without the fix, logs/10-test-masteringseq-nofix.log).
+- **No collateral damage:** no file format, project load or save path changed. No
+  limit or check was added. When no track is deleted the behaviour is identical: the
+  queue order, the mute pattern, the file names and the end-of-queue path are the same.
+  The pre-existing StemExportTest cases (naming, alignment, tail, sum-to-mix,
+  whole-project-unchanged) all pass (logs/04-test-green.log). Mute-restore semantics
+  are unchanged (left to new-p9-387).
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable. The verdict is REAL and FIXED.
 
 Delegation: DeepSeek ran the RED build and test (call 1 of 5): build EXIT=0, ctest
 EXIT=8 with SIGABRT in the new test. Its sandbox could not write the log folder
