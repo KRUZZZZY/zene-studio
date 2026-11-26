@@ -37,6 +37,7 @@
 
 #include <QtTest>
 
+#include <unordered_set>
 #include <vector>
 
 #include <QJsonArray>
@@ -178,6 +179,43 @@ private slots:
 		QCOMPARE(reply.value(QStringLiteral("replace_erases")).toString(), QStringLiteral("overlapped_notes_any_pitch"));
 		QVERIFY(reply.value(QStringLiteral("replace_keeps")).toArray().contains(QStringLiteral("automation")));
 		QVERIFY(reply.value(QStringLiteral("mode_scope")).toString().contains(QStringLiteral("Controllers and automation are kept")));
+		recordoptions::setOptions({});
+		delete track;
+	}
+
+	//! new-p14-239: a pass over a big clip hands the before-pass ids over as a hash set built once; the erase is the
+	//! same as the vector form's, notes from the pass (not in the set) survive, and a note outside the span stays.
+	void replaceWithAPrebuiltIdSetErasesTheSameNotes()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		constexpr int count = 400;
+		std::unordered_set<int> beforePass;
+		std::vector<int> beforeVector;
+		for (int i = 0; i < count; ++i)
+		{
+			const int id = clip->addNote(Note(TimePos(10), TimePos(i * 20), 60), false)->id();
+			beforePass.insert(id);
+			beforeVector.push_back(id);
+		}
+		const int passId = clip->addNote(Note(TimePos(10), TimePos(0), 61), false)->id();  // played in this pass
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		// One recorded note per existing note; each overlaps exactly one of them.
+		int removed = 0;
+		for (int i = 0; i < count; ++i)
+		{
+			removed += recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(i * 20 + 5), 70), beforePass);
+		}
+		QCOMPARE(removed, count);
+		QCOMPARE(static_cast<int>(clip->notes().size()), 1);
+		QCOMPARE(clip->notes().front()->id(), passId);
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforeVector), 0);
+
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Overdub});
+		QCOMPARE(recordoptions::replaceOverlapped(clip, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
+		QCOMPARE(recordoptions::replaceOverlapped(nullptr, Note(TimePos(10), TimePos(0), 70), beforePass), 0);
 		recordoptions::setOptions({});
 		delete track;
 	}

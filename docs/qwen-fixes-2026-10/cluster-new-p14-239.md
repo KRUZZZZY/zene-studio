@@ -1,0 +1,29 @@
+FIXED
+
+# cluster new-p14-239: Replace mode repeated a linear search per existing note
+
+## Verdict: REAL
+Before: `src/core/RecordOptions.cpp` `replaceOverlapped` ran `std::find` over the `std::vector<int> beforePass` for every existing clip note, for every recorded note (recorded x existing x before-pass), on the UI thread. Callers: `src/core/MidiTakeRecorder.cpp:76-92` (`replaceUnder`, one call per recorded note) and `src/gui/editors/PianoRoll.cpp:4640` (`PianoRoll::replaceOverlapped`, one call per recorded note, `m_notesBeforePass` a vector).
+
+## Fix
+- `include/RecordOptions.h`: new overload `replaceOverlapped(MidiClip*, const Note&, const std::unordered_set<int>&)`; the vector overload remains and wraps it (same behaviour for existing callers, builds the set per call).
+- `src/core/RecordOptions.cpp`: the set overload does O(1) membership and tests the cheap time overlap first.
+- `MidiTakeRecorder.cpp` `replaceUnder` builds the id set once per clip; `PianoRoll.h/.cpp` `m_notesBeforePass` is now an `unordered_set<int>` filled in `notePassStart`.
+- Semantics unchanged: Replace erases overlapped before-pass notes at any pitch, notes only; Overdub and null clip return 0. No audio-thread code touched, no commands added, no saved data touched.
+- `tests/upstream-modifications.txt`: entries for `include/PianoRoll.h` and `src/gui/editors/PianoRoll.cpp`.
+
+## Regression test
+`tests/src/core/RecordingPassTest.cpp` `replaceWithAPrebuiltIdSetErasesTheSameNotes`: 400 existing notes, 400 recorded notes each overlapping one, a pass note outside the set survives, Overdub/null return 0, vector overload agrees. No timing.
+Honest limit: without the fix the red is a build failure (the set overload does not exist: `invalid initialization of reference of type 'const std::vector<int>&' from expression of type 'std::unordered_set<int>'`), not a runtime assertion. A runtime complexity assertion would need a wall-clock measurement, which is not allowed. The cost reduction itself (one set per pass instead of per-id linear scans) is by construction, not measured.
+
+## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-239.r1/logs)
+- GREEN: `cmake --build build --target zene RecordingPassTest -j4 > build-1.log` EXIT=0; `ctest -R RecordingPass` (build/tests) > test-1.log EXIT=0, 1/1 passed.
+- 4b RED: `git diff -- include src > fix.patch && git apply -R fix.patch` EXIT=0; `cmake --build build --target RecordingPassTest -j4 > build-red.log` EXIT=2 (compile error above). The `ctest` that followed (test-red.log, EXIT=0) ran the stale previous binary and is not evidence.
+- 4b GREEN: `git apply fix.patch` EXIT=0; build > build-2.log EXIT=0; `ctest -R RecordingPass` > test-2.log EXIT=0, passed.
+- Family: built `zene PianoRollRecordTest MidiTakeRecordTest RecordingPassTest` (build-3.log; the full-build guard refuses non-named builds, and `ControlMidiTakeRecord`/`SessionArrangementRecordTest` are not make targets, so `make` stopped after building the others). test-3.log: RecordingPassTest, PianoRollRecordTest, MidiTakeRecordTest, ControlMidiTakeRecordSelfTest passed; ControlMidiTakeRecord skipped; SessionArrangementRecordTest not run (no executable; unrelated to this change, not built).
+- Gates: `python3 .../feature_check.py <worktree> > gates.log` EXIT=0, RESULT: PASS (all 8 PASS).
+
+## Other findings
+None.
+
+Delegation: Haiku ran the first green build and `ctest -R RecordingPass` (build-1/test-1); I verified the result in test-1.log. All red/green revert runs and gates I ran myself.

@@ -4631,7 +4631,7 @@ void PianoRoll::finishRecordNote(const Note & n )
 void PianoRoll::notePassStart()
 {
 	m_notesBeforePass.clear();
-	for (const Note* note : m_midiClip->notes()) { m_notesBeforePass.push_back(note->id()); }
+	for (const Note* note : m_midiClip->notes()) { m_notesBeforePass.insert(note->id()); }
 }
 
 

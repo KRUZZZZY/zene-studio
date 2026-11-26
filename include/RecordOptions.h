@@ -25,6 +25,7 @@
 #define LMMS_RECORD_OPTIONS_H
 
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 #include <QJsonObject>
@@ -98,6 +99,9 @@ LMMS_EXPORT std::shared_ptr<const SampleBuffer> overdubMix(const SampleBuffer& e
 //! ids: the notes the clip held when the pass began) that @a recorded overlaps in time, at any pitch, and answers
 //! how many it removed. Notes only - the clip's controller lanes are not touched. In Overdub: nothing, 0.
 LMMS_EXPORT int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::vector<int>& beforePass);
+//! The same erase with the before-pass ids already in a hash set: a pass that erases for many recorded notes
+//! builds the set once and each note costs one pass over the clip with O(1) membership checks.
+LMMS_EXPORT int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::unordered_set<int>& beforePass);
 
 //! Before a recording pass starts: seek back and open the capture gate at the play position. Answers
 //! that position (where Stop returns to), or -1 when there is no count-in or pre-roll.

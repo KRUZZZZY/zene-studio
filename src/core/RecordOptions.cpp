@@ -181,13 +181,18 @@ std::shared_ptr<const SampleBuffer> overdubMix(const SampleBuffer& existing, con
 int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::vector<int>& beforePass)
 {
 	if (clip == nullptr || options().mode != Mode::Replace) { return 0; }
+	return replaceOverlapped(clip, recorded, std::unordered_set<int>(beforePass.begin(), beforePass.end()));
+}
+
+int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::unordered_set<int>& beforePass)
+{
+	if (clip == nullptr || options().mode != Mode::Replace) { return 0; }
 	int removed = 0;
 	const NoteVector existing = clip->notes();  // a copy: removing changes the clip's list
 	for (Note* note : existing)
 	{
-		const bool before = std::find(beforePass.begin(), beforePass.end(), note->id()) != beforePass.end();
 		const bool overlaps = note->pos() < recorded.endPos() && recorded.pos() < note->endPos();
-		if (!before || !overlaps) { continue; }
+		if (!overlaps || beforePass.count(note->id()) == 0) { continue; }
 		clip->removeNote(note);
 		++removed;
 	}
