@@ -48,3 +48,11 @@ TSan does not run on this box. No race is added: the new code runs on the contro
 None.
 
 Delegation: Haiku ran every build and ctest (red, green, family, 4b red/green with the patch re-apply); I wrote the test and fix and checked the logs.
+
+## Self-check
+
+- **Fails reverted, passes with the fix:** step 4b above. With `git apply -R logs/fix.patch` and a rebuild, `ctest -R '^AutomationWriteToEndTest$'` exited 8 (test-4b-red.log: `edited != global` at AutomationWriteToEndTest.cpp:178, `!refused.ok` for automation.remove_point at :217). After `git apply logs/fix.patch` and a rebuild it exited 0 (test-4b-green.log).
+- **Deterministic:** both tests drive the commands synchronously on one thread with fixed tick positions and values (0.25 / 0.75 raw, ticks 0, 192, 384); no clock, sleep, thread or random input.
+- **Complete, siblings consistent:** every command that obtains an automation clip was checked. Through `automationClipForEdit`, hence the new migration: add_point, draw_shape, transform, thin, write_to_end, controller convert. Existing-clip-only and persisting an edit, hence the refusal: remove_point, clear, set_curve, move_point, ramp_set. Not affected: get_state, ramp_get, last_touched (read only); record_mode_set (the record flag is not written by `AutomationClip::saveSettings`, so no edit is lost); mode_set (the mode is a property of the model, saved with it); add_trim and lane_add (`createLane`, ControlCommandsAutomationLanes.cpp:69, always make a new clip on a regular saved track and never touch an existing one); lanes_set_collapsed, editor_mode, latency_compensation (no clip curve is edited).
+- **No collateral damage:** loading and saving are untouched, so old projects load exactly as before. The new refusal fires only for a clip on the hidden global track, which never reaches a saved file. The family run (ControlAutomationModesTest, AutomationLanesTest, AutomationLaneChildrenTest, AutomationTrackTest, AutomationThinTest, MixerStripTest) passed 6/6 (test-family-1.log, EXIT 0). The global clip is left in place by the migration, so undo restores the exact prior state.
+- **Verdict is REAL**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
