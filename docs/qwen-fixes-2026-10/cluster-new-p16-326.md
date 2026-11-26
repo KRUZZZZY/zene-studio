@@ -59,3 +59,24 @@ None.
 Delegation: Haiku ran the RED build+test, the GREEN build+test+family run (including building 18 missing test
 targets), and the 4b reverted-fix build+test; I wrote the fix and tests, did the patch apply/revert and the 4b green
 rerun myself, and reviewed the diff.
+
+## Self-check
+
+- **Fails reverted, passes with the fix.** With `fix.patch` reverse-applied: build EXIT=0, `ctest -R AudioClipLoopTest`
+  EXIT=8, two failures (`aLoopOutsideTheTrimmedWindowIsRefused` at test.cpp:309, `aLoopOutsideTheTrimmedWindowIsNotEngaged`
+  at :335), logs `test-1.log` and `test-4.log`. With the fix re-applied: build EXIT=0, ctest EXIT=0 (`test-5.log`).
+- **Deterministic.** No clocks, sleeps or threads. The inputs are a fixed 64-tick staircase buffer, a window set by
+  `SampleClip::setSampleWindow` with frame counts computed from `Engine::framesPerTick`, and loop edits stored with
+  `setClipEdits`. The test only reads `clip.set_loop` results, `withLoop`'s return value and `engaged()`; it does no render.
+- **Cause and completeness.** The cause is the whole-file bound used in the two places the finding names. Both now use
+  one helper, `insideWindow`. Other users of the loop edits: `rotationLoop` (`ClipAudioLoop.cpp`, the `rotated()` path)
+  already bounds a rotation-made loop by `own.sourceOut`, so it was consistent. `SamplePlayHandle::snapshotAudioLoop`
+  runs only when `engaged()` is true, so it inherits the check. I did not audit `SampleTrack.cpp`, `ClipPreFades.cpp`
+  or `ControlCommandsNoteTools.cpp` beyond confirming they reach the loop through `engaged()`/`withLoop()`/`rotated()`
+  (unverified beyond the file search); no declaration changed, so no other target needed a rebuild for a header.
+- **Collateral.** An untrimmed clip has window `[0, sampleSize())`, so its accept/reject set is exactly the old one
+  (the family run, 21/21 tests incl. ClipEdits, AudioEditing, SampleClipWindow, passed: `test-3.log`). The one
+  behaviour change is the intended one: a loop stored in a project that lies outside its clip's trim window no longer
+  plays (it plays as an unlooped clip, as `engaged()` already did for a loop past the file). Loading and saving the
+  edits are untouched. No command, schema or audio-thread code was added.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
