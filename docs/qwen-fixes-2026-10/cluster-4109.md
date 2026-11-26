@@ -45,3 +45,10 @@ No sibling path: `loadImpulse` has one project-load caller; the other callers ar
   persisting an unresolved path).
 
 Delegation: Haiku ran the builds and ctest runs (green, revert-red, re-apply-green) and reported exit codes; I checked the logs and `git diff --stat`.
+
+## Self-check
+- Red/green: with `ConvolutionReverb.cpp` reverted the test FAILS (ctest EXIT=8, `test-red.log`, failure at test file line 341); with the fix it PASSES (EXIT=0, `test-green-3.log`).
+- Deterministic: no clocks, sleeps or threads. Inputs are a `QTemporaryDir` path that is asserted not to exist, a generated 2048-frame WAV, and the engine's dummy device (`audioDev()->stopProcessing()`); the seam is `Song::hasErrors()/errorSummary()`.
+- Cause and completeness: the cause is the dropped return value in `ConvolutionReverbControls::loadSettings`, the only project-load path into `loadImpulse`; the other callers (constructor with an empty path, the sample-rate change handler via `buildKernel`) are not load paths and are untouched. The empty-path case deliberately reports nothing.
+- Collateral: a project with no `impulse` attribute, an unchanged path or a readable file takes the same code as before (asserted for the first two in the test); the saved format is unchanged; nothing new on the audio thread; no control command added.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable, the verdict is FIXED.
