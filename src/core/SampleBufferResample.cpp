@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "AudioResampler.h"
@@ -70,9 +71,25 @@ auto resampleBuffer(const std::shared_ptr<const SampleBuffer>& input, sample_rat
 	{
 		return input;
 	}
+	// The result has to carry its rate in an `int` (SampleBuffer's constructor), so a larger target
+	// rate cannot be stored at all - narrowing it is implementation-defined - and is unusable.
+	if (rate > static_cast<sample_rate_t>(std::numeric_limits<int>::max()))
+	{
+		return input;
+	}
+	// libsamplerate's own window, whose authority is AudioResampler::process(): it hands this ratio
+	// to src_process(), which fails outside [1/256, 256] with SRC_ERR_BAD_SRC_RATIO
+	// (src/3rdparty/libsamplerate/common.h:27). The bound also caps the result at 256x the input,
+	// so `wanted + 8192` below cannot overflow.
+	constexpr double MinRatio = 1.0 / 256.0;
+	constexpr double MaxRatio = 256.0;
+	const double ratio = static_cast<double>(rate) / input->sampleRate();
+	if (ratio < MinRatio || ratio > MaxRatio)
+	{
+		return input;
+	}
 	AudioResampler resampler(AudioResampler::Mode::SincBest, 2);
 	resampler.setRatio(input->sampleRate(), rate);
-	const double ratio = static_cast<double>(rate) / input->sampleRate();
 	const auto wanted = static_cast<f_cnt_t>(std::llround(static_cast<double>(input->size()) * ratio));
 	// Room for the filter's own delay; trimmed to `wanted` at the end.
 	std::vector<SampleFrame> output(static_cast<std::size_t>(wanted) + 8192);

@@ -130,8 +130,8 @@ private slots:
 
 	//! Luna cluster new-p16-204: the target rate was checked only for zero, so a huge one sized the
 	//! output by `frames * rate / sourceRate` (3 MB for four frames at the type's maximum) and then
-	//! made the converter throw its "SRC ratio outside [1/256, 256] range" error. The rate is not one
-	//! a SampleBuffer can store either, so it is an unusable rate and is passed through unchanged.
+	//! made the converter throw its "SRC ratio outside [1/256, 256] range" error. The `int` rate a
+	//! SampleBuffer takes cannot represent it either, so it is an unusable rate and passes through.
 	void aTargetRateNoBufferCanStoreIsPassedThroughUnchanged()
 	{
 		const auto input = std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(4), 44100);
@@ -149,9 +149,10 @@ private slots:
 	}
 
 	//! The same guard, pinned without depending on the sign of the narrowing cast: 3000000000 Hz is
-	//! above INT_MAX, so a SampleBuffer cannot store it, yet it is only 1.5x the 2 GHz source, so the
-	//! ratio is well inside the converter's window and only the storage bound can reject the request.
-	//! Before the guard this returned a *resampled* buffer whose rate the narrowing cast had mangled.
+	//! above INT_MAX, so the `int` rate a SampleBuffer takes cannot represent it, yet it is only 1.5x
+	//! the 2 GHz source, so the ratio is well inside the converter's window and only the storage
+	//! bound can reject the request. Before the guard this resampled and returned a buffer at a rate
+	//! it can hold only because its member is unsigned.
 	void aTargetRateAboveIntMaxInsideTheRatioWindowIsPassedThrough()
 	{
 		constexpr auto SourceRate = static_cast<sample_rate_t>(2000000000);
