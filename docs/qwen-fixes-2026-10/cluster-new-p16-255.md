@@ -113,11 +113,15 @@ frame time - no clock, no sleep, no thread.
 `tests/src/core/VideoTrackTestParts1.h:198` - `VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn`, declared at
 `tests/src/core/VideoTrackTest.cpp:373`. It is in the existing suite for the area (`VideoTrackTest`, already
 registered in `tests/CMakeLists.txt:1244` and `tests/fork-sources.txt:806`), so no new file and no manifest change.
-No test file that existed was weakened.
+No test file that existed was weakened. It skips nothing: a closed decoder must refuse a NaN time (the answer a build
+without FFmpeg gives), and inside `ZENE_HAVE_FFMPEG` the clip is required with `QVERIFY2(needClip(), ...)` rather than
+skipped when the fixture cannot be made, so a failed fixture is a failure and not a pass. Its `#ifdef` line is not an
+added skip: no `QSKIP`/`QEXPECT_FAIL` line exists in it (`submit-extra-1.log`, below).
 
 ## Commands and exit codes
 
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-255.r1/logs`. Run from the worktree unless noted.
+Logs, round 1: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-255.r1/logs`; round 2: the same date folder
+with `.r2` (`.../runs/new-p16-255.r2/logs`). Run from the worktree unless noted.
 
 | Step | Command | EXIT | Result |
 |---|---|---|---|
@@ -214,13 +218,71 @@ No gate limit or baseline was changed or re-anchored (`git status` holds no chan
   `std::isfinite` test and a null-`QImage` return - no allocation, free, lock, wait, I/O, log or signal. Local TSan
   does not run on this box; this is a design reading.
 
+## Round 2: the pre-review check's weakening finding
+
+Round 1 was sent back by the external check (`kads_submit_extra.py`, 1 problem against base `23cd3568d9`):
+
+```
+WEAKENING tests/src/core/VideoTrackTestParts1.h: added a skip/expected-failure:
+  if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }.
+Never weaken a test (AGENTS.md): restore the assertion or skip, and make the product change satisfy it.
+```
+
+That is right by its rule: it flags any `QSKIP(`/`QEXPECT_FAIL(` line the branch adds in a test file, and this cluster
+had added one, even though every pre-existing case in that file opens with the same line. The test now reads:
+
+```cpp
+void VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() {
+	VideoDecoder decoder;
+	const QSize box(40, 40);
+	// Nothing is open, so every request is refused - a NaN time among them. This is the answer of a build without
+	// FFmpeg too, where no video opens at all.
+	QVERIFY(decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), box).isNull());
+	QCOMPARE(decoder.shownSeconds(), -1.0);
+#ifdef ZENE_HAVE_FFMPEG
+	// A failed fixture is a failure, not a pass: the cases below have no meaning without the clip.
+	QVERIFY2(needClip(), "the test clip could not be made");
+	QString why;
+	QVERIFY2(decoder.open(m_clip, &why), qPrintable(why));
+	... the NaN / infinite / past-the-end assertions unchanged ...
+#endif // ZENE_HAVE_FFMPEG
+}
+```
+
+Nothing is skipped in any build: without FFmpeg the two closed-decoder assertions run and hold; with FFmpeg the fixture
+is required by `QVERIFY2` and the decode assertions run. The product change is untouched (no edit under `src/` or
+`include/` in this round), so the RED/GREEN proof was re-run to show the test still catches the bug.
+
+| Step (round 2, logs in `.../new-p16-255.r2/logs`) | Command | EXIT |
+|---|---|---|
+| Build | `cmake --build build --target zene VideoTrackTest -j4 > build-1.log 2>&1` | 0 |
+| Run, no skip | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-1-green-no-skip.log 2>&1` | 0 |
+| Save the product diff | `git diff 23cd3568d9a36b46186ada831ed4f536e29749f2 -- src/core/VideoDecoder.cpp include/VideoDecoder.h > fix.patch` | 0 (`DIFF_EXIT`) |
+| Reverse it | `git apply -R fix.patch` | 0 (`REVERT_EXIT`) |
+| Build without the fix | `cmake --build build --target zene VideoTrackTest -j4 > build-2-reverted.log 2>&1` | 0 |
+| Run without the fix | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-2-red.log 2>&1` | 1 - `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
+| Restore it | `git apply fix.patch` | 0 (`APPLY_EXIT`) |
+| Build with it | `cmake --build build --target zene VideoTrackTest -j4 > build-3-reapplied.log 2>&1` | 0 |
+| Run with it | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-3-green.log 2>&1` | 0 |
+| Family | `cd build/tests && ctest -R Video --output-on-failure > test-4-family.log 2>&1` | 0 - `100% tests passed out of 11` |
+| Pre-review check | `python3 ~/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --base 23cd3568d9a36b46186ada831ed4f536e29749f2 --worktree <worktree> > submit-extra-1.log 2>&1` | 0 - `weakening, registration and ratchet checks pass against base 23cd3568d9` |
+| Gates, real script | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-1.log 2>&1` | 1 - the read-only baseline cache (see Gates; unchanged from round 1) |
+| Base ratchets | complexity `gates-base-complexity.log`, file-length `gates-base-file-length.log`, on a `git archive` of the base | 0, 0 - zero REGRESSION lines each |
+| This tree's ratchets | `gates-mine-complexity.log` (lizard on `PYTHONPATH`), `gates-mine-file-length.log` | 0, 0 - zero REGRESSION lines each |
+| Gate table | byte-identical copy of `feature_check.py` (sha256 `2691934401...5637`) with the base listing `{"complexity": [], "file-length": []}` beside it, `> gates-3.log 2>&1` | 0 - every row PASS, 5 changed files |
+
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted (patch against the
-  base commit, so it removes the whole fix): `git apply -R fix.patch` (EXIT=0) -> `build-10-reverted-real.log`
-  (EXIT=0) -> `test-11-red-real.log` (EXIT=1, `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s`).
-  Restored: `git apply fix.patch` (EXIT=0) -> `build-11-reapplied-real.log` (EXIT=0) -> `test-12-green-real.log`
-  (EXIT=0, `PASS`). The first attempt that diffed against `HEAD` was invalid and is recorded above.
+- **The regression test FAILS with the product change reverted and PASSES with it.** Round 1: reverted (patch
+  against the base commit, so it removes the whole fix): `git apply -R fix.patch` (EXIT=0) ->
+  `build-10-reverted-real.log` (EXIT=0) -> `test-11-red-real.log` (EXIT=1, `a NaN time returned a 40x22 frame,
+  leaving the decoder at 1.96 s`). Restored: `git apply fix.patch` (EXIT=0) -> `build-11-reapplied-real.log`
+  (EXIT=0) -> `test-12-green-real.log` (EXIT=0, `PASS`). Re-run in round 2 with the skip removed: `test-2-red.log`
+  EXIT=1 with the same line, `test-3-green.log` EXIT=0 (`patch-1.log` DIFF/REVERT/APPLY all 0). The first attempt
+  that diffed against `HEAD` was invalid and is recorded above.
+- **No test was weakened.** `kads_submit_extra.py` - the check that sent round 1 back for the added `QSKIP` - now
+  prints `weakening, registration and ratchet checks pass against base 23cd3568d9`, EXIT=0 (`submit-extra-1.log`).
+  The new test adds no `QSKIP`/`QEXPECT_FAIL`, and no assertion was removed from `VideoTrackTestParts1.h`.
 - **Deterministic.** The clip is fixed (2 s, 25 fps, red then blue, `tests/src/core/VideoTestClip.h`); the values are
   injected (NaN, ±infinity, 99.0 s, `DBL_MAX`); the assertions are image nullity, a centre pixel colour and the
   frame time. No wall clock, sleep, thread or race; no network.
@@ -251,7 +313,9 @@ No gate limit or baseline was changed or re-anchored (`git status` holds no chan
   under its own log folder to run the gate for real.
 - The gate-baselines cache directory is on a read-only mount and the owner's git guard refuses the script's
   `checkout --detach`, so `feature_check.py` cannot compute a missing base listing in this lane; every lane whose
-  base is not already cached hits `gates-1.log`'s failure.
+  base is not already cached hits `gates-1.log`'s failure. Round 2 re-confirmed it (`.../r2/logs/gates-1.log`,
+  EXIT=1, same `bunny-guard ... exit status 97`), and the round 2 gate table with the supplied listing is
+  `.../r2/logs/gates-3.log` (EXIT=0).
 - The first `ctest -R Video` run in a build tree where the neighbour video suites have never been built reports them
   `Not Run` and fails `NoFfmpegVideoClipsCompileCheck` on a missing `VideoClipsTest.moc` - the check needs that
   target built once. Not related to this fix.
