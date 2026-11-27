@@ -39,6 +39,7 @@
 
 #include "Instrument.h"
 #include "MidiClip.h"
+#include "MidiEvent.h"
 #include "MidiPlayback.h"
 #include "InstrumentOutputBus.h"
 #include "LmmsTypes.h"
@@ -247,6 +248,10 @@ private slots:
 	//! so its note-off keeps its own fallback channel; a note that started on a part still ends on that part.
 	void midiPartsForgetChannelAfterClear();
 
+	//! MX-120 with MX-114: a retrigger that lands on another part's channel releases the old channel, so the
+	//! per-voice modulator's voice on that channel ends with it instead of running until the pool is cleared.
+	void retriggerOnAnotherPartEndsThePreviousChannelsVoice();
+
 	//! MX-112: a layer rack stacks - matchMask reports every matching chain, resolve() still the first zone.
 	void zonesReportEveryMatch();
 
@@ -270,6 +275,53 @@ private slots:
 	//! modulator without them writes neither attribute (existing projects keep their bytes).
 	void perVoiceFieldsRoundTrip();
 };
+
+// cluster new-p15-82: defined here rather than in InstrumentRoutingTestParts1.h, whose code lines are at the
+// file-length ratchet's limit.
+void InstrumentRoutingTest::retriggerOnAnotherPartEndsThePreviousChannelsVoice() {
+	// A held key retriggered at a velocity another part claims. The note-off goes to the old channel, so the
+	// per-voice modulator's voice on that channel ends with it; the releases end the new one.
+	auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+	QVERIFY(track != nullptr);
+	TrackNotesProbeInstall probe(*track);
+	// Quiet notes (velocity 40 is note volume 62) on channel 1, loud ones (velocity 100 is 156) on channel 2.
+	track->midiParts().zones().addZone(zoneOf(0, 127, 0, 100, 1));
+	track->midiParts().zones().addZone(zoneOf(0, 127, 101, 200, 2));
+	auto& modulation = Engine::getSong()->modulationLayer();
+	modulation.edit([trackId = track->id()](ModulationLayer&, ModulationRuntime& runtime) {
+		runtime = ModulationRuntime{};
+		runtime.sourceCount = 1;
+		runtime.sources[0].triggerTrack = trackId;
+		runtime.sources[0].perVoice = true;
+		return true;
+	});
+	QCOMPARE(modulation.voices().activeCount(), 0);
+
+	track->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 40));
+	QCOMPARE(modulation.voices().activeCount(), 1);
+	track->processOutEvent(MidiEvent(MidiNoteOn, 0, 60, 100));  // another part: channel 1 -> 2
+	// The retrigger released channel 1: only the voice of the note now on channel 2 remains.
+	QCOMPARE(modulation.voices().activeCount(), 1);
+	// Two note-ons are two held notes (aStrayNoteOffDoesNotReleaseAnOverlappingVoice), so the key is released
+	// twice; the second release ends the note on channel 2, and no voice the retrigger left is still running.
+	track->processOutEvent(MidiEvent(MidiNoteOff, 0, 60, 0));
+	track->processOutEvent(MidiEvent(MidiNoteOff, 0, 60, 0));
+	QCOMPARE(modulation.voices().activeCount(), 0);
+
+	// What the instrument saw: the retrigger released channel 1 and played on channel 2, and the release ended it.
+	const std::vector<MidiEvent>& events = probe.get()->events();
+	QCOMPARE(events.size(), std::size_t{4});
+	QCOMPARE(static_cast<int>(events[0].channel()), 1);
+	QCOMPARE(static_cast<int>(events[1].channel()), 1);
+	QCOMPARE(static_cast<int>(events[2].channel()), 2);
+	QCOMPARE(static_cast<int>(events[3].channel()), 2);
+
+	modulation.edit([](ModulationLayer& layer, ModulationRuntime& runtime) {
+		layer.clear();
+		runtime = ModulationRuntime{};
+		return true;
+	});
+}
 
 #include "InstrumentRoutingTestParts1.h"
 
