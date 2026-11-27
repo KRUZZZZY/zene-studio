@@ -172,6 +172,7 @@ needed. The fork-sources gate passes.
   - Nothing is saved or loaded differently.
 - Realtime: no audio-thread code changed. The new check runs on the apply side (main thread).
 - Undo: a dropped fader write drops both its checkpoint and its write. No control commands were added.
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable; the verdict is FIXED (the bug is real, see RED).
 - Not verified: TSan (not available on this box; threading is reasoned above). Hosted
   Qt 5 / MSVC builds were not run here. `QPointer<QObject>` and `isNull()` exist in Qt 5 as well.
 
