@@ -26,7 +26,7 @@
  *  track carries a description of its channel (see ControlProjectTransplant.h) and building the tracks resolves
  *  it by name - the lowest-numbered channel here with that name is reused as it is, else a channel is created
  *  from the description (name, colour, bus flag, volume, pan and its <hardwareio>: direct out, cue sends,
- *  hardware insert send and return). The tracks and the channels made for them are ONE undo step. */
+ *  hardware insert send and return); two source channels of one name that are not here make two channels. The tracks and the channels made for them are ONE undo step. */
 
 #include <algorithm>
 #include <cmath>
@@ -119,13 +119,16 @@ void applyDescription(MixerChannel& channel, const QDomElement& description)
 }
 
 //! The channel here that @a need names: the lowest-numbered non-master one of that name, else a new one made from it
-//! (its id appended to @a created).
+//! (its id appended to @a created). A channel this build made (one in @a created) was made from ANOTHER need - each
+//! need resolves once - so it never answers this one: two source channels of one name stay two channels.
 int resolveNeed(const ChannelNeed& need, std::vector<int>* created)
 {
 	Mixer* mixer = Engine::mixer();
 	for (int i = 1; i < static_cast<int>(mixer->numChannels()); ++i)
 	{
-		if (mixer->mixerChannel(i)->m_name == need.name) { return i; }
+		const MixerChannel* channel = mixer->mixerChannel(i);
+		const bool madeHere = std::find(created->begin(), created->end(), channel->id()) != created->end();
+		if (channel->m_name == need.name && !madeHere) { return i; }
 	}
 	QDomDocument doc;
 	if (!doc.setContent(need.xml)) { return -1; }  // a description that does not parse makes no channel
