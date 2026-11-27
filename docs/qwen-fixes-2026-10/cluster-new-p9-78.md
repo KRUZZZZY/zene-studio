@@ -165,10 +165,20 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 - **submit_check "Sibling commands in the command files you changed":** `ControlCommandsSettings.cpp` registers
   exactly seven ids — `settings.get`, `settings.set`, `audio.device_list`, `audio.device_set`,
   `midi.device_list`, `midi.learn_toggle`, `app.version`. The first five are engine-free after this fix; the last
-  two are discussed above and deliberately unchanged. Every other id the check lists belongs to a different file
-  (`audio.io_list`, `audio.io_setup`, `audio.test_tone*`, `midi.reconnect_*`, `midi.retro_capture_*`,
-  `app.about`/`app.help`/… , `settings.*` presets) and none of them is affected by a per-command registration
-  flag change in this file.
+  two are discussed above and deliberately unchanged. The other ids the check names are grouped with them only by
+  their `group` prefix and are registered in different files, so the three per-command assignments here cannot
+  reach them:
+  - `app.about`, `app.ask`, `app.help`, `app.online_help`, `app.task_cancel`, `app.tasks`, `app.tour`,
+    `app.tours`, `app.whats_new` — window/menu commands in `src/gui/ControlCommandsShell.cpp`; they declare
+    `requires: display` and answer `noInterface(...)` with no main window (e.g. `:166` for `app.about`). Their
+    requirement is untouched.
+  - `app.update_check_get`, `app.update_check_run`, `app.update_check_set` — `src/core/ControlCommandsUpdateCheck.cpp`,
+    a config/network group; untouched.
+  - `audio.device_list` and `audio.device_set` are the two this fix changed; every other `audio.*`/`midi.*` id
+    (`audio.io_list`, `audio.io_setup`, `audio.test_tone`, `audio.test_tone_stop`, `midi.clients_list`,
+    `midi.reconnect_arm`, `midi.reconnect_set`, `midi.reconnect_status`, `midi.retro_capture_arm`,
+    `midi.retro_capture_status`, `midi.retro_capture_to_clip`) lives in another file and really does read the
+    engine's device/client/recorder, so keeping its requirement is correct and is what the unchanged rows show.
 
 ## Other findings
 
