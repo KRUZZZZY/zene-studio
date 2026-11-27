@@ -167,6 +167,25 @@ Registration needed no new line: `src/core/DawProjectRead.cpp` is already in
   shown in `git show HEAD:src/core/DawProjectRead.cpp` at line 389 (raw attribute) and line 391 (raw
   comparison).
 
+## Completion check (submit_check.py)
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-53 > logs/submit-2.log 2>&1; echo EXIT=$?
+EXIT=0
+```
+
+| item | result |
+| --- | --- |
+| commits on the branch | PASS |
+| working tree clean | PASS |
+| report `docs/qwen-fixes-2026-10/cluster-new-p16-53.md` | PASS |
+| tests added or changed | PASS (`tests/src/core/DawProjectDeflateImportTest.cpp`) |
+| gates (feature_check.py) | PASS |
+| RESULT | PASS - submit |
+
+The first run (`logs/submit-1.log`, EXIT=1) failed on the then-uncommitted work and the missing
+report; the run above is after the commit.
+
 ## Other findings
 
 - `ctest -R DawProject` reported `DawProjectInterchangeRoundTripTest` as `Not Run` (exit 8) in
