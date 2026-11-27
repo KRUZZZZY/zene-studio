@@ -239,10 +239,10 @@ private slots:
 		// An encoder this build links is dropped from the list: that is the widget state the
 		// constructor produces when the device is unavailable (it skips it, so the formats behind
 		// it move down one item). An optional encoder is preferred, and never the last item, so the
-		// formats after it really do shift; a build that offers neither still gets the same
-		// mismatch by dropping the first item. A build with only the two unconditional encoders
-		// has no format behind a droppable one, so this half cannot arise there and only the
-		// selection loop above runs - the mismatch needs a later format to exist at all.
+		// formats after it really do shift; a build that offers neither drops the first item, and
+		// its successor then sits where it was carrying the next format. (With only the two
+		// unconditional encoders one item is left and the index cannot change again, so that
+		// configuration only exercises the loop above.)
 		const int ogg = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Ogg));
 		const int mp3 = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::MP3));
 		int skipped = 0;

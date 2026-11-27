@@ -78,7 +78,10 @@ itself - the combo's item data and the current index, through the real
 - Proof cycle 1 (reverse patch): `build-3.log`, `test-3.log`, `build-4.log`, `test-4.log`.
 - Final proof cycle with the finished test: `build-6.log`, `test-7.log` (RED),
   `build-7.log`, `test-8.log` (GREEN, `ExportQualityControlsTest` and
-  `ExportProjectDialogPresetTest`, 2/2).
+  `ExportProjectDialogPresetTest`, 2/2). After a comment-only edit to the test,
+  `build-8.log` and `test-9.log` repeat the GREEN run, and `test-10.log` (`ctest -V`)
+  prints `PASS : ExportQualityControlsTest::theFormatPageFollowsTheItemDataNotItsPosition()`
+  with 8 passed, 0 failed.
 
 ## Commands and exit codes
 
@@ -102,6 +105,9 @@ Builds ran from the worktree root, ctest from `build/tests`. `-j4` everywhere.
 | Final RED | `ctest -R '^ExportQualityControlsTest$' --output-on-failure > .../test-7.log 2>&1; echo TEST_EXIT=$?` | 8 |
 | Final: reapply the patch and rebuild | `git apply .../fix.patch; echo EXIT=$?` then `cmake --build build --target zene ExportQualityControlsTest ExportProjectDialogPresetTest -j4 > .../build-7.log 2>&1` | 0, 0 |
 | Final GREEN | `ctest -R '^(ExportQualityControlsTest\|ExportProjectDialogPresetTest)$' --output-on-failure > .../test-8.log 2>&1; echo TEST_EXIT=$?` | 0 (2/2) |
+| Comment-only test edit: rebuild both dialog tests | `cmake --build build --target zene ExportQualityControlsTest ExportProjectDialogPresetTest -j4 > .../build-8.log 2>&1; echo BUILD_EXIT=$?` | 0 |
+| Final GREEN after that edit | `ctest -R '^(ExportQualityControlsTest\|ExportProjectDialogPresetTest)$' --output-on-failure > .../test-9.log 2>&1; echo TEST_EXIT=$?` | 0 (2/2) |
+| Final GREEN, verbose (shows the slot itself) | `ctest -R '^ExportQualityControlsTest$' -V > .../test-10.log 2>&1; echo EXIT=$?` | 0 (`PASS : ExportQualityControlsTest::theFormatPageFollowsTheItemDataNotItsPosition()`, 8 passed, 0 failed) |
 | GUI harness screenshot | `python3 gui-screenshot.py <build>/zene .../logs/gui-main-window.png > .../gui-screenshot.log 2>&1; echo EXIT=$?` | 0 |
 
 `test-7.log` (with the patch reversed) and `test-8.log` (with it applied) are the pair the
@@ -172,7 +178,9 @@ page behaviour is proven by the test above, not by the image.
    `TEST_EXIT=8`, the failure being `theFormatPageFollowsTheItemDataNotItsPosition` at
    `ExportQualityControlsTest.cpp(318)` ("item 2 carries format 3 but the page shows
    [Sampling rate:, Bit rate:], not [Stereo mode:, Bit rate:]"). With the patch applied and
-   rebuilt: `build-7.log` `BUILD_EXIT=0`, `test-8.log` `TEST_EXIT=0`, 2/2 cases. The earlier
+   rebuilt: `build-7.log` `BUILD_EXIT=0`, `test-8.log` `TEST_EXIT=0`, 2/2 cases; after the
+   comment-only edit, `build-8.log` `BUILD_EXIT=0`, `test-9.log` `TEST_EXIT=0`, and
+   `test-10.log` names the slot as `PASS` with 8 passed, 0 failed. The earlier
    cycle (`test-1.log` 8, `test-2.log` 0, `test-3.log` 8, `test-4.log` 0) shows the same.
 2. **The test is deterministic.** No clock, sleeps, threads or render. It drives the real
    combo through `setCurrentIndex` and reads the real `QFormLayout`; the unavailable-encoder
@@ -182,9 +190,9 @@ page behaviour is proven by the test above, not by the image.
 3. **The fix is at the cause and complete.** The cause was one value read from the wrong
    place; both uses (extension and page) now read `exportFormat()`, i.e.
    `currentData()`. Callers and siblings checked: `onFileFormatChanged` has one connection
-   (`ExportProjectDialog.cpp:250`); `exportFormat()` (line 354) and `exportSettings()` already
+   (`ExportProjectDialog.cpp:250`); `exportFormat()` (lines 352-355) and `exportSettings()` already
    used the item data; `showPresetSettings` selects the format with `findData`
-   (line 429-433) and `currentFormatName()` passes `exportFormat()` to
+   (line 423) and `currentFormatName()` passes `exportFormat()` to
    `getFileExtensionFromFormat` (line 383). Every other caller of
    `getFileExtensionFromFormat` passes a real enum value (`RenderManager.cpp:279,328`,
    `main.cpp:1574`). The pattern `static_cast<ExportFileFormat>(...)` now appears only on
