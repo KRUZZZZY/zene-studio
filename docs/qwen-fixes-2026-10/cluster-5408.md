@@ -69,3 +69,38 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/5408.r1/logs/`.
   standard this is the same data race. It is out of scope for this cluster and not changed here.
 - `plugins/Compressor/CompressorKeyFilter.h:99-122` is a versioned (seqlock-style) hand-off of the
   same kind. Not inspected in depth.
+
+## Self-check
+
+- **Regression test fails with the product change reverted and passes with it.** Not applicable.
+  The verdict is ALREADY-FIXED and this session changed no product code, so there is nothing to revert
+  (step 4b). The existing guard test `TempoMapTest::thePublisherSnapshotIsBoundedWhileAnEditIsInFlight`
+  (`tests/src/core/TempoMapTest.cpp:554-612`) came in with the fix `540c43a686`. It passes on this branch:
+  `ctest -R '^TempoMapTest$'` → EXIT=0 (`test-2.log`). I did not re-run its RED against the old seqlock
+  this session.
+- **Determinism.** No test was added. The existing test uses the `setSnapshotProbeForTest` seam
+  (`include/TempoMap.h:383`, called at `:341`) to count copy attempts, and `testsupport::Latch` to hold
+  the writer inside `edit()`. Its 30 s `wait_for` is a deadlock guard only; the verdict comes from
+  `attempts == 1` (`TempoMapTest.cpp:598-611`).
+- **At the cause and complete.** No change was made. Siblings checked: the second hand-off
+  (`withRealtimeMap` / `publishRealtime`, `include/TempoMap.h:355-396`) is the same pinned double buffer and
+  has no unsynchronised read. The audio-thread callers (`src/core/Song.cpp:1545`, `src/core/Track.cpp:1591`)
+  use only that path. The other `tempoMap().map()` readers are control-thread or GUI code (see Evidence).
+  The same seqlock pattern still exists in `include/ModulationLayer.h`; it is listed under Other findings.
+- **No collateral damage.** No product, data-format or test file changed. The commit adds only this
+  report, so project loading is untouched.
+- **ALREADY-FIXED evidence.** `include/TempoMap.h:339-347` (`snapshot()` copies `m_snapshots[published]`
+  under a `seq_cst` reader count and never reads `m_map`). `include/TempoMap.h:309-319` (the writer fills only
+  the buffer that is not published, after readers drain). Fixing commit `540c43a686` is an ancestor of HEAD
+  (EXIT=0).
+- **Gates: BLOCKED by the environment.** `feature_check.py` → EXIT=1 (`gates-1.log`). The script stopped
+  before its table because bunny-guard refused its own `git -C …/gate-baselines/tree checkout -q --detach
+  23cd3568d9…` ("is not allowed in a Bunny lane"; `CalledProcessError … exit status 97`). That tree is already
+  at that commit (`git rev-parse HEAD` there → `23cd3568d9a36b46186ada831ed4f536e29749f2`), so the refused
+  checkout would have been a no-op. I did not work around it, per the brief. `submit_check.py` reports
+  `FAIL gates` for the same reason (`submit-1.log`). This branch adds only a Markdown report, so no gate
+  input in product code changed.
+
+Delegation: Haiku built `zene TempoMapTest` (EXIT=0) and ran `ctest -R TempoMap` (EXIT=8: siblings Not Run,
+not built). I re-ran the exact `^TempoMapTest$` myself (one short command) and wrote the
+diagnosis, report and manifest. No Sonnet or DeepSeek task was started: there was no fix or test to write.
