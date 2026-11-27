@@ -12,7 +12,7 @@ either. With NaN, `std::clamp` returns the NaN unchanged, the seek test stays fa
 The NaN half is real and reproduced. The huge-finite half does not reproduce as an unbounded scan; it is already
 bounded by the seek and by EOF (below), and the new guard makes that structural: `at` can no longer be non-finite.
 
-Pre-fix code (`git show HEAD:src/core/VideoDecoder.cpp`):
+Pre-fix code (`git show 23cd3568d9:src/core/VideoDecoder.cpp`, the base commit; `HEAD` now carries the fix):
 
 - `:177` `const double last = m_info.duration > 0.0 ? ... : seconds;` - with no duration the request is its own clamp bound.
 - `:178` `const double at = std::clamp(seconds, 0.0, std::max(0.0, last));` - `std::clamp` is
@@ -145,6 +145,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-255.r1/logs`. Run fro
 | Complexity ratchet, final | `PYTHONPATH=<logs>/scratch/pylibs bash tests/complexity-gate.sh --check > gates-mine-complexity-final.log 2>&1` | 0 | `28578 functions ... 60 exceed CCN 10`, `PASS`, no REGRESSION line |
 | File-length ratchet, final | `PYTHONPATH=<logs>/scratch/pylibs bash tests/file-length-gate.sh --check > gates-mine-file-length-final.log 2>&1` | 0 | `PASS (check mode: no regressions)` |
 | Gate table | `PYTHONPATH=<logs>/scratch/pylibs FEATURE_CHECK_LOG_DIR=<logs>/scratch/feature-check-logs-lizard python3 <logs>/scratch/qwen/feature_check.py <worktree> > gates-4-final-lizard.log 2>&1` | 0 | see Gates |
+| Gate table, committed tree | the same command after the commits, `> gates-5-final-committed.log 2>&1` | 0 | 5 changed files, every row PASS |
+| Run on the committed tree | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-14-final-committed.log 2>&1` | 0 | `PASS`, `Totals: 3 passed` |
 
 One correction, recorded because it happened: the first 4b attempt diffed against `HEAD` after the first commit had
 already put the fix on the branch, so the reversed tree still had it and `test-9-red-helper.log` passed (EXIT=0, a
@@ -238,7 +240,7 @@ No gate limit or baseline was changed or re-anchored (`git status` holds no chan
   pre-submit row is PASS, and each ASK is answered above.
 - **Not ALREADY-FIXED or FALSE-POSITIVE**, so there is no code-reference verdict to give; the evidence that it was
   real is the RED run above plus the pre-fix lines `src/core/VideoDecoder.cpp:177-182` and `:111,117,121`, quoted
-  from `git show HEAD:`.
+  from `git show 23cd3568d9:`.
 
 ## Other findings (not fixed here)
 
