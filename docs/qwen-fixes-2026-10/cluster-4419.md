@@ -58,3 +58,26 @@ Run: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <
 
 Delegation: Haiku built `zene` and `SessionArrangementRecordTest` and ran ctest for it (EXIT codes above, which I
 re-checked from `test-1.log`). I read the code, decided the verdict and wrote this report myself. DeepSeek was not used.
+
+## Gates (step 5): could not run
+
+`python3 .../qwen/feature_check.py <worktree>` exits 1 (EXIT=1, `logs/gates-1.log`) before printing any table. Its baseline
+step runs `git -C .../qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...`, and the bunny-guard refuses that
+command: `bunny-guard: 'git -C ... checkout -q --detach ...' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)`.
+I did not work around the guard. Consequently `submit_check.py` reports `FAIL gates (feature_check.py)` (EXIT=1,
+`logs/submit-1.log`); every other item it lists passes. This commit changes only this report under `docs/`, so no
+product file, complexity item or file-length item is new. That reasoning is mine, not a gate result.
+
+## Self-check
+
+- Regression test fails with the change reverted and passes with it: not applicable. There is no product change.
+  The pre-existing test passes on the unmodified code (EXIT=0, `logs/test-1.log`, `logs/test-2.log`).
+- Deterministic: the test injects the clock (`clock(0)`, `ctx.positionTicks = 2 * kTicksPerBar`) and drives
+  `processAudio` by hand with fixed `kTickStep`; no sleeps or threads.
+- Fix at the cause and complete: no fix; the cause claimed by the finding does not exist (evidence 1-3 above). Siblings
+  checked: `takeColumnOver` (`SessionFollow.cpp:205`) and the `Stopped` event (`:244`) clear the marker, the
+  Restart and SwitchScene branches are discussed under "Other findings".
+- Collateral damage: none; no product or saved-data code touched.
+- FALSE-POSITIVE evidence: `src/core/SessionScheduler.cpp:430-435` (Idle slot reset to `ActiveSlot{}`),
+  `include/SessionScheduler.h:482` (`phaseOriginFor = -1` default), `src/core/SessionScheduler.cpp:288-298`
+  (`claimSlot` resets), `src/core/SessionFollow.cpp:175-192` (`legatoOriginFor`).
