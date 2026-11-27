@@ -8148,6 +8148,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
 	)
+	# Q050-224.3: a REAL crash (SIGSEGV sent to the running application) leaves a report with
+	# raw frames and module rows and no names; a second real instance on the same working
+	# directory attributes each frame to its module before the report is offered.
+	add_test(NAME ControlCrashReportResolution
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-crash-report-resolution.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlCrashReportResolution PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	# record.* (0.3.0, recording crash recovery): journal a capture, kill the
 	# instance with SIGKILL (a REAL abnormal exit), then start a SECOND instance
 	# against the same working directory and assert the NEXT START finds the
