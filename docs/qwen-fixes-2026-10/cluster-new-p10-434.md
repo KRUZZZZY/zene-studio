@@ -58,3 +58,19 @@ Registration: `include/Track.h`, `src/core/Track.cpp` and the test file are alre
 
 Delegation: Haiku ran the RED build+test, and the GREEN build, family ctest and 4b revert/restore sequence; I
 read the logs/exit codes it reported and wrote the code, test, patch and this report myself.
+
+## Self-check
+- Test fails reverted / passes with the fix: with `helper-fix.patch` reverted `ctest -R FreezeRegionRepairTest` EXIT=8
+  (FAIL at FreezeRegionRepairTest.cpp:374, out=-2147478649); with it applied EXIT=0 (see Commands above; logs
+  test-4b-reverted.log / test-4b-restored.log).
+- Deterministic: the test calls the pure static helper with fixed qint64 values (INT_MAX+5000, INT_MAX, INT_MAX+1,
+  2^32+10, 0/negative); no clocks, sleeps, threads or engine state. The helper is the seam, because a >2 GiB-frame
+  buffer cannot be built in a unit test.
+- Complete / siblings: the only caller of `acquirePooledSampleVoice` that narrows a `qint64` from a take is
+  `Track::playFrozenTake` (`src/core/Track.cpp:1652`); the other callers (MetronomeOptions.cpp:171,
+  FrozenTakeRoundTwoTest/FrozenTakeHandoffTest) pass small or already-int values. The two other `Sample` window
+  casts (SampleClip.cpp:923, ClipPreFades.cpp:136) are clip-window paths outside this finding, listed above.
+- No collateral damage: windows below INT_MAX return identically (cases 1 of the test); nothing is saved or loaded
+  differently (no XML change); the only new refusal is a start >= INT_MAX frames (~13.5 hours at 44.1 kHz), which
+  `Sample`'s int indices could never have played correctly. Audio thread: pure arithmetic, no allocation/lock/log.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
