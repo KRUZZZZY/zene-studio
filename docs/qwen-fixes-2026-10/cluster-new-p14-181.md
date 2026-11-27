@@ -41,7 +41,9 @@ processing begins") is already in place. No product change was made.
   CalledProcessError. No PASS/FAIL table was produced. I did not work around the guard. The change set is one Markdown
   report and one line in tests/fork-sources.txt; it touches no code that a complexity or file-length gate measures.
 - Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-181`
-  EXIT=SUBMIT_EXIT
+  > logs/submit-1.log, EXIT=1. PASS: commits on the branch, working tree clean, report, tests (claim-only closure).
+  FAIL: gates (feature_check.py). That is the same guard refusal described above, which this session cannot clear
+  without a workaround the run rules forbid. The gate step is BLOCKED; the bug verdict stays ALREADY-FIXED.
 
 (logs = /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-181.r1/logs)
 
