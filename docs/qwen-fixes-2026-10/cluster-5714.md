@@ -137,6 +137,14 @@ absent.
   (CCN about 5, under the limit of 10) and no new file was added.
 - **Realtime.** Nothing added runs on the audio thread: the change is a Qt test case; the
   product's undo closures it exercises run on the UI thread through the control registry.
+- **Gates.** The aggregate `feature_check.py` row is the only FAIL in
+  `submit_check.py` (`submit-1.log`, EXIT 1), and it is the lane's environment, not the
+  patch: the script's own `git checkout --detach` in `~/.local/share/zene-bunny-fix/qwen/
+  gate-baselines/tree` is refused by bunny-guard (exit 97) and that directory is on a
+  read-only mount, so its base-listings cache cannot be written either. Every row it runs
+  was run directly and is listed under Gates: eight PASS, and complexity is unmeasured
+  because `lizard` is not installed. Nothing in this patch is a new complexity or
+  file-length item.
 
 ## Other findings
 
