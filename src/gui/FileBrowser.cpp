@@ -78,6 +78,13 @@ namespace lmms::gui
 {
 
 
+#ifdef LMMS_TESTING
+//! The test seam's counters (include/FileBrowser.h, cluster new-p21-165): GUI thread only.
+int FileBrowserTreeWidget::s_previewStopRequests = 0;
+int FileBrowserTreeWidget::s_previewStopRequestsWithoutEngine = 0;
+#endif
+
+
 enum TreeWidgetItemTypes
 {
 	TypeFileItem = QTreeWidgetItem::UserType,
@@ -887,6 +894,9 @@ void FileBrowserTreeWidget::stopPreview()
 	QMutexLocker previewLocker(&m_pphMutex);
 	if (m_previewPlayHandle != nullptr)
 	{
+#ifdef LMMS_TESTING
+		++s_previewStopRequests;
+#endif
 		Engine::audioEngine()->removePlayHandle(m_previewPlayHandle);
 		m_previewPlayHandle = nullptr;
 	}
