@@ -39,6 +39,17 @@ and markers stay; `to` exclusive (marker exactly at `to` allowed); after `warp.r
   test file grows by ~50 lines (183 -> ~240, under 500).
 
 ## Self-check
+- Red/green: red EXIT=8 (without the fix, test-red.log), green EXIT=0 (with it, test-green.log / test-green2.log).
+- Deterministic: no timing, sleeps or threads; fixed marker frames (100, size-100), fixed ranges, commands run
+  synchronously through ControlRegistry on a generated tone clip.
+- Complete/sibling: every path that reverses source frames is covered: `sample.edit_range` reverse (the only
+  `movesWarpMarkers` caller, ControlCommandsSampleRange.cpp:243) and `sample.reverse` (ControlCommandsSampleEdit.cpp).
+  Siblings unaffected: sample.amplify/normalize/fade/edit_range gain/silence/fades keep each frame's audio in place;
+  sample.crop already refuses (ControlCommandsSampleTools.cpp:91) and edit_range crop/delete already refused;
+  sample.make_unique copies unchanged; sample.generate/spectrogram/split_stereo etc. do not reverse in place.
+- Collateral: no saved-data/format change; only a new refusal for reversing under warp markers; clips without markers
+  and ranges holding no marker behave as before; the existing refusal message text is unchanged.
+- submit_check FAIL is only the gates item (blocked by the bunny-guard, see Gates above).
 Unverified: the gate table (blocked, above). No GUI/Song/Undo files changed, so no screenshot/state-sequence.
 Delegation: Haiku ran every build and ctest (green, red/green patch proof, test family, final rebuild); I read the logs
 and diffs and wrote the fix, test and report.
