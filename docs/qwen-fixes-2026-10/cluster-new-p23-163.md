@@ -24,7 +24,7 @@ saturates before the narrowing cast.
   `cycleFrame()` returns `nframes == 0 ? 0 : std::min(frame, nframes - 1)`
   (`include/MidiJackOutSchedule.h:81-84`), and a message from an earlier cycle returns 0
   (`include/MidiJackOutSchedule.h:87-90`). `jack_midi_event_write()` in `MidiJack::JackMidiWrite()`
-  (`src/core/midi/MidiJack.cpp:267-286`) therefore never receives a frame >= nframes.
+  (`src/core/midi/MidiJack.cpp:260-275`, the call at `:269`) therefore never receives a frame >= nframes.
 - The suggested fix ("clamp offset to 0 before the min/cast") is a no-op here: for an unsigned
   `f_cnt_t`, `offset < 0` is always false. The demonstration below prints
   `((f_cnt_t)-1 < 0) = 0`.
