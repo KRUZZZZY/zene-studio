@@ -34,6 +34,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 #include <QTemporaryDir>
 
 #include "ControlDeviceSupport.h"
@@ -95,6 +96,39 @@ public:
 	PathStyleScope(const PathStyleScope&) = delete;
 	PathStyleScope& operator=(const PathStyleScope&) = delete;
 };
+
+//! The Windows-style paths plugin.state_save is driven with, and the real file each one names.
+struct StateSaveFixture
+{
+	QStringList paths;  //!< what the command is given
+	QStringList files;  //!< the file on disk each path resolves to (always inside the temp dir)
+};
+
+/*! POSIX hosts: the literal `C:\exports`, `D:/exports` and `\\server\share` strings. All three are
+ *  relative names there, so they resolve inside the working directory (the temp dir, set by the
+ *  caller). Windows hosts: the same three shapes (drive with backslashes, drive with slashes, UNC
+ *  admin share) derived from the temp dir itself, so they are genuinely absolute and still never
+ *  leave it.
+ */
+StateSaveFixture stateSaveFixture(const QTemporaryDir& dir)
+{
+	StateSaveFixture fixture;
+#if defined(Q_OS_WIN)
+	const auto native = [&dir](const QString& name) {
+		return QDir::toNativeSeparators(dir.filePath(name));
+	};
+	const QString backslashes = native(QStringLiteral("exports/state.xpf"));
+	const QString unc = native(QStringLiteral("exports/state-unc.xpf"));
+	fixture.paths = {backslashes, dir.filePath(QStringLiteral("exports/state-slash.xpf")),
+		QStringLiteral("\\\\localhost\\") + unc.at(0) + QStringLiteral("$") + unc.mid(2)};
+	fixture.files = {backslashes, fixture.paths.at(1), unc};
+#else
+	fixture.paths = {QStringLiteral("C:\\exports\\state.xpf"), QStringLiteral("D:/exports/state.xpf"),
+		QStringLiteral("\\\\server\\share\\state.xpf")};
+	for (const QString& name : fixture.paths) { fixture.files.append(dir.filePath(name)); }
+#endif
+	return fixture;
+}
 
 } // namespace
 
@@ -191,13 +225,11 @@ private slots:
 	//! Driven through the real command on a real effect, under the Windows rule it must take
 	//! `C:\\exports\\state.xpf` as absolute. Each target is planted in a private working directory
 	//! first, so an accepted path ends in the "already exists" refusal (Refused, nothing written)
-	//! while a path judged relative ends in InvalidArgs; the host's own rule still refuses it, and
+	//! while a path judged relative ends in InvalidArgs; under the explicit POSIX style the same paths are
+	//! InvalidArgs on every host (none of them starts with '/'), and
 	//! a leading '/' is accepted under the Windows rule too (it always was).
 	void theStateSaveAcceptsWindowsAbsolutePaths()
 	{
-#if defined(Q_OS_WIN)
-		QSKIP("a drive path is a real absolute path on this host; the POSIX refusal cannot be shown");
-#endif
 		const QString track = revtest::addTrack();
 		QVERIFY(!track.isEmpty());
 		ControlTarget target;
@@ -216,35 +248,40 @@ private slots:
 		QVERIFY(dir.isValid());
 		const QString previousDir = QDir::currentPath();
 		QVERIFY(QDir::setCurrent(dir.path()));
-		const QStringList windowsPaths = {QStringLiteral("C:\\exports\\state.xpf"),
-			QStringLiteral("D:/exports/state.xpf"), QStringLiteral("\\\\server\\share\\state.xpf")};
-		bool planted = QDir(dir.path()).mkpath(QStringLiteral("D:/exports"));
-		for (const QString& name : windowsPaths)
+		const StateSaveFixture fixture = stateSaveFixture(dir);
+		const int count = int(fixture.paths.size());
+		bool planted = QDir(dir.path()).mkpath(QStringLiteral("exports"))
+			&& QDir(dir.path()).mkpath(QStringLiteral("D:/exports"));
+		for (const QString& file : fixture.files)
 		{
-			QFile file(dir.filePath(name));
-			planted = planted && file.open(QIODevice::WriteOnly) && file.write("keep") == 4;
+			QFile planting(file);
+			planted = planted && planting.open(QIODevice::WriteOnly) && planting.write("keep") == 4;
 		}
-		ControlResult accepted[3];
-		ControlResult hostRule[3];
+		QVector<ControlResult> accepted(count);
+		QVector<ControlResult> posixRule(count);
 		ControlResult leadingSlash;
 		{
 			const PathStyleScope windows(ControlPathStyle::Windows);
-			for (int i = 0; i < 3; ++i) { accepted[i] = save(windowsPaths.at(i)); }
+			for (int i = 0; i < count; ++i) { accepted[i] = save(fixture.paths.at(i)); }
+			// A leading '/' on POSIX hosts; on Windows hosts the temp dir's own absolute path.
 			leadingSlash = save(dir.filePath(QStringLiteral("slash.xml")));
 		}
-		for (int i = 0; i < 3; ++i) { hostRule[i] = save(windowsPaths.at(i)); }
+		{
+			const PathStyleScope posix(ControlPathStyle::Posix);
+			for (int i = 0; i < count; ++i) { posixRule[i] = save(fixture.paths.at(i)); }
+		}
 		QDir::setCurrent(previousDir);
 
 		QVERIFY2(planted, "the fixture files could not be planted");
-		for (int i = 0; i < 3; ++i)
+		for (int i = 0; i < count; ++i)
 		{
 			QVERIFY2(!accepted[i].ok && accepted[i].errorKind == ControlErrorKind::Refused,
-				qPrintable(windowsPaths.at(i) + QStringLiteral(" was not taken as absolute under the Windows rule")));
-			QFile kept(dir.filePath(windowsPaths.at(i)));
+				qPrintable(fixture.paths.at(i) + QStringLiteral(" was not taken as absolute under the Windows rule")));
+			QFile kept(fixture.files.at(i));
 			QVERIFY(kept.open(QIODevice::ReadOnly));
 			QCOMPARE(kept.readAll(), QByteArray("keep"));
-			QVERIFY(!hostRule[i].ok);
-			QCOMPARE(hostRule[i].errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY(!posixRule[i].ok);
+			QCOMPARE(posixRule[i].errorKind, ControlErrorKind::InvalidArgs);
 		}
 		QVERIFY2(leadingSlash.ok, "a leading-slash path must stay accepted under the Windows rule");
 	}

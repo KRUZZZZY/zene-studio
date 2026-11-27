@@ -31,36 +31,37 @@ is absolute under the Windows style), `windowsRelativeFormsAreRefused`, `posixRu
 
 Handler-connected slot `theStateSaveAcceptsWindowsAbsolutePaths` (reviewer point 2): drives the real `plugin.state_save` through
 `ControlRegistry` on an effect the test builds into an instrument track's chain (no plugin module needed), under the Windows style via the
-seam. Each Windows path (`C:\exports\state.xpf`, `D:/exports/state.xpf`, `\\server\share\state.xpf`) is planted as a file in a private
-temporary working directory, so an accepted path ends in the "already exists" refusal (Refused, file content still `keep`: nothing is
-written) while a path judged relative ends in InvalidArgs; under the host rule the same paths are still InvalidArgs; a leading-`/` path
-saves OK under the Windows rule. No clock, sleep or thread. Skipped on Windows hosts (there a drive path is genuinely absolute).
-(A first attempt put this slot in UndoHonestyStateTest; it SKIPped here because this build tree has no instrument module, so it was moved.)
+seam. Fixture paths are chosen per host inside `stateSaveFixture()`: on POSIX the literals `C:\exports\state.xpf`, `D:/exports/state.xpf`,
+`\\server\share\state.xpf` (relative names there, resolved inside a private temporary working directory); on Windows the same three shapes
+(drive with backslashes, drive with slashes, `\\localhost\C$\...` admin-share UNC) derived from the QTemporaryDir via
+`QDir::toNativeSeparators`, so planting never leaves the temp dir. Each file is planted first, so an accepted path ends in the "already
+exists" refusal (Refused, content still `keep`: nothing written) while a path judged relative ends in InvalidArgs. The refusal side runs under
+an explicit `PathStyleScope(ControlPathStyle::Posix)`, so the InvalidArgs assertions hold on every host; a save to the temp dir's own absolute
+path (leading `/` on POSIX) must succeed under the Windows style. There is no QSKIP and no `#if` around the test body (round 2's QSKIP was
+removed as a weakening; the only `Q_OS_WIN` branch is inside the fixture helper). No clock, sleep or thread.
+Not verified: the Windows branch of the fixture (and the admin-share UNC path, which needs the host's admin shares enabled) was not compiled or run here.
+(A first attempt put this slot in UndoHonestyStateTest; it SKIPped because this build tree has no instrument module, so it was moved.)
 
 ## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2896.r2/logs/`)
 
-4b, handler-only reversal (`fix.patch` = `git diff 3436a808b -- src/core/ControlCommandsPluginState.cpp`, base-to-working-tree; the new
-header/seam stay, so the SAME test builds):
-- GREEN: `cmake --build build --target zene ControlPathRulesTest -j4 > build-green2.log` EXIT=0; `ctest -R ControlPathRulesTest --output-on-failure > test-green2.log` (from build/tests) EXIT=0;
-  `ctest -V` (`test-verbose2.log`): 9 passed, 0 failed, 0 skipped, including `theStateSaveAcceptsWindowsAbsolutePaths`.
-- `git apply -R fix.patch` EXIT=0; `cmake --build ... > build-revert2.log` EXIT=0; `ctest -R ControlPathRulesTest > test-revert2.log` **EXIT=8**:
+4b, handler-only reversal (round 3 logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2896.r3/logs/`; `fix.patch` = `git diff 3436a808b --
+src/core/ControlCommandsPluginState.cpp`; the new header/seam stay, so the SAME test builds):
+- GREEN: `cmake --build build --target zene ControlPathRulesTest -j4 > build-green.log` EXIT=0; `ctest -R ControlPathRulesTest -V > test-green.log`
+  (from build/tests) EXIT=0: 9 passed, 0 failed, 0 skipped, including `theStateSaveAcceptsWindowsAbsolutePaths`.
+- `git apply -R fix.patch` EXIT=0; `cmake --build ... > build-revert.log` EXIT=0; `ctest -R ControlPathRulesTest -V > test-revert.log` **EXIT=8**:
   8 passed, 1 failed, 0 skipped; `FAIL! theStateSaveAcceptsWindowsAbsolutePaths() '!accepted[i].ok && accepted[i].errorKind == ControlErrorKind::Refused'
-  returned FALSE. (C:\exports\state.xpf was not taken as absolute under the Windows rule)` at `ControlPathRulesTest.cpp(241)`.
-- `git apply fix.patch` EXIT=0; `cmake --build ... > build-restore2.log` EXIT=0; `ctest -R ControlPathRulesTest > test-restore2.log` EXIT=0.
+  returned FALSE. (C:\exports\state.xpf was not taken as absolute under the Windows rule)` at `ControlPathRulesTest.cpp(278)`.
+- `git apply fix.patch` EXIT=0; `cmake --build ... > build-restore.log` EXIT=0; `ctest -R ControlPathRulesTest -V > test-restore.log` EXIT=0 (9 passed, 0 skipped).
 
-Family: `cmake --build build --target UndoHonestyStateTest ReversibilityUndoDeviceTest -j4 > build-family.log` EXIT=0;
-`ctest -R 'ControlPathRulesTest|UndoHonestyStateTest|ReversibilityUndoDeviceTest' > test-family.log` EXIT=8: ControlPathRulesTest and
-UndoHonestyStateTest pass; `ReversibilityUndoDeviceTest` fails two slots with `the LADSPA host plugin 'ladspaeffect' is not in this build`
-(`ReversibilityUndoDeviceTest.cpp:337`, `:428`, `:529` - plugin.load of a module that is absent from this targeted build tree; unrelated to
-state_save paths; I did not run it on the base to confirm it fails there too).
+Round 2 family run (product code unchanged since; round 3 is test-only): ControlPathRulesTest and UndoHonestyStateTest pass;
+ReversibilityUndoDeviceTest fails two slots with `the LADSPA host plugin 'ladspaeffect' is not in this build` (`ReversibilityUndoDeviceTest.cpp:337`,
+`:428`, `:529`), unrelated to state_save paths; not run on the base.
 
-Gates: `python3 .../feature_check.py <worktree> > gates.log` EXIT=0, RESULT: PASS (all eight gates).
-
-Round 1 logs are in `.../2896.r1/logs/` (RED stub run EXIT=8, original green).
+Gates (round 3): `python3 .../feature_check.py <worktree> > gates.log` EXIT=0, RESULT: PASS (all eight gates).
 
 ## Not verified
 
-- No Windows host: the Windows branch of the host style (`Q_OS_WIN`) was not compiled or run here; the Windows rule is proven through the style parameter.
+- No Windows host (the fixture's `Q_OS_WIN` branch is likewise uncompiled here): the Windows branch of the host style (`Q_OS_WIN`) was not compiled or run here; the Windows rule is proven through the style parameter.
 - `plugin.state_save` was not driven end to end with a Windows path on Linux (it cannot be: the host style is POSIX).
 
 ## Other findings
@@ -68,11 +69,11 @@ Round 1 logs are in `.../2896.r1/logs/` (RED stub run EXIT=8, original green).
 - `src/core/ControlCommandsHandoff.cpp:174` `missingFolders()` seeds its prefix only for a leading `/`, so on Windows a drive path would
   be rebuilt without its drive-root handling (not an absoluteness check; left alone).
 
-Delegation: Haiku ran the green, reverted-handler and restored build+ctest cycles and reported the exit codes and failing slot (I re-ran `ctest -V` myself to confirm 0 skips, and ran the family and gates myself); I wrote the fix, tests and report.
+Delegation: Haiku ran the round-3 green, reverted-handler and restored build+ctest cycles and reported exit codes and slot results; I wrote the test change and report and ran the gates myself.
 
 ## Self-check
-- Fails with the handler fix reversed / passes with it: the same `ControlPathRulesTest` builds both ways; EXIT=8 (`test-revert2.log`) vs EXIT=0 (`test-green2.log`, `test-restore2.log`). Full-product reversal does not compile the test (header absent), which is why the handler-only reversal is the proof.
-- Deterministic: string rules plus a command call under an explicit style seam; fixture files in a private temp dir; no clock, sleep or thread.
+- Fails with the handler fix reversed / passes with it: the same `ControlPathRulesTest` builds both ways; EXIT=8 (`test-revert.log`, slot `theStateSaveAcceptsWindowsAbsolutePaths`) vs EXIT=0 (`test-green.log`, `test-restore.log`). Full-product reversal does not compile the test (header absent), which is why the handler-only reversal is the proof.
+- Deterministic: string rules plus a command call under an explicit style seam; fixture files in a private temp dir; no clock, sleep or thread. No QSKIP anywhere in the test; round 2's skip was removed.
 - Complete: the sites named by the finding were checked (see Verdict); `render.render` and the other siblings already use platform-aware checks; Handoff `missingFolders` noted below.
-- No collateral: everything the old handler accepted (any leading `/`) is still accepted on every host; POSIX hosts behave exactly as before; Windows hosts additionally accept drive/UNC paths. No saved data, limits, commands, undo or audio-thread code touched.
+- No collateral: everything the old handler accepted (any leading `/`) is still accepted on every host; POSIX hosts behave exactly as before; Windows hosts additionally accept drive/UNC paths. No saved data, limits, commands, undo or audio-thread code touched. Round 3 changed only the test and this report.
 - Not ALREADY-FIXED/FALSE-POSITIVE: the `plugin.state_save` half was still broken at base.
