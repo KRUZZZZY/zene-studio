@@ -52,3 +52,28 @@ the logs and fix.patch myself.
 
 ## Other findings
 - docs/MIDI-INPUT-SUPPORT.md cites `MidiOss.cpp:293` for the parseData call; it is stale (not edited here).
+- `src/core/midi/MidiSndio.cpp:216` has the same shape: `!( mio_revents(...) & POLLIN )` -> `continue`;
+  sndio's mio_revents() reports POLLHUP after EOF/error, so it can spin the same way. Not fixed here
+  (different backend, not buildable/testable on this machine). `MidiAlsaRaw.cpp:440` already breaks on
+  POLLERR/POLLHUP.
+
+## Self-check
+- Test fails with the product change reverted and passes with it: revert run `ctest -R MidiOss` EXIT=8
+  (3 rows, Actual 100 / Expected 1, test-revert.log); re-applied run EXIT=0 (test-reapply.log); the
+  original green run EXIT=0 (test-green.log).
+- Deterministic: no sleeps or timing. The seam is the weak `zeneOssDevicePoll` hook, which the test
+  overrides to report a fixed revents; a 100-call safety limit ends a spinning reader with a poll error
+  (not EINTR), so a regression is a wrong count, not a hang. `QThread::wait(5000)` is only a failure
+  bound for a reader that has already ended.
+- Fix at the cause and complete: the only poll loop of this reader is `MidiOss::run()`; the read-error
+  and EOF branches already broke out; the writer (`runWriter`) is a separate thread and not part of this
+  bug. Siblings checked: MidiAlsaRaw already handles it (:440); MidiSndio has the same defect and is
+  listed under Other findings.
+- No collateral damage: no saved data or project format is touched. The only behaviour change is on
+  POLLERR/POLLHUP/POLLNVAL without POLLIN, where the old code never made progress. POLLHUP with POLLIN
+  still reads pending bytes. Normal poll()/read() are unchanged (the hook forwards to ::poll). No limit
+  is added.
+- Audio thread: not touched; `run()` is the input reader. The `qWarning` is on that thread, once.
+- Gates: feature_check.py could not run (the guard refused its internal git checkout, see above), so
+  submit_check's gates line is FAIL for that reason, not for a gate finding.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
