@@ -40,6 +40,7 @@
 
 extern "C" ssize_t zeneOssDeviceWrite( int, const void*, std::size_t );
 extern "C" int zeneOssDeviceClose( int );
+extern "C" int zeneOssDevicePoll( struct pollfd*, nfds_t, int );
 
 namespace lmms
 {
@@ -206,6 +207,11 @@ extern "C" __attribute__((weak)) ssize_t zeneOssDeviceWrite( int fd, const void*
 	return ::write( fd, buf, size );
 }
 
+extern "C" __attribute__((weak)) int zeneOssDevicePoll( struct pollfd* fds, nfds_t count, int timeoutMs )
+{
+	return ::poll( fds, count, timeoutMs );
+}
+
 extern "C" __attribute__((weak)) int zeneOssDeviceClose( int fd )
 {
 	return ::close( fd );
@@ -257,7 +263,7 @@ void MidiOss::run()
 		struct pollfd pfd;
 		pfd.fd = m_fd;
 		pfd.events = POLLIN;
-		int ret = ::poll( &pfd, 1, 100 );
+		int ret = zeneOssDevicePoll( &pfd, 1, 100 );
 		if( ret < 0 )
 		{
 			if( errno == EINTR )
