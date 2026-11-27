@@ -61,11 +61,30 @@ renderer after another.
 
 ## Commands and exit codes
 
-No product code changed, so there is no regression test or RED/GREEN run. Gate and completion
-check results are in the Self-check below.
+No product code changed, so there is no regression test or RED/GREEN run (the diff is this report only).
+
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/01-feature-check.log 2>&1` -> EXIT=1.
+  The script printed no PASS/FAIL table. The lane guard refused its own baseline checkout:
+  `bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane`,
+  followed by `subprocess.CalledProcessError ... returned non-zero exit status 97` at feature_check.py:60 (`base_listings`).
+  This step is BLOCKED by the environment, not by this change. As the brief instructs, I did not work around the refusal.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-217 > logs/02-submit-check.log 2>&1` -> EXIT=1.
+  PASS: commits on the branch, working tree clean, report, tests ("claim-only closure"). FAIL: gates (feature_check.py), only because of the refusal above.
 
 ## Self-check
 
-(filled in from the gate and completion-check logs; see below)
+- Regression test fails without the fix and passes with it: not applicable. The verdict is FALSE-POSITIVE, no product file changed, and so there is no fix to revert.
+- Test is deterministic: not applicable, no test was added. The verdict rests on code references; it does not depend on a timing run.
+- Fix at the cause and complete, callers and siblings checked: no fix. Every caller of the tap was checked: `arm`/`disarm` (ProjectRenderer.cpp:198, 224), the mixer writers (MixerSurroundMix.cpp:191-194, 207, 370) and the reader (ProjectRenderer.cpp:384). So was every product site that constructs `ProjectRenderer` (RenderManager.cpp:216) or `RenderManager` (main.cpp:1578, ExportProjectDialog.cpp:515, MasteringJob.cpp:324).
+- No collateral damage: nothing changed outside this report, so old projects and saved data load exactly as before.
+- FALSE-POSITIVE evidence: see "Why the precondition cannot happen". Two surround `ProjectRenderer`s are never alive in one process together:
+  RenderManager.cpp:78 runs before :216, ExportProjectDialog.cpp:516 disables Start, MainWindow.cpp:2031 runs the dialog modally,
+  mastering and socket renders go through child processes (ControlCommandsMasteringRun.cpp:247-268, 293-301; ControlCommandsRenderStems.cpp:17),
+  and the engine has one device slot (AudioEngine.cpp:1435-1459).
+- Gates: BLOCKED (see above). The lane guard refuses the gate script's baseline `git checkout`, so no gate table could be produced.
 
-Delegation: see the end of this report.
+Delegation: Haiku ran feature_check.py and submit_check.py into the log folder and reported the exit codes and FAIL lines. I checked both logs myself. I did the diagnosis myself: it was about 15 targeted reads/searches, smaller than briefing a subagent. I did not start Sonnet or DeepSeek, because there was no test or product change to write.
+
+## Other findings
+
+- The gate script `feature_check.py` cannot run in this lane: its `git checkout --detach` on `gate-baselines/tree` is refused by bunny-guard (exit 97). The pipeline owner needs to look at this.
