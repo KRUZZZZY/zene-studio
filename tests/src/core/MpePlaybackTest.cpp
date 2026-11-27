@@ -742,6 +742,144 @@ private slots:
 				.arg( handle.frequency(), 0, 'f', 3 ).arg( 2.f * applied, 0, 'f', 3 ) ) );
 	}
 
+	//! new-p20-83: a stream point belongs to the period that contains the FRAME
+	//! its tick rounds to - the same frame mpeStreamPointOffset() sends it at.
+	//! The scheduler used to convert the period's frame bounds to TRUNCATED
+	//! ticks, so whenever a tick lasted longer than one period both bounds were
+	//! the same tick: the half-open window was empty, and a point at tick 0 was
+	//! not sent in the note's first period. It arrived a tick later, or not at
+	//! all, before a short note ended.
+	void tickZeroStreamPointArrivesInTheFirstPeriod()
+	{
+		auto* probe = dynamic_cast<lmms::testmpe::ConsumerProbe*>( m_track->instrument() );
+		QVERIFY2( probe != nullptr, "the MPE test consumer does not implement the probe" );
+
+		// The finding's condition at the slowest tempo the engine allows
+		// (include/Song.h MinTempo): one tick lasts longer than one period.
+		const int previousTempo = Engine::getSong()->tempoModel().value();
+		Engine::getSong()->tempoModel().setValue( MinTempo );
+		Engine::updateFramesPerTick();
+		const float framesPerTick = Engine::framesPerTick();
+		QVERIFY2( framesPerTick > 2.f * static_cast<float>( m_frames ),
+			qPrintable( QStringLiteral( "a tick is %1 frames and a period %2 frames: a period holds "
+				"whole ticks, so this tempo cannot show the defect" ).arg( framesPerTick ).arg( m_frames ) ) );
+
+		// The handles below live inside this scope so that every one of them is
+		// gone before the tempo is put back: NotePlayHandle::resize() reacts to a
+		// tempo change with the note still alive (NotePlayHandle.cpp:764).
+		{
+			// ---- the note's FIRST period carries its tick-zero points ----
+			const f_cnt_t frames = m_frames * 64;
+			MpeExpressionStream atZero;
+			atZero.setPitch( { { 0, 1200 } } );
+			atZero.setPressure( { { 0, 64 } } );
+			atZero.setTimbre( { { 0, 32 } } );
+			Note zeroNote( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+			zeroNote.setMpeStream( atZero );
+			NotePlayHandle zeroHandle( m_track, 0, frames, zeroNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+
+			// ONE period: the note's first.
+			renderBlock( &zeroHandle );
+			const int zeroChannel = zeroHandle.midiChannel();
+			const struct { lmms::testmpe::Axis axis; const char* name; int value; } zeroCases[] = {
+				{ lmms::testmpe::Axis::Pitch, "pitch", 1200 },
+				{ lmms::testmpe::Axis::Pressure, "pressure", 64 },
+				{ lmms::testmpe::Axis::Timbre, "timbre", 32 },
+			};
+			for( const auto& c : zeroCases )
+			{
+				std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 first period fpt=%.3f period=%u: %s=%d@%lld/%d\n",
+					framesPerTick, static_cast<unsigned>( m_frames ), c.name,
+					probe->value( c.axis, zeroChannel ),
+					static_cast<long long>( probe->lastOffset( c.axis, zeroChannel ) ),
+					probe->eventCount( c.axis, zeroChannel ) );
+			}
+			std::fflush( stdout );
+			for( const auto& c : zeroCases )
+			{
+				const int value = probe->value( c.axis, zeroChannel );
+				const int count = probe->eventCount( c.axis, zeroChannel );
+				const long long offset =
+					static_cast<long long>( probe->lastOffset( c.axis, zeroChannel ) );
+				QVERIFY2( value == c.value && count == 1 && offset == 0,
+					qPrintable( QStringLiteral( "the tick-zero %1 point did not reach the instrument in "
+						"the note's first period at frame 0, exactly once: value=%2 (wanted %3) "
+						"offset=%4 count=%5" ).arg( QLatin1String( c.name ) ).arg( value ).arg( c.value )
+						.arg( offset ).arg( count ) ) );
+			}
+
+			// ---- a point on the NEXT tick arrives in the period that holds its
+			//      frame, and in no other ----
+			MpeExpressionStream twoPoints;
+			twoPoints.setPressure( { { 0, 64 }, { 1, 100 } } );
+			Note twoNote( TimePos::fromFrames( frames, framesPerTick ), TimePos( 0 ), kKey );
+			twoNote.setMpeStream( twoPoints );
+			NotePlayHandle twoHandle( m_track, 0, frames, twoNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+
+			// Tick 1's own frame (the frame the offset math rounds it to) and the
+			// period whose frame window contains it.
+			const long long tickFrame = std::llround( framesPerTick );
+			const int tickPeriod = static_cast<int>( tickFrame / static_cast<long long>( m_frames ) );
+			const long long tickOffset = tickFrame - static_cast<long long>( tickPeriod ) * m_frames;
+			QVERIFY2( tickPeriod > 0, "tick 1 falls inside the first period: the boundary this phase "
+				"pins cannot be observed" );
+
+			for( int period = 0; period < tickPeriod; ++period )
+			{
+				renderBlock( &twoHandle );
+			}
+			const int twoChannel = twoHandle.midiChannel();
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 boundary before: tick 1 frame=%lld period=%d "
+				"offset=%lld; pressure=%d@%lld count=%d\n", tickFrame, tickPeriod, tickOffset,
+				probe->value( lmms::testmpe::Axis::Pressure, twoChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, twoChannel ), 64 );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ), 1 );
+
+			renderBlock( &twoHandle );
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 boundary after: pressure=%d@%lld count=%d\n",
+				probe->value( lmms::testmpe::Axis::Pressure, twoChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, twoChannel ), 100 );
+			QCOMPARE( static_cast<long long>(
+				probe->lastOffset( lmms::testmpe::Axis::Pressure, twoChannel ) ), tickOffset );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, twoChannel ), 2 );
+
+			// ---- a note SHORTER than one tick still hears its tick-zero point ----
+			const f_cnt_t shortFrames = m_frames * 4;
+			QVERIFY( static_cast<float>( shortFrames ) < framesPerTick );
+			MpeExpressionStream shortStream;
+			shortStream.setPressure( { { 0, 90 } } );
+			Note shortNote( TimePos::fromFrames( shortFrames, framesPerTick ), TimePos( 0 ), kKey );
+			shortNote.setMpeStream( shortStream );
+			NotePlayHandle shortHandle( m_track, 0, shortFrames, shortNote, nullptr, -1,
+				NotePlayHandle::Origin::MidiClip );
+			for( int period = 0; period < 4; ++period )
+			{
+				renderBlock( &shortHandle );
+			}
+			const int shortChannel = shortHandle.midiChannel();
+			std::fprintf( stdout, "MPE_EVIDENCE new-p20-83 short note %u frames: pressure=%d@%lld count=%d\n",
+				static_cast<unsigned>( shortFrames ),
+				probe->value( lmms::testmpe::Axis::Pressure, shortChannel ),
+				static_cast<long long>( probe->lastOffset( lmms::testmpe::Axis::Pressure, shortChannel ) ),
+				probe->eventCount( lmms::testmpe::Axis::Pressure, shortChannel ) );
+			std::fflush( stdout );
+			QCOMPARE( probe->value( lmms::testmpe::Axis::Pressure, shortChannel ), 90 );
+			QCOMPARE( probe->eventCount( lmms::testmpe::Axis::Pressure, shortChannel ), 1 );
+		}
+
+		// Leave the shared tempo model as this suite found it.
+		Engine::getSong()->tempoModel().setValue( previousTempo );
+		Engine::updateFramesPerTick();
+	}
+
 private:
 	//! One block of one note, rendered through the real playback path. The
 	//! level is read from the LAST frame of the block: the declicking fade-in
