@@ -6,9 +6,10 @@ ALREADY-FIXED
 
 ALREADY-FIXED on this branch. The finding was real at the revision the patrol read, and the
 branch already carries its fix (commit `0287604cf5`, "fix: correct send removal inverse
-contract (cluster new-p10-34)", merged into the line by `23e40438b7`; HEAD is `23cd3568d9`).
-What was missing was a test that pins the one number the finding is about - the removed
-send's amount - so this report adds it and proves it catches the bug.
+contract (cluster new-p10-34)", merged into the line by `23e40438b7`; the line's tip before
+this job's commits was `23cd3568d9`). What was missing was a test that pins the one number
+the finding is about - the removed send's amount - so this report adds it and proves it
+catches the bug.
 
 ## Evidence (all read or run in this session)
 
@@ -155,3 +156,8 @@ absent.
   captured before-state; the recorded journal step it describes is exact. Same family as
   this finding (a reported inverse that does not reproduce the `before` block), different
   command path, not touched here.
+
+## Files committed
+
+- `tests/src/core/MixingRoutingTest.cpp` (the new case; already in `tests/fork-sources.txt`)
+- `docs/qwen-fixes-2026-10/cluster-5714.md`
