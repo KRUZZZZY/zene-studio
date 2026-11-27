@@ -178,6 +178,15 @@ conditional around an existing flag write.
 - **Sibling commands in the changed command file.** `location.save`, `location.recall`,
   `location.list`, `location.remove`, `selection.save`, `selection.apply`, `selection.list`,
   `selection.remove`: only the two mutating paths reach the fixed function, and both are tested.
+- **Sibling commands the pre-submit detector listed (`arrangement.*`).** The detector matched the
+  group from the one full command id this file references: `location.recall` restores a memory's zoom
+  by invoking `arrangement.zoom` (`src/gui/ControlCommandsViewMemory.cpp:301`). No `arrangement.*`
+  handler lives in this file and none was changed; the edit only guards the dirty-flag write in
+  `storeEntries`. With no song, `recallLocation` returns the typed failure of `transport.seek` (an
+  engine-gated command) before it reaches the zoom call. The other listed verbs (`fit_tracks`,
+  `get_state`, `modes`, `modifier_tools`, `navigator`, `next_transient`, `nudge`, `ruler_lanes`,
+  `scroll`, `select_clip`, `set_tool`, `zoom`, `zoom_back`, `zoom_forward`, `zoom_toggle`) are
+  registered and handled outside this file and are not affected.
 - **Gates.** Every runnable gate is green (table above). `feature_check.py` and the complexity gate
   are blocked by the lane environment, not by this change: the exact refusals and EXIT codes are in
   `gate-1.log`, `gate-complexity.log` and `pip-lizard.log`. The two ratchet gates' actual concerns
