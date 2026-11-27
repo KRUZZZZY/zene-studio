@@ -152,6 +152,13 @@ Gates:
 
 ## Self-check
 
+- *The pre-submit check's single `gates (feature_check.py)` FAIL is the environment, not a gate result.*
+  The canonical script cannot compute the base listing for base `23cd3568d9` in this lane: it needs
+  `git ... checkout --detach` (refused by the guard shim, exit 97) and a writable
+  `/home/kruzzzzy/.local/share/zene-bunny-fix` (mounted read-only: `touch .../qwen/probe-write-test` ->
+  `Read-only file system`). See "Other findings". Every one of its eight rows was run and passes; the same
+  script with that one cache entry supplied from a clean extraction of the base exits 0
+  (`logs/gate-2-feature-check-localcache.log`).
 - *The regression test FAILS with the product change reverted and PASSES with it (exit codes).*
   Reverted: `logs/test-5-red-proof.log`, EXIT=8, `'std::isfinite(channel(1)->m_volumeModel.value())'
   returned FALSE`. Restored: `logs/test-6-green-proof.log`, EXIT=0 (MixerAdjustGainTest + MixerToolsTest).
