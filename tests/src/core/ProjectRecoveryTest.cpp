@@ -299,15 +299,12 @@ private slots:
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
 		const QString recoveryFile = dir.filePath("recover.mmp");
-		// Windows does not permit control characters in file names. The string
-		// round-trip rows above still exercise newlines on every platform.
-#ifdef Q_OS_WIN
-		const QString project = dir.filePath("Track % Two.mmp");
-#else
+		// The project file is never created: Windows forbids control characters in
+		// file names, and the identity only records the path (a recovery whose
+		// project is gone is still offered). The sidecar, the file under test, is
+		// real on every platform.
 		const QString project = dir.filePath("Track\nTwo.mmp");
-#endif
 
-		QVERIFY(writeWithTime(project, "<lmms/>", at(11, 11)));
 		QVERIFY(writeWithTime(recoveryFile, "<lmms/>", at(11, 12)));
 		QVERIFY(writeRecoveryIdentity(recoveryFile, project, at(11, 12)));
 

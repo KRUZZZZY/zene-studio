@@ -45,3 +45,21 @@ Delegation: Haiku ran the RED build/test, and the GREEN/revert/reapply build-and
 - **Cause and completeness:** the cause is the raw path in a line-oriented format; `formatRecoveryIdentity` is the only writer (called only by `writeRecoveryIdentity`, `ProjectRecovery.cpp`). Readers all go through `parseRecoveryIdentity`: `readRecoveryInfo` (`ProjectRecovery.cpp`) and `RevisionTimeline.cpp:223` (`applyAutosaveIdentity`), so both get the fix with no change. `decideRecovery` and the recovery-family tests (6/6, test-5-family-green.log) are unchanged and pass.
 - **Collateral damage:** a legacy `project=<raw path>` sidecar still parses as before (`aSidecarWrittenByAnOlderBuildStillParses`; the unchanged `anUnreadableIdentityIsTreatedAsAbsent` rows still pass). `version=1` is unchanged, so no sidecar is rejected. No size limit added; the 128 KiB bound is untouched (a path expands at most 3x when encoded, far below it for any real path). Nothing outside the recovery sidecar changed.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED.
+
+## Round 2 (review: real-file fixture used a newline file name, invalid on Windows)
+- `aProjectWhosePathHasANewlineIsNotTakenForAnotherProject` no longer creates a project file at all, on any platform: the identity only records the path, and a recovery whose project is gone is still offered (`decideRecovery`, `sourceProjectExists` false). The sidecar and recovery file are real; the path with `\n` is only a string, so no Windows-invalid file name is ever created. This replaces the earlier `#ifdef Q_OS_WIN` workaround, which lost the newline coverage on Windows. All assertions are kept (`hasIdentity`, `sourceProject == project`, `offered()`). The `aPathWithLineBreaksOrEdgeWhitespaceSurvivesTheRoundTrip` rows still cover newline, CR LF and edge whitespace as strings. Windows was not run locally (unverified); portability reasoned from the code and https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file.
+- Product code is unchanged since commit 4ad910e5c1. Logs in /home/kruzzzzy/.config/kads/zene/state/runs/5241.r2/logs:
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| build | `cmake --build build --target zene ProjectRecoveryTest DataFileContainerRecoveryTest ProjectRevisionRestoreStagingTest ProjectRestoreMissingTargetTest RecordingRecoveryMenuTest RevisionTimelineTest -j4` | 0 | build-1-green.log |
+| GREEN family | `ctest -R 'ProjectRecovery\|DataFileContainerRecovery\|ProjectRevisionRestoreStaging\|ProjectRestoreMissingTarget\|RecordingRecovery\|RevisionTimeline'` | 0 (7/7) | test-1-green.log |
+| 4b revert | `git diff 3436a808b6 HEAD -- src/core/ProjectRecovery.cpp include/ProjectRecovery.h > fix.patch && git apply -R fix.patch` | 0 | fix.patch |
+| reverted build | `cmake --build build --target zene ProjectRecoveryTest -j4` | 0 | build-2-reverted.log |
+| reverted test | `ctest -R '^ProjectRecoveryTest$'` | 8 (5 failures, incl. the real-file test) | test-2-reverted-red.log |
+| reapply | `git apply fix.patch` | 0 | |
+| reapplied build | same | 0 | build-3-reapplied.log |
+| reapplied test | `ctest -R '^ProjectRecoveryTest$'` | 0 | test-3-reapplied-green.log |
+| gates | `feature_check.py <worktree>` | see gates-1.log (RESULT line) | gates-1.log |
+
+Delegation (round 2): Haiku ran the build, the red/green reversal and the family tests (1 start); I checked its exit codes and the resulting `git status`.
