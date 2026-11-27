@@ -106,30 +106,33 @@ the command as run (`… > $L/<log> 2>&1; echo EXIT=$?`), never piped.
 | 2 | same, `/usr/bin/g++` (pre-fix) | **0** | `02-baseline-gcc-prefix.log` |
 | 3 | same as 1 plus an empty-stub `-I` dir (the probe seam) | **1**, the CI error alone | `03-red-clang-stubmoc.log` |
 | 4 | `python3 tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py --self-test` | **0** | `31-selftest.log` |
-| 5 | `cmake --build $W/build --target LinkAudioCodecTest -j4` (RED) | **0** | `33-build-red-final.log` |
-| 6 | `cd $W/build/tests && ctest -R '^LinkAudioCodecClangParseCheck$' --output-on-failure` (RED) | **8** | `34-ctest-red-final.log` |
-| 7 | `git diff -- tests/src/core/LinkAudioCodecTest.cpp > $L/fix.patch` | **0** | `20-step4b-patch-cycle.log` |
-| 8 | `git apply -R $L/fix.patch` | **0** | `20-step4b-patch-cycle.log` |
-| 9 | `cmake --build $W/build --target LinkAudioCodecTest -j4` (reverted) | **0** | `33-build-red-final.log` |
-| 10 | `ctest -R '^LinkAudioCodecClangParseCheck$'` (reverted) | **8** | `34-ctest-red-final.log` |
-| 11 | `git apply $L/fix.patch` | **0** | step 4b run, `23-step4b-reapply.log` |
-| 12 | `cmake --build $W/build --target LinkAudioCodecTest -j4` (restored) | **0** | `35-build-green-final.log` |
-| 13 | `ctest -R '^LinkAudioCodecClangParseCheck$'` (restored) | **0**, `100% tests passed out of 1` | `36-ctest-green-final.log` |
-| 14 | `ctest -R '^LinkAudio' --output-on-failure` | **0**, 3/3 (`LinkAudioStreamTest`, `LinkAudioCodecTest`, the new check) | `37-ctest-family-final.log` |
+| 5 | `git diff $BASE..HEAD -- tests/src/core/LinkAudioCodecTest.cpp > $L/fix.patch` (`BASE`=23cd3568d9a3) | **0** | `43-final-patch-revert.log` |
+| 6 | `git apply -R $L/fix.patch` (the only hunk is the fix) | **0** | `43-final-patch-revert.log` |
+| 7 | `cmake --build $W/build --target LinkAudioCodecTest -j4` (reverted) | **0** | `44-final-build-red.log` |
+| 8 | `cd $W/build/tests && ctest -R '^LinkAudioCodecClangParseCheck$' --output-on-failure` (reverted) | **8** | `45-final-ctest-red.log` |
+| 9 | `git apply $L/fix.patch` (restored) | **0** | `46-final-reapply.log` |
+| 10 | `git status --porcelain` after the restore (empty) | **0** | `46-final-reapply.log` |
+| 11 | `cmake --build $W/build --target LinkAudioCodecTest -j4` (restored) | **0** | `47-final-build-green.log` |
+| 12 | `ctest -R '^LinkAudioCodecClangParseCheck$'` (restored) | **0**, `100% tests passed out of 1` | `48-final-ctest-green.log` |
+| 13 | `ctest -R '^LinkAudio' --output-on-failure` | **0**, 3/3 (`LinkAudioStreamTest`, `LinkAudioCodecTest`, the new check) | `49-final-ctest-family.log` |
 | 15 | `$W/build/tests/LinkAudioCodecTest` | **0**, `Totals: 7 passed, 0 failed` | `38-codec-binary-final.log` |
 | 16 | `python3 $L/feature-check-driver.py $W $L/fc-cache` (see the caveat below) | **0**, all eight rows PASS | `39-feature-check-final.log` |
 | 17 | `cmake --build $W/build --target LinkAudioStreamTest -j4` | **0** | `18-build-streamtest.log` |
 
-Rows 5-6 and 9-13 are the step-4b cycle rerun against the final test source; the same cycle on the
-earlier draft gave the same pair (8 then 0, `22-ctest-red-4b.log` / `25-ctest-green-4b.log`).
+Rows 5-13 are the step-4b cycle run against the final test source and the committed fix: the patch is
+`git diff base..HEAD` over the one product file this job changes, so reverting it restores exactly the
+tree at `3436a808b6`'s descendant. The same cycle was run twice more while iterating (uncommitted fix:
+`33-build-red-final.log` + `34-ctest-red-final.log` exit 8, then `35`/`36` exit 0; first draft of the
+check: `22-ctest-red-4b.log` exit 8, `25-ctest-green-4b.log` exit 0). All three agree: **8 then 0**.
 
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it.** Rows 7-10: patch
-   reverted, rebuilt, ctest **EXIT=8** (`34-ctest-red-final.log`, `LinkAudioCodecClangParseCheck (Failed)`,
+   reverted, rebuilt, ctest **EXIT=8** (`45-final-ctest-red.log`, `LinkAudioCodecClangParseCheck (Failed)`,
    the scan names `tests/src/core/LinkAudioCodecTest.cpp:90` and the probe prints the CI diagnostic);
-   rows 11-13: patch restored, rebuilt, ctest **EXIT=0**. The step-4b patch contains only the fix hunk
-   (`20-step4b-patch-cycle.log`), so the test — not the patch — is what changed state.
+   rows 9-12: patch restored, rebuilt, ctest **EXIT=0**, working tree clean again. The step-4b patch
+   contains only the fix hunk (`43-final-patch-revert.log`), so the test — not the patch — is what
+   changed state.
 2. **Deterministic.** No clock, no sleep, no thread, no ordering: the scan is a regex over file text, the
    probe is a front-end compile of one TU, and the runtime test is one constructor call that must throw.
    The moc dependency is removed by an empty stub in a `TemporaryDirectory`, so a stale build tree cannot
