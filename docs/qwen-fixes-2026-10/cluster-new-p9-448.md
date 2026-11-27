@@ -77,7 +77,7 @@ No product code changed, so there was no build, regression test or 4b proof. The
 | # | command | EXIT | log |
 |---|---|---|---|
 | 1 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-448 > .../logs/01-feature-check.log 2>&1; echo EXIT=$?` | 0 | `01-feature-check.log` |
-| 2 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-448 new-p9-448 > .../logs/02-submit-check.log 2>&1; echo EXIT=$?` | see `02-submit-check.log` (run after the commit) | `02-submit-check.log` |
+| 2 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-448 new-p9-448 > .../logs/02-submit-check.log 2>&1; echo EXIT=$?` | 0 (`RESULT: PASS - submit`; every mechanical item PASS) | `02-submit-check.log` |
 
 Feature-check table (copied from `01-feature-check.log`): fork-sources PASS, all-sources-reproduce PASS,
 no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS,
