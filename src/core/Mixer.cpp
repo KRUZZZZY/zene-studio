@@ -52,6 +52,7 @@
 #include "LocaleHelper.h"
 #include "MixHelpers.h"
 #include "MixerListen.h"
+#include "PreviewOutput.h"
 #include "MixerGroups.h"
 #include "MixerSendPan.h"
 #include "MixerStrip.h"
@@ -1387,6 +1388,8 @@ void Mixer::deleteChannel( int index )
 	// channel deletion is performed between mixer rounds
 	Engine::audioEngine()->requestChangeInModel();
 	mixerlisten::clear();  // 0.5.0 L09: the indices move, so no listen flag survives
+	// The preview destination is a saved index too (cluster new-p17-131); a project load keeps it as saved.
+	if (!m_clearing) { previewoutput::channelDeleted(index); }
 
 	// VCA groups (#622): drop the deleted channel and shift the members whose
 	// index moves down, the same bookkeeping the tracks below get. Done before
@@ -1632,6 +1635,7 @@ void Mixer::moveChannelLeft( int index )
 	const bool listenedA = mixerlisten::listening( a );
 	mixerlisten::setListening( a, mixerlisten::listening( b ) );
 	mixerlisten::setListening( b, listenedA );
+	previewoutput::channelsSwapped( a, b );  // cluster new-p17-131: the preview destination follows too
 
 	Engine::audioEngine()->doneChangeInModel();
 }

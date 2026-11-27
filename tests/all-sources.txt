@@ -3189,6 +3189,7 @@ tests/src/core/PortMappingCodecTest.cpp
 tests/src/core/PortMappingOrchestratorTest.cpp
 tests/src/core/PortableSync.h
 tests/src/core/PresetBindingsTest.cpp
+tests/src/core/PreviewOutputTest.cpp
 tests/src/core/ProjectContainerEntriesTest.cpp
 tests/src/core/ProjectContainerSaveTest.cpp
 tests/src/core/ProjectContainerSaveTestParts1.h

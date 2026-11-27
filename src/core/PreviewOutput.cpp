@@ -32,15 +32,42 @@
 namespace lmms::previewoutput
 {
 
+namespace
+{
+
+//! The saved index as written, before channel() validates it against the mixer.
+int storedChannel()
+{
+	return ConfigManager::inst()->value(QStringLiteral("mixer"), QStringLiteral("previewchannel")).toInt();
+}
+
+} // namespace
+
 int channel()
 {
-	const int index = ConfigManager::inst()->value(QStringLiteral("mixer"), QStringLiteral("previewchannel")).toInt();
+	const int index = storedChannel();
 	return index > 0 && index < Engine::mixer()->numChannels() ? index : 0;
 }
 
 void setChannel(int index)
 {
 	ConfigManager::inst()->setValue(QStringLiteral("mixer"), QStringLiteral("previewchannel"), QString::number(index));
+}
+
+void channelDeleted(int index)
+{
+	// Only a preference naming one of this project's channels follows it; an index past the mixer (saved
+	// with another project) is not this project's to rewrite, and the master needs no bookkeeping.
+	const int stored = storedChannel();
+	if (stored <= 0 || stored >= Engine::mixer()->numChannels() || stored < index) { return; }
+	setChannel(stored == index ? 0 : stored - 1);
+}
+
+void channelsSwapped(int a, int b)
+{
+	const int stored = storedChannel();
+	if (stored == a) { setChannel(b); }
+	else if (stored == b) { setChannel(a); }
 }
 
 void route(PlayHandle* handle)

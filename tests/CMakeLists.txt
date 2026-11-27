@@ -1797,6 +1797,10 @@ set(LMMS_TESTS
 	# checked sum is a public static seam - the INT_MAX and size_t boundaries are reachable
 	# without recording, or allocating, more than a few frames.
 	src/core/AudioSampleRecorderTest.cpp
+	# cluster new-p17-131: the browser preview destination (mixer/previewchannel) is a bare mixer channel
+	# index; deleting or moving a channel renumbers others, so the preference must follow the channel it
+	# names (and Mixer::clear() / an index beyond the project must leave it alone).
+	src/core/PreviewOutputTest.cpp
 )
 
 # Ogg is optional; these regressions require the Ogg decoder and compile against the concrete Ogg writer.
