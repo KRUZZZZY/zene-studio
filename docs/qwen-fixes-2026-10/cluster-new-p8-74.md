@@ -43,6 +43,11 @@ exactly those bytes. No timing or sleeps.
   ctest EXIT=8 with `fileSnapshotPreservesNonUtf8Bytes` passing (Totals 26 passed, 1 failed).
   The ctest exit stays 8 only because of the pre-existing failures below.
 
+- 4b, slot only (the manifest pair): `git apply -R logs/fix.patch` EXIT=0; build-5.log EXIT=0;
+  `cd build/tests && ./ControlChainPresetTest fileSnapshotPreservesNonUtf8Bytes` (test-5.log) EXIT=1,
+  `FAIL! ... 'snapshot.contains(QStringLiteral("previous_content_base64"))' returned FALSE`, Totals 2 passed, 1 failed.
+  `git apply logs/fix.patch` EXIT=0; build-6.log EXIT=0; same command (test-6.log) EXIT=0, Totals 3 passed, 0 failed.
+
 ## Failures that exist with and without the fix (not caused by it, not fixed here)
 
 - `ControlChainPresetTest::aFailedApplyKeepsTheOriginalDevicesAndHistory` (line 510: errorKind 1, expected InvalidArgs 3):
