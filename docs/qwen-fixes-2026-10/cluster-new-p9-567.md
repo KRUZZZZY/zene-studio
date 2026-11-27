@@ -38,3 +38,10 @@ Note: the fix needs a guard for `at == from` (all-NaN distances with tolerance <
 - `thin()` accepts negative or NaN tolerance (via `automation.thin`, no clamp at ControlCommandsAutomationLanes.cpp:194); negative keeps every point.
 
 Delegation: Haiku ran the two build+ctest runs (red, red2); I checked their exit codes against the logs' files and ran the standalone O0/O2 check myself.
+
+## Self-check
+- Regression test red/green: not established. Red run passed without the fix (test-red2.log, ctest EXIT=0), so no test was committed and no fix was landed; see "Why this is NEEDS-CONTEXT".
+- Determinism: the attempted test used injected data (40000 flat points, tolerance -1) and a fixed thread stack size, with no timing, sleeps or races. It was dropped because it cannot fail at -O2.
+- Cause/completeness: the only caller of `simplify()` is `simplifyAtThinningAnchors` <- `thin()` (AutomationClipTransforms.cpp:425-469); `thin` has the control command and the AutomationLanesTest/AutomationThinTest callers.
+- Collateral damage: none, the branch has no product change. The unlanded patch keeps the same `keep` marks and adds no limit.
+- ALREADY-FIXED / FALSE-POSITIVE: neither is claimed. The verdict is NEEDS-CONTEXT. The "gates" and "tests added or changed" FAILs in submit_check.py are because I changed no product or test file (logs/submit-check.log).
