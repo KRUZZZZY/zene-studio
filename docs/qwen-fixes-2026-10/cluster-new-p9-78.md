@@ -171,6 +171,10 @@ files — `src/core/ControlCommandsSettings.cpp` adds no function, and the new t
 
 ## Self-check
 
+- **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE**, so that conditional ask does not apply: the three
+  registrations took the default `requiresEngine = true` (`include/ControlRegistry.h:104`) and the gate at
+  `src/core/ControlRegistry.cpp:261` refused them before their handlers (`src/core/ControlCommandsSettings.cpp`
+  at `:296`, `:327`, `:413` carry the fix), which the RED run reproduces in this tree (row 27).
 - **The regression test FAILS with the product change reverted and PASSES with it.** Rows 7-13: reverse-applied
   (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=8` with the four `Busy` failures (`test-3.log`); re-applied
   (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=0` (3/3, `test-4.log`). Re-proved in the second round from the
