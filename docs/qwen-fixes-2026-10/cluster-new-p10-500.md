@@ -134,17 +134,18 @@ All commands were run in
 | 6 | `cd build/tests && ctest -R SamplerVoiceReuseTest --output-on-failure > $L/test-3-probe-caf.log 2>&1` | 8 | `test-3-probe-caf.log` (CAF rate 0.0 refused, 44100 accepted) |
 | 7 | `python3 $L/make-zero-rate-ogg.py $L/ogg` | 0 | printed `probe.ogg: rate=44100 ...; probe-zero-rate.ogg: rate=0, crc=0xefa66856` |
 | 8 | `cmake --build build --target SamplerVoiceReuseTest -j4 > $L/build-4-probe-ogg.log 2>&1` | 0 | `build-4-probe-ogg.log` |
-| 9 | `cd build/tests && ctest -R '^SamplerVoiceReuseTest$' -V > $L/test-5-probe-ogg-verbose.log 2>&1` | 0 | `test-5-probe-ogg-verbose.log` (Ogg rate 0 refused; sampler `beatLen=0`) |
-| 10 | `git restore --worktree -- tests/src/core/SamplerVoiceReuseTest.cpp` | 0 | probe tests removed |
-| 11 | `cmake --build build --target SamplerVoiceReuseTest -j4 > $L/build-5-clean.log 2>&1` | 0 | `build-5-clean.log` (clean source) |
-| 12 | `cmake --build build --target SamplerEnvelopeTest -j4 > $L/build-6-envelope.log 2>&1` | 0 | `build-6-envelope.log` (that target had never been built in this lane) |
-| 13 | `cd build/tests && ctest -R '^(SamplerEnvelopeTest\|SamplerVoiceReuseTest)$' --output-on-failure > $L/test-7-family.log 2>&1` | 0 | `test-7-family.log` (2/2 passed) |
-| 14 | `git status --short` after 10 and after 13 | 0, no output | worktree clean |
+| 9 | `cd build/tests && ctest -R SamplerVoiceReuseTest --output-on-failure > $L/test-4-probe-ogg.log 2>&1` | 0, but it printed only the summary, so I reran it with `-V` (run 10) to capture the probe's `qInfo` lines | `test-4-probe-ogg.log` |
+| 10 | `cd build/tests && ctest -R '^SamplerVoiceReuseTest$' -V > $L/test-5-probe-ogg-verbose.log 2>&1` | 0 | `test-5-probe-ogg-verbose.log` (Ogg rate 0 refused; sampler `beatLen=0`) |
+| 11 | `git restore --worktree -- tests/src/core/SamplerVoiceReuseTest.cpp` | 0 | probe tests removed |
+| 12 | `cmake --build build --target SamplerVoiceReuseTest -j4 > $L/build-5-clean.log 2>&1` | 0 | `build-5-clean.log` (clean source) |
+| 13 | `cmake --build build --target SamplerEnvelopeTest -j4 > $L/build-6-envelope.log 2>&1` | 0 | `build-6-envelope.log` (that target had never been built in this lane) |
+| 14 | `cd build/tests && ctest -R '^(SamplerEnvelopeTest\|SamplerVoiceReuseTest)$' --output-on-failure > $L/test-7-family.log 2>&1` | 0 | `test-7-family.log` (2/2 passed) |
+| 15 | `git status --short` after 11 and after 14 | 0, no output | worktree clean |
+| 16 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-500 > $L/submit-check-1.log 2>&1` | 1 | `submit-check-1.log`: 5 PASS, one FAIL (the gate wrapper, see Gates), five ASK items answered below |
 
 Test runs 2, 4 and 6 also report `1 failed` - always the temporary probe test, and in run 2 the
-failure is the one that proves the refused 0 Hz file; runs 8/9 are the Ogg probe behind a `-V` run
-that passes as a whole. Every probe test was removed before the commit; no test is added by this
-report.
+failure is the one that proves the refused 0 Hz file. Every probe test was removed before the commit;
+no test is added by this report.
 
 ## Gates
 
