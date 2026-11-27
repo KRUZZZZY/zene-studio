@@ -266,12 +266,66 @@ private slots:
 	//! worker published after it.
 	void aStaleClaimSnapshotCannotTakeANewerVoice();
 
+	//! A voice read that spans the free and re-claim of its own slot (same pool generation) is refused:
+	//! the copy would mix the fields of two notes. A fresh read then returns the new note whole.
+	void aVoiceReadAcrossAReuseOfItsSlotIsRefused();
+
 	//! MX-120: a modulator's per-voice flag and a route's track address survive the project file; a
 	//! modulator without them writes neither attribute (existing projects keep their bytes).
 	void perVoiceFieldsRoundTrip();
 };
 
 #include "InstrumentRoutingTestParts1.h"
+
+//! A voice read that spans the free and re-claim of its own slot is refused: the slot's state word is
+//! identical in both notes (same pool generation), yet the copied fields belong to two different notes.
+void InstrumentRoutingTest::aVoiceReadAcrossAReuseOfItsSlotIsRefused() {
+	ModulationVoices voices;
+	voices.noteOn(7, 0, 60, 1.0);
+	ModulationVoice v;
+	int found = -1;
+	for (int i = 0; i < ModulationVoices::VoiceCount; ++i) {
+		if (voices.voice(i, &v)) { found = i; break; }
+	}
+	QVERIFY2(found >= 0, "the first note is not a live voice");
+	QCOMPARE(v.track, 7);
+
+	const ModulationVoices::Slot& slot = voices.m_slots[static_cast<std::size_t>(found)];
+	ModulationVoices::ReadMark mark;
+	QVERIFY(voices.beginRead(slot, &mark));
+
+	// The reader copies the first half of the voice ...
+	ModulationVoice copy;
+	copy.track = slot.track.load();
+	copy.channel = slot.channel.load();
+
+	// ... then a worker ends that note and another note takes the same slot.
+	voices.noteOff(7, 0, 60);
+	voices.noteOn(9, 1, 62, 2.0);
+	int thatSlot = -1;
+	for (int i = 0; i < ModulationVoices::VoiceCount; ++i) {
+		if (voices.voice(i, &v) && v.track == 9) { thatSlot = i; break; }
+	}
+	QVERIFY2(thatSlot >= 0, "the second note is not a live voice");
+	QCOMPARE(thatSlot, found);  // the slot was reused
+
+	// The reader copies the second half: note 7's track/channel with note 9's key/start.
+	copy.key = slot.key.load();
+	copy.startedAt = slot.startedAt.load();
+	QCOMPARE(copy.track, 7);
+	QCOMPARE(copy.key, 62);  // the copy mixes the two notes
+
+	QVERIFY2(!ModulationVoices::endRead(slot, mark),
+		"a voice read that spanned a free and re-claim of its slot was accepted: it mixes two notes' fields");
+
+	// A fresh read returns the new note whole.
+	ModulationVoice fresh;
+	QVERIFY(voices.voice(found, &fresh));
+	QCOMPARE(fresh.track, 9);
+	QCOMPARE(fresh.channel, 1);
+	QCOMPARE(fresh.key, 62);
+	QCOMPARE(fresh.startedAt, 2.0);
+}
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)
 #include "InstrumentRoutingTest.moc"

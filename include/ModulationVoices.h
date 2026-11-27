@@ -106,6 +106,10 @@ private:
 	{
 		//! The pool generation above the State: (generation << 2) | State.
 		std::atomic<std::uint32_t> state{Free};
+		/*! Bumped by every claim of the slot, before its fields are written. The state word alone repeats
+		 *  when a voice is freed and the slot re-claimed and published in the same pool generation, so a
+		 *  reader compares this too: a copy that spans a re-claim is refused, never mixed. */
+		std::atomic<std::uint32_t> claims{0};
 		std::atomic<int> track{-1};
 		std::atomic<int> channel{0};
 		std::atomic<int> key{0};
@@ -145,6 +149,7 @@ private:
 	struct ReadMark
 	{
 		std::uint32_t state = Free;   //!< the slot word the read began at
+		std::uint32_t claims = 0;     //!< how many times the slot had been claimed when the read began
 	};
 	//! The half of voice() that runs before the fields are copied: false when slot @a from holds no voice of
 	//! the current pool.
