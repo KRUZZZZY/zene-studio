@@ -97,7 +97,7 @@ private slots:
 	{
 		bool opened = true;
 		AudioJack jack(opened, Engine::audioEngine());
-		if (opened) { QSKIP("a JACK server accepted the client despite the unreachable server name"); }
+		QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");
 		publishFourChannelCapture();
 
 		AudioJack::shutdownCallback(&jack);
@@ -118,7 +118,7 @@ private slots:
 	{
 		bool opened = true;
 		AudioJack jack(opened, Engine::audioEngine());
-		if (opened) { QSKIP("a JACK server accepted the client despite the unreachable server name"); }
+		QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");
 		publishFourChannelCapture();
 
 		int requests = 0;

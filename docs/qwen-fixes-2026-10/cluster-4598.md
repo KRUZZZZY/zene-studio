@@ -17,6 +17,36 @@ indefinitely when the restart failed: the failure branch of `restartAfterZombifi
 a message box. The destructor does not repair it either, because it publishes closed only while
 `m_client != nullptr` (`:125-131`).
 
+## Round 3: what changed after the review
+
+The submit check flagged the two `if (opened) { QSKIP(...) }` lines as weakening the test. Round 3
+replaces both with the hard precondition
+`QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");`
+(`tests/src/core/AudioJackPortRestartTest.cpp:100`, `:121`). The product code is unchanged since
+round 2 (HEAD `b8fec1d88e`).
+
+I reran the proof. DeepSeek ran it with logs under `build/`; I moved them to
+`/home/kruzzzzy/.config/kads/zene/state/runs/4598.r3/logs` and checked them myself.
+Each command's EXIT is recorded in `NN.exit` beside its log:
+1. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 01-build-green.log 2>&1` → EXIT=0
+2. `cd build/tests && ./AudioJackPortRestartTest > 02-slots-green.log 2>&1` → EXIT=0 (`Totals: 6 passed, 0 failed, 0 skipped`)
+3. `git diff 3436a808 -- src/core/audio/AudioJack.cpp include/AudioJack.h > fix.patch && git apply -R fix.patch` → EXIT=0
+4. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 03-build-revert.log 2>&1` → EXIT=0 (the test builds against base product code)
+5. `cd build/tests && ctest -R AudioJackPortRestartTest --output-on-failure > 04-test-revert.log 2>&1` → **EXIT=8**
+   - `FAIL! shutdownClosesCaptureAndAFailedRestartKeepsItClosed() '!AudioInputPath::live().open' returned FALSE.` (`:106`)
+   - `FAIL! captureReadsClosedWhenTheRestartIsRequested() '!openWhenRequested' returned FALSE.` (`:134`)
+   - `Totals: 4 passed, 2 failed, 0 skipped`
+6. `git apply fix.patch` → EXIT=0
+7. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 05-build-reapply.log 2>&1` → EXIT=0
+8. `cd build/tests && ctest -R AudioJackPortRestartTest --output-on-failure > 06-test-reapply.log 2>&1` → **EXIT=0**
+9. `ctest -R "AudioDeviceDiagnosticsTest|AudioJackPortRestartTest|RecordingInputPathTest" --output-on-failure > 07-test-family.log 2>&1` → EXIT=0 (`100% tests passed out of 3`)
+10. `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 08-gates.log 2>&1` → EXIT=0 (`RESULT: PASS`)
+
+After the re-apply, `git diff 3436a808 -- src include` is byte-identical to `fix.patch` (`cmp`).
+
+Delegation (round 3): Sonnet and Haiku were unavailable. DeepSeek ran steps 1-10. I made the
+two-line test edit, checked the logs and wrote the report, the manifest and the commit.
+
 ## Round 2: what changed after the review
 
 The reviewer found that the round-1 tests called a helper (`restartCapture`) that the change itself
@@ -124,8 +154,10 @@ wrote the report, the manifest and the commit.
   - The shutdown is driven by calling `shutdownCallback` directly.
   - The restart request is observed through a `Qt::DirectConnection` slot.
   - There is no clock, sleep, server or second thread.
-  - If some host's JACK accepted the client anyway, the slots `QSKIP` with that reason instead of
-    passing silently. Here they did not skip (step 11).
+  - The failed open is a hard precondition. Each slot asserts
+    `QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name")`,
+    so if a host's JACK ever accepted the client, the test fails instead of skipping. Round 3: the
+    green run shows 6 passed, 0 skipped (`r3/logs/02-slots-green.log`).
 - **Cause and completeness:** the publish sits where the client dies
   (`AudioJack.cpp:535`), before the restart is queued. It therefore covers a failed restart, a
   restart that opens but cannot activate, and a device destroyed after a shutdown. The destructor
