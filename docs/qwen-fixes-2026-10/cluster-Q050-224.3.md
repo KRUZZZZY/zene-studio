@@ -8,6 +8,24 @@ root, tests from `build/tests`, with `QT_QPA_PLATFORM=offscreen` and output redi
 product code tested is commit `453b614177` (tests `85315edca4`, `770cbb43dc`). Feature record:
 `docs/050-features/Q050-224.3.md`; design: `docs/CRASH-REPORTER.md` section 2.8.
 
+## Round 2: the review point (weakened test)
+
+Round 1's `fault_inside_a_shared_library_names_the_library` ended in `QSKIP` on non-Linux platforms, which the
+submit check flagged as a weakening. Round 2 (`fd5a9d1207`) removes the skip: the case now runs on every POSIX platform
+(`strlen` faults inside a system library there: `libc.so.6` on Linux, `libsystem_platform.dylib` on macOS). It asserts
+that frame[0] is attributed to a library that is not the test binary, that a module row names that file, that the address
+lies in the row's range and that `address - bias == offset`; the stricter `libc` name check stays, under `#if defined(__linux__)`
+as an added assertion, not a skip. No other file changed.
+
+Round 2 evidence (logs in `.../runs/Q050-224.3.r2/logs/`): `build-1.log` exit 0; `run-1.log` exit 0, 16 passed, 0 failed,
+0 skipped; `test-1.log` exit 0 (`CrashReporterModulesTest`, `CrashReporterFramesTest`, `ControlCrashReporter`,
+`ControlCrashReportResolution`, 4/4). Red for the changed case: with only the handler's `appendModules()` call removed,
+`build-red.log` exit 0, `run-red.log` **exit 2**, `FAIL! fault_inside_a_shared_library_names_the_library() ... the faulting
+frame inside the library was not attributed` (14 passed, 2 failed); restored, `build-green.log` exit 0 and `run-green.log`
+**exit 0** (16 passed). The round-1 red/green results below stand (the product code is unchanged).
+
+Delegation (round 2): Haiku ran the build and the four-test run; I ran the red/green probe.
+
 ## What was built
 
 Three steps that never share a context (`include/CrashReporterModules.h`, `src/core/CrashReporterModules.cpp`):
