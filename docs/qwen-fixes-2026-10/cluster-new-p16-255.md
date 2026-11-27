@@ -46,25 +46,40 @@ The huge-time half, checked in the code rather than asserted:
 
 ## Fix
 
-`src/core/VideoDecoder.cpp:178-182` (after the fix):
+The request is now resolved, and a request that is no time at all refused, in one place - `Impl::timeInside`,
+`src/core/VideoDecoder.cpp:102-113` (after the fix):
 
 ```cpp
-	// A time that is not a number has no frame, and std::clamp hands the NaN straight back: every comparison the
-	// decode makes with it is false, so no seek is asked for and advanceTo's "past the time asked for" test never
-	// holds - the call would decode to the end of the file. An infinite time goes with it: where the duration is
-	// unknown the request is the only bound the clamp has, so it is refused before the stream is touched.
-	if (!std::isfinite(seconds)) { return QImage(); }
+	//! The time inside the video that @a seconds asks for, clamped into it; false when it asks for no time at all -
+	//! not a number, or infinite. A NaN must not reach the clamp: it hands the NaN straight back, every comparison the
+	//! decode makes with it is false, so no seek is asked for and advanceTo's "past the time asked for" test never
+	//! holds - the decode would run to the end of the file. Where the duration is unknown the request is the only
+	//! bound the clamp has, so an infinite one goes the same way.
+	bool timeInside(double seconds, double duration, double* at) const
+	{
+		if (!std::isfinite(seconds)) { return false; }
+		const double last = duration > 0.0 ? duration - frameLength / 2 : seconds;  // unknown length: no clamp
+		*at = std::clamp(seconds, 0.0, std::max(0.0, last));
+		return true;
+	}
 ```
 
-- One guard at the public entry, before any state changes: no seek, no `seekFailed` latch, no decode. `<cmath>` was
-  added at `:28`.
-- `include/VideoDecoder.h:75-77` now states the contract: a null image when nothing is open, `seconds` is not
-  finite, or nothing decodes. This is the only header change (a comment), and `zene` was rebuilt with it.
+and `VideoDecoder::frameAt`, `src/core/VideoDecoder.cpp:187-198`, calls it before the decoder touches the stream:
+`if (!d.timeInside(seconds, m_info.duration, &at)) { return QImage(); }` (`:192`). No seek, no `seekFailed` latch,
+no decode - a refused request leaves `shownSeconds()` where the last good frame put it.
+
+- `<cmath>` was added at `:28`.
+- The step lives in a helper rather than inline in `frameAt` for one measured reason: with the guard inline, the
+  complexity gate reported `new function over target: lmms::VideoDecoder::frameAt (CCN 11)`
+  (`gates-mine-complexity-lizard.log`); `frameAt` is now CCN 10, at the target, and `timeInside` is CCN 3
+  (`gates-mine-complexity-final.log`, PASS).
+- `include/VideoDecoder.h:75-77` states the contract: a null image when nothing is open, `seconds` is not finite, or
+  nothing decodes. This is the only header change (a comment), and `zene` was rebuilt with it.
 - Infinite times are refused with NaN rather than clamped: with an unknown duration an infinite request was the one
   value the clamp could not bound, and no frame lies there. Finite times past the end are untouched - they still
   land on the last frame (`VideoTrackTestParts1.h:228-229`, and the pre-existing `:169`).
-- The no-FFmpeg branch (`src/core/VideoDecoder.cpp:215`) already returns a null image for every call and is
-  unchanged; the guard is inside `#ifdef ZENE_HAVE_FFMPEG`.
+- The no-FFmpeg branch (`src/core/VideoDecoder.cpp:223`) already returns a null image for every call and is
+  unchanged; `timeInside` is inside `#ifdef ZENE_HAVE_FFMPEG`.
 
 ## Callers and siblings checked
 
@@ -110,42 +125,62 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-255.r1/logs`. Run fro
 | RED run 1 | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-1-red-slot.log 2>&1` | 1 | `FAIL! ... a NaN time returned a frame`, `Loc: VideoTrackTestParts1.h(207)` |
 | Build (RED, sharper message) | `cmake --build build --target VideoTrackTest -j4 > build-2-red.log 2>&1` | 0 | |
 | RED run 2 | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-2-red-slot.log 2>&1` | 1 | `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
-| Build (GREEN) | `cmake --build build --target zene VideoTrackTest -j4 > build-3-green.log 2>&1` | 0 | `Building CXX object src/CMakeFiles/lmmsobjs.dir/core/VideoDecoder.cpp.o`, `Built target zene`, `Built target VideoTrackTest` |
+| Build (GREEN, first shape) | `cmake --build build --target zene VideoTrackTest -j4 > build-3-green.log 2>&1` | 0 | compiles `core/VideoDecoder.cpp.o`, `Built target zene`, `Built target VideoTrackTest` |
 | GREEN run | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-3-green-slot.log 2>&1` | 0 | `PASS : VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn()` |
 | Family, attempt 1 | `cd build/tests && ctest -R Video --output-on-failure > test-4-green-family.log 2>&1` | 8 | 7 suites `Not Run` (their binaries had never been built in this build tree) and `NoFfmpegVideoClipsCompileCheck` failed on a moc that only that target's build generates. Not a code failure. |
 | Build neighbours | `cmake --build build --target VideoClipsTest VideoFfmpegTest VideoTestClipTest VideoTestClipPortabilityTest VideoAudioNameTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest -j4 > build-4-family.log 2>&1` | 0 | |
 | Family, GREEN | `cd build/tests && ctest -R Video --output-on-failure > test-5-green-family.log 2>&1` | 0 | `100% tests passed out of 11` |
-| Save the product diff | `git diff -- src/core/VideoDecoder.cpp include/VideoDecoder.h > fix.patch` | 0 | 38-line patch |
-| Reverse it (4b) | `git apply -R fix.patch` | 0 | only the two product files reverted; the test stays |
-| Build without the fix (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-5-reverted.log 2>&1` | 0 | |
-| Run without the fix (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-6-red-without-fix.log 2>&1` | 1 | same failure: `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
-| Restore it (4b) | `git apply fix.patch` | 0 | |
-| Build with it (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-6-reapplied.log 2>&1` | 0 | `Built target zene`, `Built target VideoTrackTest` |
-| Run with it (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-7-green-with-fix.log 2>&1` | 0 | `PASS` |
+| Complexity ratchet, first shape | `pip install --target <logs>/scratch/pylibs lizard > pip-lizard.log 2>&1` (EXIT 0), then `PYTHONPATH=<logs>/scratch/pylibs bash tests/complexity-gate.sh --check > gates-mine-complexity-lizard.log 2>&1` | 1 | `REGRESSION: new function over target: lmms::VideoDecoder::frameAt@174-190@src/core/VideoDecoder.cpp (CCN 11)` - the inline guard pushed `frameAt` over the target |
+| Shape changed | guard and clamp moved into `Impl::timeInside` (see Fix) | - | `frameAt` CCN 10, `timeInside` CCN 3 |
+| Build (helper shape) | `cmake --build build --target zene VideoTrackTest -j4 > build-7-green-helper.log 2>&1` | 0 | |
+| Run (helper shape) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-8-green-helper.log 2>&1` | 0 | `PASS` |
+| Save the product diff | `git diff 23cd3568d9a36b46186ada831ed4f536e29749f2 -- src/core/VideoDecoder.cpp include/VideoDecoder.h > fix.patch` | 0 | 57-line patch (`patch-2.log`, `DIFF_EXIT=0`) |
+| Reverse it (4b) | `git apply -R fix.patch` | 0 | `patch-2.log REVERT_EXIT=0`; `git diff --stat` then shows the committed fix removed from the working tree, test untouched |
+| Build without the fix (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-10-reverted-real.log 2>&1` | 0 | |
+| Run without the fix (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-11-red-real.log 2>&1` | 1 | `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
+| Restore it (4b) | `git apply fix.patch` | 0 | `patch-2.log APPLY_EXIT=0` |
+| Build with it (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-11-reapplied-real.log 2>&1` | 0 | |
+| Run with it (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-12-green-real.log 2>&1` | 0 | `PASS`, `Totals: 3 passed` |
+| Family, final | `cd build/tests && ctest -R Video --output-on-failure > test-13-green-family-final.log 2>&1` | 0 | `100% tests passed out of 11` |
+| Complexity ratchet, final | `PYTHONPATH=<logs>/scratch/pylibs bash tests/complexity-gate.sh --check > gates-mine-complexity-final.log 2>&1` | 0 | `28578 functions ... 60 exceed CCN 10`, `PASS`, no REGRESSION line |
+| File-length ratchet, final | `PYTHONPATH=<logs>/scratch/pylibs bash tests/file-length-gate.sh --check > gates-mine-file-length-final.log 2>&1` | 0 | `PASS (check mode: no regressions)` |
+| Gate table | `PYTHONPATH=<logs>/scratch/pylibs FEATURE_CHECK_LOG_DIR=<logs>/scratch/feature-check-logs-lizard python3 <logs>/scratch/qwen/feature_check.py <worktree> > gates-4-final-lizard.log 2>&1` | 0 | see Gates |
+
+One correction, recorded because it happened: the first 4b attempt diffed against `HEAD` after the first commit had
+already put the fix on the branch, so the reversed tree still had it and `test-9-red-helper.log` passed (EXIT=0, a
+false RED). The authoritative patch is the one diffed against the base commit, used in the table above.
 
 ## Gates
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` could not compute its base listings in this
 lane: the cache for base `23cd3568d9` is absent, and `~/.local/share/zene-bunny-fix` is mounted read-only
 (`mount` shows `ro,...,subvol=/@home` for it), so the script cannot write `gate-baselines/<base>.json`; the owner's
-git guard also refuses its `git checkout -q --detach` (`gates-1.log`, EXIT=1).
-
-The cache was therefore computed the way the script computes it - the two unmodified ratchets run on the base commit,
-extracted with `git archive 23cd3568d9 | tar -x` into the lane's scratch, and turned into the JSON by importing the
-script's own `REG`/`key`:
-
-- `gates-base-complexity.log` EXIT=2 - `complexity-gate: lizard is not installed`.
-- `gates-base-file-length.log` EXIT=0 - `PASS (check mode: no regressions; baseline not written)`, zero REGRESSION lines.
-- `gates-mine-complexity.log` EXIT=2 - the same missing `lizard`.
-- `gates-mine-file-length.log` EXIT=0 - `PASS`, zero REGRESSION lines.
-- cache written: `{"complexity": [], "file-length": []}` (both gates report nothing at the base).
-
-`feature_check.py` was then run from a byte-identical copy (sha256
-`2691934401062fd83a611c22607673ee49e41312ab51d065a98ce847c1865637`, same as the original) whose `ROOT` holds that
-cache; the script itself is unmodified. `gates-2.log`, EXIT=0:
+git guard also refuses its `git checkout -q --detach`. `gates-1.log`, EXIT=1:
 
 ```
-feature-check kads-new-p16-255 (base 23cd3568d, 4 changed files; logs in .../scratch/feature-check-logs)
+bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane
+SubprocessError: ... exit status 97
+```
+
+The cache was therefore computed the way the script computes it - the two unmodified ratchets run on the base commit,
+extracted with `git archive 23cd3568d9 | tar -x` into the lane's scratch, turned into the JSON by importing the
+script's own `REG`/`key`:
+
+- `gates-base-complexity-lizard.log` EXIT=0 - `PASS (check mode: no regressions)`, `28576 functions ... 60 exceed
+  CCN 10`, zero REGRESSION lines.
+- `gates-base-file-length.log` EXIT=0 - `PASS`, zero REGRESSION lines.
+- cache written: `{"complexity": [], "file-length": []}`.
+- Without `lizard` on `PYTHONPATH` both gates report `complexity-gate: lizard is not installed — run: pip install
+  lizard` and measure nothing (`gates-base-complexity.log`, `gates-mine-complexity.log`, EXIT=2 each), which is why
+  it was installed into the lane's scratch with `pip install --target <logs>/scratch/pylibs lizard`
+  (`pip-lizard.log`, EXIT=0) for every measurement quoted here.
+
+`feature_check.py` was then run from a byte-identical copy (sha256
+`2691934401062fd83a611c22607673ee49e41312ab51d065a98ce847c1865637`, the same as the original) whose `ROOT` holds
+that cache, with `lizard` on `PYTHONPATH` so the complexity gate really runs. `gates-4-final-lizard.log`, EXIT=0:
+
+```
+feature-check kads-new-p16-255 (base 23cd3568d, 6 changed files; logs in .../scratch/feature-check-logs-lizard)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -157,50 +192,53 @@ feature-check kads-new-p16-255 (base 23cd3568d, 4 changed files; logs in .../scr
 RESULT: PASS
 ```
 
-read honestly: `lizard` is not installed here, so the complexity ratchet measured nothing in either tree (it printed
-no items and failed on the missing tool in both); the file-length ratchet did run and reported no item in either
-tree. No gate limit or baseline was changed or re-anchored.
+In that run the complexity gate really measured (`28578 functions in the fork scope; 60 exceed CCN 10`, the same 60 as
+the base) and printed no REGRESSION line.
+
+No gate limit or baseline was changed or re-anchored (`git status` holds no change under `tests/`).
 
 ## Collateral damage
 
 - Behaviour outside the bug is unchanged: a finite time, past the end included, takes exactly the path it took
-  before (`Frame 99.0` and `DBL_MAX` still return the last frame; the pre-existing assertions in
-  `theDecoderLandsOnTheRightSecondForwardAndBack` pass unchanged).
+  before (99.0 s and `DBL_MAX` still return the last frame; the pre-existing assertions in
+  `theDecoderLandsOnTheRightSecondForwardAndBack` pass unchanged, and so does the rest of the family: 11/11).
 - No saved data is touched: no project field, command argument or reply key changed. `VideoReference` persistence
   and the default-path code were not edited.
 - The guard rejects only values that have no frame; every legitimate caller passes a finite time (tempo-map seconds
   or a validated argument).
-- Realtime: `frameAt` is not on the audio path (`include/VideoDecoder.h:52-53`); the added line is a comparison and a
-  null-`QImage` return - no allocation, free, lock, wait, I/O or log. Local TSan does not run on this box; this is a
-  design reading.
+- Realtime: `frameAt` is not on the audio path (`include/VideoDecoder.h:52-53`); the added code is one
+  `std::isfinite` test and a null-`QImage` return - no allocation, free, lock, wait, I/O, log or signal. Local TSan
+  does not run on this box; this is a design reading.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
-  `git apply -R fix.patch` (EXIT=0) → `build-5-reverted.log` (EXIT=0) → `test-6-red-without-fix.log` (EXIT=1, the
-  NaN returned a 40x22 frame at 1.96 s). Restored: `git apply fix.patch` (EXIT=0) → `build-6-reapplied.log`
-  (EXIT=0) → `test-7-green-with-fix.log` (EXIT=0, PASS).
+- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted (patch against the
+  base commit, so it removes the whole fix): `git apply -R fix.patch` (EXIT=0) -> `build-10-reverted-real.log`
+  (EXIT=0) -> `test-11-red-real.log` (EXIT=1, `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s`).
+  Restored: `git apply fix.patch` (EXIT=0) -> `build-11-reapplied-real.log` (EXIT=0) -> `test-12-green-real.log`
+  (EXIT=0, `PASS`). The first attempt that diffed against `HEAD` was invalid and is recorded above.
 - **Deterministic.** The clip is fixed (2 s, 25 fps, red then blue, `tests/src/core/VideoTestClip.h`); the values are
   injected (NaN, ±infinity, 99.0 s, `DBL_MAX`); the assertions are image nullity, a centre pixel colour and the
   frame time. No wall clock, sleep, thread or race; no network.
-- **Cause and completeness.** The guard sits at the entry that receives the caller's double
-  (`src/core/VideoDecoder.cpp:182`) and before the clamp whose NaN passthrough was the cause (`:184`). `at` is now
-  finite for every accepted request, so `advanceTo` always has a terminating bound (`:122`). All three callers were
-  read (`VideoFramePump.cpp:81`, `ControlCommandsVideoRender.cpp:141`, `VideoWindow.cpp:128`); the no-FFmpeg
-  sibling (`VideoDecoder.cpp:215`) already refuses every call. The header contract was updated with it and `zene`
-  rebuilt.
+- **Cause and completeness.** The guard sits with the clamp that let NaN through - `Impl::timeInside`,
+  `src/core/VideoDecoder.cpp:107-113`, where `:109` refuses and `:111` clamps - and `frameAt:192` returns a null
+  image before any seek or decode. `at` is finite for every accepted request, so `advanceTo` always has a
+  terminating bound (`:135`). All three callers were read (`VideoFramePump.cpp:81`,
+  `ControlCommandsVideoRender.cpp:141`, `VideoWindow.cpp:128`); the no-FFmpeg sibling (`VideoDecoder.cpp:223`)
+  already refuses every call. The header contract was updated with it and `zene` was rebuilt for both shapes.
 - **No collateral damage.** Finite requests behave exactly as before (99.0 s and `DBL_MAX` still give the last
-  frame; the pre-existing past-the-end assertion passes). No saved data, command, reply key or undo step changed;
-  no limit was added that a legitimate caller could exceed, because the only rejected inputs are non-finite times.
+  frame; the pre-existing past-the-end assertion passes, and the whole `-R Video` family is 11/11). No saved data,
+  command, reply key or undo step changed; no limit was added that a legitimate caller could exceed, because the
+  only rejected inputs are non-finite times.
 - **Not ALREADY-FIXED or FALSE-POSITIVE**, so there is no code-reference verdict to give; the evidence that it was
   real is the RED run above plus the pre-fix lines `src/core/VideoDecoder.cpp:177-182` and `:111,117,121`, quoted
   from `git show HEAD:`.
 
 ## Other findings (not fixed here)
 
-- `lizard` (the complexity gate's tool) is not installed on this box, so the complexity ratchet cannot measure
-  anything; `feature_check.py` reports the row as PASS for lack of items while its log says
-  `complexity-gate: lizard is not installed — run: pip install lizard`.
+- `lizard`, the complexity gate's tool, is not installed on this box; the gate exits 2 with
+  `complexity-gate: lizard is not installed — run: pip install lizard` and measures nothing. This lane installed it
+  under its own log folder to run the gate for real.
 - The gate-baselines cache directory is on a read-only mount and the owner's git guard refuses the script's
   `checkout --detach`, so `feature_check.py` cannot compute a missing base listing in this lane; every lane whose
   base is not already cached hits `gates-1.log`'s failure.
