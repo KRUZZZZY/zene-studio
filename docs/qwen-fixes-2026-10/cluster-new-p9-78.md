@@ -145,7 +145,7 @@ codes, no result copied from the first round.
 | 33 | the eight gates one by one (`LOG/gate-<name>.log`, exits in `LOG/gates-5.log`) | see below | fork-sources 0, all-sources-reproduce 0, no-upstream-regression 0, check-namespace 0, no-tautology 0, doc-figures 0, complexity 2 (`lizard is not installed — run: pip install lizard`; the log has no `REGRESSION:` line at all), file-length 0 (`PASS (check mode: no regressions; baseline not written)`) |
 
 | 34 | `python3 …/qwen/warm_feature_baselines.py > LOG/gates-6.log 2>&1` (the tool's own remedy, attempted in-lane) | 1 | `OSError: [Errno 30] Read-only file system: '…/gate-baselines/.warm.lock'` — it cannot even take its lock, let alone check out the base |
-| 35 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-5.log 2>&1` | 1 | 5 of 6 items PASS (commits, clean tree, report, tests, registration); the one FAIL is `gates (feature_check.py)` |
+| 35 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-5.log 2>&1`, repeated at the final revision (`LOG/submit-6.log`, `LOG/submit-7.log`) | 1 | 5 of 6 items PASS (commits, clean tree, report, tests, registration); the one FAIL is `gates (feature_check.py)`, unchanged across the three runs |
 
 ### Why the `gates (feature_check.py)` row cannot pass from inside this lane
 
