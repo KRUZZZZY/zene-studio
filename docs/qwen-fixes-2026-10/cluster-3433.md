@@ -26,7 +26,12 @@ The finding's `vme` / `events->events` write-past-end cannot happen: the queue i
 
 ## Self-check
 
-Not run. `feature_check.py` and `submit_check.py` were not run this session, and no product file changed. The proof schema was not found at `/home/kruzzzzy/.config/kads/zene/schemas/proof.json`, so `proof.json` follows the field names in the brief.
+- Red/green with the product change reverted: not applicable. No product change was made, so there is nothing to revert; the verdict is ALREADY-FIXED. The existing test `queueCapsAndCountsDrops` passes on current HEAD (EXIT=0 above). Its red run against the pre-fix code was not re-done this session.
+- Determinism: the test uses a fixed capacity of 8 and 12 injected `Event{i,i}` values, and the allocation probe counts allocations. There are no clocks, sleeps or threads.
+- Fix at the cause and complete: `processMidiEvent` (`RemoteVstPlugin.cpp:1164`) is the only place that appends to `m_midiEvents`, and `process()` (`:1058`) is the only reader. Both are capped by `MIDI_EVENT_BUFFER_COUNT`.
+- Collateral damage: no change this session. The cap drops only events past 1024 in one period, which is the size of the arrays the VST host call reads.
+- ALREADY-FIXED evidence: `plugins/VstBase/RemoteVstPlugin.cpp:1058,1062-1068,1164` and `plugins/VstBase/VstMidiEventBatch.h:71-80`.
+- Gates: `feature_check.py` could not run. Its baseline step does `git -C .../gate-baselines/tree checkout --detach 23cd3568d9`, and bunny-guard refused it ("not allowed in a Bunny lane"); the script then crashed with CalledProcessError, EXIT=1 (log `gates-1.log`). `submit_check.py` reports this as `FAIL gates`. I did not work around it. This session changed only the report, so it adds nothing for the gates to flag.
 
 Delegation: Haiku built `VstMidiEventBatchTest` and ran the ctest family; I verified its logs.
 
