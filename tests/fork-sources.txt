@@ -4122,3 +4122,8 @@ tests/ScriptClockQt5JsonIntegerPortCheck.py
 # cluster new-p12-348 (2026-11): a full CLAP note queue must not lose a note-off or choke (fork-NEW regression).
 tests/src/plugins/ClapNoteQueueTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-348.md
+# cluster new-p10-378 (2026-10): slice detection normalizes by the peak magnitude instead of the
+# greatest raw sample value, which is 0 for an all-silent sample and for a negative-only one with a
+# silent frame (division by zero -> NaN flux). Regression test + verification report.
+tests/src/plugins/SlicerTSliceDetectionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p10-378.md
