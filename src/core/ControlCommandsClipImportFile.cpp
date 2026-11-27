@@ -183,20 +183,25 @@ bool prepareMidi(const QString& path, Prepared* out, ControlResult* error)
 }
 
 //! The clip length \a frames of audio at \a sampleRate make under \a loop and \a mode, before any clip exists:
-//! the decoded length in ticks (capped like the stored length), rescaled by the tempo ratio a follow_project
-//! import applies. The same arithmetic answers the pre-decode length check and the post-decode one.
+//! the decoded length in ticks (capped like the stored length, and never shorter than the one tick every
+//! SampleClip keeps), rescaled by the tempo ratio a follow_project import applies. The same arithmetic answers
+//! the pre-decode length check and the post-decode one.
 qint64 clipLengthTicks(qint64 frames, int sampleRate, const LoopSource& loop, loopwarp::Mode mode)
 {
 	if (frames <= 0 || sampleRate <= 0) { return 0; }
 	const double ticks = static_cast<double>(frames) / static_cast<double>(Engine::framesPerTick(sampleRate));
-	const qint64 sourceTicks = static_cast<qint64>(std::min<double>(ticks, static_cast<double>(MaxSongLength) + 1.0));
+	// Cluster new-p14-10: SampleClip::changeLength raises a shorter length to one tick, so audio shorter than a
+	// tick still occupies one. Truncating the fraction to zero predicted no length at all, and an import at the
+	// song's end passed the check below and then made a clip that ended past it.
+	const qint64 sourceTicks = std::max<qint64>(1,
+		static_cast<qint64>(std::min<double>(ticks, static_cast<double>(MaxSongLength) + 1.0)));
 	if (mode != loopwarp::Mode::FollowProject || !loop.tempoFound) { return sourceTicks; }
 	const float sourceTempo = static_cast<float>(std::lround(loop.bpm));
 	const float projectTempo = static_cast<float>(Engine::getSong()->getTempo());
 	if (sourceTempo <= 0.0f || projectTempo <= 0.0f) { return sourceTicks; }
 	const float framesPerTick = Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
 	if (framesPerTick <= 0.0f) { return sourceTicks; }
-	return static_cast<qint64>(static_cast<double>(frames) / framesPerTick);
+	return std::max<qint64>(1, static_cast<qint64>(static_cast<double>(frames) / framesPerTick));
 }
 
 bool hasReportedLength(const SampleDecoder::BoundedResult& probe)
