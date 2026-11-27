@@ -186,21 +186,41 @@ The file is 662 lines, not a new file, so the 500-line rule does not apply to it
 
 ## Self-check
 
+`python3 …/qwen/submit_check.py <worktree> new-p8-77-port` prints
+`PASS commits on the branch`, `PASS working tree clean`, `PASS report`, `PASS tests added or changed`,
+and one `FAIL gates (feature_check.py)`; `SUBMIT_CHECK_EXIT=1` (`submit-check-1.log`). Every ASK is
+answered below with the evidence.
+
+- **ASK — the regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Reverted: `CTEST_RED_EXIT=8` (`proof-revert-2.log`, `Totals: 6 passed, 1 failed`, the same assertion
+  as the untouched-tree RED `test-1-red.log`). Re-applied: `CTEST_GREEN_EXIT=0`
+  (`proof-reapply-1.log`), `Totals: 7 passed, 0 failed, 0 skipped` (`qtest-1-green.log`).
+- **ASK — the test is deterministic.** It writes its own report and files and calls
+  `completeMasteringRun`, the exported completion seam `QProcess::finished` drives in production:
+  no render, no child process, no sleep, no wall clock, no threads, no event-loop timing. The only
+  injected values are the file bytes and the JSON report.
+- **ASK — the fix is at the cause and complete.** One definition and one call site of the changed
+  helper (`recordMasteringUndo`/`filesCreatedByRun`); the other report reader (`lastRunFiles`) and the
+  two other `masteringWavFiles` users keep their unchanged semantics; `captureMasteringWavDirectory`
+  and `MasteringCaptureLimitBytes` are untouched. The real-run siblings
+  (`ControlMasteringCommands`, `ControlMasteringRunBound`) pass.
+- **ASK — no collateral damage.** The success path is asserted byte-exact, `ControlMasteringCommands`
+  proves a real run's `created` set is unchanged (`created_count == CANDIDATES + 1`), no persisted
+  format changed, and no new limit or check exists that could reject another caller.
+- **ASK — ALREADY-FIXED/FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, and the RED
+  runs are the evidence that the defect was real on this line.
+- **The one `FAIL gates (feature_check.py)`, answered.** That script exits 1 before printing any row
+  because it computes its ratchet baselines with
+  `git -C …/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a3…`, which the lane guard refuses
+  (`gate-feature-1.log`), and the cache file it would otherwise read does not exist
+  (`ls …/gate-baselines | awk '/^23cd3568/'` → empty) and cannot be created: the mount is read-only
+  (`mount`: `type btrfs (ro,…)`; `touch …/gate-baselines/probe.txt` → `Read-only file system`, EXIT 1).
+  I did not fabricate a baseline: an empty one would make every pre-existing item look new. The eight
+  rows it would print were run directly instead: seven PASS at EXIT 0, and `complexity` EXIT 2 because
+  `lizard` is not installed (`gate-rows-1.log`).
 - **Verdict with evidence.** REAL: the pre-fix source and the call site are cited above by
   `git show HEAD:…` line numbers, the accepted fix is shown to be absent from this branch by
   `git merge-base --is-ancestor`, and the RED run reproduced the defect.
-- **The test fails without the fix and passes with it, both proven by exit codes.** Reverted:
-  `CTEST_RED_EXIT=8` (`proof-revert-2.log`, same assertion as the untouched-tree RED `test-1-red.log`).
-  Re-applied: `CTEST_GREEN_EXIT=0` (`proof-reapply-1.log`), and `Totals: 7 passed, 0 failed, 0 skipped`
-  (`qtest-1-green.log`).
-- **Deterministic.** The test writes its own report and files and calls the completion seam directly:
-  no render, no child process, no sleep, no wall clock, no threads, no event-loop timing.
-- **Fix at the cause, complete.** One caller and one definition checked; the other report reader
-  (`lastRunFiles`) and the two other `masteringWavFiles` users keep their unchanged semantics, and
-  `captureMasteringWavDirectory`/`MasteringCaptureLimitBytes` are untouched.
-- **No collateral damage.** The success path is asserted byte-exact; `ControlMasteringCommands` and
-  `ControlMasteringRunBound` exercise a real run end to end and pass; no persisted format changed;
-  no new limit or check exists that could reject another caller.
 - **Realtime/undo/commands.** No audio-thread code touched (the completion is application-thread
   code), the undo is still one `addUndoStep` call, and no command id was added — `doc-figures` measures
   the same 935 ids / 78 groups.
