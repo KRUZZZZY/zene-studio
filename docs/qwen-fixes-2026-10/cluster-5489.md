@@ -87,3 +87,34 @@ Delegation:
 ## Other findings
 - `snd_pcm_start()` after a successful overrun prepare ignores its result in `handleCaptureError()`. It is harmless because the start threshold restarts the stream on the next read, but it is unchecked. Not changed here.
 - `feature_check.py` cannot run in a guarded lane: its baseline `git checkout` is refused. Also, lizard is not installed on this box, so the complexity gate cannot run locally.
+
+## Self-check
+- **RED without the fix, GREEN with it.**
+  - Reverted with `git apply -R logs/fix.patch` (EXIT=0), rebuilt (build-5.log, EXIT=0), and ran `ctest -R AudioAlsaCaptureErrorTest`: **EXIT=8** (test-5.log). Both new slots failed: "the capture thread kept calling snd_pcm_readi() after an unrecoverable error: 33 calls".
+  - Re-applied with `git apply logs/fix.patch` (EXIT=0), rebuilt (build-6.log, EXIT=0), and ran the same ctest: **EXIT=0** (test-6.log).
+- **Deterministic.**
+  - The seams are interposed ALSA calls on the real null PCM:
+    - `snd_pcm_readi` returns an injected -ENODEV or -EPIPE.
+    - `snd_pcm_prepare` fails for the capture PCM only.
+    - `snd_pcm_drop` marks the closure.
+  - Synchronisation uses no polling or sleep. The thread-exit hook is a `thread_local CaptureExitProbe` (test `:101`), whose destructor releases a semaphore. A read-count spin detector (read 33) releases the same semaphore.
+  - The outcome is judged by call counts and published state, never by a duration. The 5 s `tryAcquire` is only a hang guard, as in AudioAlsaSuspendShutdownTest.
+- **Fix at the cause, siblings checked.**
+  - The cause is the discarded return value in `captureLoop()` plus the recovery branches that reported success after a failed prepare. Both are fixed (`AudioAlsa.cpp:608`, `:638`, `:702`, `:756`).
+  - `handleCaptureError()` has exactly two callers, both in `captureLoop()`, and both now go through `recoverCaptureOrStop()`.
+  - The playback twin `handleError()`/`run()` already stops on an unrecoverable error (cluster new-p17-220).
+  - The capture state's other publishers (`publishOpen/Unavailable/Closed`) all clear the new failure overlay.
+  - `recordableChannelCount()` reads `live()`, so it follows the failure.
+  - JACK capture is callback-based and has no such loop.
+  - The cluster 5490 suspend-shutdown contract is unchanged: `outcome.stopped` still returns 0, and AudioAlsaSuspendShutdownTest passed in test-4.log.
+- **No collateral damage.**
+  - No project, save or config format is touched.
+  - A normal close (drop → -EBADFD with the stop flag set) still publishes "closed" and logs nothing (`closingIsNotReportedAsAFailure`).
+  - The one-failed-prepare-then-continue behaviour of cluster 4584 is kept, because the budget is 3 consecutive attempts; `captureThreadDoesNotLogTheFailedRecovery` passes.
+  - The budget resets on every recovered error and every delivered block, so it only counts consecutive failures.
+  - The family `ctest -R "AudioAlsa|AudioDeviceDiagnostics|CapturePublisher|RecordingInputPath|CpuDiagnosticsDialog"` gave EXIT=0, 10/10 (test-4.log).
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is REAL/FIXED.
+- **Gates (feature_check.py): BLOCKED by the session guard, not failing on a gate.**
+  - `feature_check.py` (and `submit_check.py`, which reruns it) fails with EXIT=1 before evaluating anything. Its baseline step `git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…` is refused with "bunny-guard: ... is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)" (gates-1.log, submit-1.log). Per the run rules I did not work around it.
+  - Every gate script it wraps was run directly in the worktree and passed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures and file-length all gave EXIT=0. fork-sources was rerun after the commit: EXIT=0.
+  - The exception is complexity, which cannot run here ("lizard is not installed"). The hand count is above: every new or changed function is at CCN ≤ 9.
