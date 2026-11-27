@@ -62,7 +62,7 @@ the statement.
 ## Regression test (new, and it is what fails without the fix)
 
 `tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py`, registered as ctest
-**`LinkAudioCodecClangParseCheck`** in `tests/CMakeLists.txt:7424-7450` (after the sibling
+**`LinkAudioCodecClangParseCheck`** in `tests/CMakeLists.txt:7421-7444` (after the sibling
 `ClangTemplateKeywordCheck`). Two halves:
 
 1. **Scan** (runs everywhere, no compiler needed): every first-party test source, comments and literals
@@ -77,7 +77,7 @@ the statement.
    `#include "LinkAudioCodecTest.moc"` is satisfied by an empty stub in a temporary `-I` directory,
    because moc output is generated code and the check parses the authored statement (`-fsyntax-only`).
    Gcc accepts the fixture, so a gcc-only list skips the probe and the scan is authoritative; on the
-   Windows lanes CMake deliberately passes the lane compiler only (`tests/CMakeLists.txt:7442`), so a
+   Windows lanes CMake deliberately passes the lane compiler only (`tests/CMakeLists.txt:7434`), so a
    cross-driver `clang++` with a foreign sysroot cannot red the lane.
 
 `--self-test` proves both halves can fail (`07-selftest.log`, `31-selftest.log`, exit 0): bad fixture →
