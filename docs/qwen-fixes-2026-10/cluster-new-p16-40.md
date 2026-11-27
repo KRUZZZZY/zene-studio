@@ -70,7 +70,26 @@ session. I wrote the test and the fix myself; each was smaller than writing the 
 
 ## Self-check
 
-(Filled in after the completion check; see below.)
+`submit_check.py <worktree> new-p16-40` -> EXIT=0, RESULT: PASS (logs/submit-1.log). Answers to its questions:
+
+- **Fails without the fix, passes with it:** test-9 (fix reverted) EXIT=8, failing at
+  ImportTrackIoTest.cpp(443) with `created_channels` 1 vs 2. test-8 and test-10 (fix applied) EXIT=0.
+  The commands are listed above. The patch is logs/fix.patch.
+- **Deterministic:** no timers, sleeps or threads. The test drives synchronous control commands
+  (`mixer.add_channel`, `mixer.rename_channel`, `mixer.set_volume`, `track.set_mixer_channel`,
+  `project.import_tracks`, `control.undo`, `control.redo`) with fixed values (volumes 0.5 and 0.25, name "Twin").
+  It saves to a `QTemporaryDir` file and reads mixer state directly.
+- **At the cause and complete:** the only caller of `resolveNeed` is `settleChannel`, called only from `build`.
+  `build` runs from `buildAsOneStep` and its redo lambda, and those serve every transplant command
+  (`ControlCommandsImportTracks.cpp:162,262,279,292`). The need side (`ChannelNeeds::noteFor`) already keyed needs
+  by source channel number, so it needed no change. `describeLiveChannel` keys by number too. `dropUnservedChannels`
+  and `deleteChannels` work on ids in `created`, which the fix only reads.
+- **No collateral damage:** project load, save and the mixer loader do not use this path. The only behaviour
+  change is for a need whose name matches a channel that THIS build created. The existing reuse cases still pass:
+  `anImportKeepsItsChannelsAndTheirHardwareRouting`, `anImportIntoAnEmptyProjectCreatesBothChannels` (re-import
+  creates 0 channels), `aPasteKeeps...`, and the new test's final step, where an existing "Twin" is reused by both
+  needs. No limit or check was added. The data-structure change is nil, and nothing touches the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable. The verdict is FIXED.
 
 ## Other findings
 
