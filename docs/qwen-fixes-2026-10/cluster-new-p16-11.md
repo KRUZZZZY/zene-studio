@@ -1,5 +1,10 @@
 FIXED
 
+Open item, disclosed up front: the pre-submit check's single remaining FAIL is `gates (feature_check.py)`,
+and it is the harness, not this change — `feature_check.py` crashes in this lane while checking out the base
+commit into the read-only `gate-baselines/` tree (its own `warm_feature_baselines.py` documents that failure
+mode). Every gate row it would print was run on its own: see "Commands and exit codes" and the Self-check.
+
 # Cluster new-p16-11 — Retro-capture bar rounding can overflow signed ticks
 
 Finding (Luna patrol, "BUG 7", historical line `src/core/ControlCommandsMidi.cpp:339`): the default clip length
