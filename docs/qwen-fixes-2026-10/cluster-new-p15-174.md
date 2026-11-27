@@ -33,3 +33,10 @@ FIXED
 - None.
 
 Delegation: Haiku ran the green build/test, the red (reverse-patch) build/test, the restore, and the final status. I reviewed `git status`/`diff --stat` and the RED/GREEN log tails.
+
+## Self-check
+- RED/GREEN: with the product change reverted the new slot fails (ctest EXIT=8, `test-3.log`, RemotePluginAudioPortsTest.cpp:1294); with it ctest EXIT=0 (`test-4.log`).
+- Deterministic: no sleeps or timing. Both events are queued with `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` before the wait starts and run in order in the wait's first `processEvents` pass. The socketpair's EOF is the seam that ends the buggy wait. The ordering rests on Qt delivering posted events in FIFO order.
+- Cause and siblings: the cause is the pump reading while a wait is active. The guard is in the single `RemotePlugin::waitForMessage()` override, which every caller reaches (`waitForInitDone` in `src/core/RemotePlugin.cpp:402`, `VstPlugin.cpp:219,327`, `ZynAddSubFx.cpp:626`). `waitForReplyWithin` does not spin the event loop, so it is not affected. The pump is the only timer path that reads messages (`applyDeferredClientRequests`, `src/core/RemotePlugin.cpp:697-699`).
+- Collateral: no save format, protocol or limit changed. The pump only skips ticks during a wait, and ticks outside a wait behave as before. RemotePluginClientE2ETest still passes (`test-2.log`, EXIT=0).
+- Gates: `feature_check.py` could not run here (the bunny-guard refuses its baseline `git checkout`; see `gates.log`), so the gate row stays FAIL for that environmental reason. I did not work around it.
