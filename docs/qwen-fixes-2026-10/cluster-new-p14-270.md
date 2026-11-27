@@ -67,3 +67,22 @@ Delegation: Haiku ran the RED build/test, and the GREEN, reversal (4b), re-apply
 - Complete: `ov_read_float` is called from exactly one place in `src/` (`oggReadFloat`, found with an fff grep for `ov_read_float`; the other hits are the bundled Carla/JUCE copy, unrelated), and `oggReadFloat` has one caller (`decodeSampleOggVorbis`). `decodeLimited` goes through the same decoders. The result vector and `long samplesRead` were already wide, so no narrow counter remains. Gap: the gate run is blocked (see above) and no real >INT_MAX-frame file was decoded.
 - No collateral damage: ov_read_float returns at most one block per call, so capping the request at 4096 frames changes neither the decoded frames nor the file formats read; no saved data or project format is involved, and no caller legitimately needs a larger request.
 - Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE: the named counter was already gone, the int narrowing was not (evidence above).
+
+## Round 2 (reviewer: "WEAKENING ... added QSKIP")
+`oggReadRequestsAreBounded` no longer skips: its fixture write is now
+`QVERIFY2(writeStereoLevels(file, Ogg, Rate * 2), "the Ogg Vorbis fixture is written")`, so a
+libsndfile that cannot write Ogg fails the test instead of skipping it. The two older tests in the
+file keep their pre-existing QSKIP, untouched. Product code is unchanged since the round-1 fix commit.
+Logs: /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-270.r2/logs. Patch = `git diff bfd29d42d3 ee35ebab93 -- src/core/SampleDecoder.cpp` (the clamp only).
+
+| Step | Command | EXIT |
+|---|---|---|
+| GREEN build | `cmake --build build --target zene SampleDecoderOggChannelTest -j4` (build-1-green.log) | 0 |
+| GREEN test | `cd build/tests && ctest -R '^SampleDecoderOggChannelTest$' --output-on-failure` (test-1-green.log) | 0 |
+| Reverse fix | `git apply -R fix.patch` | 0 |
+| Reversed build / test | build-2-reversed.log / test-2-reversed.log | 0 / 8 - `FAIL! oggReadRequestsAreBounded 'largest <= 4096' returned FALSE`, `Totals: 4 passed, 1 failed, 0 skipped` |
+| Re-apply | `git apply fix.patch` | 0 |
+| Re-applied build / test | build-3-reapplied.log / test-3-reapplied.log | 0 / 0; `git status` clean afterwards |
+| Gate | `feature_check.py <worktree>` (gate-1.log) | 1 - BLOCKED again by the same bunny-guard refusal of `git checkout --detach` in gate-baselines; not worked around |
+
+Delegation (round 2): Haiku ran the green, reversal and re-apply builds and tests.
