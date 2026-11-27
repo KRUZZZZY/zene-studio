@@ -185,24 +185,27 @@ bool prepareMidi(const QString& path, Prepared* out, ControlResult* error)
 //! The clip length \a frames of audio at \a sampleRate make under \a loop and \a mode, before any clip exists:
 //! the decoded length in ticks (capped like the stored length, and never shorter than the one tick every
 //! SampleClip keeps), rescaled by the tempo ratio a follow_project import applies. The same arithmetic answers
-//! the pre-decode length check and the post-decode one.
+//! the pre-decode length check and the post-decode one, and it is SampleClip's own arithmetic - not a copy of it
+//! - so the prediction cannot be a tick short of the clip that is then made (cluster new-p14-10).
 qint64 clipLengthTicks(qint64 frames, int sampleRate, const LoopSource& loop, loopwarp::Mode mode)
 {
 	if (frames <= 0 || sampleRate <= 0) { return 0; }
-	// Match SampleClip::windowTicksFor: float division can round up to a whole tick before truncation.
-	const float ticks = static_cast<float>(frames) / Engine::framesPerTick(sampleRate);
-	// Cluster new-p14-10: SampleClip::changeLength raises a shorter length to one tick, so audio shorter than a
-	// tick still occupies one. Truncating the fraction to zero predicted no length at all, and an import at the
-	// song's end passed the check below and then made a clip that ended past it.
-	const qint64 sourceTicks = std::max<qint64>(1,
-		static_cast<qint64>(std::min<double>(ticks, static_cast<double>(MaxSongLength) + 1.0)));
-	if (mode != loopwarp::Mode::FollowProject || !loop.tempoFound) { return sourceTicks; }
-	const float sourceTempo = static_cast<float>(std::lround(loop.bpm));
-	const float projectTempo = static_cast<float>(Engine::getSong()->getTempo());
-	if (sourceTempo <= 0.0f || projectTempo <= 0.0f) { return sourceTicks; }
-	const float framesPerTick = Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
-	if (framesPerTick <= 0.0f) { return sourceTicks; }
-	return std::max<qint64>(1, static_cast<qint64>(static_cast<float>(frames) / framesPerTick));
+	float framesPerTick = SampleClip::framesPerTickFor(sampleRate, 0.0f, 0.0f);
+	if (mode == loopwarp::Mode::FollowProject && loop.tempoFound)
+	{
+		const float sourceTempo = static_cast<float>(std::lround(loop.bpm));
+		if (sourceTempo > 0.0f)
+		{
+			framesPerTick = SampleClip::framesPerTickFor(sampleRate, sourceTempo, static_cast<float>(Engine::getSong()->getTempo()));
+		}
+	}
+	// ticksForWindow narrows to int exactly as windowTicksFor does. The bound below is not part of the prediction: it
+	// only keeps that narrowing well defined when the decoder declares a length far past the song, and it sits two
+	// ticks beyond the limit, so a length that reaches it still answers a refusal.
+	const auto framesOfTheLimit = std::ceil(static_cast<double>(MaxSongLength + 2) * static_cast<double>(framesPerTick));
+	const auto window = static_cast<f_cnt_t>(std::min<double>(static_cast<double>(frames), framesOfTheLimit));
+	const qint64 ticks = SampleClip::ticksForWindow(window, framesPerTick);
+	return std::clamp<qint64>(ticks, 1, static_cast<qint64>(MaxSongLength) + 1);
 }
 
 bool hasReportedLength(const SampleDecoder::BoundedResult& probe)

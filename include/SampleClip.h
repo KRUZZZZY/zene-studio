@@ -227,6 +227,17 @@ public:
 	 *  is unchanged for every existing project. */
 	int windowTicksFor(const SampleWindow& window) const;
 
+	/*! The ticks `frames` span under `framesPerTick`: THE division every length in
+	 *  this class makes, so a caller predicting a clip's length before it exists
+	 *  cannot come out a tick short of it, float rounding included (cluster
+	 *  new-p14-10). Zero for a nonpositive divisor. */
+	static int ticksForWindow(f_cnt_t frames, float framesPerTick);
+
+	/*! The frames one tick spans at `sampleRate`: the clip's own rate, rescaled by
+	 *  the tempo ratio a source-tempo (leader) clip plays at. A nonpositive
+	 *  `sourceTempo` or `projectTempo` answers the clip's own rate. */
+	static float framesPerTickFor(int sampleRate, float sourceTempo, float projectTempo);
+
 	/*! True while this clip's playback is the pre-warp linear one: no markers
 	 *  and the default (project-following) tempo. SamplePlayHandle uses it to
 	 *  keep the historical length arithmetic bit for bit. */

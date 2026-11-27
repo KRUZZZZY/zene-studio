@@ -29,6 +29,10 @@
 
 #include <QtTest>
 
+#include <algorithm>
+#include <memory>
+#include <vector>
+
 #include <QJsonObject>
 #include <QTemporaryDir>
 
@@ -37,6 +41,9 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
+#include "SampleBuffer.h"
+#include "SampleClip.h"
+#include "SampleFrame.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -65,6 +72,23 @@ QString stateOf()
 		state += QLatin1Char(';');
 	}
 	return state + QStringLiteral("undo%1/redo%2").arg(Engine::projectJournal()->undoDepth()).arg(Engine::projectJournal()->redoDepth());
+}
+
+//! The length a real SampleClip of \a frames at \a rate makes once \a sourceTempo is its leader tempo (0: none).
+int clipLengthOf(int frames, int rate, float sourceTempo)
+{
+	Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+	auto* clip = track != nullptr ? dynamic_cast<SampleClip*>(track->createClip(TimePos(0))) : nullptr;
+	if (clip == nullptr) { return -1; }
+	const std::vector<SampleFrame> data(static_cast<std::size_t>(frames), SampleFrame(0.5f, 0.5f));
+	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
+	if (sourceTempo > 0.0f)
+	{
+		clip->setSourceTempo(sourceTempo);
+		clip->setWarpTempoMode(WarpTempoMode::SourceTempo);
+		clip->updateLength();
+	}
+	return clip->length().getTicks();
 }
 
 } // namespace
@@ -135,6 +159,49 @@ private slots:
 			{QStringLiteral("loop_mode"), QStringLiteral("keep_unstretched")}});
 		QVERIFY2(made.ok, qPrintable(made.errorMessage));
 		QCOMPARE(made.result.value(QStringLiteral("length")).toInt(), 14);
+	}
+
+	//! Cluster new-p14-10 (round 2): the prediction must BE the clip's length, not a formula that looks like it.
+	//! The preflight divided in double while SampleClip divides in float, and 125 frames at 1 kHz make 14 ticks
+	//! that way but 13 the other, so an import one tick past the song was accepted. Every cell here checks the
+	//! length a real SampleClip of that buffer takes, that the model answers the same, and - where the command can
+	//! take that tempo - that the last overflowing tick is refused and the exact fit imports at that length.
+	void thePreflightPredictsTheLengthTheClipMakes()
+	{
+		const int rate = 1000;
+		const float projectTempo = static_cast<float>(Engine::getSong()->getTempo());
+		QCOMPARE(projectTempo, static_cast<float>(DefaultTempo));  // the cells below are worked out at 140 bpm
+		struct Cell { int frames; float sourceTempo; int ticks; };
+		// sourceTempo 0 is a project-following clip; 100 is a leader at 100 bpm in a 140 bpm project. 125 and 1000
+		// frames are the cells where double division truncates a tick lower than the float division the clip makes.
+		const Cell cells[] = {{2, 0.0f, 1}, {124, 0.0f, 13}, {125, 0.0f, 14}, {1000, 0.0f, 112},
+			{124, 100.0f, 9}, {125, 100.0f, 10}, {1000, 100.0f, 80}};
+		bool doubleWouldDiffer = false;
+		for (const Cell& cell : cells)
+		{
+			const float framesPerTick = SampleClip::framesPerTickFor(rate, cell.sourceTempo, projectTempo);
+			QVERIFY(framesPerTick > 0.0f);
+			const int predicted = std::max(1, SampleClip::ticksForWindow(cell.frames, framesPerTick));
+			QCOMPARE(predicted, cell.ticks);
+			QCOMPARE(clipLengthOf(cell.frames, rate, cell.sourceTempo), cell.ticks);
+			doubleWouldDiffer = doubleWouldDiffer
+				|| static_cast<int>(static_cast<double>(cell.frames) / framesPerTick) != predicted;
+			// The detector reports no tempo for this fixture, so the command can only be driven at the project's.
+			if (cell.sourceTempo > 0.0f) { continue; }
+			const QString file = m_dir.filePath(QStringLiteral("drift-%1.wav").arg(cell.frames));
+			QVERIFY(browserfixture::writeWave(file, {rate, 1, cell.frames}));
+			const int lastThatFits = static_cast<int>(MaxSongLength) - cell.ticks;
+			const QString before = stateOf();
+			const ControlResult refused = run(QStringLiteral("clip.import_file"), {{QStringLiteral("path"), file},
+				{QStringLiteral("position"), lastThatFits + 1}, {QStringLiteral("loop_mode"), QStringLiteral("keep_unstretched")}});
+			QVERIFY2(!refused.ok, "a clip one tick past the song's limit was imported");
+			QCOMPARE(stateOf(), before);
+			const ControlResult made = run(QStringLiteral("clip.import_file"), {{QStringLiteral("path"), file},
+				{QStringLiteral("position"), lastThatFits}, {QStringLiteral("loop_mode"), QStringLiteral("keep_unstretched")}});
+			QVERIFY2(made.ok, qPrintable(made.errorMessage));
+			QCOMPARE(made.result.value(QStringLiteral("length")).toInt(), cell.ticks);
+		}
+		QVERIFY2(doubleWouldDiffer, "the matrix must hold a cell where double truncation answers a tick short");
 	}
 
 private:

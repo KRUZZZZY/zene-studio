@@ -647,18 +647,37 @@ TimePos SampleClip::sampleLength() const
 }
 
 
-int SampleClip::windowTicksFor(const SampleWindow& window) const
+int SampleClip::ticksForWindow(f_cnt_t frames, float framesPerTick)
 {
-	const auto framesPerTick = clipFramesPerTick();
 	// BUG 6 (cluster new-p12-204): a nonpositive divisor - a source that still
 	// carries a zero rate from somewhere other than a project load - maps to no
 	// length instead of an infinity narrowed to int, which is undefined
 	// behaviour. The same rule leadOutputFramesAt() and restoreState() already
-	// apply to this value.
+	// apply to this value, and clip.import_file's prediction asks here too, so it
+	// cannot answer a different length than the clip gets (cluster new-p14-10).
+	if (framesPerTick <= 0.0f) { return 0; }
+	return static_cast<int>(frames / framesPerTick);
+}
+
+
+float SampleClip::framesPerTickFor(int sampleRate, float sourceTempo, float projectTempo)
+{
+	if (sourceTempo > 0.0f && projectTempo > 0.0f)
+	{
+		// A leader: resample the clip's own music onto the project grid.
+		return Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
+	}
+	return Engine::framesPerTick(sampleRate);
+}
+
+
+int SampleClip::windowTicksFor(const SampleWindow& window) const
+{
+	const auto framesPerTick = clipFramesPerTick();
 	if (framesPerTick <= 0.0f) { return 0; }
 	if (passWarp().empty())
 	{
-		return static_cast<int>(window.length() / framesPerTick);
+		return ticksForWindow(window.length(), framesPerTick);
 	}
 	return passWarp().timelineOffsetAt(window.sourceOut, window.sourceIn, framesPerTick)
 		- passWarp().timelineOffsetAt(window.sourceIn, window.sourceIn, framesPerTick);
@@ -673,8 +692,7 @@ float SampleClip::clipFramesPerTick() const
 		const auto projectTempo = static_cast<float>(Engine::getSong()->getTempo());
 		if (projectTempo > 0.0f)
 		{
-			// A leader: resample the clip's own music onto the project grid.
-			return Engine::framesPerTick(m_sample.sampleRate()) * projectTempo / m_sourceTempo;
+			return framesPerTickFor(m_sample.sampleRate(), m_sourceTempo, projectTempo);
 		}
 	}
 	return Engine::framesPerTick(m_sample.sampleRate());
