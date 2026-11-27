@@ -113,6 +113,42 @@ void RecordToolsTest::oneCompChoiceOnSeveralTracks() {
 	QCOMPARE(run(QStringLiteral("comp.select_group"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("begin"), 0},
 		{QStringLiteral("end"), 384}, {QStringLiteral("lane"), 5}}).errorKind, ControlErrorKind::Refused);
 }
+void RecordToolsTest::aGroupedChoiceNamesOneSource() {
+	// 'kick' is named by id, 'snare' only by the group's edit set.
+	SampleTrack* kick = twoTakeTrack();
+	SampleTrack* snare = twoTakeTrack();
+	VcaGroup* kit = Engine::mixer()->createVcaGroup(QStringLiteral("Kit"));
+	QVERIFY(kit != nullptr);
+	QVERIFY(kit->addEditTrack(snare->id()));
+	const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+	const QJsonArray tracks{control::trackIdOf(kick)};
+	const QJsonObject choice{{QStringLiteral("begin"), 0}, {QStringLiteral("end"), 384}, {QStringLiteral("lane"), 0}};
+	// Both sources named: refused before either track is read, so no composite moves and no undo step appears.
+	QJsonObject bothArgs = choice;
+	bothArgs.insert(QStringLiteral("tracks"), tracks);
+	bothArgs.insert(QStringLiteral("group"), kit->id());
+	const ControlResult both = run(QStringLiteral("comp.select_group"), bothArgs);
+	QCOMPARE(both.errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+	// Each source on its own still names exactly its own set, as ONE undo step.
+	QJsonObject byGroup = choice;
+	byGroup.insert(QStringLiteral("group"), kit->id());
+	QVERIFY2(run(QStringLiteral("comp.select_group"), byGroup).ok, "the group alone was refused");
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});  // the group does not reach it
+	QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth + 1);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QJsonObject byTracks = choice;
+	byTracks.insert(QStringLiteral("tracks"), tracks);
+	QVERIFY2(run(QStringLiteral("comp.select_group"), byTracks).ok, "the explicit tracks alone were refused");
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+}
 void RecordToolsTest::aLoopedTakeBecomesPasses() {
 	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
 	Clip* take = track->createClip(TimePos(192));
