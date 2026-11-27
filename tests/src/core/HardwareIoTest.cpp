@@ -41,7 +41,9 @@
 
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -196,6 +198,12 @@ private slots:
 	 *  a write or an undo refuses rather than read it as empty and store that empty object with its one new
 	 *  entry, which would drop every other device's setup. */
 	void aMalformedSetupStoreIsNeverReplaced();
+
+	/*! A stored bus with a start near INT_MAX, a negative start or a width that is not 1 or 2 makes
+	 *  `start + width` wrap past the range test, so the bus survives loading and its name then reads as
+	 *  a destination no output can carry. The honest buses stay, the others are dropped, and the write
+	 *  path refuses exactly the same bus (cluster new-p10-488). */
+	void aCorruptStoredBusNeverBecomesADestination();
 
 	/*! A restart is required whenever the CONFIGURED output count and the RUNNING
 	 *  device's granted count differ - not only when this very call changed the
