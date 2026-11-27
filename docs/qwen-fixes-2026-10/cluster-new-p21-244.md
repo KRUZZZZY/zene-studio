@@ -125,7 +125,42 @@ and is already registered in `tests/fork-sources.txt:2884`.
 
 ## Self-check
 
-(to be filled from the completion check's output)
+1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
+   `git apply -R logs/fix.patch` EXIT 0, `cmake --build build --target MidiExportTest -j4` EXIT 0
+   (`build-3-without-fix.log`), `ctest -R MidiExportTest` **EXIT 8** (`test-3-without-fix.log`):
+   `***Exception: SegFault` with `Received signal 11 (SIGSEGV) ... address 0x0000000000000000`,
+   stopped at `aStoreClipWithoutAPatternTrackIsSkippedNotReadPastTheEnd`. Restored:
+   `git apply logs/fix.patch` EXIT 0, build EXIT 0 (`build-4-with-fix.log`), `ctest -R MidiExportTest`
+   **EXIT 0** (`test-4-with-fix.log`, `100% tests passed out of 1`). The first RED run
+   (`test-1.log`, EXIT 8) is the same crash with no product change in the tree at all.
+2. **The test is deterministic.** No wall-clock, sleeps, threads, timers or injected timestamps: the
+   state is built synchronously with the product's own APIs (`Track::create`,
+   `PatternStore::createClipsForPattern`), the pattern track is removed by one `track.remove`
+   command, the two facts the case depends on are asserted (`numOfPatterns() == 0`,
+   `numOfClips() == 1`), and `project.export_midi` is called once. The defective read is a
+   null/one-past-the-end dereference, so the same state always reaches it: address `0x0` in all
+   three unfixed runs.
+3. **The fix is at the cause and complete.** Every use of `itr` is accounted for:
+   `plugins/MidiExport/MidiExport.cpp:195` (begin), `:228` (the new guard), `:229` (the dereference),
+   `:275` (the increment) — the increment is only reached when the guard passed, so
+   `itr < end()` and `++itr <= end()`; no path reads or advances a past-the-end iterator. The other
+   two uses of `plists` (`:118` declaration, `:183` push_back) are untouched. `MidiExport` is the
+   only `ExportFilter::tryExport` implementation (`include/ExportFilter.h:96` is the abstract
+   declaration, `plugins/MidiExport/MidiExport.h:83` the only override) and
+   `Song::exportProjectMidi` (`src/core/Song.cpp:3073`) its only product caller, so there is no
+   sibling path of the same family to keep consistent. No header changed; no control command,
+   schema, undo step or command snapshot moved (no `ControlCommands*` file is in the diff).
+4. **No collateral damage.** The guard trips only when a store clip has no corresponding pattern
+   track; wherever the counts agree — every state the GUI maintains, and every fixture in the
+   binary — the loop is byte-identical to before, which the 12 pre-existing tests confirm
+   (`test-2.log` / `test-4-with-fix.log`, EXIT 0), including the pattern-store normal path
+   `aZeroStepPatternExportsWithoutDividingByZero`. No serialisation code changed, so old projects
+   load exactly as before, and a project whose store is inconsistent now exports everything it can
+   place instead of crashing. The check accepts what it cannot place instead of refusing an export
+   that used to succeed.
+5. **ALREADY-FIXED / FALSE-POSITIVE:** not applicable — the verdict is FIXED. Independence of the
+   claim: the same binary, same test, with the only product change removed, crashes inside
+   `MidiExport::tryExport` at `*plists.begin()` (`test-1.log`, `test-3-without-fix.log`).
 
 ## Other findings
 
