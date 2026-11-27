@@ -225,6 +225,24 @@ private slots:
 		}
 		qunsetenv("MIDIDEV");
 	}
+
+	void readerReportsPermanentReadError()
+	{
+		QTemporaryDir tempDir;
+		QVERIFY(tempDir.isValid());
+		qputenv("MIDIDEV", QFile::encodeName(tempDir.path()));
+		resetDevice();
+		pollReventsToReport = POLLIN;
+		const QByteArray warning = "MidiOss: MIDI input read failed (errno "
+			+ QByteArray::number(EISDIR) + "); input is stopped";
+		QTest::ignoreMessage(QtWarningMsg, warning.constData());
+		{
+			TestMidiOss midi;
+			QVERIFY(midi.wait(5000));
+			QCOMPARE(pollCalls.load(), 1);
+		}
+		qunsetenv("MIDIDEV");
+	}
 };
 
 QTEST_APPLESS_MAIN(MidiOssTest)

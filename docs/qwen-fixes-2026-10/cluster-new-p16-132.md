@@ -17,6 +17,8 @@ tight loop.
   surfaces the device error) when revents has POLLERR|POLLHUP|POLLNVAL.
 - `src/core/midi/MidiOss.cpp:300` the `!POLLIN` branch of `MidiOss::run()` now breaks when that is true.
   POLLHUP together with POLLIN still reads the pending bytes first (read then returns 0 and breaks).
+- QA follow-up: a permanent read error also emits a warning before the existing exit; the
+  `readerReportsPermanentReadError` test exercises that path.
 - Seam (separate commit 3de4cfd392): the reader's `poll()` goes through the weak
   `extern "C" zeneOssDevicePoll` (same pattern as `zeneOssDeviceWrite`/`zeneOssDeviceClose`).
 - Reader thread only; nothing on the audio thread changed. No control commands added.
@@ -69,8 +71,8 @@ the logs and fix.patch myself.
   and EOF branches already broke out; the writer (`runWriter`) is a separate thread and not part of this
   bug. Siblings checked: MidiAlsaRaw already handles it (:440); MidiSndio has the same defect and is
   listed under Other findings.
-- No collateral damage: no saved data or project format is touched. The only behaviour change is on
-  POLLERR/POLLHUP/POLLNVAL without POLLIN, where the old code never made progress. POLLHUP with POLLIN
+- No collateral damage: no saved data or project format is touched. Poll error flags without POLLIN now
+  stop the reader, and permanent read errors now produce a warning. POLLHUP with POLLIN
   still reads pending bytes. Normal poll()/read() are unchanged (the hook forwards to ::poll). No limit
   is added.
 - Audio thread: not touched; `run()` is the input reader. The `qWarning` is on that thread, once.

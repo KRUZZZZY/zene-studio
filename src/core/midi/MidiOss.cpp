@@ -311,6 +311,7 @@ void MidiOss::run()
 			{
 				continue;
 			}
+			qWarning( "MidiOss: MIDI input read failed (errno %d); input is stopped", errno );
 			break;
 		}
 		if( n == 0 )
