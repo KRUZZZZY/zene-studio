@@ -159,6 +159,18 @@ script itself was not edited. Base-tree ratchet logs: `logs/gate-file-length-bas
   `tests/upstream-modifications.txt` already covers this inherited test file. `fork-sources`,
   `all-sources-reproduce` and `no-upstream-regression` gates PASS (EXIT=0 each).
 
+### Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-159` →
+EXIT=1, `logs/submit-check-1.log`: `PASS` for "commits on the branch" (commit `583556392c`),
+"working tree clean", "report", "tests added or changed", and the one `FAIL` is
+`gates (feature_check.py)` - the environment failure above, not a gate the repository fails. Every
+ASK item of that run is answered by the five bullets above: the regression's RED/GREEN exit codes,
+determinism, cause and completeness, collateral damage, and the verdict's evidence.
+`feature_check.py`'s own six file-gate rows all PASS when run directly, and its two ratchet rows PASS
+when run directly in this tree and in a base tree; the remaining tool gap (no `lizard` in this lane)
+was closed with a private install, not by editing the gate.
+
 ## Other findings
 
 * `docs/PATCHER-GRAPH.md` §6 still quotes the line counts from the lane that wrote it
