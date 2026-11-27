@@ -1126,6 +1126,7 @@ include/ControlRackSupport.h
 include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
+include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
 include/ControlRoom.h
@@ -1991,6 +1992,7 @@ src/core/ControlRecordingSupport.cpp
 src/core/ControlRegistry.cpp
 src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
+src/core/ControlRenderStaging.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
 src/core/ControlReversibilityTableAction.cpp
@@ -2730,6 +2732,7 @@ tests/src/core/AudioAlsaWriteTest.cpp
 tests/src/core/AudioAnalysisTest.cpp
 tests/src/core/PeakJobsTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
+tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/AudioAutomationToolsTest.cpp
 tests/src/core/AudioBusHandleTest.cpp
 tests/src/core/AudioBurstSupport.h
@@ -2749,6 +2752,7 @@ tests/src/core/AutomationClipTransformTangentTestSupport.h
 tests/src/core/AutomationLaneChildrenTest.cpp
 tests/src/core/AutomationLanesTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
+tests/src/core/AutomationScratchWorkTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BiquadSectionTest.cpp
 tests/src/core/BounceInPlaceTest.cpp
@@ -2759,6 +2763,7 @@ tests/src/core/BandLimitedWaveTest.cpp
 tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/ClipEditsTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
@@ -2880,6 +2885,9 @@ tests/src/core/Lv2StateTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
+# cluster 4056 (BUG 8): the mastering undo reports a removal or write-back it could not
+# complete, instead of answering "undone" over the files it left on disk.
+tests/src/core/MasteringUndoFailureTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
@@ -2979,6 +2987,7 @@ tests/src/core/RemotePluginShmFifoTest.cpp
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/agent-surface-gate.py tests/agent_surface_lib.py tests/control-headless-no-audio-device.py tests/control-headless-project-open.py tests/control-headless-working-directory.py tests/control-link-sync.py tests/control-link-interop.py tests/link_sync_evidence.py tests/control-negative-control.py tests/control-no-audio-device.py tests/control-readiness.py tests/control-reversibility-transcript.py tests/control-session-lifecycle-transcript.py tests/control-session-m1.py tests/control-shutdown.py tests/control-socket-path-safety.py tests/control-stable-ids.py tests/control-warp-commands-transcript.py tests/control_socket_diagnosis.py tests/control_socket_flows.py tests/control_socket_harness.py tests/control-export-settings.py tests/control-commands-snapshot.py tests/control-punch-transcript.py tests/control-recording-recovery.py tests/control-retro-capture.py tests/control-clock-commands.py tests/control-chain-presets.py tests/control-render-presets.py tests/control-vca-commands.py tests/control-pdc-commands.py tests/control-routing-commands.py tests/control-bus-commands.py tests/control-ports-commands.py tests/control-stem-export-verb.py tests/control-plugin-scan-commands.py tests/control-crash-reporter.py tests/control-mastering-commands.py tests/mastering_probe_lib.py tests/control-stem-commands.py tests/stem_commands_lib.py tests/control-pitch-stretch-transcript.py tests/control-session-api-proof.py ; \
 
 tests/src/core/RetroMidiRingTest.cpp
+tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
@@ -3022,6 +3031,7 @@ tests/src/core/SidechainInputsTest.cpp
 # tests/all-sources.txt instead); re-generating is the merge's job, not a lane's,
 # and this gate's own scan (Gate 9) is green with the entries below.
 tests/src/core/SlicerTPlayheadTest.cpp
+tests/src/gui/SlicerTSampleSwapGuiTest.cpp
 tests/src/core/StableTrackIdsTest.cpp
 tests/src/core/StemExportTest.cpp
 tests/src/core/StemExportTestSupport.h
@@ -4045,6 +4055,12 @@ docs/qwen-fixes-2026-10/cluster-Q050-183.1.md
 tests/src/plugins/ZeneRackTest.cpp
 # Q050-224.1: the LV2 worker's alternate-stack proof (a live worker's first work() and a forked overflow).
 tests/src/core/WorkerAltStackTest.cpp
+# Q050-224.2: the crash report's raw frame sequence proven against a real fault (present,
+# bounded, starts at the crash site, survives a fault inside the loader).
+tests/src/core/CrashReporterFramesTest.cpp
+docs/050-features/Q050-224.2.md
+# Q050-224.2 (stage 2/4): verification report with acceptance evidence and self-check.
+docs/qwen-fixes-2026-10/cluster-Q050-224.2.md
 # cluster new-p10-541: BitInvader's loadSettings clamp and refusal regression.
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/core/AudioOssDeviceConfigTest.cpp
@@ -4125,3 +4141,25 @@ tests/ScriptClockQt5JsonIntegerPortCheck.py
 # cluster new-p12-348 (2026-11): a full CLAP note queue must not lose a note-off or choke (fork-NEW regression).
 tests/src/plugins/ClapNoteQueueTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-348.md
+plugins/VstEffect/VstWetDryMix.h
+
+# Cluster ci-d3e29f18fa53a626: the Qt 5 QStringList fill-constructor build regression and its port report.
+tests/ci-d3e29f18-mixer-faders-portability-check.py
+docs/qwen-fixes-2026-10/cluster-ci-d3e29f18fa53a626-port.md
+# cluster new-p10-505: the wide, checked frame total AudioSampleRecorder::createSampleBuffer()
+# sizes its destination with, and its INT_MAX / SIZE_MAX boundaries (fork-NEW test).
+tests/src/core/AudioSampleRecorderTest.cpp
+# cluster new-p15-260-port (round 3): the sampler's stutter continuation is ONE lock-free word (bit 63 the direction,
+# bits 0-62 the frame), and the note start publishes/reads it once - a note can no longer start at one note job's
+# frame with another's direction. This white-box regression compiles the plugin and drives the shipping note-start
+# path through the LMMS_TESTING note-start hook (fork-NEW test).
+tests/src/plugins/SamplerStutterContinuationTest.cpp
+# cluster new-p9-530-port (2026-10): editing an Xpressive output expression raced note
+# initialization - the note path parsed the QByteArray the editor was freeing. The hand-off
+# regression test through the plug-in's own note path, and its report, are fork-NEW.
+tests/src/plugins/XpressiveExpressionHandoffTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-530-port.md
+# cluster new-p12-222 (2026-11): a playback callback longer than the clip window's remainder
+# renders only the window - the plain, looping and first-period-offset paths (fork-NEW regression).
+tests/src/tracks/SampleClipWindowRemainderTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p12-222-port.md

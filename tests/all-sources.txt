@@ -346,6 +346,7 @@ include/ControlRackSupport.h
 include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
+include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
 include/ControlRoom.h
@@ -1544,6 +1545,7 @@ plugins/VstEffect/VstEffectControls.cpp
 plugins/VstEffect/VstEffectControls.h
 plugins/VstEffect/VstSubPluginFeatures.cpp
 plugins/VstEffect/VstSubPluginFeatures.h
+plugins/VstEffect/VstWetDryMix.h
 plugins/WasmEffect/WasmEffect.cpp
 plugins/WasmEffect/WasmEffect.h
 plugins/WasmEffect/WasmEffectControlDialog.cpp
@@ -1961,6 +1963,7 @@ src/core/ControlRegistry.cpp
 src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/ControlRenderStaging.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
 src/core/ControlReversibilityTableAction.cpp
@@ -2855,6 +2858,7 @@ tests/src/core/AudioPortsModelTest.cpp
 tests/src/core/AudioPortsTest.cpp
 tests/src/core/AudioResamplerPoolMemoryTest.cpp
 tests/src/core/AudioResamplerRatioTest.cpp
+tests/src/core/AudioSampleRecorderTest.cpp
 tests/src/core/AudioStretcherTest.cpp
 tests/src/core/AudioTestToneTest.cpp
 tests/src/core/AudioWorkerWakeTest.cpp
@@ -2867,6 +2871,7 @@ tests/src/core/AutomationPreFirstValueTest.cpp
 tests/src/core/AutomationPrepassProofTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationRenderLockTest.cpp
+tests/src/core/AutomationScratchWorkTest.cpp
 tests/src/core/AutomationThinTest.cpp
 tests/src/core/AutomationWriteToEndTest.cpp
 tests/src/core/BandLimitedWaveTest.cpp
@@ -2879,6 +2884,7 @@ tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/CapturePublisherTest.cpp
@@ -2979,6 +2985,7 @@ tests/src/core/ControllerConversionTest.cpp
 tests/src/core/ControllerScriptTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
+tests/src/core/CrashReporterFramesTest.cpp
 tests/src/core/CrashReporterTest.cpp
 tests/src/core/CustomAccessTest.cpp
 tests/src/core/CustomAccessTestParts1.h
@@ -3075,6 +3082,7 @@ tests/src/core/MasteringSequenceTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
 tests/src/core/MasteringTestSupport.h
+tests/src/core/MasteringUndoFailureTest.cpp
 tests/src/core/MathTest.cpp
 tests/src/core/McuSurfaceFeedbackTest.cpp
 tests/src/core/McuSurfaceTest.cpp
@@ -3171,6 +3179,7 @@ tests/src/core/PhaseDSidechainTest.cpp
 tests/src/core/PhaseFChannelScaleTest.cpp
 tests/src/core/PhaseScopeTapTest.cpp
 tests/src/core/PitchTrackCmndBoundary.h
+tests/src/core/PitchTrackShortClipTest.cpp
 tests/src/core/PluginAudioPortsTest.cpp
 tests/src/core/PluginEditorHostTest.cpp
 tests/src/core/PluginHostMetadataTest.cpp
@@ -3234,6 +3243,7 @@ tests/src/core/RenderTaskLifecycleTest.cpp
 tests/src/core/RetroAudioCaptureTest.cpp
 tests/src/core/RetroMidiCaptureCommandsTest.cpp
 tests/src/core/RetroMidiRingTest.cpp
+tests/src/core/RetroTakeDefaultPathTest.cpp
 tests/src/core/ReversibilityContractTest.cpp
 tests/src/core/ReversibilityTestSupport.h
 tests/src/core/ReversibilityUndoDeviceTest.cpp
@@ -3565,6 +3575,7 @@ tests/src/gui/ShellLayoutTest.cpp
 tests/src/gui/ShellTest.cpp
 tests/src/gui/ShortcutsCommandsTest.cpp
 tests/src/gui/ShortcutsPageTest.cpp
+tests/src/gui/SlicerTSampleSwapGuiTest.cpp
 tests/src/gui/SlicerTSliceControlsTest.cpp
 tests/src/gui/StartHubTest.cpp
 tests/src/gui/StemSplitBackgroundTest.cpp
@@ -3624,6 +3635,7 @@ tests/src/plugins/ClapNoteQueueTest.cpp
 tests/src/plugins/ClapTestInstrumentUnitTest.cpp
 tests/src/plugins/CompressorVisualizerTest.cpp
 tests/src/plugins/ConvolutionFftwPlanScopeTest.cpp
+tests/src/plugins/CrossoverEQMuteHistoryTest.cpp
 tests/src/plugins/DelayControlsTest.cpp
 tests/src/plugins/DelayLfoAutomationTest.cpp
 tests/src/plugins/DispersionNonFiniteTest.cpp
@@ -3676,6 +3688,7 @@ tests/src/plugins/ReverbScAllocationTest.cpp
 tests/src/plugins/RnnoiseDenoiserEffectTest.cpp
 tests/src/plugins/RnnoiseHarnessOutputTest.cpp
 tests/src/plugins/SampleRateDependentLadspa.cpp
+tests/src/plugins/SamplerStutterContinuationTest.cpp
 tests/src/plugins/Sf2PlayerFixture.h
 tests/src/plugins/Sf2PlayerRealtimeTest.cpp
 tests/src/plugins/SfizzLeakDetectorTest.cpp
@@ -3714,6 +3727,7 @@ tests/src/plugins/VstEffectControlsTest.cpp
 tests/src/plugins/WatsynParamHandoffTest.cpp
 tests/src/plugins/WatsynSelectedGraphTest.cpp
 tests/src/plugins/WatsynWaveSnapshotTest.cpp
+tests/src/plugins/XpressiveExpressionHandoffTest.cpp
 tests/src/plugins/ZeneRackTest.cpp
 tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
 tests/src/plugins/ZynNoteOffTest.cpp
@@ -3729,6 +3743,7 @@ tests/src/tracks/SampleClipTransientRepeatSafetyTest.cpp
 tests/src/tracks/SampleClipTransientRepeatTest.cpp
 tests/src/tracks/SampleClipWarpModesTest.cpp
 tests/src/tracks/SampleClipWarpTest.cpp
+tests/src/tracks/SampleClipWindowRemainderTest.cpp
 tests/src/tracks/SampleClipWindowTest.cpp
 tests/src/tracks/SamplePatternPassWindowTest.cpp
 tests/src/tracks/TakeLaneCompPlaybackTest.cpp
