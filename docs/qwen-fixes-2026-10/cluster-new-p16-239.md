@@ -67,3 +67,19 @@ By inspection: no new function (the change shrinks one), `StemSplitController.cp
 
 Delegation: Haiku (two starts) ran the green build/ctest and the step-4b revert/red/reapply/green sequence and reported
 exit codes; I read test-1b.log myself and wrote the fix and test. DeepSeek was not used (nothing mechanical left).
+
+## Self-check
+
+- **Red/green:** with the `StemSplitController.cpp` change reverted, `ctest -R StemSplitBackgroundTest` gave EXIT=8
+  (`test-red.log`: state "done" vs "running" at test line 303); with it applied, `ctest -R StemSplit` gave EXIT=0, 3/3
+  passed (`test-green.log`).
+- **Determinism:** no sleeps or timing in the new test. It uses the existing `setPreparationHookForTest` seam
+  (`holdTheWrite()`) to hold the worker, and a synchronous check of the task list right after `splitClipToStems` returns.
+  The hook's own 2 ms poll loop and the `QTRY_*` waits are the existing test's, bounded by timeouts, not assertions on time.
+- **Fix at the cause, callers and siblings:** the cause is `resolveSourceFile` trusting `audioFile()`. Its only caller is
+  `splitClipToStems`; the other path into a job (`stem.job_start` with an agent-supplied `source`) names a file the caller
+  chose on purpose and is unchanged; `preparationEnded` still starts the job on the temp WAV.
+- **Collateral damage:** none to saved data: no state, project format or command changed, and no limit was added. Behaviour
+  change: file-backed clips are now written to a temp WAV on a worker before the job (cancellable, listed in the tasks).
+- **Gates:** `feature_check.py` is refused by the bunny-guard (see Gates above), so the `gates` FAIL in `submit_check.py`
+  is that BLOCKED step, not a finding in my files.
