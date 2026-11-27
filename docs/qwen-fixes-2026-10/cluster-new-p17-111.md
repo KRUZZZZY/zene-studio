@@ -129,6 +129,21 @@ Registration: no new file. `src/core/ModulationLayer.cpp` is already listed in
 `tests/all-sources.txt:3128` (stated at `tests/fork-sources.txt:3027`), and it is not in the fork scope
 the file-length gate measures, so the new slots do not enter that ratchet. Both list gates pass above.
 
+`submit_check.py` (`submit-check-2.log`, EXIT 1) reports:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p17-111.md
+  PASS  tests added or changed - tests/src/core/ModulationLayerTest.cpp
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The one FAIL is `feature_check.py` itself, for the environment reasons above; every gate it would run
+passes when run directly (the eight-row table). This patch cannot make that script's baseline cache
+writable from inside the lane.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
