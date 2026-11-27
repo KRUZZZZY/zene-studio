@@ -150,6 +150,12 @@ an item in any of my three files.
   bunny-guard (output quoted under Gates); every one of the eight gate commands it runs passes when run directly
   (table above). This is the same environment refusal other lanes recorded, e.g.
   `docs/qwen-fixes-2026-10/cluster-2951.md` "Gates". Unverified by the aggregator: nothing beyond that table.
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  new-p16-38` EXIT=1 (`submit-1.log`): PASS `commits on the branch`, PASS `working tree clean`, PASS
+  `report docs/qwen-fixes-2026-10/cluster-new-p16-38.md`, PASS `tests added or changed`; the only FAIL is
+  `gates (feature_check.py)`, for the bunny-guard refusal quoted under Gates, which I cannot repair from inside the
+  lane without editing a gate or working around the guard. Every ASK item it prints is answered in this section with
+  the log it cites.
 
 ## Other findings
 
