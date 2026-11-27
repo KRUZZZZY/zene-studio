@@ -34,7 +34,9 @@ The no-song state is reachable for these commands, not just theoretical:
 
 I did not run a live control client against a startup instance. The crash was observed with the
 headless seam the existing no-song test uses (`Engine::destroy()`), which produces the same null
-`s_song` the startup window has; the stack trace below is from that run, not from reasoning:
+`s_song` the startup window has (before `Engine::init()` the audio engine is null too - `Engine.cpp:71`
+creates it one line before the song at `:72` - and these commands never consult it, because
+`requiresEngine` is false); the stack trace below is from that run, not from reasoning:
 
 ```
 Received signal 11 (SIGSEGV), code SEGV_MAPERR ... accessing address 0x000000000000c74a
