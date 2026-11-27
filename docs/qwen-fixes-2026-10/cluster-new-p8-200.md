@@ -36,3 +36,15 @@ No end-to-end save/reopen of a project was run; the claim rests on the code path
 ## Delegation
 
 Haiku ran the first build and ctest run (build-1/test-1). A second Haiku run (red/green mutant proof) died on an API rate limit after it had reverted the fix; I checked the tree state myself and ran steps 3-7 directly. Reason: the rate limit.
+
+## Self-check
+
+- Red/green: with the product change reverted the test fails (`ctest -R SampleBufferResample` EXIT=8, test-2.log: `'output->audioFile().isEmpty()' returned FALSE`); with it restored it passes (EXIT=0, test-3.log). See Commands above.
+- Deterministic: the test builds a 4096-frame zero buffer in memory with a fixed rate and file name `source.wav` and asserts on the returned buffer; no timers, sleeps, threads or file I/O.
+- Cause and siblings: `resampleBuffer` is the only function in `src/core/SampleBufferResample.cpp` that creates a transformed buffer; its pass-through returns (`:69-72`) return the unchanged input, whose file path is still correct. Other callers (`src/core/ControlStemSource.cpp:130`, the render-queue call recorded in docs/qwen-fixes-2026-10/cluster-new-p10-347.md) only consume the returned buffer, so none relied on the stale path.
+- Collateral: old projects load as before: `SampleClip.cpp:1100` loads `data` when `src` is empty, and file-backed clips whose buffer is not resampled still write `src` as before. No saved format, limit or command changed (no product change in this session).
+- ALREADY-FIXED evidence: `src/core/SampleBufferResample.cpp:90-92`, `include/Sample.h:109`, `src/core/SampleClip.cpp:1031-1036`, commit 8077b2a143 (ancestor of HEAD).
+
+## Other findings
+
+None.
