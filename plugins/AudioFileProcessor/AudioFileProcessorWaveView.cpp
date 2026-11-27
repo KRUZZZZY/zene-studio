@@ -67,6 +67,11 @@ int AudioFileProcessorWaveView::range() const
 	return m_to - m_from;
 }
 
+bool AudioFileProcessorWaveView::hasSampleFrames() const
+{
+	return m_sample->sampleSize() > 0;
+}
+
 AudioFileProcessorWaveView::AudioFileProcessorWaveView(QWidget* parent, int w, int h, Sample const* buf,
 	knob* start, knob* end, knob* loop) :
 	QWidget(parent),
@@ -84,7 +89,7 @@ AudioFileProcessorWaveView::AudioFileProcessorWaveView(QWidget* parent, int w, i
 	m_reversed(false),
 	m_framesPlayed(0),
 	m_animation(ConfigManager::inst()->value("ui", "animateafp").toInt()),
-	m_sampleThumbnail(*buf)
+	m_sampleThumbnail(buf->sampleSize() > 0 ? SampleThumbnail{*buf} : SampleThumbnail{})
 {
 	setFixedSize(w, h);
 	setMouseTracking(true);
@@ -210,6 +215,20 @@ void AudioFileProcessorWaveView::paintEvent(QPaintEvent * pe)
 
 	const QRect graph_rect(s_padding, s_padding, width() - 2 * s_padding, height() - 2 * s_padding);
 	const auto frames = range();
+
+	// Cluster new-p9-572: a zero-frame sample leaves m_to == m_from, so the visible range is
+	// empty and every ratio below divides by zero - the NaN that came out of it was converted to
+	// an int marker column. There is nothing to point at: the columns stay on the left edge, out
+	// of reach of pointerCloseToStartEndOrLoop(), and the panel is drawn without a waveform.
+	if (frames <= 0)
+	{
+		m_startFrameX = graph_rect.x();
+		m_endFrameX = graph_rect.x();
+		m_loopFrameX = graph_rect.x();
+		paintSampleCaption(p);
+		return;
+	}
+
 	m_startFrameX = graph_rect.x() + (m_sample->startFrame() - m_from) *
 						double(graph_rect.width()) / frames;
 	m_endFrameX = graph_rect.x() + (m_sample->endFrame() - m_from) *
@@ -281,6 +300,11 @@ void AudioFileProcessorWaveView::paintEvent(QPaintEvent * pe)
 		}
 	}
 
+	paintSampleCaption(p);
+}
+
+void AudioFileProcessorWaveView::paintSampleCaption(QPainter& p)
+{
 	QLinearGradient g(0, 0, width() * 0.7, 0);
 	const QColor c(16, 111, 170, 180);
 	g.setColorAt(0, c);
@@ -346,6 +370,15 @@ void AudioFileProcessorWaveView::updateGraph()
 	m_last_amp = m_sample->amplification();
 
 	m_graph.fill(Qt::transparent);
+
+	// Cluster new-p9-572: with no frames, sampleStart/sampleEnd below are 0/0, and
+	// SampleThumbnail::visualize turns that NaN ratio into an int column. An empty graph is the
+	// whole picture for a sample with no frames.
+	if (!hasSampleFrames())
+	{
+		return;
+	}
+
 	QPainter p(&m_graph);
 	p.setPen(QColor(255, 255, 255));
 
@@ -398,6 +431,13 @@ void AudioFileProcessorWaveView::zoom(const bool out)
 
 void AudioFileProcessorWaveView::slide(int px)
 {
+	// Cluster new-p9-572: the empty sample has no visible range to slide over, and the clamp below
+	// would get its lower bound (start + 1) above its upper bound (sampleSize() == 0).
+	if (!hasSampleFrames())
+	{
+		return;
+	}
+
 	const double fact = qAbs(double(px) / width());
 	auto step = range() * fact * (px > 0 ? 1 : -1);
 
@@ -421,6 +461,13 @@ void AudioFileProcessorWaveView::slideSamplePointByPx(Point point, int px)
 
 void AudioFileProcessorWaveView::slideSamplePointByFrames(Point point, long frameOffset, bool slideTo)
 {
+	// Cluster new-p9-572: a zero-frame sample has no ratio for the offset, so the division below
+	// would hand NaN to the marker's model, which does not clamp it.
+	if (!hasSampleFrames())
+	{
+		return;
+	}
+
 	knob * a_knob = m_startKnob;
 	switch(point)
 	{
@@ -541,6 +588,13 @@ void AudioFileProcessorWaveView::knob::slideTo(double v, bool check_bound)
 
 float AudioFileProcessorWaveView::knob::getValue(const QPoint & p)
 {
+	// Cluster new-p9-572: the step is scaled by the visible range over the sample size, which is
+	// 0/0 for a zero-frame sample. A knob with no frames under it does not move.
+	if (m_waveView && !m_waveView->hasSampleFrames())
+	{
+		return model()->value();
+	}
+
 	const double dec_fact = ! m_waveView ? 1 :
 		static_cast<double>(m_waveView->m_to - m_waveView->m_from) / m_waveView->m_sample->sampleSize();
 	const float inc = Knob::getValue(p) * dec_fact;
