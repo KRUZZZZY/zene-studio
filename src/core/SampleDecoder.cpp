@@ -105,10 +105,16 @@ auto oggVorbisCallbacks() -> const ov_callbacks&
 	return s_callbacks;
 }
 
+//! The most frames one ov_read_float call is asked for. ov_read_float takes an int, so asking for the
+//! whole length of a long file (more than INT_MAX frames) narrowed to a wrong or negative request.
+//! libvorbisfile hands back at most one decoded block per call anyway.
+constexpr std::int64_t MaxOggReadFrames = 4096;
+
 //! Reads from an Ogg Vorbis file. ov_read_float hands back PLANAR data: output[c][i] is channel
 //! c's i-th frame. The test seam makes the next read report an error, the way a corrupt file does.
 auto oggReadFloat(OggVorbis_File* file, float*** output, std::int64_t length) -> long
 {
+	length = std::min(length, MaxOggReadFrames);
 #ifdef LMMS_TESTING
 	if (s_failNextOggReadForTesting.exchange(false)) { return -1; }
 	if (length > s_oggLargestReadRequestForTesting.load(std::memory_order_relaxed))
