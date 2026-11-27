@@ -217,13 +217,21 @@ void MidiClipView::transposeSelection()
 	int semitones = QInputDialog::getInt(this, tr("Transpose"), tr("Semitones to transpose by:"),
 		/*start*/ 0, /*min*/ -lowest, /*max*/ (NumKeys - 1 - highest));
 
+	transposeClips(selection, semitones);
+}
+
+
+
+
+void MidiClipView::transposeClips(QVector<ClipView*> clipvs, int semitones)
+{
 	if (semitones == 0) { return; }
 
 	// TODO make this not crash
 	// Engine::getSong()->addJournalCheckPoint();
 
 	QSet<Track*> m_changedTracks;
-	for (ClipView* clipview: selection)
+	for (ClipView* clipview: clipvs)
 	{
 		auto mcv = qobject_cast<MidiClipView*>(clipview);
 		if (!mcv) { continue; }
