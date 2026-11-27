@@ -171,9 +171,9 @@ Steps 2, 4, 6 and 8 are the trail this fix went through; 21 is the family's fina
 | 24 | `git apply --check -R logs/fix.patch` (the patch matches the committed tree) | `patch-check.log` - `PATCH_MATCHES_COMMITTED_TREE_EXIT=0` | 0 |
 | 25 | `python3 <5039 lane>/logs/validate-proof.py logs/proof.json <worktree>` (the proof manifest's key sets, commit and screenshot sha256) | `validate-proof-final.log` - `RESULT: PASS` | 0 |
 
-`logs/proof.json` names commit `0f2b0e72ed141270ea32e8fd11798cef1fafef07` (the docs-citation correction on top of
-`fa783e337ecb004dd64852fe259186f03e5a7c4b`, which holds the product code), the regression test with its red and
-green exits, and the screenshot with its sha256.
+`logs/proof.json` names this branch's tip at the end of the session (the chain `fa783e337ecb...` - the product
+code - plus the report corrections on top of it), the regression test with its red and green exits, and the
+screenshot with its sha256.
 
 ## Other findings
 
