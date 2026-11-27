@@ -254,6 +254,27 @@ void RecordToolsTest::theMetronomesOptions() {
 	QCOMPARE(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 2.00000001}}).errorKind,
 		ControlErrorKind::InvalidArgs);
 }
+void RecordToolsTest::aNonFiniteMetronomeLevelIsRefused() {
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.5}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// NaN is neither below 0 nor above 2, so the range check passed it and the call answered success
+	// having stored a level the caller never asked for. It is not a level: refused like any other
+	// value outside 0..2, and the stored one is left as it was.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::quiet_NaN()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// Both infinities are outside 0..2 and were already refused; they stay refused.
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(run(QStringLiteral("transport.metronome_options"),
+		{{QStringLiteral("level"), -std::numeric_limits<double>::infinity()}}).errorKind, ControlErrorKind::InvalidArgs);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+	// A refused call records no undo step: one undo of the next real change is back at this level.
+	QVERIFY(run(QStringLiteral("transport.metronome_options"), {{QStringLiteral("level"), 0.25}}).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.25f);
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(metronomeoptions::options().level, 0.5f);
+}
 void RecordToolsTest::punchHereRefusesAMissingEdge() {
 	const QJsonObject before = run(QStringLiteral("transport.punch_get_state")).result;
 	const ControlResult missing = run(QStringLiteral("transport.punch_here"), {});
