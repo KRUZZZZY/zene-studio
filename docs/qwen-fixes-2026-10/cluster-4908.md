@@ -122,6 +122,9 @@ bash tests/file-length-gate.sh --check       # EXIT=0 (gate-file-length.log):
                                              # "PASS (check mode: no regressions; baseline not written)"
 python3 .../qwen/feature_check.py <worktree> # EXIT=1, script cannot build its base cache
                                              # (gates-1.log) — environment, detailed in Self-check
+python3 .../qwen/submit_check.py <worktree> 4908
+                                             # EXIT=1 (submit-1.log): PASS commits, PASS clean tree,
+                                             # PASS report, PASS tests/claim-only, FAIL gates
 ```
 
 The branch changes no source file, so neither ratchet can report a new item in
@@ -179,6 +182,24 @@ The branch changes no source file, so neither ratchet can report a new item in
    the complexity gate was measured with a scratch venv under the log folder —
    no gate script, limit or baseline was edited. This row needs the queue to
    seed the base cache (or the submission run outside the lane jail).
+
+   `submit_check.py` therefore reports exactly one FAIL, this row, and no other
+   (submit-1.log, exit 1):
+
+   ```text
+   PRE-SUBMIT CHECK for 4908
+     PASS  commits on the branch
+     PASS  working tree clean
+     PASS  report docs/qwen-fixes-2026-10/cluster-4908.md
+     PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+     FAIL  gates (feature_check.py)
+   ```
+
+   There is no fix available from inside a lane: seeding requires a writable
+   `qwen/gate-baselines/` and an allowed `git checkout --detach`, and writing
+   the JSON by hand would be fabricating gate data. The queue action is to
+   pre-compute `gate-baselines/23cd3568d9a36b46186ada831ed4f536e29749f2.json`
+   (or run the gate outside the jail).
 
 ## Other findings
 
