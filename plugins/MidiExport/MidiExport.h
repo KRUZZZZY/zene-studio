@@ -87,7 +87,9 @@ public:
 private:
 	void writeMidiClip(MidiNoteVector &midiClip, const QDomNode& n,
 				int base_pitch, double base_volume, int base_time);
-	void writeMidiClipToTrack(MTrack &mtrack, MidiNoteVector &nv);
+	//! The note events of one clip in file ticks. False when a position has no file tick at all
+	//! (see toFileTicks in MidiExport.cpp): the export is then refused, never written wrapped.
+	bool writeMidiClipToTrack(MTrack &mtrack, MidiNoteVector &nv);
 	void writePatternClip(MidiNoteVector &src, MidiNoteVector &dst,
 				int len, int base, int start, int end);
 	void processPatternNotes(MidiNoteVector &nv, int cutPos);
@@ -95,7 +97,8 @@ private:
 	//! Name, program change and channel of one instrument track (see docs/050-features/Q050-020.md).
 	static void beginInstrumentTrack(MTrack &mtrack, InstrumentTrack *track);
 	//! Track 0: the session's tempo map, written by the same code as interchange.smf_export.
-	static void writeConductor(MTrack &mtrack, int globalTempo);
+	//! False when an event's tick has no file tick: the export is then refused, never wrapped.
+	static bool writeConductor(MTrack &mtrack, int globalTempo);
 
 	void error();
 

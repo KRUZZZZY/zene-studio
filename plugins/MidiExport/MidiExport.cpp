@@ -111,7 +111,8 @@ ExportOutcome MidiExport::tryExport(const TrackContainer::TrackList &tracks,
 
 	{
 		MTrack conductor;
-		writeConductor(conductor, tempo);
+		// A refused track is not written at all: chunkOk stays false and the file is Incomplete.
+		chunkOk = chunkOk && writeConductor(conductor, tempo);
 		writeChunk(conductor);
 	}
 
@@ -158,7 +159,7 @@ ExportOutcome MidiExport::tryExport(const TrackContainer::TrackList &tracks,
 
 			}
 			processPatternNotes(midiClip, INT_MAX);
-			writeMidiClipToTrack(mtrack, midiClip);
+			chunkOk = chunkOk && writeMidiClipToTrack(mtrack, midiClip);
 			writeChunk(mtrack);
 		}
 
@@ -264,7 +265,7 @@ ExportOutcome MidiExport::tryExport(const TrackContainer::TrackList &tracks,
 				}
 
 				processPatternNotes(nv, pos);
-				writeMidiClipToTrack(mtrack, nv);
+				chunkOk = chunkOk && writeMidiClipToTrack(mtrack, nv);
 
 				// next pattern track
 				++itr;
@@ -321,7 +322,27 @@ void MidiExport::beginInstrumentTrack(MTrack &mtrack, InstrumentTrack *track)
 
 
 
-void MidiExport::writeConductor(MTrack &mtrack, int globalTempo)
+namespace
+{
+
+/*! The file tick of a LMMS tick position, or false when the position has no encoding at all: an
+ *  event's absolute tick is 32 bits (interchange::SmfMaxFileTicks, the reader's own bound), and ten
+ *  file ticks per LMMS tick make 429,496,729 the last writable position. 64-bit throughout, so
+ *  neither the scale nor `time + duration` can overflow before the range is checked - the same
+ *  checked conversion src/core/SmfInterchange.cpp makes for the conductor-only writer, whose
+ *  uint32_t narrowing wrapped a tick near the ceiling and every delta after it. */
+bool toFileTicks(qint64 lmmsTicks, uint32_t* fileTick)
+{
+	const qint64 ticks = lmmsTicks * qint64(interchange::SmfTicksPerLmmsTick);
+	if (lmmsTicks < 0 || ticks > qint64(interchange::SmfMaxFileTicks)) { return false; }
+	*fileTick = uint32_t(ticks);
+	return true;
+}
+
+} // namespace
+
+
+bool MidiExport::writeConductor(MTrack &mtrack, int globalTempo)
 {
 	Song* song = Engine::getSong();
 	const TempoMapTimeSignature signature{
@@ -331,23 +352,30 @@ void MidiExport::writeConductor(MTrack &mtrack, int globalTempo)
 	const auto events = interchange::exportEvents(song->tempoMap().map(), globalTempo, signature, nullptr);
 	for (const auto& event : events)
 	{
-		const uint32_t tick = uint32_t(event.tick) * interchange::SmfTicksPerLmmsTick;
+		uint32_t tick = 0;
+		// A position the file cannot carry refuses the whole export: nothing wrapped is written.
+		if (!toFileTicks(event.tick, &tick)) { return false; }
 		if (event.hasTimeSignature) { mtrack.addTimeSignature(event.numerator, event.denominator, tick); }
 		if (event.hasTempo) { mtrack.addTempo(event.tempo, tick); }
 	}
+	return true;
 }
 
 
 
-void MidiExport::writeMidiClipToTrack(MTrack &mtrack, MidiNoteVector &nv)
+bool MidiExport::writeMidiClipToTrack(MTrack &mtrack, MidiNoteVector &nv)
 {
 	for (const auto& note : nv)
 	{
 		// LMMS ticks are 1/48 beat, the file's are 1/480: exact integer scaling, no rounding.
-		constexpr uint32_t scale = interchange::SmfTicksPerLmmsTick;
-		mtrack.addNoteTicks(note.pitch, note.volume, uint32_t(note.time) * scale,
-			uint32_t(note.time + note.duration) * scale);
+		uint32_t start = 0;
+		uint32_t end = 0;
+		// `time + duration` in 64 bits: as an int the sum overflows before the scale is applied.
+		if (!toFileTicks(note.time, &start)
+			|| !toFileTicks(qint64(note.time) + note.duration, &end)) { return false; }
+		mtrack.addNoteTicks(note.pitch, note.volume, start, end);
 	}
+	return true;
 }
 
 
