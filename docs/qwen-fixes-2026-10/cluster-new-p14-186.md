@@ -52,7 +52,15 @@ EXIT=8 only because MixerStripFeaturesTest is not a built target (Not Run); Mixe
 
 ## Self-check
 
-(See the completion check output; answered below.)
+- **Fails reverted, passes fixed:** 4b table above: reverted, `ctest -R '^ConsoleStripTest$'` EXIT=8
+  (`test-revert2.log`); re-applied, EXIT=0 (`test-reapply2.log`).
+- **Deterministic:** no clocks, sleeps or threads. It drives `applyChannelEq` directly on `channel(3)` with a
+  fixed 0.5 DC block then an all-zero block and requires exact 0.f output; the engine's audio device is stopped by `initTestCase`.
+- **Cause and siblings:** `m_eqState` is only used by `applyChannelEq` (`MixerStrip.cpp:131`) and written
+  by the test helper `stripRms` (`tests/src/core/ConsoleStripTest.cpp:128`, which zeroes it by hand). `reset()` has two
+  callers: `Mixer::clearChannel` (`Mixer.cpp:2637`, test pass 1) and direct calls (pass 0). `load()` is a setter of models only and is not a reset path.
+- **Collateral:** `reset()` only runs on clear/reset paths; it writes zeros to a 24-float array. No file format, no
+  limit, no check added; saved projects load through `load()`, which is untouched.
 
 ## Other findings
 
