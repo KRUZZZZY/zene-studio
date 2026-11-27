@@ -1064,6 +1064,14 @@ void RemotePlugin::processErrored( QProcess::ProcessError err )
 bool RemotePlugin::reportRefusedChannelCounts()
 {
 	if (!m_refusalPending.exchange(false)) { return false; }
+	if (m_refusedCountsMalformed.load())
+	{
+		// There is no count to print: the argument was not an integer, so quoting the
+		// numbers would report a request the client never made.
+		qWarning() << "RemotePlugin: remote client sent a channel-count message with an argument that is"
+			<< "not a complete integer - refusing the request and marking the plugin as failed";
+		return true;
+	}
 	qWarning() << "RemotePlugin: remote client reported an out-of-range channel count"
 		<< m_refusedInCount.load() << "in /" << m_refusedOutCount.load()
 		<< "out - refusing the request and marking the plugin as failed";
@@ -1170,16 +1178,25 @@ bool RemotePlugin::processMessage( const message & _m )
 			// negative count wrapped it (-1 -> 65535) and no upper bound stopped
 			// an oversized one, and the shared block is sized from these counts.
 			// Refuse anything outside the range a buffer can hold instead.
-			const auto inCount = _m.getInt(0);
-			const auto outCount = _m.getInt(1);
+			//
+			// Reading a count is part of the protocol too: atoi() read "x" as 0,
+			// "3x" as 3 and had undefined behaviour outside int's range, so a
+			// malformed report reached the ports model as a count the client never
+			// sent ("x"/2 was applied as 0 input planes, which is a legal report;
+			// "x"/x was only stopped by the model's own refusal of 0/0) and nothing
+			// marked it malformed.
+			int inCount = 0;
+			int outCount = 0;
+			const auto countsAreIntegers = _m.intArgument(0, inCount) && _m.intArgument(1, outCount);
 			const auto outOfRange = [](int count)
 			{ return count < 0 || count > MaxChannelsPerAudioBuffer; };
-			if (outOfRange(inCount) || outOfRange(outCount))
+			if (!countsAreIntegers || outOfRange(inCount) || outOfRange(outCount))
 			{
 				// Realtime rule: no log here, since this can run on the audio thread (process() pumps
 				// messages while it waits for the client). The refusal is recorded and reported later.
 				m_refusedInCount.store(inCount);
 				m_refusedOutCount.store(outCount);
+				m_refusedCountsMalformed.store(!countsAreIntegers);
 				m_refusalPending.store(true);
 				m_deferredWork.store(true);
 				// The refusal is a coordinated protocol outcome, not only a diagnostic. The client stores
