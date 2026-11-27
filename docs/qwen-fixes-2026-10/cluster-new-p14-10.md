@@ -143,6 +143,24 @@ Notes on the two environment failures (both outside the repository, neither work
   unaffected because its arithmetical length is unchanged. Old projects load through the same path as before - no
   product code that reads saved data is touched.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable - the verdict is REAL, shown by the pre-fix run above.
+- **Gates and the completion check.** The installed `feature_check.py` cannot run here: its baseline cache lives on
+  a read-only mount and its own `git checkout --detach` is refused by the lane guard (`gates-1.log` EXIT 1,
+  `gates-2.log` EXIT 1). The equivalent run with a writable cache and `lizard` on `PYTHONPATH` printed all eight
+  rows PASS, `RESULT: PASS`, EXIT 0 (`gates-5.log`). The installed `submit_check.py` therefore ends with exactly one
+  FAIL, the gates row it computes from that same refusal (`submit-2-installed.log`: everything else PASS, EXIT 1);
+  the same check run from a writable copy of the tool, where the gate can write its base listing, is
+  `submit-3.log`.
+- **Sibling commands in the changed file.** `src/core/ControlCommandsClipImportFile.cpp` registers two ids:
+  `clip.import_file` (changed: only its length prediction, no schema, no id, no undo-step change) and
+  `clip.source_get_state` (read-only, untouched - it reports the clip's detected values and length and refuses
+  nothing, so a shorter-than-a-tick refusal cannot reach it).
+
+## Proof manifest
+
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-10.r1/logs/proof.json` names unit `new-p14-10`, this worktree,
+commit `e9e860a9f511c4a7f4fe12435a514690c5978d01` (the product code and the test above) and the regression-test
+artifact: `tests/src/core/ClipImportSongLimitTest.cpp`, `anAudioFileShorterThanATickAtTheSongEndIsRefused`,
+`red_exit` 8 and `green_exit` 0 with their commands.
 
 ## Other findings
 
