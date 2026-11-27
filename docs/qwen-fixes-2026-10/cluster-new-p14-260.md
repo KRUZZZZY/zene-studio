@@ -172,10 +172,11 @@ has `src/core/RemotePlugin.cpp  declared divergence -> cluster new-p14-260 (BUG 
   `debugMessageDuringPeriodDoesNotAllocate`, and the E2E realtime test). No model, undo step or
   command is touched; no command was added, so `commands_snapshot.json` cannot move, and this
   diff touches no `ControlCommands*` file, so there are no sibling commands to reconcile.
-- **Verdict evidence (REAL, not ALREADY-FIXED).** On the code as committed before this change
-  `processFinished()` ended at `invalidate()` without touching `m_failed`
-  (`src/core/RemotePlugin.cpp:1012-1047` in `b68322a9e^`), and the RED run above (EXIT 8) is that
-  code's behaviour, executed.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or contract.** Not applicable —
+  the verdict is **REAL, FIXED**. The evidence that it is real rather than already fixed: on the
+  code as committed before this change, `processFinished()` ended at `invalidate()` without
+  touching `m_failed` (`src/core/RemotePlugin.cpp:1012-1047` in `b68322a9e^`), and the RED run above
+  (EXIT 8, `'plugin.failed()' returned FALSE`) is that code's behaviour, executed.
 
 ## Other findings (not fixed here)
 
