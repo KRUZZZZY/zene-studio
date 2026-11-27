@@ -74,13 +74,48 @@ FAIL!  : MidiClipLinkedEditTest::aHeadTrimmedLinkedClipLeavesThePeerWindowAlone(
 
 No product code was changed in this job. `git status --porcelain` was empty after the restore.
 
-## Gates
+## Gates (BLOCKED by the lane guard, not by this change)
 
-See `## Self-check` below for the feature_check exit code and table.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/07-feature-check.log 2>&1`
+gave EXIT=1 before it printed any table. The script's own baseline step was refused:
+```
+bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12).
+subprocess.CalledProcessError: Command '['git', '-C', '.../gate-baselines/tree', 'checkout', '-q', '--detach', '23cd...
+```
+The run rules say a refused command stops that step and is not worked around, so no gate table exists
+for this job. This job changes no product, test or registration file (only this report), so no gate
+input differs from the branch base `23cd3568d9`.
 
 Delegation: Haiku ran the green, red and green build/test cycle and reported the exit codes and FAIL
 lines. I checked them myself in the logs (`guard-removal.patch`, the ctest tails, the FAIL! lines).
 No Sonnet or DeepSeek work was needed: there was no product change and no new test to write.
+
+## Self-check
+
+`submit_check.py <worktree> review-4218c1e30 > logs/08-submit-check.log` gave EXIT=1. Its only FAIL is
+`gates (feature_check.py)`, which the guard refusal above blocks. Answers to its questions:
+
+- **Fails with the fix reverted, passes with it:** the fix is commit `64e8de296d`, already on the branch.
+  Removing its trim guard (`logs/guard-removal.patch`, which removes only `MidiClipView.cpp:485`) gives
+  ctest EXIT=8 (`04-test-red.log`, 3 FAIL!, notes 0 vs 2). As the code stands, and again after
+  `git apply -R` (EXIT=0), ctest gives EXIT=0 (`02-test-green.log`, `06-test-green2.log`, 1/1 passed).
+- **Deterministic:** the trim tests call `MidiClipView::bulkClearNotesOutOfBounds` synchronously, then
+  `QCoreApplication::processEvents()`. The knife test uses synthetic `QTest::mousePress/mouseRelease`
+  at fixed widget coordinates. Note positions and lengths are fixed tick values. There are no sleeps
+  or `qWait`. The only timers (`MidiClipLinkedEditTest.cpp:114`, `:139`) belong to the context-menu
+  helper `openContextMenuAndTrigger`, which the linked trim/split tests above do not use. The 1500 ms
+  one is a safety close for a popup, not a timing assertion.
+- **At the cause and complete:** the cause is a clone's `clearNotes()` → `notesChanged()` →
+  `mirrorContent()` (`MidiClip.cpp:183-187`, `:274-287`). Both clone-then-clear callers are covered:
+  trim at `MidiClipView.cpp:485`, and the destructive split at `:1030`, whose linked case returns
+  early at `:1022` into `ClipView::splitClip` (`ClipView.cpp:1599-1625`, no clear). The other
+  `clearNotes()` callers are `ClipLinks.cpp:193` (`writeContent`, inside `g_mirrorDepth`),
+  `LinkedClipEdits.cpp:62` (`adoptTrimmedContent`, the intended peer write) and
+  `ControlChordSupport.cpp:456`. None of them clears a temporary linked clone.
+- **No collateral damage:** this job changes no product code. The existing fix only scopes a
+  suspension around temporary clones. Load and save paths and explicit-clear mirroring are untouched.
+- **ALREADY-FIXED evidence:** `src/gui/clips/MidiClipView.cpp:485`, `:1022`, `:1030`;
+  `src/core/ClipLinks.cpp:213-219`; commit `64e8de296d` (an ancestor of HEAD).
 
 ## Other findings
 
