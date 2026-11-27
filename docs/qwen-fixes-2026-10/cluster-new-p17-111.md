@@ -179,7 +179,16 @@ Registration: no new file. `src/core/ModulationLayer.cpp` is in `tests/fork-sour
   `FAIL gates (feature_check.py)`, which is the environment limit described above and not this
   patch: the mount is read-only (touch EXIT 1) and the checkout the script runs there is refused by
   the git shim (exit 97). The eight gate rows that FAIL is computed from were run directly, all
-  EXIT 0.
+  EXIT 0. The table it printed (`submit-check-1.log`, EXIT 1):
+
+  ```
+    PASS  commits on the branch
+    PASS  working tree clean
+    PASS  report docs/qwen-fixes-2026-10/cluster-new-p17-111.md
+    PASS  tests added or changed - tests/src/core/ModulationLayerTest.cpp
+    FAIL  gates (feature_check.py)
+  RESULT: FAIL - 1 item(s) to fix before submitting
+  ```
 
 ## Other findings
 
