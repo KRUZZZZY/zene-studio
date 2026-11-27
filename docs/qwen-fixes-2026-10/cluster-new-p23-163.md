@@ -35,7 +35,7 @@ The clamp did not arrive as a later repair: `processOutEventAt` was written with
 
 - `git log -S 'numeric_limits<std::uint32_t>::max()' -- src/core/midi/MidiJack.cpp` lists one commit,
   `d92e543437` ("0.5.0 catch-up wave 1: engine gaps and the open fixes"), which is also the commit
-  `git blame -L 239,239` attributes the line to.
+  `git blame -L 228,245 src/core/midi/MidiJack.cpp` attributes line 239 to.
 - In the earlier W4 feature commit `6cd04161e6` the file is 267 lines and has no `processOutEventAt`
   (`git show 6cd04161e6:src/core/midi/MidiJack.cpp` writes every queued message at frame 0). No state of
   this branch ever contained an unclamped negative-to-uint32 cast at this site, so "ALREADY-FIXED" would
@@ -96,7 +96,7 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-163.r1/logs`.
 | `ctest -R 'MidiJackOutScheduleTest|MidiOutTimingTest' --output-on-failure` (from `build/tests`) | 0 | `test-1.log`; `100% tests passed out of 2`, `Total Test time (real) = 0.61 sec`, `TEST_EXIT=0`. Registration 162 `MidiOutTimingTest` and 310 `MidiJackOutScheduleTest` both `Passed`. |
 | `./MidiJackOutScheduleTest -v1` (from `build/tests`) | 0 | `test-2.log`; `Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 1ms`, `RUN_EXIT=0`. `quitFlagIsAtomic` passes rather than skipping, so this binary has `LMMS_HAVE_JACK`. |
 | `g++ -std=c++20 -O2 -Wall -Wextra -I <worktree>/include scratch-frame-check.cpp -o scratch-frame-check` (in the log folder), then `./scratch-frame-check` | 0, 0 | `frame-check-build.log`; `COMPILE_EXIT=0`, `RUN_EXIT=0`, output quoted above. |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-2.log`; `RESULT: PASS`, `GATE_EXIT=0`, with this report counted (`1 changed files`). All eight rows PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`); the two ratchets report "no new item in your files". The first run (`gate-1.log`, same result, `0 changed files`) preceded the report. |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-2.log`; `RESULT: PASS`, `GATE_EXIT=0`, with this report counted (`1 changed files`). All eight rows PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`); the two ratchets report "no new item in your files". The first run (`gate-1.log`, same result, `0 changed files`) preceded the report. The wording-only commits after `gate-2.log` touch this report only; `tests/fork-sources-gate.sh` scans `src/`, `include/`, `plugins/`, `tests/`, `tools/` and `modules/`, so no gate reads this file. |
 
 No RED/GREEN pair exists because there is no product change: the packet is this report alone. The
 procedure's step 4b (revert the product diff, rebuild, expect a failing test) has nothing to revert.
