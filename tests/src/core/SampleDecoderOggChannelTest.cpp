@@ -136,7 +136,7 @@ private slots:
 	void oggReadRequestsAreBounded()
 	{
 		const QString file = path(QStringLiteral("bounded.ogg"));
-		if (!writeStereoLevels(file, Ogg, Rate * 2)) { QSKIP("this libsndfile cannot write Ogg Vorbis"); }
+		QVERIFY2(writeStereoLevels(file, Ogg, Rate * 2), "the Ogg Vorbis fixture is written");
 
 		SampleDecoder::resetOggLargestReadRequestForTesting();
 		const auto decoded = SampleDecoder::decodeOggVorbisOnlyForTesting(file);
