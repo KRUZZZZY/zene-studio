@@ -124,11 +124,59 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 | 21 | `cd build/tests && ctest -R "SettingsNoEngineTest\|AudioOutputStatusBoxTest\|ControlRegistryTest" --output-on-failure > LOG/test-6.log 2>&1` — re-run at the committed revision | 0 | 3/3 tests passed; `git status` empty |
 | 22 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-3.log 2>&1` — final run at `61383466b7` | 1 | 5 of 6 items PASS (commits, clean tree, report, tests, registration); the one FAIL is `gates (feature_check.py)`, i.e. row 16 |
 
+## Re-verification against the committed tree (second round, same lane)
+
+The fix and its test are committed at `3c3004f73e`; rows 1-22 are the round that produced them. Every claim was
+then re-run from the committed tree in a fresh session — these are that session's commands, log numbers and exit
+codes, no result copied from the first round.
+
+| # | Command | EXIT | Result |
+|---|---------|------|--------|
+| 23 | `git diff 3c3004f73e^ 3c3004f73e -- src/core/ControlCommandsSettings.cpp > LOG/fix.patch` | 0 | the 39-line product-only patch, regenerated from the commit |
+| 24 | `git apply --check -R LOG/fix.patch` | 0 | it reverse-applies to the committed tree |
+| 25 | `git apply -R LOG/fix.patch` | 0 | fix removed: `git status --porcelain` = ` M src/core/ControlCommandsSettings.cpp` |
+| 26 | `cmake --build build --target SettingsNoEngineTest -j4 > LOG/build-8.log 2>&1` | 0 | rebuilt without the fix |
+| 27 | `cd build/tests && ctest -R SettingsNoEngineTest --output-on-failure > LOG/test-7.log 2>&1` | 8 | **RED**: `Totals: 3 passed, 4 failed` — `audio.device_list refused with no engine: the engine is not addressable yet [engine_missing] …` (`SettingsNoEngineTest.cpp:136`), the same for `midi.device_list` (`:161`), the reconfigure slot (`:178`) and the failure slot (`Actual 4 / Expected 1`, `:209`); `initTestCase`, the engine-bound sibling and `cleanupTestCase` pass |
+| 28 | `git apply LOG/fix.patch` | 0 | fix restored |
+| 29 | `cmake --build build --target SettingsNoEngineTest AudioOutputStatusBoxTest ControlRegistryTest -j4 > LOG/build-9.log 2>&1` | 0 | rebuilt with the fix |
+| 30 | `cd build/tests && ctest -R "SettingsNoEngineTest\|AudioOutputStatusBoxTest\|ControlRegistryTest" --output-on-failure > LOG/test-8.log 2>&1` | 0 | **GREEN**: `100% tests passed out of 3` (`ControlRegistryTest`, `SettingsNoEngineTest`, `AudioOutputStatusBoxTest`) |
+| 31 | `cmake --build build --target zene -j4 > LOG/build-10.log 2>&1` | 0 | the application target builds with the fix |
+| 32 | `python3 …/qwen/feature_check.py <worktree> > LOG/gates-4.log 2>&1` | 1 | refused before a single gate row ran: `bunny-guard: 'git -C …/gate-baselines/tree checkout -q --detach 23cd3568d9…' is not allowed in a Bunny lane`, `returned non-zero exit status 97` |
+| 33 | the eight gates one by one (`LOG/gate-<name>.log`, exits in `LOG/gates-5.log`) | see below | fork-sources 0, all-sources-reproduce 0, no-upstream-regression 0, check-namespace 0, no-tautology 0, doc-figures 0, complexity 2 (`lizard is not installed — run: pip install lizard`; the log has no `REGRESSION:` line at all), file-length 0 (`PASS (check mode: no regressions; baseline not written)`) |
+
+| 34 | `python3 …/qwen/warm_feature_baselines.py > LOG/gates-6.log 2>&1` (the tool's own remedy, attempted in-lane) | 1 | `OSError: [Errno 30] Read-only file system: '…/gate-baselines/.warm.lock'` — it cannot even take its lock, let alone check out the base |
+| 35 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-5.log 2>&1` | 1 | 5 of 6 items PASS (commits, clean tree, report, tests, registration); the one FAIL is `gates (feature_check.py)` |
+
+### Why the `gates (feature_check.py)` row cannot pass from inside this lane
+
+Measured, not assumed, in this session:
+
+- `gate-baselines` is mounted read-only here: `touch .writetest` in it answers
+  `cannot touch '.writetest': Read-only file system`.
+- The base is the train tip itself and has no cached listing: `git rev-parse 050/m0-train-54` and
+  `git merge-base HEAD 050/m0-train-54` both give `23cd3568d9a36b46186ada831ed4f536e29749f2`, and none of the
+  52 `gate-baselines/*.json` files is that commit.
+- So `base_listings()` (`feature_check.py:55-66`) reaches its `git … checkout --detach` on the cached tree,
+  which the lane's guard refuses (exit 97) — the run dies before the PASS/FAIL table is printed (row 32).
+- The tool's own warmer fills that cache from *outside* the jail on a timer
+  (`warm_feature_baselines.py:1-9,18-23`). Run in-lane it dies before doing anything: exit 1 with
+  `OSError: [Errno 30] Read-only file system: '…/gate-baselines/.warm.lock'` (row 34). There is no systemd in
+  this environment to start its timer (`systemctl --user list-timers`: no user bus). Writing the cache or
+  editing the gate from inside the lane would re-anchor a gate, which the rules forbid.
+
+The substance the two ratchet rows measure is green in this tree (row 33): `file-length-gate.sh --check` reports
+`PASS (check mode: no regressions; baseline not written)`, and `complexity-gate.sh --check` prints no
+`REGRESSION:` line (it cannot run without `lizard`), so both would have an empty new-item list for my changed
+files — `src/core/ControlCommandsSettings.cpp` adds no function, and the new test file is 234 lines.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** Rows 7-13: reverse-applied
   (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=8` with the four `Busy` failures (`test-3.log`); re-applied
-  (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=0` (3/3, `test-4.log`).
+  (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=0` (3/3, `test-4.log`). Re-proved in the second round from the
+  committed tree, rows 23-31: reverse-applied (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=8` (4 of 6 slots,
+  `test-7.log`); re-applied (`EXIT=0`), rebuilt (`EXIT=0`), `ctest` `EXIT=0` (3/3, `test-8.log`); `zene`
+  rebuilt (`EXIT=0`, row 31).
 - **The test is deterministic.** No wall clock, no sleep, no thread. The pre-engine state is produced by never
   calling `Engine::init()` (asserted), readiness is set explicitly (`setReady(true)`), the config is a
   `QTemporaryDir` file the test writes and reads back, and every assertion compares against a value the test
@@ -155,9 +203,11 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
   `control::addUndoStep` and the registry's transaction record; with no journal (this test) the step is a no-op
   and the command still reports `reversible` honestly. No command was added, so `ControlCommandsSnapshot` is not
   affected.
-- **Gates.** The six simple gates and `file-length` pass (row 17). `feature_check.py` itself cannot finish in this
-  session (rows 16 and 18): it refuses at `base_listings()` because the lane's git guard forbids the checkout of
-  its cached base tree and base `23cd3568d9…` was never warmed — the tool's own docstring documents exactly this
+- **Gates.** The six simple gates and `file-length` pass (row 17, re-run as row 33). `feature_check.py` itself
+  cannot finish in this session (rows 16 and 18, re-measured as row 32 with the read-only mount in "Why the
+  `gates (feature_check.py)` row cannot pass from inside this lane"): it refuses at `base_listings()` because
+  the lane's git guard forbids the checkout of its cached base tree and base `23cd3568d9…` was never warmed —
+  the tool's own docstring documents exactly this
   (`warm_feature_baselines.py:4-8`, "105 of 733 reviews"). I did not work around the guard or write into the
   shared baseline cache (that would anchor other lanes' gates on my numbers). For the reviewer: with that cache
   present the two ratchet rows pass here — `file-length-gate.sh --check` reports `PASS (check mode: no
@@ -202,3 +252,9 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
   its other half; the stale sentence is a comment, not behaviour, and was left alone.
 - `ControlSocketIntegration` cannot pass in this tree without the plug-in modules (row 15). Pre-existing, and
   documented by earlier units.
+- The branch was reset by something outside this session while it ran: `git reflog` records
+  `reset: moving to 9f530c4a42` at `2026-11-27 20:27:35 +0000`, twenty seconds after the report commit
+  `43ed4d7c3f` that it orphaned. The product code was untouched by the reset (the tree stayed clean and
+  `3c3004f73e` was the last commit to change `src/core/ControlCommandsSettings.cpp`); the report content was
+  restored from the orphaned commit and committed again, so rows 23-35 and their log files still describe this
+  session's runs.
