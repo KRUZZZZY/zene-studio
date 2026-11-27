@@ -239,6 +239,14 @@ this commit touches.
 - **Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE**, so the fourth ask's code reference is not the verdict; the
   contract that makes it real is cited at the top (`include/HardwareOutputBus.h:102`, `active()` at
   `src/core/HardwareOutputBus.cpp:114`, its consumer `include/AudioEngine.h:743`).
+- **`submit_check.py` shows exactly one FAIL, "gates (feature_check.py)", and it is environmental**: the wrapper
+  cannot cache a baseline for base `23cd3568d9…` because `/home/kruzzzzy/.local/share/zene-bunny-fix` is mounted
+  read-only for this session (`mount` shows `ro`; `touch` there exits 1 with "Read-only file system") and its first
+  attempt is stopped earlier still by the lane's `git` shim refusing its own `checkout --detach`
+  (logs/gate-1.log, EXIT 1; logs/gate-2.log, EXIT 1 with `OSError: [Errno 30] Read-only file system`). Both failures
+  happen before the wrapper reads this branch. The same eight gate commands run directly in the worktree all exit 0
+  (table above, logs/gate-4-file-length.log, gate-5-*.log, gate-8-complexity.log); no gate script, baseline or limit
+  was edited. Everything else in the pre-submit check passes: commits on the branch, clean tree, report, tests changed.
 
 ## Other findings
 
