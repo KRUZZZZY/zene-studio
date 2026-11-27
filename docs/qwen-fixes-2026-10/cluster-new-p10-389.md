@@ -115,26 +115,46 @@ No new files. `src/core/SessionModel.cpp` is a fork file already listed at `test
 
 ## Self-check
 
-- *Is the test deterministic (no timing, sleep or race)?* Yes: the witness is arithmetic - 2,000,000 names
-  need ~96 MiB for a string and an entry each, the cap is the process's own page count + 32 MiB, and the
-  parse is a single call on the test thread. There is no clock, no sleep and no other thread involved;
-  `SessionScheduler` is driven by explicit `processAudio()` calls in this test binary, so nothing else
-  allocates during the capped window. Local TSan does not run on this box (brief), so that is reasoning, not
-  a measurement.
-- *Is the assertion the one that matters?* It fails on the unfixed code and passes on the fixed code
-  (`test-4b2-reverted.log` exit 8 vs `test-4b2-fixed.log` exit 0), and the non-Linux branch `QSKIP`s after
-  the platform-independent assertions in the same slot have already run, so the tail/refusal checks are
-  measured on every platform.
-- *Did anything else change?* `git diff --stat` on the commit: `src/core/SessionModel.cpp` (+45/-7),
-  `tests/src/core/SessionSubSceneTest.cpp` (+147/-0), this report. No headers, no commands, no undo, no
-  realtime code.
-- *Was every caller checked?* Both readers of `<z:subscene tracks>` call `SubScene::restoreState`
-  (`src/core/SessionModel.cpp:129`, `src/core/SessionSubScenes.cpp:68`); `SubScene::normalised()` and
-  `saveState()` are unchanged and its other caller (`src/core/ControlCommandsSessionSubScenes.cpp:78`, the
-  command path, bounded by the JSON array) is unaffected.
-- *Was `feature_check.py` worked around?* No. It is blocked by the lane guard (`gates-1.log`); its six
-  simple gates were run directly (all exit 0) and its two ratchets were run on my tree and on a pristine
-  `HEAD` export, which is exactly what it compares.
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-389` (`submit-check-1.log`):
+`PASS` commits on the branch, `PASS` working tree clean, `PASS` report, `PASS` tests added or changed,
+`FAIL` gates (feature_check.py) - the last one is the lane-guard block documented above, not a code result.
+Its ASK items, answered in order:
+
+1. *Does the regression test FAIL with the product change reverted and PASS with it?* Yes. `fix.patch`
+   (81 lines, `git diff -- src/core/SessionModel.cpp`), `git apply -R fix.patch` (EXIT=0), rebuild
+   (`build-4b2-reverted.log`, BUILD_EXIT=0), run -> **EXIT=8**, `FAIL!  :
+   SessionSubSceneTest::repeatedTrackIdsParseWithinABoundedTemporary() 'parsed' returned FALSE. (the parser
+   allocated a temporary entry per repeated column name)` (`test-4b2-reverted.log`). `git apply fix.patch`
+   (EXIT=0), rebuild (`build-4b2-fixed.log`, BUILD_EXIT=0), run -> **EXIT=0**, `100% tests passed out of 1`
+   (`test-4b2-fixed.log`).
+2. *Is the test deterministic (no wall-clock, sleeps or races)?* Yes: the witness is arithmetic - 2,000,000
+   names need ~96 MiB for a string and an entry each, the cap is the process's own page count + 32 MiB, and
+   the parse is a single call on the test thread. No clock, no sleep, no second thread;
+   `SessionScheduler` is driven by explicit `processAudio()` calls in this binary, so nothing else allocates
+   during the capped window. Local TSan does not run on this box (brief), so that is reasoning, not a
+   measurement. Platform-independent assertions in the same slot run before the Linux-only cap.
+3. *Is the fix at the cause and complete - every caller and sibling checked?* Yes: both readers of
+   `<z:subscene tracks>` go through `SubScene::restoreState` (`src/core/SessionModel.cpp:129` `restoreSubScenes`
+   for the `<session>` undo payload, `src/core/SessionSubScenes.cpp:68` `readRows` for the project file) and
+   both get the bound from the one change. `SubScene::normalised()` and `saveState()` are unchanged; their
+   other caller is the command path (`src/core/ControlCommandsSessionSubScenes.cpp:78`), fed by a JSON array,
+   not by this attribute. No header changed, so no includer needed a rebuild beyond the products listed above.
+4. *No collateral damage?* The acceptance and refusal rules are unchanged and pinned by
+   `theInPlaceParseReadsWhatTheSplitLoopRead()` (`:446`), which compares the new parse against the split loop
+   kept as a reference over 17 attribute shapes including empty parts, signs, whitespace, out-of-range and
+   non-numeric names; `aNonNumericSubSceneRowIsRefusedNotSceneZero()` and `SessionMalformedAttributeTest` still
+   pass. A file with repeats still loads (no total-count limit was added); only the temporary is bounded, and
+   the project-file slot proves the re-save writes the normalised `tracks="0,2"`.
+5. *ALREADY-FIXED / FALSE-POSITIVE?* Not claimed; the verdict is FIXED against the code shown at
+   `src/core/SessionModel.cpp:184-201` in `git show HEAD:src/core/SessionModel.cpp`.
+
+The one remaining `FAIL` is `feature_check.py` itself: it stops in `base_listings()` because the lane guard
+refuses `git -C …/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…` (`gates-1.log`, exit 97,
+`CalledProcessError`), before any gate runs. It is not worked around: the six simple gates were run directly
+(all exit 0, logs `gate-*.log`) and both ratchets were run on my tree and on a pristine `HEAD` export
+(`git archive HEAD | tar -x -C $TMPDIR/head-gates`): file-length exits 0 on both, complexity exits 2 on both
+with `lizard is not installed` (and `pip install` is refused by PEP 668). Same guard block as the configure
+refusal (`build-red-2.log`, CONFIGURE_EXIT=97). No command file changed, so no sibling commands apply.
 
 ## Other findings
 
