@@ -284,7 +284,9 @@ inside `base_listings()` and the guard's refusal of
 (`bunny-guard: ... is not allowed in a Bunny lane`). The cache file for that base is absent, and its
 directory is on a read-only mount: my own probe `touch .../gate-baselines/.write-test-196` printed
 `Read-only file system` (`TOUCH_EXIT=1`), and `findmnt -T .../gate-baselines` reports the subvolume mounted
-`ro,nosuid,nodev,noatime,...`. So the script cannot compute its base listing on this box for any lane; that
+`ro,nosuid,nodev,noatime,...`. The lane's `git` shim denies `--detach` on every `checkout`
+(`bunny/shims/git`: `checkout) for a in "$@"; do case "$a" in -b|-B|--orphan|--detach) deny ...`), so the
+script's baseline step cannot succeed in any lane on this train, and the cache is its only other path. That
 row is an environment limit, not work left undone.
 
 Every gate the script wraps was then run directly, each with its exit code, `logs/gates-summary-2.log`:
