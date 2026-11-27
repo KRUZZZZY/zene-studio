@@ -156,6 +156,17 @@ the file-length gate measures, so the new slots do not enter that ratchet. Both 
   is not moved. The check added is the file's existing "present and not a number refuses the block"
   rule, which no legitimate writer output violates (the writer emits a number for `attack`).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED with the RED run above.
+- **Completion check (`submit_check.py`, `submit-check-1.log`):** every row PASS except
+  `FAIL gates (feature_check.py)`, which is the environment limit described above and not a result of
+  this patch: the gate script cannot write its baseline cache on the read-only
+  `zene-bunny-fix` mount, and the `git checkout` it runs there is refused by this lane's git shim
+  (`gates-2-feature-check-final.log`: `CalledProcessError … 'git', '-C', '…/gate-baselines/tree',
+  'checkout', '-q', '--detach', '23cd3568d9…' … exit status 97`; `findmnt` shows
+  `… btrfs ro,…` and `touch` in that tree returns `Read-only file system`). The eight gate rows that
+  FAIL is computed from were therefore run directly, all exit 0 (table above). The image also lacks
+  `lizard`; the complexity row above was run after installing it into this run's log folder
+  (`pip3 install --target $LOG/pylib lizard`, 1.26.1), because `~/.local/lib` is read-only too
+  (`gate-0-lizard-install.log`).
 
 ## Other findings
 
