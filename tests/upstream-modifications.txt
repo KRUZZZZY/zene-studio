@@ -6189,3 +6189,5 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+src/core/Track.cpp	cluster new-p9-64: Track::loadTrack links a loading track into its named folder through TrackFolder::canHold, so a self-naming or cycle-closing folder attribute never builds a parent cycle (insideFolder and other parent walks terminate).
+tests/src/core/TrackFolderTest.cpp	cluster new-p9-64: regression for loading a track element that names itself or its own descendant as folder (no folder parent cycle is built).
