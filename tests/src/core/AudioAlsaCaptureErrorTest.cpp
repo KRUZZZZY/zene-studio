@@ -84,6 +84,27 @@ std::atomic<bool> prepareShouldFail{false};
 std::atomic<int> hwParamsMallocFailures{0};
 std::atomic<int> swParamsMallocFailures{0};
 
+//! cluster 5489: the modes that make a capture failure permanent.
+std::atomic<int> permanentReadError{0};  //!< non-zero: EVERY read of the capture PCM returns it
+std::atomic<snd_pcm_t*> capturePcm{nullptr};  //!< lets the fake prepare fail on the capture PCM only
+std::atomic<bool> capturePrepareFails{false};  //!< the recovery's prepare of the capture PCM fails
+std::atomic<bool> captureDropped{false};  //!< the capture is closing: a read no longer parks
+std::atomic<bool> spinDetected{false};  //!< a read served after kSpinBound others
+std::atomic<bool> captureThreadExited{false};
+std::atomic<bool> badfdAfterDrop{false};  //!< closing mode: park until the drop, then -EBADFD
+QSemaphore* decided = nullptr;  //!< released when the capture thread exited or kept spinning
+QSemaphore* inRead = nullptr;  //!< released by the closing mode's read on entry
+constexpr int kSpinBound = 32;
+
+//! Constructed on the capture thread by the fake read; its destructor runs when
+//! that thread exits: the synchronisation point of the tests (no polling).
+struct CaptureExitProbe
+{
+	~CaptureExitProbe() { captureThreadExited.store(true, std::memory_order_release); if (decided != nullptr) { decided->release(); } }
+};
+
+void touchCaptureExitProbe() { thread_local CaptureExitProbe probe; (void) probe; }
+
 bool takeArmedFailure(std::atomic<int>& counter)
 {
 	if (counter.load(std::memory_order_acquire) <= 0) { return false; }
@@ -143,9 +164,35 @@ extern "C" int printf(const char* format, ...)
 	return length;
 }
 
-extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t*, void*, snd_pcm_uframes_t)
+extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t* pcm, void*, snd_pcm_uframes_t)
 {
 	const int call = ++readiCalls;
+	// cluster 5489: a permanent error: EVERY read fails. A capture thread still reading
+	// after kSpinBound calls is spinning, and is parked there so the test can tell.
+	// Closing mode: the read parks until the drop, then fails like a read on a dropped PCM.
+	const int error = permanentReadError.load(std::memory_order_acquire);
+	if (error != 0 || badfdAfterDrop.load(std::memory_order_acquire))
+	{
+		touchCaptureExitProbe();
+		if (call == 1)
+		{
+			captureThread = std::this_thread::get_id();
+			capturePcm.store(pcm, std::memory_order_release);
+			capturePrepareFails.store(error == -EPIPE, std::memory_order_release);
+		}
+		if (inRead != nullptr) { inRead->release(); }
+		const bool spinning = error != 0 && call == kSpinBound + 1;
+		if (spinning)
+		{
+			spinDetected.store(true, std::memory_order_release);
+			if (decided != nullptr) { decided->release(); }
+		}
+		if ((spinning || error == 0) && releaseCapture != nullptr && !captureDropped.load(std::memory_order_acquire))
+		{
+			releaseCapture->acquire();
+		}
+		return error != 0 ? error : -EBADFD;
+	}
 	// A capture opened by another test of this file arms neither of the two
 	// hand-over points: its read is simply satisfied, so such a test can start
 	// and stop a capture without the machinery below.
@@ -169,12 +216,13 @@ extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t*, void*, snd_pcm_uframes_t)
 	return 0;
 }
 
-extern "C" int snd_pcm_prepare(snd_pcm_t*)
+extern "C" int snd_pcm_prepare(snd_pcm_t* pcm)
 {
 	if (prepareShouldFail.exchange(false, std::memory_order_acq_rel))
 	{
 		return -EINVAL;
 	}
+	if (capturePrepareFails.load(std::memory_order_acquire) && pcm == capturePcm.load(std::memory_order_acquire)) { return -EIO; }
 	return 0;
 }
 
@@ -183,6 +231,7 @@ extern "C" int snd_pcm_drop(snd_pcm_t*)
 	// closeCapture() drops the PCM before it joins the capture thread: that
 	// is what unblocks the parked read. A capture opened by another test of
 	// this file has no parked read, and nothing to release.
+	captureDropped.store(true, std::memory_order_release);
 	if (releaseCapture != nullptr) { releaseCapture->release(); }
 	return 0;
 }
@@ -340,7 +389,112 @@ private slots:
 			qPrintable("the allocation failure was not published: " + failed.reason));
 	}
 
+	//! cluster 5489: a read error that is not an overrun or a suspend cannot be recovered:
+	//! the capture thread stops at once and the capture is published failed, not open.
+	void permanentReadErrorStopsTheCapture()
+	{
+		const Outcome run = runUntilDecided(-ENODEV);
+		QVERIFY2(run.reached, "the capture thread neither stopped nor kept reading");
+		QVERIFY2(!run.spun && run.exited, qPrintable(QStringLiteral("the capture thread kept calling snd_pcm_readi() after an unrecoverable error: %1 calls").arg(run.reads)));
+		QVERIFY2(run.reads == 1, qPrintable(QStringLiteral("the failed read was served %1 times").arg(run.reads)));
+		QVERIFY2(!run.failed.open && run.failed.channels == 0, "the capture is still published open after an unrecoverable error");
+		QVERIFY2(run.failed.reason.contains("fail", Qt::CaseInsensitive), qPrintable("the failure was not published: '" + run.failed.reason + "'"));
+		QVERIFY2(!run.closed.open && run.closed.reason.contains("fail", Qt::CaseInsensitive),
+			qPrintable("closing hid the failure: '" + run.closed.reason + "'"));
+		QVERIFY2(run.reported && !run.loggedOnCapture, "the unrecoverable failure was not reported by exactly another thread");
+		QVERIFY2(run.reopened, "the capture did not open on a start after the failure");
+	}
+
+	//! cluster 5489: a recovery whose prepare keeps failing is retried a few times
+	//! (cluster 4584 needs one retry), then the capture thread stops.
+	void failedRecoveriesStopTheCaptureAfterABudget()
+	{
+		const Outcome run = runUntilDecided(-EPIPE);
+		QVERIFY2(run.reached, "the capture thread neither stopped nor kept reading");
+		QVERIFY2(!run.spun && run.exited, qPrintable(QStringLiteral("the capture thread kept calling snd_pcm_readi() after an unrecoverable error: %1 calls").arg(run.reads)));
+		QVERIFY2(run.reads >= 2 && run.reads <= kSpinBound, qPrintable(QStringLiteral("the retry budget is not a few: %1 reads").arg(run.reads)));
+		QVERIFY2(run.failed.overruns >= run.overrunsBefore + 2, "the failed recoveries were not counted");
+		QVERIFY2(!run.failed.open, "the capture is still published open after its recovery failed for good");
+		QVERIFY2(run.failed.reason.contains("fail", Qt::CaseInsensitive), qPrintable("the failure was not published: '" + run.failed.reason + "'"));
+		QVERIFY2(run.reported && run.recoveryReported && !run.loggedOnCapture,
+			"the failure and the failed recovery were not both reported by a thread that is not the capture thread");
+	}
+
+	//! cluster 5489: guard. A read failing because the capture is being closed
+	//! (-EBADFD on a dropped PCM) is not a failure: the capture is just closed.
+	void closingIsNotReportedAsAFailure()
+	{
+		resetInjection();
+		QSemaphore entered, gate;
+		inRead = &entered;
+		releaseCapture = &gate;
+		badfdAfterDrop.store(true, std::memory_order_release);
+		clearPrinted();
+		bool successful = false;
+		AudioAlsa device(successful, Engine::audioEngine());
+		QVERIFY(successful);
+		device.startProcessing();
+		const bool inside = entered.tryAcquire(1, 5000);
+		device.stopProcessing();  // the drop releases the parked read, which fails with the stop flag set
+		const AudioInputPath::Live closed = AudioInputPath::live();
+		const bool reported = printedByAnotherThread("unrecoverable") || printedByCaptureThread("unrecoverable");
+		resetInjection();
+		QVERIFY2(inside, "the capture thread never reached its read");
+		QVERIFY2(!closed.open && closed.reason == "closed", qPrintable("closing was published as '" + closed.reason + "'"));
+		QVERIFY2(!reported, "closing the capture was reported as an unrecoverable failure");
+	}
+
 private:
+	static void clearPrinted()
+	{
+		std::lock_guard<std::mutex> guard(printMutex());
+		printedLines().clear();
+	}
+
+	//! What a permanent-error slot measures: every read fails with `error`; wait (on a
+	//! semaphore, no polling) until the capture thread exited or kept spinning; snapshot; close; restart.
+	struct Outcome
+	{
+		bool reached = false, spun = false, exited = false, reported = false, recoveryReported = false, loggedOnCapture = false, reopened = false;
+		int reads = 0;
+		std::uint64_t overrunsBefore = 0;
+		AudioInputPath::Live failed, closed;
+	};
+
+	static Outcome runUntilDecided(int error)
+	{
+		Outcome out;
+		resetInjection();
+		QSemaphore decidedSem, gate;
+		decided = &decidedSem;
+		releaseCapture = &gate;
+		clearPrinted();
+		permanentReadError.store(error, std::memory_order_release);
+		bool successful = false;
+		AudioAlsa device(successful, Engine::audioEngine());
+		if (!successful) { resetInjection(); return out; }
+		out.overrunsBefore = AudioInputPath::live().overruns;
+		device.startProcessing();
+		// A safety bound only: the outcome is never judged by a duration.
+		out.reached = decidedSem.tryAcquire(1, 5000);
+		out.spun = spinDetected.load(std::memory_order_acquire);
+		out.exited = captureThreadExited.load(std::memory_order_acquire);
+		out.reads = readiCalls.load(std::memory_order_acquire);
+		out.failed = AudioInputPath::live();
+		device.stopProcessing();
+		out.closed = AudioInputPath::live();
+		out.reported = printedByAnotherThread("unrecoverable");
+		out.recoveryReported = printedByAnotherThread("Can't recover capture from overrun");
+		out.loggedOnCapture = printedByCaptureThread("unrecoverable");
+		// Reconfiguration: the failure left nothing behind, so a later start opens.
+		resetInjection();
+		device.startProcessing();
+		out.reopened = AudioInputPath::live().open;
+		device.stopProcessing();
+		resetInjection();
+		return out;
+	}
+
 	//! Each of the tests below starts from the same, unarmed state: no fault
 	//! armed, no parked read and no counter carried over from an earlier slot.
 	static void resetInjection()
@@ -351,6 +505,11 @@ private:
 		prepareShouldFail.store(false, std::memory_order_release);
 		errorPathReached = nullptr;
 		releaseCapture = nullptr;
+		permanentReadError.store(0, std::memory_order_release);
+		capturePcm.store(nullptr, std::memory_order_release);
+		for (auto* flag : {&capturePrepareFails, &captureDropped, &spinDetected, &captureThreadExited, &badfdAfterDrop}) { flag->store(false, std::memory_order_release); }
+		decided = nullptr;
+		inRead = nullptr;
 	}
 };
 
