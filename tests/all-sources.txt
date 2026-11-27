@@ -3226,6 +3226,7 @@ tests/src/core/RemotePluginClientE2ETest.cpp
 tests/src/core/RemotePluginShmFifoNoSysIpcProbe.cpp
 tests/src/core/RemotePluginShmFifoTest.cpp
 tests/src/core/RenderJobQueueTest.cpp
+tests/src/core/RenderQueueFreezeRefusalTest.cpp
 tests/src/core/RenderSourceGuardTest.cpp
 tests/src/core/RenderTaskLifecycleTest.cpp
 tests/src/core/RetroAudioCaptureTest.cpp

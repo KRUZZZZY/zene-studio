@@ -4122,3 +4122,6 @@ tests/ScriptClockQt5JsonIntegerPortCheck.py
 # cluster new-p12-348 (2026-11): a full CLAP note queue must not lose a note-off or choke (fork-NEW regression).
 tests/src/plugins/ClapNoteQueueTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-348.md
+# cluster new-p14-51 (2026-11): a queued region freeze whose take cannot be opened refuses before any cut (fork-NEW regression).
+tests/src/core/RenderQueueFreezeRefusalTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-51.md
