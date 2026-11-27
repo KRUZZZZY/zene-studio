@@ -1768,6 +1768,20 @@ void Song::clearProject()
 	m_recordLatched = false;
 	m_recording = false;
 
+	// The punch region is project state too, and capture is gated by it: a
+	// region armed in one project must not cut the next one's takes to a range
+	// nobody asked for (BUGS new-p17-183 BUG 15). Nothing else resets it on this
+	// path - the <timeline> reader is the only other writer and it runs only for
+	// a file that carries the section, which `project.new` never writes and a
+	// project that never punched does not either. clearPunch() publishes through
+	// the punchChanged connection, and the store below publishes the cleared
+	// state even when there was nothing to clear (the state a "record from here"
+	// gate leaves on the render thread, RecordOptions::beginPass).
+	Timeline& punchTimeline = getTimeline( PlayMode::Song );
+	punchTimeline.clearPunch();
+	Engine::audioEngine()->setPunchWindow( punchTimeline.punchArmed(),
+		punchTimeline.punchBegin(), punchTimeline.punchEnd() );
+
 	for (auto i = std::size_t{0}; i < PlayModeCount; i++)
 	{
 		setPlayPos( 0, ( PlayMode )i );
