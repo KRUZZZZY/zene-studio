@@ -327,6 +327,10 @@ void LocalZynAddSubFx::process(PlanarBufferView<float, 2> out)
 	if (out.frames() > static_cast<f_cnt_t>(m_transportSize))
 	{
 		assert(out.frames() <= static_cast<f_cnt_t>(m_transportSize));
+		// This period is not rendered, so the events that were scheduled for it go with it:
+		// applied later they would take effect at frames that belong to another period. The
+		// array itself needs no clearing - m_scheduledCount alone decides what is applied.
+		m_scheduledCount = 0;
 		std::fill_n(out.bufferPtr<0>(), out.frames(), 0.f);
 		std::fill_n(out.bufferPtr<1>(), out.frames(), 0.f);
 		return;
