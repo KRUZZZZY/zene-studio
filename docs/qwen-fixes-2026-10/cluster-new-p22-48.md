@@ -145,13 +145,26 @@ of `050/m0-train-54`; round 1's base `3436a808b6` had a cache, so the same comma
 tool needs `…/qwen/gate-baselines/23cd3568d9….json`; the lane guard refuses the `checkout --detach`
 that would prepare it, and the cache directory is read-only for this lane
 (`OSError: [Errno 30] Read-only file system` when a scratch script tried to write the file, see
-`warm-baseline.log`). The ratchet semantics themselves are still answered directly: both gates pass
+`warm-baseline.log`; a direct probe, `touch …/qwen/gate-baselines/.probe-write`, answers
+`touch: cannot touch …: Read-only file system`, EXIT 1). The ratchet semantics themselves are still
+answered directly: both gates pass
 and neither lists a single item in `src/core/ControlCommandsPluginParams.cpp`,
 `tests/src/core/DeviceToolsTest.cpp` or `tests/src/core/DeviceToolsTestParts1.h` (rows 24-25), which
 is exactly the filter `feature_check` applies (`item_file(l) in changed` and a key absent from the
 base listing). The `lizard` binary the complexity gate needs is absent from the system python
 (`pip install --user` is refused by PEP 668), so row 24 ran with a scratch venv
 (`$TMPDIR/zene-r2-lizard`, installed for this run only; `venv-lizard.log`, `pip-lizard.log`).
+
+The completion check reports that single row as its only FAIL (`submit-1.log`, unpiped EXIT 1):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p22-48.md
+  PASS  tests added or changed - tests/src/core/DeviceToolsTest.cpp, tests/src/core/DeviceToolsTestParts1.h
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix
+```
 
 ## Callers and siblings (completeness)
 
@@ -202,7 +215,8 @@ base listing). The `lizard` binary the complexity gate needs is absent from the 
   boolean".
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED, and the RED
   runs above are the proof the bug was present on this branch.
-- **Gates row in the completion check.** `feature_check.py` cannot complete here for the
+- **Gates row in the completion check.** `submit-1.log` shows that row as the only FAIL
+  (`RESULT: FAIL - 1 item(s) to fix`, EXIT 1), and `feature_check.py` cannot complete here for the
   environment reason given in "Gate blocker": its base-listing cache for `23cd3568d9` is missing,
   the lane guard refuses the `checkout --detach` it would use to build it (exit 97), and the cache
   directory is read-only (`warm-baseline.log`). All eight gates it aggregates were run directly:
