@@ -224,7 +224,7 @@ void registerTargetSet(ControlRegistry& registry)
 	cmd.resultSchema = routeResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -289,7 +289,7 @@ void registerDepthSet(ControlRegistry& registry)
 	cmd.resultSchema = routeResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -359,7 +359,7 @@ void registerPerSampleSet(ControlRegistry& registry)
 	cmd.resultSchema = routeResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
@@ -421,7 +421,7 @@ void registerTargetRemove(ControlRegistry& registry)
 	cmd.resultSchema = routeResultSchema();
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
-		ModulationLayer& layer = songModulationLayer().layer();
+		const ModulationLayer& layer = songModulationLayer().layer();
 		ControlResult error;
 		const int index = resolveModulatorIndex(layer,
 			args.value(QStringLiteral("modulator")).toString(), &error);
