@@ -38,15 +38,9 @@
 #include <QTextStream>
 
 #include <cstdint>
-#include <fstream>
-#include <new>
 #include <vector>
 
-#if defined(Q_OS_LINUX)
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
-
+#include "AllocationProbe.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ProjectSection.h"
@@ -114,17 +108,6 @@ QString repeatedTrackIds(int repeats)
 	text += QStringLiteral("2");
 	return text;
 }
-
-#if defined(Q_OS_LINUX)
-//! The process's address space, from /proc: what the bounded-memory assertion below caps.
-std::uint64_t virtualMemoryBytes()
-{
-	std::ifstream statm("/proc/self/statm");
-	std::uint64_t pages = 0;
-	statm >> pages;
-	return pages * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
-}
-#endif
 
 //! new-p10-389: the split() loop SubScene::restoreState used, kept as the reference the in-place parse must still
 //! agree with - every file that loads today (a shipped project, the <session> undo payload, a hand-written one)
@@ -380,15 +363,32 @@ private slots:
 
 	//! new-p10-389: a `tracks` attribute that names the same columns over and over was split() into a QString per
 	//! name and given a vector entry per name before the repeats were dropped, so the temporary was proportional to
-	//! the whole attribute while the result holds at most the grid's 256 columns. The parse runs once with the
-	//! process address space capped 32 MiB above its current size: a temporary per name needs tens of MiB for the
-	//! attribute below and fails, while an in-place parse that keeps only its result cannot. Sizes, not clocks: the
-	//! cap is arithmetic on the process's own page count (the allocation probe cannot see this one - the QStringList
-	//! half allocates through Qt's malloc, which docs/KNOWN-LIMITATIONS.md notes the probe does not count).
+	//! the whole attribute while the result holds at most the grid's 256 columns. The allocation probe measures the
+	//! bytes restoreState asks the heap for while it reads 100,001 names that resolve to two columns: the accepted
+	//! entries are bounded, so those bytes are the result's size and not the attribute's. No clock and no threads -
+	//! the number is the allocator's own bookkeeping for one call on this thread.
 	void repeatedTrackIdsParseWithinABoundedTemporary()
 	{
-		// The repeats are dropped, not the tail: a name after them is still read, and a bad one still refuses the row.
 		constexpr int Repeats = 100000;
+		QDomDocument longDoc;
+		QVERIFY(longDoc.setContent(QStringLiteral("<z:subscene name=\"Repeats\" scene=\"1\" tracks=\"%1\"/>")
+			.arg(repeatedTrackIds(Repeats))));
+		SubScene row;
+		lmms::test::resetAllocationCount();
+		lmms::test::tlCountAllocations = true;
+		const bool parsed = row.restoreState(longDoc.documentElement());
+		const std::uint64_t bytes = lmms::test::tlAllocationBytes;
+		lmms::test::tlCountAllocations = false;
+		QVERIFY(parsed);
+		QCOMPARE(row.scene, 1);
+		QCOMPARE(row.name, QStringLiteral("Repeats"));
+		QCOMPARE(row.tracks, (std::vector<int>{0, 2}));
+		// 100,001 entries would grow a vector of ints to 512 KiB in itself (~1 MiB asked for in all); the two
+		// columns kept need one small block. 4 KiB is far above the result and far below one entry per name.
+		QVERIFY2(bytes <= 4096, qPrintable(QStringLiteral("reading %1 repeated names asked the heap for %2 bytes: "
+			"the parse still keeps a temporary per name").arg(Repeats).arg(static_cast<qulonglong>(bytes))));
+
+		// The repeats are dropped, not the tail: a name after them is still read, and a bad one still refuses the row.
 		QDomDocument doc;
 		QVERIFY(doc.setContent(QStringLiteral("<z:subscene name=\"Tail\" scene=\"1\" tracks=\"%1,5\"/>")
 			.arg(repeatedTrackIds(Repeats))));
@@ -403,42 +403,6 @@ private slots:
 		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral("x")));
 		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",256")));
 		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",-1")));
-
-#if defined(Q_OS_LINUX)
-		constexpr int LongRepeats = 2'000'000;  // ~4 MiB of names; a QString and a vector entry each would need ~100 MiB
-		QDomDocument longDoc;
-		QVERIFY(longDoc.setContent(QStringLiteral("<z:subscene name=\"Repeats\" scene=\"1\" tracks=\"%1\"/>")
-			.arg(repeatedTrackIds(LongRepeats))));
-		rlimit originalLimit{};
-		QVERIFY(getrlimit(RLIMIT_AS, &originalLimit) == 0);
-		const std::uint64_t currentMemory = virtualMemoryBytes();
-		if (currentMemory == 0) { QSKIP("cannot read the process address-space size from /proc"); }
-		const std::uint64_t memoryLimit = currentMemory + (std::uint64_t{32} * 1024 * 1024);
-		if (originalLimit.rlim_max != RLIM_INFINITY && memoryLimit > originalLimit.rlim_max)
-		{
-			QSKIP("the process hard address-space limit leaves no room for the regression probe");
-		}
-		rlimit constrainedLimit = originalLimit;
-		constrainedLimit.rlim_cur = static_cast<rlim_t>(memoryLimit);
-		QVERIFY(setrlimit(RLIMIT_AS, &constrainedLimit) == 0);
-		SubScene row;
-		bool parsed = false;
-		try
-		{
-			parsed = row.restoreState(longDoc.documentElement());
-		}
-		catch (const std::bad_alloc&)
-		{
-		}
-		const int restoreResult = setrlimit(RLIMIT_AS, &originalLimit);
-		QVERIFY(restoreResult == 0);
-		QVERIFY2(parsed, "the parser allocated a temporary entry per repeated column name");
-		QCOMPARE(row.scene, 1);
-		QCOMPARE(row.name, QStringLiteral("Repeats"));
-		QCOMPARE(row.tracks, (std::vector<int>{0, 2}));
-#else
-		QSKIP("the bounded-memory assertion uses Linux address-space limits; the rest of this test ran");
-#endif
 	}
 
 	//! The in-place parse reads the same attribute text as the split() loop it replaced: the shipped shape, empty
