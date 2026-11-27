@@ -208,6 +208,26 @@ CCN 9 (`.../lizard-hardwareinsert.csv`), under the target 10.
   strictest baseline. This is the one item in this report that I could not run as the
   procedure names it, and I am stating it rather than hiding it.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p21-183` — EXIT 1 (`submit-check-1.log`):
+
+```
+PRE-SUBMIT CHECK for new-p21-183
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-183.md
+  PASS  tests added or changed - tests/src/core/HardwareIoTest.cpp, tests/src/core/HardwareIoTestParts1.h
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The single FAIL is the environment limit described in **Gates** above: that checker's own
+first step calls `git checkout --detach` in a read-only cache tree, which this lane's git
+shim denies. Its eight gates were run one by one here and all pass (`gate-table-2.log`,
+EXIT 0). Every `?` item above is answered in **Self-check**.
+
 ## Other findings
 
 - Environment defect in the gate tooling, not this bug: `feature_check.py` cannot compute a
