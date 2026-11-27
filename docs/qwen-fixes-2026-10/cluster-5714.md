@@ -134,13 +134,17 @@ absent.
   journal step writes the captured amount) and `:345-350` (the inverse is `control.undo`
   with no args), introduced by `0287604cf5`.
 - **Complexity.** `lizard` is not installed in this lane (`gate-complexity.log`), so the gate
-  is unmeasured, not red: the added function has four branches over a base of one
-  (CCN about 5, under the limit of 10) and no new file was added.
+  is unmeasured, not red. It does scan `tests/` (a cached base listing carries
+  `new function over target: dotCentreAlong@tests/src/gui/XyPadPairTest.cpp`), so the added
+  case was counted by hand: one ternary, one `&&` and one `if` over a base of one - CCN
+  about 4, against the limit of 10 - and no new file was added (the file is 544 physical
+  lines, 33 of them new, and the file-length ratchet lists no item for it).
 - **Realtime.** Nothing added runs on the audio thread: the change is a Qt test case; the
   product's undo closures it exercises run on the UI thread through the control registry.
 - **Gates.** The aggregate `feature_check.py` row is the only FAIL in
-  `submit_check.py` (`submit-1.log`, EXIT 1), and it is the lane's environment, not the
-  patch: the script's own `git checkout --detach` in `~/.local/share/zene-bunny-fix/qwen/
+  `submit_check.py` (`submit-1.log` and `submit-2.log`, both EXIT 1), and it is the lane's
+  environment, not the patch: the script's own `git checkout --detach` in
+  `~/.local/share/zene-bunny-fix/qwen/
   gate-baselines/tree` is refused by bunny-guard (exit 97) and that directory is on a
   read-only mount, so its base-listings cache cannot be written either. Every row it runs
   was run directly and is listed under Gates: eight PASS, and complexity is unmeasured
