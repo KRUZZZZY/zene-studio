@@ -182,8 +182,19 @@ subprocess.CalledProcessError: Command '[...]' returned non-zero exit status 97.
 
 Two environment gaps, both pre-existing and neither in this change: the branch base
 `23cd3568d9` has no cached ratchet baseline (its `gate-baselines/<base>.json` is absent), and the
-cache directory is read-only from a lane (`OSError: [Errno 30] Read-only file system` when this
-lane tried to write the entry it had measured). So the script stops before it prints a table.
+cache directory is read-only from a lane. Measured, not assumed:
+
+```
+$ touch ~/.local/share/zene-bunny-fix/qwen/gate-baselines/.write-probe
+touch: cannot touch '.../gate-baselines/.write-probe': Read-only file system
+$ mount | grep zene-bunny-fix
+/dev/nvme0n1p2 on /home/kruzzzzy/.local/share/zene-bunny-fix type btrfs (ro,...)
+```
+
+so `base_listings()` can neither check out the base commit (the lane git shim denies
+`checkout --detach`) nor write the entry it would have measured. The script therefore stops before
+it prints a table. `submit_check.py` reports exactly that as its one FAIL (`submit-check-1.log`),
+and it is the only item in this report left open.
 
 Run by hand, same commands and cwd, one log each:
 
@@ -261,8 +272,11 @@ is already registered in `tests/fork-sources.txt:4148`.
 - **Gates.** See the Gates section: six simple gates EXIT=0 by hand and by the script's own runs;
   both ratchet rows are "no new item in your files"; `feature_check.py` itself cannot print its
   table in this lane because its baseline cache is unwritable and its checkout is refused — the
-  exact output is quoted above, and `submit_check.py` reports that as the one FAIL this lane cannot
-  clear (environment, not this change).
+  exact output is quoted above. `submit_check.py` (`submit-check-1.log`, EXIT=1) passes the
+  branch, the clean tree, the report and the test rows and reports the one FAIL
+  "gates (feature_check.py)", which is that environment item and not this change: the tree it would
+  score is green on every gate that can run here, and the base tree's own ratchet runs produced no
+  items either (`baseline-complexity.log`, `baseline-file-length.log`).
 
 ## Other findings (not fixed here)
 
