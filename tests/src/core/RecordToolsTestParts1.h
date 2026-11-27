@@ -148,6 +148,14 @@ void RecordToolsTest::aGroupedChoiceNamesOneSource() {
 	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
 	QVERIFY(run(QStringLiteral("control.undo")).ok);
 	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	// An explicitly EMPTY 'tracks' names nothing, so 'group' is still the one source.
+	QJsonObject emptyTracks = byGroup;
+	emptyTracks.insert(QStringLiteral("tracks"), QJsonArray());
+	QVERIFY2(run(QStringLiteral("comp.select_group"), emptyTracks).ok, "an empty 'tracks' beside 'group' was refused");
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{1});
+	QCOMPARE(kick->takeLanes().segments().size(), std::size_t{2});
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QCOMPARE(snare->takeLanes().segments().size(), std::size_t{2});
 }
 void RecordToolsTest::aLoopedTakeBecomesPasses() {
 	auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));

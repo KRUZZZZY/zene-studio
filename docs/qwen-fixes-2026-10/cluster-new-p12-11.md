@@ -35,7 +35,7 @@ The house already treats two alternative source fields this way: `namedKey()` re
 - `src/core/ControlCommandsCompGroup.cpp:447-449` — the registered description now states the
   contract: "… or the edit set of VCA group 'group', never both …".
 - `tests/src/core/RecordToolsTest.cpp:58` (+`VcaGroup.h` include), `:134-137` (slot) and
-  `tests/src/core/RecordToolsTestParts1.h:116-151` — regression `aGroupedChoiceNamesOneSource()`.
+  `tests/src/core/RecordToolsTestParts1.h:116-158` — regression `aGroupedChoiceNamesOneSource()`.
 
 No header declaration changed. No command id, schema property, reversibility class or undo
 mechanism changed; nothing runs on the audio thread (this is a control-thread argument check).
@@ -57,32 +57,33 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-11.r1/logs`
       Actual   (both.errorKind)               : 0
       Expected (ControlErrorKind::InvalidArgs): 3
    ```
-2. Final RED after the test's last edit (product fix reverse-applied):
-   `git diff -- src/core/ControlCommandsCompGroup.cpp > L/fix.patch` → PATCH_WRITE_EXIT=0
-   `git apply -R L/fix.patch` → REVERSE_APPLY_EXIT=0 (`git diff --stat` then listed only the two test files)
-   `cmake --build build --target zene RecordToolsTest -j4 > L/build-8-red-final.log 2>&1` → BUILD_EXIT=0
-   `cd build/tests && ./RecordToolsTest aGroupedChoiceNamesOneSource > L/test-8-red-final.log 2>&1` → TEST_EXIT=1
+2. Final RED/GREEN cycle, against the committed product diff
+   (`fix.patch` = `git diff <commit>^ <commit> -- src/core/ControlCommandsCompGroup.cpp`, 36 lines):
+   `git diff 22b04de774^ 22b04de774 -- src/core/ControlCommandsCompGroup.cpp > L/fix.patch` → PATCH_WRITE_EXIT=0
+   `git apply -R L/fix.patch` → REVERSE_APPLY_EXIT=0 (`git diff --stat` then showed the product file back to its pre-fix form)
+   `cmake --build build --target zene RecordToolsTest -j4 > L/build-16-red-boundary.log 2>&1` → BUILD_EXIT=0
+   `cd build/tests && ./RecordToolsTest aGroupedChoiceNamesOneSource > L/test-16-red-boundary.log 2>&1` → TEST_EXIT=1
    ```
    FAIL!  : RecordToolsTest::aGroupedChoiceNamesOneSource() Compared values are not the same
       Actual   (both.errorKind)               : 0
       Expected (ControlErrorKind::InvalidArgs): 3
+      Loc: [../../tests/src/core/RecordToolsTestParts1.h(131)]
    ```
-
-### GREEN — test passes with the fix
-
-`git apply L/fix.patch` → APPLY_EXIT=0
-`cmake --build build --target zene RecordToolsTest -j4 > L/build-9-green-final.log 2>&1` → BUILD_EXIT=0
-`cd build/tests && ./RecordToolsTest aGroupedChoiceNamesOneSource > L/test-9-green-final.log 2>&1` → TEST_EXIT=0
-```
-PASS   : RecordToolsTest::aGroupedChoiceNamesOneSource()
-Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 123ms
-```
-(The same single test passed with the fix before the final RED/GREEN cycle: `L/test-7-green-final.log` → TEST_EXIT=0.)
+   `git apply L/fix.patch` → APPLY_EXIT=0
+   `cmake --build build --target zene RecordToolsTest -j4 > L/build-17-green-restored.log 2>&1` → BUILD_EXIT=0
+   `cd build/tests && ./RecordToolsTest aGroupedChoiceNamesOneSource > L/test-17-green-restored.log 2>&1` → TEST_EXIT=0
+   ```
+   PASS   : RecordToolsTest::aGroupedChoiceNamesOneSource()
+   Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 115ms
+   ```
+Note: the same test passed with the fix before that cycle (`L/test-12-green-boundary.log` → TEST_EXIT=0),
+and an earlier, shorter version of it produced the same RED/GREEN pair (`L/test-8-red-final.log` → TEST_EXIT=1,
+`L/test-9-green-final.log` → TEST_EXIT=0).
 
 ### Family run (`ctest -R`, from `build/tests`)
 
 `cmake --build build --target TakeLaneCompTest ControlVcaCommandsTest ControlVcaEditGroupsTest MixerToolsTest -j4 > L/build-5-family.log 2>&1` → EXIT=0
-`ctest -R "RecordToolsTest|TakeLaneCompTest|ControlVcaEditGroupsTest|ControlVcaCommandsTest|MixerToolsTest|ControlCommandsSnapshot" --output-on-failure > L/test-10-family-final.log 2>&1` → EXIT=8
+`ctest -R "RecordToolsTest|TakeLaneCompTest|ControlVcaEditGroupsTest|ControlVcaCommandsTest|MixerToolsTest|ControlCommandsSnapshot" --output-on-failure > L/test-18-family-final2.log 2>&1` → EXIT=8
 - Passed: TakeLaneCompTest (256), ControlVcaCommandsTest (292), ControlVcaEditGroupsTest (293),
   MixerToolsTest (345), ControlCommandsSnapshot (982).
 - RecordToolsTest (352) failed on ONE test, and it is not this change:
@@ -95,9 +96,9 @@ Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 123ms
 
 ### Gates
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-2-final.log 2>&1` → EXIT=0
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-4-final.log 2>&1` → EXIT=0
 ```
-feature-check kads-new-p12-11 (base 3436a808b, 3 changed files)
+feature-check kads-new-p12-11 (base 3436a808b, 5 changed files)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -112,8 +113,8 @@ RESULT: PASS
 ## Self-check
 
 Ask: *the regression test FAILS with the product change reverted and PASSES with it (exit codes)* —
-answered above: TEST_EXIT=1 reverted (`L/test-8-red-final.log`), TEST_EXIT=0 restored
-(`L/test-9-green-final.log`), both built first (BUILD_EXIT=0).
+answered above: TEST_EXIT=1 with the product diff reverse-applied (`L/test-16-red-boundary.log`,
+BUILD_EXIT=0 before it), TEST_EXIT=0 restored (`L/test-17-green-restored.log`, BUILD_EXIT=0).
 
 Ask: *the test is deterministic; name the seam* — it uses no clock, no sleep and no thread: one
 VCA group built through `Mixer::createVcaGroup`/`VcaGroup::addEditTrack`, two `SampleTrack`s with
@@ -124,9 +125,16 @@ Ask: *the fix is at the cause and complete; every caller and sibling checked* �
 - `groupTracks()` has exactly one caller, `selectGroup()` (`ControlCommandsCompGroup.cpp:219`, call at `:223`),
   which is the whole `comp.select_group` handler; the check runs before the validation loop, so
   nothing is read or written on the refused path.
-- Sibling comp commands: `comp.move_edge` (`track`/`tick`/`to`), `comp.split_passes` (`clip`),
-  `comp.take_select` (`clip`), `comp.play_all_takes` (`track`/`enabled`), and `comp.select`
-  (`track`) each name ONE source field, so none can name two sources and none needs the check.
+- Sibling comp commands: the argument schemas of the whole `comp.*` family, read from the captured
+  binary surface (`tools/mcp-zene-control/zene_control/commands_snapshot.json`), show that
+  `comp.select_group` is the ONLY one with two source fields:
+  `comp.assign` (clip, lane), `comp.audition` (track, lane), `comp.cycle` (track, direction, tick),
+  `comp.get_state` (track), `comp.lane_add` (track, name), `comp.lane_list` (track),
+  `comp.lane_remove` (track, lane), `comp.move_edge` (track, tick, to),
+  `comp.play_all_takes` (track, enabled), `comp.rebuild` (track, begin, end),
+  `comp.select` (track, begin, end, lane, srcpos), `comp.split_passes` (clip),
+  `comp.take_select` (clip, lane) — each names its set with ONE field, so none can name two
+  sources and none needs the check.
 - House siblings with two alternative source fields, both already refusing "both":
   `src/core/ControlCommandsPluginOrganise.cpp:49-54` (`device`/`key`) and
   `src/core/ControlCommandsReference.cpp:201-215` (`track`/`channel`).
@@ -139,9 +147,10 @@ Ask: *the fix is at the cause and complete; every caller and sibling checked* �
 
 Ask: *no collateral damage; a check must not reject legitimate callers* — the check only fires when
 a non-empty `tracks` list is sent together with `group`, which is exactly the ambiguous call that
-used to be silently widened. `tracks`-only, `group`-only and `tracks: []` + `group` all behave as
-before (the last is asserted indirectly by the group-only leg and by the existing
-`oneCompChoiceOnSeveralTracks`). No serialization changed: the fix adds no field to `<takelanes>`
+used to be silently widened. `tracks`-only and `group`-only behave as before (the existing
+`oneCompChoiceOnSeveralTracks` and the group-only leg of the new test). An explicitly empty
+`tracks` beside `group` still comps the group's set, and the new test asserts that directly.
+No serialization changed: the fix adds no field to `<takelanes>`
 and reads no project file, so saved projects load exactly as before (the diff touches only the
 argument check and one description string).
 
@@ -159,7 +168,7 @@ Ask: *old projects and new data round-trip* — no format change (see above); th
 check on one command.
 
 Ask: *verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE* — the line that merged the lists
-(`ControlCommandsCompGroup.cpp:195` before the fix) was present on this branch and the RED run
+(`ControlCommandsCompGroup.cpp:198` at HEAD) was present on this branch and the RED run
 proved the union in behaviour (`both.errorKind` 0 = success).
 
 ## Other findings
