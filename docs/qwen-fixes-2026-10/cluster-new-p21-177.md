@@ -138,7 +138,28 @@ EXIT=0
 ```
 
 No build or ctest run is claimed: no product file, header or test was changed, so there was
-nothing to build or rerun. The pre-submit check and its output are in `submit-1.log`.
+nothing to build or rerun.
+
+```
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+    /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-177 new-p21-177 \
+    > /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-177.r1/logs/submit-1.log 2>&1; echo EXIT=$?
+EXIT=0
+```
+
+`submit-1.log`:
+
+```
+PRE-SUBMIT CHECK for new-p21-177
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-177.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+...
+RESULT: PASS - submit
+EXIT=0
+```
 
 ## Self-check
 
