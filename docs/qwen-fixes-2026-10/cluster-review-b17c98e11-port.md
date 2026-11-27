@@ -86,7 +86,15 @@ report. DeepSeek was not needed.
 - Collateral: none at or under the cap. The `qWarning` stays, so the older test
   `aMarkerListOverTheCapIsReportedNotSilentlyTruncated` is unchanged and still passes.
 - Realtime and undo: load runs on the UI thread only; there is no new command and no undo change.
-- Gates: BLOCKED by the lane guard, as described above.
+- Deterministic: yes. The test builds the `<markers>` element in memory (`markersElement`, with
+  513 or 512 specs), calls `ProjectMarkers::load` directly and reads `Song::errorSummary()`.
+  It has no clock, no sleeps, no threads and no files.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable. The verdict is REAL, and the code shown
+  above is the cause: before this fix, the only report was a stderr `qWarning`.
+- Gates: BLOCKED by the lane guard, as described above. `submit_check.py`
+  (logs/10-submit-check.log, EXIT=1) lists `FAIL gates (feature_check.py)` as its only FAIL.
+  It fails because feature_check.py cannot run in this lane, not because a gate found anything.
+  Every other submit_check item is PASS.
 
 ## Other findings
 - feature_check.py checks out its baseline tree with `git checkout`, which the lane guard
