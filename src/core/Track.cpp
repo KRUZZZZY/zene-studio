@@ -1398,6 +1398,9 @@ bool Track::freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 	if (s_frozenTakeLockProbeForTest != nullptr) { s_frozenTakeLockProbeForTest(); }
 #endif
 	const auto renderLock = Engine::audioEngine()->requestChangesGuard();
+	// Cluster 5428: a take being replaced hands back the clips it muted first. Its record is
+	// overwritten below, so without this unfreeze() could never restore them.
+	unmuteFrozenClips(m_frozen.mutedClips, m_clips);
 	for (const FrozenTake::MutedClip& muted : mutedClips)
 	{
 		if (Clip* clip = clipAt(m_clips, muted.startTicks, muted.lengthTicks))
