@@ -67,3 +67,30 @@ file changed, so no registration or proof-of-red/green step applies.
 
 Delegation: Haiku ran the python script and the build + ctest runs (and reported their exit
 codes, which I confirmed against the logs); I did the reading, the verdict and this report.
+
+## Gates
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?`
+-> EXIT=1. The gate script could not start: its own baseline step runs
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9`, and the session's git guard
+refused it ("bunny-guard: ... is not allowed in a Bunny lane"). No gate table was produced.
+I did not work around the guard. This change touches no product, test or list file (one new
+doc only), so no complexity, file-length or registration item can be new in it, but that is
+reasoning, not a gate result.
+
+## Self-check
+
+- Regression test fails without / passes with the fix: not applicable. There is no fix and no
+  product change (FALSE-POSITIVE). No red run was possible or meaningful. The existing engine
+  test `MixerRoutingBackwardCompatTest::aPostFaderSendToABusSurvivesSaveLoad` passes
+  (ctest EXIT=0, `logs/test-1.log` line 32) and already asserts the reported scenario at
+  `tests/src/core/MixerRoutingBackwardCompatTest.cpp:528-532`.
+- Deterministic: that test is a plain in-process engine test with no timing, sleeps or threads.
+- Cause and completeness: nothing changed. The siblings check out. `route_to` and `send_to`
+  share `handleRouteWrite` (`ControlCommandsMixerRoutes.cpp:127`), and both reach the single
+  engine rule at `Mixer.cpp:1658`. The cue-mix sends in `ControlCommandsCueMix.cpp:78` are a
+  different edge type, with their own documented default (pre-fader true).
+- Collateral damage: none, no code changed.
+- Verdict evidence: `src/core/Mixer.cpp:1656-1658` (`preFader || to->isBus()`), applied on both
+  the update path (`:1670`) and the create path (`:1677`); handler `ControlCommandsMixerRoutes.cpp:145,149`;
+  contract `ControlCommandsMixerRoutes.cpp:31-35`.
