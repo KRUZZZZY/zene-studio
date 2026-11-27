@@ -138,8 +138,10 @@ AudioJack::~AudioJack()
 
 void AudioJack::restartAfterZombified()
 {
-	if (reopenAfterShutdown())
+	if (initJackClient())
 	{
+		m_active = false;
+		startProcessing();
 		QMessageBox::information(gui::getGUI()->mainWindow(), tr("JACK client restarted"),
 			tr(	"Zene Studio was kicked by JACK for some reason. "
 				"Therefore the JACK backend of Zene Studio has been "
@@ -155,34 +157,6 @@ void AudioJack::restartAfterZombified()
 				"You should save your project and restart "
 				"JACK and Zene Studio."));
 	}
-}
-
-
-
-
-bool AudioJack::reopenAfterShutdown()
-{
-	return restartCapture([this] {
-		if (!initJackClient()) { return false; }
-		m_active = false;
-		startProcessing();
-		return true;
-	});
-}
-
-
-
-
-bool AudioJack::restartCapture(const std::function<bool()>& reopen)
-{
-	// The dead client's capture is gone whatever the reopen does: say so first, so a reopen that
-	// fails (or opens but cannot activate) never leaves the old device reported open. Published
-	// here, on the control thread, not in shutdownCallback, which JACK may call on its RT thread.
-	AudioInputPath::publishClosed(QStringLiteral("JACK server shut the client down"));
-	if (reopen()) { return true; }
-	AudioInputPath::publishUnavailable(AudioInputPath::configuredPlan().device,
-		QStringLiteral("JACK server shut the client down and a new client could not be opened"));
-	return false;
 }
 
 
@@ -554,6 +528,11 @@ void AudioJack::shutdownCallback(void* udata)
 {
 	auto thisClass = static_cast<AudioJack*>(udata);
 	thisClass->m_client = nullptr;
+	// Cluster 4598: the capture went with the client. Say so before the restart is queued, so a
+	// restart that fails (or never runs) leaves capture closed, not the dead device reported open.
+	// JACK calls this once per client and no process cycle of it follows (jack2 drops the thread's
+	// RT priority first); the queued emit below already locks and allocates in the same place.
+	AudioInputPath::publishClosed(QStringLiteral("JACK server shut the client down"));
 	emit thisClass->zombified();
 }
 

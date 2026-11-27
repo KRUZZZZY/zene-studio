@@ -4,125 +4,139 @@ FIXED
 
 # Cluster 4598: "JACK shutdown can leave capture status falsely open"
 
-## Verdict: REAL, fixed
+## Verdict: REAL, fixed (round 2)
 
-When the JACK server shuts the client down, `AudioJack::shutdownCallback()`
-(`src/core/audio/AudioJack.cpp:553`) sets `m_client` to null and emits `zombified()`.
-`zombified()` is connected with a queued connection to `restartAfterZombified()` (`:107`, `:139`).
-That slot reopens through `reopenAfterShutdown()` (`:163`), and before this fix nothing on the
-path told `AudioInputPath` anything. The last thing published was
-`AudioInputPath::publishOpen(...)` in `startProcessingImpl()` (`:371`). So after a shutdown, and
-for good if the restart failed, `AudioInputPath::live().open` stayed true with the dead client's
-channel count. `AudioInputPath::recordableChannelCount()` (`src/core/AudioInputPath.cpp:242`) then
-kept validating record routes against the old device's channels. The destructor (`:130`) does not
-publish a close for the dead client either, because it only publishes when `m_client != nullptr`.
+When the JACK server drops the client, JACK calls `AudioJack::shutdownCallback()`
+(`src/core/audio/AudioJack.cpp:527`). At the branch base (`3436a808`) that callback only set
+`m_client` to null and emitted `zombified()`, which is queued to `restartAfterZombified()`
+(`:107`, `:139`). Nothing on that path called `AudioInputPath`, so the last thing published stayed
+in force: the `publishOpen` in `startProcessingImpl()` (`:345`). `AudioInputPath::live().open`
+remained true with the dead client's channel count, and `recordableChannelCount()`
+(`src/core/AudioInputPath.cpp:242`) kept validating record routes against them. That held
+indefinitely when the restart failed: the failure branch of `restartAfterZombified()` only shows
+a message box. The destructor does not repair it either, because it publishes closed only while
+`m_client != nullptr` (`:125-131`).
+
+## Round 2: what changed after the review
+
+The reviewer found that the round-1 tests called a helper (`restartCapture`) that the change itself
+introduced, so with the whole product change reversed the test could not compile. Round 2:
+- Removes the round-1 seam. `include/AudioJack.h` and `src/core/audio/AudioJack.cpp` are restored
+  to `3436a808`, so `reopenAfterShutdown()` and `restartCapture()` are gone.
+- Fixes at the cause instead. The product change against the base is now one hunk
+  (`logs/fix.patch`, 16 lines).
+- The regression drives only code that exists at the base: the `AudioJack` constructor,
+  `shutdownCallback()`, `initJackClient()` (the restart's reopen) and the `zombified()` signal.
+  `AudioJackPortRestartTest` is already a friend at the base.
 
 ## Fix
 
-- Commit 1 (seam, no behaviour change): `reopenAfterShutdown()` runs its reopen step through a new
-  private static, `AudioJack::restartCapture(const std::function<bool()>& reopen)`
-  (`include/AudioJack.h:130`, `src/core/audio/AudioJack.cpp:176`). The regression injects its own
-  reopen step through it, so the test needs no JACK server.
-- Commit 2 (the fix): `restartCapture` calls `AudioInputPath::publishClosed("JACK server shut the
-  client down")` before the reopen (`:181`). If the reopen fails, it calls
-  `AudioInputPath::publishUnavailable(configuredPlan().device, reason)` (`:183`). A successful
-  reopen goes through `startProcessing()`, and `startProcessingImpl()` publishes the new client's
-  capture open as before (`:371`). A reopen that opens a client but cannot activate it now leaves
-  capture reported closed. Before the fix it reported the dead device as open.
-- Thread choice: the publish happens in the queued slot on the control thread, not in
-  `shutdownCallback`. JACK's API says the shutdown callback "is executed from another thread" and
-  "must be written as if it were an asynchronous POSIX signal handler ... use only async-safe
-  functions" (https://jackaudio.org/api/group__ClientCallbacks.html). `AudioInputPath::publish*`
-  takes a `std::mutex` and assigns `QString`s (`src/core/AudioInputPath.cpp:205-224`), so it must
-  not run there. Nothing new runs on the audio or process thread.
-- Trade-off: between the shutdown callback and the queued slot, `live()` still reports the old
-  device open for one event-loop turn. Closing that window would mean taking a lock in the
-  async-signal-safe callback, which is a larger realtime risk than the window itself.
-- Callers and siblings: `restartCapture` is called only from `reopenAfterShutdown`, and that only
-  from `restartAfterZombified`. The destructor path (`:125-133`) is unchanged: after a failed
-  restart `m_client` is null, so it does not publish a second time, and after a successful restart
-  it publishes closed as before. ALSA already publishes unavailable or closed on its own failure
-  paths (`src/core/audio/AudioAlsa.cpp:376`). Nothing else about a working JACK session changes.
-  No control commands, saved data or undo are involved.
+`shutdownCallback()` publishes `AudioInputPath::publishClosed("JACK server shut the client down")`
+before it queues the restart (`src/core/audio/AudioJack.cpp:535`).
+- A restart that fails, or never runs, now leaves capture reported closed.
+- A successful restart republishes open through `startProcessingImpl()` (`:345`), as before.
+
+Thread reasoning (I could not run TSan locally; this is from the design):
+- JACK's API says the callback "is executed from another thread"
+  (https://jackaudio.org/api/group__ClientCallbacks.html).
+- In jack2 (https://raw.githubusercontent.com/jackaudio/jack2/develop/common/JackClient.cpp),
+  `ShutDown()` runs the callback once (it then clears it). It is called from two places:
+  - `JackClient::Error()`, which first calls `fThread.DropSelfRealTime()` and deactivates the
+    client, and terminates the thread straight after;
+  - the server's `kShutDownCallback` notification.
+- Either way no process cycle of this client follows, so the lock in `publishClosed` cannot cost
+  a period.
+- The existing `emit zombified()` on the queued connection already posts a Qt event from the same
+  place, which takes a lock and allocates. The fix adds nothing of a new kind there.
+- The `AudioInputPath` mutex is taken only by short publish/read sections that never call back
+  into JACK, so there is no lock-order cycle. The process callback's capture counters are atomics.
+
+Callers and siblings:
+- `shutdownCallback` is registered once, by `jack_on_shutdown` in `initJackClient()`.
+- The destructor path (`:125-131`) is unchanged. After a shutdown `m_client` is null, so it does
+  not publish again.
+- ALSA publishes on its own failure paths (`src/core/audio/AudioAlsa.cpp:376`).
+
+No control command, project file, saved data or undo path is touched.
 
 ## Regression test
 
-`tests/src/core/AudioJackPortRestartTest.cpp` (existing JACK restart test, `ctest -R AudioJackPortRestartTest`):
-- `failedRestartAfterShutdownClosesCapture` (`:76`): publishes a 4-channel capture as open, then
-  runs `restartCapture` with a reopen step that fails. It expects `live().open == false`, a
-  non-empty reason, and `recordableChannelCount() == DefaultChannels`.
-- `restartPublishesClosedBeforeReopening` (`:97`): the reopen step records `live().open` (it must
-  be false), publishes a 6-channel capture as open and succeeds. It expects open with 6 channels.
+`tests/src/core/AudioJackPortRestartTest.cpp`, an existing file:
+- `initTestCase` sets `JACK_DEFAULT_SERVER` to a per-process server name nobody runs and
+  `JACK_NO_START_SERVER=1` (`:49`), the same technique `AudioDeviceDiagnosticsTest.cpp:301` uses.
+  Every `jack_client_open` therefore fails at once: no server, no timing, no sleeps. It then calls
+  `Engine::init(true)` for the `AudioEngine*` the device needs.
+- `shutdownClosesCaptureAndAFailedRestartKeepsItClosed` (`:96`) does the following:
+  1. Builds an `AudioJack`, whose open fails.
+  2. Publishes a 4-channel capture as open.
+  3. Calls `AudioJack::shutdownCallback(&jack)`, what JACK runs.
+  4. Expects the client to be null, `live().open == false`, a non-empty reason and
+     `recordableChannelCount() == DefaultChannels`.
+  5. Runs the restart's reopen, `initJackClient()`, which fails.
+  6. Expects capture still closed with `DefaultChannels`.
+- `captureReadsClosedWhenTheRestartIsRequested` (`:117`): a direct-connection slot on
+  `zombified()` records `live().open` when the restart is requested. It expects exactly one
+  request and `open == false`.
 
-Neither slot uses timing, sleeps or a JACK server.
+## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4598.r2/logs)
 
-## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4598.r1/logs)
+DeepSeek ran steps 1-10 with logs under `build/`. Its sandbox could not write to the log folder,
+so I moved the logs there afterwards and checked them myself.
+1. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 01-build-green.log 2>&1` → EXIT=0
+2. `cd build/tests && ctest -R AudioJackPortRestartTest --output-on-failure > 02-test-green.log 2>&1` → EXIT=0
+3. `git diff 3436a808 -- src/core/audio/AudioJack.cpp include/AudioJack.h > fix.patch && git apply -R fix.patch` → EXIT=0
+   - This reverses the whole product change against the branch base.
+4. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 03-build-revert.log 2>&1` → EXIT=0
+   - The test builds against base product code.
+5. `ctest -R AudioJackPortRestartTest --output-on-failure > 04-test-revert.log 2>&1` → **EXIT=8**
+   - `FAIL! shutdownClosesCaptureAndAFailedRestartKeepsItClosed() '!AudioInputPath::live().open' returned FALSE. AudioJackPortRestartTest.cpp(106)`
+   - `FAIL! captureReadsClosedWhenTheRestartIsRequested() '!openWhenRequested' returned FALSE. AudioJackPortRestartTest.cpp(134)`
+   - `Totals: 4 passed, 2 failed, 0 skipped`
+6. `git apply fix.patch` → EXIT=0
+7. `cmake --build build --target zene AudioJackPortRestartTest -j4 > 05-build-reapply.log 2>&1` → EXIT=0
+8. `ctest -R AudioJackPortRestartTest --output-on-failure > 06-test-reapply.log 2>&1` → **EXIT=0**
+9. `ctest -R "AudioDeviceDiagnosticsTest|AudioJackPortRestartTest|RecordingInputPathTest" --output-on-failure > 07-test-family.log 2>&1` → EXIT=0 (`100% tests passed out of 3`)
+10. `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 08-gates.log 2>&1` → EXIT=0 (all eight gates PASS, `RESULT: PASS`)
+11. (me) `cd build/tests && ./AudioJackPortRestartTest > 09-slots-green.log 2>&1` → EXIT=0
+    - `Totals: 6 passed, 0 failed, 0 skipped`. Both new slots PASS and none was skipped.
 
-RED, test written on top of the seam commit, before the fix:
-- `cmake --build build --target zene AudioJackPortRestartTest -j4 > logs/01-build-red.log 2>&1` → EXIT=0
-- `cd build/tests && ctest -R AudioJackPortRestartTest --output-on-failure > logs/02-test-red.log 2>&1` → EXIT=8
-  - `FAIL! failedRestartAfterShutdownClosesCapture() '!AudioInputPath::live().open' returned FALSE. AudioJackPortRestartTest.cpp(91)`
-  - `FAIL! restartPublishesClosedBeforeReopening() '!openDuringReopen' returned FALSE. AudioJackPortRestartTest.cpp(118)`
+I confirmed that `fix.patch` is byte-identical to `git diff 3436a808 -- src include` after the
+re-apply (`cmp`).
 
-GREEN, with the fix:
-- `cmake --build build --target zene AudioJackPortRestartTest -j4 > logs/03-build-green.log 2>&1` → EXIT=0
-- `ctest -R AudioJackPortRestartTest --output-on-failure > logs/04-test-green.log 2>&1` → EXIT=0 (`Test #686: AudioJackPortRestartTest ... Passed`)
+Registration (`tests/upstream-modifications.txt`):
+- The cluster 4598 line for `include/AudioJack.h` is removed, since the header is back to base.
+- The `src/core/audio/AudioJack.cpp` line now describes the `shutdownCallback` change.
 
-Step 4b, proof that the test catches the bug:
-- `git diff -- src/core/audio/AudioJack.cpp > logs/fix.patch && git apply -R logs/fix.patch` → EXIT=0
-- `cmake --build build --target zene AudioJackPortRestartTest -j4 > logs/05-build-revert.log 2>&1` → EXIT=0
-- `ctest -R AudioJackPortRestartTest --output-on-failure > logs/06-test-revert.log 2>&1` → EXIT=8 (same two FAIL! lines; `Totals: 4 passed, 2 failed`)
-- `git apply logs/fix.patch` → EXIT=0
-- `cmake --build build --target zene AudioJackPortRestartTest -j4 > logs/07-build-reapply.log 2>&1` → EXIT=0
-- `ctest -R AudioJackPortRestartTest --output-on-failure > logs/08-test-reapply.log 2>&1` → EXIT=0
-
-Header includers and the family that shares the capture state:
-- `cmake --build build --target AudioDeviceDiagnosticsTest -j4 > logs/10-build-diagnostics.log 2>&1` → EXIT=0 (the other test that includes `AudioJack.h`)
-- `ctest -R "AudioDeviceDiagnosticsTest|AudioJackPortRestartTest|RecordingInputPathTest" --output-on-failure > logs/11-test-family.log 2>&1` → EXIT=8: `RecordingInputPathTest (Not Run)`, because its executable had not been built yet. The other two passed.
-- `cmake --build build --target RecordingInputPathTest -j4` → EXIT=0. DeepSeek ran this. Its log redirect was not writable from its session, so there is no log file in the folder, and I am relying on DeepSeek's report for this build. The ctest rerun below found and ran the binary.
-- `ctest -R "AudioDeviceDiagnosticsTest|AudioJackPortRestartTest|RecordingInputPathTest" --output-on-failure > logs/12-test-family.log 2>&1` → EXIT=0 (`100% tests passed out of 3`)
-
-Gates:
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/09-gates.log 2>&1` → EXIT=0
-  (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
-  doc-figures, complexity, file-length: all PASS; `RESULT: PASS`)
-
-Registration: `tests/upstream-modifications.txt` already had the cluster 4598 lines for
-`include/AudioJack.h` and `src/core/audio/AudioJack.cpp`. I updated the header line to name
-`restartCapture()`. No new product file was added.
-
-Delegation: Sonnet wrote the two regression slots I designed and ran the RED build and test
-(logs 01/02). Haiku ran the GREEN run, the step 4b revert and re-apply runs, and the gates
-(logs 03-09). A second Haiku run rebuilt and ran the other `AudioJack.h` includer and the
-capture-state family (logs 10/11). DeepSeek built `RecordingInputPathTest`, and I reran that family's ctest myself (log 12). I wrote the seam and the fix myself (about 10 product lines),
-reviewed every diff and log, and wrote the report, the manifest and the commits.
-
-## Other findings
-
-- None.
+Delegation: Sonnet and Haiku were unavailable this session (model rest limit). DeepSeek ran the
+build, test, revert and re-apply sequence, the family run and the gates. I wrote the fix, the test
+rewrite and the registration myself; each was under about 60 lines. I also reviewed the logs and
+wrote the report, the manifest and the commit.
 
 ## Self-check
 
-- **Fails without the fix, passes with it:** with `src/core/audio/AudioJack.cpp` reverted
-  (`git apply -R logs/fix.patch`, EXIT=0) the rebuilt test exits EXIT=8, and both new slots fail
-  (`logs/06-test-revert.log`). With the fix re-applied (`git apply logs/fix.patch`, EXIT=0) it exits
-  EXIT=0 (`logs/08-test-reapply.log`). The first RED run, before the fix was written, was also
-  EXIT=8 (`logs/02-test-red.log`).
-- **Deterministic:** the test drives the private static seam `AudioJack::restartCapture(reopen)`
-  (`include/AudioJack.h:130`) with an injected lambda in place of the JACK reopen, and fixed
-  values: 4 then 6 channels at 48000 Hz, through `AudioInputPath::publishOpen`. No JACK server, no
-  clock, no sleeps, no threads. The two existing slots are unchanged.
-- **Cause and completeness:** the cause is that the shutdown and restart path never published
-  capture state (`AudioJack.cpp:553` callback, `:139` slot, `:163` reopen). The fix publishes in
-  `restartCapture` (`:176-186`), which is reached only from `reopenAfterShutdown`, which is called
-  only from `restartAfterZombified`. A successful reopen still publishes open through
-  `startProcessingImpl` (`:371`). The destructor (`:125-133`) neither double-publishes after a failed
-  restart (`m_client` is null) nor stops publishing closed after a successful one. The publish is
-  kept out of `shutdownCallback`, which JACK requires to be async-signal-safe, so nothing new runs
-  on JACK's threads. The other `AudioJack.h` includer (`AudioDeviceDiagnosticsTest`) and
-  `RecordingInputPathTest` pass (`logs/12-test-family.log`, EXIT=0).
-- **No collateral damage:** no project, save-file, control-command, undo or limit code is touched.
-  The only state that changes is `AudioInputPath::live()` after a JACK shutdown, which is the bug.
-  A working JACK session follows exactly the same publishes as before. Gates `RESULT: PASS`
-  (`logs/09-gates.log`, EXIT=0).
+- **Fails without the fix, passes with it:** with every product hunk reversed against the base
+  `3436a808`, the test builds (step 4, EXIT=0) and fails on its behavioural assertions (step 5,
+  EXIT=8, the two FAIL! lines above). Restored, it passes (step 8, EXIT=0; step 11, 6 passed and
+  0 skipped).
+- **Deterministic:**
+  - The server name nobody runs plus `JACK_NO_START_SERVER` makes every client open fail
+    immediately.
+  - The shutdown is driven by calling `shutdownCallback` directly.
+  - The restart request is observed through a `Qt::DirectConnection` slot.
+  - There is no clock, sleep, server or second thread.
+  - If some host's JACK accepted the client anyway, the slots `QSKIP` with that reason instead of
+    passing silently. Here they did not skip (step 11).
+- **Cause and completeness:** the publish sits where the client dies
+  (`AudioJack.cpp:535`), before the restart is queued. It therefore covers a failed restart, a
+  restart that opens but cannot activate, and a device destroyed after a shutdown. The destructor
+  and `startProcessingImpl` publishes are unchanged. Thread safety is argued under "Fix".
+  `AudioDeviceDiagnosticsTest` and `RecordingInputPathTest` still pass (step 9).
+- **No collateral damage:** no project, save-file, command, undo or limit code changed. Only the
+  capture state after a JACK shutdown changes, and that is the bug. Gates `RESULT: PASS` (step 10).
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable. The verdict is FIXED.
+
+## Other findings
+
+- `restartAfterZombified()` (`AudioJack.cpp:139`) calls `gui::getGUI()->mainWindow()`
+  unconditionally, so a JACK shutdown in a session without a GUI would dereference null. It is
+  outside this cluster and not fixed here.
