@@ -80,11 +80,42 @@ Step 4b:
 | 13 | `cmake --build build --target zene JournalBeginGuardTest -j4` | `build-5-restored.log` | 0 |
 | 14 | `ctest -R '^JournalBeginGuardTest$'` RESTORED | `test-6-restored.log` | 0 |
 
-GATES_PLACEHOLDER
+### Gates
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` could NOT run:
+`logs/gates-1.log` and `logs/gates-2.log` (EXIT=1 both, before and after the commit) end with
+`bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane`
+(the script's own baseline checkout is refused by the lane guard, exit status 97). I did not work around it.
+`logs/submit-1.log` (EXIT=1) shows the same gate as its only FAIL. So the gate table is unverified by the
+tool. By hand: no product file was added (no `fork-sources.txt` entry needed); the changed product files are
+fork files already listed; the new function `restoreJournalOrReport` has CCN 2 and `recoveryRestore` stays
+under 10; `ControlCommandsRecordingRecovery.cpp` is 325 lines and the test file 375 (`wc -l`), both under 500.
+Status: BLOCKED for this gate, verdict FIXED stands on the test evidence.
 
 ## Self-check
 
-SELFCHECK_PLACEHOLDER
+1. **Test fails reverted, passes with the fix.** Yes: reverted EXIT=8 (`test-5-reverted.log`), restored EXIT=0
+   (`test-6-restored.log`); table rows 11 and 14.
+2. **Deterministic.** The seam is `ControlRegistry::invoke` (the socket's and the menu's entry point); injected
+   values are the 4410-frame WAV and `frames_on_disk` 4410. No clock, sleep, timer or thread.
+3. **At the cause, siblings checked.** The cause was the inverse's argument set. `record.recovery_place`
+   already uses the same action-step design. `record.journal_finish` has the same zero-frame inverse but is a
+   different command (Other findings 2). `record.journal_begin`'s guard allows a `restored` tombstone
+   (`ControlCommandsRecording.cpp:122-133`); with the new inverse nothing dispatches it any more, which is
+   harmless.
+4. **No collateral damage.** The family run (`test-4-family.log`, 6/6: RecordingRecoveryMenuTest,
+   ControlRecordingRoutesTest, ReversibilityContractTest, ReversibilityUndoTest, ControlRecordingRecovery,
+   ControlCommandsSnapshot) passed. No command or schema was added or changed (only description text and the
+   A16 row text), so the command-id canary is unmoved. Journal side files are not project data; old projects
+   load as before.
+5. **ALREADY-FIXED / FALSE-POSITIVE.** Not claimed; RED proves the defect.
+6. **Sibling commands in the changed files** (`record.recovery_get_state`, `record.recovery_discard`,
+   `record.recovery_place`, `record.journal_*`; the `browser.*` list is the check's own sibling heuristic over
+   a whole-train diff, not neighbours of this change): unchanged except `record.recovery_restore`; the family
+   run above covers them.
+7. **Realtime.** Handler and undo callbacks are control-thread file I/O; nothing runs per audio period.
+8. **Undo stays one honest step.** One `addUndoStep` per restore; a failed step write is reported (`Refused`),
+   not claimed as undone.
 
 ## State sequence
 
