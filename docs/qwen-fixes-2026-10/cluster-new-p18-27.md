@@ -91,6 +91,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-27.r1/logs/`. Builds 
 | Family build | `cmake --build build -j4 --target zene DawProjectInterchangeRoundTripTest ProjectContainerTest ProjectContainerEntriesTest ProjectContainerSaveTest ProjectContainerSaveAsGuiTest` | **0** | `build-5-family.log` — `Built target zene`, `Built target lmmsobjs`, all five tests |
 | Family test | `ctest -R "DawProjectInterchangeRoundTripTest\|DawProjectDeflateImportTest\|ProjectContainerTest\|ProjectContainerEntriesTest\|ProjectContainerSaveTest\|ProjectContainerSaveAsGuiTest" --output-on-failure` | **0** | `test-5-family.log` — 6/6 passed |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1-feature-check.txt` — all 8 rows PASS, `RESULT: PASS` |
+| Manifest RED, exact `red_command` from `logs/proof.json` (revert the committed product hunk, build, test) | `git diff c4ba97598f~1 c4ba97598f -- src/core/DawProjectZipRead.cpp > …/logs/fix.patch && git apply -R …/logs/fix.patch && cmake --build build --target DawProjectDeflateImportTest -j4 && cd build/tests && ctest -R DawProjectDeflateImportTest --output-on-failure` | **8** | `proof-red.log` — `EXIT=8`, `424 - DawProjectDeflateImportTest (Failed)` |
+| Manifest GREEN, exact `green_command` (re-apply, build, test) | `git apply …/logs/fix.patch && cmake --build build --target DawProjectDeflateImportTest -j4 && cd build/tests && ctest -R DawProjectDeflateImportTest --output-on-failure` | **0** | `proof-green.log` — `100% tests passed out of 1`, `EXIT=0`; `git status --short` empty afterwards |
 
 Gate table (`gates-1-feature-check.txt`):
 
@@ -114,6 +116,8 @@ RESULT: PASS
   `Actual (report.inflatedBytes): 0 / Expected: 262144`. Restored: `4b-restore.log` EXIT 0 →
   `build-4-restored.log` EXIT 0 → `test-4-restored.log` **EXIT 0**. The same pair without the intermediate patch
   round is `test-1-red.log` (EXIT 8) and `test-2-green.log` (EXIT 0).
+  Both were re-run from the committed state with the exact `red_command`/`green_command` recorded in
+  `logs/proof.json`: `proof-red.log` EXIT 8, `proof-green.log` EXIT 0.
 - **Deterministic.** No clock, sleep, thread or environment in the test. The container is built byte by byte by the
   file's own `stored()`/`deflated()`/`buildZip()` helpers from fixed in-memory data (a zero run of 65,536 bytes) and
   written into the test's `QTemporaryDir`. The overrun is the deterministic consequence of
