@@ -1755,6 +1755,9 @@ set(LMMS_TESTS
 	# path, the pitch-preserving path, and the muted pass's allocation budget. Its own
 	# target because Gate 7 measures SampleClipWindowTest.cpp at 494 of its 500 lines.
 	src/tracks/SampleClipMuteCursorTest.cpp
+	# cluster new-p8-212: a warp marker inside a rendered period changes the rate at the marker -
+	# resample, muted and pitch-preserving paths. Its own target: SampleClipWarpTest.cpp is past 500 lines.
+	src/tracks/SampleClipWarpCrossingTest.cpp
 	# cluster 3503: a pattern-store pass past the end of the clip window schedules nothing and latches nothing.
 	src/tracks/SamplePatternPassWindowTest.cpp
 	# Soundpipe lifecycle methods must report SP_OK on successful setup and teardown.

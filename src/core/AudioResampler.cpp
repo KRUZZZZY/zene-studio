@@ -482,6 +482,15 @@ auto AudioResampler::process(InterleavedBufferView<const float> input, Interleav
 	return {static_cast<f_cnt_t>(data.input_frames_used), static_cast<f_cnt_t>(data.output_frames_gen)};
 }
 
+void AudioResampler::setRatioNow(double ratio)
+{
+	m_ratio = ratio;
+	if ((m_error = src_set_ratio(static_cast<SRC_STATE*>(currentState()), ratio)))
+	{
+		throw std::runtime_error{src_strerror(m_error)};
+	}
+}
+
 void AudioResampler::reset()
 {
 	if ((m_error = src_reset(static_cast<SRC_STATE*>(currentState()))))

@@ -214,21 +214,42 @@ private:
 	std::uint16_t m_poolSlot = NotPooled;
 	bool m_frozenTakePoolVoice = false;
 
-	//! The resampler ratio for the period about to be rendered: the local
-	//! warp rate at the source frame this period starts on, over the natural
-	//! rate. Exactly 1.0 for every clip with no markers and no source tempo.
-	float warpRatio() const;
+	//! The resampler ratio at source frame \a position: the natural rate over
+	//! the local warp rate there. Exactly 1.0 for every clip with no markers
+	//! and no source tempo.
+	float warpRatioAt(double position) const;
 	//! ED-152 / ED-179: the clip's speed this period (clipSpeedAt); exactly 1 for a clip that keeps its speed.
 	float speedHere() const;
+
+	/*! cluster new-p8-212: a render is split at every warp marker it crosses.
+	 *
+	 *  `framesBeforeNextMarker` is how many of the next \a frames output frames
+	 *  lie before the first marker after source frame \a position, read at
+	 *  \a speed source frames per output frame - at least 1, and \a frames when
+	 *  no marker lies ahead (a clip with fewer than two markers has one rate).
+	 *  `sourceSpeedFor` turns a converter ratio into that speed, with the
+	 *  sample's own rate and tuning, exactly as the stretcher path always has.
+	 *  `resampledPosition` is the source frame the converter has read up to:
+	 *  `Sample::play` stages frames ahead of it, and those are not heard yet. */
+	f_cnt_t framesBeforeNextMarker(double position, double speed, f_cnt_t frames) const;
+	double sourceSpeedFor(double ratio) const;
+	double resampledPosition() const;
+	//! The resample render of \a frames frames, one `Sample::play` per warp
+	//! segment; \a periodOffset is where they start inside this period.
+	void renderResampled(SampleFrame* dst, f_cnt_t frames, f_cnt_t periodOffset);
+	//! The pitch-preserving render's spans; returns the frames the stretcher wrote.
+	f_cnt_t renderStretchedSpans(const SampleFrame* window, f_cnt_t windowFrames, SampleFrame* dst, f_cnt_t frames);
+	//! The warp ratio the last resampled span used; a different one next is a crossed marker.
+	float m_spanWarpRatio = 0.0f;
 
 	/*! Renders \a frames output frames of a clip whose rate change is
 	 *  pitch-preserving (row 30), reading the clip's window through
 	 *  `m_stretcher` instead of `Sample::play`'s resampler.
 	 *
 	 *  The source frames per output frame are
-	 *  `(speedHere() / warpRatio()) / (sampleRateRatio * freqRatio)` — the
+	 *  `(speedHere() / warpRatioAt()) / (sampleRateRatio * freqRatio)` — the
 	 *  reciprocal of the converter ratio the resample path would hand
-	 *  `AudioResampler` (`warpRatio() / speedHere()` times the sample's own
+	 *  `AudioResampler` (`warpRatioAt() / speedHere()` times the sample's own
 	 *  ratios), so both modes put the same source frames on the same timeline
 	 *  and differ only in what they do to the waveform's period. The handle's
 	 *  playback state is advanced to the stretcher's own analysis cursor, which
