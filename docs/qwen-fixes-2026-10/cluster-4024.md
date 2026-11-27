@@ -39,3 +39,10 @@ Registration: the product file is already in tests/fork-sources.txt; no new prod
 Gate table; TSan (not available; the counter is a relaxed atomic touched only on the control thread).
 
 Delegation: Haiku ran the red build/test and the green/revert/reapply build-and-test sequence; I verified the exit codes and logs.
+
+## Self-check
+- Fails reverted, passes with fix: revert run ctest EXIT=8 (test-revert.log, count 5461 > 7), reapply EXIT=0 (test-reapply.log); green EXIT=0.
+- Deterministic: asserts a read COUNT through the seam `controlSubprojectLinkReads()` on fixture files the test writes; no clocks, sleeps or threads.
+- Complete: the only caller of `reaches` is `containsThisProject` (via `sourceOf`, used by `subproject_add`); `subproject_refresh` has no cycle check. Self-link (`samePath`) check is untouched. Existing `subprojectRefusalsAreTypedAndLeaveNothingBehind` (nested loop refusal) passes in the green run.
+- No collateral damage: nothing saved or loaded changes; same MaxDepth reach (levels 1..8), dead links still skipped, no new limit that could reject a caller. Revisiting an already-read file cannot find a new target, and BFS reads it at its shallowest level, so the verdict is identical to the recursive search.
+- Gates: BLOCKED, see the Gates section (the script's own `git checkout --detach` is refused by bunny-guard); gates.log.
