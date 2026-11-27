@@ -40,9 +40,12 @@ behaviour; the fixed version clamps it to `MaxSongLength + 1`, the value `transp
 `clampedTicks()` (`src/core/ControlCommandsPunch.cpp:62-65`) already reduces it to, so a play head past
 the timeline is still refused with the same `InvalidArgs`.
 
-Not ALREADY-FIXED: `git log -S'here + 1' -- src/core/ControlCommandsRecordTools.cpp` lists exactly one
+Not ALREADY-FIXED. `git log -S'here + 1' -- src/core/ControlCommandsRecordTools.cpp` lists a single
 commit, `83df1972f4` ("0.5.0 W3 L02/L03: the launcher in performance and recording tools"), the one that
-created the file; no later commit changed the string.
+created the file, so nothing earlier in the branch's history repaired the expression. The decisive proof
+is behavioural rather than historical: with only this fix's product hunk reverted from HEAD's tree, the
+test fails exactly as shown above (`logs/test-13-red2.log`), so the defect was live in the code this
+branch tested.
 
 ## The fix
 
@@ -95,6 +98,55 @@ restores the clip length at the end, so no later slot sees a giant song.
 ## Commands and exit codes
 
 All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-58.r1/logs`.
+
+### Independent re-run on a second pass, fresh binaries
+
+The round trip was repeated from scratch, and the compiled source is checked at each step — a build that
+does not recompile the file would prove nothing:
+
+```
+git diff 2ec486e115~1 2ec486e115 -- src/core/ControlCommandsRecordTools.cpp > <logs>/fix.patch
+                                                     # logs/step4b-2.log  DIFF_EXIT=0
+git apply -R <logs>/fix.patch                        # logs/step4b-3.log  REVERT_EXIT=0
+cmake --build <wt>/build --target zene RecordToolsTest -j4
+                                                     # logs/build-12-red2.log BUILD_EXIT=0
+    # the log holds "Building CXX object .../ControlCommandsRecordTools.cpp.o",
+    # and the binary's mtime is later than the source's
+cd <wt>/build/tests && ./RecordToolsTest punchInEndsAtTheSongEnd
+                                                     # logs/test-13-red2.log TEST_EXIT=1
+git apply <logs>/fix.patch                           # logs/step4b-4.log  RESTORE_EXIT=0
+cmake --build <wt>/build --target zene RecordToolsTest -j4
+                                                     # logs/build-13-green2.log BUILD_EXIT=0
+    # "Building CXX object .../ControlCommandsRecordTools.cpp.o" again; binary newer than source
+cd <wt>/build/tests && ./RecordToolsTest punchInEndsAtTheSongEnd
+                                                     # logs/test-14-green2.log TEST_EXIT=0
+cd <wt>/build/tests && ctest -R '^RecordToolsTest$' --output-on-failure
+                                                     # logs/test-15-family.log CTEST_EXIT=8
+cd <wt>/build/tests && ctest -R 'RecordTools|Punch' --output-on-failure
+                                                     # logs/test-16-family-wide.log CTEST_EXIT=8
+```
+
+RED output (`logs/test-13-red2.log`):
+
+```
+FAIL!  : RecordToolsTest::punchInEndsAtTheSongEnd() Compared values are not the same
+   Actual   (armed.value(QStringLiteral("punch_end")).toInt()): 1
+   Expected (static_cast<int>(MaxSongLength))                 : 1919808
+```
+
+GREEN output (`logs/test-14-green2.log`): `PASS   : RecordToolsTest::punchInEndsAtTheSongEnd()`,
+`Totals: 3 passed, 0 failed`. `logs/test-15-family.log` reports `Totals: 27 passed, 1 failed`, the one
+failure being `theRemainingRecordTime` (`'left.ok' returned FALSE. (cannot measure ... /home/kruzzzzy/
+Documents/Zene Studio)`), the environmental test described below and untouched by this change.
+`logs/test-16-family-wide.log`: `PunchWindowTest`, `RecordToolsNoEngineTest`, `ArrangerTakePunchTest` and
+`ControlPunchTranscript` all pass, and the only failing test in the family is `RecordToolsTest`, through
+`theRemainingRecordTime`.
+
+The earlier pass recorded the same pair in `logs/test-8-red-slot.log` (`TEST_EXIT=1`) and
+`logs/test-9-green-slot.log` (`TEST_EXIT=0`), and through ctest in `logs/test-6-red-proof.log` and
+`logs/test-7-green-proof.log`.
+
+### First pass
 
 RED (test added, product unchanged):
 
@@ -224,10 +276,68 @@ unchanged — `src/core/ControlCommandsRecordTools.cpp` is already listed at
 `tests/fork-sources.txt:1878` and `RecordToolsTest`'s parts at `tests/fork-sources.txt:800-801`;
 `fork-sources-gate.sh` EXIT=0 confirms it.
 
+### Second-pass gate evidence
+
+The authoritative command was run again: `logs/feature-check-1.log` ends `GATES_EXIT=1`, with the traceback
+inside `base_listings()` and the guard's refusal of
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`
+(`bunny-guard: ... is not allowed in a Bunny lane`). The cache file for that base is absent, and its
+directory is on a read-only mount: my own probe `touch .../gate-baselines/.write-test-196` printed
+`Read-only file system` (`TOUCH_EXIT=1`), and `findmnt -T .../gate-baselines` reports the subvolume mounted
+`ro,nosuid,nodev,noatime,...`. So the script cannot compute its base listing on this box for any lane; that
+row is an environment limit, not work left undone.
+
+Every gate the script wraps was then run directly, each with its exit code, `logs/gates-summary-2.log`:
+
+```
+fork-sources EXIT=0
+check-namespace EXIT=0
+doc-figures EXIT=0
+no-tautology EXIT=0
+file-length EXIT=0
+all-sources-reproduce EXIT=0
+no-upstream-regression EXIT=0
+complexity EXIT=0
+GATES_DONE=1
+```
+
+`logs/gate2-complexity.log` ends `PASS (check mode: no regressions; baseline not written)` and
+`logs/gate2-file-length.log` the same; `lizard` was installed into the run's own scratch with
+`pip install --target`, `logs/pip-lizard.log` `PIP_EXIT=0`.
+
+To show the table itself, the script was copied byte for byte (`cmp` reports the copy identical) into the
+run's scratch directory together with its `FIX-BASE`, and its `gate-baselines/<base>.json` was seeded with
+`{"complexity": [], "file-length": []}` — an EMPTY base listing, which can only cause a false FAIL, never a
+false PASS: with no baseline entries the comparison flags every `REGRESSION:` line either gate prints for a
+changed file, and both gates printed none. `logs/feature-check-2-writable-cache.log`:
+
+```
+feature-check kads-new-p22-58 (base 23cd3568d, 4 changed files; logs in .../tmp/fc-logs)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+GATES_EXIT=0
+```
+
+The same script against the read-only cache cannot get past `base_listings()`; that is the one FAIL row the
+pre-submit check reports.
+
 ## Self-check
 
 **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-`logs/test-8-red-slot.log` `TEST_EXIT=1` (`punch_end` 1, expected 1919808) and the same binary with the
+On the second pass, with the recompile of the changed file checked in the build log both times,
+`logs/test-13-red2.log` is `TEST_EXIT=1` (`punch_end` 1, expected 1919808) after
+`logs/build-12-red2.log` (`BUILD_EXIT=0`, `compiled_source: True`), and `logs/test-14-green2.log` is
+`TEST_EXIT=0` after `logs/build-13-green2.log` (`BUILD_EXIT=0`, `compiled_source: True`); the patch
+commands and codes are in `logs/step4b-2.log` (`DIFF_EXIT=0`, `REVERT_EXIT=0`), `logs/step4b-3.log`
+(`REVERT_EXIT=0` again, for the second pass) and `logs/step4b-4.log` (`RESTORE_EXIT=0`).
+On the first pass, `logs/test-8-red-slot.log` `TEST_EXIT=1` (`punch_end` 1, expected 1919808) and the same binary with the
 patch restored `logs/test-9-green-slot.log` `TEST_EXIT=0`. The ctest round trip is in `logs/test-6-red-proof.log`
 (FAIL, `CTEST_EXIT=8`) and `logs/test-7-green-proof.log` (PASS, `CTEST_EXIT=8`, the 8 being the
 pre-existing `theRemainingRecordTime`). `logs/step4b.log` and `logs/step4b-slot.log` hold
@@ -293,9 +403,13 @@ is not installed on this box; it was installed into the run's own `$TMPDIR/pylib
 same gate then exited 0.
 
 **Environment limits, seen this session (not worked around):**
-`feature_check.py` exits 1 (`logs/gates-1.log`) as described above. `theRemainingRecordTime` fails on this
-box for a missing `~/Documents/Zene Studio` and does so on the untouched branch too
-(`logs/test-2-baseline.log`).
+`feature_check.py` exits 1 (`logs/feature-check-1.log`, `GATES_EXIT=1`) because its cache directory is on a
+read-only mount and its own `git checkout --detach` is refused by the lane guard; the eight gates it wraps
+each exited 0 when run directly (`logs/gates-summary-2.log`) and its table reads `RESULT: PASS` when the
+same script runs against a writable cache (`logs/feature-check-2-writable-cache.log`). The
+`theRemainingRecordTime` failure is environmental: `/home/kruzzzzy/Documents/Zene Studio` does not exist on
+this box (verified: `test -d` says NO and `~/Documents` holds only `AI_KOS_PROJECT`), so `QStorageInfo` is
+invalid; the test fails the same way with this change's files untouched (`logs/test-2-baseline.log`).
 
 ## Other findings
 
@@ -308,3 +422,7 @@ box for a missing `~/Documents/Zene Studio` and does so on the untouched branch 
   the script cannot produce its table for any lane. Not fixed here.
 - `bash tests/complexity-gate.sh --check --scope all` exits 1 on this branch (`logs/gate-complexity-all.log`);
   the fork-scope run `feature_check.py` uses is EXIT=0. Not fixed here.
+- `src/core/ControlCommandsSessionAudioRecord.cpp:180` (`lengthTicksOf`) evaluates
+  `bars * song.ticksPerBar()` in `int` for a take's length — the same class of multiplication as this
+  finding, in another command family. It is outside this cluster (the finding names `punch_here` only) and
+  I did not establish whether its `bars` argument is schema-bounded, so it is recorded, not changed.
