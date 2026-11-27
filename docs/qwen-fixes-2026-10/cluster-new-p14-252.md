@@ -172,6 +172,12 @@ regressions", and `complexity --check` cannot run at all because `lizard` is not
 every other gate is green. When the cache for `23cd3568d9` is warmed, the same table should print PASS
 for both ratchets.
 
+`submit_check.py <worktree> new-p14-252` (`logs/submit-1.log`, `EXIT=1`) reports exactly one FAIL:
+`FAIL  gates (feature_check.py)` — the environment block above, not a gate result. Its other rows pass
+(`commits on the branch`, `working tree clean`, `report`, `tests added or changed`). The FAIL cannot be
+cleared from inside a Bunny lane; the row turns green when the base's baseline cache is warmed outside
+the jail.
+
 ## Self-check
 
 1. **The regression test fails with the product change reverted and passes with it.** Reverted with
