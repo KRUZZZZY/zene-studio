@@ -56,3 +56,19 @@ a handoff would have cost more than doing it.
   `src/core/LufsMeter.cpp` (the file computes coefficients in the static `kWeightingCoefficients`).
   The header comment at `include/LufsMeter.h:46` also names `designBiquads()`. This is a stale
   declaration and comment, not touched here.
+
+## Self-check
+
+- Regression test fails without / passes with the change: not applicable. The verdict is
+  FALSE-POSITIVE, no product code changed, and no test was added (the 4b revert/apply step has
+  nothing to revert).
+- Deterministic test: not applicable, no test.
+- Fix at the cause and complete: no fix. The only caller of `setChannelCount()` is the
+  constructor (`src/core/LufsMeter.cpp:86`); the method is private (`include/LufsMeter.h:228`).
+- No collateral damage: the commit changes one docs file; no product code, no saved data format.
+- FALSE-POSITIVE evidence: `include/LufsMeter.h:228` (private declaration, `private:` at line 186),
+  `src/core/LufsMeter.cpp:84-88` (constructor, default-initialised members at
+  `include/LufsMeter.h:264-280`), `src/core/LufsMeter.cpp:163` and `:150` (mismatched feeds are ignored).
+- Gates: `feature_check.py` exits 1 because bunny-guard refused its baseline `git checkout --detach`
+  (see `gate-1.log` and `submit-1.log`). That FAIL comes from the tooling, not from a gate result
+  on my diff. I did not work around it.
