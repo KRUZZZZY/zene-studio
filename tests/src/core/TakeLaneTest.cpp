@@ -243,6 +243,64 @@ private slots:
 		QCOMPARE(track->takeLanes().activeTakeLane(0), 1);
 	}
 
+	//! A loaded group naming a lane none of its clips is on must not silence the group: playback
+	//! synchronisation falls back to the group's newest take and drops the stale user choice.
+	void loadedGroupWithAbsentActiveLaneFallsBackToAnExistingTake()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		clips[0]->setLaneIndex(0);
+		clips[1]->setLaneIndex(1);
+		const int groupId = clips[0]->id();
+		clips[0]->setTakeGroupId(groupId);
+		clips[1]->setTakeGroupId(groupId);
+		QDomDocument doc;
+		QDomElement takeLanes = doc.createElement(QStringLiteral("takelanes"));
+		QDomElement group = doc.createElement(QStringLiteral("z:takegroup"));
+		group.setAttribute(QStringLiteral("group"), groupId);
+		group.setAttribute(QStringLiteral("active"), 999);
+		group.setAttribute(QStringLiteral("user"), 1);
+		takeLanes.appendChild(group);
+
+		track->takeLanes().loadSettings(takeLanes);
+		track->takeLanes().synchronizeTakePlayback(track->getClips());
+
+		const int lane = track->takeLanes().activeTakeLane(groupId);
+		QCOMPARE(lane, clips[1]->laneIndex()); // the newest clip's lane
+		QVERIFY(!track->takeLanes().userChoseTake(groupId));
+		QCOMPARE(clips[0]->activeTakeLane(), lane);
+		QCOMPARE(clips[1]->activeTakeLane(), lane);
+	}
+
+	//! A loaded group whose active lane does have a take keeps its choice, user flag included.
+	void loadedGroupWithAPresentActiveLaneIsKept()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		clips[0]->setLaneIndex(0);
+		clips[1]->setLaneIndex(1);
+		const int groupId = clips[0]->id();
+		clips[0]->setTakeGroupId(groupId);
+		clips[1]->setTakeGroupId(groupId);
+		QDomDocument doc;
+		QDomElement takeLanes = doc.createElement(QStringLiteral("takelanes"));
+		QDomElement group = doc.createElement(QStringLiteral("z:takegroup"));
+		group.setAttribute(QStringLiteral("group"), groupId);
+		group.setAttribute(QStringLiteral("active"), 0);
+		group.setAttribute(QStringLiteral("user"), 1);
+		takeLanes.appendChild(group);
+
+		track->takeLanes().loadSettings(takeLanes);
+		track->takeLanes().synchronizeTakePlayback(track->getClips());
+
+		QCOMPARE(track->takeLanes().activeTakeLane(groupId), 0);
+		QVERIFY(track->takeLanes().userChoseTake(groupId));
+		QCOMPARE(clips[0]->activeTakeLane(), 0);
+		QCOMPARE(clips[1]->activeTakeLane(), 0);
+	}
+
 	//! THE NON-DESTRUCTIVE PROPERTY. The composite resolves onto the take clip
 	//! of the selected lane (its frame comes from that clip's own mapping), and
 	//! the take FILES and take BUFFERS are byte-identical after every operation.

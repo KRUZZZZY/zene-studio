@@ -268,8 +268,20 @@ void TakeLaneModel::removeTakeClip(int groupId, int laneIndex, const std::vector
 }
 
 
-void TakeLaneModel::synchronizeTakePlayback(const std::vector<Clip*>& clips) const
+void TakeLaneModel::synchronizeTakePlayback(const std::vector<Clip*>& clips)
 {
+	const auto changeLock = changeLockForEdit();
+	// A loaded selection can name a lane none of its group's clips is on (a hand-edited or
+	// damaged file); published as-is it would gate every clip of the group silent. Fall back
+	// to the group's newest take, as removeTakeClip does. A group with no clips is left alone.
+	for (TakeGroupSelection& selection : m_takeGroups)
+	{
+		if (containsTake(selection.groupId, selection.activeLane, clips)) { continue; }
+		const int newestLane = newestTakeLane(selection.groupId, clips);
+		if (newestLane < 0) { continue; }
+		selection.activeLane = newestLane;
+		selection.userChosen = false;
+	}
 	for (Clip* clip : clips)
 	{
 		if (clip == nullptr) { continue; }
