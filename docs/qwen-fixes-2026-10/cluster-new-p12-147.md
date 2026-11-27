@@ -67,3 +67,12 @@ green build and test run was done by me.
 
 ## Other findings
 - `tests/src/core/ControlSuccessPathsTest.cpp` has 3 failing slots in this environment (above).
+
+## Self-check
+- Red/green: RED EXIT=8 without the fix (red2-test.log, `FAIL! publisherAccessorsAreReadOnlyOutsideEdit`), GREEN passes with it (green3-test.log: ModulationAudioViewTest Passed); the 4b revert/apply exit codes (all 0 for `git apply`) are listed above.
+- Deterministic: the test is a compile-time type property checked with `std::is_const_v` on `decltype(publisher.layer())`/`runtime()`; no threads, clocks, sleeps or races, nothing to inject.
+- Complete: callers of publisher `layer()`/`runtime()` found by search and by compiling every target that includes `ModulationLayer.h` (green3-build.log EXIT=0); none mutated through them. A full-tree build is refused by the bunny guard, so the build covered the named targets listed above plus `zene`; any other target that uses the accessors would not have been compiled (unverified, none found by search).
+- No collateral damage: no serialisation, command, schema or audio-thread code changed; `layer()`/`runtime()` const reads are identical, so saved projects load as before (ProjectOpenIntegrityTest and ModulationLayerProjectRoundTripTest passed). No limit or check added.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
+- Sibling commands: every modulator.* handler (create, remove, rate_set in ControlCommandsModulator.cpp; target_set, target_remove, depth_set, per_sample_set, trigger_set-style route handlers in ControlCommandsModulatorRoutes.cpp; formula_set/get_state/instrument_target_set/voice_set in the Tools/Voices files) already mutates through `editModulationLayer(...)` (e.g. ControlCommandsModulator.cpp:238,283,372; ControlCommandsModulatorRoutes.cpp:251,321; ControlCommandsModulatorVoices.cpp:83,127,198; ControlCommandsModulatorTools.cpp:56) and only reads through `layer()`, so they are consistent; they now bind `const`. modulator.get_state reads only.
+- gates (feature_check.py): BLOCKED, not passed. It crashed with exit 1 before any table because the bunny-guard refused its `git checkout --detach` in gate-baselines/tree (feature-check.log). I cannot fix that tool.
