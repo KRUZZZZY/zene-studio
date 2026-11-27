@@ -79,3 +79,39 @@ the logs and fix.patch myself.
 - Gates: feature_check.py could not run (the guard refused its internal git checkout, see above), so
   submit_check's gates line is FAIL for that reason, not for a gate finding.
 - Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
+
+## Round 2: surfacing the device error (sent back: "permanent read errors stopped the reader silently")
+- src/core/midi/MidiOss.cpp:314 - a permanent read failure (not EINTR/EAGAIN) now logs
+  `qWarning("MidiOss: MIDI input read failed (errno %d); input is stopped")` before it stops the reader
+  (added by the QA commit a73cd18748).
+- src/core/midi/MidiOss.cpp:289 - the sibling exit, a permanent poll() failure (not EINTR), was silent
+  too; it now logs `MidiOss: polling the MIDI input device failed (errno %d); input is stopped`
+  (commit d009c25be5). The POLLHUP/POLLERR/POLLNVAL exit already warned (:268). EOF (`n == 0`) is an
+  orderly end of the stream and stays quiet.
+- Tests (tests/src/core/MidiOssTest.cpp): `readerReportsPermanentReadError` (read of a directory ->
+  EISDIR) and `readerReportsPermanentPollError` (poll hook fails with EIO); each uses
+  `QTest::ignoreMessage`, so a missing warning fails the test, and asserts the reader stopped after
+  exactly one poll call. Both are deterministic: the poll hook and the device file are the injected inputs.
+- Proof (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-132.r2/logs):
+  `git diff 9f8c1400de HEAD -- src/core/midi/MidiOss.cpp > fix.patch` (the two warning lines) EXIT=0.
+  Green: build-green.log EXIT=0, `ctest -R MidiOss` test-green.log EXIT=0.
+  Reverted (`git apply -R fix.patch` EXIT=0): build-revert.log EXIT=0, test-revert.log EXIT=8 -
+  `readerReportsPermanentPollError` and `readerReportsPermanentReadError` FAIL ("Did not receive
+  message ... Not all expected messages were received"); Totals 10 passed, 2 failed.
+  Re-applied (`git apply fix.patch` EXIT=0): build-reapply.log EXIT=0, test-reapply.log EXIT=0.
+- Gates: `feature_check.py` again exit 1 (gates-1.log): the guard refuses its internal
+  `git -C .../gate-baselines/tree checkout --detach 23cd3568d9` (exit 97). Environment block, not a
+  gate finding; no table exists, complexity gates are unverified. `run()` was already over CCN 10
+  before this work; this round adds one `qWarning` statement and no branch.
+- git status was clean after the runs (no `Testing/` directory present in this worktree).
+- Delegation: Haiku ran the green / revert / reapply build-and-test cycle; I read fix.patch and the logs.
+
+## Self-check (round 2, additions)
+- Test fails with the product change reverted and passes with it: test-revert.log EXIT=8 vs
+  test-green.log / test-reapply.log EXIT=0 (above).
+- Deterministic: poll hook (`zeneOssDevicePoll`) and a directory/regular-file device are the seams; no
+  sleeps or timing; `QThread::wait(5000)` is only a failure bound.
+- Complete: every exit of `MidiOss::run()` other than orderly EOF and shutdown now surfaces an error
+  (poll failure :289, device-failed revents :268, read failure :314).
+- No collateral damage: log lines only, on the input reader thread, once per stop; no change in what
+  stops the reader or in saved data. Audio thread untouched.
