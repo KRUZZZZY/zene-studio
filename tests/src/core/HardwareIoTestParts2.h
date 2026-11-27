@@ -301,6 +301,45 @@ void HardwareIoTest::nonFiniteCueSettingsSanitizeToDefaults() {
  QCOMPARE(hardwareio::cueMaster(0).level, 1.f);  // the cuemix's default level
  hardwareio::resetMixer();
 }
+void HardwareIoTest::nonFiniteCueFieldsAreRefused() {
+	// A NaN is not a number in 0..2, but 'level < 0 || level > 2' (and the pan check) is false for it,
+	// so a NaN passed the guard and became the send's level - saved with the project and summed into the
+	// cue's output. The guard refuses what is not a finite number inside its range, as mixer.masking's
+	// inRange() does, and a refused call changes nothing.
+	const double nan = std::nan("");
+	Mixer* mixer = Engine::mixer();
+	while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+	QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("C")},
+		{QStringLiteral("level"), 0.5}, {QStringLiteral("pan"), 0.25}}));
+	const hardwareio::CueSend before = mixer->mixerChannel(1)->m_hardwareIo.cues[2];
+
+	const ControlResult badLevel = run(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("cue"), QStringLiteral("C")}, {QStringLiteral("level"), nan}});
+	QVERIFY2(!badLevel.ok, "a NaN level is not a number in 0..2");
+	QCOMPARE(badLevel.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(!badLevel.result.contains(QStringLiteral("__transaction")), "a refused cue_send records no undo step");
+	const ControlResult badPan = run(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)},
+		{QStringLiteral("cue"), QStringLiteral("C")}, {QStringLiteral("pan"), nan}});
+	QVERIFY2(!badPan.ok, "a NaN pan is not a number in -1..1");
+	QCOMPARE(badPan.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(mixer->mixerChannel(1)->m_hardwareIo.cues[2] == before, "a refused cue_send leaves the send it was given");
+
+	QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("D")}, {QStringLiteral("level"), 0.4}}));
+	const ControlResult badMaster = run(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("D")},
+		{QStringLiteral("level"), nan}});
+	QVERIFY2(!badMaster.ok, "a NaN cue master level is not a number in 0..2");
+	QCOMPARE(badMaster.errorKind, ControlErrorKind::InvalidArgs);
+	QVERIFY2(std::isfinite(hardwareio::cueMaster(3).level) && hardwareio::cueMaster(3).level == 0.4f,
+		"a refused cue_master leaves the cue master it was given");
+
+	// The edges of both ranges stay accepted: the guard refuses what is not a number, not the limits.
+	QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("C")},
+		{QStringLiteral("level"), 2.0}, {QStringLiteral("pan"), -1.0}}));
+	QCOMPARE(mixer->mixerChannel(1)->m_hardwareIo.cues[2].level, 2.f);
+	QCOMPARE(mixer->mixerChannel(1)->m_hardwareIo.cues[2].pan, -1.f);
+	mixer->mixerChannel(1)->m_hardwareIo.clear();
+	hardwareio::resetMixer();
+}
 void HardwareIoTest::malformedOutputKeepsTheDefaultRoute() {
 	QDomDocument doc;
 	QDomElement channelElement = doc.createElement(QStringLiteral("mixerchannel"));
