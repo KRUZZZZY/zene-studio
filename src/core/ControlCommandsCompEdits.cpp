@@ -107,6 +107,16 @@ void insertRange(QJsonObject* result, int begin, int end, int lane, int srcpos)
 	result->insert(ArgSrcpos, srcpos);
 }
 
+/*! BUG 8: the composite is a field of the Track's saved <takelanes> element, so a
+ *  command whose write changed it made a project change - the mark comp.move_edge
+ *  and comp.select_group make. A write that left it as it was (the choice already
+ *  there, a spanless rebuild of a well-formed composite) changes no saved field
+ *  and must not dirty a clean project. One decision for both handlers. */
+void markCompositeChange(const QJsonObject& before, const QJsonObject& after)
+{
+	if (after != before) { Engine::getSong()->setModified(); }
+}
+
 void registerCompSelect(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -170,12 +180,8 @@ void registerCompSelect(ControlRegistry& registry)
 		const QJsonObject before = compositeState(track);
 		track->addJournalCheckPoint();
 		model.selectSegment(begin, end, lane, srcpos);
-		// BUG 8: the composite is a field of the Track's saved <takelanes> element, so a
-		// selection that changed it is a project change - the mark its composite siblings
-		// comp.move_edge and comp.select_group already make. Painting the choice that is
-		// already there changes no segment, and must not dirty the project for nothing.
 		const QJsonObject after = compositeState(track);
-		if (after != before) { Engine::getSong()->setModified(); }
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);
@@ -252,11 +258,8 @@ void registerCompRebuild(ControlRegistry& registry)
 
 		track->addJournalCheckPoint();
 		const int spans = model.rebuild(hasBegin ? begin : -1, hasBegin ? end : -1);
-		// BUG 8: a rebuild that changed the composite changed the Track's saved
-		// <takelanes> element, so the project is modified; a spanless rebuild of a
-		// composite that is already well formed normalises nothing and leaves it clean.
 		const QJsonObject after = compositeState(track);
-		if (after != before) { Engine::getSong()->setModified(); }
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);

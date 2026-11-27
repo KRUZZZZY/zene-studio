@@ -16,13 +16,13 @@ writes the `<takelanes>` element holding the lane list and the segments
 closed without a save prompt: `MainWindow` decides from `Song::isModified()`
 (`src/gui/MainWindow.cpp:791`).
 
-Fix: both handlers now compare the composite before and after the write and mark
-the song modified only when it actually changed.
+Fix: one decision for both handlers — `markCompositeChange()` in the file's
+anonymous namespace (`src/core/ControlCommandsCompEdits.cpp:115`).
 
-- `comp.select`: `src/core/ControlCommandsCompEdits.cpp:178`
-  (`if (after != before) { Engine::getSong()->setModified(); }`), with the
-  after-state reused for the reply instead of being computed a second time.
-- `comp.rebuild`: `src/core/ControlCommandsCompEdits.cpp:259`, same shape.
+- `comp.select`: `src/core/ControlCommandsCompEdits.cpp:184`
+  (`markCompositeChange(before, after);`), with the after-state reused for the
+  reply instead of being computed a second time.
+- `comp.rebuild`: `src/core/ControlCommandsCompEdits.cpp:262`, the same call.
 - `Engine.h` included for `Engine::getSong()`
   (`src/core/ControlCommandsCompEdits.cpp:41`); no header declaration changed.
 
@@ -32,6 +32,24 @@ command's own documented idempotent case), change no saved field. `comp.select`
 and `comp.rebuild` never wrote the sound and still do not; the take half
 (`comp.lane_add` / `comp.lane_remove` / `comp.assign`) is untouched — see Other
 findings.
+
+## Round 2 — the complexity ratchet
+
+Round 1 put the comparison inline in both handlers, and the external check sent
+the work back:
+`RATCHET REGRESSION: new function over target: lmms::registerCompRebuild@196-273@src/core/ControlCommandsCompEdits.cpp (CCN 11)`.
+Measured with the gate's own tool (`python3 -m lizard --csv`):
+
+| Tree | `registerCompRebuild` | `registerCompSelect` | helper |
+|---|---|---|---|
+| round-1 commit `ba84f1d5` | CCN 11 (over the target of 10) | 7 | — |
+| repaired (this round) | CCN 10 | 6 | `markCompositeChange` CCN 2 |
+
+The behaviour is unchanged; the decision moved to the helper, so the handler is
+back at its baseline complexity and the new function is inside the target. No
+baseline, target or gate was edited. `bash tests/complexity-gate.sh --check` on
+the repaired tree ends `PASS (check mode: no regressions; baseline not written)`,
+EXIT=0 (`complexity-gate-3.log`), with no `REGRESSION` line naming this file.
 
 ## Regression test
 
@@ -108,6 +126,38 @@ The evidence those runs printed:
   no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity
   and file-length.
 
+### Round 2 runs (log folder `.../new-p11-24.r2/logs`)
+
+The product change is now the two commits `0eb958743d` + this round's, so the
+reverse proof diffs the product file against the branch base `3436a808b6`: that
+patch is the whole change, and reversing it restores the pre-fix handler.
+
+| # | Command | EXIT | Log |
+|---|---|---|---|
+| 17 | `cmake --build build --target zene TakeLaneCompTest -j4` (repaired tree) | 0 | `build-1.log` |
+| 18 | `ctest -R "^TakeLaneCompTest$" --output-on-failure` (cwd `build/tests`) | 0 | `test-1.log` |
+| 19 | `git diff 3436a808b6 -- src/core/ControlCommandsCompEdits.cpp > .../logs/fix.patch` | 0 | `apply-revert.log` |
+| 20 | `git apply -R .../logs/fix.patch` | 0 | `apply-revert.log` |
+| 21 | `cmake --build build --target TakeLaneCompTest -j4` (product change reversed) | 0 | `build-2.log` |
+| 22 | `ctest -R "^TakeLaneCompTest$" --output-on-failure` (cwd `build/tests`, reversed) | 8 | `test-2.log` |
+| 23 | `git apply .../logs/fix.patch` | 0 | `apply-reapply.log` |
+| 24 | `cmake --build build --target zene TakeLaneCompTest -j4` (restored) | 0 | `build-3.log` |
+| 25 | `ctest -R "^TakeLaneCompTest$" --output-on-failure` (cwd `build/tests`, restored) | 0 | `test-3.log` |
+| 26 | `cmake --build build --target TakeLaneTest TakeLaneCompPlaybackTest RecordToolsTest RecordingPassTest ClipConsolidateTest RecordToolsNoEngineTest TakeLanesPanelTest MidiCompLaneGuiTest ItemListPanelTest -j4` | 0 | `build-4.log` |
+| 27 | `ctest -R "TakeLane\|RecordTools\|RecordingPass\|ClipConsolidate\|ItemListPanel\|MidiCompLane" --output-on-failure` (cwd `build/tests`) | 8 | `test-4.log` |
+| 28 | `PATH=<lizard venv>/bin:$PATH bash tests/complexity-gate.sh --check` | 0 | `complexity-gate-3.log` |
+| 29 | `python3 -m lizard --csv <HEAD copy> / src/core/ControlCommandsCompEdits.cpp` (CCN per function) | 0 | measured: 11 → 10, helper 2 |
+| 30 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` |
+
+What runs 17-27 printed: run 22 is the RED —
+`FAIL!  : TakeLaneCompTest::aCompositeChangeMarksTheProjectModified()
+'song->isModified()' returned FALSE. (comp.select left the project clean)`, ctest
+`EXIT=8`; run 25 is the GREEN — `1/1 Test #256: TakeLaneCompTest ... Passed`,
+`EXIT=0`; run 27 is the family — the same `9/10` with only
+`RecordToolsTest::theRemainingRecordTime`'s environmental volume-measurement
+failure. Runs 18 and 21 show the test binary built cleanly in both directions, so
+the RED is the assertion, not a build break.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with
@@ -122,6 +172,14 @@ The evidence those runs printed:
   same seam `ControlVcaEditGroupsTest` uses, because `setModified(bool)` is
   private. Segment counts and ranges are fixed integers derived from the fixture
   WAV's length, not from elapsed time.
+- **The complexity ratchet stays inside its target without an edit to any gate.**
+  The round-1 inline comparison made `registerCompRebuild` CCN 11; lizard on the
+  round-1 commit measures 11, on this tree 10, and the extracted
+  `markCompositeChange` 2 (`registerCompSelect` 7 → 6). `bash
+  tests/complexity-gate.sh --check` ends `PASS (check mode: no regressions;
+  baseline not written)` with EXIT=0 (run 28). `tests/complexity-baseline.tsv`,
+  `tests/complexity-gate.sh` and every limit are untouched — `git status` after
+  the commit shows only the product file, the test file and this report.
 - **The fix is at the cause and complete.** Both reported handlers now mark the
   change; their siblings were checked one by one: `comp.move_edge` (`:183`),
   `comp.select_group` (`:241`), `comp.split_passes` (`:303`),
