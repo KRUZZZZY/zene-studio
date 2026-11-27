@@ -44,14 +44,14 @@ Edge cases: parts removed between the note-on and the retrigger (the fallback be
 
 ## Regression test
 
-`tests/src/core/InstrumentRoutingTest.cpp:253` (slot declaration) and `:279-331` (definition), `retriggerOnAnotherPartEndsThePreviousChannelsVoice`. It is defined in the test's main file rather than in `tests/src/core/InstrumentRoutingTestParts1.h` because that fixture header's code-line count is at the file-length ratchet: the first version pushed it to 503 and the gate failed (`gates-1.log`).
+`tests/src/core/InstrumentRoutingTest.cpp:253` (slot declaration) and `:279-324` (definition), `retriggerOnAnotherPartEndsThePreviousChannelsVoice`. It is defined in the test's main file rather than in `tests/src/core/InstrumentRoutingTestParts1.h` because that fixture header's code-line count is at the file-length ratchet: the first version pushed it to 503 and the gate failed (`gates-1.log`).
 
 Test matrix:
 
 1. Normal path: a note-on on part 1's channel leaves one voice (`:300-301`).
 2. The bug: the same key retriggered at velocity 100, which part 2 claims (velocity 100 is note volume 156), moves channel 1 → 2. The instrument gets the note-off on channel 1, so the pool must hold the new note's voice only — one voice, not two (`:302-304`, the RED assertion).
 3. Failure/release path: two note-ons are two held notes (the rule `aStrayNoteOffDoesNotReleaseAnOverlappingVoice` states), so the key is released twice; the second release ends the note on channel 2 and the pool is empty (`:307-309`). Without the fix the leaked channel-1 voice is still there.
-4. What the instrument saw: exactly four events, on channels 1, 1, 2, 2 (`:311-318`) — the second event is the note-off whose voice the retrigger must end.
+4. What the instrument saw: exactly four events, on channels 1, 1, 2, 2 (`:312-317`) — the second event is the note-off whose voice the retrigger must end.
 5. Exhaustion: not exercised. The fix only removes a voice, and a freed slot is claimable again (`ModulationVoices::claimable`), so it cannot make a note the unfixed code voiced go unvoiced; the pool's fill/drop/clear rules are already covered by `voicePoolIsFixed`, `clearingThePoolDoesNotHandOutAHalfFilledSlot`, `aClaimThatSpansAClearStaysOutOfThePool` and `aStaleClaimSnapshotCannotTakeANewerVoice` in the same test.
 6. Determinism: no threads, sleeps, clocks or timers. The fixture stops the dummy audio device (`tests/src/core/RackTestSupport.h:212`), one `modulation.edit` on the test thread sets the per-voice runtime, and the pool is read synchronously after each `processOutEvent`. The seam is the real publisher's pool: `ModulationLayer::voices()` (`include/ModulationLayer.h:459`).
 7. Platform: plain C++/Qt with no platform-specific API.
