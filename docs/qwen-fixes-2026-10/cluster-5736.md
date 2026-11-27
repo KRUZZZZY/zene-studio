@@ -107,3 +107,41 @@ smaller than a full request would have been. DeepSeek was not used.
   succeeds and rev0→rev1 fails, the oldest revision is already gone. The rotation then returns 0, so
   nothing is undone, and this loss happens even when the save itself succeeds. It is a rotation
   failure, not a refused save, so it is outside this cluster.
+
+## Self-check
+
+- **The test fails without the fix and passes with it.** Step 4b: `git apply -R logs/fix.patch`
+  EXIT=0, rebuild EXIT=0 (log 08), `ctest -R '^PartialLoadTest$'` EXIT=8 (log 09: the three
+  `aFailedProjectSaveWriteLeavesTheRevisionSetAsItWas` rows FAIL, `Totals: 10 passed, 3 failed`).
+  Then `git apply logs/fix.patch` EXIT=0, rebuild EXIT=0 (log 10), the same ctest EXIT=0 (log 11).
+  The first RED run before any product edit gave the same result (log 02, EXIT=8).
+- **The test is deterministic.** No timing, sleeps or threads. The write failure is injected
+  through the existing env seam `ZENE_TEST_SAVE_FAULT` (`src/core/DataFile.cpp:1018`, values
+  `after-write` and `after-rename`), which is set and unset around the single synchronous
+  `ControlRegistry::invoke("project.save")` in `saveOverRevisionSet` (`PartialLoadTest.cpp:139`).
+  File contents are fixed strings in a `QTemporaryDir`.
+- **The fix is at the cause and complete.** The cause is that project.save rotates before the
+  write, and nothing undid the rotation when the write failed. The undo sits next to that write
+  (`ControlCommandsProjectFiles.cpp:277, 289-291`).
+  - Callers of `rotateProjectRevision` (fff search): `ControlCommandsProjectFiles.cpp:278`
+    (fixed), `ProjectRevisions.cpp:447` (restore) and `RevisionTimeline.cpp:464` (timeline
+    restore). The two restore paths keep their documented stage-and-retry contract and are listed
+    under Other findings, with the reason.
+  - `rotateProjectRevision` itself is unchanged, so every caller sees the same rotation.
+  - `Song::saveProjectFile` has one other path that refuses after this handler's gate: the partial
+    load at `Song.cpp:2498`, which is already gated before the rotation. The v2-name refusal at
+    `Song.cpp:2693` belongs to the GUI `guiSaveProject` path, which does not rotate revisions.
+- **No collateral damage.** Project loading is not touched. The success path of project.save is
+  unchanged: the undo is settled with `written=true`, which only removes the aside copy, and the
+  reply fields are the same. The failure reply text is unchanged unless the set could not be put
+  back, in which case a sentence is appended. ControlSaveState, ControlCommandsSnapshot,
+  ProjectRevisionRestoreStagingTest, RevisionTimelineTest and DataFileSaveIntegrityTest pass
+  (log 07, `100% tests passed out of 6`). No limit or check was added. The only new cost is one
+  aside copy of the oldest revision per save, made only when rev1 and rev2 both exist, and that
+  copy is bounded by the existing `MaxRevisionBytes` cap. An oldest slot over the cap cannot be
+  copied aside, so that save behaves exactly as before and the refusal says so. The undo does
+  nothing when the write replaced the file (the `aFailedSaveThatReplacedTheFileKeepsTheRotation`
+  guard).
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not this verdict (FIXED). The first half of the finding was
+  already fixed by 26e80cf8c7 (`ControlCommandsProjectFiles.cpp:257`). This session fixed the
+  second half.
