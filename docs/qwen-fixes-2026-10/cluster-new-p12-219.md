@@ -57,3 +57,12 @@ Haiku ran every build and ctest (RED, GREEN, family, negative control); I read t
 ## Other findings
 
 None.
+
+## Self-check
+
+- Red/green: with the product change reverted the test exits 8 (test-7.log, 3 passed / 2 failed, both new slots); with it applied it exits 0 (test-8.log). Earlier RED without any fix: test-1.log EXIT=8.
+- Deterministic: the test only calls `SampleTrack::play` with explicit tick positions and toggles the clip's mute; it asserts the latch flags and `play`'s return value. No sleeps or timing assertions (the pre-existing `drainPlayHandles` cleanup waits only to release handles, asserts nothing about time).
+- Complete: both places that latch a clip (the arrangement scan and the pattern-store `_clip_num >= 0` branch) now use `contributesHandle`, the same rule the flush uses; the record-armed claim path and composite-named muted takes (`namedByComposite`) are unchanged. 19 sibling tests (SampleClip*, SamplePattern*, TakeLane*, StableTrackIds, FreezeRegionRepair) pass (test-6.log).
+- No collateral damage: no saved-data, schema or limit change; behaviour changes only for a muted, non-composite-named clip, which no longer sets its latch.
+- Gates: `feature_check.py` FAILs only because the bunny-guard refuses its internal `git checkout --detach` on the baseline tree (gate-1.log); I ran the individual gates instead (see above) and cannot measure complexity (lizard missing). This is an environment limitation, not a code defect.
+- Verdict is FIXED, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
