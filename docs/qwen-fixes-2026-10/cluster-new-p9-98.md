@@ -54,11 +54,33 @@ regression test (nothing to make red or green).
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>`, run by the
   DeepSeek delegate before this report existed (0 changed files): `EXIT=0`, `RESULT: PASS`
   (8/8 PASS). The delegate could not write to the log folder, which is read-only in its sandbox.
-- The gate run with this report in place, and the completion check: see the Self-check section below.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/01-gates.log 2>&1`
+  with this report in place (1 changed file): `EXIT=0`, every row PASS (fork-sources,
+  all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures,
+  complexity, file-length), `RESULT: PASS`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-98 > logs/02-submit-check.log 2>&1`:
+  `EXIT=0`, `RESULT: PASS - submit`. It left the five questions answered below.
+
+(`logs/` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-98.r1/logs`.)
 
 ## Self-check
 
-See the appended section below; it is filled from the logs of this session.
+- The regression test fails without the product change and passes with it: not applicable. The
+  verdict is FALSE-POSITIVE and no product code changed (the commit touches only this report), so
+  there is no fix to revert and no regression test. The proof manifest uses `code-reference`
+  artifacts instead.
+- The test is deterministic: not applicable, because no test was added (see above).
+- The fix is at the cause and complete: there is no fix. Callers and siblings were still checked. The fff
+  search for `DataprocLauncher` shows one owner, `Analyzer.h:192`. The worker body is
+  `DataprocLauncher.h:47-50` → `SaProcessor::analyze` (`SaProcessor.cpp:100-108`), and its exit
+  condition is `m_terminate`, which `~Analyzer` sets (`Analyzer.cpp:82`).
+- No collateral damage: no product file, project format or saved data changed. Only
+  `docs/qwen-fixes-2026-10/cluster-new-p9-98.md` was added.
+- The code that shows the false positive: `plugins/SpectrumAnalyzer/Analyzer.cpp:80-85` (terminate,
+  wakeAll, then `m_processorThread.wait()` in the destructor body), together with the member layout
+  `plugins/SpectrumAnalyzer/Analyzer.h:182,192,194` (processor, thread and buffer are all members of
+  the same `Analyzer`, destroyed only after the destructor body has joined the thread) and the
+  thread start at `Analyzer.cpp:71` (constructor body, after every member is built).
 
 ## Other findings (not fixed here; separate defects)
 
