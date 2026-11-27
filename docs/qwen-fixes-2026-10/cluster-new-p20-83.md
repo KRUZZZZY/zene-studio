@@ -225,3 +225,56 @@ cluster's change to it (`:6157`); `tests/rt-safety-scope.txt` gained the
 - `docs/050-features/Q050-016.md:34-35` described playback as emitting "the
   points whose tick falls in the current period". Updated in this commit to say
   the frame the tick rounds to, because that is now the contract.
+
+## Self-check
+
+**The regression test fails with the product change reverted and passes with it
+(exit codes).** `test-8-red-final.log`: `git apply -R $LOGS/fix.patch`
+(EXIT=0), rebuild `build-7-red-final.log` (EXIT=0), `ctest -R MpePlaybackTest`
+→ **EXIT=8**, `Totals: 12 passed, 1 failed`, the failure naming
+`tickZeroStreamPointArrivesInTheFirstPeriod` and
+`value=0 (wanted 1200) offset=0 count=0`. Then `git apply $LOGS/fix.patch`
+(EXIT=0), rebuild `build-8-green-final.log` (EXIT=0), `ctest -R MpePlaybackTest`
+→ **EXIT=0**, `100% tests passed out of 1` (`test-9-green-final.log`). The
+first RED run, before the fix existed, is `test-2-red.log` (EXIT=8).
+
+**Deterministic: no wall-clock timing, sleeps or races.** The test injects its
+own tempo and play position: it sets `Engine::getSong()->tempoModel()` to
+`MinTempo` and calls `Engine::updateFramesPerTick()`, asserts the premise
+(`framesPerTick > 2 * m_frames`), then renders explicit `NotePlayHandle::play()`
+periods itself - no audio device, no thread, no timer (`Engine::audioEngine()->
+audioDev()->stopProcessing()` in `initTestCase`). Every expected frame is
+computed from `std::llround( framesPerTick )` and the period size in the test;
+every observation comes from the fixture's probe (`value`, `lastOffset`,
+`eventCount`), which is plain per-channel arrays written by
+`handleMidiEvent`. No sleeps, no `QTest::qWait`, no wall-clock read.
+
+**The fix is at the cause and complete.** Cause: the period window was built
+from truncated ticks (`src/core/MpeExpressionStreamPlayback.cpp:294-295`
+pre-fix), so it was empty whenever a period was shorter than a tick. The fix
+assigns points by frame against the period's own frame bounds (`:255-294`
+post-fix). Callers and siblings: `scheduleMpeStreamAxis()`'s only caller is
+`scheduleMpeExpressionStream()` (three sites, `:327-332`, updated); the
+declaration moved with the definition (`include/NotePlayHandle.h:434-440`);
+`mpeStreamPointOffset()` keeps its signature and is still the only offset
+implementation (`:213-233`); `mpeStreamTick()` keeps its other users (the value
+lookups) unchanged; `MpeExpressionStream::valueAt()` and the snapshot/capture
+paths are untouched; no other caller of the removed `endTick` parameter exists
+(tree-wide `multi_grep`). The `new-p20-84` seek survives: `examined=311` over
+97 periods against the 512 budget (`test-3c-green-full.log`).
+
+**No collateral damage.** No serialization, file-format, command or undo
+change: the diff touches scheduling math, one declaration, two documents, the
+registration ledger and the audio-path scope line. A stream that carries points
+at later ticks still sends exactly those points exactly once - phase 2 of the
+test pins the tick-1 point to its own period and offset (count 1, then 2), and
+the pre-existing `scheduledExpressionStreamReachesTheInstrumentAtItsOffsets`
+slot (offsets 55/110/166 at tempo 999) still passes, as do the other six MPE
+test binaries (`test-10-family-final.log`, EXIT=0, 7/7). There is no new limit
+or check that another caller could exceed; `mpeStreamPointOffset()`'s clamps
+are unchanged, so `MpeNoteStorageTest`'s clamp and 64-bit cases still pass.
+
+**ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
+FIXED, and the RED runs above (`test-2-red.log`, `test-8-red-final.log`) show
+the defect present on this branch at
+`src/core/MpeExpressionStreamPlayback.cpp:294-295` before the change.
