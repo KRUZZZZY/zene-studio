@@ -15,15 +15,15 @@ written as `std::clamp(volume.value() * factor, min, max)` (`:264` before the ch
 fader sits at zero that is `0 * inf = NaN`. `std::clamp` passes NaN through (it is
 `v < lo ? lo : hi < v ? hi : v`, and both comparisons are false for NaN), and so does the model's own
 `fittedValue()` (`src/core/AutomatableModel.cpp:637-647`, the same `std::clamp`), so the NaN reached
-`FloatModel::setValue` (`src/core/AutomatableModel.cpp:530-533`) and stayed in the model - and in the
-project saved after it. `adjustWouldChange()` (now `:243`) computed the same NaN, so the command also reported
-the move as a change and recorded an undo step for it.
+`setValueInternal` (`src/core/AutomatableModel.cpp:530-533`, called from `setValue` at `:495-520`) and stayed
+in the model - and in the project saved after it. `adjustWouldChange()` (now `:243`) computed the same NaN, so
+the command also reported the move as a change and recorded an undo step for it.
 
 Reproduced before the fix: `MixerAdjustGainTest::anExtremeFiniteGainNeverWritesNaNIntoAZeroFader` failed
 with `'std::isfinite(channel(1)->m_volumeModel.value())' returned FALSE. (a zero fader turned by 1e308 dB
 became NaN)` (`logs/test-1-red.log`, EXIT=8).
 
-## The fix (commit with this report)
+## The fix (commit `f477837c3b`; the report is in the commits after it)
 
 `src/core/ControlCommandsMixerTools.cpp`:
 
@@ -189,9 +189,16 @@ Gates:
 
 ## Other findings
 
-- The complexity gate cannot run on this box (`lizard` is not installed; `logs/gate-complexity.log`, EXIT=2)
-  and the canonical `feature_check.py` cannot compute a base listing in a lane (the `--detach` checkout is
-  refused by the guard shim, and the cache tree is read-only). Both are environment defects, unrelated to
-  this bug; the equivalent checks were run as recorded above.
+- **The pre-submit check's one remaining FAIL is environmental.** `submit_check.py` re-runs the canonical
+  `feature_check.py`, which here dies before it prints anything (`logs/submit-check-3.log`: `FAIL gates
+  (feature_check.py)`, detail empty; `logs/gate-1-feature-check.log`: the traceback and the guard refusal).
+  The same script with a locally computed base listing passes all eight rows (EXIT=0,
+  `logs/gate-2-feature-check-localcache.log`), and each of those rows was also run on its own
+  (`logs/gate-*.log`, EXIT codes above). Anything that needs a writable
+  `/home/kruzzzzy/.local/share/zene-bunny-fix` or a `git ... --detach` checkout cannot run inside this
+  lane: the tree is mounted read-only and the guard shim refuses `--detach`.
+- The complexity gate cannot run on this box (`lizard` is not installed; `logs/gate-complexity.log`, EXIT=2).
+  The one function added (`gainFromDb`) is a single ternary return (CCN 2, target 10) and the gate printed
+  no `REGRESSION:` line.
 - `src/gui/MeterSpeech.cpp:84` can overflow to an infinite *threshold*, which only means "never crossed" and
   writes nothing. Not a defect; noted because it is the same `pow(10, db/20)` shape.
