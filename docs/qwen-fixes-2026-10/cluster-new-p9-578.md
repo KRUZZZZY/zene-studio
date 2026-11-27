@@ -163,6 +163,18 @@ Steps 2, 4, 6 and 8 are the trail this fix went through; 21 is the family's fina
 
 5. **Verdict ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
 
+## Completion check
+
+| # | command | log | EXIT |
+|---|---|---|---|
+| 23 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-578` | `submit-check-2-final.log` - 5 PASS, 0 FAIL, `RESULT: PASS - submit` | 0 |
+| 24 | `git apply --check -R logs/fix.patch` (the patch matches the committed tree) | `patch-check.log` - `PATCH_MATCHES_COMMITTED_TREE_EXIT=0` | 0 |
+| 25 | `python3 <5039 lane>/logs/validate-proof.py logs/proof.json <worktree>` (the proof manifest's key sets, commit and screenshot sha256) | `validate-proof-final.log` - `RESULT: PASS` | 0 |
+
+`logs/proof.json` names commit `0f2b0e72ed141270ea32e8fd11798cef1fafef07` (the docs-citation correction on top of
+`fa783e337ecb004dd64852fe259186f03e5a7c4b`, which holds the product code), the regression test with its red and
+green exits, and the screenshot with its sha256.
+
 ## Other findings
 
 1. **Pre-existing environment failure, now closed.** Before any change, `arrowKeysMoveAPointThroughTheCommand`
