@@ -69,6 +69,8 @@ Gates:
 
 Why the last row is a relocated copy. The stock script cannot run in a lane: its `base_listings()` runs `git -C <tool>/gate-baselines/tree checkout -q --detach <base>` and the lane's git shim refuses `checkout --detach` and `worktree` (exit 97, above), so the script dies before printing any table. The copy at `$TMPDIR/p10-292-fc/feature_check_relocated.py` differs from the stock file in exactly two lines, shown by `diff`: `ROOT` points at the original tool directory (so `FIX-BASE` and the check code are the stock ones) and `CACHE` points at a private cache directory. Into that cache I wrote `<base>.json` from the two stock ratchet scripts run on the base commit's archived tree (previous row), using the script's own `key()`/`REG` to build it - the same content the stock script would have cached had its checkout been allowed. No check, limit or baseline was edited, and the tool's own cache was not written.
 
+The extracted base tree was scratch (303 MB) and was deleted after the run; the two base gate logs, the base listing and the relocated script stay in the log folder's `tmp/`.
+
 Complexity, since lizard is absent: neither `pitchAt` nor `detectNotes` appears in `tests/complexity-baseline.tsv`, so both were at or below CCN 10 at the base. Counting the added decision points by hand, `pitchAt` goes from 8 to 9 (`if` plus four `||` operands, two loops, one ternary) and `detectNotes` from 3 to 4, both still under the target; no new function was added.
 
 ## Files committed
