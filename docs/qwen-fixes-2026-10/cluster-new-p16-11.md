@@ -136,7 +136,7 @@ Per-gate exit codes are also in `LOGS/gates-summary.txt`.
   `RetroAudioCaptureTest`, `RetroMidiRingTest`, `MidiRetroCaptureTest`, `RetroTakeDefaultPathTest`,
   `SessionCommandArgsTest` all pass (`test-green-3.log`, 9/9).
 - **Realtime / undo / commands**: both edits are inside control-command handlers, which run on the UI thread
-  (`ControlRegistry::dispatch` → `runOnUiThread`, `src/core/ControlRegistry.cpp:227,274`; declared in
+  (`ControlRegistry::dispatch` → `runOnUiThread`, `src/core/ControlRegistry.cpp:219-231,274`; declared in
   `include/ControlRegistry.h:168`). No audio
   thread, `process`/`render`/play-handle code touched; nothing added allocates, locks, waits, logs or emits a
   signal. Undo shape unchanged: the MIDI path keeps its single Track journal checkpoint + `__transaction`
@@ -156,7 +156,7 @@ Per-gate exit codes are also in `LOGS/gates-summary.txt`.
     `midi.clients_list` and `midi.reconnect_status`: `src/core/ControlCommandsMidiReconnect.cpp:193`;
     `midi.reconnect_arm`, `midi.reconnect_set`: `src/core/ControlCommandsMidiReconnectEdit.cpp:60`). None of
     them takes a tick window or a length, none calls `clipLengthFor`, and none reads the retro ring, so no
-    overflow can reach them. `midi.retro_capture_arm` is `src/core/ControlCommandsMidi.cpp:161-210`.
+    overflow can reach them.
   - `session.capture_to_slot` — the second fixed path (`src/core/ControlCommandsSessionCapture.cpp:131-141`).
   - `session.record_slot*` (audio) records FORWARD from the launch grid and has no retro window
     (`src/core/ControlCommandsSessionAudioRecord.cpp`); `session.set_grid`, `session.bind*`, `session.launch*`,
@@ -184,6 +184,7 @@ Per-gate exit codes are also in `LOGS/gates-summary.txt`.
   adds no function and no conditional (the only added lines are local `std::int64_t` variables and
   `std::min`/`std::max` calls inside two existing functions), so no complexity row can be new for these
   files, and `file-length` reports no regression at all.
+
 ## Other findings
 
 - `midi.retro_capture_to_clip` reports `window_start` / `window_end` from the writer
