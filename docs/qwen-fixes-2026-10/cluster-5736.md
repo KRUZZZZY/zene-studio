@@ -130,7 +130,7 @@ smaller than a full request would have been. DeepSeek was not used.
   - `rotateProjectRevision` itself is unchanged, so every caller sees the same rotation.
   - `Song::saveProjectFile` has one other path that refuses after this handler's gate: the partial
     load at `Song.cpp:2498`, which is already gated before the rotation. The v2-name refusal at
-    `Song.cpp:2693` belongs to the GUI `guiSaveProject` path, which does not rotate revisions.
+    `Song.cpp:2693` belongs to `Song::guiSaveProjectAs` (`Song.cpp:2678`), the GUI save path, which does not rotate revisions.
 - **No collateral damage.** Project loading is not touched. The success path of project.save is
   unchanged: the undo is settled with `written=true`, which only removes the aside copy, and the
   reply fields are the same. The failure reply text is unchanged unless the set could not be put
