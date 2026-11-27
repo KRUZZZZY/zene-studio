@@ -314,6 +314,11 @@ private slots:
 	//! before the handler runs, and the infinities are refused by the handler's range test. Nothing is written.
 	void aNonFiniteSeedIsRefusedBeforeItIsRead();
 
+	//! new-p22-48: a non-finite parameter VALUE never reaches the model either. The schema's number type accepts a
+	//! NaN, so plugin.param_set's range check is what refuses it - written as "inside the range", so the NaN (which
+	//! fails every comparison) is refused with the rest instead of being stored.
+	void aNonFiniteParameterValueIsRefusedBeforeItIsStored();
+
 	//! MX-093: randomise that changes nothing reports no change and takes no undo step of its own.
 	void aRandomiseThatChangesNothingIsAnEmptyUndoStep();
 
