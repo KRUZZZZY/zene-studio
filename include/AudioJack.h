@@ -120,6 +120,9 @@ private:
 		std::vector<jack_port_t*>& inputPorts,
 		std::vector<jack_default_audio_sample_t*>& tempOutputBuffers);
 	bool initJackClient();
+	//! Cluster 4598: the control-thread half of a JACK shutdown (restartAfterZombified, queued from
+	//! shutdownCallback): opens a replacement client and starts it. True when one is running.
+	bool reopenAfterShutdown();
 	void resizeInputBuffer(jack_nframes_t nframes);
 	//! Cluster 4599: the server renegotiated the period, so the engine's cached round trip is stale.
 	//! Posts the refresh to the control thread - never called from the process callback.

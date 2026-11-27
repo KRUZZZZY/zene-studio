@@ -138,10 +138,8 @@ AudioJack::~AudioJack()
 
 void AudioJack::restartAfterZombified()
 {
-	if (initJackClient())
+	if (reopenAfterShutdown())
 	{
-		m_active = false;
-		startProcessing();
 		QMessageBox::information(gui::getGUI()->mainWindow(), tr("JACK client restarted"),
 			tr(	"Zene Studio was kicked by JACK for some reason. "
 				"Therefore the JACK backend of Zene Studio has been "
@@ -157,6 +155,17 @@ void AudioJack::restartAfterZombified()
 				"You should save your project and restart "
 				"JACK and Zene Studio."));
 	}
+}
+
+
+
+
+bool AudioJack::reopenAfterShutdown()
+{
+	if (!initJackClient()) { return false; }
+	m_active = false;
+	startProcessing();
+	return true;
 }
 
 
