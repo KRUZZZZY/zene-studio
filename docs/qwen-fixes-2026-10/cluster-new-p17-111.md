@@ -98,6 +98,7 @@ threads, no seam needed. It asserts:
 | final build | `cmake --build build --target zene ModulationLayerTest ModulationLayerProjectRoundTripTest ModulationRateTest ModulationLayerValueTest ModulationAudioViewTest ModulatorToolsTest -j4` | 0 | `build-4-final.log` |
 | final family | `cd build/tests && ctest -R '^(ModulationLayerTest\|ModulationLayerProjectRoundTripTest\|ModulationRateTest\|ModulationLayerValueTest\|ModulationAudioViewTest\|ModulatorToolsTest)$' --output-on-failure` | 0 | 6/6 passed (`test-8-final-family.log`) |
 | final single case | `./ModulationLayerTest aMalformedAttackIsRefused` | 0 | 3 passed (`test-9-final-single.log`) |
+| related paths | `cmake --build build --target ControlModulatorCommandsTest ProjectOpenIntegrityTest InstrumentRoutingTest -j4`; `cd build/tests && ctest -R '^(ControlModulatorCommandsTest\|ProjectOpenIntegrityTest\|InstrumentRoutingTest)$' --output-on-failure` | 0, 0 | the command surface, project open and instrument routing that read this layer: 3/3 passed (`test-12-related.log`) |
 
 ## Gates
 
