@@ -191,6 +191,14 @@ public:
 	 *  edit, and since the edit never happened there is nothing to redo. Only that one step is touched -
 	 *  unlike undo(), a step whose objects are gone does not reach the step below it. False when empty. */
 	bool rollBackTopStep();
+	/*! Cluster 4039: while a hold is open no bound evicts a step pushed AFTER the step whose serial is
+	 *  @a serial, so a control command's whole window survives until the command is settled - merged, and
+	 *  rolled back when it failed. Without it a cap of 1 evicted a command's first checkpoint at its second
+	 *  push, and the rollback (or the undo of a success) restored only part of it. Holds nest; the lowest
+	 *  floor wins. Returns the floor to hand back to releaseEvictionHold(), which re-applies the bounds
+	 *  once the last hold closes. */
+	quint64 holdEvictionAfter( quint64 serial );
+	void releaseEvictionHold( quint64 previousFloor );
 
 	bool isJournalling() const
 	{
@@ -557,6 +565,9 @@ private:
 	int m_evicted = 0;
 	int m_coalesced = 0;
 	quint64 m_newestEvictedSerial = 0;
+	//! Cluster 4039: open eviction holds, and the serial at and below which steps may still be evicted.
+	int m_evictionHolds = 0;
+	quint64 m_evictionFloor = 0;
 	//! The last serial handed to a step; 0 means "no step has been pushed yet".
 	quint64 m_stepSerial = 0;
 	//! Set by declineRedo() during a redo, read and cleared by redo() and takeRedoDecline().

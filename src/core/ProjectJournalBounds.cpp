@@ -92,6 +92,27 @@ bool ProjectJournal::setMaxUndoBytes( qint64 bytes )
 
 
 
+quint64 ProjectJournal::holdEvictionAfter( quint64 serial )
+{
+	const quint64 previous = m_evictionFloor;
+	if( m_evictionHolds == 0 || serial < m_evictionFloor ) { m_evictionFloor = serial; }
+	++m_evictionHolds;
+	return previous;
+}
+
+void ProjectJournal::releaseEvictionHold( quint64 previousFloor )
+{
+	if( m_evictionHolds == 0 ) { return; }
+	m_evictionFloor = previousFloor;
+	if( --m_evictionHolds > 0 ) { return; }
+	// The bounds the hold deferred apply now, to the settled stack.
+	const StackChangeNotice stackNotice( this );
+	trimUndoStack();
+}
+
+
+
+
 quint64 ProjectJournal::topStepSerial() const
 {
 	return m_undoCheckPoints.isEmpty() ? 0 : m_undoCheckPoints.last().serial;
@@ -195,7 +216,9 @@ void ProjectJournal::trimUndoStack()
 	// newest step even when it alone exceeds the budget: an undo stack that has
 	// silently dropped the edit you just made is worse than one that is over
 	// budget, and the overage is reported rather than hidden.
+	// Cluster 4039: FIFO stops at the first step an open hold keeps (serials grow up the stack).
 	while( !m_undoCheckPoints.isEmpty()
+		&& ( m_evictionHolds == 0 || m_undoCheckPoints.first().serial <= m_evictionFloor )
 		&& ( m_undoCheckPoints.size() > m_maxUndoStates
 			|| ( m_retainedBytes > m_maxUndoBytes && m_undoCheckPoints.size() > 1 ) ) )
 	{

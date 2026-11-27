@@ -88,6 +88,70 @@ Test matrix:
 | gates (test file untracked) | `python3 .../feature_check.py <worktree>` (gates-1.log): fork-sources / all-sources-reproduce FAIL because the recipe is `git ls-files` | 1 |
 | gates (after `git add` of the test) | same (gates-2.log): every row PASS, `RESULT: PASS` | 0 |
 
+## Round 2: a bound evicted part of a failed call's window (review: not-fixed)
+
+**Point raised:** `ProjectJournal::trimUndoStack()` (`src/core/ProjectJournalBounds.cpp`) runs after EVERY push
+(e.g. `addJournalAction`, `src/core/ProjectJournal.cpp:327`), and the count cap can be 1
+(`setMaxUndoStates`, `:69`). So a handler that pushes two checkpoints under a cap of 1 (or a tight byte budget) lost
+the first one before `runHandler` merged the window (`src/core/ControlRegistry.cpp`, `mergeCheckpointsSince`). The
+rollback, and the undo of a SUCCESSFUL call, then restored only the surviving part. Confirmed: RED
+`failedEditUnderCountCapIsRolledBackWhole` gives `tempo is 150 after the failed call, was 140`.
+
+**Fix:** an eviction hold covers a mutating call's in-flight steps until the call is settled.
+- `ProjectJournal::holdEvictionAfter(serial)` / `releaseEvictionHold(previousFloor)` (`include/ProjectJournal.h`,
+  `src/core/ProjectJournalBounds.cpp`):
+  - While a hold is open, `trimUndoStack()`'s FIFO stops at the first step whose serial is above the floor. Steps at
+    or below it (everything from before the call) are evicted exactly as before.
+  - Holds nest, and the lowest floor wins.
+  - Closing the last hold re-applies both bounds once, to the settled stack, under a `StackChangeNotice`.
+- `EvictionHold` (RAII, `src/core/ControlRegistry.cpp`): opened in `runHandler` for a mutating call right after
+  `serialBefore` is taken. It is released after the merge, the failed-call rollback and coalescing, so the bounds
+  then apply to the one step the call left. The destructor releases it on any other exit.
+- Siblings:
+  - The byte loop's "keep the newest step" rule is unchanged, and so is `setMaxUndoStates`/`setMaxUndoBytes`
+    trimming outside a call.
+  - `control.set_undo_depth` lowering the cap inside its own call still evicts every older step at once: its window
+    is empty, so nothing is held.
+  - Non-mutating wrappers take no hold. Each mutating command they run takes its own.
+  - `Engine::s_projectJournal` is created once (`src/core/Engine.cpp:71`), so the held pointer is the one `runHandler`
+    already used.
+- Bounded overshoot: during one call the stack can exceed the cap by that call's own pushes, the same amount a
+  single merged step holds. It is trimmed when the call settles.
+- Successful calls under a tight bound change too. They now keep their whole window, so their one undo restores
+  everything (`succeededEditUnderCountCapUndoesWhole`). Before, that undo was a partial step. `evictedSteps()` no
+  longer counts in-flight checkpoints that were merged away anyway.
+
+**New regression cases** in `tests/src/core/ControlRegistryFailedEditTest.cpp`. Each handler first writes the song
+tempo (a journalled model write, checked to push a step), then pushes a flag action, so that is two journalled
+changes:
+- `failedEditUnderCountCapIsRolledBackWhole`: `setMaxUndoStates(1)`, fails. Both changes are restored, no step
+  above `serialBefore` remains, there is no redo entry and there is no transaction.
+- `failedEditUnderByteBudgetIsRolledBackWhole`: the same under `setMaxUndoBytes(1)`.
+- `succeededEditUnderCountCapUndoesWhole`: cap 1, succeeds, and one `undo()` restores both changes.
+
+The bounds are restored in `cleanup()` even when an assertion fails.
+
+### Round 2 commands and EXIT codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/4039.r2/logs`)
+
+| Step | Command | EXIT |
+|---|---|---|
+| RED build (test only) | `cmake --build build -j4 --target ControlRegistryFailedEditTest` (build-1-red.log) | 0 |
+| RED run | `cd build/tests && ctest -R '^ControlRegistryFailedEditTest$' -V` (test-1-red.log): `Totals: 8 passed, 3 failed` | 8 |
+| GREEN build, `zene` + 27 family targets including every includer in the family | `cmake --build build -j4 --target zene ControlRegistryTest ... JournalBeginGuardTest` (build-2-green.log) | 0 |
+| GREEN run | `ctest -R '^ControlRegistryFailedEditTest$' -V` (test-2-green.log): `Totals: 11 passed, 0 failed` | 0 |
+| family | `ctest -R 'ControlRegistry\|Undo\|Journal\|ControlEventHub\|ControlSuccessPaths\|ScriptRun\|SessionCheckpoint\|RenderQueue' -j4 --output-on-failure` (test-3-family.log): 28/30, only the two known environmental failures (ControlSuccessPathsTest, ControlSuccessPaths; they fail without the fix too, round 1 test-5-red-successpaths.log) | 8 |
+| 4b revert | `git diff -- include/ProjectJournal.h src/core/ControlRegistry.cpp src/core/ProjectJournalBounds.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| 4b RED build | `cmake --build build -j4 --target zene ControlRegistryFailedEditTest` (build-3-red.log) | 0 |
+| 4b RED run | `ctest -R '^ControlRegistryFailedEditTest$' -V` (test-4-red.log): `Totals: 8 passed, 3 failed`: the three cap cases, `tempo is 150 ..., was 140` | 8 |
+| 4b reapply | `git apply logs/fix.patch` | 0 |
+| 4b GREEN build | `cmake --build build -j4 --target zene ControlRegistryFailedEditTest` (build-4-green.log) | 0 |
+| 4b GREEN run | `ctest -R '^ControlRegistryFailedEditTest$' -V` (test-5-green.log): `Totals: 11 passed, 0 failed` | 0 |
+| gates | `python3 .../feature_check.py <worktree>` (gates-1.log): every row PASS | 0 |
+
+Round-2 delegation: Sonnet wrote the three cap cases and ran RED. Haiku ran the green build, the related tests and
+the 4b revert/reapply proof. I designed and wrote the eviction hold, reviewed the test, ran the gates, and wrote the
+report and the commit. DeepSeek was not used: the remaining work was smaller than a request.
+
 ## Self-check
 
 - **Fails with the product change reverted, passes with it:** after `git apply -R logs/fix.patch` (EXIT 0) and a
@@ -113,6 +177,10 @@ Test matrix:
 - **No collateral damage:** no load, save or file-format code changed, and no limit or check was added. Behaviour
   changes only for a mutating call that both failed and left a step, which is exactly the bug. Successful calls are
   untouched (test 6 and the family run).
+- **Round 2 (bounded journal):** with only the round-2 product diff reverted, the three cap cases fail
+  (test-4-red.log, EXIT 8, `8 passed, 3 failed`). Reapplied, all 11 pass (test-5-green.log, EXIT 0). They are
+  deterministic: the bounds are set explicitly (`setMaxUndoStates(1)` / `setMaxUndoBytes(1)`), with no timing. The
+  hold adds no limit. It only defers an existing eviction until the call is settled, so no other caller is refused.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable. The verdict is FIXED, and the evidence that the bug is
   real is RED test-4-red.log, e.g. `failedModelWriteIsRolledBack`: tempo 150, expected 140.
 

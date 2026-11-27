@@ -45,6 +45,8 @@ private slots:
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		m_savedMaxUndoStates = Engine::projectJournal()->maxUndoStates();
+		m_savedMaxUndoBytes = Engine::projectJournal()->maxUndoBytes();
 	}
 
 	void cleanupTestCase()
@@ -56,9 +58,72 @@ private slots:
 	void cleanup()
 	{
 		ControlRegistry::setReady(true);
+		// Cluster 4039 round 2: the cap tests restore the journal bounds even when an assertion failed.
+		Engine::projectJournal()->setMaxUndoStates(m_savedMaxUndoStates);
+		Engine::projectJournal()->setMaxUndoBytes(m_savedMaxUndoBytes);
 	}
 
 private:
+	int m_savedMaxUndoStates = 0;
+	qint64 m_savedMaxUndoBytes = 0;
+	bool m_capFlag = false;  //!< set by the cap tests' handlers; a member so journal actions never dangle
+	bool m_capTempoPushed = false;
+
+	//! Cluster 4039 round 2: a mutating command that FIRST writes the song tempo (old + 10, a journalled
+	//! write) and THEN sets m_capFlag and pushes a flag action: two checkpoints in one call.
+	//! It fails (Refused) when `fails`, else succeeds with a __transaction object.
+	ControlCommand capEditCommand(const QString& id, bool fails)
+	{
+		return mutatingCommand(id, [this, fails](const QJsonObject&) -> ControlResult {
+			IntModel& tempo = Engine::getSong()->tempoModel();
+			const quint64 before = Engine::projectJournal()->topStepSerial();
+			tempo.setValue(tempo.value() + 10);
+			m_capTempoPushed = Engine::projectJournal()->topStepSerial() != before;
+			m_capFlag = true;
+			pushFlagAction(&m_capFlag);
+			if (fails)
+			{
+				return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("test: failed after two writes"));
+			}
+			QJsonObject transaction{{QStringLiteral("before"), QJsonObject{{QStringLiteral("value"), 1}}},
+				{QStringLiteral("inverse"), QJsonObject{{QStringLiteral("op"), QStringLiteral("test.undo_flag")}}},
+				{QStringLiteral("reversible"), true}, {QStringLiteral("mechanism"), QStringLiteral("test")}};
+			return ControlResult::success(QJsonObject{{QStringLiteral("__transaction"), transaction}});
+		});
+	}
+
+	//! Runs the failing two-write command and checks the whole call was rolled back.
+	void checkFailedEditRolledBackWhole(const QString& id)
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		ProjectJournal* journal = Engine::projectJournal();
+		IntModel& tempo = Engine::getSong()->tempoModel();
+		QVERIFY(journal->isJournalling());
+		const int oldValue = tempo.value();
+		m_capFlag = false;
+		m_capTempoPushed = false;
+		const ControlCommand failing = capEditCommand(id, true);
+		registry->registerCommand(failing);
+		registry->clearTransactions();
+		const quint64 serialBefore = journal->topStepSerial();
+
+		const ControlResult result = registry->invoke(failing.id);
+
+		const int valueAfter = tempo.value();
+		const quint64 serialAfter = journal->topStepSerial();
+		const bool redoAfter = journal->canRedo();
+		const int transactionsAfter = registry->transactions().size();
+		tempo.setValue(oldValue);  // leave the song as found if the rollback did not
+		QVERIFY2(m_capTempoPushed, "the tempo write pushed no undo step: the test setup is wrong");
+		QVERIFY(!result.ok);
+		QVERIFY2(valueAfter == oldValue, qPrintable(QStringLiteral("tempo is %1 after the failed call, was %2")
+			.arg(valueAfter).arg(oldValue)));
+		QVERIFY2(!m_capFlag, "the failed call's flag action was left in the project");
+		QVERIFY2(serialAfter <= serialBefore, "a step of the failed call survives");
+		QVERIFY2(!redoAfter, "a failed call left a redo entry");
+		QCOMPARE(transactionsAfter, 0);
+	}
+
 	//! Pushes one journal action that sets *flag false on undo and true on redo.
 	static void pushFlagAction(bool* flag)
 	{
@@ -282,6 +347,51 @@ private slots:
 		QVERIFY(flag);
 		journal->undo();
 		QVERIFY(!flag);
+	}
+
+	//! Cluster 4039 round 2: with the undo count capped at 1 a failing handler that pushes two
+	//! checkpoints must still be rolled back whole (the first checkpoint is not evicted early).
+	void failedEditUnderCountCapIsRolledBackWhole()
+	{
+		QVERIFY(Engine::projectJournal()->setMaxUndoStates(1));
+		checkFailedEditRolledBackWhole(QStringLiteral("test.failed_edit_cap_count"));
+	}
+
+	//! Cluster 4039 round 2: the same under a 1-byte undo budget (the newest step is always kept).
+	void failedEditUnderByteBudgetIsRolledBackWhole()
+	{
+		QVERIFY(Engine::projectJournal()->setMaxUndoBytes(1));
+		checkFailedEditRolledBackWhole(QStringLiteral("test.failed_edit_cap_bytes"));
+	}
+
+	//! Cluster 4039 round 2: with the undo count capped at 1 a SUCCEEDING two-checkpoint command is
+	//! still one honest undo step: undo restores both the tempo and the flag.
+	void succeededEditUnderCountCapUndoesWhole()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		ProjectJournal* journal = Engine::projectJournal();
+		IntModel& tempo = Engine::getSong()->tempoModel();
+		QVERIFY(journal->setMaxUndoStates(1));
+		const int oldValue = tempo.value();
+		m_capFlag = false;
+		m_capTempoPushed = false;
+		const ControlCommand good = capEditCommand(QStringLiteral("test.failed_edit_cap_ok"), false);
+		registry->registerCommand(good);
+		registry->clearTransactions();
+
+		const ControlResult result = registry->invoke(good.id);
+
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QVERIFY2(m_capTempoPushed, "the tempo write pushed no undo step: the test setup is wrong");
+		QVERIFY(m_capFlag);
+		journal->undo();
+		const int valueAfter = tempo.value();
+		const bool flagAfter = m_capFlag;
+		tempo.setValue(oldValue);  // leave the song as found if the undo did not
+		m_capFlag = false;
+		QVERIFY2(valueAfter == oldValue, qPrintable(QStringLiteral("tempo is %1 after undo, was %2")
+			.arg(valueAfter).arg(oldValue)));
+		QVERIFY2(!flagAfter, "undo did not take back the flag action");
 	}
 };
 
