@@ -47,3 +47,17 @@ FIXED
 - `offsetBounds` computes `offsetTicks + 1` and `offsetTicks - 1` in `tick_t`. This is unreachable at the extremes today because a neighbouring marker would have to lie beyond the range.
 
 Delegation: Haiku ran the RED build and test, and ran the GREEN build, the family test and the revert/reapply proof (4b). I reviewed the diff and logs myself.
+
+## Self-check
+
+- **Red and green:** with the product change reverted, `ctest -R ControlWarpCommands` exited 8 and failed `setRefusesMarkerOffsetsPastTickRange` (test-revert.log). With it re-applied it exited 0 (test-reapply.log, test-green.log).
+- **Deterministic:** the test uses fixed injected JSON values, with no clock, sleep or thread. It drives the registry synchronously, as the other tests in the file do.
+- **Cause and completeness:** `readMarker` is the single reader for a marker object. Its callers are `warp.add` (`ControlCommandsWarpEdit.cpp:179`) and `warp.set` via `readMarkerList` (`ControlCommandsWarpEdit.cpp:78`). The fix covers both.
+- **Collateral damage:** an offset in the full `tick_t` range is still accepted, including the ±2147483647 edge, which the test asserts. Only a value whose cast was undefined behaviour is refused. Nothing is persisted from this path: saved projects load through `WarpMarkers`, not `readMarker`.
+- **Siblings:**
+  - `warp.add` and `warp.move`: schema-bounded, as shown in the verdict. Both are asserted in the test.
+  - `warp.list`: read-only.
+  - `warp.remove`: takes only a `source_frame`, which is schema-bounded.
+  - `warp.stretch`: no tick offsets.
+  - `warp.quantize` (`ControlCommandsWarpQuantize.cpp:79-81`): the offsets come from engine tick positions and a grid of at least 1, not from caller-supplied offsets, so it is not affected by this finding.
+- **Gate:** `feature_check.py` and the submit check's "gates" item are BLOCKED by the bunny-guard refusing the tool's baseline `git checkout` (see Gates above). I did not work around it.
