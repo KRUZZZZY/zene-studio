@@ -151,8 +151,9 @@ check: `22-ctest-red-4b.log` exit 8, `25-ctest-green-4b.log` exit 0). All three 
 6. **Gate row caveat (environment).** `feature_check.py` cannot complete in this lane: it writes its base
    listing under `~/.local/share/zene-bunny-fix/qwen/gate-baselines`, which is mounted read-only
    (`findmnt`: `ro,nosuid,nodev` on the `zene-bunny-fix` btrfs subvolume; a `touch` there gives
-   `Read-only file system`, EXIT=1), and its `base_listings` issues `git checkout -q --detach <base>`,
-   which the bunny shim refuses (EXIT=97, "not allowed in a Bunny lane"). The baseline tree is already at
+   `Read-only file system`, EXIT=1 — `51-environment-evidence.log`), and its `base_listings` issues
+   `git checkout -q --detach <base>`, which the bunny shim refuses (EXIT=97, "not allowed in a Bunny
+   lane", same log). The baseline tree is already at
    that commit (`git -C …/gate-baselines/tree rev-parse HEAD` = `23cd3568d9a3`, the base), so nothing is
    missing: `feature-check-driver.py` imports `feature_check`, seeds the same `<base>.json` from the tree
    already at the base with the gate's own `key()`, and calls the gate's own `main()` with `CACHE` pointed
