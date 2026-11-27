@@ -124,18 +124,27 @@ edits are in files already registered (`tests/fork-sources.txt:3004-3005`), so n
 
 ## Self-check
 
-- **Verdict with evidence:** REAL. Pre-fix code and its wrong result are in `test-1-red.log` and `test-4-reverted.log`:
-  `[Tone] Level=4294967296` renders unlike the declared default, on the unmodified product code.
-- **Regression fails without the fix and passes with it:** `test-1-red.log` EXIT=3 (test written first, no product
-  change) and `test-4-reverted.log` EXIT=3 (fix removed by `git apply -R`), `test-2-green.log` and
-  `test-5-restored.log` EXIT=0 with the fix applied and rebuilt.
-- **Deterministic:** no timing, sleeps, threads or randomness. Fixtures are fixed strings in a `QTemporaryDir`; the
-  comparison is on the whole rendered sample vector. The three out-of-range rows assert the declared default 128, which
-  no undefined result of the pre-fix conversion equals (this platform truncates to `INT_MIN`, `0` and `INT_MAX`), so the
-  case does not depend on the implementation's choice of garbage.
-- **Fix at the cause and complete:** the conversion is replaced, not the count check; all 26 call sites were read and
-  each `def` is the setting's documented default; the two `sscanf` siblings were checked and are safe from integer
-  overflow (see above) and left untouched.
+Answers, in the order the submit check asks them.
+
+- **Verdict with evidence (the check's ALREADY-FIXED/FALSE-POSITIVE item):** not applicable, the verdict is FIXED for a
+  REAL defect. The defective conversion was `sscanf(tmp, "%d", &i)` at pre-fix `src/core/DrumSynth.cpp:366`, now
+  `src/core/DrumSynth.cpp:361-379`; its wrong result on unmodified product code is in `test-1-red.log` and
+  `test-4-reverted.log` (`[Tone] Level=4294967296` renders unlike the declared default).
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes):** test file changes
+  committed at `tests/src/core/DrumSynthTest.cpp:390-392` and `tests/src/core/DrumSynthTestParts1.h:317-361`, product
+  change in `<logs>/fix.patch`. RED `test-1-red.log` EXIT=3 (test written first, no product change) and
+  `test-4-reverted.log` EXIT=3 (fix removed with `git apply -R`, rebuilt, `build-4-reverted.log` EXIT=0); GREEN
+  `test-2-green.log` EXIT=0 and `test-5-restored.log` EXIT=0 (fix re-applied with `git apply`, rebuilt,
+  `build-5-restored.log` EXIT=0).
+- **The test is deterministic:** no wall-clock timing, sleeps, threads or races. The seam is the file input: fixed
+  fixture strings written to a `QTemporaryDir`, then compared as whole rendered sample vectors; the "default" fixture is
+  the same file with the `[Tone] Level` line omitted, so the expected value is the declared default 128, which no
+  undefined result of the pre-fix conversion equals (this platform truncates to `INT_MIN`, `0` and `INT_MAX`). The case
+  therefore does not depend on the implementation's choice of garbage.
+- **The fix is at the cause and complete:** the conversion is replaced, not the count check; all 26 call sites were read
+  and each `def` is the setting's documented default; the two `sscanf` siblings were checked and cannot overflow an
+  integer (`storeEnvelopeValue` `:172`, `GetPrivateProfileFloat` `:381` with `isfinite` at `:387`) and are left
+  untouched.
 - **No collateral damage:** out-of-range values were undefined before, so no valid file loses a value; in-range values
   parse bit-for-bit as before (`int-max` row, `Level=50000` in `DrumSynthLevelTest`, `ImportDetectionTest`'s malformed
   and default fixtures, all green in `test-6-family.log`). No new limit rejects any caller: the only rejected values are
@@ -143,4 +152,5 @@ edits are in files already registered (`tests/fork-sources.txt:3004-3005`), so n
 - **Realtime/undo/commands:** no render, process, undo or control-command code was touched; the change adds no
   allocation, lock, wait or log to any audio path and no `ControlCommandsSnapshot` entry.
 - **Registration and gates:** `tests/upstream-modifications.txt` line `6157` added with a reason; `feature_check.py`
-  reports `RESULT: PASS` for all eight gates (`gates-1.log`, EXIT=0).
+  reports `RESULT: PASS` for all eight gates (`gates-1.log`, EXIT=0); `submit_check.py <worktree> new-p16-61` reports
+  `RESULT: PASS - submit` (`submit-1.log`, EXIT=0).
