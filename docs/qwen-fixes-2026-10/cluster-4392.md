@@ -65,3 +65,37 @@ RESULT: PASS
 Delegation: Haiku ran the build and ctest commands (01-build.log, 02-test.log). I checked the
 PASS, Totals and "Built target" lines in the logs myself. Sonnet was unavailable this session.
 DeepSeek was not used because no edits were needed.
+
+## Self-check
+
+- **Red without the fix, green with it.** This job changed no product code, so there was nothing
+  to revert and no red/green run here. The test that guards the fix came in with the fixing commit
+  `4c0177671e`. That commit's report, `docs/qwen-fixes-2026-10/cluster-new-p10-337.md`, records
+  RED `EXIT=8` ("output was 0 instead of 0.25; latency was 479 instead of 0") and GREEN `EXIT=0`
+  for both the original and the reversed/reapplied patch. I did not re-run that red/green proof in
+  this session. What I did see this session is GREEN on HEAD: `ctest -R RnnoiseDenoiserEffectTest`
+  gave `EXIT=0` with `Totals: 10 passed, 0 failed` (logs/02-test.log).
+- **Deterministic.** The test uses no clock, sleep or thread. It sets the engine rate through
+  `ConfigManager` `audioengine/samplerate` and restarts the engine (`Engine48kScope::restart`,
+  `RnnoiseDenoiserEffectTest.cpp:131-136`). It then runs `processAudioBuffer` once on a fixed
+  constant block (`TestSample`, `TestFrames`) and compares exact values.
+- **At the cause and complete.** The rate check sits in the one RNNoise entry point,
+  `RnnoiseDenoiserEffect::processImpl` (`RnnoiseDenoiserEffect.cpp:114-119`), before any call to
+  `rnnoise_process_frame`. The related method `latencyFrames()` (`:100-108`) uses the same condition
+  (`baseSampleRate() == RNNOISE_SAMPLE_RATE`), so the reported latency matches the bypass at every
+  rate. `rnnoise_process_frame` has no other callers in the plugin.
+- **No collateral damage.** This job changed no product code. The existing behaviour at 48 kHz is
+  unchanged (`stateAt48kReportsRnnoiseLatency` PASS). The plugin saves no new state, so old
+  projects load as before. The bypass adds no allocation, lock or logging on the audio thread.
+- **ALREADY-FIXED evidence.** `plugins/RnnoiseDenoiser/RnnoiseDenoiserEffect.cpp:116`
+  (`engine->baseSampleRate() != RNNOISE_SAMPLE_RATE` leads to a bypass), `RnnoiseDenoiserEffect.h:68`
+  (`RNNOISE_SAMPLE_RATE = 48000`), `RnnoiseDenoiserEffect.cpp:57` (the description says "requires
+  48 kHz processing"). `git merge-base --is-ancestor 4c0177671e HEAD` printed `ANCESTOR`.
+
+## Other findings
+
+- At rates other than 48 kHz, the only place the 48 kHz requirement shows is the plugin-browser
+  description. The effect bypasses without any indicator in its control dialog
+  (`RnnoiseDenoiserControlDialog.cpp`, "Future: add an on/off bypass toggle and activity
+  indicator"). Showing a warning in the UI, or resampling so the effect works at other rates, would
+  be a feature. I did not do either in this job.
