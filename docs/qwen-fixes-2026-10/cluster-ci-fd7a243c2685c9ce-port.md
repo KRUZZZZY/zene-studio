@@ -166,3 +166,25 @@ earlier draft gave the same pair (8 then 0, `22-ctest-red-4b.log` / `25-ctest-gr
   this report leaves the macro alone.
 - The `complexity` gate cannot run in this lane (no `lizard`), so its PASS is structural, not measured by
   the gate. Installing `lizard` or seeding the base-listing cache is an environment fix, not a code fix.
+
+## Completion check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py $W ci-fd7a243c2685c9ce-port` →
+**EXIT=1**, `40-submit-check.log`:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-ci-fd7a243c2685c9ce-port.md
+  PASS  tests added or changed - tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py, tests/src/core/LinkAudioCodecTest.cpp
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The single FAIL is `feature_check.py`'s own exit code, not a gate row: that script cannot run in this
+lane for the environment reasons in Self-check item 6 (read-only `zene-bunny-fix` mount plus the bunny
+shim refusing its `git checkout`, EXIT=97). Run through the writable-cache driver of Self-check item 6,
+the same gate reports eight PASS rows and `RESULT: PASS`, EXIT=0 (`39-feature-check-final.log`). Both
+results are recorded; nothing in the gate's logic or limits was changed, and no file outside this
+worktree was written.
+
