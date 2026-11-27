@@ -1,36 +1,34 @@
-ALREADY-FIXED
+FIXED
 
-# cluster new-p10-181: controller lanes from unselected comp lanes still play
+# cluster new-p10-181: controller lanes from unselected comp lanes
 
 ## Verdict
-ALREADY-FIXED on this branch. Commit `ca5b5f5a10` ("cluster 4172: gate clip controller lanes by the take composite", batch new-p16-89) is an ancestor of HEAD (`git merge-base --is-ancestor ca5b5f5a10 HEAD` -> EXIT=0).
+FIXED in round 2. Round 1 found the unselected-lane gate already present (commit `ca5b5f5a10`) and returned ALREADY-FIXED; the reviewer showed the gate alone is incomplete: with the comp going lane A -> lane B -> lane A, A's cached `ControllerLane::lastSent` (include/MidiClipControllers.h:94) still equals A's value when A returns, so `playClipControllers` (src/tracks/InstrumentTrackNotes.cpp:180, `value == lane.lastSent` -> skip) sends nothing and B's value stays on the instrument.
 
-## Code evidence
-- `src/tracks/InstrumentTrack.cpp:1039-1048`: `playClipControllers` is only called when `_clip_num >= 0 || compPlays(c, clipStart + startTimeOffset + cur_start + passBase)`. This is the same `compPlays` gate (`InstrumentTrack.cpp:901-909`, audition lane first, then `comp.resolve(songTick)` lane == `clip->laneIndex()`) that the per-note check uses at `InstrumentTrack.cpp:1081`. The finding ("runs before compPlays and has no comp-lane check of its own") describes the pre-4172 code.
-- Existing regression test: `tests/src/tracks/TakeLaneCompPlaybackTest.cpp` slot `controllerLanesFollowTheComposite` (~line 716): a controller lane on lane 1 while the comp selects lane 0 writes no MIDI event; auditioning lane 1 writes one.
+## Cause and fix
+`src/tracks/InstrumentTrack.cpp:1039-1049` (InstrumentTrack::play): a clip with controller lanes that the comp does not select (`compPlays` false, `_clip_num < 0`) now resets its lanes' `lastSent` to -1 each pass, the same reset the existing clip-unmute path uses (`controllerResumed`). When the comp selects the lane again, its held value goes out again. Selected lanes behave exactly as before; unselected lanes still send nothing.
+- Realtime: only int stores to `mutable` audio-thread-owned fields (the fields `playClipControllers` already writes under play()'s tryLock); no allocation, lock, wait or log. Single writer (the audio thread), so no new race; TSan not run (unavailable locally).
+- Siblings: the only caller of `playClipControllers` is InstrumentTrack.cpp (the edited block). Notes use the same `compPlays` at ~InstrumentTrack.cpp:1083 and have no cached send state. Tracks with no comp/audition get `compPlays` == true (InstrumentTrack.cpp:905), so nothing changes for old projects; `_clip_num >= 0` (clip editor play) still bypasses the comp.
+- Complexity: play()'s branch count in that block is unchanged (if, ||, if, if, for before and after); no new function.
 
-## Proof the test catches the bug (run this session)
-1. Unmodified source: build `cmake --build build --target zene TakeLaneCompPlaybackTest -j4` EXIT=0 (logs/build-1.log); `cd build/tests && ctest -R TakeLaneCompPlayback --output-on-failure` EXIT=0, 1/1 passed, slot PASS, 20 passed 0 failed (logs/test-1.log, test-1-v2.log).
-   (logs/build-2-red.log and test-2-red.log are misnamed: that run was also on unmodified source, EXIT=0 and EXIT=0.)
-2. Temporarily removed the compPlays condition (`if (!c->controllers().empty())` only): build EXIT=0 (logs/build-3-red.log); ctest EXIT=8 (logs/test-3-red.log): `FAIL! controllerLanesFollowTheComposite() Actual (port->outputEventsWritten()): 1 Expected (written): 0, Loc TakeLaneCompPlaybackTest.cpp(716)`; 19 passed, 1 failed.
-3. Restored the file (`git checkout -- src/tracks/InstrumentTrack.cpp`, byte-identical to the saved original): build EXIT=0 (logs/build-4-green.log); ctest EXIT=0, 100% passed (logs/test-4-green.log).
-No product code changed in the final commit; only this report is added.
+## Regression test
+`tests/src/tracks/TakeLaneCompPlaybackTest.cpp`, slot `controllerValueIsRestoredWhenTheCompReturnsToALane`: two overlapping clips (lane 0 CC7=64, lane 1 CC7=100), segments A[0,96) B[96,192) A[192,384); `track->play` at injected ticks 0, 96, 192; asserts `MidiPort::outputEventsWritten()` goes +1, +1, +1. Deterministic: injected positions and event counters only, no timing. The existing `controllerLanesFollowTheComposite` (unselected lane sends nothing; audition sends) is kept unchanged.
 
-## Notes / unverified
-- The test log warns the `tripleoscillator` plugin was not found in the test environment; the test asserts on MIDI-port output counts, which do not depend on the instrument, and its audition half proves the positive path. TSan not run (not available locally); the gate adds no allocation, lock or log on the audio path.
-- Gates (feature_check.py) were not run: no product change.
-
-Delegation: Haiku ran the builds and ctest runs (4 runs) and read the logs; I made the verdict, the temporary red edit and the restore.
-
-## Other findings
-None.
-
-## Gates
-`python3 .../feature_check.py <worktree>` EXIT=1 (logs/gates-1.log): it crashed before printing a table, because its own baseline step `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` was refused by bunny-guard ("not allowed in a Bunny lane"). That is a tooling block, not a gate result; I did not work around it. This closure changes no product, registration or test file, so complexity, file-length and registration gates have nothing new to measure. `submit_check.py` first run (logs/submit-1.log) EXIT=1 with FAIL on the missing Self-check section and on this gates item.
+## Commands and results (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p10-181.r2/logs)
+- RED (test added, no fix): `cmake --build build --target zene TakeLaneCompPlaybackTest -j4` EXIT=0 (build-1-red.log); `cd build/tests && ctest -R TakeLaneCompPlayback --output-on-failure` EXIT=8 (test-1-red.log): `FAIL! controllerValueIsRestoredWhenTheCompReturnsToALane() Actual (port->outputEventsWritten()): 2 Expected (written + 3): 3, Loc TakeLaneCompPlaybackTest.cpp(755)`.
+- GREEN (fix): build EXIT=0 (build-2-green.log); ctest EXIT=0, 1/1 passed (test-2-green.log).
+- 4b: `git diff -- src/tracks/InstrumentTrack.cpp > fix.patch && git apply -R fix.patch` EXIT=0; build EXIT=0 (build-3-red.log); ctest EXIT=8, 20 passed 1 failed, same FAIL (Actual 2, Expected 3, line 755) (test-3-red.log); `git apply fix.patch` EXIT=0; build EXIT=0 (build-4-green.log); ctest EXIT=0 (test-4-green.log).
+- Family: `ctest -R 'NoteEditingCommands|InstrumentRouting|NotePlayback|TakeLane' --output-on-failure` EXIT=0, 7/7 passed: InstrumentRoutingTest, TakeLaneCompTest, TakeLaneTest, NoteEditingCommandsTest, NotePlaybackTest, TakeLanesPanelTest, TakeLaneCompPlaybackTest (test-5-family.log; builds build-5-family.log, build-5-family-takelane.log EXIT=0). A first family ctest run exited 8 only because three TakeLane executables were not yet built; after building them it passed.
+- Gates: `feature_check.py` EXIT=1 (gates-1.log): crashed before printing a table, because its own baseline step `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` was refused by bunny-guard. Tooling block, not worked around; no gate result was established. Registration: both changed files are already listed in tests/upstream-modifications.txt (InstrumentTrack.cpp, TakeLaneCompPlaybackTest.cpp) and tests/CMakeLists.txt; no new file.
 
 ## Self-check
-- Test FAILS with the change reverted and PASSES with it: the "change" is the pre-existing gate from ca5b5f5a10. With the gate removed: ctest EXIT=8, `controllerLanesFollowTheComposite` FAIL (Actual 1, Expected 0, TakeLaneCompPlaybackTest.cpp:716, logs/test-3-red.log). Restored: ctest EXIT=0 (logs/test-4-green.log).
-- Deterministic: the test calls `track->play(TimePos(0)/TimePos(1), frames, 0, -1)` with injected positions and compares `MidiPort::outputEventsWritten()` counters; no sleeps, timers or threads.
-- Complete at the cause: the only caller of `playClipControllers` in src is `InstrumentTrack.cpp:1047`, inside the gate at 1039-1041. The sibling notes path uses the same `compPlays` at 1081; `_clip_num >= 0` (MidiClip editor play mode) intentionally bypasses comp, same as for notes. No change made here.
-- Collateral damage: none, no product change this session; tracks without comp segments/audition return true from `compPlays` (InstrumentTrack.cpp:905) so old projects play controllers as before.
-- ALREADY-FIXED evidence: `src/tracks/InstrumentTrack.cpp:1039-1048` (gate) and `:901-909` (`compPlays`); fix commit `ca5b5f5a10`, ancestor of HEAD.
+- Test fails with the fix reverted and passes with it: ctest EXIT=8 (test-3-red.log) vs EXIT=0 (test-4-green.log), see 4b above.
+- Deterministic: `track->play(TimePos(0/96/192), frames, 0, -1)` with injected positions; assertions on a port event counter; no sleeps, timers, threads.
+- Complete at the cause: the stale send cache is reset wherever a lane stops being played (unselected -> this change; muted clip -> existing `controllerResumed` reset). One caller of `playClipControllers`; the notes path has no cache.
+- No collateral damage: no save-format or data change; non-comped tracks never reach the new reset (compPlays true); a lane that is selected sends exactly as before.
+- Evidence for the finding: the unselected-lane gate at InstrumentTrack.cpp:1039-1049 plus this reset; fix commit for the gate `ca5b5f5a10`.
+
+Delegation: Haiku ran every build and ctest run (red, green, 4b revert/reapply, family) and reported exit codes; I wrote the test, the fix and this report and checked the diff.
+
+## Other findings
+- tools: `feature_check.py` cannot run in a Bunny lane (bunny-guard refuses its baseline `git checkout --detach`), so the gate table cannot be produced from this session.
