@@ -227,31 +227,51 @@ void MidiClipView::transposeClips(QVector<ClipView*> clipvs, int semitones)
 {
 	if (semitones == 0) { return; }
 
-	// TODO make this not crash
-	// Engine::getSong()->addJournalCheckPoint();
-
-	QSet<Track*> m_changedTracks;
+	// The clips whose notes move, and the track of EVERY member of their link groups: notesChanged()
+	// mirrors the edit onto the peers (ClipLinks::mirrorContent), so a member on a track this
+	// selection never names is rewritten by the same gesture and its prior state has to be recorded
+	// too. One step for the whole gesture (docs/LINKED-CLIPS.md §6.4), as the command path's
+	// note.transpose gets from ControlRegistry::runHandler's merge.
+	QVector<MidiClip*> clips;
+	QVector<Track*> tracks;
 	for (ClipView* clipview: clipvs)
 	{
 		auto mcv = qobject_cast<MidiClipView*>(clipview);
 		if (!mcv) { continue; }
 
-		auto clip = mcv->getMidiClip();
+		MidiClip* clip = mcv->getMidiClip();
 		if (clip->notes().empty()) { continue; }
+		clips.append(clip);
 
-		auto track = clipview->getTrackView()->getTrack();
-		if (!m_changedTracks.contains(track))
+		const QVector<Clip*> group = clip->linkId() > 0 ? ClipLinks::groupOf(clip)
+			: QVector<Clip*>{clip};
+		for (Clip* member: group)
 		{
-			track->addJournalCheckPoint();
-			m_changedTracks.insert(track);
+			Track* track = member->getTrack();
+			if (track != nullptr && !tracks.contains(track)) { tracks.append(track); }
 		}
+	}
+	if (clips.isEmpty()) { return; }
 
+	QVector<JournallingObject*> touched;
+	for (Track* track: tracks) { touched.append(track); }
+	ProjectJournal* journal = Engine::projectJournal();
+	const int mark = journal != nullptr ? journal->undoDepth() : -1;
+	if (journal != nullptr) { journal->addJournalCheckPoint(touched); }
+
+	for (MidiClip* clip: clips)
+	{
 		for (Note* note: clip->notes())
 		{
 			note->setKey(note->key() + semitones);
 		}
 		clip->notesChanged();
 	}
+	// The mirror pushes its own checkpoint for the peers it rewrites; fold it into this gesture's
+	// step so one Ctrl+Z returns the whole group (the same merge an arranger drag makes,
+	// ArrangementEdits.cpp applyDrop()).
+	if (journal != nullptr && mark >= 0) { journal->mergeCheckpointsFrom(mark); }
+
 	// At least one clip must have notes to show the transpose dialog, so something *has* changed
 	Engine::getSong()->setModified();
 }
