@@ -13,15 +13,15 @@ That was true of the code the patroller read. `git show c8c180d184^:src/core/Bou
 lines 588-596 (I read them this session) ended with:
 
 ```cpp
-		const bool copied = copyFrames(in, out, sourceInfo.channels, toWrite, framesWritten);
-		sf_close(in);
-		const bool closed = sf_close(out) == 0;
-		if (!copied || !closed)
-		{
-			*error = QStringLiteral("could not write the trimmed render");
-			return false;
-		}
-		return *framesWritten == toWrite;      // short copy: false, error untouched
+	const bool copied = copyFrames(in, out, sourceInfo.channels, toWrite, framesWritten);
+	sf_close(in);
+	const bool closed = sf_close(out) == 0;
+	if (!copied || !closed)
+	{
+		*error = QStringLiteral("could not write the trimmed render");
+		return false;
+	}
+	return *framesWritten == toWrite;      // short copy: false, error untouched
 ```
 
 An early EOF makes `copyFrames` return true and `closed` true, so control reached
