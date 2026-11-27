@@ -296,9 +296,6 @@ private slots:
 	// -----------------------------------------------------------------------
 	void fault_inside_a_shared_library_names_the_library()
 	{
-#if !defined(__linux__)
-		QSKIP("the libc fault is Linux-specific (strlen lives in libsystem_platform on macOS)");
-#else
 		QTemporaryDir dir;
 		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
 		const std::string workDir = dir.path().toStdString();
@@ -317,10 +314,24 @@ private slots:
 		std::string name;
 		QVERIFY2(parseResolvedFrame(text, 0, address, name, offset),
 			"the faulting frame inside the library was not attributed");
+		// strlen lives in a system library on every POSIX platform (libc.so.6 on Linux,
+		// libsystem_platform.dylib on macOS): the faulting frame must be attributed to
+		// THAT library, not to this binary, and to the file its own module row names.
+		const QString self = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+		QVERIFY2(!name.empty() && QString::fromStdString(name) != self,
+			qPrintable(QStringLiteral("frame[0] should name a system library, got ") + QString::fromStdString(name)));
+		unsigned long long bias = 0;
+		unsigned long long start = 0;
+		unsigned long long end = 0;
+		QVERIFY2(biasOfRow(report, QString::fromStdString(name), bias, start, end),
+			"no module row names the library frame[0] was attributed to");
+		QVERIFY(address >= start && address < end);
+		QCOMPARE(address - bias, offset);
+#if defined(__linux__)
 		QVERIFY2(QString::fromStdString(name).contains(QStringLiteral("libc")),
 			qPrintable(QStringLiteral("frame[0] should name libc, got ") + QString::fromStdString(name)));
-		QVERIFY2(static_cast<unsigned long>(report.size()) <= kMaxReportBytes, "report exceeded its cap");
 #endif
+		QVERIFY2(static_cast<unsigned long>(report.size()) <= kMaxReportBytes, "report exceeded its cap");
 	}
 
 	// -----------------------------------------------------------------------
