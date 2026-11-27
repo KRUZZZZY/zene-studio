@@ -20,3 +20,10 @@ ALREADY-FIXED
 - Other `startsWith(QLatin1Char('/'))` path checks exist in `src/core/ControlCommandsPluginState.cpp:97` and `src/core/ControlServerSocket.cpp:343`. They are outside this bug's bounce path and were not changed or investigated.
 
 Delegation: Haiku ran the build and ctest (both EXIT=0). Searching, the verdict and this report were done by me.
+
+## Self-check
+- Regression test fails without the fix / passes with it: not re-run this session; no product change was made. `BounceInPlaceTest` passes on HEAD (ctest EXIT=0, logs/test-1.log). The earlier fix commit `c75b15093a` added `isAbsoluteOutputPath`, which does not exist before it, so the test cannot compile without the fix. The Windows branch is not exercised on this Linux box.
+- Determinism: `outputPathAbsoluteSyntaxFollowsThePlatform` (`tests/src/core/BounceInPlaceTest.cpp:210`) is a pure string check on fixed literals. It has no timing, sleeps, threads or I/O.
+- Complete fix: both callers of the helper, `BounceInPlace.cpp:188` and `MixerBusFreeze.cpp:92`, use `QDir::isAbsolutePath`. No `startsWith('/')` remains in the bounce path. Unrelated `startsWith('/')` checks elsewhere are listed above under Other findings.
+- No collateral damage: Linux and macOS behaviour is unchanged, since `QDir::isAbsolutePath` accepts `/...` and refuses relative paths. The check only validates a new output path, so no saved data is affected.
+- ALREADY-FIXED evidence: `src/core/BounceInPlace.cpp:188` and `src/core/BounceInPlace.cpp:342-345` (`return QDir::isAbsolutePath(outPath);`).
