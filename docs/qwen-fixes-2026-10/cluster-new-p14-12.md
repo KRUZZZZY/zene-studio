@@ -125,41 +125,62 @@ refusal returns before `track->toXml()`, so it records nothing (asserted: `undoD
 ## Other findings
 
 - `src/core/ControlCommandsNoteHarmony.cpp:93` computes `clip->startPosition().getTicks() + clip->startTimeOffset().getTicks()` in `tick_t`, and `:95` adds `note->pos().getTicks()` to it, for `note.follow_chords`. Same latent class (a wrong tick follows the wrong chord); different command and cluster — not changed here.
+- `src/core/ControlCommandsChordWrite.cpp:159-160` sums the same two clip ticks in `tick_t` for `chord.track_write`, and `:116` subtracts that origin from `event.pos` in `tick_t`. The mirror conversion, same latent class, different command — not changed here.
 - `include/Clip.h:448` (`sourceFrameAt`) and `:455` (`timelinePosAt`) add clip start, offset and a frame count in `tick_t`. Same latent class, engine code, not changed here.
 
 ## Self-check
 
-- **The regression test fails without the product change and passes with it.** RED:
-  `git apply -R LOGS/fix.patch` (REVERSE_EXIT=0), rebuild (`build-6.log`, exit 0), then
-  `./ControlChordCommandsTest aDetectionPastTheTickRangeIsRefusedAndWritesNothing` exits 1 with
-  `FAIL! : ... '!past.ok' returned FALSE` at `tests/src/core/ControlChordCommandsTest.cpp:500`
-  (`test-5.log`). GREEN: `git apply LOGS/fix.patch` (APPLY_EXIT=0), rebuild (`build-7.log`, exit 0),
-  same run exits 0 with `Totals: 3 passed, 0 failed` (`test-6.log`). The first pair (`test-2.log`
-  RED, `test-3.log` GREEN) agrees.
-- **Deterministic.** No wall-clock, no sleeps, no threads: the test places the clip with the
-  product's own `Clip::movePosition` (the loader's path), drives `chord.detect_to_track` through
-  `ControlRegistry::invoke` synchronously, and reads the track back through `chord.get_state` and
-  the undo depth through `Engine::projectJournal()->undoDepth()`.
-- **Fix at the cause and complete.** The only absolute-tick sum in this command is `detectedTick()`;
-  its single caller is the write loop, and the proof runs over the whole detection before the track
-  is touched. The read-only sibling `chord.detect` has no absolute sum. The bound used is the chord
-  track's own (`MaxSchemaInteger`), so no legitimate caller is rejected; the positive control in the
-  test proves a long-position clip whose slices fit is still written at the summed ticks.
-- **No collateral damage.** For every detection whose ticks stay inside `0..MaxSchemaInteger` the
-  widened sum equals the old one, so written events, positions, counts and the single undo step are
-  identical — the pre-existing `theDetectionIsWrittenOntoTheTrack`,
-  `theDetectionAddsTheClipArrangementPosition`, `theDetectionAddsTheClipTimeOffset` and the four
-  other chord-family executables all still pass (`test-4.log`, 5/5). Old projects load exactly as
-  before: no loader, no save path and no schema changed. One edge outside the bug changes shape and
-  is stated rather than hidden: a clip whose origin is *negative* (a `clip.slip` offset larger than
-  the clip's start, or a loaded project with such an `off`) used to be half-written — the slices that
-  landed on a non-negative tick were stored and the rest counted `skipped` — and is now refused
-  whole, because those ticks are ones `ChordTrack::rangesAreWritable` refuses too
-  (`src/core/ChordTrack.cpp:242`, "a chord track starts at tick 0"). Nothing is written in either
-  version for that state, and no in-range caller is affected.
-- **Realtime / undo / commands.** The change runs in the control-command handler on the main thread;
-  no allocation, lock, wait or log was added anywhere on the audio path. The refusal records no undo
-  step (asserted) and no control command was added or changed in name, schema, class or mechanism.
-- **Registration and gates.** `fork-sources` and `all-sources-reproduce` PASS, so the existing entry
-  for `src/core/ControlCommandsChordEdit.cpp` covers the change; `complexity` and `file-length` report
-  no new item in either changed file; all eight gate rows PASS with exit 0 (`gates-1.log`).
+Answers to the six ASK items of `submit_check.py`
+(`LOGS/submit-1.log`: `RESULT: PASS - submit`, exit 0).
+
+1. **The regression test FAILS without the product change and PASSES with it (exit codes).**
+   RED: `git apply -R LOGS/fix.patch` (REVERSE_EXIT=0), rebuild (`build-6.log`, exit 0), then
+   `./ControlChordCommandsTest aDetectionPastTheTickRangeIsRefusedAndWritesNothing` exits **1** with
+   `FAIL! : ... '!past.ok' returned FALSE` at `tests/src/core/ControlChordCommandsTest.cpp:500`
+   (`test-5.log`). GREEN: `git apply LOGS/fix.patch` (APPLY_EXIT=0), rebuild (`build-7.log`, exit 0),
+   the same run exits **0** with `Totals: 3 passed, 0 failed` (`test-6.log`). The first pair
+   (`test-2.log` exit 1, `test-3.log` exit 0) agrees.
+2. **Deterministic.** No wall-clock, no sleeps, no threads. The test injects its values directly:
+   the clip origin through the product's own seam `control::resolveMidiClip` + `Clip::movePosition`
+   (the call `MidiClip::loadSettings` itself makes), at `control::MaxSchemaInteger - 500` and
+   `control::MaxSchemaInteger - 96`; notes at clip ticks 0 and 192 through `note.add`; and it drives
+   `chord.detect_to_track` through `ControlRegistry::invoke` synchronously, reading the track back
+   through `chord.get_state` and the undo depth through `Engine::projectJournal()->undoDepth()`.
+3. **Fix at the cause and complete.** The command's only absolute-tick sum is `detectedTick()`
+   (`src/core/ControlCommandsChordEdit.cpp:242-251`); its only caller is the write loop (`:334`) and
+   the proof `detectedTicksFit()` runs over the whole detection before the track is touched
+   (`:317-323`). The wider type it flows into, `ChordEvent::pos` (`tick_t`), is narrowed from `qint64`
+   in `writeDetectedMatch()` (`:288`) only after that proof. The bound is the chord track's own wire
+   bound, `MaxSchemaInteger` (`include/ControlChordSupport.h:61`), so no legitimate caller is
+   rejected — proved by the test's positive control.
+4. **No collateral damage.** Old projects and saved data load exactly as before: no loader, save
+   path, schema or persisted attribute changed, and the change is read-only with respect to clip and
+   note state. For every detection whose ticks stay inside `0..MaxSchemaInteger` the widened sum
+   equals the old one, so written events, positions, counts and the single undo step are identical —
+   the three pre-existing detection tests and the four other chord-family executables still pass
+   (`test-4.log`, 5/5, exit 0). The one limit added rejects only ticks `ChordTrack::rangesAreWritable`
+   refuses too (`src/core/ChordTrack.cpp:242`). One edge outside the bug changes shape, stated rather
+   than hidden: a clip whose origin is *negative* (a `clip.slip` offset larger than the clip's start,
+   or a loaded project with such an `off`) used to be half-written — slices that landed on a
+   non-negative tick were stored and the rest counted `skipped` — and is now refused whole. Nothing is
+   written in either version for that state, and no in-range caller is affected.
+5. **Not an ALREADY-FIXED or FALSE-POSITIVE verdict.** The verdict is FIXED, so no contract citation
+   is needed; the reachability evidence is in the Verdict section (`src/tracks/MidiClip.cpp:518-520`,
+   `src/core/Clip.cpp:284-288`, `src/core/ChordTrack.cpp:235-242`, `src/core/ControlChordSupport.cpp:261`).
+6. **The ten sibling commands of the changed file.** `chord.set`, `chord.remove` and `chord.clear`
+   take an absolute tick from the caller, bounded by `readChordEvent`/`readTicks` to
+   `0..MaxSchemaInteger` — no clip-relative sum, and the same bound my check enforces, so they are
+   consistent. `chord.get_state` and `chord.progression_list` only read state and the catalogue.
+   `chord.detect` reports the detector's clip-relative slice positions and performs no absolute sum,
+   so it needs no change. `chord.detect_to_track` is the fixed command. `chord.follow_set` writes the
+   follower list, not ticks. `chord.progression_generate` and `chord.track_write` write notes inside
+   the clip from the progression (clip-relative positions, `writeNoteSpecs`); `chord.track_write`'s
+   own clip-origin sum and subtraction (`src/core/ControlCommandsChordWrite.cpp:159-160`, `:116`) is
+   the same latent class but a different conversion, left unchanged and listed under Other findings —
+   my fix neither changes its inputs beyond refusing an out-of-range detection nor depends on it.
+   Realtime: the change runs in a control-command handler on the main thread; undo stays one step
+   and the refusal records none.
+
+**Registration and gates.** `fork-sources` and `all-sources-reproduce` PASS, so the existing entry
+for `src/core/ControlCommandsChordEdit.cpp` covers the change; `complexity` and `file-length` report
+no new item in either changed file; all eight gate rows PASS with exit 0 (`gates-1.log`).
