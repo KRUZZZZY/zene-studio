@@ -64,3 +64,20 @@ None.
 
 Delegation: Haiku ran the RED build+test, the GREEN build+test+family runs and the (blocked) gate run; I wrote the fix,
 the test and this report and checked each result against the logs.
+
+## Self-check
+
+- Red/green: with `src/core/Track.cpp` reverted (`git apply -R fix.patch`) the new test fails, ctest EXIT=8
+  (test-1-red.log, FreezeRegionRepairTest.cpp:298); with the fix re-applied it passes, EXIT=0 (test-2-green.log).
+- Deterministic: the test uses a `QTemporaryDir`, a generated WAV (`taketest::writeToneWav`) and
+  `arrangement::isolateRegion` tick positions only; it calls `freezeTo`/`unfreeze` directly and never plays audio, so there
+  is no timing, sleep or thread race.
+- Complete: callers of `freezeTo` are `ControlCommandsFreeze.cpp:224`, `ControlCommandsRenderBounce.cpp:201`,
+  `BatchFreeze.cpp:126`; each already refuses an already-frozen track first (lines cited above), so none changes behaviour.
+  Siblings `unfreeze()` and `clearFrozenTake()` already release/clear correctly; project load
+  (`loadFrozenTake`, Track.cpp ~995-1007) does not go through `freezeTo`.
+- No collateral damage: the new call is a no-op when no earlier take exists (empty record), so first freezes, saved files
+  and loads are unchanged; no limit or check was added; a failed freeze returns before the new call and leaves the old take
+  intact. No audio-thread code, no new control command, no header change.
+- Gate step: BLOCKED in this lane (see Unverified). `feature_check.py` could not run its baseline checkout under the
+  bunny-guard, so the submit check's "gates" row stays FAIL for that reason, not for a gate finding.
