@@ -63,6 +63,12 @@
 #include "Track.h"
 #include "DeprecationHelper.h"
 
+namespace lmms
+{
+//! Test seam of ControlCommandsSubprojects.cpp: project files the subproject cycle check has read so far.
+LMMS_EXPORT int controlSubprojectLinkReads();
+}
+
 using namespace lmms;
 
 namespace
@@ -623,6 +629,52 @@ private slots:
 		QCOMPARE(run(QStringLiteral("project.subproject_add"), {{QStringLiteral("path"), inner}}).errorKind, ControlErrorKind::Refused);
 		QCOMPARE(trackCount(), tracks);
 		QCOMPARE(run(QStringLiteral("project.subprojects")).result.value(QStringLiteral("count")).toInt(), 0);
+	}
+
+	//! Cluster 4024: the cycle check reads each project file ONCE however many links point at it. A chain of
+	//! files that each link to the next FanOut times used to be read FanOut^level times (exponential).
+	void cycleCheckReadsEachLinkedProjectOnce()
+	{
+		constexpr int ChainLength = 7;
+		constexpr int FanOut = 4;
+		Song* song = Engine::getSong();
+		trackWithClip(QStringLiteral("Inner"));
+		const QString base = out(QStringLiteral("chain-4024.mmp"));
+		QVERIFY(song->saveProjectFile(base));
+		song->clearProject();
+		QVERIFY(song->guiSaveProjectAs(out(QStringLiteral("main-4024.mmp"))));
+
+		QStringList files;
+		for (int i = 0; i < ChainLength; ++i) { files.append(out(QStringLiteral("chain-4024-%1.mmp").arg(i))); }
+		for (int i = 0; i < ChainLength; ++i)
+		{
+			QFile in(base);
+			QDomDocument document;
+			QVERIFY(in.open(QIODevice::ReadOnly) && document.setContent(&in));
+			in.close();
+			QDomElement songElement = document.documentElement().firstChildElement(QStringLiteral("song"));
+			QVERIFY(!songElement.isNull());
+			if (i + 1 < ChainLength)
+			{
+				QDomElement links = document.createElement(QStringLiteral("subprojects"));
+				for (int k = 0; k < FanOut; ++k)
+				{
+					QDomElement link = document.createElement(QStringLiteral("subproject"));
+					link.setAttribute(QStringLiteral("track"), k + 1);
+					link.setAttribute(QStringLiteral("path"), files.at(i + 1));
+					links.appendChild(link);
+				}
+				songElement.appendChild(links);
+			}
+			QFile written(files.at(i));
+			QVERIFY(written.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			written.write(document.toByteArray());
+		}
+
+		const int before = controlSubprojectLinkReads();
+		const ControlResult added = run(QStringLiteral("project.subproject_add"), {{QStringLiteral("path"), files.first()}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		QVERIFY2(controlSubprojectLinkReads() - before <= ChainLength, qPrintable(QString::number(controlSubprojectLinkReads() - before)));
 	}
 };
 

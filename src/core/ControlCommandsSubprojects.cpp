@@ -30,6 +30,7 @@
  *  is never loaded into this one: no second Song exists. Each edit is one undo step. */
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -38,6 +39,8 @@
 #include <QDomElement>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QSet>
+#include <QStringList>
 
 #include "ControlBounceSupport.h"
 #include "ControlCommandDef.h"
@@ -125,17 +128,30 @@ bool samePath(const QString& a, const QString& b)
 	return !first.isEmpty() && first == QFileInfo(b).canonicalFilePath();
 }
 
-//! Whether the project at @a from links to @a target through its subprojects, within @a depth levels.
-bool reaches(const QString& from, const QString& target, int depth)
+std::atomic<int> g_linkReads{0};
+
+//! The project paths linked from the project file @a from that exist (a dead link reaches nothing and is never opened).
+QStringList liveLinks(const QString& from)
 {
-	if (depth <= 0) { return false; }
+	g_linkReads.fetch_add(1, std::memory_order_relaxed);
 	DataFile file(from);
 	const QDomElement links = file.content().firstChildElement(QStringLiteral("subprojects"));
+	QStringList paths;
 	for (QDomElement link = links.firstChildElement(QStringLiteral("subproject")); !link.isNull();
 		link = link.nextSiblingElement(QStringLiteral("subproject")))
 	{
 		const QString path = link.attribute(QStringLiteral("path"));
-		if (!QFileInfo(path).isFile()) { continue; }  // a dead link reaches nothing (and is never opened)
+		if (QFileInfo(path).isFile()) { paths.append(path); }
+	}
+	return paths;
+}
+
+//! Whether the project at @a from links to @a target through its subprojects, within @a depth levels.
+bool reaches(const QString& from, const QString& target, int depth)
+{
+	if (depth <= 0) { return false; }
+	for (const QString& path : liveLinks(from))
+	{
 		if (samePath(path, target) || reaches(path, target, depth - 1)) { return true; }
 	}
 	return false;
@@ -301,6 +317,10 @@ void add(ControlRegistry& registry, const char* verb, const QString& description
 }
 
 } // namespace
+
+//! Test seam (declared by the test that uses it, not in a header): how many project files the subproject cycle
+//! check has read so far. A count, not a clock, so a test can pin the work done.
+LMMS_EXPORT int controlSubprojectLinkReads() { return g_linkReads.load(std::memory_order_relaxed); }
 
 void projectsections::registerSubprojects()
 {
