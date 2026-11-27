@@ -174,6 +174,20 @@ condition did not push it over the target or raise a grandfathered CCN.
 `ControlCommandsRecordTools.cpp` is 298 lines, well under the 500-line limit, and reports no
 file-length regression.
 
+## State sequence
+
+`src/core/ControlCommandsRecordTools.cpp` matches the manifest's `src/core/*Record*` pattern, so the
+proof manifest carries a `state-sequence` for `aNonFiniteMetronomeLevelIsRefused`. The states the
+test drives, in order (the state is the stored `metronomeoptions::options().level`, read back through
+`metronomeoptions::options()`):
+
+1. **S0** - level `0.5` after `transport.metronome_options {"level": 0.5}`.
+2. **S0 again** - after `{"level": NaN}`: refused with `InvalidArgs`, stored level still `0.5`.
+   (Before the fix this request left the stored level at `1.0` with a success reply - `test-3.log`.)
+3. **S0 again** - after `{"level": +inf}` and then `{"level": -inf}`: both refused, level still `0.5`.
+4. **S1** - level `0.25` after `transport.metronome_options {"level": 0.25}`.
+5. **S0 again** - after `control.undo`: level `0.5`, one honest step back over the change in step 4.
+
 ## Self-check
 
 - **Does the regression test fail with the product change reverted, and pass with it?** Yes, both
