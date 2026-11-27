@@ -117,11 +117,13 @@ The GUI screenshot is `$LOG/shots/shell-arrange.png`, sha256
 | `python3 tests/doc-figures-gate.py` | `gate-doc-figures.log` | 0 |
 | `bash tests/file-length-gate.sh --check` | `gate-file-length.log` | 0 |
 | `bash tests/complexity-gate.sh --check` | `gate-complexity.log` | 2 - "lizard is not installed" |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-79` | `submit-1.log`, `submit-2.log` | 1 - every check PASS except the `gates (feature_check.py)` row above; the single FAIL is the lane's blocked baseline checkout, not a gate result |
 | `python3 -m pip install --user lizard` | `pip-lizard.log` | 1 - PEP 668 externally-managed environment; not forced with `--break-system-packages` |
 
 `feature_check.py` could not run in this lane (its unconditional baseline checkout is blocked even
 though `gate-baselines/tree` is already at the base commit `23cd3568d9a36b46186ada831ed4f536e29749f2`),
-and the complexity gate has no `lizard` to run with. Every gate that can run is green. The new
+and the complexity gate has no `lizard` to run with. The pre-submit check therefore reports exactly one
+FAIL, that same gate row; its other five checks PASS (commits, clean tree, report, tests, registration). Every gate that can run is green. The new
 function bodies are three QtTest slots and two helpers, all under CCN 10; the new test file is 151
 lines, under the 500-line limit (file-length gate green).
 
