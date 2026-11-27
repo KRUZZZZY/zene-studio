@@ -1185,6 +1185,10 @@ set(LMMS_TESTS
 	# a whole: a queue with one slot left must refuse the change whole, not
 	# take the checkpoint and strand an empty undo step.
 	src/core/ScriptDawPairReservationTest.cpp
+	# cluster new-p14-284: a Lua model write is ONE undo step - the checkpoint is
+	# taken where the write is applied, not queued by the setter - so the extra
+	# checkpoint the finding asks for would push a second, empty step per write.
+	src/core/ScriptDawModelUndoStepTest.cpp
 	src/core/ScriptEngineTest.cpp
 	# Q050-051: the sandboxed Lua `require` - traversal, absolute and Windows paths,
 	# symlink and junction escapes, cycles, bounds, and the sandbox staying closed in modules.
@@ -3906,7 +3910,7 @@ target_compile_definitions(AutomationPrepassProofTest PRIVATE LMMS_AUTOMATION_PR
 # ProjectJournal) and drives it through the Lua binding, so it needs the same
 # headless Qt platform. ScriptDawRemovalUndoTest is the same kind of test.
 set_tests_properties(ScriptDawBindingTest ScriptDawRemovalUndoTest ScriptDawModelRegistrationTest ScriptDawEffectsTest
-	ScriptDawQueueFullTest ScriptDawPairReservationTest PROPERTIES
+	ScriptDawQueueFullTest ScriptDawPairReservationTest ScriptDawModelUndoStepTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The rack command-group tests (rack.* macros and key/velocity zones) construct a
