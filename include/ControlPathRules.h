@@ -27,6 +27,8 @@
 
 #include <QString>
 
+#include <optional>
+
 #include "lmms_export.h"
 
 namespace lmms
@@ -36,18 +38,25 @@ namespace lmms
 enum class ControlPathStyle
 {
 	Posix,    //!< a leading '/'
-	Windows   //!< `C:\x` / `C:/x` (a drive WITH a separator) or `\\server\share` / `//server/share`
+	Windows   //!< what POSIX accepts (a leading '/'), plus `C:\x` / `C:/x` (a drive WITH a separator) and `\\server\share`
 };
 
-//! The style of the host this build runs on.
+//! The style of the host this build runs on (or the test override below).
 LMMS_EXPORT ControlPathStyle controlHostPathStyle();
 
-/*! Whether \a path is an absolute filesystem path in \a style. A drive-relative
- *  `C:x`, a lone `\\server`, a rooted-but-driveless `\x` and Qt's resource paths
- *  (`:/x`) are not absolute in either style. The style is a parameter so both
+/*! Whether \a path is an absolute filesystem path in \a style. The Windows style is a
+ *  SUPERSET of the POSIX one: a leading '/' was accepted before this rule existed and
+ *  stays accepted. A drive-relative `C:x`, a lone `\\server`, a rooted-but-driveless `\x`
+ *  and Qt's resource paths (`:/x`) are not absolute in either style. The style is a parameter so both
  *  rules can be proven on any host; commands pass controlHostPathStyle().
  */
 LMMS_EXPORT bool controlIsAbsoluteFilePath(const QString& path, ControlPathStyle style);
+
+/*! TEST SEAM: makes controlHostPathStyle() answer \a style instead of the build's own,
+ *  so a test on one host can drive a command through the other host's rule; an empty
+ *  optional restores the build's own. Never set outside tests.
+ */
+LMMS_EXPORT void controlSetHostPathStyleOverride(std::optional<ControlPathStyle> style);
 
 //! controlIsAbsoluteFilePath() in the host's own style: what a command should call.
 LMMS_EXPORT bool controlIsAbsoluteFilePath(const QString& path);

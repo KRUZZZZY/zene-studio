@@ -5,7 +5,7 @@
  * plugin.state_save used to test `path.startsWith('/')`, which refuses every
  * Windows drive and UNC path. The rule is now a function of the path style so
  * both are provable on any host; the host's style picks the one a command uses.
- * POSIX keeps exactly its old meaning (a leading '/').
+ * POSIX keeps exactly its old meaning (a leading '/'); Windows adds drive and UNC paths on top of it.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -28,6 +28,8 @@
  */
 
 #include "ControlPathRules.h"
+
+#include <atomic>
 
 namespace lmms
 {
@@ -57,10 +59,20 @@ bool isUncAbsolute(const QString& path)
 	return serverEnd + 1 < path.size() && !isSeparator(path.at(serverEnd + 1));
 }
 
+//! -1 = no override; else a ControlPathStyle value (control commands run on the UI thread; atomic keeps the seam race-free).
+std::atomic<int> s_styleOverride{-1};
+
 } // namespace
+
+void controlSetHostPathStyleOverride(std::optional<ControlPathStyle> style)
+{
+	s_styleOverride.store(style ? static_cast<int>(*style) : -1);
+}
 
 ControlPathStyle controlHostPathStyle()
 {
+	const int forced = s_styleOverride.load();
+	if (forced >= 0) { return static_cast<ControlPathStyle>(forced); }
 #if defined(Q_OS_WIN)
 	return ControlPathStyle::Windows;
 #else
@@ -70,8 +82,10 @@ ControlPathStyle controlHostPathStyle()
 
 bool controlIsAbsoluteFilePath(const QString& path, ControlPathStyle style)
 {
-	if (style == ControlPathStyle::Posix) { return path.startsWith(QLatin1Char('/')); }
-	return isDriveAbsolute(path) || isUncAbsolute(path);
+	// The leading '/' rule is the one every host accepted before this function existed;
+	// the Windows style adds to it and never takes it away.
+	if (path.startsWith(QLatin1Char('/'))) { return true; }
+	return style == ControlPathStyle::Windows && (isDriveAbsolute(path) || isUncAbsolute(path));
 }
 
 bool controlIsAbsoluteFilePath(const QString& path)

@@ -16,43 +16,47 @@ REAL, and fixed for the one place still affected. Of the sites the finding names
 ## The fix
 
 New `include/ControlPathRules.h` + `src/core/ControlPathRules.cpp`: `controlIsAbsoluteFilePath(path, ControlPathStyle)` and a host-style
-overload. POSIX style = leading `/` (exactly the old rule, so Linux/macOS behaviour is unchanged, and Qt resource paths `:/x` stay refused).
-Windows style = `X:\`/`X:/` drive path, or `\\server\share` / `//server/share` with non-empty server and share; drive-relative `C:x`,
-`\\server`, `\x` and `/x` are refused. `plugin.state_save` now calls the host-style overload. A style parameter (rather than a bare
-`QFileInfo::isAbsolute()` as the finding suggests) is used because `QFileInfo` cannot be asked about Windows paths on a Linux host, so it
-could not be regression-tested here; on Windows hosts the host style is Windows. No control command added; nothing on the audio thread.
+overload that `plugin.state_save` (`ControlCommandsPluginState.cpp:98-101`) now calls. A leading `/` is absolute in EVERY style (the rule
+the handler always had, so nothing that was accepted is refused: round 1's Windows style wrongly dropped it, reviewer point 1, fixed).
+The Windows style adds `X:\`/`X:/` drive paths and `\\server\share` / `//server/share` UNC paths (non-empty server and share); drive-relative
+`C:x`, a lone `\\server`, `\x` and Qt resource paths `:/x` stay refused. On a POSIX host the style is POSIX, i.e. exactly the old behaviour.
+A style parameter is used rather than a bare `QFileInfo::isAbsolute()` because Qt cannot be asked about Windows paths on a Linux host.
+`controlSetHostPathStyleOverride()` is a test seam (atomic, never set outside tests, nothing on the audio thread).
+No control command added.
 
-## Regression test
+## Regression tests (`tests/src/core/ControlPathRulesTest.cpp`, registered in `tests/CMakeLists.txt`)
 
-`tests/src/core/ControlPathRulesTest.cpp` (registered in `tests/CMakeLists.txt`), pure string rules, no filesystem/clock:
-`windowsDriveAndUncPathsAreAbsolute`, `windowsRelativeFormsAreRefused`, `posixRuleIsUnchanged`, `hostFormUsesHostStyle`.
+Pure rule slots: `windowsDriveAndUncPathsAreAbsolute`, `windowsKeepsTheLeadingSlashRule` (the corrected expectation: `/exports/state.xpf`
+is absolute under the Windows style), `windowsRelativeFormsAreRefused`, `posixRuleIsUnchanged`, `overrideSeamSwitchesTheHostStyle`, `hostFormUsesHostStyle`.
 
-## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2896.r1/logs/`)
+Handler-connected slot `theStateSaveAcceptsWindowsAbsolutePaths` (reviewer point 2): drives the real `plugin.state_save` through
+`ControlRegistry` on an effect the test builds into an instrument track's chain (no plugin module needed), under the Windows style via the
+seam. Each Windows path (`C:\exports\state.xpf`, `D:/exports/state.xpf`, `\\server\share\state.xpf`) is planted as a file in a private
+temporary working directory, so an accepted path ends in the "already exists" refusal (Refused, file content still `keep`: nothing is
+written) while a path judged relative ends in InvalidArgs; under the host rule the same paths are still InvalidArgs; a leading-`/` path
+saves OK under the Windows rule. No clock, sleep or thread. Skipped on Windows hosts (there a drive path is genuinely absolute).
+(A first attempt put this slot in UndoHonestyStateTest; it SKIPped here because this build tree has no instrument module, so it was moved.)
 
-RED (helper present with the Windows branch temporarily stubbed to the old `startsWith('/')` rule):
-- `cmake --build build --target zene ControlPathRulesTest -j4 > build-red2.log` — EXIT=0
-- `ctest -R ControlPathRulesTest --output-on-failure > test-red.log` (from build/tests) — EXIT=8; 4 passed, 2 failed:
-  `windowsDriveAndUncPathsAreAbsolute` (`ControlPathRulesTest.cpp:46` returned FALSE for `C:\exports\state.xpf`) and
-  `windowsRelativeFormsAreRefused` (`:61`, `/exports/state.xpf` accepted as Windows-absolute by the stub).
-  (An earlier build, `build-red.log`, EXIT=2, failed only on `-Werror=unused-function` from the stub; fixed the stub.)
+## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2896.r2/logs/`)
 
-GREEN (real fix):
-- `cmake --build build --target zene ControlPathRulesTest UndoHonestyStateTest -j4 > build-green.log` — EXIT=0
-- `ctest -R 'ControlPathRulesTest|UndoHonestyStateTest' --output-on-failure > test-green.log` — EXIT=0, 2/2 passed
-  (UndoHonestyStateTest is the family that covers the plugin-state commands).
+4b, handler-only reversal (`fix.patch` = `git diff 3436a808b -- src/core/ControlCommandsPluginState.cpp`, base-to-working-tree; the new
+header/seam stay, so the SAME test builds):
+- GREEN: `cmake --build build --target zene ControlPathRulesTest -j4 > build-green2.log` EXIT=0; `ctest -R ControlPathRulesTest --output-on-failure > test-green2.log` (from build/tests) EXIT=0;
+  `ctest -V` (`test-verbose2.log`): 9 passed, 0 failed, 0 skipped, including `theStateSaveAcceptsWindowsAbsolutePaths`.
+- `git apply -R fix.patch` EXIT=0; `cmake --build ... > build-revert2.log` EXIT=0; `ctest -R ControlPathRulesTest > test-revert2.log` **EXIT=8**:
+  8 passed, 1 failed, 0 skipped; `FAIL! theStateSaveAcceptsWindowsAbsolutePaths() '!accepted[i].ok && accepted[i].errorKind == ControlErrorKind::Refused'
+  returned FALSE. (C:\exports\state.xpf was not taken as absolute under the Windows rule)` at `ControlPathRulesTest.cpp(241)`.
+- `git apply fix.patch` EXIT=0; `cmake --build ... > build-restore2.log` EXIT=0; `ctest -R ControlPathRulesTest > test-restore2.log` EXIT=0.
 
-4b (product diff reverted: `git diff -- include/ControlPathRules.h src/core/ControlPathRules.cpp src/core/ControlCommandsPluginState.cpp
-src/core/CMakeLists.txt > fix.patch` EXIT=0; `git apply -R fix.patch` EXIT=0):
-- `cmake --build build --target ControlPathRulesTest -j4 > build-revert.log` — **EXIT=2**: `ControlPathRulesTest.cpp:33: fatal error: ControlPathRules.h:
-  No such file` — the regression test cannot even build without the fix.
-- `ctest -R ControlPathRulesTest > test-revert.log` — EXIT=0, but that ran the stale binary left by the earlier green build
-  (the build had failed), so it is NOT evidence; the behavioural red evidence is the stub run above.
-- `git apply fix.patch` EXIT=0; `cmake --build build --target zene ControlPathRulesTest -j4 > build-reapply.log` EXIT=0;
-  `ctest -R ControlPathRulesTest > test-reapply.log` EXIT=0 (1/1 passed).
+Family: `cmake --build build --target UndoHonestyStateTest ReversibilityUndoDeviceTest -j4 > build-family.log` EXIT=0;
+`ctest -R 'ControlPathRulesTest|UndoHonestyStateTest|ReversibilityUndoDeviceTest' > test-family.log` EXIT=8: ControlPathRulesTest and
+UndoHonestyStateTest pass; `ReversibilityUndoDeviceTest` fails two slots with `the LADSPA host plugin 'ladspaeffect' is not in this build`
+(`ReversibilityUndoDeviceTest.cpp:337`, `:428`, `:529` - plugin.load of a module that is absent from this targeted build tree; unrelated to
+state_save paths; I did not run it on the base to confirm it fails there too).
 
-Gates: `python3 .../feature_check.py <worktree> > gates-2.log` — EXIT=0, RESULT: PASS (fork-sources, all-sources-reproduce,
-no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length). The first run (`gates.log`, EXIT=1) failed
-only because I had put the three new registry lines out of byte order; re-sorted.
+Gates: `python3 .../feature_check.py <worktree> > gates.log` EXIT=0, RESULT: PASS (all eight gates).
+
+Round 1 logs are in `.../2896.r1/logs/` (RED stub run EXIT=8, original green).
 
 ## Not verified
 
@@ -64,11 +68,11 @@ only because I had put the three new registry lines out of byte order; re-sorted
 - `src/core/ControlCommandsHandoff.cpp:174` `missingFolders()` seeds its prefix only for a leading `/`, so on Windows a drive path would
   be rebuilt without its drive-root handling (not an absoluteness check; left alone).
 
-Delegation: Haiku ran the RED, GREEN, reverted-fix and re-apply/gate builds and ctest runs and reported exit codes (I re-read the green ctest log and the gate logs myself); I wrote the fix, test and registrations.
+Delegation: Haiku ran the green, reverted-handler and restored build+ctest cycles and reported the exit codes and failing slot (I re-ran `ctest -V` myself to confirm 0 skips, and ran the family and gates myself); I wrote the fix, tests and report.
 
 ## Self-check
-- Fails reverted / passes with fix: RED run EXIT=8 with the Windows branch stubbed to the old rule (test-red.log); with the product diff reverted the test does not build, EXIT=2 (build-revert.log); GREEN EXIT=0 (test-green.log, test-reapply.log).
-- Deterministic: pure string predicates; the path style is an explicit parameter (`ControlPathStyle`), no filesystem, clock, sleep or thread.
-- Complete: every `startsWith('/')`-style absoluteness test among the finding's sites was checked (see Verdict); the rest already use platform-aware rules.
-- No collateral: POSIX style is exactly the old leading-`/` test, so Linux/macOS accept and refuse the same strings as before; only Windows-form paths newly pass on a Windows host. No saved data, limits, commands or audio-thread code involved.
-- Not ALREADY-FIXED/FALSE-POSITIVE (the `plugin.state_save` half was still broken).
+- Fails with the handler fix reversed / passes with it: the same `ControlPathRulesTest` builds both ways; EXIT=8 (`test-revert2.log`) vs EXIT=0 (`test-green2.log`, `test-restore2.log`). Full-product reversal does not compile the test (header absent), which is why the handler-only reversal is the proof.
+- Deterministic: string rules plus a command call under an explicit style seam; fixture files in a private temp dir; no clock, sleep or thread.
+- Complete: the sites named by the finding were checked (see Verdict); `render.render` and the other siblings already use platform-aware checks; Handoff `missingFolders` noted below.
+- No collateral: everything the old handler accepted (any leading `/`) is still accepted on every host; POSIX hosts behave exactly as before; Windows hosts additionally accept drive/UNC paths. No saved data, limits, commands, undo or audio-thread code touched.
+- Not ALREADY-FIXED/FALSE-POSITIVE: the `plugin.state_save` half was still broken at base.
