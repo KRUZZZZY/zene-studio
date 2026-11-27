@@ -261,6 +261,57 @@ private slots:
 		QCOMPARE(project, odd);
 	}
 
+	void aPathWithLineBreaksOrEdgeWhitespaceSurvivesTheRoundTrip_data()
+	{
+		QTest::addColumn<QString>("path");
+		QTest::newRow("newline") << QString("/home/u/songs/Track\nTwo.mmp");
+		QTest::newRow("newline then key-like text")
+			<< QString("/home/u/a\nsavedUTC=2000-01-01T00:00:00Z\nb.mmp");
+		QTest::newRow("carriage return") << QString("/home/u/Track\r\nTwo.mmp");
+		QTest::newRow("leading and trailing space") << QString("  /home/u/Track.mmp  ");
+		QTest::newRow("percent sign") << QString("/home/u/100%25 done.mmp");
+		QTest::newRow("non-ascii") << QString::fromUtf8("/home/u/m\xC3\xBCsik/\xE6\xAD\x8C.mmp");
+	}
+
+	void aPathWithLineBreaksOrEdgeWhitespaceSurvivesTheRoundTrip()
+	{
+		QFETCH(QString, path);
+		QString project;
+		QDateTime saved;
+		QVERIFY(parseRecoveryIdentity(formatRecoveryIdentity(path, at(11, 12)), project, saved));
+		QCOMPARE(project, path);
+		QCOMPARE(saved, at(11, 12));
+	}
+
+	void aSidecarWrittenByAnOlderBuildStillParses()
+	{
+		// Older builds wrote the path raw under `project=`; that must load as before.
+		QString project;
+		QDateTime saved;
+		QVERIFY(parseRecoveryIdentity(
+			QString("version=1\nproject=/home/u/100%25/a=b.mmp\nsavedUTC=2026-09-11T12:00:00Z\n"),
+			project, saved));
+		QCOMPARE(project, QString("/home/u/100%25/a=b.mmp"));
+	}
+
+	void aProjectWhosePathHasANewlineIsNotTakenForAnotherProject()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString recoveryFile = dir.filePath("recover.mmp");
+		const QString project = dir.filePath("Track\nTwo.mmp");
+
+		QVERIFY(writeWithTime(project, "<lmms/>", at(11, 11)));
+		QVERIFY(writeWithTime(recoveryFile, "<lmms/>", at(11, 12)));
+		QVERIFY(writeRecoveryIdentity(recoveryFile, project, at(11, 12)));
+
+		const RecoveryInfo info = readRecoveryInfo(recoveryFile);
+		QVERIFY(info.hasIdentity);
+		QCOMPARE(info.sourceProject, project);
+		const RecoveryDecision d = decideRecovery(info, project);
+		QVERIFY2(d.offered(), qPrintable(why(d)));
+	}
+
 	void anAbsentPathStillRoundTrips()
 	{
 		QString project("unset");
