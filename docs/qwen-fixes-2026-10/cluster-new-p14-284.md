@@ -50,13 +50,13 @@ logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-284.r1/logs`.
 | # | What ran | Log | Exit |
 |---|---|---|---|
 | f | `cmake --build build --target zene ScriptDawModelUndoStepTest -j4` | `build-10.log` | 0 |
-| f | `ctest -R '^ScriptDawModelUndoStepTest$' --output-on-failure` (product tree as it is) | `test-10.log` | 0 |
+| f | `ctest -R '^ScriptDawModelUndoStepTest$' --output-on-failure` (product tree as it is) | `test-10.log` | 0 (1/1 test passed) |
 | g | `git apply logs/naive-checkpoint-fix.patch` (the finding's suggested fix) | - | 0 |
 | g | `cmake --build build --target zene ScriptDawModelUndoStepTest -j4` | `build-11.log` | 0 |
 | g | `ctest -R '^ScriptDawModelUndoStepTest$' --output-on-failure` | `test-11.log` | 8 |
 | h | `git apply -R logs/naive-checkpoint-fix.patch` | - | 0 |
 | h | `cmake --build build --target zene ScriptDawModelUndoStepTest -j4` | `build-12.log` | 0 |
-| h | `ctest -R '^ScriptDawModelUndoStepTest$' --output-on-failure` | `test-12.log` | 0 |
+| h | `ctest -R '^ScriptDawModelUndoStepTest$' --output-on-failure` | `test-12.log` | 0 (1/1 test passed) |
 | i | `cmake --build build --target zene ScriptDawBindingTest ScriptDawModelUndoStepTest -j4` | `build-13.log` | 0 |
 | i | `ctest -R Script --output-on-failure` (the whole family) | `test-13.log` | 8 (3 pre-existing, see below) |
 | j | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-3.log` | 0 (all rows PASS) |
@@ -93,10 +93,10 @@ and drove the finding's own script before any product change:
 | # | What ran | Log | Exit |
 |---|---|---|---|
 | a | `cmake --build build --target ScriptDawBindingTest -j4` (baseline) | `build-1.log` | 0 |
-| a | `ctest -R '^ScriptDawBindingTest$' --output-on-failure` (baseline) | `test-1.log` | 0 (17 passed) |
+| a | `ctest -R '^ScriptDawBindingTest$' --output-on-failure` (baseline) | `test-1.log` | 0 (1/1 test passed) |
 | b | `ctest -R '^ScriptDawBindingTest$' --output-on-failure` (test added, product untouched) | `test-2.log` | 8 |
 | c | `git apply logs/naive-checkpoint-fix.patch` + build + ctest (the finding's fix) | `build-3.log`, `test-3.log` | 0, 8 |
-| d | `git checkout --` the four product files (product tree clean again) + build + ctest | `build-4.log`, `test-4.log` | 0, 0 (18 passed) |
+| d | `git checkout --` the four product files (product tree clean again) + build + ctest | `build-4.log`, `test-4.log` | 0, 0 (1/1 test passed) |
 | e | `./ScriptDawBindingTest aModelWrappersWriteIsOneUndoStep` with a temporary depth probe | `test-5-probe.log` | 0 |
 
 `test-2.log` is the finding's own repro on the unmodified product: the
