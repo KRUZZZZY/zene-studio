@@ -414,13 +414,13 @@ void registerProjectRelink(ControlRegistry& registry)
 		}
 
 		recordProjectFileWrite(project, previous, relink.bytes);
+		QJsonObject before{{QStringLiteral("path"), project},
+			{QStringLiteral("previous_bytes"), previous.size()},
+			{QStringLiteral("previous_sha256"), controlSha256OfBytes(previous)},
+			{QStringLiteral("previous_truncated"), previous.size() > ControlSnapshotLimit}};
+		controlInsertPreviousContent(&before, previous);
 		result.insert(QStringLiteral("__transaction"), transactionPayload(
-			QJsonObject{{QStringLiteral("path"), project},
-				{QStringLiteral("previous_bytes"), previous.size()},
-				{QStringLiteral("previous_sha256"), controlSha256OfBytes(previous)},
-				{QStringLiteral("previous_content"), QString::fromUtf8(previous.left(
-					ControlSnapshotLimit))},
-				{QStringLiteral("previous_truncated"), previous.size() > ControlSnapshotLimit}},
+			before,
 			// The inverse IS the action checkpoint recorded above, so it is
 			// advertised as the one command that replays it. Naming
 			// project.relink here advertised a command that requires `from` and
