@@ -1262,6 +1262,44 @@ private slots:
 		::close(sockets[1]);
 	}
 
+	//! cluster new-p15-174: the main-thread busy wait spins the event loop, and the deferred timer's pump
+	//! must not read the IdInitDone the wait is blocked on. The first queued event is the client's IdInitDone
+	//! arriving followed by the timer's pump (both run inside the wait's own event pass, i.e. the pump runs
+	//! while the wait is active); the second is the peer going away, which is the only way the buggy wait,
+	//! whose reply was already taken, ever ends - failed. No wall clock is involved: both events are queued
+	//! before the wait starts and run in order in its first event pass.
+	void deferredPumpDoesNotTakeTheReplyAnInitWaitIsBlockedOn()
+	{
+		int sockets[2];
+		QVERIFY(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+
+		{
+			TestRemotePluginAudioPorts ports{false, nullptr};
+			RemotePlugin plugin{ports.controller()};
+			plugin.m_socket = sockets[0];
+			QVERIFY(CachedRunningState<RemotePlugin>::steer(plugin, true));
+			plugin.m_failed = false;
+
+			const std::int32_t frame[] = {IdInitDone, 0};
+			QMetaObject::invokeMethod(&plugin, [&]
+			{
+				const auto written = ::write(sockets[1], frame, sizeof(frame));
+				QVERIFY(written == static_cast<ssize_t>(sizeof(frame)));
+				plugin.applyDeferredClientRequests();
+			}, Qt::QueuedConnection);
+			QMetaObject::invokeMethod(&plugin, [&] { ::shutdown(sockets[1], SHUT_WR); }, Qt::QueuedConnection);
+
+			plugin.waitForInitDone(true);
+
+			QVERIFY2(!plugin.failed(),
+				"the wait ended failed: the deferred pump took IdInitDone while the wait was blocked on it");
+			QVERIFY(plugin.m_initDoneSeen);
+		}
+
+		::close(sockets[1]);
+		::close(sockets[0]);
+	}
+
 	//! A client can send a debug text and then its IdProcessingDone during a period. The audio thread
 	//! reads both, but decoding the text must not allocate: the arguments are views into a preallocated
 	//! frame buffer. The peer writes both frames in one go, so the period really consumes the debug

@@ -270,7 +270,11 @@ public:
 	message waitForMessage( const message & _wm, bool _busyWaiting = false )
 	{
 		lock();
+		// A busy wait processes Qt events, and the deferred timer's pump would then read the very reply this
+		// wait is blocked on. The wait reads every message itself, so the pump stands down until it ends.
+		++m_explicitWaitDepth;
 		const message reply = RemotePluginBase::waitForMessage( _wm, _busyWaiting );
+		--m_explicitWaitDepth;
 		unlock();
 		return reply;
 	}
@@ -459,6 +463,10 @@ private:
 	bool m_hostShutdownRequested = false;
 
 	QRecursiveMutex m_commMutex;
+
+	//! Number of waitForMessage() calls in progress. Read and written only under m_commMutex; pumpBeforeBuffer()
+	//! reads nothing while it is non-zero, so a nested event loop cannot take the reply a wait is blocked on.
+	int m_explicitWaitDepth = 0;
 
 	RemotePluginAudioPortsController* const m_audioPorts = nullptr;
 
