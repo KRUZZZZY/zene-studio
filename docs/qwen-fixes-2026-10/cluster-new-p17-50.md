@@ -163,6 +163,16 @@ definition split; `zene` and the test binary that links it were rebuilt.
 5. **ALREADY-FIXED / FALSE-POSITIVE reference:** not applicable — the verdict is FIXED, and the RED
    runs above are the proof that the old code dropped the override.
 
+**The completion check's one FAIL, and why it is the wrapper, not this change:**
+`submit_check.py` reports `FAIL  gates (feature_check.py)` because the wrapper aborts before printing any
+row: with no cached baseline for base `23cd3568` it calls `git worktree add` / `git checkout --detach`
+in its own cache tree, and the lane's git shim denies both (`bunny-guard: ... is not allowed in a Bunny
+lane`, `returned non-zero exit status 97`, `logs/gate-1-feature-check.log`, `GATE_EXIT=1`). The same
+eight scripts the wrapper runs, run one by one in this worktree after the change, are in the Gates
+table above: seven exit 0, and the one that does not (complexity, exit 2) does so because `lizard` is
+missing from the image, not because of an item in these files. I did not edit, re-anchor or bypass the
+wrapper or the shim.
+
 **Gate item I could not measure:** `tests/complexity-gate.sh --check` exits 2 in this image
 (`lizard is not installed`), so the CCN of the new `latencyOverrideOf()` was checked by hand instead:
 one `if`, one `for`, one `?:`, and three short exits — about 6, well under the target of 10 — and
