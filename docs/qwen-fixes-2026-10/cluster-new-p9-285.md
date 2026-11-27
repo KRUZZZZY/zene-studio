@@ -63,66 +63,127 @@ were added, and no save format changed.
 
 ## Regression test
 
-`tests/src/core/W3EngineTest.cpp:474` `feedbackSendCarriesThePostFaderInserts`:
+`tests/src/core/MixerListenTest.cpp:289` `feedbackSendCarriesThePostFaderInserts` (moved there from
+W3EngineTest.cpp, which the file-length gate then counted at 557 lines; W3EngineTest.cpp is back to its
+base content):
 1. Sets up a loop A->B (amount 0, only closes the loop) and a feedback edge B->A.
 2. Sets B's fader to 0.5, renders one silent period to use up the setter's one-period ramp, and adds a
-   0.5 post-fader device.
-3. Renders 1.0 into B and commits the snapshot. The loop delivers
+   0.5 post-fader device (`partd::FixedGainEffect`).
+3. Renders 1.0 into B and commits the snapshot (`prepareMasterMix`). The loop delivers
    `feedbackCommitted()[3][0] * faderValue(B, edge)`, which must be 0.25 (1 x fader 0.5 x device 0.5).
 4. Reconfiguration: removes the device and renders again. The snapshot must be 1.0 and the fader 0.5,
    the old behaviour exactly.
 
-No timing, sleeps or threads are involved.
+Deterministic: periods are rendered by hand (`mixToChannel` / `prepareMasterMix` / `masterMix`) with
+constant inputs. There is no clock, sleep or thread.
 
-## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p9-285.r1/logs)
+## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p9-285.r1/logs, W = worktree)
+
+Final proof (test in MixerListenTest.cpp, product fix in commit 7c490bc931):
 
 | Step | Command | EXIT |
 |---|---|---|
-| RED (test only, before fix) | `cmake --build build --target zene W3EngineTest -j4 > logs/build-1-red.log` | 0 |
-| RED | `ctest -R W3EngineTest --output-on-failure > logs/test-1-red.log` | 8 (1 failed: withDevice 0.5, expected 0.25) |
-| full build attempt | `cmake --build build -j4 > logs/build-3-green-full.log` | 97 (bunny-guard: full builds refused, named targets only) |
-| GREEN build (12 targets) | `cmake --build build -j4 --target zene W3EngineTest MixerStripTest ... MixerBusFreezeTest > logs/build-4-green.log` | 0 |
-| first GREEN run | `./W3EngineTest feedbackSendCarriesThePostFaderInserts > logs/test-4a-green-single.log` | 1 (0.497: the fader setter's ramp; the test now spends that ramp first) |
-| 4b reverse | `git diff -- include/Mixer.h include/MixerPostInserts.h src/core/Mixer.cpp src/core/MixerPostInserts.cpp src/core/MixerStrip.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b red build | `cmake --build build -j4 --target zene W3EngineTest > logs/build-5-red.log` | 0 |
-| 4b RED | `./W3EngineTest feedbackSendCarriesThePostFaderInserts > logs/test-5-red.log` | 1 (`Actual (withDevice): 0.5`, `Expected (0.25f): 0.25`, W3EngineTest.cpp(532); Totals 2 passed, 1 failed) |
-| 4b re-apply | `git apply logs/fix.patch` | 0 |
-| 4b green build | `cmake --build build -j4 --target zene W3EngineTest > logs/build-6-green.log` | 0 |
-| 4b GREEN | `./W3EngineTest feedbackSendCarriesThePostFaderInserts > logs/test-6-green.log` | 0 (Totals 3 passed, 0 failed) |
-| GREEN ctest | `ctest -R W3EngineTest --output-on-failure > logs/test-6b-green-ctest.log` | 0 (100% passed out of 1) |
-| family build | `cmake --build build -j4 --target zene W3EngineTest MixerStripTest MixerToolsTest MixerListenTest MixerRoutingBackwardCompatTest MixerConcurrencyTest PdcMixerTest SurroundTest MixingRoutingTest PhaseDSidechainTest MixerAbRegressionTest MixerBusFreezeTest > logs/build-7-family.log` | 0 |
-| family ctest | `ctest -R "W3EngineTest\|MixerStripTest\|...\|MixerBusFreezeTest" --output-on-failure > logs/test-7-family.log` | 0 (100% tests passed out of 12) |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log` | 1, see below |
+| green build | `cmake --build build -j4 --target zene MixerListenTest W3EngineTest > L/build-8-green.log` | 0 |
+| green single | `./MixerListenTest feedbackSendCarriesThePostFaderInserts > L/test-8-green-single.log` | 0 |
+| 4b reverse | `git diff HEAD~1 -- include/Mixer.h include/MixerPostInserts.h src/core/Mixer.cpp src/core/MixerPostInserts.cpp src/core/MixerStrip.cpp > L/fix.patch && git apply -R L/fix.patch` | 0 |
+| 4b red build | `cmake --build build -j4 --target zene MixerListenTest > L/build-9-red.log` | 0 |
+| 4b RED | `cd build/tests && ./MixerListenTest feedbackSendCarriesThePostFaderInserts > L/test-9-red.log` | 1: `Actual (withDevice): 0.5`, `Expected (0.25f): 0.25`, `Loc: MixerListenTest.cpp(347)`, Totals 2 passed, 1 failed |
+| 4b re-apply | `git apply L/fix.patch` (then `git diff --stat HEAD` shows only the two test files) | 0 |
+| 4b green build | `cmake --build build -j4 --target zene MixerListenTest W3EngineTest > L/build-10-green.log` | 0 |
+| 4b GREEN | `cd build/tests && ./MixerListenTest feedbackSendCarriesThePostFaderInserts > L/test-10-green.log` | 0: Totals 3 passed, 0 failed |
+| ctest | `ctest -R "MixerListenTest\|W3EngineTest" --output-on-failure > L/test-10b-green-ctest.log` | 0: 100% tests passed out of 2 |
 
-Gates (procedure step 5): BLOCKED by the environment, not by this change. `feature_check.py` stops at its
-own baseline preparation (`feature_check.py:60`, `git -C .../gate-baselines/tree checkout -q --detach
-23cd3568d9...`), which the lane's bunny-guard refuses with exit 97 ("not allowed in a Bunny lane").
-No PASS/FAIL table was produced (`logs/gates-1.log`). The brief says to report a refused command and not
-work around it. Checked by hand:
-- The two new functions are well under CCN 10: `postinserts::writeFeedback` has one loop, one `if`, two
-  `&&` and one `?:`, about 6. `bakedFor` is about 3.
-- `doProcessing` lost a loop and an `if`.
-- No new file was added. `MixerPostInserts.cpp` is about 135 lines.
-- `include/Mixer.h` and `src/core/Mixer.cpp` are registered in `tests/upstream-modifications.txt` with
-  this cluster's reason (the file ends with a newline). The other changed files are already in
-  `tests/fork-sources.txt`.
+Earlier runs, while the test still sat in W3EngineTest.cpp (same body):
 
-The full test suite (all of ctest) was not run: only named-target builds are allowed, so only the 12 mixer
-targets above were rebuilt and run.
+| Step | Command | EXIT |
+|---|---|---|
+| RED (test only, before fix) | `cmake --build build --target zene W3EngineTest -j4 > L/build-1-red.log` / `ctest -R W3EngineTest > L/test-1-red.log` | 0 / 8 (withDevice 0.5, expected 0.25) |
+| full build attempt | `cmake --build build -j4 > L/build-3-green-full.log` | 97 (bunny-guard: full builds refused, named targets only) |
+| first GREEN | `./W3EngineTest feedbackSendCarriesThePostFaderInserts > L/test-4a-green-single.log` | 1 (0.497: the fader setter's ramp; the test now spends that ramp first) |
+| 4b RED / GREEN | `L/test-5-red.log` / `L/test-6-green.log` | 1 (0.5 vs 0.25) / 0 |
+| mixer family build | `cmake --build build -j4 --target zene W3EngineTest MixerStripTest MixerToolsTest MixerListenTest MixerRoutingBackwardCompatTest MixerConcurrencyTest PdcMixerTest SurroundTest MixingRoutingTest PhaseDSidechainTest MixerAbRegressionTest MixerBusFreezeTest > L/build-7-family.log` | 0 |
+| mixer family ctest | `ctest -R "W3EngineTest\|MixerStripTest\|...\|MixerBusFreezeTest" --output-on-failure > L/test-7-family.log` | 0: 100% tests passed out of 12 |
+
+## Gates (procedure step 5): partly BLOCKED by the environment
+
+- `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-1.log`: EXIT=1. It
+  produced no table. The script's baseline step (`feature_check.py:60`, `git -C
+  .../gate-baselines/tree checkout -q --detach 23cd3568d9...`) is refused by the lane's bunny-guard with
+  exit 97 ("not allowed in a Bunny lane"). As the brief requires, I did not work around this.
+- Before that point the script had already run its six simple gates on this tree. Their logs in
+  `W/build/feature-check/` all read PASS:
+  - fork-sources: "PASS: every tracked source in scope is registered";
+  - all-sources-reproduce: "REPRODUCES";
+  - no-upstream-regression: "PASS: every change to upstream-inherited code ... is declared";
+  - check-namespace: "0 errors.";
+  - no-tautology: "PASS";
+  - doc-figures: "RESULT: PASS".
+- I ran the ratchet scripts directly:
+  - `bash tests/file-length-gate.sh --check > L/gate-file-length-2.log`: EXIT=0, 0 REGRESSION lines,
+    after the test moved. The earlier run, `L/gate-file-length.log` (EXIT 1), had flagged
+    W3EngineTest.cpp (557).
+  - `bash tests/complexity-gate.sh --check > L/gate-complexity.log`: EXIT=2, "complexity-gate: lizard is
+    not installed". It is not installable from this lane without changing the shared machine.
+  - CCN, counted by hand: `postinserts::writeFeedback` has 1 loop, 1 `if`, 2 `&&` and 1 `?:`, so CCN
+    about 6. `bakedFor` has 1 `if` and 1 `&&`, so about 3. `MixerChannel::doProcessing` lost one loop
+    and one `if`. `sendLevel` lost one `&&`.
+- Registration: `include/Mixer.h` and `src/core/Mixer.cpp` have new lines in
+  `tests/upstream-modifications.txt` (the file ends with a newline). `MixerPostInserts.*`,
+  `MixerStrip.cpp` and `MixerListenTest.cpp` are already in `tests/fork-sources.txt`.
+
+Not run: the whole ctest suite. The guard refuses full builds, so only the 13 named targets above were
+rebuilt and run.
 
 Delegation:
-- Sonnet wrote the regression test and ran the first RED build and ctest. I then changed the A->B amount to
-  0 and added the ramp warm-up period.
-- Haiku: the first run tried the full build (refused by the guard). The second built the 12 named targets
-  and ran the tests. The third ran the 4b reverse/rebuild/RED, then re-apply/rebuild/GREEN sequence. The
-  fourth rebuilt and ran the 12-test mixer family.
+- Sonnet:
+  - wrote the regression test and ran the first RED build and ctest;
+  - later moved the test to MixerListenTest.cpp and redid the 4b RED/GREEN proof and the file-length gate.
+- Haiku:
+  - run 1 tried the full build (refused by the guard);
+  - run 2 built the 12 named targets and ran the tests;
+  - run 3 ran the first 4b sequence;
+  - run 4 rebuilt and ran the 12-test mixer family.
 - DeepSeek was not used.
-- I did the diagnosis, the fix itself (about 30 lines in files I already had open), the reviews, the
-  registration, the report and the commit.
+- I did the diagnosis, the fix itself (about 30 lines in files I already had open), the test corrections
+  (loop-return amount 0, ramp warm-up), the reviews, the registration, the gate triage, the report and
+  the commits.
 
 ## Self-check
 
-(see below; filled from submit_check.py output)
+- Test fails without the fix and passes with it: yes. With the product patch reversed,
+  `./MixerListenTest feedbackSendCarriesThePostFaderInserts` gave EXIT=1 (Actual 0.5, Expected 0.25,
+  `L/test-9-red.log`). With it re-applied, EXIT=0 (Totals 3 passed, `L/test-10-green.log`). The same pair
+  also held while the test sat in W3EngineTest (`L/test-5-red.log` EXIT 1, `L/test-6-green.log` EXIT 0).
+- Deterministic: yes. The seam is rendering periods by hand on the test thread (`mixToChannel`,
+  `prepareMasterMix`, `masterMix`, `incrementPeriodCounter`) with constant injected inputs (1.0 and 0.0),
+  a fixed fader of 0.5 (its setter ramp is spent in a silent warm-up period) and a fixed-gain 0.5 device.
+  No clock, no sleep, no second thread.
+- Fix at the cause and complete: the snapshot is now taken after the post-fader inserts, from the source
+  an ordinary send uses (`MixerPostInserts.cpp:119`, called at `Mixer.cpp:1022`). Siblings checked:
+  - every reader of the fader for a route goes through `bakedFor`, so all stay consistent:
+    `faderValue`/`faderBuffer` in the stereo receive branches of `Mixer.cpp`, `MixerSendPan.cpp:75`
+    and `MixerSurroundMix.cpp:87`;
+  - `sendSource` keeps excluding feedback, because the receiver reads the snapshot instead;
+  - surround side channels (`sideSendGain`) never pass the post inserts, by design (comment in that file);
+  - the send meter (`MixerStrip.cpp:156`) is updated;
+  - the muted-sender clear (`clearFeedback`, called at `Mixer.cpp` ~2523) and `setFeedback` reset the flag;
+  - `commitFeedback` (`prepareMasterMix`) publishes it;
+  - `MixerListen.cpp` reads with a nullptr route, so it is unaffected;
+  - PDC: a feedback send's delay stays 0, so `sendTapLatency` is not on its path.
+- No collateral damage:
+  - no save format, command or undo change;
+  - with no post-fader devices, `m_buffer` is identical at the new write point (only reads happen in
+    between: `Mixer.cpp:698` writes `m_postFaderBuffer`, `RecorderTaps.cpp:168` takes `const&`) and the
+    flag stays false, so old projects render bit for bit (asserted by the test's second half);
+  - no limit or check was added;
+  - the mixer family of 12 test binaries passed (`L/test-7-family.log`).
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED). The old header line, "a feedback send
+  keeps the pre-fader snapshot it always carried", was reviewed and rejected as the intended contract:
+  before MX-082 a loop delivered the same fader x signal as an ordinary send, and MX-082 broke that match.
+- Completion-check FAIL left: `gates (feature_check.py)`. The only cause is the guard refusing the
+  script's own `git checkout` in the shared baseline tree (`L/gates-1.log`). Everything the script could
+  check passed, and the file-length ratchet passes when run directly. The complexity ratchet cannot run
+  here (lizard missing). This step is BLOCKED by the environment, not by the change.
 
 ## Other findings
 

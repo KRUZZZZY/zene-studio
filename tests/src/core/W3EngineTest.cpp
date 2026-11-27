@@ -38,8 +38,6 @@
 #include <thread>
 #include <vector>
 
-#include "AudioBus.h"
-#include "AudioEngine.h"
 #include "AutomationClip.h"
 #include "AutomationLatency.h"
 #include "AutomationRamp.h"
@@ -466,72 +464,6 @@ private slots:
 		delete half;
 		strip->m_postInserts.process(*strip, 0.5f, frames);
 		QVERIFY(!strip->m_postInserts.baked());
-	}
-
-	//! A cycle-permitted send must carry the same signal an ordinary post-fader send carries: the fader
-	//! and the post-fader devices baked in. The receiver multiplies the committed snapshot by
-	//! faderValue(sender, route), so with devices that product has to be fader x device (0.25 here).
-	void feedbackSendCarriesThePostFaderInserts()
-	{
-		Engine::getSong()->clearProject();
-		Mixer* mixer = Engine::mixer();
-		while (mixer->numChannels() <= 3) { mixer->createChannel(); }
-		mixer->setFeedbackMode(true);
-		MixerChannel* a = mixer->mixerChannel(1);
-		MixerChannel* b = mixer->mixerChannel(2);
-		// The A -> B send only closes the loop: at amount 0 the loop's return never re-enters B, so B's
-		// snapshot is exactly its own input each period.
-		const bool ordinarySend = mixer->createChannelSend(a->index(), b->index(), 0.0f) != nullptr;
-		MixerRoute* edge = mixer->createChannelSend(b->index(), a->index(), 1.0f);
-		const bool edgeIsFeedback = edge != nullptr && edge->feedback();
-		if (!ordinarySend || !edgeIsFeedback)
-		{
-			mixer->setFeedbackMode(false);
-			Engine::getSong()->clearProject();
-			while (mixer->numChannels() <= 3) { mixer->createChannel(); }
-		}
-		QVERIFY(ordinarySend);
-		QVERIFY(edge != nullptr);
-		QVERIFY(edgeIsFeedback);
-
-		const f_cnt_t frames = partd::periodFrames();
-		const auto renderPeriod = [&](float input) {
-			{
-				auto changeGuard = Engine::audioEngine()->requestChangesGuard();
-				Engine::audioEngine()->prepareAutomatableModelBuffers();
-			}
-			std::vector<SampleFrame> in(frames, SampleFrame(input, input));
-			std::vector<SampleFrame> out(frames);
-			SampleFrame* only[1] = {in.data()};
-			mixer->mixToChannel(AudioBus{only, 1, frames}, b->index());
-			mixer->prepareMasterMix();
-			zeroSampleFrames(out.data(), frames);
-			mixer->masterMix(out.data());
-			AutomatableModel::incrementPeriodCounter();
-			mixer->prepareMasterMix();  // commits this period's feedback snapshot
-		};
-
-		b->m_volumeModel.setValue(0.5f);
-		renderPeriod(0.f);  // the setter's one-period old -> new ramp is spent here, so the fader reads 0.5 flat
-		auto* half = new partd::FixedGainEffect(&b->m_postInserts.chain(), 0.5f, 0.5f);
-		b->m_postInserts.chain().appendEffect(half);
-		renderPeriod(1.f);
-		const float withDevice = edge->feedbackCommitted()[3][0] * postinserts::faderValue(*b, edge);
-
-		b->m_postInserts.chain().removeEffect(half);
-		delete half;
-		renderPeriod(1.f);
-		const float committedWithoutDevice = edge->feedbackCommitted()[3][0];
-		const float faderWithoutDevice = postinserts::faderValue(*b, edge);
-
-		b->m_volumeModel.setValue(1.f);
-		mixer->setFeedbackMode(false);
-		Engine::getSong()->clearProject();
-		while (mixer->numChannels() <= 3) { mixer->createChannel(); }  // the later tests address channels 1..3
-
-		QCOMPARE(withDevice, 0.25f);  // 1 x fader 0.5 x the post-fader device 0.5, as an ordinary send gets
-		QCOMPARE(committedWithoutDevice, 1.f);
-		QCOMPARE(faderWithoutDevice, 0.5f);
 	}
 
 	void postFaderInsertsAreAddressedAndSavedWithTheChannel()
