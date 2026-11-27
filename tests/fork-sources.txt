@@ -744,6 +744,8 @@
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/warp-docs-agree.py ; \
 
 # Train 29: retain independently accepted Linux Qt5 compile/scanner regressions and MinGW no-gestures regression.
+include/ControlPathRules.h
+src/core/ControlPathRules.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
 tests/arranger-zoom-no-gestures-check.py
@@ -775,6 +777,7 @@ tests/src/core/ControlDeviceCatalogueTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts2.h
 tests/src/core/ControlEditCommandsTestParts1.h
 tests/src/core/ControlEditCommandsTestParts2.h
+tests/src/core/ControlPathRulesTest.cpp
 tests/src/core/ControlShutdownHookTestParts1.h
 tests/src/core/ControlShutdownHookTestParts2.h
 tests/src/core/CustomAccessTestParts1.h
