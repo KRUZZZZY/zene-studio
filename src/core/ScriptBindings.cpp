@@ -205,7 +205,7 @@ void enqueueTrackRename(Track* track, const QString& name)
 		return;
 	}
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackName);
-	command.object0 = track;
+	setCommandTarget(command, track);
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -566,7 +566,7 @@ void LuaBoolModel::setValue(bool value)
 {
 	if (!m_model) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_model;
+	setCommandTarget(command, m_model.data());
 	command.f0 = value ? 1.0f : 0.0f;
 	if (!ScriptEngine::instance()->enqueue(command))
 	{
@@ -627,7 +627,7 @@ void LuaInstrumentTrack::setVolume(int volume)
 	if (!m_track) { return; }
 	// Queued, not applied here: the apply side owns the track graph.
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackVolume);
-	command.object0 = m_track;
+	setCommandTarget(command, m_track.data());
 	command.f0 = static_cast<float>(volume);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -644,7 +644,7 @@ void LuaInstrumentTrack::setPanning(int panning)
 {
 	if (!m_track) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_track->panningModel();
+	setCommandTarget(command, m_track->panningModel());
 	command.f0 = static_cast<float>(panning);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -785,7 +785,7 @@ void LuaPatternClip::setName(const QString& name)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipName);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -801,7 +801,7 @@ void LuaPatternClip::setLengthTicks(int ticks)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipLength);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::max(1, ticks);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -835,7 +835,7 @@ void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddNote);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::clamp(key, 0, NumKeys - 1);
 	command.i1 = std::max(0, pos);
 	command.i2 = std::max(1, length);
@@ -848,7 +848,7 @@ void LuaPatternClip::removeNote(int index)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::RemoveNote);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = index;
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -857,7 +857,7 @@ void LuaPatternClip::clearNotes()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::ClearNotes);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 
@@ -865,7 +865,7 @@ void LuaPatternClip::addCheckPoint()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddCheckPoint);
-	command.object0 = static_cast<JournallingObject*>(m_clip.data());
+	setCommandTarget(command, static_cast<JournallingObject*>(m_clip.data()), m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 

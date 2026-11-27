@@ -76,12 +76,13 @@ bool setCommandText(ScriptCommand& command, const QString& text)
 namespace
 {
 
-//! One daw edit on the queue: op in i0, target in object0, a name in text.
-ScriptCommand dawCommand(ScriptDawBindings::Op op, void* target, int i1 = 0)
+//! One daw edit on the queue: op in i0, target in object0 (guarded by
+//! \a lifetime), a name in text.
+ScriptCommand dawCommand(ScriptDawBindings::Op op, void* target, QObject* lifetime, int i1 = 0)
 {
 	ScriptCommand command;
 	command.type = ScriptCommand::Type::DawEdit;
-	command.object0 = target;
+	setCommandTarget(command, target, lifetime);
 	command.i0 = static_cast<std::int32_t>(op);
 	command.i1 = static_cast<std::int32_t>(i1);
 	return command;
@@ -121,10 +122,10 @@ bool enqueueDaw(ScriptCommand command, const QString& what)
 //! False when the name does not fit whole or holds a NUL byte: the payload is
 //! left empty rather than carrying a truncation that may also be a broken UTF-8
 //! sequence, or a prefix that the apply side would read back as the whole name.
-bool namedDawCommand(ScriptDawBindings::Op op, void* target, const QString& name,
+bool namedDawCommand(ScriptDawBindings::Op op, void* target, QObject* lifetime, const QString& name,
 	ScriptCommand& command)
 {
-	command = dawCommand(op, target);
+	command = dawCommand(op, target, lifetime);
 	return setCommandText(command, name);
 }
 
@@ -138,10 +139,10 @@ bool enqueueModelWrite(AutomatableModel* model, float value, const QString& what
 	ScriptEngine* engine = ScriptEngine::instance();
 	ScriptCommand checkpoint;
 	checkpoint.type = ScriptCommand::Type::AddCheckPoint;
-	checkpoint.object0 = static_cast<JournallingObject*>(model);
+	setCommandTarget(checkpoint, static_cast<JournallingObject*>(model), model);
 	ScriptCommand write;
 	write.type = ScriptCommand::Type::SetModelValue;
-	write.object0 = model;
+	setCommandTarget(write, model);
 	write.f0 = value;
 	// The checkpoint and the write are TWO commands for ONE change, and the
 	// change is either wholly queued or wholly refused. A queue with room
@@ -317,6 +318,17 @@ void applyDawEdit(const ScriptCommand& command)
 	}
 }
 
+//! False when \a command names an object0 whose lifetime guard says it has
+//! been deleted. A RegistryCall's object0 is the Request on the queuing
+//! script's own stack (ScriptCommandBridge.cpp), which waits for this apply,
+//! so it carries no guard and is always alive here.
+bool queuedTargetAlive(const ScriptCommand& command)
+{
+	if (command.object0 == nullptr || !command.lifetime.isNull()) { return true; }
+	return command.type == ScriptCommand::Type::DawEdit
+		&& static_cast<ScriptDawBindings::Op>(command.i0) == ScriptDawBindings::Op::RegistryCall;
+}
+
 } // namespace
 
 namespace ScriptDawBindings
@@ -324,6 +336,14 @@ namespace ScriptDawBindings
 
 bool applyQueuedCommand(const ScriptCommand& command)
 {
+	if (!queuedTargetAlive(command))
+	{
+		// Applying it would dereference a freed object. The script is told,
+		// as for every other edit the apply side refuses.
+		ScriptEngine::instance()->logMessage(QStringLiteral(
+			"[error] a queued edit was dropped: the object it named was deleted before it was applied"));
+		return true;
+	}
 	if (command.type != ScriptCommand::Type::DawEdit)
 	{
 		return false;
@@ -346,7 +366,7 @@ LuaMixerChannel& LuaMixer::addChannel() const
 		return ScriptDawBindings::newMixerChannel(nullptr);
 	}
 	const int before = static_cast<int>(mixer->numChannels());
-	enqueueDaw(dawCommand(ScriptDawBindings::Op::CreateChannel, mixer),
+	enqueueDaw(dawCommand(ScriptDawBindings::Op::CreateChannel, mixer, mixer),
 		QStringLiteral("adding a mixer channel"));
 	// Applied now, not "eventually": the wrapper this call returns must
 	// address the channel it just asked for (LuaPatternStore::addInstrumentTrack
@@ -391,7 +411,8 @@ void LuaMixerChannel::setName(const QString& name)
 	MixerChannel* channel = resolve();
 	if (channel == nullptr) { return; }
 	ScriptCommand command;
-	if (!namedDawCommand(ScriptDawBindings::Op::SetChannelName, channel, name, command))
+	// A MixerChannel is not a QObject: its effect chain is a member, so it dies with it.
+	if (!namedDawCommand(ScriptDawBindings::Op::SetChannelName, channel, &channel->m_fxChain, name, command))
 	{
 		logRefusal(QStringLiteral("renaming this channel"), ControlResult::failure(
 			ControlErrorKind::InvalidArgs, QStringLiteral("name exceeds the %1-byte command payload limit or contains a NUL byte")
@@ -414,7 +435,7 @@ LuaEffect& LuaEffectChain::loadEffect(const QString& device) const
 	}
 	const int before = static_cast<int>(chain->effects().size());
 	ScriptCommand command;
-	if (!namedDawCommand(ScriptDawBindings::Op::LoadEffect, chain, device, command))
+	if (!namedDawCommand(ScriptDawBindings::Op::LoadEffect, chain, chain, device, command))
 	{
 		logRefusal(QStringLiteral("loading '%1'").arg(device), ControlResult::failure(
 			ControlErrorKind::InvalidArgs, QStringLiteral("device name exceeds the %1-byte command payload limit or contains a NUL byte")
@@ -433,7 +454,7 @@ bool LuaEffectChain::removeEffect(int index)
 	EffectChain* chain = resolve();
 	if (chain == nullptr) { return false; }
 	const int before = effectCount();
-	enqueueDaw(dawCommand(ScriptDawBindings::Op::RemoveEffect, chain, index),
+	enqueueDaw(dawCommand(ScriptDawBindings::Op::RemoveEffect, chain, chain, index),
 		QStringLiteral("removing effect %1").arg(index));
 	ScriptEngine::instance()->flushCommandsForRead();
 	// The queue carries no reply, so the count is the witness (as in loadEffect): false when the removal was
@@ -451,7 +472,7 @@ void LuaEffect::setEnabled(bool enabled)
 			ControlResult());
 		return;
 	}
-	enqueueDaw(dawCommand(ScriptDawBindings::Op::SetEffectEnabled, effect, enabled ? 1 : 0),
+	enqueueDaw(dawCommand(ScriptDawBindings::Op::SetEffectEnabled, effect, effect, enabled ? 1 : 0),
 		QStringLiteral("switching this effect"));
 }
 
