@@ -41,3 +41,11 @@ Haiku ran every build and ctest run (RED, GREEN, 4b reverted and restored) and t
 
 ## Other findings
 None.
+
+## Self-check
+- Fails without the change, passes with it: RED run EXIT=8 (the reader increment absent, the test asserts 2 and got 0), GREEN EXIT=0. The full revert in 4b fails at compile (EXIT=2) because the field does not exist. Its follow-up ctest used a stale binary and proves nothing, as noted above.
+- Deterministic: the test parses inline XML through `dawProjectModelFromXml`, with no clock, thread, sleep or file I/O.
+- Cause and siblings: `parseChannel` (`src/core/DawProjectReadTracks.cpp`) is the only place that reads `audioChannels`. Its two callers are `parseMixerChannel` and `parseTrack`, so strips and track channels are both counted. The writer (`DawProjectWrite.cpp:408`) writes the model's value, which comes from a stereo session. The new counter is in `toJson()` and `clean()`. `dawproject.read` and `dawproject.import` both return `report.loss.toJson()`.
+- Collateral: the model, the apply path and the command schemas are unchanged. Stereo and absent `audioChannels` count 0 and import as before. Nothing is refused, so no file that loaded before is rejected. The only visible change is one extra key in `loss` and `clean()` turning false for a non-stereo file. Both DawProject tests pass.
+- Not applicable: this is not ALREADY-FIXED or FALSE-POSITIVE.
+- Unverified: `feature_check.py` could not run (see Gates). The `gates` line in submit_check will therefore stay FAIL. That is the `bunny-guard` refusal of the script's baseline `git checkout`, not a gate result.
