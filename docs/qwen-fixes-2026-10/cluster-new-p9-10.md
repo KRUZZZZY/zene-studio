@@ -45,3 +45,18 @@ Delegation: Haiku built `zene` and `AudioClipLoopTest` and ran the test (exit co
 `git -C .../gate-baselines/tree checkout -q --detach <sha>` for its baseline, and the sandbox guard refused that command
 (`bunny-guard: ... is not allowed`). I did not work around it, so the gate table is unverified for this change.
 The change is one new test function in an existing, already-registered test file and no product file.
+
+## Self-check
+
+- **Test fails with the fix reverted and passes with it:** not applicable. The verdict is FALSE-POSITIVE and no product
+  file changed. The contract test passes on the unchanged code (`logs/test-2.log`, EXIT 0, 14 passed). Reverting the
+  `std::max(0, ...)` clamp at `Clip.cpp:716` would make its `audioLoopStart == 0` assertion fail, but I did not run that.
+- **Deterministic:** yes. It uses a fixed XML element (`loopfrom=-100`, `loopframes=200`) and fixed `fold` positions,
+  with no timing, sleeps or threads, and it does no render.
+- **Fix at the cause and complete:** no fix. All writers of `audioLoopStart` were checked (`Clip.cpp:716`,
+  `ClipAudioLoop.cpp:115`, `:133`, `:158`) and none can store a negative start. The signed-overflow variant is listed
+  under Other findings.
+- **No collateral damage:** no product file changed, so saved data loads as before.
+- **FALSE-POSITIVE evidence:** `src/core/Clip.cpp:716` (the clamp), `src/core/ClipAudioLoop.cpp:98` (`fold` never
+  returns below 0 for positions before the end) and `src/core/ClipAudioLoop.cpp:122-126` (`withLoop` refuses a negative start).
+- **Gates:** `feature_check.py` could not run here (see Gates above): it is unverified, not passed.
