@@ -104,6 +104,11 @@ subprocess.CalledProcessError: Command '[...] checkout -q --detach 23cd3568...' 
 GATE_EXIT=1
 ```
 
+It did get through the six script gates first: its own logs in `logs/feature-check/`
+(`fork-sources.log`, `all-sources-reproduce.log`, `no-upstream-regression.log`, `check-namespace.log`,
+`no-tautology.log`, `doc-figures.log`) each hold that gate's PASS output. The two ratchet rows are the
+ones the wrapper cannot reach without the baseline cache.
+
 Run one by one instead (same scripts the wrapper runs; cwd = worktree), each logged in `logs/`:
 
 | Gate | Command | EXIT |
