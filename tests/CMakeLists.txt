@@ -1065,6 +1065,8 @@ set(LMMS_TESTS
 	src/core/ControlRoomTest.cpp
 	# cluster new-p14-29 (BUG 14): order_by_tracks refuses an index that names no channel, observed before the read.
 	src/core/MixerOrderByTracksTest.cpp
+	# cluster new-p14-27 (BUG 12): an extreme but finite volume_db never reaches a fader as an infinity, so a zero fader is no NaN.
+	src/core/MixerAdjustGainTest.cpp
 	# 0.5.0 L02 (W3): capture a scene, playlists, setlists, marker actions, release and jump.
 	src/core/SessionPerformTest.cpp
 	# 0.5.0 L02 (WF-064): sub-scenes - their commands, their launch and the <z:subscenes> section.
