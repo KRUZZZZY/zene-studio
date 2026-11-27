@@ -20,7 +20,7 @@ buggy line:
   addition with no overflow check; only the low end was clamped)
 - `include/LmmsTypes.h:35` - `using tick_t = std::int32_t;` so a tick is 32-bit and `INT_MAX` is the last tick
   a `TimePos` can hold.
-- the step is small but non-zero: `AutomationEditorKeys.cpp:116` passes
+- the step is small but non-zero: `AutomationEditorKeys.cpp:132` passes
   `sign * AutomationClip::quantization() * (coarse ? 4 : 1)`; `AutomationClip::quantization()` is
   `DefaultTicksPerBar / Quantizations[i]` (`AutomationEditor.cpp:1887`) with `Quantizations` =
   `{1, 2, 4, 8, 16, 32, 64, 3, 6, 12, 24, 48, 96, 192}` (`include/Editor.h:36-38`), so the step is 1..768 ticks
@@ -136,13 +136,14 @@ Steps 2, 4, 6 and 8 are the trail this fix went through; 21 is the family's fina
    the user presses.
 
 3. **The fix is at the cause and complete; every caller and sibling checked.**
-   - `moveKeyPoint`'s only caller is `moveByArrow` (`AutomationEditorKeys.cpp:97` from `editPointByKey`), whose
+   - `moveKeyPoint`'s only caller is `moveByArrow` (`AutomationEditorKeys.cpp:126`, called at `:123` from
+     `editPointByKey`), whose
      Left/Right branch passes the grid step and whose Up/Down branch passes `0`; all four call shapes go
      through the fixed clamp.
    - The step itself cannot overflow: `sign * quantization() * (coarse ? 4 : 1)` with `quantization()` in
      1..192 is at most 768 ticks (`include/Editor.h:36-38`), so no wider type is needed there.
    - The destination the clamp produces flows into `automationedit::movePoint(..., int toTick, ...)`
-     (`AutomationEditorKeys.cpp:166`), which clamps the low end again and hands `TimePos(toTick)` to
+     (`AutomationEditorKeys.cpp:167`), which clamps the low end again and hands `TimePos(toTick)` to
      `putValue`/the command - a `tick_t` (`std::int32_t`) range value, which the clamp guarantees.
    - The other entry into the same edit, `ItemListAutomationSource.cpp:88-101`, moves a point by a tick typed
      into a cell (`toTick = value - origin()`, line 95) - a different arithmetic that never adds a step - and
@@ -173,7 +174,7 @@ Steps 2, 4, 6 and 8 are the trail this fix went through; 21 is the family's fina
    forms the song tick a nameable control's command is called with, and the state where it can overflow is a
    point already sitting beyond the last song tick (only reachable from a loaded project, since `loadSettings`
    does not validate `pos`). In that state the command's own `ticks = songTicks - origin`
-   (`ControlCommandsAutomationTools.cpp:163`) also lands outside the time map, so the move is refused rather
+   (`ControlCommandsAutomationTools.cpp:164`) also lands outside the time map, so the move is refused rather
    than misapplied: a refusal, not the wrong tick this finding describes, and a change there would only alter
    an error message. It cannot be covered by a test in this environment without a nameable parameter
    (instrument/effect plugin) whose song tick exceeds `INT_MAX`; worth its own finding.
