@@ -1,5 +1,5 @@
 /*
- * RenderQueueFreezeRefusalTest.cpp - a queued region freeze whose take cannot be opened refuses before any cut
+ * RenderQueueFreezeRefusalTest.cpp - a queued freeze whose take cannot be opened refuses before any edit
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -26,14 +26,17 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
 #include <sndfile.h>
 
+#include "BatchFreeze.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -156,6 +159,46 @@ private slots:
 		QVERIFY(!journal->canRedo());  // a cut made and rolled back would wait here for the next control.redo
 		run(QStringLiteral("control.redo"));
 		QCOMPARE(region->getClips().size(), 1);
+	}
+
+	//! new-p14-51 sibling: freeze.tracks installs every take of a batch in one journal edit. When the LAST take
+	//! cannot be opened, the batch fails before the first track is frozen, so no rolled-back freeze waits on the
+	//! redo stack (the next control.redo would freeze the tracks of a batch that reported failure).
+	void unreadableBatchTakeFreezesNothing()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		Engine::getSong()->clearProject();
+		journal->clearJournal();
+		Track* first = Track::create(Track::Type::Instrument, Engine::getSong());
+		Track* second = Track::create(Track::Type::Instrument, Engine::getSong());
+		first->createClip(TimePos(0));
+		second->createClip(TimePos(0));
+		const quint64 serialBefore = journal->topStepSerial();
+		const ControlResult accepted = run(QStringLiteral("freeze.tracks"), {
+			{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(first), control::trackIdOf(second)}},
+			{QStringLiteral("out_dir"), QDir(m_dir.path()).filePath(QStringLiteral("batch"))}});
+		QVERIFY2(accepted.ok, qPrintable(accepted.errorMessage));
+		const int id = accepted.result.value(QStringLiteral("batch")).toInt();
+		bool damaged = false;
+		// Every target rendered and measured, nothing installed yet: BatchFreeze reports that progress synchronously.
+		QEventLoop loop;
+		connect(&TaskCenter::instance(), &TaskCenter::changed, &loop, [&loop, id, &damaged] {
+			const BatchFreezeJob* job = BatchFreeze::instance().job(id);
+			if (job == nullptr || (job->ended() && job->inFlight == 0)) { loop.quit(); return; }
+			const bool allRendered = std::all_of(job->targets.begin(), job->targets.end(),
+				[](const BatchFreezeTarget& target) { return target.phase == BatchFreezeTarget::Phase::Rendered; });
+			if (damaged || job->ended() || !allRendered) { return; }
+			QFile staged(job->targets.back().prepared.stagedPath);
+			damaged = staged.open(QIODevice::WriteOnly | QIODevice::Truncate) && staged.write("not a wav file at all") > 0;
+		});
+		loop.exec();
+		QVERIFY(damaged);
+		QCOMPARE(BatchFreeze::instance().job(id)->state, BatchFreezeJob::State::Failed);
+		QVERIFY(!first->isFrozen() && !second->isFrozen());
+		QCOMPARE(journal->topStepSerial(), serialBefore);
+		QVERIFY(!journal->canRedo());
+		run(QStringLiteral("control.redo"));
+		QVERIFY(!first->isFrozen() && !second->isFrozen());
 	}
 };
 

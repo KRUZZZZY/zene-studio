@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -41,6 +43,7 @@
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
+#include "SampleBuffer.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -117,13 +120,24 @@ bool installOutputs(BatchFreezeJob& job, QString* error)
 }
 
 //! A Track checkpoint and the take on every target, inside the caller's open journal edit; false at the first refusal.
+//! new-p14-51: every take is opened BEFORE the first checkpoint, so a take that cannot be read refuses the batch with
+//! no track frozen and no step recorded (a step undone by the rollback would still wait on the redo stack).
 bool freezeTargets(const BatchFreezeJob& job, QJsonArray* frozen, QString* error)
 {
+	std::vector<std::shared_ptr<const SampleBuffer>> takes;
+	takes.reserve(job.targets.size());
 	for (const BatchFreezeTarget& target : job.targets)
 	{
+		takes.push_back(Track::openFrozenTakeAudio(target.rendered.path, error));
+		if (takes.back() == nullptr) { return false; }
+	}
+	for (std::size_t i = 0; i < job.targets.size(); ++i)
+	{
+		const BatchFreezeTarget& target = job.targets[i];
 		Track* track = control::trackWithId(target.trackId);
 		track->addJournalCheckPoint();
-		if (!track->freezeTo(target.rendered.path, 0, target.rendered.range.end, {}, error, false)) { return false; }
+		if (!track->freezeToAudio(std::move(takes[i]), target.rendered.path, 0, target.rendered.range.end, {}, error,
+				false)) { return false; }
 		frozen->append(QJsonObject{{QStringLiteral("track"), control::trackIdOf(track)},
 			{QStringLiteral("audio"), target.rendered.path}, {QStringLiteral("sha256"), target.rendered.sha256},
 			{QStringLiteral("end_ticks"), static_cast<double>(target.rendered.range.end)}});
