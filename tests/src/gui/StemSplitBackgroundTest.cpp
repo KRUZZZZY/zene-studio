@@ -44,6 +44,7 @@
 
 #include "ControlRegistry.h"
 #include "ControlStemSource.h"
+#include "ControlStemSupport.h"
 #include "Engine.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
@@ -269,6 +270,41 @@ private slots:
 
 		// The job ran through the registered command on the written file and made the stems; when it ended the
 		// file went with it.
+		QTRY_VERIFY_WITH_TIMEOUT(s_messages.join(QString()).contains(QStringLiteral("Created 4 stem tracks")), 60000);
+		s_messages.clear();
+		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 10000);
+		settle();
+	}
+
+	//! A clip loaded from a file whose file was replaced afterwards: the split writes the clip's own captured buffer
+	//! (a preparation), and never hands the replacement file's path to the job.
+	void aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio()
+	{
+		const QString replaced = m_dir.filePath(QStringLiteral("replaced.wav"));
+		const SampleBuffer replacement(std::vector<SampleFrame>(StemModelSampleRate * 2, SampleFrame(0.9f, 0.9f)), StemModelSampleRate);
+		QString writeError;
+		QVERIFY2(control::stemWriteWavFile(replaced, replacement, StemModelSampleRate, &writeError), qPrintable(writeError));
+
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		auto* clip = track == nullptr ? nullptr : dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->setName(QStringLiteral("Loaded"));
+		// The clip holds the audio it was loaded with; audioFile() names the path it came from, which now holds other audio.
+		clip->setSampleBuffer(std::make_shared<const SampleBuffer>(
+			std::vector<SampleFrame>(StemModelSampleRate * 2, SampleFrame(0.25f, -0.25f)), StemModelSampleRate, replaced));
+
+		holdTheWrite();
+		const int jobsBefore = run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt();
+		gui::StemSplitController::instance()->splitClipToStems(clip);
+
+		// The loaded buffer is written by a preparation, which is listed at once; a path handed straight to the job
+		// would list none and would already be running on the replacement file.
+		const QString id = newestRow(QStringLiteral("stem-prepare-")).value(QStringLiteral("id")).toString();
+		QCOMPARE(newestRow(id).value(QStringLiteral("state")).toString(), QStringLiteral("running"));
+		QTRY_VERIFY_WITH_TIMEOUT(m_entered.load(), 5000);
+		QCOMPARE(run(QStringLiteral("stem.job_status")).result.value(QStringLiteral("count")).toInt(), jobsBefore);
+
+		m_release.store(true);
 		QTRY_VERIFY_WITH_TIMEOUT(s_messages.join(QString()).contains(QStringLiteral("Created 4 stem tracks")), 60000);
 		s_messages.clear();
 		QTRY_VERIFY_WITH_TIMEOUT(tempWavs().isEmpty(), 10000);

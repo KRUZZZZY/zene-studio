@@ -1,0 +1,69 @@
+FIXED
+
+new-p16-239: "Split to stems" separated the file on disk instead of the audio the clip holds. Verdict REAL, fixed.
+
+## Decision and evidence
+
+Before the fix, `src/gui/StemSplitController.cpp` `resolveSourceFile` (was :289-313) took the captured buffer's
+`audioFile()`, and when that path existed as a file it returned the absolute path. `splitClipToStems` then
+called `startJob(snapshot, source, quality)`, so `stem.job_start` decoded whatever was at that path when the job
+ran. The captured buffer (`snapshot.source`, :273) was ignored on that route. A file replaced after the clip loaded
+(or a buffer edited in memory that still names its origin file) was therefore separated instead of the clip's audio.
+
+## Fix
+
+`src/gui/StemSplitController.cpp` `resolveSourceFile`: the path is never taken from `audioFile()`; it is always
+cleared, so every non-empty clip goes through `beginPreparation()` (:~310), which writes the captured buffer to a
+temp WAV on a pool worker (`stemWriteWavFile`, the same route an in-memory clip already used) and then starts the
+job on that file. I removed the then-unused `#include "PathUtil.h"`. No new command, no audio-thread code.
+
+Cost / design choice: a file-backed clip now writes a temp WAV on a worker (listed in the task area and the progress
+dialog, cancellable) instead of re-decoding its file. Verifying "the file still matches the captured audio" would
+need a full decode on the GUI thread, which `docs/qwen-fixes-2026-10/cluster-5397.md` rules out; the buffer is the
+only authoritative copy of what the clip holds.
+
+Siblings checked: `splitClipToStems` is the only caller of `resolveSourceFile` (fff grep); the agent route
+(`stem.job_start` with an explicit `source`) takes a path the caller chose and is unchanged. `startJob` with a path is
+still used by `preparationEnded`.
+
+## Regression test
+
+`tests/src/gui/StemSplitBackgroundTest.cpp`, `aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio`.
+A real WAV (0.9 constant) sits at the path a clip's buffer names, while the buffer holds other audio (0.25/-0.25).
+After `splitClipToStems`, a `stem-prepare-` task must be listed and `running`, the preparation hook must be entered,
+and no job may have started; then the split completes. It uses the existing preparation hook seam, no sleeps/timing.
+
+## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-239.r1/logs; run by a Haiku assistant, logs checked by me)
+
+| Step | Command | EXIT |
+|------|---------|------|
+| GREEN build | `cmake --build build --target zene StemSplitBackgroundTest StemSplitMenuTest StemSplitPipelineTest -j4 > build-1.log` | 0 |
+| GREEN test | `cd build/tests && ctest -R StemSplit --output-on-failure > test-1.log` | 0 (3/3 passed) |
+| GREEN single | `build/tests/StemSplitBackgroundTest aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio > test-1b.log` | 0 (PASS, I read the log) |
+| 4b revert | `git diff -- src/gui/StemSplitController.cpp > fix.patch && git apply -R fix.patch` | 0 |
+| RED build | `cmake --build build --target zene StemSplitBackgroundTest -j4 > build-red.log` | 0 |
+| RED test | `cd build/tests && ctest -R StemSplitBackgroundTest --output-on-failure > test-red.log` | 8 (FAIL: QCOMPARE state "done" vs "running" at StemSplitBackgroundTest.cpp:303; the next test also failed on the job left running) |
+| 4b reapply | `git apply fix.patch` | 0 |
+| GREEN build | `cmake --build build --target zene StemSplitBackgroundTest StemSplitMenuTest StemSplitPipelineTest -j4 > build-green.log` | 0 |
+| GREEN test | `cd build/tests && ctest -R StemSplit --output-on-failure > test-green.log` | 0 (3/3 passed) |
+
+## Gates
+
+`python3 .../qwen/feature_check.py <worktree> > feature-check.log` => EXIT=1, BLOCKED: the script itself runs
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` and the bunny-guard refuses it
+("not allowed in a Bunny lane"). No gate table was produced, so gates are UNVERIFIED. I did not work around it.
+By inspection: no new function (the change shrinks one), `StemSplitController.cpp` is already in
+`tests/fork-sources.txt:2421`, the test file in `tests/fork-sources.txt:3113`, no new file.
+
+## Not done
+
+- GUI harness / `window.screenshot` for a src/gui change: not run (no model-backed interactive session was driven); the
+  behaviour is covered by the QtTest above, which drives `splitClipToStems` with the real controller and dialogs.
+
+## Other findings
+
+- `StemSplitController::startJob` is still called with a path only from `preparationEnded`; `resolveSourceFile`'s `path`
+  out-parameter is now always empty and could be simplified in a later cleanup.
+
+Delegation: Haiku (two starts) ran the green build/ctest and the step-4b revert/red/reapply/green sequence and reported
+exit codes; I read test-1b.log myself and wrote the fix and test. DeepSeek was not used (nothing mechanical left).
