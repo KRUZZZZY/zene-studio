@@ -97,7 +97,9 @@ void saveRoute(QDomDocument& doc, QDomElement& modulatorElement, const Modulatio
 }
 
 //! @a text as a value in @a low..1; @a fallback for one that is not a finite number ("nan" reads as one,
-//! and std::clamp keeps a NaN, which the audio thread would then write into a parameter).
+//! and std::clamp keeps a NaN, which the audio thread would then write into a parameter). The failure
+//! value of toFloat() is 0, so a caller whose fallback is not 0 must not use this: see 'attack', which
+//! floatAttribute() checks instead.
 float boundedValue(const QString& text, float low, float fallback)
 {
 	const float value = text.toFloat();
@@ -112,13 +114,14 @@ bool hasAttribute(const QDomElement& element, const QString& name)
 	return element.hasAttribute(name);
 }
 
-//! @a name as a float, or false when it is present and is not a number.
+//! @a name as a float, or false when it is present and is not a finite number. A conversion that
+//! failed and a NaN both read as a value nobody authored; the attack is read through this.
 bool floatAttribute(const QDomElement& element, const QString& name, float fallback, float* out)
 {
 	if (!hasAttribute(element, name)) { *out = fallback; return true; }
 	bool ok = false;
 	const double value = element.attribute(name).toDouble(&ok);
-	if (!ok) { return false; }
+	if (!ok || !std::isfinite(value)) { return false; }
 	*out = static_cast<float>(value);
 	return true;
 }
@@ -169,7 +172,6 @@ ModulatorSource readSource(const QDomElement& element)
 	const QStringList values = element.attribute(QStringLiteral("steps")).split(QLatin1Char(','), Qt::SkipEmptyParts);
 	source.stepCount = static_cast<int>(std::min<qsizetype>(values.size(), ModulatorSource::MaxSteps));
 	for (int i = 0; i < source.stepCount; ++i) { source.steps[static_cast<std::size_t>(i)] = boundedValue(values[i], -1.f, 0.f); }
-	source.attack = boundedValue(element.attribute(QStringLiteral("attack"), QStringLiteral("0.1")), 0.f, 0.1f);
 	source.triggerTrack = std::max(-1, element.attribute(QStringLiteral("trigger"), QStringLiteral("-1")).toInt());
 	return source;
 }
@@ -228,11 +230,13 @@ bool readRoutes(const QDomElement& node, QList<ModulationRoute>* routes)
 bool loadModulator(const QDomElement& node, ModulationLayer* layer)
 {
 	ModulatorSource source = readSource(node);
-	// A phase or a flag that is present and is not a valid value is a corrupt
+	// A phase, an attack or a flag that is present and is not a valid value is a corrupt
 	// block, refused here rather than repaired to a value nobody authored.
-	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)) { return false; }
-	QString why;
-	if (!layer->validSource(source, &why)) { return false; }
+	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)
+		|| !floatAttribute(node, QStringLiteral("attack"), 0.1f, &source.attack)) { return false; }
+	// A numeric attack keeps boundedValue()'s clamp to 0..1; anything else was refused above.
+	source.attack = std::clamp(source.attack, 0.f, 1.f);
+	if (!layer->validSource(source, nullptr)) { return false; }
 	// MX-118: a formula that no longer compiles loads as an empty one (the modulator reads 0).
 	const QString formula = node.attribute(QStringLiteral("formula"));
 	if (!formula.isEmpty()) { compileFormula(formula, &source.formula, nullptr); }
