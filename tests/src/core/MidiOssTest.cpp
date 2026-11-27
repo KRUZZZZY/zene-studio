@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#include <cerrno>
+#include <poll.h>
 #include <unistd.h>
 
 #include "MidiClient.h"
@@ -33,8 +35,14 @@ int closeCalls = 0;
 QByteArray closedBytes;
 QSemaphore closed;
 
+std::atomic<int> pollCalls{0};
+short pollReventsToReport = 0;
+constexpr int pollSafetyLimit = 100;
+
 void resetDevice()
 {
+	pollCalls = 0;
+	pollReventsToReport = 0;
 	ossWriteCalls = 0;
 	deviceBytes.clear();
 	writerThread = nullptr;
@@ -61,6 +69,26 @@ extern "C" ssize_t zeneOssDeviceWrite(int, const void* buf, size_t size)
 	deviceBytes.append(static_cast<const char*>(buf), static_cast<qsizetype>(size));
 	bytesWritten.release(static_cast<int>(size));
 	return static_cast<ssize_t>(size);
+}
+
+//! Stands in for the reader's poll(). Reports `pollReventsToReport` (no POLLIN) on every
+//! call, as a vanished device does. A reader that keeps polling is ended by the safety
+//! limit (a poll error that is not EINTR), so a spinning reader fails the test instead of
+//! hanging it - no timing involved.
+extern "C" int zeneOssDevicePoll(struct pollfd* fds, nfds_t count, int timeoutMs)
+{
+	if (pollReventsToReport == 0)
+	{
+		return ::poll(fds, count, timeoutMs);
+	}
+	const int call = ++pollCalls;
+	if (call >= pollSafetyLimit)
+	{
+		errno = EBADF;
+		return -1;
+	}
+	fds[0].revents = pollReventsToReport;
+	return 1;
 }
 
 extern "C" int zeneOssDeviceClose(int fd)
@@ -167,6 +195,34 @@ private slots:
 		QVERIFY(closed.tryAcquire(1, 5000));
 		QCOMPARE(closeCalls, 1);
 		QCOMPARE(closedBytes, QByteArray::fromHex("903C7F"));
+		qunsetenv("MIDIDEV");
+	}
+
+	//! A device that reports POLLHUP / POLLERR / POLLNVAL without POLLIN has gone away. The
+	//! reader must stop after the first such report instead of polling again at once.
+	void readerStopsWhenPollReportsAVanishedDevice_data()
+	{
+		QTest::addColumn<int>("revents");
+		QTest::newRow("POLLHUP") << int(POLLHUP);
+		QTest::newRow("POLLERR") << int(POLLERR);
+		QTest::newRow("POLLNVAL") << int(POLLNVAL);
+	}
+
+	void readerStopsWhenPollReportsAVanishedDevice()
+	{
+		QFETCH(int, revents);
+		QTemporaryDir tempDir;
+		QVERIFY(tempDir.isValid());
+		const QString path = tempDir.filePath("oss-dev.bin");
+		{ QFile f(path); QVERIFY(f.open(QIODevice::WriteOnly)); f.close(); }
+		qputenv("MIDIDEV", QFile::encodeName(path));
+		resetDevice();
+		pollReventsToReport = static_cast<short>(revents);
+		{
+			TestMidiOss midi;
+			QVERIFY(midi.wait(5000));
+			QCOMPARE(pollCalls.load(), 1);
+		}
 		qunsetenv("MIDIDEV");
 	}
 };

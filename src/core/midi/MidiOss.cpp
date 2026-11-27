@@ -35,6 +35,8 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <QtGlobal>
+
 #include "ConfigManager.h"
 
 
@@ -256,6 +258,21 @@ void MidiOss::runWriter( std::shared_ptr<OutputWriter> out )
 
 
 
+//! True when poll() reports that the device has failed or vanished; says so once.
+static bool reportDeviceFailure( short revents )
+{
+	if( ( revents & ( POLLERR | POLLHUP | POLLNVAL ) ) == 0 )
+	{
+		return false;
+	}
+	qWarning( "MidiOss: the MIDI input device failed or was disconnected (poll events 0x%x); "
+		"input is stopped", static_cast<unsigned>( revents ) );
+	return true;
+}
+
+
+
+
 void MidiOss::run()
 {
 	while( m_quit.load() == false && m_fd >= 0 )
@@ -278,6 +295,12 @@ void MidiOss::run()
 		}
 		if( !( pfd.revents & POLLIN ) )
 		{
+			// POLLHUP / POLLERR / POLLNVAL without POLLIN: the device is gone and poll()
+			// reports it again at once, so polling on would spin. Stop reading.
+			if( reportDeviceFailure( pfd.revents ) )
+			{
+				break;
+			}
 			continue;
 		}
 		char buf[0x100];
