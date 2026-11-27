@@ -72,6 +72,7 @@ Delegation: Sonnet wrote the three seam-bounded tests against the red tree (buil
 - Deterministic: counts, not time; fixed note layouts; transport advanced by `renderNextPeriod` / `setPlayPos`.
 - Complete: both product callers use the set built once per pass; the vector overload is linear per call.
 - Realtime: the commit already runs under requestChangesGuard on the UI thread; the change removes work there. The counter is one relaxed atomic add, only in LMMS_TESTING builds.
+- Not-real verdict evidence: n/a, the verdict is FIXED (REAL; evidence in "Verdict" above and the red counts in test-red-5.log).
 - No collateral: no format, saved-data, command, undo or limit change; MidiTakeRecordTest, ControlMidiTakeRecordSelfTest and all of RecordingPassTest / PianoRollRecordTest pass (test-green-5.log).
 
 ## Other findings
