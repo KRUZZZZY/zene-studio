@@ -141,8 +141,21 @@ reason feature_check would see no complexity regressions at all). This branch ch
 no complexity or file-length item can be new in it.
 
 `submit_check.py` before the report and the commit (`submit-check-1.log`, EXIT 1) listed exactly the four
-report/commit rows that this report and the commit below close, plus the `gates (feature_check.py)` row
-explained above. Its ASK list is answered in `## Self-check`.
+report/commit rows that this report and the commit close, plus the `gates (feature_check.py)` row
+explained above. After the commit (`submit-check-2.log`, EXIT 1) the rows are:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-4876.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+```
+
+The one FAIL is the same unfinished `feature_check.py` run quoted above (exit 97 from the lane's git guard
+on its baseline checkout, cache directory read-only, gate tree already at the base commit), not a gate the
+change fails: the six simple gates, `file-length` and this branch's (docs-only) diff all come out clean when
+the gates are run directly, as the table shows.
 
 ## Self-check
 
