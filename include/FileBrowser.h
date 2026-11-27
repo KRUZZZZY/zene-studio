@@ -133,7 +133,10 @@ class FileBrowserTreeWidget : public QTreeWidget
 	Q_OBJECT
 public:
 	FileBrowserTreeWidget( QWidget * parent );
-	~FileBrowserTreeWidget() override = default;
+	//! cluster new-p21-165: a tree destroyed with a preview still playing - the browser tab or the
+	//! window going away without a hide or a focus-out first - stops that preview. The engine owns the
+	//! handle and nothing else can reach it once this widget is gone.
+	~FileBrowserTreeWidget() override;
 
 	//! This method returns a QList with paths (QString's) of all directories
 	//! that are expanded in the tree.

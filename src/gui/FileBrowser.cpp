@@ -499,6 +499,17 @@ FileBrowserTreeWidget::FileBrowserTreeWidget(QWidget * parent ) :
 
 
 
+FileBrowserTreeWidget::~FileBrowserTreeWidget()
+{
+	// cluster new-p21-165: hideEvent and focusOutEvent are the only stops a preview had, and a widget
+	// destroyed while it is visible gets neither. Without this the engine keeps a handle whose only
+	// owner (this widget) is gone, so nothing can ever remove it.
+	stopPreview();
+}
+
+
+
+
 QList<QString> FileBrowserTreeWidget::expandedDirs( QTreeWidgetItem * item ) const
 {
 	int numChildren = item ? item->childCount() : topLevelItemCount();
@@ -894,10 +905,19 @@ void FileBrowserTreeWidget::stopPreview()
 	QMutexLocker previewLocker(&m_pphMutex);
 	if (m_previewPlayHandle != nullptr)
 	{
+		// cluster new-p21-165: Engine::destroy() deletes the audio engine (src/core/Engine.cpp:121),
+		// and a window destroyed after it still takes its browser trees with it. A preview can then
+		// only be dropped here - asking the deleted engine to remove it would dereference nullptr.
+		if (AudioEngine* const engine = Engine::audioEngine())
+		{
 #ifdef LMMS_TESTING
-		++s_previewStopRequests;
+			++s_previewStopRequests;
 #endif
-		Engine::audioEngine()->removePlayHandle(m_previewPlayHandle);
+			engine->removePlayHandle(m_previewPlayHandle);
+		}
+#ifdef LMMS_TESTING
+		else { ++s_previewStopRequestsWithoutEngine; }
+#endif
 		m_previewPlayHandle = nullptr;
 	}
 }
