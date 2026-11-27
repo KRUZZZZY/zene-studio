@@ -318,6 +318,9 @@ this commit touches.
   (second table above, logs gate-10 … gate-17), including the complexity ratchet with lizard 1.26.1 from scratch; no
   gate script, baseline or limit was edited. Everything else in the pre-submit check passes: commits on the branch,
   clean tree, report, tests changed.
+- **`submit_check.py` in this session** (`logs/submit-3.log`, EXIT 1): PASS on commits on the branch, working tree
+  clean, report, tests added or changed; the only FAIL is the "gates (feature_check.py)" row described above. Where
+  that wrapper's cache is writable and `lizard` is on `PATH`, it wraps the same eight commands that all exit 0 here.
 
 ## Other findings
 
