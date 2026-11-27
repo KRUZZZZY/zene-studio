@@ -484,6 +484,77 @@ private slots:
 			ControlErrorKind::NotFound);
 	}
 
+	//! BUG 8 (cluster new-p11-24): a composite change is a project change. The
+	//! composite is a field of the Track's saved <takelanes> element, so
+	//! comp.select and comp.rebuild must mark the song modified the way their
+	//! composite siblings comp.move_edge and comp.select_group do; both used to
+	//! write it and leave Song::isModified() false, so closing the project would
+	//! not offer to save the edit. A request that leaves the composite exactly as
+	//! it was - the same choice painted twice, a spanless rebuild of a composite
+	//! that is already well formed - changes no saved field and must not dirty a
+	//! clean project, and neither may a refusal, which writes nothing.
+	void aCompositeChangeMarksTheProjectModified()
+	{
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 2, &clips);
+		QVERIFY(track != nullptr);
+		const QString id = control::trackIdOf(track);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), id}}).ok);
+		QVERIFY(revtest::run(QStringLiteral("comp.assign"),
+			{{QStringLiteral("clip"), control::takeClipId(clips[1])},
+				{QStringLiteral("lane"), 1}}).ok);
+		Song* song = Engine::getSong();
+		const int length = clips[0]->length().getTicks();
+		QVERIFY(length > 100);
+		const QJsonObject choose{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length}, {QStringLiteral("lane"), 1}};
+
+		// A refusal writes nothing (the model is asked before the checkpoint), so a
+		// clean project stays clean.
+		QJsonObject refused = choose;
+		refused.insert(QStringLiteral("lane"), 9);
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QCOMPARE(revtest::run(QStringLiteral("comp.select"), refused).errorKind,
+			ControlErrorKind::NotFound);
+		QVERIFY2(!song->isModified(), "a refused comp.select marked the project modified");
+
+		// The normal path: the composite changed, so the project did.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QVERIFY2(revtest::run(QStringLiteral("comp.select"), choose).ok,
+			"comp.select on a lane the track has");
+		QVERIFY2(song->isModified(), "comp.select left the project clean");
+
+		// The same choice again paints the same segments: nothing changed.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		QVERIFY(revtest::run(QStringLiteral("comp.select"), choose).ok);
+		QVERIFY2(!song->isModified(), "an unchanged comp.select marked the project modified");
+
+		// A rebuild over a span pads the composite out to the span's end: a change.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		const ControlResult rebuilt = revtest::run(QStringLiteral("comp.rebuild"),
+			{{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+				{QStringLiteral("end"), length * 2}});
+		QVERIFY2(rebuilt.ok, qPrintable(rebuilt.errorMessage));
+		QCOMPARE(rebuilt.result.value(QStringLiteral("segments_after")).toInt(), 2);
+		QVERIFY2(song->isModified(), "comp.rebuild left the project clean");
+
+		// A spanless rebuild of a composite that is already well formed normalises
+		// nothing, so the project stays clean.
+		song->noteProjectSaved(QString());
+		QVERIFY(!song->isModified());
+		const ControlResult normalised = revtest::run(QStringLiteral("comp.rebuild"),
+			{{QStringLiteral("track"), id}});
+		QVERIFY2(normalised.ok, qPrintable(normalised.errorMessage));
+		QCOMPARE(normalised.result.value(QStringLiteral("segments_before")).toInt(),
+			normalised.result.value(QStringLiteral("segments_after")).toInt());
+		QVERIFY2(!song->isModified(), "an idempotent comp.rebuild marked the project modified");
+	}
+
 	//! SPEC A16: a comp.* mutation is one undoable step, and control.undo takes
 	//! the model - lanes, composite and all - back through the Track checkpoint.
 	void aCompMutationIsUndoneByControlUndo()
