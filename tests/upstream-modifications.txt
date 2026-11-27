@@ -6189,3 +6189,4 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+src/core/DrumSynth.cpp	cluster new-p20-44: GetEnv clears both rows of the envelope it is about to parse, so an envelope with no point pair (a single number, no comma) keeps a zero time instead of the duration the thread-local row still held from an earlier file; covered by DrumSynthTest::unpairedEnvelopeValueUsesZeroTime.

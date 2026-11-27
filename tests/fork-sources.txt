@@ -4160,3 +4160,4 @@ docs/qwen-fixes-2026-10/cluster-new-p9-530-port.md
 # renders only the window - the plain, looping and first-period-offset paths (fork-NEW regression).
 tests/src/tracks/SampleClipWindowRemainderTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-222-port.md
+docs/qwen-fixes-2026-10/cluster-new-p20-44.md
