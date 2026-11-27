@@ -61,3 +61,39 @@ The test binaries are not built in this worktree's build tree; only `zene` is. A
 These runs prove nothing either way. They are listed only because they were run. The verdict rests on the code references above.
 
 Gates: see `## Self-check` below.
+
+## Self-check
+
+Answers to the `submit_check.py` items, from `logs/submit-1.log` (EXIT=1):
+
+- **Gates (`feature_check.py`): BLOCKED by the environment; not run to a table.**
+  - Command: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` gave EXIT=1.
+  - The log has no PASS/FAIL table. The script's own baseline step (`feature_check.py:60`, `base_listings`) runs `git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...`. The lane guard refuses that command: "bunny-guard: '... checkout -q --detach ...' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)". The script then dies with `CalledProcessError ... returned non-zero exit status 97`.
+  - I did not work around the guard; the brief says to stop a refused step and report it.
+  - This commit changes only this report under `docs/`. It adds no product file, no test and no registration entry, so there is nothing new for the complexity, file-length or registration gates to judge. That is my reasoning, not a gate result. The train needs to re-run the gates.
+- **The regression test fails with the product change reverted and passes with it:** not applicable. The verdict is FALSE-POSITIVE, and no product code was changed, so there is nothing to revert and no RED/GREEN pair.
+- **The test is deterministic:** not applicable. No test was added, because the verdict rests on the code references.
+- **The fix is at the cause and complete; every caller and sibling checked:** not applicable, because there is no fix. Every deletion path into the borrowed state was checked instead:
+  - the clip destructor (`src/core/SampleClip.cpp:158-168`);
+  - undo's `Track::loadTrack` → `deleteClips` (`src/core/Track.cpp:938-939`, `:1139-1145`);
+  - GUI delete (`src/gui/clips/ClipView.cpp:297`, `deleteLater`, which only defers `~SampleClip`);
+  - the track destructors (`src/tracks/SampleTrack.cpp:73-77`, `src/core/Track.cpp:417-425`);
+  - the `clipUpdatesSuspended` bypass, which is scoped to clip creation only (`src/core/SampleClip.cpp:375-381`, `:391-402`);
+  - Rubber Band pool replacement, which never happens (`include/SampleClip.h:355-360`, `src/core/SampleClip.cpp:837-849`).
+- **No collateral damage:** no product, project-format or saved-data change. The diff is this report only.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** see "Evidence" above. The key lines:
+  - `src/core/SampleClip.cpp:166` (`updateClips()` in `~SampleClip`)
+  - `src/tracks/SampleTrack.cpp:396` (`removePlayHandlesOfTypes`)
+  - `src/core/AudioEngine.cpp:1902-1978` (synchronous disposal under `requestChangeInModel`, across all three handle lists)
+  - `src/core/AudioEngine.cpp:453-469` (`delete handle`)
+  - `src/tracks/SampleTrack.cpp:75` and `src/core/Track.cpp:424` (the track destructors)
+- **Races:** local TSan does not run on this machine. The argument is from the design: removal and disposal happen inside `requestChangeInModel()`, which keeps the render from running a period during them (`src/core/AudioEngine.cpp:1904`, `:1977`).
+
+Delegation:
+- Haiku #1 traced the clip-deletion paths (undo `loadTrack`/`deleteClips`, `deleteLater` sites) and looked for existing handle-removal tests. Both test runs it tried were "Not Run", because the test binaries are not built. I re-checked the Track.cpp and ClipView.cpp lines myself.
+- Haiku #2 ran `feature_check.py` and `submit_check.py` and reported their output. I read `gates-1.log` myself.
+- Sonnet and DeepSeek were not used. There was no fix or test to write, and the diagnosis needed my own reading of the code.
+
+## Other findings
+
+- `feature_check.py` cannot run in this lane, because its baseline `git checkout` in `gate-baselines/tree` is refused by the bunny guard (exit 97). This is a tooling or guard conflict for the pipeline owner to resolve.
