@@ -271,6 +271,34 @@ the committed tree (`gate-11-feature-check-committed.log`; `gate-9`/`gate-10` ar
 before the report existed). I did not edit the installed gate, re-anchor a baseline, or defeat the
 git guard to make the row green.
 
+## Round 2 — the proof manifest (the only send-back point)
+
+Round 1 was sent back for one reason: *"proof fits the claim: does not match schemas/proof.json:
+/artifacts/1/command: additional property not allowed"*. The screenshot artifact in
+`logs/proof.json` carried a `command` field, which the schema refuses. The accepted shape is
+`{"kind": "screenshot", "path": …, "sha256": …}` — the shape 148 of the existing manifests in
+`~/.config/kads/zene/state/runs/*/logs/proof.json` use (checked this round; the nine that also carry
+`command` are the ones that get bounced). The verdict, the fix and the tests are unchanged; the
+manifest is rewritten, and every artifact it names now lives in this round's log folder.
+
+Re-run from the committed tree (`3199fc07b6`, `git status --porcelain` empty before and after):
+
+| # | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| 1 | `git diff 16fc6ceaca 4bbca85e00 -- src/gui/clips/MidiClipView.cpp > …/r2/logs/fix.patch && git apply -R …/fix.patch && cmake --build build --target MidiClipLinkedTransposeTest -j4 && cd build/tests && QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` — the manifest's `red_command` | **8** (`Totals: 4 passed, 2 failed`; `keysOf(m_track)` is `"62,66"` where `"60,64"` is required, and `"61"` where `"60"` is) | `test-1-red.log` |
+| 2 | `git apply …/fix.patch && cmake --build build --target zene MidiClipLinkedTransposeTest -j4 && cd build/tests && QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` — the manifest's `green_command` | **0** (1/1 passed; tree clean) | `test-2-green.log` |
+| 3 | `python3 …/qwen/feature_check.py <worktree>` (installed, as written) | 1 — refused: `git … checkout -q --detach 23cd…` → `returned non-zero exit status 97` (lane guard) | `gate-1-installed.log` |
+| 4 | base listing replayed on a fresh `git archive` extraction of `23cd3568d9…` (extraction deleted afterwards) | 0 (both ratchets: 0 regressions on the base) | `gate-2-baseline-build.log` |
+| 5 | the same gate from a copy whose only change is two path lines (`ROOT` pinned at the installed directory, `CACHE` from the environment) | **0** — 8/8 PASS | `gate-3-feature-check.log` |
+| 6 | `QT_QPA_PLATFORM=offscreen python3 …/r2/logs/gui-shot.py . …/r2/logs/cluster-new-p14-174-window.png` | 0 (1600x1000) | `gui-screenshot-1.log` |
+
+The new screenshot is 1600x1000, 130561 bytes, sha256
+`5bc2f61d26b132d812477194c6e2433dc6436f40026ccb33e0b9cbcd68564583` (it differs from round 1's
+because the offscreen window layout is restored from the run's own temporary home; same view, same
+build). Gate rows 3-5 leave one `submit_check.py` FAIL, as in round 1: the *installed* gate cannot
+compute its base listing in this lane, and no limit, baseline or script was changed to work around
+it.
+
 ## Other findings
 
 - `ProjectJournal::addJournalCheckPoint(JournallingObject*)` pushes one step per object
