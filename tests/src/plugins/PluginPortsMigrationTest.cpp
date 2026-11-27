@@ -1117,7 +1117,9 @@ private slots:
 	void ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaEffectProcessLockTakesNoExclusiveMutex();
+#ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
 	void ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames();
+#endif
 	void ladspaEffectRejectsZeroInputPlugin();
 	void ladspaEffectRejectsOutputChannelOverflow();
 	void ladspaEffectRejectsMoreInputsThanTheEffectBus();
@@ -2188,13 +2190,9 @@ void PluginPortsMigrationTest::ladspaEffectProcessLockTakesNoExclusiveMutex()
 		"claim from the same thread was refused");
 }
 
+#ifndef Q_OS_WIN // a Windows test host cannot load the plugin module: see testHostCanLoadPluginModules
 void PluginPortsMigrationTest::ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames()
 {
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
 	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
 	lib->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
@@ -2253,6 +2251,7 @@ void PluginPortsMigrationTest::ladspaEffectProcessesAudioPortsWithoutDirectionIn
 	QVERIFY2(std::abs(data[frames - 1].right() + 0.25f * gain) < 1e-3f,
 		"audio ports without IN/OUT in their names were not processed");
 }
+#endif
 
 void PluginPortsMigrationTest::ladspaEffectRejectsZeroInputPlugin()
 {
