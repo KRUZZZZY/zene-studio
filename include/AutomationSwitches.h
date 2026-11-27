@@ -42,9 +42,9 @@ class LMMS_EXPORT AutomationSwitches : public ProjectSection
 public:
 	static AutomationSwitches& instance();
 
-	bool reads() const { return (m_bits.load(std::memory_order_relaxed) & Reads) != 0; }
-	bool writes() const { return (m_bits.load(std::memory_order_relaxed) & Writes) != 0; }
-	bool punchedWrites() const { return (m_bits.load(std::memory_order_relaxed) & Punched) != 0; }
+	bool reads() const { return (loadBits() & Reads) != 0; }
+	bool writes() const { return (loadBits() & Writes) != 0; }
+	bool punchedWrites() const { return (loadBits() & Punched) != 0; }
 	void set(bool reads, bool writes, bool punchedWrites);
 
 	//! Audio thread: whether a control may record at song tick @a tick.
@@ -56,11 +56,23 @@ public:
 	void load(const QDomElement& element) override;
 	void clear() override { set(true, true, false); }
 
+	//! Test seam: @a hook runs right after every read of the packed bits (nullptr removes it), so a test
+	//! can change the switches at the exact point a concurrent set() would land. Never set in production.
+	static void setAfterLoadHookForTest(void (*hook)()) { s_afterLoadHook.store(hook, std::memory_order_relaxed); }
+
 private:
 	AutomationSwitches() = default;
 	enum Bit : unsigned { Reads = 1, Writes = 2, Punched = 4 };
 	//! The three switches in one atomic, so a reader never sees half of a set().
 	std::atomic<unsigned> m_bits{Reads | Writes};
+	inline static std::atomic<void (*)()> s_afterLoadHook{nullptr};
+
+	unsigned loadBits() const
+	{
+		const unsigned bits = m_bits.load(std::memory_order_relaxed);
+		if (auto* hook = s_afterLoadHook.load(std::memory_order_relaxed)) { hook(); }
+		return bits;
+	}
 };
 
 } // namespace lmms
