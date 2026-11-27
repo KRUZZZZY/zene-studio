@@ -6154,5 +6154,5 @@ include/StepRecorderWidget.h	cluster new-p16-242: m_ppb gets a default member in
 tests/src/gui/StepRecorderWidgetTest.cpp	cluster new-p16-242: adds a subprocess regression that paints after setPixelsPerBar(0) and must finish.
 src/tracks/SampleTrack.cpp	cluster 3503: a pattern-store pass whose seek lands at or past the clip window end schedules no handle and latches nothing (the arrangement branch already refuses an empty window); held by tests/src/tracks/SampleClipWindowTest.cpp patternPassPastTheWindowSchedulesNothing
 tests/CMakeLists.txt	cluster 3503: register SamplePatternPassWindowTest, the pattern-pass empty-window regression that does not fit SampleClipWindowTest.cpp under Gate 7.
-include/AudioJack.h	cluster 4598: declares reopenAfterShutdown(), the testable control-thread half of a JACK shutdown restart.
+include/AudioJack.h	cluster 4598: declares reopenAfterShutdown() and restartCapture(), the testable control-thread half of a JACK shutdown restart (restartCapture takes the reopen step, so the regression needs no JACK server).
 src/core/audio/AudioJack.cpp	cluster 4598: restartAfterZombified() reopens through reopenAfterShutdown(), which publishes the dead client's capture closed before a replacement client is tried, so a failed restart no longer reports the old device open.

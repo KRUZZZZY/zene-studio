@@ -175,7 +175,14 @@ bool AudioJack::reopenAfterShutdown()
 
 bool AudioJack::restartCapture(const std::function<bool()>& reopen)
 {
-	return reopen();
+	// The dead client's capture is gone whatever the reopen does: say so first, so a reopen that
+	// fails (or opens but cannot activate) never leaves the old device reported open. Published
+	// here, on the control thread, not in shutdownCallback, which JACK may call on its RT thread.
+	AudioInputPath::publishClosed(QStringLiteral("JACK server shut the client down"));
+	if (reopen()) { return true; }
+	AudioInputPath::publishUnavailable(AudioInputPath::configuredPlan().device,
+		QStringLiteral("JACK server shut the client down and a new client could not be opened"));
+	return false;
 }
 
 
