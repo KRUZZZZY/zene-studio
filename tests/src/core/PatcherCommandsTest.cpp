@@ -20,6 +20,9 @@
  *     not as a linear-looking authored patch; an empty wiring does the same;
  *   * every refusal (unknown reference, cycle, an unreachable output, a chain
  *     with no graph) is TYPED and writes nothing;
+ *   * the `edges` array has a documented maximum (PatchWiring::MaxEdges): the
+ *     limit itself parses, one edge past it is refused before anything is
+ *     copied, and the command reports that as invalid_args with nothing written;
  *   * one block through the patched graph allocates nothing on the audio thread.
  *
  * The engine half is include/PatchWiring.h + EffectChain::setPatchWiring();
@@ -531,6 +534,58 @@ private slots:
 			{{QStringLiteral("target"), channel()},
 			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")), absentPort}}});
 		QVERIFY(absentResult.ok);
+	}
+
+	//! The `edges` array of patcher.set_wiring is caller-supplied, and
+	//! PatchWiring::fromJson used to append every entry to an unbounded vector:
+	//! one request turned its whole array into a second copy on the control
+	//! thread, and validateWiring then walked the copy edge by edge. The type
+	//! states a maximum (include/PatchWiring.h) and the parser refuses a longer
+	//! array BEFORE it copies anything, so the bound is paid once rather than
+	//! once per edge.
+	//!
+	//! The limit is a literal here rather than PatchWiring::MaxEdges: the RED run
+	//! of this slot is this same tree with the product patch reversed, where that
+	//! name does not exist - a compile error would prove nothing about behaviour.
+	//! The value is pinned instead, so changing the documented limit has to change
+	//! this test with it.
+	void anEdgesArrayIsRefusedBeyondTheDocumentedLimit()
+	{
+		constexpr int kDocumentedMaxPatchEdges = 4096;
+
+		// AT the limit: accepted. A cap that refuses a merely large wiring would
+		// reject the patch of a chain this build can really build, and the two
+		// checks below would then pass for the wrong reason.
+		QJsonArray atLimit;
+		for (int i = 0; i < kDocumentedMaxPatchEdges; ++i)
+		{
+			atLimit.append(wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")));
+		}
+		PatchWiring parsed;
+		QString error;
+		QVERIFY2(PatchWiring::fromJson(atLimit, &parsed, &error), qPrintable(error));
+		QCOMPARE(parsed.size(), kDocumentedMaxPatchEdges);
+
+		// One past the limit: refused by name, and the destination is left as it
+		// was - not a truncated wiring, which would route a graph nobody asked
+		// for (the same rule a malformed entry halfway through the array follows).
+		QJsonArray overLimit = atLimit;
+		overLimit.append(wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")));
+		error.clear();
+		QVERIFY(!PatchWiring::fromJson(overLimit, &parsed, &error));
+		QVERIFY2(error.contains(QString::number(kDocumentedMaxPatchEdges)), qPrintable(error));
+		QCOMPARE(parsed.size(), kDocumentedMaxPatchEdges);
+
+		// The same array over the wire: typed as invalid_args, and nothing written.
+		const QJsonObject before = readState();
+		const ControlResult refused = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), overLimit}});
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(refused.errorMessage.contains(QString::number(kDocumentedMaxPatchEdges)),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(readState(), before);
 	}
 
 	//! The measured normal case for a chain of real devices, stated rather than
