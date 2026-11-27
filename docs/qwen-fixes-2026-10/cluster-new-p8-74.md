@@ -70,3 +70,11 @@ no new file.
   non-UTF-8 files the byte-exact source is now `before.previous_content_base64`. Doc wording left unchanged.
 
 Delegation: Haiku ran every build and ctest (RED, GREEN, revert proof and reapply); I read the logs for the key lines and checked `git status`.
+
+## Self-check
+
+- Red/green: with the product change reverted the slot exits 1 (test-5.log); with it applied it exits 0 (test-6.log). Commands and EXIT codes are in the Commands section.
+- Deterministic: the test writes fixed bytes `FF FE 41 42 80 00` into a QTemporaryDir file and reads the snapshot back synchronously. No clock, sleep, thread or random input.
+- Cause and completeness: the lossy `QString::fromUtf8` existed in two places, `controlFileSnapshot` (ControlDeviceState.cpp) and the `project.relink` payload (ControlCommandsProjectArchive.cpp); both now go through `controlInsertPreviousContent`. The other `controlFileSnapshot` callers (ControlCommandsChain.cpp:162, ControlCommandsExportPresets.cpp:148/460, ControlCommandsPluginPreset.cpp:70, ControlCommandsPluginState.cpp:102) get the new field with no change on their side. The project.relink sibling has no dedicated test of the new field; ControlProjectArchiveTest still passes (test-2.log).
+- Collateral: `previous_content` is unchanged, a key is only added, nothing is renamed. The bound stays ControlSnapshotLimit (65536) via `bytes.left`, as before, so no caller is newly rejected. Base64 grows a snapshot's JSON by about a third (about 87 KB at the limit). I did not measure the transaction-size accounting (MaxTransactionBytes); unverified.
+- Gates: BLOCKED, not passed. feature_check.py failed before printing a table because its internal `git checkout --detach` is refused by the bunny-guard (logs/gate-1.log, EXIT=1). submit_check reports this FAIL for the same reason; I did not work around it.
