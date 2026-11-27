@@ -41,3 +41,16 @@ No build or test was run and no product file was changed. There is no RED or GRE
 None.
 
 Delegation: none. The work was reading about ten code locations, which was smaller than writing the delegation requests, and no build or test was needed.
+
+## Self-check (answers to the completion check's items)
+
+- **Regression test fails without and passes with the fix:** Not applicable. The verdict is FALSE-POSITIVE and no product code changed, so there is no fix to revert. The reason a null-engine test is impossible is evidence 2 above.
+- **Deterministic test:** Not applicable, because no test was added.
+- **Fix at the cause and complete:** Not applicable. Every caller of `tailFrames()` was checked (evidence 3), and the only production caller already derefs the engine itself.
+- **No collateral damage:** Nothing changed except this report, so saved data and behaviour are untouched.
+- **FALSE-POSITIVE code reference:** `plugins/ConvolutionReverb/ConvolutionReverb.cpp:173,177,224` (the constructor path needs an engine), `include/Effect.h:211,215,217` (the only caller derefs the engine), `src/core/Engine.cpp:114,120,121` (effects are destroyed before the engine).
+
+## Gate status
+
+`feature_check.py` could not run. Its baseline step runs `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, and the lane guard refused that command (`bunny-guard: ... is not allowed in a Bunny lane`). The script exited with a `CalledProcessError` traceback; EXIT=1. Log: `logs/gates-1.log`.
+The change is a single new markdown file, so no complexity, file-length or registration item can be affected. The gate result itself is unverified. I did not work around the refusal.
