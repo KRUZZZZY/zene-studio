@@ -118,7 +118,8 @@ unless a `cd` says otherwise; logs in
 
 `git log -1 --format='%h %ad %s' --date=short -L1180,1184:src/core/AutomatableModel.cpp` → `679f9b848e`
 (the upstream commit quoted above); `git log -1 ... -L1085,1090:src/core/AutomationClip.cpp` →
-`dd628cb127`, the merge the ramp's subtracting line came in with.
+`dd628cb127` (2026-10-12, the revert of the `m0-automation-lockfree` merge), the commit that brought
+the ramp's subtracting line into this history.
 
 ## Gates
 
@@ -137,7 +138,9 @@ bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd...' is no
 ```
 
 There is no cached listing for this base (`gate-baselines/23cd3568d9….json` does not exist) and the
-guard blocks creating one. I did not work around the guard.
+guard blocks creating one. The directory cannot be written from the lane either: `mount` shows
+`…/zene-bunny-fix type btrfs (ro,…)` and `test -w …/gate-baselines` prints `READ-ONLY`. I did not work
+around the guard and did not fabricate a baseline.
 
 The eight gates it runs were therefore run directly (`gate-2.log`), each with its own exit code:
 
@@ -159,7 +162,10 @@ path here is this Markdown report — but that is reasoning, not a measurement.
 
 ## Self-check
 
-The five ASK items of `submit_check.py`, each answered:
+`submit_check.py` (`submit-1.log`, `EXIT=1`) reports `PASS` on commits on the branch, working tree
+clean, the report, and claim-only closure; its one `FAIL` is `gates (feature_check.py)`, for the
+environment reason in **Gates** above (the lane guard refuses the script's own `git checkout --detach`
+and the baseline cache lives on a read-only mount). Its five ASK items, each answered:
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it."** There is no
    product change to revert: the verdict is FALSE-POSITIVE, so the only committed file is this report.
@@ -186,6 +192,11 @@ The five ASK items of `submit_check.py`, each answered:
    (the per-tick read): identical expression. The contract for both is `include/Clip.h:442-456`
    ("a timeline position maps onto the source by the clip's own start and slip"). The conflicting
    expression, `src/core/AutomatableModel.cpp:1182`, is dead code from upstream commit `679f9b848e`.
+
+No GUI path, no command id and no reversibility class were touched, so no `ControlCommandsSnapshot`
+canary, manual or GUI-harness evidence is due; no `src/core/Song*`, `*Record*`, `*Undo*`,
+`*Transport*`, `Take*` or `AudioEngine*` file was touched, so no state-sequence artifact is due. The
+audio thread is untouched (no product code changed at all).
 
 Not run: no product change, so no RED/GREEN pair of a `fix.patch` and no rebuild of other targets that
 include a changed header (no header changed). `SampleAccurateAutomationTest`,
