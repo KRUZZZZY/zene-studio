@@ -1077,6 +1077,9 @@ set(LMMS_TESTS
 	src/core/PluginHostMetadataTest.cpp
 	# The record tool commands on an instance with NO audio engine: typed refusals, no null deref.
 	src/core/RecordToolsNoEngineTest.cpp
+	# Cluster new-p9-78: the config-only audio/midi device commands answer with NO engine (the engine-bound
+	# sibling still refuses), so the registry gate no longer blocks the next-start configuration.
+	src/core/SettingsNoEngineTest.cpp
 	# Cluster stress-1 (2026-10-27): a default SampleBuffer and the metronome samples with no engine and no data dir.
 	src/core/SampleBufferNoEngineTest.cpp
 	# Cluster new-p10-343: toBase64() byte count past INT_MAX.
