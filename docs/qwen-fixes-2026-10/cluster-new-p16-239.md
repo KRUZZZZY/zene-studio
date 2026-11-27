@@ -83,3 +83,15 @@ exit codes; I read test-1b.log myself and wrote the fix and test. DeepSeek was n
   change: file-backed clips are now written to a temp WAV on a worker before the job (cancellable, listed in the tasks).
 - **Gates:** `feature_check.py` is refused by the bunny-guard (see Gates above), so the `gates` FAIL in `submit_check.py`
   is that BLOCKED step, not a finding in my files.
+
+## Round 2: GUI harness evidence
+
+Round 1 was sent back for lacking a screenshot artifact (the fix is under `src/gui`). Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-239.r2/logs`.
+
+- `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene $L/gui > gui-harness.log` => EXIT=0
+  ("PASS: shell control-surface driver (every check held)"). It starts the real `build/zene` (built with the fix, `build-green.log` EXIT=0 in round 1) and takes `window.screenshot` of each view.
+- `sha256sum $L/gui/*.png` => EXIT=0; `gui/shell-arrange.png` sha256 `a67d15648608d49a683c771215ca96e472cbb36838a2b20b39012bdd10b3657b` (also `shell-mix.png` 7d305784…849a, `shell-edit.png` 9c300607…7e8e).
+- Limit, stated plainly: the changed entry point (clip context menu "Split to stems", `SampleClipView.cpp:160`, and the quality menu, `StemSplitController.cpp:130`) has no control-socket command, so the socket harness cannot click it, and the screenshot shows the shell, not a split in progress. The split interaction itself is driven by the QtTest `aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio` with the real controller and progress dialog. I did not open the PNGs visually.
+- `feature_check.py` remains BLOCKED by the bunny-guard (round 1, `feature-check.log` EXIT=1); not retried.
+
+Delegation (round 2): Haiku ran the GUI harness and sha256sum.
