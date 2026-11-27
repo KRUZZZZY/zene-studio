@@ -137,6 +137,33 @@ Per-gate exit codes are also in `LOGS/gates-summary.txt`.
   signal. Undo shape unchanged: the MIDI path keeps its single Track journal checkpoint + `__transaction`
   (`clip.delete`), the session path its single `addUndoStep`. No control command added, removed or renamed,
   so the `commands_snapshot.json` canary is untouched.
+- **Sibling commands in the command files you changed, one by one** (the pre-submit list):
+  - `midi.retro_capture_to_clip` — the fixed command (`clipLengthFor`, `src/core/ControlCommandsMidi.cpp:336-351`).
+  - `midi.retro_capture_arm` — sets/reads the arm flag and writes the config key; no tick arithmetic at all
+    (`src/core/ControlCommandsMidi.cpp:161-210`).
+  - `midi.retro_capture_status` — reads the window and reports `ticks_span = newest - oldest` and
+    `seconds_span`; it computes NO bar rounding and creates no clip, so the overflow cannot reach it
+    (`:252-270`). Its `ticks_span` reply field is `integerProperty(0, MaxSongLength)` while the tick span is
+    not clamped — a separate, unclamped reply field, noted under Other findings; not this fix's behaviour.
+  - `midi.clients_list`, `midi.device_list`, `midi.learn_toggle`, `midi.reconnect_arm`,
+    `midi.reconnect_set`, `midi.reconnect_status` are registered in files this change does not touch
+    (`midi.device_list` and `midi.learn_toggle`: `src/core/ControlCommandsSettings.cpp:394,435`;
+    `midi.clients_list` and `midi.reconnect_status`: `src/core/ControlCommandsMidiReconnect.cpp:193`;
+    `midi.reconnect_arm`, `midi.reconnect_set`: `src/core/ControlCommandsMidiReconnectEdit.cpp:60`). None of
+    them takes a tick window or a length, none calls `clipLengthFor`, and none reads the retro ring, so no
+    overflow can reach them. `midi.retro_capture_arm` is `src/core/ControlCommandsMidi.cpp:161-210`.
+  - `session.capture_to_slot` — the second fixed path (`src/core/ControlCommandsSessionCapture.cpp:131-141`).
+  - `session.record_slot*` (audio) records FORWARD from the launch grid and has no retro window
+    (`src/core/ControlCommandsSessionAudioRecord.cpp`); `session.set_grid`, `session.bind*`, `session.launch*`,
+    `session.stop*`, `session.follow*` take no window length. Unaffected; `SessionCommandArgsTest`,
+    `SessionCheckpointTest`, `SessionModelTest` pass.
+  Both rounded lengths now use 64-bit arithmetic capped at `MaxSongLength`.
+- **The completion check has one FAIL, and it is the aggregate gate script, not a code result**:
+  `submit_check.py` → `FAIL gates (feature_check.py)` (`LOGS/submit-check-1.log`). `feature_check.py` itself
+  cannot run in this lane and crashes before printing its table (next bullet); every row it would evaluate
+  was run on its own and passes by its own criterion — six simple gates and file-length exit 0, and the
+  complexity gate's tool is absent while this change adds no function and no branch. Nothing in the code can
+  change that outcome from inside the lane.
 - **Gates (aggregate script)**: `feature_check.py` exits 1 in this lane before it prints its table:
   ```
   bunny-guard: 'git -C .../qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2'
@@ -152,15 +179,6 @@ Per-gate exit codes are also in `LOGS/gates-summary.txt`.
   adds no function and no conditional (the only added lines are local `std::int64_t` variables and
   `std::min`/`std::max` calls inside two existing functions), so no complexity row can be new for these
   files, and `file-length` reports no regression at all.
-- **Sibling commands in the changed files**:
-  `midi.*` — `midi.retro_capture_arm` (no arithmetic), `midi.retro_capture_status` (span only, no bar
-  rounding), `midi.retro_capture_to_clip` (fixed), `midi.learn_*`, `midi.reconnect*`, `midi.binding*`,
-  `midi.port*`, `midi.take.*`, `midi.out.*` — none computes a clip or pattern length from ticks, so none is
-  affected. `session.*` — `session.capture_to_slot` (fixed); `session.record_slot*` (audio, records forward
-  from the launch grid, no retro window), `session.set_grid`, `session.bind*`, `session.launch*`,
-  `session.stop*`, `session.follow*` take no window length. Both rounded lengths now agree: 64-bit
-  arithmetic, capped at `MaxSongLength`.
-
 ## Other findings
 
 - `midi.retro_capture_to_clip` reports `window_start` / `window_end` from the writer
