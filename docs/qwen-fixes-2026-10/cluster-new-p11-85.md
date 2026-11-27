@@ -197,6 +197,37 @@ over 500 lines: src/core/DawProjectSession.cpp (533)`, which is what the split a
 5. **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED with the base-commit code
    cited above (`src/core/DawProjectSession.cpp:330-333` and `:709` at `3436a808b6`).
 
+## Re-verification on the committed tree
+
+The whole cycle was repeated after the fix was committed (`a60addf93e`, clean tree) under new log
+numbers, so none of it depends on a working tree that no longer exists. Every number is the exit
+code of the command beside it.
+
+```
+git apply --check -R logs/fix.patch                                    CHECK_REVERSE_EXIT=0
+git apply -R logs/fix.patch                                            APPLY_REVERSE_EXIT=0  (logs/revert.exit)
+cmake --build build --target DawProjectInterchangeRoundTripTest -j4    BUILD_EXIT=0          (logs/build-20-redcycle.log)
+cd build/tests && ./DawProjectInterchangeRoundTripTest aClipOnATrackThatCannotHoldOneIsRefusedBeforeAnyMutation
+                                                                       RED_SLOT_EXIT=1       (logs/test-21-red-slot.log)
+git apply logs/fix.patch                                               APPLY_EXIT=0          (logs/reapply.exit)
+cmake --build build --target zene DawProjectInterchangeRoundTripTest -j4
+                                                                       BUILD_EXIT=0          (logs/build-22-greencycle.log)
+cd build/tests && ./DawProjectInterchangeRoundTripTest aClipOnATrackThatCannotHoldOneIsRefusedBeforeAnyMutation
+                                                                       GREEN_SLOT_EXIT=0     (logs/test-23-green-slot.log)
+cd build/tests && ctest -R DawProject --output-on-failure               FAMILY_EXIT=0         (logs/test-24-family.log)
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>  EXIT=0                (logs/feature-check-25.log)
+```
+
+Both builds recompiled the product file (`Building CXX object
+src/CMakeFiles/lmmsobjs.dir/core/DawProjectSession.cpp.o` in `build-20-redcycle.log` and
+`build-22-greencycle.log`), so neither result is a stale binary. RED fails on
+`'!applyDawProjectModel(song, reread, &refusedError)' returned FALSE` at
+`DawProjectInterchangeRoundTripTest.cpp(1870)` while the premise assertions above it
+(`reread.tracks.last().clipCount() == 1`, `noteCount() == 1`) pass - the clip was read and then
+accepted-and-dropped. GREEN is `Totals: 3 passed, 0 failed`, the family is
+`100% tests passed out of 2`, and the gate is `RESULT: PASS` (it now counts 7 changed files
+because the committed report joins the diff; the earlier run's 6 was before that commit).
+
 ## Other findings
 
 - `src/core/ControlCommandsDawProject.cpp:548-551`: the redo arm calls `applyDawProjectModel` and
