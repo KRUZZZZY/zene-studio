@@ -196,8 +196,15 @@ void VideoTrackTest::anUnrepresentableSeekKeepsDecoderProgress() {
 #endif
 }
 void VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() {
-	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
 	VideoDecoder decoder;
+	const QSize box(40, 40);
+	// Nothing is open, so every request is refused - a NaN time among them. This is the answer of a build without
+	// FFmpeg too, where no video opens at all.
+	QVERIFY(decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), box).isNull());
+	QCOMPARE(decoder.shownSeconds(), -1.0);
+#ifdef ZENE_HAVE_FFMPEG
+	// A failed fixture is a failure, not a pass: the cases below have no meaning without the clip.
+	QVERIFY2(needClip(), "the test clip could not be made");
 	QString why;
 	QVERIFY2(decoder.open(m_clip, &why), qPrintable(why));
 
@@ -227,6 +234,7 @@ void VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() {
 	// A finite time past the end still lands on the last frame, exactly as before - however large the request is.
 	QVERIFY(bluish(decoder.frameAt(99.0, QSize(40, 40))));
 	QVERIFY(bluish(decoder.frameAt(std::numeric_limits<double>::max(), QSize(40, 40))));
+#endif // ZENE_HAVE_FFMPEG
 }
 void VideoTrackTest::thePumpAnswersOnTheInterfaceThread() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
