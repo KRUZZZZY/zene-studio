@@ -41,3 +41,20 @@ Not touched.
 
 Delegation: Haiku built `PluginPortsMigrationTest` and ran its ctest, reporting exit codes and failing names;
 I checked the failing names against the log myself. I did the code reading and the verdict.
+
+## Self-check
+
+- Regression test fails without the fix / passes with it: not applicable, the verdict is ALREADY-FIXED and no
+  product code changed. The pre-fix code is shown by `git show a7c621d738^:plugins/GigPlayer/GigPlayer.cpp`
+  (returns `endf - looppos`, i.e. `endf` at `index == endf`). The existing test
+  `gigplayerBidirectionalLoopReflectsAtExclusiveEnd` was recorded failing before that fix in
+  `docs/qwen-fixes-2026-10/cluster-new-p9-156.md` and passes now (`logs/test-1.filtered.log`).
+  I did not re-run the revert in this session; that rests on the p9-156 report.
+- Determinism: the test renders a fixed `data/gigproof/pingpong.gig` fixture through
+  `partc::renderInstrumentInFreshThread` and compares fixed sample indices (loop end 128 at 44100 Hz). It uses
+  no sleeps or timing.
+- Cause and completeness: `getPingPongIndex` has one caller, `loadBidirectionalSample`
+  (`GigPlayer.cpp:1326`). Its segment lengths use the same `halfPeriod`, so nothing reads `endf`.
+  The `tests/reference/GigPlayer` copy is the old upstream reference, not product code.
+- Collateral damage: none, no product code or saved data changed.
+- ALREADY-FIXED evidence: `plugins/GigPlayer/GigPlayer.cpp:1486-1504` (see Evidence).
