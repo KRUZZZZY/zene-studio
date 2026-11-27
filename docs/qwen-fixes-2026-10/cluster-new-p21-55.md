@@ -31,8 +31,9 @@ false" - does not happen. Verified live on this build, not only by reading:
 ```
 
 That is the `comp.cycle` entry of `control.commands_list`, asked of the real `build/zene` binary (HEAD `3436a808b6`)
-over its `--control-socket`, through `tests/control_socket_harness.py` (offscreen, dummy audio). The whole reply and
-the exit code are in `logs/evidence-1.log`.
+over its `--control-socket`, through `tests/control_socket_harness.py` (offscreen, dummy audio). Abridged: the
+`args_schema` and `description` fields of the entry are left out here, the rest is as the reply carried it. The whole
+reply and the exit code are in `logs/evidence-1.log`.
 
 No product code was changed. The finding's proposed fix (`set cmd.mutating = true before registration`) is a no-op:
 it assigns the value the field already holds, so the registered command is byte-for-byte the same before and after,
@@ -70,15 +71,18 @@ not-real verdict.
 
 | # | Command | Exit |
 | --- | --- | --- |
-| 1 | `cd .../new-p21-55.r1/logs && timeout 280 python3 evidence-1.py > evidence-1.log 2>&1; echo EXIT=$?` (starts `build/zene`, asks `control.commands_list`, prints the `comp.cycle` entry; 0 only if `mutating is True`) | `EXIT=0`; log ends `comp.cycle mutating = True`, then `EXIT 0` |
-| 2 | `sed -n '146,146p;163,166p;175,176p;183,186p' src/core/ControlCommandsRecordingPass.cpp` and the two sibling reads, redirected to `evidence-2-source.log` | `EXIT=0` (all three `sed` calls) |
+| 1 | `cd .../new-p21-55.r1/logs && timeout 280 python3 evidence-1.py > evidence-1.log 2>&1; echo EXIT=$?` (starts `build/zene`, asks `control.commands_list`, prints the `comp.cycle` entry; 0 only if `mutating is True`) | `EXIT=0`; the log ends `comp.cycle mutating = True`, then `EXIT 0` |
+| 2 | `sed -n '146,146p;163,166p;175,176p;183,186p' src/core/ControlCommandsRecordingPass.cpp` plus the sibling reads, redirected to `evidence-2-source.log` | `EXIT=0` (all three `sed` calls) |
 | 3 | `FEATURE_CHECK_LOG_DIR=.../logs/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-1-feature-check.log 2>&1; echo EXIT=$?` | `EXIT=0` - `RESULT: PASS` |
-| 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-55 > .../logs/gate-2-submit-check.log 2>&1; echo EXIT=$?` | see Gates below |
+| 4 | `FEATURE_CHECK_LOG_DIR=.../logs/feature-check-2 python3 .../feature_check.py <worktree> > .../logs/gate-2-feature-check.log 2>&1; echo EXIT=$?` (re-run with this report committed) | `EXIT=0` - `RESULT: PASS` |
+| 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-55 > .../logs/gate-3-submit-check.log 2>&1; echo EXIT=$?` | `EXIT=0` - `RESULT: PASS - submit` |
 
-Gates, verbatim from `gate-1-feature-check.log` (worktree clean at `3436a808b6`):
+## Gates
+
+`gate-1-feature-check.log`, copied whole (worktree clean, base `3436a808b`):
 
 ```
-feature-check kads-new-p21-55 (base 3436a808b, 0 changed files; logs in .../logs/feature-check)
+feature-check kads-new-p21-55 (base 3436a808b, 0 changed files; logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-55.r1/logs/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -88,6 +92,39 @@ feature-check kads-new-p21-55 (base 3436a808b, 0 changed files; logs in .../logs
   PASS  complexity              no new item in your files
   PASS  file-length             no new item in your files
 RESULT: PASS
+```
+
+`gate-2-feature-check.log`, copied whole (this report committed, 1 changed file):
+
+```
+feature-check kads-new-p21-55 (base 3436a808b, 1 changed files; logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-55.r1/logs/feature-check-2)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+`gate-3-submit-check.log`, copied whole (completion check):
+
+```
+PRE-SUBMIT CHECK for new-p21-55
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-55.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     The regression test FAILS with your product change reverted and PASSES with it (exit codes).
+  ?     The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).
+  ?     The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.
+  ?     No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.
+  ?     If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
+RESULT: PASS - submit
 ```
 
 ## Test matrix (procedure step 3, for a not-real verdict)
