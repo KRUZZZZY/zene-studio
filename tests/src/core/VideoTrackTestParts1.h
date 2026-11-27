@@ -195,6 +195,39 @@ void VideoTrackTest::anUnrepresentableSeekKeepsDecoderProgress() {
 	av_packet_free(&packet);
 #endif
 }
+void VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() {
+	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
+	VideoDecoder decoder;
+	QString why;
+	QVERIFY2(decoder.open(m_clip, &why), qPrintable(why));
+
+	// cluster new-p16-255: a time that is not a number has no frame. Left as it is, std::clamp keeps the NaN (every
+	// comparison with it is false), so no seek is asked for and advanceTo's "past the time asked for" test never
+	// holds: the decode runs to the end of the file and the last frame of the video comes back.
+	const QImage nanFrame = decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), QSize(40, 40));
+	QVERIFY2(nanFrame.isNull(), qPrintable(QStringLiteral("a NaN time returned a %1x%2 frame, leaving the decoder at %3 s")
+		.arg(nanFrame.width()).arg(nanFrame.height()).arg(decoder.shownSeconds())));
+	QCOMPARE(decoder.shownSeconds(), -1.0);  // nothing was decoded for it
+
+	// The same once a frame is shown: the decode position it reached is kept.
+	QVERIFY(reddish(decoder.frameAt(0.3, QSize(40, 40))));
+	const double shown = decoder.shownSeconds();
+	QVERIFY(qAbs(shown - 0.28) < 0.03);
+	QVERIFY2(decoder.frameAt(std::numeric_limits<double>::quiet_NaN(), QSize(40, 40)).isNull(),
+		"a NaN time returned a frame");
+	QCOMPARE(decoder.shownSeconds(), shown);
+
+	// An infinite time is refused too: no frame lies there, and with an unknown duration an infinite request is the
+	// only thing the clamp could not bound.
+	const double infinity = std::numeric_limits<double>::infinity();
+	QVERIFY2(decoder.frameAt(infinity, QSize(40, 40)).isNull(), "an infinite time returned a frame");
+	QVERIFY2(decoder.frameAt(-infinity, QSize(40, 40)).isNull(), "a negative infinite time returned a frame");
+	QCOMPARE(decoder.shownSeconds(), shown);
+
+	// A finite time past the end still lands on the last frame, exactly as before - however large the request is.
+	QVERIFY(bluish(decoder.frameAt(99.0, QSize(40, 40))));
+	QVERIFY(bluish(decoder.frameAt(std::numeric_limits<double>::max(), QSize(40, 40))));
+}
 void VideoTrackTest::thePumpAnswersOnTheInterfaceThread() {
 	if (!needClip()) { QSKIP("no FFmpeg in this build, or the test clip could not be made"); }
 	VideoFramePump pump;

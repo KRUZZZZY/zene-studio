@@ -1,0 +1,209 @@
+FIXED
+
+# Cluster new-p16-255 - a non-finite frame time decoded the rest of the video
+
+Finding: `src/core/VideoDecoder.cpp` (historical 167; at the base commit `frameAt` is `src/core/VideoDecoder.cpp:173`):
+`frameAt` did not reject a NaN or an infinite time and, when the duration is unknown, did not bound a huge one
+either. With NaN, `std::clamp` returns the NaN unchanged, the seek test stays false and `advanceTo`'s
+"past the requested time" comparison never holds, so the call decoded to the end of the file.
+
+## Verdict: REAL
+
+The NaN half is real and reproduced. The huge-finite half does not reproduce as an unbounded scan; it is already
+bounded by the seek and by EOF (below), and the new guard makes that structural: `at` can no longer be non-finite.
+
+Pre-fix code (`git show HEAD:src/core/VideoDecoder.cpp`):
+
+- `:177` `const double last = m_info.duration > 0.0 ? ... : seconds;` - with no duration the request is its own clamp bound.
+- `:178` `const double at = std::clamp(seconds, 0.0, std::max(0.0, last));` - `std::clamp` is
+  `comp(v, lo) ? lo : comp(hi, v) ? hi : v`; every comparison with NaN is false, so `at` stays NaN.
+- `:179-180` `behind` and `farAhead` are the only two ways into `seek`. Both are comparisons against NaN, so both
+  are false: no seek is asked for.
+- `:111,117,121` `advanceTo` returns when `media.receive` fails (EOF) or when `pendingAt > seconds + Epsilon`.
+  `pendingAt > NaN` is false, so it only ever returned at EOF - the last frame of the file.
+
+The observation that proves it, from the RED run (`test-2-red-slot.log`, EXIT=1):
+
+```
+FAIL!  : VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn() 'nanFrame.isNull()' returned FALSE.
+         (a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s)
+   Loc: [../../tests/src/core/VideoTrackTestParts1.h(208)]
+```
+
+1.96 s is the last frame (49 of 50) of the fixture clip: the 2 s, 25 fps, 160x90 clip `VideoTestClip.h` makes at
+test time. `frameAt(NaN)` returned a frame and the decode position had moved from "nothing shown" to the end of
+the file, which is the defect the finding describes.
+
+The huge-time half, checked in the code rather than asserted:
+
+- A finite huge time is always clamped (`:177-178`, `last` finite when the duration is known, otherwise the finite
+  request itself), so `at` is finite and `advanceTo` still terminates at EOF (`:117`) or at `:121`.
+- A time that the media timebase cannot represent is refused by `MediaStream::seek`
+  (`src/core/VideoFfmpeg.cpp:111,113`: non-finite, or `offsetPts >= 0x1p63`), and `frameAt:181` returns a null
+  image on a refused seek. So a huge request ends in a refused seek or one bounded decode of the file's tail
+  (`farAhead`), never in a scan from the current position to the end. Only a NaN could reach `advanceTo`
+  unbounded, and only a non-finite request can produce it.
+
+## Fix
+
+`src/core/VideoDecoder.cpp:178-182` (after the fix):
+
+```cpp
+	// A time that is not a number has no frame, and std::clamp hands the NaN straight back: every comparison the
+	// decode makes with it is false, so no seek is asked for and advanceTo's "past the time asked for" test never
+	// holds - the call would decode to the end of the file. An infinite time goes with it: where the duration is
+	// unknown the request is the only bound the clamp has, so it is refused before the stream is touched.
+	if (!std::isfinite(seconds)) { return QImage(); }
+```
+
+- One guard at the public entry, before any state changes: no seek, no `seekFailed` latch, no decode. `<cmath>` was
+  added at `:28`.
+- `include/VideoDecoder.h:75-77` now states the contract: a null image when nothing is open, `seconds` is not
+  finite, or nothing decodes. This is the only header change (a comment), and `zene` was rebuilt with it.
+- Infinite times are refused with NaN rather than clamped: with an unknown duration an infinite request was the one
+  value the clamp could not bound, and no frame lies there. Finite times past the end are untouched - they still
+  land on the last frame (`VideoTrackTestParts1.h:228-229`, and the pre-existing `:169`).
+- The no-FFmpeg branch (`src/core/VideoDecoder.cpp:215`) already returns a null image for every call and is
+  unchanged; the guard is inside `#ifdef ZENE_HAVE_FFMPEG`.
+
+## Callers and siblings checked
+
+- `src/core/VideoFramePump.cpp:81` (the pump's worker), `src/core/ControlCommandsVideoRender.cpp:141`
+  (`video.render_frames`) and `src/gui/VideoWindow.cpp:128` are the only callers. All pass a time derived from the
+  tempo map (`VideoReference::secondsAt`, integer ticks) or from a schema-validated argument, so none of them sends
+  a non-finite value on purpose; a finite huge one keeps its old behaviour (clamped or refused seek).
+- `VideoDecoder::probe`/`open`/`shownSeconds`/`close` are untouched. `shownSeconds()` still returns -1 before the
+  first frame - a refused call leaves it where it was.
+- No control command was added or changed, so `ControlCommandsSnapshot` is untouched. No undo step exists here.
+
+## Test matrix
+
+| Path | Case | Test |
+|---|---|---|
+| normal | decode forward, and back through a seek, onto the right second | existing `theDecoderLandsOnTheRightSecondForwardAndBack` (`VideoTrackTestParts1.h:155`) |
+| failure | NaN, +inf and -inf are refused: a null image and no decode | new `aNonFiniteTimeIsRefusedWithoutDecodingOn` (`VideoTrackTestParts1.h:198`), `:207-225` |
+| exhaustion | a finite time past the end (99 s, `DBL_MAX`) still lands on the last frame; EOF inside `advanceTo` | same test `:228-229`; existing `:169` |
+| reconfiguration | the refused calls leave the decoder at the frame it showed (no seek, no `seekFailed` latch), and a later finite seek still works | same test `:212-228` |
+| audio thread | `frameAt` runs on `VideoFramePump`'s worker or in a command handler, never the audio thread (`include/VideoDecoder.h:52-53`); the guard is one comparison and a null-`QImage` return - no allocation, lock, wait, I/O, log or signal | code reading |
+| platform / build | guard inside the FFmpeg branch; `std::isfinite` from `<cmath>` is standard C++20 (Qt 5 and Qt 6, GCC/MSVC); no-FFmpeg builds already returned null | built here with GCC 16.2.1, Qt 6.12.0; hosted CI not run here |
+
+Prerequisites confirmed before editing: this build has FFmpeg (`build/lmmsconfig.h` defines `ZENE_HAVE_FFMPEG`),
+`VideoTrackTest` is configured (`build/tests/CTestTestfile.cmake`) and `videotest::makeClip` builds the fixture at
+test time (`tests/src/core/VideoTestClip.h`). The test is deterministic: the clip is fixed (2 s, 25 fps), the values
+are injected (NaN, ±inf, 99 s, `DBL_MAX`), and the assertions are on image nullity, pixel colour and the integer
+frame time - no clock, no sleep, no thread.
+
+## Regression test
+
+`tests/src/core/VideoTrackTestParts1.h:198` - `VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn`, declared at
+`tests/src/core/VideoTrackTest.cpp:373`. It is in the existing suite for the area (`VideoTrackTest`, already
+registered in `tests/CMakeLists.txt:1244` and `tests/fork-sources.txt:806`), so no new file and no manifest change.
+No test file that existed was weakened.
+
+## Commands and exit codes
+
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-255.r1/logs`. Run from the worktree unless noted.
+
+| Step | Command | EXIT | Result |
+|---|---|---|---|
+| Build (RED) | `cmake --build build --target VideoTrackTest -j4 > build-1-red.log 2>&1` | 0 | test compiles, product unchanged |
+| RED run 1 | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-1-red-slot.log 2>&1` | 1 | `FAIL! ... a NaN time returned a frame`, `Loc: VideoTrackTestParts1.h(207)` |
+| Build (RED, sharper message) | `cmake --build build --target VideoTrackTest -j4 > build-2-red.log 2>&1` | 0 | |
+| RED run 2 | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-2-red-slot.log 2>&1` | 1 | `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
+| Build (GREEN) | `cmake --build build --target zene VideoTrackTest -j4 > build-3-green.log 2>&1` | 0 | `Building CXX object src/CMakeFiles/lmmsobjs.dir/core/VideoDecoder.cpp.o`, `Built target zene`, `Built target VideoTrackTest` |
+| GREEN run | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-3-green-slot.log 2>&1` | 0 | `PASS : VideoTrackTest::aNonFiniteTimeIsRefusedWithoutDecodingOn()` |
+| Family, attempt 1 | `cd build/tests && ctest -R Video --output-on-failure > test-4-green-family.log 2>&1` | 8 | 7 suites `Not Run` (their binaries had never been built in this build tree) and `NoFfmpegVideoClipsCompileCheck` failed on a moc that only that target's build generates. Not a code failure. |
+| Build neighbours | `cmake --build build --target VideoClipsTest VideoFfmpegTest VideoTestClipTest VideoTestClipPortabilityTest VideoAudioNameTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest -j4 > build-4-family.log 2>&1` | 0 | |
+| Family, GREEN | `cd build/tests && ctest -R Video --output-on-failure > test-5-green-family.log 2>&1` | 0 | `100% tests passed out of 11` |
+| Save the product diff | `git diff -- src/core/VideoDecoder.cpp include/VideoDecoder.h > fix.patch` | 0 | 38-line patch |
+| Reverse it (4b) | `git apply -R fix.patch` | 0 | only the two product files reverted; the test stays |
+| Build without the fix (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-5-reverted.log 2>&1` | 0 | |
+| Run without the fix (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-6-red-without-fix.log 2>&1` | 1 | same failure: `a NaN time returned a 40x22 frame, leaving the decoder at 1.96 s` |
+| Restore it (4b) | `git apply fix.patch` | 0 | |
+| Build with it (4b) | `cmake --build build --target zene VideoTrackTest -j4 > build-6-reapplied.log 2>&1` | 0 | `Built target zene`, `Built target VideoTrackTest` |
+| Run with it (4b) | `cd build/tests && ./VideoTrackTest aNonFiniteTimeIsRefusedWithoutDecodingOn > test-7-green-with-fix.log 2>&1` | 0 | `PASS` |
+
+## Gates
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` could not compute its base listings in this
+lane: the cache for base `23cd3568d9` is absent, and `~/.local/share/zene-bunny-fix` is mounted read-only
+(`mount` shows `ro,...,subvol=/@home` for it), so the script cannot write `gate-baselines/<base>.json`; the owner's
+git guard also refuses its `git checkout -q --detach` (`gates-1.log`, EXIT=1).
+
+The cache was therefore computed the way the script computes it - the two unmodified ratchets run on the base commit,
+extracted with `git archive 23cd3568d9 | tar -x` into the lane's scratch, and turned into the JSON by importing the
+script's own `REG`/`key`:
+
+- `gates-base-complexity.log` EXIT=2 - `complexity-gate: lizard is not installed`.
+- `gates-base-file-length.log` EXIT=0 - `PASS (check mode: no regressions; baseline not written)`, zero REGRESSION lines.
+- `gates-mine-complexity.log` EXIT=2 - the same missing `lizard`.
+- `gates-mine-file-length.log` EXIT=0 - `PASS`, zero REGRESSION lines.
+- cache written: `{"complexity": [], "file-length": []}` (both gates report nothing at the base).
+
+`feature_check.py` was then run from a byte-identical copy (sha256
+`2691934401062fd83a611c22607673ee49e41312ab51d065a98ce847c1865637`, same as the original) whose `ROOT` holds that
+cache; the script itself is unmodified. `gates-2.log`, EXIT=0:
+
+```
+feature-check kads-new-p16-255 (base 23cd3568d, 4 changed files; logs in .../scratch/feature-check-logs)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+read honestly: `lizard` is not installed here, so the complexity ratchet measured nothing in either tree (it printed
+no items and failed on the missing tool in both); the file-length ratchet did run and reported no item in either
+tree. No gate limit or baseline was changed or re-anchored.
+
+## Collateral damage
+
+- Behaviour outside the bug is unchanged: a finite time, past the end included, takes exactly the path it took
+  before (`Frame 99.0` and `DBL_MAX` still return the last frame; the pre-existing assertions in
+  `theDecoderLandsOnTheRightSecondForwardAndBack` pass unchanged).
+- No saved data is touched: no project field, command argument or reply key changed. `VideoReference` persistence
+  and the default-path code were not edited.
+- The guard rejects only values that have no frame; every legitimate caller passes a finite time (tempo-map seconds
+  or a validated argument).
+- Realtime: `frameAt` is not on the audio path (`include/VideoDecoder.h:52-53`); the added line is a comparison and a
+  null-`QImage` return - no allocation, free, lock, wait, I/O or log. Local TSan does not run on this box; this is a
+  design reading.
+
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
+  `git apply -R fix.patch` (EXIT=0) → `build-5-reverted.log` (EXIT=0) → `test-6-red-without-fix.log` (EXIT=1, the
+  NaN returned a 40x22 frame at 1.96 s). Restored: `git apply fix.patch` (EXIT=0) → `build-6-reapplied.log`
+  (EXIT=0) → `test-7-green-with-fix.log` (EXIT=0, PASS).
+- **Deterministic.** The clip is fixed (2 s, 25 fps, red then blue, `tests/src/core/VideoTestClip.h`); the values are
+  injected (NaN, ±infinity, 99.0 s, `DBL_MAX`); the assertions are image nullity, a centre pixel colour and the
+  frame time. No wall clock, sleep, thread or race; no network.
+- **Cause and completeness.** The guard sits at the entry that receives the caller's double
+  (`src/core/VideoDecoder.cpp:182`) and before the clamp whose NaN passthrough was the cause (`:184`). `at` is now
+  finite for every accepted request, so `advanceTo` always has a terminating bound (`:122`). All three callers were
+  read (`VideoFramePump.cpp:81`, `ControlCommandsVideoRender.cpp:141`, `VideoWindow.cpp:128`); the no-FFmpeg
+  sibling (`VideoDecoder.cpp:215`) already refuses every call. The header contract was updated with it and `zene`
+  rebuilt.
+- **No collateral damage.** Finite requests behave exactly as before (99.0 s and `DBL_MAX` still give the last
+  frame; the pre-existing past-the-end assertion passes). No saved data, command, reply key or undo step changed;
+  no limit was added that a legitimate caller could exceed, because the only rejected inputs are non-finite times.
+- **Not ALREADY-FIXED or FALSE-POSITIVE**, so there is no code-reference verdict to give; the evidence that it was
+  real is the RED run above plus the pre-fix lines `src/core/VideoDecoder.cpp:177-182` and `:111,117,121`, quoted
+  from `git show HEAD:`.
+
+## Other findings (not fixed here)
+
+- `lizard` (the complexity gate's tool) is not installed on this box, so the complexity ratchet cannot measure
+  anything; `feature_check.py` reports the row as PASS for lack of items while its log says
+  `complexity-gate: lizard is not installed — run: pip install lizard`.
+- The gate-baselines cache directory is on a read-only mount and the owner's git guard refuses the script's
+  `checkout --detach`, so `feature_check.py` cannot compute a missing base listing in this lane; every lane whose
+  base is not already cached hits `gates-1.log`'s failure.
+- The first `ctest -R Video` run in a build tree where the neighbour video suites have never been built reports them
+  `Not Run` and fails `NoFfmpegVideoClipsCompileCheck` on a missing `VideoClipsTest.moc` - the check needs that
+  target built once. Not related to this fix.

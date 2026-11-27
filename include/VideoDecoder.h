@@ -73,7 +73,8 @@ public:
 	const VideoProbe& info() const;
 
 	//! The frame showing at @a seconds of the video (clamped into it), scaled to fit @a box with its aspect kept
-	//! (its own size when @a box is empty). A null image when nothing is open or nothing decodes.
+	//! (its own size when @a box is empty). A null image when nothing is open, @a seconds is not finite, or nothing
+	//! decodes.
 	QImage frameAt(double seconds, const QSize& box);
 	//! The time of the frame frameAt() last decoded (-1 before the first).
 	double shownSeconds() const;

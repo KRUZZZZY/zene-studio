@@ -25,6 +25,7 @@
 #include "VideoDecoder.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <QObject>
@@ -174,6 +175,11 @@ QImage VideoDecoder::frameAt(double seconds, const QSize& box)
 {
 	if (!isOpen()) { return QImage(); }
 	Impl& d = *m_impl;
+	// A time that is not a number has no frame, and std::clamp hands the NaN straight back: every comparison the
+	// decode makes with it is false, so no seek is asked for and advanceTo's "past the time asked for" test never
+	// holds - the call would decode to the end of the file. An infinite time goes with it: where the duration is
+	// unknown the request is the only bound the clamp has, so it is refused before the stream is touched.
+	if (!std::isfinite(seconds)) { return QImage(); }
 	const double last = m_info.duration > 0.0 ? m_info.duration - d.frameLength / 2 : seconds;  // unknown length: no clamp
 	const double at = std::clamp(seconds, 0.0, std::max(0.0, last));
 	const bool behind = d.seekFailed || (!d.hasShown ? at > Epsilon : at < d.shownAt - Epsilon);
