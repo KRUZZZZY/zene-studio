@@ -206,6 +206,23 @@ public:
 	//! release/acquire pair (ThreadableJob::queue() / process()), which
 	//! happens after the latch pass in masterMix (D1, mixer concurrency audit).
 	std::atomic<bool> m_muted;
+	//! Control thread: set while a solo is active for a channel the solo muted
+	//! (it was not muted by the user before the solo) whose signal reaches an
+	//! audible channel's sidechain input. Cleared by activateSolo() and
+	//! deactivateSolo().
+	std::atomic<bool> m_soloDetector{false};
+	//! Per-period latch written next to m_muted in Mixer::prepareMasterMix:
+	//! `muted && m_soloDetector`. The channel is processed (so its sidechain
+	//! sends feed a detector) but stays inaudible: m_muted keeps meaning
+	//! "audibly muted" for the direct outs, cue and listen readers.
+	std::atomic<bool> m_detectorOnly{false};
+	//! True when this period's processing is skipped: muted, and not kept alive
+	//! as a solo detector source.
+	bool skipsProcessing() const
+	{
+		return m_muted.load(std::memory_order_relaxed)
+			&& !m_detectorOnly.load(std::memory_order_relaxed);
+	}
 
 	// pointers to other channels that this one sends to
 	MixerRouteVector m_sends;
@@ -259,6 +276,9 @@ public:
 
 	bool requiresProcessing() const override { return true; }
 	void unmuteForSolo();
+	//! Control thread: mark this muted channel, and everything that feeds it
+	//! (regular and sidechain sends), as a solo detector source (m_soloDetector).
+	void keepForSoloDetector();
 	void unmuteSenderForSolo();
 	void unmuteReceiverForSolo();
 
@@ -409,6 +429,9 @@ public:
 	//! Whether the receiver mixes this send this period: switched on, and the sender has signal - or
 	//! a compensated delay line (@a compensate) or a feedback snapshot may still hold some.
 	bool delivers(bool compensate) const;
+	//! A detector-only sender (see MixerChannel::m_detectorOnly) reaches only
+	//! another detector-only channel, never an audible one.
+	bool soloSilenced() const;
 
 	//! PDC (#605): frames of delay this send applies at the receiver so the
 	//! sender's path lands on the receiver's alignment point.
@@ -761,6 +784,9 @@ public:
 	void deactivateSolo();
 	//! 0.5.0 L08 (MX-029): additive solo - every soloed channel is heard (MixerStrip.cpp).
 	void applyAdditiveSolo();
+	//! Keep the sidechain sources of every audible channel processing under solo
+	//! so its detector still gets signal (they stay inaudible).
+	void keepSidechainSourcesForSolo();
 
 	// ---- VCA / mix-and-edit groups (#622) ----
 
