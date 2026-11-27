@@ -1,50 +1,78 @@
 FIXED
 
-# cluster new-p14-239: Replace mode repeated a linear search per existing note
+# cluster new-p14-239: Replace mode repeated a linear search for every existing note
 
 ## Verdict: REAL
-Before: `src/core/RecordOptions.cpp` `replaceOverlapped` ran `std::find` over the `std::vector<int> beforePass` for every existing clip note, for every recorded note (recorded x existing x before-pass), on the UI thread. Callers: `src/core/MidiTakeRecorder.cpp:76-92` (`replaceUnder`, one call per recorded note) and `src/gui/editors/PianoRoll.cpp:4640` (`PianoRoll::replaceOverlapped`, one call per recorded note, `m_notesBeforePass` a vector).
+Before the fix, `recordoptions::replaceOverlapped` (`src/core/RecordOptions.cpp`, the vector form at :187) ran
+`std::find` over the `std::vector<int>` of before-pass note ids for EVERY note of the clip, on every call, and
+both callers call it once per recorded note:
+- `replaceUnder` (`src/core/MidiTakeRecorder.cpp:77-93`), run from `MidiTakeRecorder::commitPlain` on
+  transport stop, under `Engine::audioEngine()->requestChangesGuard()` (`MidiTakeRecorder.cpp:318`), so the
+  audio engine is held for the whole erase, not only the UI thread;
+- `PianoRoll::finishRecordNote` -> `PianoRoll::replaceOverlapped` (`src/gui/editors/PianoRoll.cpp:4640`) with
+  `m_notesBeforePass` collected by `notePassStart` (`PianoRoll.cpp:4631`).
+Cost: recorded notes x clip notes x before-pass ids. Measured by the regression tests' counter with the fix
+reversed: 57,990 ids compared for 3 recorded notes over a 200-note clip (MIDI take commit), 58,670 in the piano
+roll, 21,573,400 for 400 direct calls over a 400-note clip.
 
-## Fix
-- `include/RecordOptions.h`: new overload `replaceOverlapped(MidiClip*, const Note&, const std::unordered_set<int>&)`; the vector overload remains and wraps it (same behaviour for existing callers, builds the set per call).
-- `src/core/RecordOptions.cpp`: the set overload does O(1) membership and tests the cheap time overlap first.
-- `MidiTakeRecorder.cpp` `replaceUnder` builds the id set once per clip; `PianoRoll.h/.cpp` `m_notesBeforePass` is now an `unordered_set<int>` filled in `notePassStart`.
-- Semantics unchanged: Replace erases overlapped before-pass notes at any pitch, notes only; Overdub and null clip return 0. No audio-thread code touched, no commands added, no saved data touched.
-- `tests/upstream-modifications.txt`: entries for `include/PianoRoll.h` and `src/gui/editors/PianoRoll.cpp`.
+## Fix (`fix.patch`: include/PianoRoll.h, include/RecordOptions.h, src/core/MidiTakeRecorder.cpp, src/core/RecordOptions.cpp, src/gui/editors/PianoRoll.cpp)
+- `include/RecordOptions.h:105` / `src/core/RecordOptions.cpp:194`: new overload taking the ids as a
+  `std::unordered_set<int>`; it tests the cheap time overlap first and only then looks the id up (O(1)).
+  The vector overload stays (API kept for any caller) and builds the set once per call, then delegates.
+- `MidiTakeRecorder.cpp` `replaceUnder` builds the id set once per earlier clip; `PianoRoll.h`
+  `m_notesBeforePass` is an `unordered_set<int>` filled once in `notePassStart`.
+- Semantics unchanged: Replace erases overlapped before-pass notes at any pitch, notes only; Overdub and a
+  null clip answer 0. No audio-thread code path, saved data, project format, undo step or control command
+  changes. Every caller of `replaceOverlapped` (the two above and RecordingPassTest) checked with fff.
 
-## Regression test
-`tests/src/core/RecordingPassTest.cpp` `replaceWithAPrebuiltIdSetErasesTheSameNotes`: 400 existing notes, 400 recorded notes each overlapping one, a pass note outside the set survives, Overdub/null return 0, vector overload agrees. No timing.
-Honest limit: without the fix the red is a build failure (the set overload does not exist: `invalid initialization of reference of type 'const std::vector<int>&' from expression of type 'std::unordered_set<int>'`), not a runtime assertion. A runtime complexity assertion would need a wall-clock measurement, which is not allowed. The cost reduction itself (one set per pass instead of per-id linear scans) is by construction, not measured.
+## Test seam (not part of fix.patch, present in both red and green trees)
+`recordoptions::beforePassIdsExamined()` (`include/RecordOptions.h:106-111`, `src/core/RecordOptions.cpp:54-59,
+:211-216`): a relaxed atomic counter of before-pass ids examined (each id `std::find` compared before the fix;
+each id a set is built from and one per hash lookup after it). It is compiled only under `LMMS_TESTING`, the
+repository's test-seam define (tests/CMakeLists.txt:13 puts it on lmmsobjs only when BUILD_TESTING; the test
+loop adds it per test); in a shipping build `countExamined` is an empty function. It lets the tests bound the
+erase's WORK deterministically, without a clock. Round 3 was sent back because the old test called the new
+set overload and so could not compile with the fix reversed; the tests now use only API present in both trees
+(the vector overload, the counter, and the real recorder / piano-roll paths).
 
-## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-239.r1/logs)
-- GREEN: `cmake --build build --target zene RecordingPassTest -j4 > build-1.log` EXIT=0; `ctest -R RecordingPass` (build/tests) > test-1.log EXIT=0, 1/1 passed.
-- 4b RED: `git diff -- include src > fix.patch && git apply -R fix.patch` EXIT=0; `cmake --build build --target RecordingPassTest -j4 > build-red.log` EXIT=2 (compile error above). The `ctest` that followed (test-red.log, EXIT=0) ran the stale previous binary and is not evidence.
-- 4b GREEN: `git apply fix.patch` EXIT=0; build > build-2.log EXIT=0; `ctest -R RecordingPass` > test-2.log EXIT=0, passed.
-- Family: built `zene PianoRollRecordTest MidiTakeRecordTest RecordingPassTest` (build-3.log; the full-build guard refuses non-named builds, and `ControlMidiTakeRecord`/`SessionArrangementRecordTest` are not make targets, so `make` stopped after building the others). test-3.log: RecordingPassTest, PianoRollRecordTest, MidiTakeRecordTest, ControlMidiTakeRecordSelfTest passed; ControlMidiTakeRecord skipped; SessionArrangementRecordTest not run (no executable; unrelated to this change, not built).
-- Gates: `python3 .../feature_check.py <worktree> > gates.log` EXIT=0, RESULT: PASS (all 8 PASS).
+## Regression tests (deterministic: no clock, sleeps, threads or randomness)
+- `tests/src/core/MidiTakeReplaceCostTest.cpp` `replaceOverADenseClipLooksUpEachEarlierNoteOnce` (new file,
+  split out of MidiTakeRecordTest.cpp for the file-length gate): 200 notes in an earlier clip, Replace mode,
+  arm, `transport.record`, three live notes through `InstrumentTrack::processInEvent`, `transport.stop`
+  (commit -> `replaceUnder`). Asserts the exact surviving notes and ids examined <= 200.
+- `tests/src/gui/PianoRollRecordTest.cpp` `replaceOverADenseClipLooksUpEachEarlierNoteOnce`: the real
+  PianoRollWindow offscreen, 200 notes in the clip, Replace mode, `record()`, three notes through the
+  track's `midiNoteOn`/`midiNoteOff`. Asserts the exact surviving and recorded notes and ids examined <= 200.
+  With `ZENE_PROOF_SCREENSHOT=<png>` set it also writes the roll through the `window.screenshot` control
+  command (off by default).
+- `tests/src/core/RecordingPassTest.cpp` `replaceOnABigClipExaminesIdsLinearlyPerCall` (round 1's test
+  rewritten onto the vector API): 400 direct calls over a 400-note clip; exact erase and ids examined
+  <= 400 x 801 (linear per call).
+
+## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-239.r4/logs)
+fix.patch = `git diff -- include/PianoRoll.h include/RecordOptions.h src/core/MidiTakeRecorder.cpp src/core/RecordOptions.cpp src/gui/editors/PianoRoll.cpp > fix.patch` (index held the red tree: pre-fix code + seam).
+- GREEN: `cmake --build build --target zene RecordingPassTest MidiTakeRecordTest MidiTakeReplaceCostTest PianoRollRecordTest -j4 > build-green-5.log` EXIT=0;
+  `cd build/tests && ctest -R "RecordingPassTest|MidiTakeRecordTest|MidiTakeReplaceCostTest|PianoRollRecordTest|ControlMidiTakeRecordSelfTest" --output-on-failure > test-green-5.log` EXIT=0, 100% tests passed out of 5.
+- 4b RED: `git apply -R fix.patch` EXIT=0; `cmake --build build --target zene RecordingPassTest MidiTakeReplaceCostTest PianoRollRecordTest -j4 > build-red-5.log` EXIT=0 (the tests compile without the fix);
+  `ctest -R "RecordingPassTest|MidiTakeReplaceCostTest|PianoRollRecordTest" --output-on-failure > test-red-5.log` EXIT=8, 3 of 3 failed, each on its work bound:
+  - `RecordingPassTest.cpp(213)`: before-pass ids examined: 21573400, bound 320400
+  - `PianoRollRecordTest.cpp(237)`: before-pass ids examined: 58670, bound 200
+  - `MidiTakeReplaceCostTest.cpp(214)`: before-pass ids examined: 57990, bound 200
+- 4b GREEN: `git apply fix.patch` EXIT=0; same build > build-green-6.log EXIT=0; same ctest > test-green-6.log EXIT=0, 100% tests passed out of 3. `git diff -- <product files>` afterwards is byte-identical to fix.patch.
+- Earlier identical cycles: test-red-2.log / test-red-3.log EXIT=8 (same three bounds, the cost test then still in MidiTakeRecordTest), test-green-2/-4.log EXIT=0.
+- Screenshot: `ZENE_PROOF_SCREENSHOT=<logs>/piano-roll-replace-pass.png build/tests/PianoRollRecordTest replaceOverADenseClipLooksUpEachEarlierNoteOnce > shot-1.log` EXIT=0 (built from the fixed tree, build-green-3.log EXIT=0); `sha256sum` > sha256.log: a86546be0f23f41c56f5e6b0f813b6ac00e8b3c9ea91f6176401cc475d049b9b. 1200x700 PNG; I viewed it: the 200-note staircase with three gaps where the recorded notes (keys 70/72/74) erased the overlapped notes, the gaps also visible across all pitches in the velocity lane.
+  Why not the socket harness (tests/control_socket_harness.py): no control command injects live MIDI (searched src/ for processInEvent / midiNoteOn callers among ControlCommands*: none), and this box has no ALSA sequencer (`ls /dev/snd/seq`: No such file or directory), so a socket-driven Replace pass cannot be recorded here. The GUI test harness drives the real pass and calls the same `window.screenshot` handler.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-3.log` EXIT=0, RESULT: PASS (8/8; gates-1.log had failed file-length on MidiTakeRecordTest.cpp, fixed by the split).
+
+## Delegation
+Delegation: Sonnet wrote the three seam-bounded tests against the red tree (build-red-1/test-red-1) and later split the MIDI-take test into MidiTakeReplaceCostTest.cpp with its CMake/fork-sources/all-sources/upstream-modifications registration (build-move-2, test-move-1). Haiku searched the control surface for MIDI-injection commands, and ran the green / reversed / restored build-test cycles, the screenshot run and the gates (logs -2, -3/-4, -5/-6, gates-1/-3). DeepSeek was given the last cycle but its sandbox mounts the log folder read-only, so it ran nothing and changed nothing. I designed the seam and the fix split, wrote the product code and the screenshot hook, checked every log cited here, and committed.
+
+## Self-check
+- Red/green: the same three tests compile and FAIL with fix.patch reversed (test-red-5.log EXIT=8, failures only on the work bounds above) and PASS with it applied (test-green-6.log EXIT=0).
+- Deterministic: counts, not time; fixed note layouts; transport advanced by `renderNextPeriod` / `setPlayPos`.
+- Complete: both product callers use the set built once per pass; the vector overload is linear per call.
+- Realtime: the commit already runs under requestChangesGuard on the UI thread; the change removes work there. The counter is one relaxed atomic add, only in LMMS_TESTING builds.
+- No collateral: no format, saved-data, command, undo or limit change; MidiTakeRecordTest, ControlMidiTakeRecordSelfTest and all of RecordingPassTest / PianoRollRecordTest pass (test-green-5.log).
 
 ## Other findings
 None.
-
-Delegation: Haiku ran the first green build and `ctest -R RecordingPass` (build-1/test-1); I verified the result in test-1.log. All red/green revert runs and gates I ran myself.
-
-## Self-check
-- Red/green: with `fix.patch` (include/ + src/) reverted, `cmake --build build --target RecordingPassTest` EXIT=2 (build-red.log: no unordered_set overload); with it applied, build EXIT=0 and `ctest -R RecordingPass` EXIT=0 (test-2.log). The red is a compile failure, not a runtime assertion, as stated above.
-- Deterministic: no timing, sleeps, threads or randomness; fixed note positions/ids, the mode set via `recordoptions::setOptions`.
-- Complete: both callers of `replaceOverlapped` (`MidiTakeRecorder.cpp` `replaceUnder`, `PianoRoll.cpp` `PianoRoll::replaceOverlapped`/`notePassStart`) now use the set; the only other user of the vector form is the existing test, which still compiles and passes via the retained vector overload. `m_notesBeforePass` has no other uses (fff search: PianoRoll.cpp:4633-4644 only).
-- No collateral damage: no saved-data, project-format or limit change; erase semantics identical (Replace only, any pitch, notes only; Overdub/null clip -> 0). PianoRollRecordTest and MidiTakeRecordTest pass (test-3.log).
-- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
-
-## Round 2 (reviewer: proof needed a GUI-harness screenshot, since src/gui/editors/PianoRoll.cpp changed)
-Logs: /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-239.r2/logs
-- Screenshot: a scratch script (shot.py, in the log folder, not the repo) starts `build/zene` offscreen through tests/control_socket_harness.py, adds a 48-note clip, opens it in the note editor (`window.note_editor_set`) and calls `window.screenshot` -> `piano-roll-replace-set.png` (1600x1000), sha256 2b0aa051a3f53355567d172ea3e06c4654e17cda42036829ff010eb7474b4426; script EXIT=0 (shot-1.log). The binary was built with the fix (build-green.log, EXIT=0). The picture shows the piano roll that owns `m_notesBeforePass`; it does not itself exercise the recording path (that needs live MIDI input), which is covered by PianoRollRecordTest/RecordingPassTest.
-- Re-proved red/green into this folder: `git diff HEAD~2 HEAD -- include src > fix.patch` + `git apply -R` EXIT=0; `cmake --build build --target RecordingPassTest -j4 > build-red.log` BUILD_EXIT=2 (error: invalid initialization of reference of type 'const std::vector<int>&' from expression of type 'std::unordered_set<int>', RecordingPassTest.cpp:208); `git apply fix.patch` EXIT=0, working tree clean; `cmake --build build --target zene RecordingPassTest -j4 > build-green.log` EXIT=0; `ctest -R RecordingPass` (build/tests) > test-green.log EXIT=0, 1/1 passed.
-- No product code changed in round 2.
-- Delegation (round 2): Haiku ran the revert/build/restore/green sequence above; I checked build-red.log, test-green.log and `git status` (clean) myself.
-
-## Round 3 (submit check: the screenshot artifact carried an extra `command` key the proof schema refuses)
-Logs: /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-239.r3/logs. No product code or test changed in round 3; HEAD differs from f125e5aa62 only in this report.
-- Screenshot retaken against the current `build/zene` (built from f125e5aa62's product code): `python3 <r3 logs>/shot.py build/zene <r3 logs> > shot-1.log` EXIT=0. The script (scratch, in the log folder, a copy of round 2's) starts `build/zene` offscreen via tests/control_socket_harness.py, then over the control socket runs `track.add` (instrument "Keys"), `clip.add`, `note.add_many` (48 notes), `window.note_editor_set` (opens the clip in the note editor / piano roll) and `window.screenshot` -> `piano-roll-replace-set.png` (1600x1000). `sha256sum piano-roll-replace-set.png > sha256.log` EXIT=0: 496dde0a1a70ed44d4498b99f47d741a4e5a2e95240a9f41f70180c746d7f284. I viewed the image: the Note Editor shows the 48-note clip.
-- proof.json now uses only unit, worktree, commit (f125e5aa62, the commit holding the tested product code), claim and artifacts (regression-test, state-sequence ["Mode::Replace", "Mode::Overdub", "default options"], screenshot {kind, path, sha256}); how the screenshot was made is described here, not in the manifest.
-- Red/green evidence is unchanged from round 2 (build-red.log BUILD_EXIT=2, test-green.log EXIT=0, in the r2 log folder); not re-run in round 3 because no code changed.
-- Delegation (round 3): none. The round was a diagnostic checkpoint (rerun one script, write a manifest, append prose), smaller than writing a subagent request.

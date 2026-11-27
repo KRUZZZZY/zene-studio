@@ -24,6 +24,7 @@
 #ifndef LMMS_RECORD_OPTIONS_H
 #define LMMS_RECORD_OPTIONS_H
 
+#include <cstdint>
 #include <memory>
 #include <unordered_set>
 #include <vector>
@@ -102,6 +103,12 @@ LMMS_EXPORT int replaceOverlapped(MidiClip* clip, const Note& recorded, const st
 //! The same erase with the before-pass ids already in a hash set: a pass that erases for many recorded notes
 //! builds the set once and each note costs one pass over the clip with O(1) membership checks.
 LMMS_EXPORT int replaceOverlapped(MidiClip* clip, const Note& recorded, const std::unordered_set<int>& beforePass);
+#ifdef LMMS_TESTING
+//! Test seam (new-p14-239): how many before-pass ids replaceOverlapped has examined since the program started -
+//! every id a search compared or a set was built from, one per hash lookup. A test bounds the erase's work by
+//! it without a clock. Any thread; never reset.
+LMMS_EXPORT std::uint64_t beforePassIdsExamined();
+#endif
 
 //! Before a recording pass starts: seek back and open the capture gate at the play position. Answers
 //! that position (where Stop returns to), or -1 when there is no count-in or pre-roll.

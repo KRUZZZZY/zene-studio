@@ -6156,3 +6156,4 @@ src/tracks/SampleTrack.cpp	cluster 3503: a pattern-store pass whose seek lands a
 tests/CMakeLists.txt	cluster 3503: register SamplePatternPassWindowTest, the pattern-pass empty-window regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 include/PianoRoll.h	cluster new-p14-239: m_notesBeforePass is an unordered_set<int> so Replace-mode recording checks before-pass membership in O(1) per existing note.
 src/gui/editors/PianoRoll.cpp	cluster new-p14-239: notePassStart fills the unordered_set of before-pass note ids that replaceOverlapped now takes.
+tests/CMakeLists.txt	cluster new-p14-239: registers MidiTakeReplaceCostTest (headless Qt platform), the Replace-cost regression moved out of MidiTakeRecordTest.
