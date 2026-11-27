@@ -52,6 +52,7 @@
 #include "InstrumentFunctions.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -296,6 +297,72 @@ private slots:
 			{QStringLiteral("command"), QStringLiteral("note.transpose")}, {QStringLiteral("args"), QJsonObject{}}}).errorKind,
 			ControlErrorKind::InvalidArgs);  // 'semitones' is required
 		QCOMPARE(keysOf(a), (QList<int>{60}));
+	}
+
+	//! Cluster 4805: a clip the command REFUSES (note.scale moving notes past MaxSongLength) used to be
+	//! skipped while the clips before it kept their edit, and the batch still answered ok. The batch is
+	//! all or nothing: the refusal is returned, every clip is as it was, and so is the undo/redo history.
+	void aRefusedClipRollsTheWholeBatchBack()
+	{
+		MidiClip* fits = clipWith(0, {60, 62});  // notes at 24 and 48: x2 about 24 stays far inside the song
+		MidiClip* tooLong = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(192)));
+		tooLong->addNote(Note(TimePos(24), TimePos(MaxSongLength - 30), 60), false);  // x2 length ends past the song
+		tooLong->rearrangeAllNotes();
+		const auto positions = [](const MidiClip* clip) {
+			QList<int> out;
+			for (const Note* note : clip->notes()) { out << note->pos().getTicks() << note->length().getTicks(); }
+			return out;
+		};
+		const QList<int> fitsBefore = positions(fits);
+		const QList<int> tooLongBefore = positions(tooLong);
+
+		// A redo step in place, so the rollback has history to leave alone.
+		QVERIFY(run(QStringLiteral("note.transpose"), {{QStringLiteral("clip"), control::clipIdOf(fits)}, {QStringLiteral("semitones"), 1}}).ok);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		ProjectJournal* journal = Engine::projectJournal();
+		const int undoDepth = journal->undoDepth();
+		const int redoDepth = journal->redoDepth();
+		QVERIFY(redoDepth > 0);
+		const int recorded = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size();
+
+		for (const bool fitsFirst : {true, false})
+		{
+			const QJsonArray clips = fitsFirst ? QJsonArray{control::clipIdOf(fits), control::clipIdOf(tooLong)}
+				: QJsonArray{control::clipIdOf(tooLong), control::clipIdOf(fits)};
+			const ControlResult done = run(QStringLiteral("note.across"), {{QStringLiteral("clips"), clips},
+				{QStringLiteral("command"), QStringLiteral("note.scale")}, {QStringLiteral("args"), QJsonObject{
+					{QStringLiteral("scope"), QStringLiteral("clip")}, {QStringLiteral("time_factor"), 2.0}}}});
+			QVERIFY2(!done.ok, "a refused clip still let the batch succeed");
+			QCOMPARE(done.errorKind, ControlErrorKind::InvalidArgs);
+			QCOMPARE(positions(fits), fitsBefore);
+			QCOMPARE(positions(tooLong), tooLongBefore);
+			QCOMPARE(journal->undoDepth(), undoDepth);
+			QCOMPARE(journal->redoDepth(), redoDepth);
+			QCOMPARE(run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray().size(), recorded);
+		}
+
+		// The same batch over the clip that fits is a real edit with ONE undo step.
+		const ControlResult ok = run(QStringLiteral("note.across"), {{QStringLiteral("clips"), QJsonArray{control::clipIdOf(fits)}},
+			{QStringLiteral("command"), QStringLiteral("note.scale")}, {QStringLiteral("args"), QJsonObject{
+				{QStringLiteral("scope"), QStringLiteral("clip")}, {QStringLiteral("time_factor"), 2.0}}}});
+		QVERIFY2(ok.ok, qPrintable(ok.errorMessage));
+		QVERIFY(positions(fits) != fitsBefore);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(positions(fits), fitsBefore);
+	}
+
+	//! Cluster 4805 guard: a clip with nothing to do (an empty clip answers Refused 'has no notes') is still
+	//! reported and skipped, not a reason to refuse the clips that do have notes.
+	void anEmptyClipIsStillSkippedNotFatal()
+	{
+		MidiClip* notes = clipWith(0, {60});
+		MidiClip* empty = dynamic_cast<MidiClip*>(m_track->createClip(TimePos(192)));
+		const ControlResult done = run(QStringLiteral("note.across"), {{QStringLiteral("clips"),
+			QJsonArray{control::clipIdOf(empty), control::clipIdOf(notes)}}, {QStringLiteral("command"), QStringLiteral("note.transpose")},
+			{QStringLiteral("args"), QJsonObject{{QStringLiteral("semitones"), 2}}}});
+		QVERIFY2(done.ok, qPrintable(done.errorMessage));
+		QCOMPARE(done.result.value(QStringLiteral("edited")).toInt(), 1);
+		QCOMPARE(keysOf(notes), (QList<int>{62}));
 	}
 
 	void chordStackingRejectsTheFirstKeyPastTheRange()
