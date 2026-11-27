@@ -29,7 +29,7 @@ receives a wrapped end.
   APPLIED - `FAIL! : ArrangementModesTest::aMoveWhoseDestinationEndWrapsTheTickRangeIsRefused() '!refused.ok' returned
   FALSE`. The new slot then also observed the start moved to 192.
 - Reachability: no command builds such a clip (`clip.add` and `clip.resize` bound `length` to `1..MaxSongLength`,
-  `src/core/ControlCommandsClip.cpp:105` and `:265`); it comes from a hand-edited or corrupt project file - the same
+  `src/core/ControlCommandsClip.cpp:98` and `:262`); it comes from a hand-edited or corrupt project file - the same
   case the sibling `note.move` overflow was fixed for (`docs/qwen-fixes-2026-10/cluster-new-p8-29.md`; guard at
   `src/core/ControlCommandsNotes.cpp:269-275`). Real; not reachable from a well-formed project.
 
@@ -182,6 +182,6 @@ loaded!"`. The plugin simply was not built in this tree; `cmake --build build --
 - The GUI drop path computes the same span from the clip's current end (`src/gui/ArrangerEditPreview.cpp:140`,
   `src/gui/clips/ClipView.cpp:1098`) and would show the same wrapped preview for a corrupt clip. Not fixed: it is
   outside this finding, and it changes no data (the drop itself goes through `arrangement::afterUserMove`).
-- `clip.resize` (`src/core/ControlCommandsClip.cpp:265`) sets a length with no end check, so a clip whose start is near
+- `clip.resize` (`src/core/ControlCommandsClip.cpp:262` schema, `:279` the `changeLength`) sets a length with no end check, so a clip whose start is near
   `tick_t::max()` (corrupt project) can be resized to end past the representable range. Not fixed here: it computes no
   destination end and does not feed the overlap detection.
