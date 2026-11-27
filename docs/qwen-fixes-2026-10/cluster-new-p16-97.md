@@ -50,7 +50,7 @@ connect(m_timer, &QTimer::timeout, this, [this] {
 
 ## Regression test
 
-`tests/src/gui/TrackIconsLevelBarTest.cpp:252-287`, slot `aNonFiniteSampleNeverLatchesTheMeter`, added next to
+`tests/src/gui/TrackIconsLevelBarTest.cpp:252-285`, slot `aNonFiniteSampleNeverLatchesTheMeter`, added next to
 `theTooltipReadsTheLevelInDecibelsWhenItOpens`. It injects `+inf` for one poll, then a NaN, then `0`, and asserts the
 bar's bottom pixel stays at `pal.control`, the tooltip never contains `inf` or `nan`, and the reading becomes
 `Send: < -60 dB`. It uses the file's existing QTRY/QHelpEvent harness; the poll counter is the observable.
@@ -74,7 +74,11 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-97.r1/logs`
 | 11 | `cd build/tests && ctest -R TrackIconsLevelBarTest -V` | `test-4-green-reapplied.log` | **0** |
 | 12 | `FEATURE_CHECK_LOG_DIR=.../logs/gates python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 |
 | 13 | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene .../logs/shots` | `gui-screenshot.log` | 0 |
-| 14 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-97` (before the commit) | `submit-1-precheck.log` | 1 |
+| 14 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-97` (after the commit) | `submit-2.log` | **0** |
+
+The completion check (`submit-2.log`) prints `RESULT: PASS - submit` with every row `PASS`: commits on the branch,
+working tree clean, report, tests added or changed, gates. An earlier run before the commit existed
+(`submit-1-precheck.log`, `EXIT=1`) is what its five pre-commit FAILs refer to; all five are `PASS` in `submit-2.log`.
 
 The failure at #2 was, verbatim from `test-1-red.log`:
 
