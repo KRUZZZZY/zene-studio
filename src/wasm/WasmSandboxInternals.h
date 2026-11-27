@@ -242,8 +242,31 @@ struct WasmSandbox::Impl
 		}
 	}
 
+	//! Whether @a func has the type the ABI fixes for process(): four parameters
+	//! (i32, i32, i32, f32) and one i32 result. The name alone is not enough -
+	//! wasmtime refuses a mismatched call at call time, so a wrongly typed export
+	//! would load as ready and then fail its first block.
+	bool hasAbiProcessType(wasmtime_func_t& func) const
+	{
+		wasm_functype_t* type = wasmtime_func_type(context, &func);
+		if (type == nullptr) { return false; }
+		const wasm_valtype_vec_t* params = wasm_functype_params(type);
+		const wasm_valtype_vec_t* results = wasm_functype_results(type);
+		static const wasm_valkind_t expected[4] = {WASM_I32, WASM_I32, WASM_I32,
+			WASM_F32};
+		bool matches = params->size == 4 && results->size == 1
+			&& wasm_valtype_kind(results->data[0]) == WASM_I32;
+		for (std::size_t i = 0; matches && i < 4; ++i)
+		{
+			matches = wasm_valtype_kind(params->data[i]) == expected[i];
+		}
+		wasm_functype_delete(type);
+		return matches;
+	}
+
 	//! Read the memory and process exports; false (with @a error) when a module
-	//! exporting process() does not export linear memory.
+	//! exporting process() does not export linear memory or exports process()
+	//! with a type other than the ABI's.
 	bool readExports(std::string* error)
 	{
 		wasmtime_extern_t memoryExport;
@@ -256,6 +279,12 @@ struct WasmSandbox::Impl
 		if (exportGet(abi::processExport, processExport)
 			&& processExport.kind == WASMTIME_EXTERN_FUNC)
 		{
+			if (!hasAbiProcessType(processExport.of.func))
+			{
+				*error = "module exports process() with a type other than "
+					"(i32, i32, i32, f32) -> i32";
+				return false;
+			}
 			process = processExport.of.func;
 			hasProcess = true;
 		}
