@@ -145,6 +145,14 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktr
 
 ## Self-check
 
+The pre-submit check (`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+<worktree> new-p15-192`) exited **0** with `RESULT: PASS - submit` on the tree this report is committed
+with (`logs/submit-1.log`, EXIT=0). Its five `ASK` items map to the answers below:
+ask 1 (the test fails without the product change) -> A1, ask 2 (determinism) -> A2, ask 3 (cause and
+completeness) -> A3, ask 4 (collateral damage) -> A4, ask 5 (evidence only required for an
+ALREADY-FIXED/FALSE-POSITIVE verdict) -> not applicable, the verdict is FIXED; the verdict evidence is
+A8. The gate table is `logs/gate-1.log` (EXIT=0, `RESULT: PASS`).
+
 **A1. The regression test FAILS without the product change and PASSES with it (step 4b, exit codes).**
 On this branch and in this session: `git diff -- include/SessionAudioRecorder.h
 src/core/SessionAudioRecorder.cpp > logs/fix.patch` exited **0** and wrote 79 lines;
