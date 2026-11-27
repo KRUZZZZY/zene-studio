@@ -230,11 +230,11 @@ bool readRoutes(const QDomElement& node, QList<ModulationRoute>* routes)
 bool loadModulator(const QDomElement& node, ModulationLayer* layer)
 {
 	ModulatorSource source = readSource(node);
-	// A phase, an attack or a flag that is present and is not a valid value is a corrupt
-	// block, refused here rather than repaired to a value nobody authored.
-	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)
-		|| !floatAttribute(node, QStringLiteral("attack"), 0.1f, &source.attack)) { return false; }
-	// A numeric attack keeps boundedValue()'s clamp to 0..1; anything else was refused above.
+	// Refuse invalid phases, flags and envelope attacks rather than inventing values.
+	if (!readSourcePhase(node, &source) || !readSourceFlags(node, &source)) { return false; }
+	if (source.shape == ModulationShape::Envelope) { if (!floatAttribute(node, QStringLiteral("attack"), 0.1f, &source.attack)) { return false; } }
+	else { source.attack = boundedValue(node.attribute(QStringLiteral("attack"), QStringLiteral("0.1")), 0.f, 0.1f); }
+	// A numeric attack keeps boundedValue()'s clamp to 0..1.
 	source.attack = std::clamp(source.attack, 0.f, 1.f);
 	if (!layer->validSource(source, nullptr)) { return false; }
 	// MX-118: a formula that no longer compiles loads as an empty one (the modulator reads 0).

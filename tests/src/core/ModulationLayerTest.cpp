@@ -516,6 +516,23 @@ private slots:
 		QCOMPARE(unchanged.modulator(0)->routes.front().depth, 0.0f);
 	}
 
+	void unusedAttackDoesNotRejectOtherShapes()
+	{
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+		modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Sine"));
+		modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		modulator.setAttribute(QStringLiteral("attack"), QStringLiteral("bad"));
+		root.appendChild(modulator);
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), 1);
+		QCOMPARE(layer.modulator(0)->source.attack, 0.0f);
+	}
+
 	//! A boolean attribute that is present and is not "0" or "1" is a corrupt
 	//! block. toInt() != 0 read "bad" as false, so a modulator with active="bad"
 	//! loaded and drove nothing; unipolar, pervoice and persample failed the same way.
