@@ -142,22 +142,23 @@ definition split; `zene` and the test binary that links it were rebuilt.
    resulting `int`. The only seam is the attribute value, injected directly; the class's existing
    `Engine::init` setup is unchanged and no other test state is touched.
 3. **The fix is at the cause and complete.** `latency-override` is read in exactly one place — grep over
-   the worktree finds the attribute name only at `src/core/DeviceOptions.cpp:44` (the key) and the read
-   that now calls `latencyOverrideOf()`; its only caller is `Effect::loadSettings`
+   the worktree finds the attribute name only at `src/core/DeviceOptions.cpp:44` (the key), `:139` (the
+   read that now calls `latencyOverrideOf()`) and `:124` (the save); its only caller is `Effect::loadSettings`
    (`src/core/Effect.cpp:188`), which is how a project, a device-state document
    (`plugin.state_load` / `plugin.preset_load`) and a chain preset restore a device, so every path in
    goes through the clamp. The sibling path into the same option, the `plugin.options` command
    (`src/core/ControlCommandsDeviceParams.cpp:186`), is schema-bound to `[-1, 1 << 20]` at line 449
    before the handler runs, so it can never store a value outside the range the file path now clamps
    into — the two agree. The wider type the value flows into stays `int` inside
-   `SharedOption<int>` (unchanged, atomic); `Effect::compensatedLatencyFrames` and
-   `EffectChain::refreshLatency` take an `int`, and the clamped value is inside that range.
+   `SharedOption<int>` (unchanged, atomic); `Effect::compensatedLatencyFrames()`
+   (`include/Effect.h:309-315`) reads it as an `int` and falls back to `latencyFrames()`, and the clamp
+   keeps the stored value inside the range that reader already handles.
 4. **No collateral damage.** In-range values keep loading as before (`0`, `512`, `-1`, `1048576` are
    asserted), text that is not a whole number still reads as `-1`, an absent attribute still reads as
    the default, and only values *above* `INT_MAX` (and above the wider type) change, from "override
    dropped" to "clamped to the top of the range" — which is what the header documents and what a saved
    project can never contain (the save path writes a stored `int` inside `[0, MaxLatencyOverride]`,
-   `src/core/DeviceOptions.cpp:119`). The command path cannot exceed the range (schema, above), so no
+   `src/core/DeviceOptions.cpp:124`). The command path cannot exceed the range (schema, above), so no
    legitimate caller is rejected. The device-options, effect and project-load tests still pass
    (`test-3-family` / `test-6-family-final`: 5/5, EXIT 0).
 5. **ALREADY-FIXED / FALSE-POSITIVE reference:** not applicable — the verdict is FIXED, and the RED
