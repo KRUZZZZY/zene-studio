@@ -346,6 +346,29 @@ private slots:
 		QCOMPARE(m_dialog->view()->from(), Rate / 4);
 	}
 
+	//! The clock's three shapes: only a larger part leading a smaller one bounds it. A bare number
+	//! is seconds of any size, "m:ss" bounds the seconds, and "h:mm:ss" bounds both the minutes and
+	//! the seconds. The helpers that read each shape must keep exactly that.
+	void clockShapesReadAsBefore()
+	{
+		using samplerange::Unit;
+		const samplerange::Context ctx{Rate, 0};
+		qint64 frame = 0;
+		QVERIFY(samplerange::frameFromText(QStringLiteral("90"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{90} * Rate);  // a bare number is seconds, not a clock
+		QVERIFY(samplerange::frameFromText(QStringLiteral("61"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{61} * Rate);
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:75"), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:75:00"), ctx, Unit::Time, &frame));
+		QVERIFY(!samplerange::frameFromText(QStringLiteral("1:00:75"), ctx, Unit::Time, &frame));
+		QVERIFY(samplerange::frameFromText(QStringLiteral("1:30"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{90} * Rate);
+		QVERIFY(samplerange::frameFromText(QStringLiteral("1:02:03"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{3723} * Rate);
+		QVERIFY(samplerange::frameFromText(QStringLiteral("0:00.250"), ctx, Unit::Time, &frame));
+		QCOMPARE(frame, qint64{Rate / 4});
+	}
+
 	void firstShiftClickEditsOnlyTheClickedSample()
 	{
 		Graph graph(nullptr, Graph::Style::Bar, 104, 100);

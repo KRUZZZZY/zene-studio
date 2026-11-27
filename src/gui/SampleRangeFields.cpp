@@ -127,25 +127,61 @@ bool framesFrom(const QString& text, qint64* frame)
 	return true;
 }
 
+//! @a text as a number of seconds; false when it is not one.
+bool parseSeconds(const QString& text, double* seconds)
+{
+	bool ok = false;
+	const double value = text.toDouble(&ok);
+	if (!ok) { return false; }
+	*seconds = value;
+	return true;
+}
+
+//! Group @a group of @a match into @a seconds; true for an absent group (@a seconds kept).
+bool groupSeconds(const QRegularExpressionMatch& match, int group, double* seconds)
+{
+	if (match.capturedStart(group) < 0) { return true; }
+	return parseSeconds(match.captured(group), seconds);
+}
+
+//! "h:mm:ss": the hours lead, so the minutes and the seconds after them stay under 60.
+bool hoursMinutesSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	double h = 0.0;
+	double m = 0.0;
+	double s = 0.0;
+	if (!groupSeconds(match, 1, &h) || !groupSeconds(match, 2, &m) || !groupSeconds(match, 3, &s)) { return false; }
+	if (m >= 60.0 || s >= 60.0) { return false; }
+	*seconds = h * 3600.0 + m * 60.0 + s;
+	return true;
+}
+
+//! "m:ss" into seconds, or a bare "s": a leading minutes group bounds the seconds, a bare number does not.
+bool minutesSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	double m = 0.0;
+	double s = 0.0;
+	if (!groupSeconds(match, 1, &m) || !groupSeconds(match, 3, &s)) { return false; }
+	if (match.capturedStart(1) >= 0 && s >= 60.0) { return false; }
+	*seconds = m * 60.0 + s;
+	return true;
+}
+
+//! The seconds a matched clock spells: "h:mm:ss" when a second colon leads, "m:ss" or bare seconds otherwise.
+bool clockSeconds(const QRegularExpressionMatch& match, double* seconds)
+{
+	return match.capturedStart(2) >= 0 ? hoursMinutesSeconds(match, seconds) : minutesSeconds(match, seconds);
+}
+
 //! "[[h:]m:]s[.fff]" into frames; minutes and seconds under 60 once a larger part leads them.
 bool timeFrom(const QString& text, const Context& context, qint64* frame)
 {
 	static const QRegularExpression clock(QStringLiteral("^(?:(\\d+):)?(?:(\\d+):)?(\\d+(?:\\.\\d*)?)$"));
 	const QRegularExpressionMatch match = clock.match(text);
 	if (!match.hasMatch()) { return false; }
-	const bool hours = (match.capturedStart(2) >= 0);
-	bool okH = true;
-	bool okM = true;
-	bool okS = false;
-	const double h = hours ? match.captured(1).toDouble(&okH) : 0.0;
-	// An absent minutes group is 0, not a parse failure.
-	const int minutesGroup = hours ? 2 : 1;
-	const double m = (match.capturedStart(minutesGroup) >= 0) ? match.captured(minutesGroup).toDouble(&okM) : 0.0;
-	const double s = match.captured(3).toDouble(&okS);
-	if (!okH || !okM || !okS) { return false; }
-	if (((match.capturedStart(1) >= 0) && s >= 60.0) || (hours && m >= 60.0)) { return false; }
-	const double total = h * 3600.0 + m * 60.0 + s;
-	return checkedFrameOfSeconds(total, context, frame);
+	double seconds = 0.0;
+	if (!clockSeconds(match, &seconds)) { return false; }
+	return checkedFrameOfSeconds(seconds, context, frame);
 }
 
 //! Bars|beats (MusicalTime's reading) at the song's tempo from the clip's start into frames.
