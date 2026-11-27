@@ -103,7 +103,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-174.r1/logs
 | 10 | focused run of the four cases from `build/tests` | 0 (6 passed, 0 failed) | `test-11-focused-green.log` |
 | 11 | `python3 …/feature_check.py <worktree>` as written | **1** (did not run: guard) | `gate-1-feature-check.log` |
 | 12 | base listing replayed on a `git archive` extraction of the base | 0 | `gate-6-baseline-build.log` |
-| 13 | the same gate with only `ROOT` pinned and `CACHE` redirected | **0** (8/8 PASS) | `gate-9-feature-check.log`, `gate-10-feature-check-final.log` |
+| 13 | the same gate with only `ROOT` pinned and `CACHE` redirected | **0** (8/8 PASS) | `gate-9-feature-check.log`, `gate-10-feature-check-final.log`, `gate-11-feature-check-committed.log` |
 | 14 | GUI harness `window.screenshot` of this build | 0 | `gui-screenshot-1.log` |
 | 15 | `python3 …/submit_check.py <worktree> new-p14-174` | 1 (one environmental FAIL, see Self-check) | `submit-1.log` |
 | 16 | **manifest RED, from the committed state**: `git diff 16fc6ceaca 4bbca85e00 -- src/gui/clips/MidiClipView.cpp > …/fix.patch && git apply -R …/fix.patch && cmake --build build --target MidiClipLinkedTransposeTest -j4 && cd build/tests && QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` | **8** (build 0, `Totals: 4 passed, 2 failed`) | `test-12-proof-red.log` |
@@ -209,11 +209,17 @@ sha256 1fdbebbc5708fbfb873d1f63f00e6eb07c0e8f4169ba9986629e7990fd91696c  … 130
 ## Self-check
 
 **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-`git diff -- src/gui/clips/MidiClipView.cpp > fix.patch` (EXIT 0) → `git apply -R fix.patch`
-(EXIT 0) → rebuild (EXIT 0) → `ctest -R '^MidiClipLinkedTransposeTest$'` → **EXIT 8**, two `FAIL!`
-rows quoted above (`test-9-reversed-red.log`) → `git apply fix.patch` (EXIT 0) → rebuild (EXIT 0) →
-same ctest → **EXIT 0** (`test-10-family-green.log`). Reversing the patch reverts only the product
-change; the seam is committed, so the test still compiles — a behavioural failure, not a build one.
+The manifest's `red_command` / `green_command`, run verbatim on the committed tree (rows 16/17):
+`git diff 16fc6ceaca 4bbca85e00 -- src/gui/clips/MidiClipView.cpp > …/fix.patch && git apply -R
+…/fix.patch && cmake --build build --target MidiClipLinkedTransposeTest -j4 && cd build/tests &&
+QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` → **EXIT 8**
+(`Totals: 4 passed, 2 failed`, two `FAIL!` rows quoted above, `test-12-proof-red.log`); then
+`git apply …/fix.patch && cmake --build build --target zene MidiClipLinkedTransposeTest -j4 && cd
+build/tests && … ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` → **EXIT 0** (1/1
+passed, `git status --porcelain` empty, `test-13-proof-green.log`). The same pair was run before the
+commit from the working tree (`test-9-reversed-red.log` EXIT 8, `test-10-family-green.log` EXIT 0).
+Reversing the patch reverts only the product change; the seam is committed, so the test still
+compiles — a behavioural failure, not a build one.
 
 **? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
 values it uses).** No clock, no `QTest::qWait`, no sleep, no thread, no timer. The single seam is
@@ -260,8 +266,9 @@ the RED run shows one Ctrl+Z leaving the selected clip transposed.
 runs the *installed* `feature_check.py` with no override; that tool dies in `base_listings()`
 because the lane guard refuses its `git checkout --detach` and `qwen/gate-baselines/` is a read-only
 mount here (`gate-1-feature-check.log`, GATE_EXIT=1; `gate-5-baseline-build.log`, `[Errno 30]
-Read-only file system`). The identical gate logic, with only the cache path moved, is 8/8 PASS
-(`gate-9-feature-check.log`). I did not edit the installed gate, re-anchor a baseline, or defeat the
+Read-only file system`). The identical gate logic, with only the cache path moved, is 8/8 PASS on
+the committed tree (`gate-11-feature-check-committed.log`; `gate-9`/`gate-10` are the same run
+before the report existed). I did not edit the installed gate, re-anchor a baseline, or defeat the
 git guard to make the row green.
 
 ## Other findings
