@@ -58,9 +58,12 @@ Undo: no new command, and no new undo step. The solo undo path (`ControlCommands
   - **File lengths:** no new files. `MixerStrip.cpp` is at 467 lines (< 500).
 
 ## Self-check
-- Regression test fails without the fix and passes with it: yes, `test-5.log` EXIT=8 and `test-6.log` EXIT=0.
+Completion check (`submit_check.py ... new-p14-195 > $LOG/submit-1.log`, EXIT=1): PASS for commits, clean tree, report and tests. FAIL for gates only, because `feature_check.py` is BLOCKED in this lane (its baseline `git checkout --detach` is refused by the guard, exit 97; see Gates). That failure is environmental, not a gate verdict on this diff, and I did not work around it.
+- Test fails with the product change reverted and passes with it: `git apply -R $LOG/fix.patch` (EXIT=0) followed by a rebuild and `ctest -R PhaseDSidechainTest` gave EXIT=8 (`test-5.log`, failures at `PhaseDSidechainTest.cpp(1408)` and `(1450)`). `git apply $LOG/fix.patch` (EXIT=0) followed by a rebuild and the same ctest gave EXIT=0 (`test-6.log`).
+- Deterministic: there is no wall clock, no sleep and no thread race. The tests drive one period at a time on the calling thread through `PeriodHarness::render()` (`PhaseDMixerTestSupport.h:140`, `prepareMasterMix` + `masterMix`). They inject constant DC inputs (0.5 / 0.1) through `mixToChannel` and read the detector through the `TapProbeEffect` seam (`PhaseDMixerTestSupport.h:335`, sidechain sample 0). The master is compared against baselines rendered in the same test.
+- Not ALREADY-FIXED / FALSE-POSITIVE: the verdict is FIXED (evidence of the bug above).
 - Every sibling path covered: all three solo entry points (exclusive, VCA group, additive) call `keepSidechainSourcesForSolo()`. All readers of `m_muted` under `src/` were classified: scheduling reads (`processed`, the `doProcessing` guard, `prepareMasterMix`, `sendSource`) now use `skipsProcessing()`; audible readers (`HardwareIo.cpp:117,146`, `MixerListen.cpp:113`, `MixerStrip.cpp:155`) are unchanged. Only the exclusive path is exercised by a test; the group and additive paths are a one-line call to the same function.
-- Old projects: nothing is saved or loaded differently (no new persisted state). Without an active solo, `m_soloDetector` is false, so `skipsProcessing() == m_muted` and every path behaves exactly as before.
+- No collateral damage. No limit or check was added that another caller could exceed. Old projects: nothing is saved or loaded differently (no new persisted state). Without an active solo, `m_soloDetector` is false, so `skipsProcessing() == m_muted` and every path behaves exactly as before.
 - Known limit, unchanged in kind: like the existing solo walk, the marking is computed when the solo is applied. A route created while a solo is active takes effect at the next solo change.
 
 ## Other findings
