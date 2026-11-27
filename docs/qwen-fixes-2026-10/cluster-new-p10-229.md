@@ -59,6 +59,28 @@ Delegation: Haiku ran the feature_check gate and reported its exit code and tabl
 and the code reading myself, because they took a handful of targeted reads. Sonnet was unavailable this
 session. DeepSeek was not used: there was no mechanical edit or build to hand over.
 
+## Self-check
+
+- **Regression test fails without the fix and passes with it:** not applicable. The verdict is
+  ALREADY-FIXED and this job changes no product code, so there is no fix to revert and no new test.
+  The fix is commit `d92e543437`, which is an ancestor of HEAD (`git merge-base --is-ancestor
+  d92e543437 HEAD` → `ANCESTOR_EXIT=0`).
+- **Test is deterministic:** not applicable, because no test was added.
+- **Fix at the cause and complete:** this job changed nothing. For the existing fix, I checked every
+  reader of the port. fff search for `m_latencyPort` finds `src/core/lv2/Lv2Proc.cpp:414` and `:418`
+  (the audio-thread snapshot in `run()`), `:763` (assignment in `createPorts()`) and
+  `include/Lv2Proc.h:222` (declaration). Every control-thread consumer goes through the atomic:
+  `Lv2Proc::latencyFrames()` (`Lv2Proc.cpp:1021`), `Lv2ControlBase::latencyFrames()`
+  (`Lv2ControlBase.cpp:277-282`), `Lv2Effect::checkLatency()` (`plugins/Lv2Effect/Lv2Effect.cpp:78`)
+  and `Lv2Instrument::checkLatency()` (`plugins/Lv2Instrument/Lv2Instrument.cpp:149`).
+- **No collateral damage:** this job changes no product code, so loading and saved data are unchanged.
+  The commit adds only this report. feature_check reported `RESULT: PASS`, EXIT=0, with 0 changed files.
+- **ALREADY-FIXED evidence:** `src/core/lv2/Lv2Proc.cpp:1021` (atomic load in `latencyFrames()`),
+  `src/core/lv2/Lv2Proc.cpp:412-421` (atomic store after `lilv_instance_run` in `run()`) and
+  `include/Lv2Proc.h:225` (`std::atomic<int> m_latencySnapshot{0};`). The pre-fix racy line
+  `return m_latencyPort != nullptr ? std::max(0, static_cast<int>(m_latencyPort->m_val)) : 0;` is
+  removed in `logs/01-d92e-lv2proc.diff`.
+
 ## Other findings
 
 None.
