@@ -179,6 +179,10 @@ feature-check kads-new-p14-174 (base 23cd3568d, 8 changed files; logs in …/log
 RESULT: PASS
 ```
 
+`…/logs/venv` is scratch that exists only to supply `lizard` to that command (`python3 -m venv
+venv && venv/bin/pip install lizard`); it can be deleted and rebuilt. `…/logs/base-tree` (the
+303 MB `git archive` extraction the base listing was replayed on) has been deleted.
+
 An earlier run of the same copy (`gate-8-feature-check.log`) failed `fork-sources` and
 `all-sources-reproduce` only because the new test file was not yet staged: those manifests are
 `git ls-files` output, so the entry only derives once the file is tracked. Staged → PASS.
