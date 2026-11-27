@@ -92,10 +92,13 @@ for the exact mechanism the finding claims is live in the shipped tree.
 
 The gate wrapper could not run as shipped for an environment reason, not a gate result: this
 branch is cut from the current train tip, so no cached baseline exists for its base, and both
-ways feature_check gets one are closed inside a lane (the checkout is refused by bunny-guard, the
-cache directory is read-only). The driver runs feature_check's own functions unchanged; only
-`base_listings` is replaced by measuring the base in the worktree, which the driver asserts is the
-base commit and clean.
+ways feature_check gets one are closed inside a lane. `bunny-guard` refuses the fallback
+`git -C …/gate-baselines/tree checkout --detach`, and the cache cannot be written:
+`findmnt -T …/qwen/gate-baselines` reports
+`/dev/nvme0n1p2[/@home/kruzzzzy/.local/share/zene-bunny-fix] btrfs ro,nosuid,nodev,noatime,…`
+and `touch …/gate-baselines/.probe-write` exits 1 with `Read-only file system`. The driver runs
+feature_check's own functions unchanged; only `base_listings` is replaced by measuring the base in
+the worktree, which the driver asserts is the base commit and clean.
 
 ## Self-check
 
@@ -127,6 +130,21 @@ base commit and clean.
   files, and it should be re-run outside the lane.
 - *If ALREADY-FIXED or FALSE-POSITIVE, the code that shows it.* `Beats.hpp:63-66` with
   `Phase.hpp:34-39,51-59`, plus the byte-identical upstream shas in `MANIFEST.tsv:568,585`.
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-178`
+exits 1 (`submit-check-1.log`). PASS rows: commits on the branch, working tree clean, the report,
+and the claim-only closure for a FALSE-POSITIVE with no product change. The single FAIL is
+`gates (feature_check.py)` - the environment limit above: feature_check stops inside
+`base_listings()` before running a single gate, because no baseline cache exists for base
+`23cd3568…`, its cache directory is on the read-only btrfs mount, and its fallback checkout is
+refused by bunny-guard. The same gate functions, with the base measured in this tree, print
+`RESULT: PASS` and exit 0 (`gates-1-table.log`). The row should pass when the check is re-run
+outside the lane, where that checkout and cache write are allowed; nothing in this branch's files
+can clear it from inside.
+
+All five ASK items are answered in the Self-check above.
 
 ## Other findings
 
