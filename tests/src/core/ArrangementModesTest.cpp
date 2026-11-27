@@ -252,6 +252,32 @@ private slots:
 		run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("free")}});
 	}
 
+	//! The destination end is summed in 64 bits: a clip longer than the tick range cannot be moved to a
+	//! position its end would wrap from, which would hide the clips it lands on from the overlap mode and
+	//! hand a wrapped start to a ripple. The position is schema-bounded, a clip's length is not -
+	//! MidiClip::loadSettings reads `len` with toInt() and does not bound it (src/tracks/MidiClip.cpp:553).
+	void aMoveWhoseDestinationEndWrapsTheTickRangeIsRefused()
+	{
+		Clip* moved = clipAt(m_track, 0, 4 * Bar);
+		moved->changeLength(TimePos(std::numeric_limits<tick_t>::max()));
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("overlap"), QStringLiteral("trim")}}).ok);
+		const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+		const ControlResult refused = run(QStringLiteral("clip.move"),
+			{{QStringLiteral("clip"), control::clipIdOf(moved)}, {QStringLiteral("position"), Bar}});
+		QVERIFY2(!refused.ok, "a move whose destination end wraps the tick range was applied");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(moved->startPosition().getTicks(), 0);
+		QCOMPARE(moved->length().getTicks(), std::numeric_limits<tick_t>::max());
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+
+		// An end exactly on the largest tick is representable, so the same clip is moved onto it.
+		moved->changeLength(TimePos(std::numeric_limits<tick_t>::max() - Bar));
+		const ControlResult taken = run(QStringLiteral("clip.move"),
+			{{QStringLiteral("clip"), control::clipIdOf(moved)}, {QStringLiteral("position"), Bar}});
+		QVERIFY2(taken.ok, qPrintable(taken.errorMessage));
+		QCOMPARE(moved->startPosition().getTicks(), Bar);
+	}
+
 	//! ED-009: an audition silences the other tracks while it lasts and puts everything back -
 	//! without a single undo step.
 	void anAuditionSilencesTheOthersAndRestoresEverything()
