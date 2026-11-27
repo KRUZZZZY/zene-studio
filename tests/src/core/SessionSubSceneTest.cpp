@@ -37,6 +37,16 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include <cstdint>
+#include <fstream>
+#include <new>
+#include <vector>
+
+#if defined(Q_OS_LINUX)
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ProjectSection.h"
@@ -93,6 +103,46 @@ QString sectionText(const QString& path, const QString& tag)
 	QTextStream stream(&out);
 	found.item(0).save(stream, 1);
 	return out;
+}
+
+//! The `tracks` attribute as a sequence of names, joined by commas: @a repeats copies of "0," then "2".
+QString repeatedTrackIds(int repeats)
+{
+	QString text;
+	text.reserve(repeats * 2 + 8);
+	for (int i = 0; i < repeats; ++i) { text += QStringLiteral("0,"); }
+	text += QStringLiteral("2");
+	return text;
+}
+
+#if defined(Q_OS_LINUX)
+//! The process's address space, from /proc: what the bounded-memory assertion below caps.
+std::uint64_t virtualMemoryBytes()
+{
+	std::ifstream statm("/proc/self/statm");
+	std::uint64_t pages = 0;
+	statm >> pages;
+	return pages * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
+}
+#endif
+
+//! new-p10-389: the split() loop SubScene::restoreState used, kept as the reference the in-place parse must still
+//! agree with - every file that loads today (a shipped project, the <session> undo payload, a hand-written one)
+//! names its columns the way this loop reads them. An out-of-range or unreadable name refuses the whole row, so an
+//! empty answer means "refused".
+std::vector<int> columnsAsTheSplitLoopReadThem(const QString& tracksText)
+{
+	constexpr int GridColumns = 256;  // MaxTracks (src/core/SessionModelPrivate.h): a column is inside the grid clamp
+	bool ok = false;
+	std::vector<int> columns;
+	for (const QString& text : tracksText.split(QLatin1Char(','), Qt::SkipEmptyParts))
+	{
+		const int column = text.toInt(&ok);
+		if (!ok || static_cast<unsigned>(column) >= static_cast<unsigned>(GridColumns)) { return {}; }
+		columns.push_back(column);
+	}
+	if (columns.empty()) { return {}; }
+	return SubScene::normalised(std::move(columns));
 }
 
 } // namespace
@@ -326,6 +376,103 @@ private slots:
 		QVERIFY(song->saveProjectFile(resaved, false));
 		const QString section = sectionText(resaved, QStringLiteral("z:subscenes"));
 		QVERIFY2(section.contains(QStringLiteral("scene=\"abc\"")) && section.contains(QStringLiteral("name=\"Bad\"")), qPrintable(section));
+	}
+
+	//! new-p10-389: a `tracks` attribute that names the same columns over and over was split() into a QString per
+	//! name and given a vector entry per name before the repeats were dropped, so the temporary was proportional to
+	//! the whole attribute while the result holds at most the grid's 256 columns. The parse runs once with the
+	//! process address space capped 32 MiB above its current size: a temporary per name needs tens of MiB for the
+	//! attribute below and fails, while an in-place parse that keeps only its result cannot. Sizes, not clocks: the
+	//! cap is arithmetic on the process's own page count (the allocation probe cannot see this one - the QStringList
+	//! half allocates through Qt's malloc, which docs/KNOWN-LIMITATIONS.md notes the probe does not count).
+	void repeatedTrackIdsParseWithinABoundedTemporary()
+	{
+		// The repeats are dropped, not the tail: a name after them is still read, and a bad one still refuses the row.
+		constexpr int Repeats = 100000;
+		QDomDocument doc;
+		QVERIFY(doc.setContent(QStringLiteral("<z:subscene name=\"Tail\" scene=\"1\" tracks=\"%1,5\"/>")
+			.arg(repeatedTrackIds(Repeats))));
+		SubScene tail;
+		QVERIFY(tail.restoreState(doc.documentElement()));
+		QCOMPARE(tail.tracks, (std::vector<int>{0, 2, 5}));
+
+		const auto refused = [&doc](const QString& attribute) {
+			return !doc.setContent(QStringLiteral("<z:subscene name=\"Bad\" scene=\"1\" tracks=\"%1\"/>").arg(attribute))
+				|| !SubScene().restoreState(doc.documentElement());
+		};
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral("x")));
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",256")));
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",-1")));
+
+#if defined(Q_OS_LINUX)
+		constexpr int LongRepeats = 2'000'000;  // ~4 MiB of names; a QString and a vector entry each would need ~100 MiB
+		QDomDocument longDoc;
+		QVERIFY(longDoc.setContent(QStringLiteral("<z:subscene name=\"Repeats\" scene=\"1\" tracks=\"%1\"/>")
+			.arg(repeatedTrackIds(LongRepeats))));
+		rlimit originalLimit{};
+		QVERIFY(getrlimit(RLIMIT_AS, &originalLimit) == 0);
+		const std::uint64_t currentMemory = virtualMemoryBytes();
+		if (currentMemory == 0) { QSKIP("cannot read the process address-space size from /proc"); }
+		const std::uint64_t memoryLimit = currentMemory + (std::uint64_t{32} * 1024 * 1024);
+		if (originalLimit.rlim_max != RLIM_INFINITY && memoryLimit > originalLimit.rlim_max)
+		{
+			QSKIP("the process hard address-space limit leaves no room for the regression probe");
+		}
+		rlimit constrainedLimit = originalLimit;
+		constrainedLimit.rlim_cur = static_cast<rlim_t>(memoryLimit);
+		QVERIFY(setrlimit(RLIMIT_AS, &constrainedLimit) == 0);
+		SubScene row;
+		bool parsed = false;
+		try
+		{
+			parsed = row.restoreState(longDoc.documentElement());
+		}
+		catch (const std::bad_alloc&)
+		{
+		}
+		const int restoreResult = setrlimit(RLIMIT_AS, &originalLimit);
+		QVERIFY(restoreResult == 0);
+		QVERIFY2(parsed, "the parser allocated a temporary entry per repeated column name");
+		QCOMPARE(row.scene, 1);
+		QCOMPARE(row.name, QStringLiteral("Repeats"));
+		QCOMPARE(row.tracks, (std::vector<int>{0, 2}));
+#else
+		QSKIP("the bounded-memory assertion uses Linux address-space limits; the rest of this test ran");
+#endif
+	}
+
+	//! The in-place parse reads the same attribute text as the split() loop it replaced: the shipped shape, empty
+	//! parts, a sign, surrounding space, an empty attribute and text where a number belongs.
+	void theInPlaceParseReadsWhatTheSplitLoopRead()
+	{
+		for (const QString& tracks : {QStringLiteral("0"), QStringLiteral("0,2"), QStringLiteral("2,0,0,2"),
+			QStringLiteral("0,,2,"), QStringLiteral(","), QString(), QStringLiteral("0,x"), QStringLiteral("x,0"),
+			QStringLiteral("-1"), QStringLiteral("256"), QStringLiteral("255,0,255"), QStringLiteral("+3"),
+			QStringLiteral(" 0"), QStringLiteral("0 "), QStringLiteral("   "), QStringLiteral("00007"),
+			QStringLiteral("3 3")})
+		{
+			QDomDocument doc;
+			QVERIFY(doc.setContent(QStringLiteral("<z:subscene name=\"Case\" scene=\"2\" tracks=\"%1\"/>").arg(tracks)));
+			SubScene row;
+			const std::vector<int> expected = columnsAsTheSplitLoopReadThem(tracks);
+			const bool restored = row.restoreState(doc.documentElement());
+			QVERIFY2(restored == !expected.empty(), qPrintable(QStringLiteral("tracks=\"%1\"").arg(tracks)));
+			QCOMPARE(row.tracks, expected);
+		}
+	}
+
+	//! new-p10-389 through a project file, the path the finding loads: a section whose row names its column a
+	//! hundred thousand times loads as that column and re-saves normalised, so one damaged row does not leave the
+	//! project unreadable or keep re-saving the repeats.
+	void aRepeatedTracksAttributeInAProjectFileLoadsAsOneColumn()
+	{
+		const QString section = QStringLiteral("<z:subscenes v=\"1\"><z:subscene name=\"Repeats\" scene=\"1\" "
+			"tracks=\"%1\"/></z:subscenes>").arg(repeatedTrackIds(100000));
+		std::size_t rows = 0;
+		QString resaved;
+		loadWithSection(QStringLiteral("repeats"), section, &rows, &resaved);
+		QCOMPARE(rows, std::size_t(1));
+		QVERIFY2(resaved.contains(QStringLiteral("tracks=\"0,2\"")), qPrintable(resaved));
 	}
 
 	//! Text, CDATA or a processing instruction beside the rows is content this section does not model: the section is not
