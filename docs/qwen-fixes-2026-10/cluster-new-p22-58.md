@@ -85,7 +85,7 @@ restores the clip length at the end, so no later slot sees a giant song.
 
 | path | what it holds | evidence |
 |---|---|---|
-| normal | `punchAtThePlayPosition` (punch in at 384, out at 768), `ControlPunchTranscript` (punch region through project.save/project.open), `ArrangerTakePunchTest`, `PunchWindowTest` | `logs/test-5-family.log`, all PASS |
+| normal | `punchAtThePlayPosition` (punch in at 384, out at 768), `ControlPunchTranscript` (punch region through project.save/project.open), `ArrangerTakePunchTest`, `PunchWindowTest` | `logs/test-5-family.log`, all four PASS |
 | failure / refusal | punch out with no region armed; punch in at the last `tick_t` (asserted in the new slot) | `logs/test-9-green-slot.log` (slot PASS, `InvalidArgs` asserted) |
 | exhaustion | `Song::length()` at `bar_t`'s top: end is `MaxSongLength`, not `here + 1` | RED/GREEN pair below |
 | reconfiguration / undo | one `control.undo` after punch-in restores the captured region (armed flag, begin, end) | same slot, PASS |
