@@ -128,6 +128,25 @@ private slots:
 			QVERIFY2(std::abs(viaOgg->data[i].right() - viaSndfile->data[i].right()) < 0.02f, "the same right samples");
 		}
 	}
+
+	//! ov_read_float takes an int frame count, so the decoder must ask for a bounded chunk, never the
+	//! whole file's length (a file over INT_MAX frames would narrow to a wrong or negative request).
+	//! A 1 s file is far below INT_MAX, so the observable contract is that no request is as large as
+	//! the file: the largest request stays within one bounded chunk.
+	void oggReadRequestsAreBounded()
+	{
+		const QString file = path(QStringLiteral("bounded.ogg"));
+		if (!writeStereoLevels(file, Ogg, Rate * 2)) { QSKIP("this libsndfile cannot write Ogg Vorbis"); }
+
+		SampleDecoder::resetOggLargestReadRequestForTesting();
+		const auto decoded = SampleDecoder::decodeOggVorbisOnlyForTesting(file);
+		QVERIFY(decoded.has_value());
+		QVERIFY(decoded->data.size() >= static_cast<std::size_t>(Rate) * 2 - 1024);
+
+		const auto largest = SampleDecoder::oggLargestReadRequestForTesting();
+		QVERIFY2(largest > 0, "the decoder asked ov_read_float for frames");
+		QVERIFY2(largest <= 4096, "one ov_read_float request is a bounded chunk, not the whole file");
+	}
 };
 
 QTEST_MAIN(SampleDecoderOggChannelTest)
