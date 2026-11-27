@@ -179,7 +179,9 @@ script's own `REG`/`key`:
 
 `feature_check.py` was then run from a byte-identical copy (sha256
 `2691934401062fd83a611c22607673ee49e41312ab51d065a98ce847c1865637`, the same as the original) whose `ROOT` holds
-that cache, with `lizard` on `PYTHONPATH` so the complexity gate really runs. `gates-4-final-lizard.log`, EXIT=0:
+that cache, with `lizard` on `PYTHONPATH` so the complexity gate really runs. That copy, the cache file and the pip
+install lived in the lane's scratch under `<logs>/scratch/` and were deleted at the end (324 MB); `cp` the script
+back next to a `gate-baselines/<base>.json` holding the two listings above to replay the command. `gates-4-final-lizard.log`, EXIT=0:
 
 ```
 feature-check kads-new-p16-255 (base 23cd3568d, 6 changed files; logs in .../scratch/feature-check-logs-lizard)
