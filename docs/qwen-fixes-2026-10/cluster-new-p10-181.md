@@ -24,3 +24,13 @@ Delegation: Haiku ran the builds and ctest runs (4 runs) and read the logs; I ma
 
 ## Other findings
 None.
+
+## Gates
+`python3 .../feature_check.py <worktree>` EXIT=1 (logs/gates-1.log): it crashed before printing a table, because its own baseline step `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` was refused by bunny-guard ("not allowed in a Bunny lane"). That is a tooling block, not a gate result; I did not work around it. This closure changes no product, registration or test file, so complexity, file-length and registration gates have nothing new to measure. `submit_check.py` first run (logs/submit-1.log) EXIT=1 with FAIL on the missing Self-check section and on this gates item.
+
+## Self-check
+- Test FAILS with the change reverted and PASSES with it: the "change" is the pre-existing gate from ca5b5f5a10. With the gate removed: ctest EXIT=8, `controllerLanesFollowTheComposite` FAIL (Actual 1, Expected 0, TakeLaneCompPlaybackTest.cpp:716, logs/test-3-red.log). Restored: ctest EXIT=0 (logs/test-4-green.log).
+- Deterministic: the test calls `track->play(TimePos(0)/TimePos(1), frames, 0, -1)` with injected positions and compares `MidiPort::outputEventsWritten()` counters; no sleeps, timers or threads.
+- Complete at the cause: the only caller of `playClipControllers` in src is `InstrumentTrack.cpp:1047`, inside the gate at 1039-1041. The sibling notes path uses the same `compPlays` at 1081; `_clip_num >= 0` (MidiClip editor play mode) intentionally bypasses comp, same as for notes. No change made here.
+- Collateral damage: none, no product change this session; tracks without comp segments/audition return true from `compPlays` (InstrumentTrack.cpp:905) so old projects play controllers as before.
+- ALREADY-FIXED evidence: `src/tracks/InstrumentTrack.cpp:1039-1048` (gate) and `:901-909` (`compPlays`); fix commit `ca5b5f5a10`, ancestor of HEAD.
