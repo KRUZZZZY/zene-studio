@@ -51,7 +51,11 @@ public:
 	bool writesAt(tick_t tick) const;
 
 	QString elementName() const override { return QStringLiteral("automation-switches"); }
-	bool shouldPersist() const override { return !reads() || !writes() || punchedWrites(); }
+	bool shouldPersist() const override
+	{
+		const unsigned bits = loadBits();  // one snapshot of all three switches
+		return (bits & Reads) == 0 || (bits & Writes) == 0 || (bits & Punched) != 0;
+	}
 	void save(QDomDocument& doc, QDomElement& parent) const override;
 	void load(const QDomElement& element) override;
 	void clear() override { set(true, true, false); }
