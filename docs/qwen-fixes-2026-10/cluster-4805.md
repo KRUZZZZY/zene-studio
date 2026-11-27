@@ -1,5 +1,47 @@
 FIXED
 
+# Round 2 (review follow-up) - read this section first
+
+Round 1 rolled back only the NAMED clips, with mirroring suspended, and never restored the project's modified flag. Three review points, all
+reproduced by new tests that FAIL on the round-1 code and PASS now (`logs` = `/home/kruzzzzy/.config/kads/zene/state/runs/4805.r2/logs`):
+
+1. **Linked copies outside the batch.** `finish()` (`ControlCommandsNoteShared.h:76`) calls `ClipLinks::mirrorContent`, which writes every
+   other member of the link group (`ClipLinks.cpp:246-260`) after taking a journal checkpoint. `BatchBackup` now backs up the named clips
+   AND every member of their link groups (`ClipLinks::groupOf`, `reachableClips()`), so the copies are restored from their own saved state
+   (`MidiClip::loadSettings` suspends mirroring itself, `MidiClip.cpp:507`, so the restore does not mirror again). The journal history is
+   reattached from the held copy, which also drops the mirror's checkpoint.
+2. **Selection.** Restoring recreates the notes (`MidiClip.cpp:527-537`), and selection is not part of a note's saved state. Now a clip is
+   restored only when its serialised state differs from the backup (`restoreClip()`), so a refusal before any edit touches nothing, and for a
+   clip that did change the selected note indices are recorded and re-applied after the restore.
+3. **Modified flag.** `Song::setModified(bool)` is private; the existing public path that clears the flag is
+   `Song::noteProjectSaved(projectFileName())` (same use as `ControlCommandsDocuments.cpp:186`, no Song.h change). `restore()` calls it
+   when the project was clean before the batch (it keeps the file name; a project that was already modified stays modified).
+
+New tests (tests/src/core/NoteCurvesAcrossTest.cpp):
+- `aRefusedBatchRestoresLinkedCopiesOutsideIt` (clip A linked to a copy that is not named; A scales and mirrors, the other clip refuses; both
+  A and the copy are back, undo depth unchanged, link intact, and linked edits still mirror afterwards)
+- `aRefusalBeforeAnyEditKeepsTheNoteSelection` (refusal is the FIRST clip; selection flags and the very note objects are unchanged)
+- `aRolledBackClipKeepsItsNoteSelection` (an edited clip put back keeps its selected notes)
+- `aRefusedBatchLeavesTheModifiedFlagAsItWas` (clean project stays clean; a project modified beforehand stays modified)
+All deterministic: fixed ticks, no clocks or threads.
+
+## Round 2 commands (EXIT copied from the run logs)
+| step | command | EXIT |
+|---|---|---|
+| 4b revert | `git diff -- src/core/ControlCommandsNoteAcross.cpp > logs/fix.patch && git apply -R logs/fix.patch` (patch = round-2 product change over round 1) | 0 |
+| RED build | `cmake --build build --target zene NoteCurvesAcrossTest -j4 > logs/build-red2.log 2>&1` | 0 |
+| RED test | `(cd build/tests && ctest -R NoteCurvesAcross --output-on-failure > logs/test-red2.log 2>&1)` | 8: 15 pass, the four new slots FAIL (linked copy 48 vs 24; selection 0 vs 1 twice; modified flag) |
+| re-apply | `git apply logs/fix.patch` | 0 |
+| GREEN build | `cmake --build build --target zene NoteCurvesAcrossTest -j4 > logs/build-green3.log 2>&1` | 0 |
+| GREEN test | `(cd build/tests && ctest -R NoteCurvesAcross --output-on-failure > logs/test-green3.log 2>&1)` | 0 |
+| family | `(cd build/tests && ctest -R "Note\|Across\|Groove\|ScaleSnap\|ClipLink" --output-on-failure > logs/test-family.log 2>&1)` | 8: 38 of 39 pass; only `NoteCanvasComplexityGate` fails (lizard not installed) |
+| gates | `python3 .../feature_check.py <worktree> > logs/gates.log 2>&1` | 1: bunny-guard refuses the script's baseline `git checkout --detach`; no table. Not worked around. |
+Hand count of the new/changed functions' complexity: `BatchBackup::restore` 10, the others <= 6; the file is ~330 lines.
+(A first green build in this round failed to compile - `DataFile::content()` is non-const - fixed by taking a non-const reference, then rebuilt.)
+
+Round 1 sections below are kept as they were.
+
+
 # Cluster 4805 - `note.across` could leave a partially applied batch
 
 ## Verdict and evidence
@@ -54,7 +96,7 @@ Rollback, not preflight (eleven handlers each own their refusal rules; a preflig
 the file is already in `tests/fork-sources.txt` (line 1821), the changed file is ~250 lines, `across()` CCN stays 10, new
 `BatchBackup::restore` is ~8, `runCalls` ~7. Unverified by the gate itself.
 
-## Self-check
+## Self-check (round 1; round 2 answers follow)
 submit_check.py (logs/submit-check.log, EXIT=1): every item PASS except `gates (feature_check.py)`, which FAILs only because the
 harness refuses the script's `git checkout` of its baseline tree (see Gates above; not worked around).
 
@@ -84,3 +126,15 @@ harness refuses the script's `git checkout` of its baseline tree (see Gates abov
 - `NoteCanvasComplexityGate` needs `pip install lizard` on this box.
 
 Delegation: Haiku read the eleven handlers' failure kinds, and ran every build, the RED/GREEN/family ctest runs and the 4b revert/re-apply cycle (reports checked against the logs and `git status`); I wrote the test, the fix, and this report.
+
+## Self-check - round 2
+- Red/green: with the round-2 product diff reversed the new tests fail (EXIT=8, `logs/test-red2.log`); with it applied they pass (EXIT=0,
+  `logs/test-green3.log`). The round-1 test `aRefusedClipRollsTheWholeBatchBack` passes in both.
+- Deterministic: yes, fixed ticks and flags, no timing.
+- Complete: every state a refused batch can have touched is now covered - named clips, their link-group members, undo/redo history,
+  modified flag, note selection. Handlers that fail before editing leave everything untouched (compare-before-restore).
+- Collateral: successful batches and the tolerated no-op answers (NotFound/Refused) are untouched; `anEmptyClipIsStillSkippedNotFatal`
+  and the ClipLink tests pass. Still unverified: the gate table (blocked), eviction of undo steps mid-batch, and a link group member that is
+  not a MidiClip (skipped by `dynamic_cast`; link groups only hold note-list clips).
+- Delegation (round 2): Haiku ran the revert/rebuild/test cycle, the family build and run, and reported the logs; I read the code, wrote the
+  fix and tests and checked its numbers against the logs.

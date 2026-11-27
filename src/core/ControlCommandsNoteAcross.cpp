@@ -32,12 +32,15 @@
 
 #include <QJsonArray>
 #include <QSet>
+#include <QTextStream>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include "AutomationClip.h"
+#include "ClipLinks.h"
 #include "ControlEdit.h"
 #include "DataFile.h"
 #include "Engine.h"
@@ -46,6 +49,8 @@
 #include "ControlRegistryGroups.h"
 #include "ControlVocabulary.h"
 #include "MidiClip.h"
+#include "Note.h"
+#include "Song.h"
 #include "Track.h"
 
 namespace lmms
@@ -118,24 +123,86 @@ bool clipsNamed(const QJsonObject& args, QJsonArray* clips, ControlResult* error
 	return true;
 }
 
-//! What the batch can put back: every clip's state and the undo/redo history as they were before the first
-//! handler ran. A handler that refuses a clip (note.scale past the longest song) after earlier clips took
-//! their edit would otherwise leave a half-applied batch behind a reply that says it worked.
+//! One clip as it was: its saved state, its serialised text (to tell later whether anything changed it) and which
+//! notes were selected (a restore recreates the notes, and a note's selection is not part of its saved state).
+struct ClipBackup
+{
+	MidiClip* clip = nullptr;
+	std::shared_ptr<DataFile> state;
+	QString text;
+	std::vector<int> selected;
+};
+
+QString textOf(DataFile& state)
+{
+	QString text;
+	QTextStream stream(&text);
+	state.content().firstChildElement().save(stream, 0);
+	return text;
+}
+
+ClipBackup backupOf(MidiClip* clip)
+{
+	ClipBackup backup;
+	backup.clip = clip;
+	backup.state = std::make_shared<DataFile>(DataFile::Type::JournalData);
+	clip->saveState(*backup.state, backup.state->content());
+	backup.text = textOf(*backup.state);
+	int index = 0;
+	for (const Note* note : clip->notes())
+	{
+		if (note->selected()) { backup.selected.push_back(index); }
+		++index;
+	}
+	return backup;
+}
+
+//! The clips a batch can change: the named ones and every member of their link groups, because a handler that
+//! edits a linked clip mirrors the edit to the others (ClipLinks::mirrorContent).
+std::vector<MidiClip*> reachableClips(const QVector<QJsonObject>& calls)
+{
+	std::vector<MidiClip*> clips;
+	const auto add = [&clips](MidiClip* clip) {
+		if (clip != nullptr && std::find(clips.begin(), clips.end(), clip) == clips.end()) { clips.push_back(clip); }
+	};
+	for (const QJsonObject& call : calls)
+	{
+		ClipRef ref;
+		ControlResult unused;
+		MidiClip* clip = resolveMidiClip(call.value(QStringLiteral("clip")).toString(), &ref, &unused);
+		add(clip);
+		if (clip == nullptr) { continue; }
+		for (Clip* member : ClipLinks::groupOf(clip)) { add(dynamic_cast<MidiClip*>(member)); }
+	}
+	return clips;
+}
+
+//! Puts @a backup's clip back when something changed it, with the same notes selected.
+//! Returns whether the state it restored carried automation (the caller fixes the ids up once).
+bool restoreClip(const ClipBackup& backup)
+{
+	DataFile now(DataFile::Type::JournalData);
+	backup.clip->saveState(now, now.content());
+	if (textOf(now) == backup.text) { return false; }  // untouched: its notes and their selection stay as they are
+	backup.clip->restoreState(backup.state->content().firstChildElement());
+	const auto& notes = backup.clip->notes();
+	for (const int index : backup.selected)
+	{
+		if (index >= 0 && index < static_cast<int>(notes.size())) { notes[index]->setSelected(true); }
+	}
+	return !backup.state->content().elementsByTagName(QStringLiteral("automationclip")).isEmpty();
+}
+
+//! What the batch can put back: every clip it can reach, the undo/redo history and the project's modified flag as
+//! they were before the first handler ran. A handler that refuses a clip (note.scale past the longest song) after
+//! earlier clips took their edit would otherwise leave a half-applied batch behind a reply that says it worked.
 class BatchBackup
 {
 public:
 	BatchBackup(const QVector<QJsonObject>& calls)
 	{
-		for (const QJsonObject& call : calls)
-		{
-			ClipRef ref;
-			ControlResult unused;
-			MidiClip* clip = resolveMidiClip(call.value(QStringLiteral("clip")).toString(), &ref, &unused);
-			if (clip == nullptr) { continue; }
-			auto state = std::make_shared<DataFile>(DataFile::Type::JournalData);
-			clip->saveState(*state, state->content());
-			m_clips.emplace_back(clip, std::move(state));
-		}
+		for (MidiClip* clip : reachableClips(calls)) { m_clips.push_back(backupOf(clip)); }
+		if (const Song* song = Engine::getSong()) { m_modified = song->isModified(); }
 		if (ProjectJournal* journal = Engine::projectJournal())
 		{
 			// The stacks are implicitly shared, so holding a copy is cheap.
@@ -146,30 +213,30 @@ public:
 		}
 	}
 
-	//! Every clip as it was, the journal as it was: the steps the handlers pushed and the redo steps they cleared.
+	//! Every clip a handler changed as it was, the journal as it was (the steps the handlers pushed and the redo
+	//! steps they cleared), and the modified flag as it was.
 	void restore()
 	{
 		ProjectJournal* journal = Engine::projectJournal();
 		const bool journalling = journal != nullptr && journal->isJournalling();
 		if (journal != nullptr) { journal->setJournalling(false); }  // a restore must not push a step of its own
 		bool automation = false;
-		for (const auto& [clip, state] : m_clips)
-		{
-			clip->restoreState(state->content().firstChildElement());
-			automation = automation || !state->content().elementsByTagName(QStringLiteral("automationclip")).isEmpty();
-		}
+		for (const ClipBackup& backup : m_clips) { automation = restoreClip(backup) || automation; }
 		if (automation) { AutomationClip::resolveAllIDs(); }  // the fix-up ProjectJournal runs after a restore that carried one
 		if (journal != nullptr)
 		{
 			journal->setJournalling(journalling);
 			if (m_hasHistory) { journal->reattachHistory(std::move(m_history)); }
 		}
+		Song* song = Engine::getSong();
+		if (song != nullptr && !m_modified) { song->noteProjectSaved(song->projectFileName()); }  // clears the flag, keeps the file name
 	}
 
 private:
-	std::vector<std::pair<MidiClip*, std::shared_ptr<DataFile>>> m_clips;
+	std::vector<ClipBackup> m_clips;
 	ProjectJournal::DetachedHistory m_history;
 	bool m_hasHistory = false;
+	bool m_modified = false;
 };
 
 //! A clip the command finds nothing to do in - no notes, none selected, none long enough - answers NotFound or
