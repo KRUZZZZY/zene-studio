@@ -33,6 +33,9 @@
 #include <QPushButton>
 #include <QSpacerItem>
 
+#include <cmath>
+#include <limits>
+
 #include "ControlRegistry.h"
 #include "ControlLayout.h"
 #include "DesignTokens.h"
@@ -42,6 +45,21 @@
 
 using namespace lmms;
 using namespace lmms::gui;
+
+namespace
+{
+
+//! The listed task @a id; a default one (id 0) when there is none.
+TaskInfo listedTask(int id)
+{
+	for (const TaskInfo& task : TaskCenter::instance().tasks())
+	{
+		if (task.id == id) { return task; }
+	}
+	return TaskInfo{};
+}
+
+} // namespace
 
 class TaskIndicatorTest : public QObject
 {
@@ -139,6 +157,43 @@ private slots:
 		auto* bar = list.findChild<QProgressBar*>();
 		QVERIFY(bar != nullptr);
 		QCOMPARE(bar->maximum(), 0);  // Qt's busy indicator
+	}
+
+	//! A probe or a report that cannot name a fraction is unknown, never NaN: the bar shows the busy state instead of a
+	//! value converted from NaN (showProgress's static_cast<int> of a NaN is undefined).
+	void anInvalidFractionIsUnknownRatherThanNaN()
+	{
+		TaskCenter& tasks = TaskCenter::instance();
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		double probed = nan;
+		const TaskToken probedToken = tasks.begin(&m_owner, 7, {QStringLiteral("video_audio"), QStringLiteral("Extract audio"), {},
+			[&probed] { return probed; }, false});
+		const int probedId = tasks.idOf(&m_owner, 7);
+		TaskList list;
+		list.show();
+		list.refresh();
+		auto* bar = list.findChild<QProgressBar*>();
+		QVERIFY(bar != nullptr);
+		QCOMPARE(bar->maximum(), 0);  // zero over zero: the job cannot say
+		QVERIFY(std::isfinite(listedTask(probedId).progress));
+		QCOMPARE(listedTask(probedId).progress, -1.0);
+		probed = std::numeric_limits<double>::infinity();
+		QCOMPARE(listedTask(probedId).progress, -1.0);  // an infinity names no fraction either
+		probed = 0.4;
+		QCOMPARE(listedTask(probedId).progress, 0.4);  // a finite probe is read as it is
+		tasks.finish(probedToken, TaskState::Done);
+		// A report follows the same rule, and the finite clamping it always had is unchanged.
+		const TaskToken reportToken = tasks.begin(&m_owner, 8, {QStringLiteral("index"), QStringLiteral("Index"), {}, {}, false});
+		const int reportId = tasks.idOf(&m_owner, 8);
+		tasks.progress(reportToken, nan);
+		QCOMPARE(listedTask(reportId).progress, -1.0);
+		tasks.progress(reportToken, 1.5);
+		QCOMPARE(listedTask(reportId).progress, 1.0);
+		tasks.progress(reportToken, -0.25);
+		QCOMPARE(listedTask(reportId).progress, -1.0);
+		tasks.progress(reportToken, 0.25);
+		QCOMPARE(listedTask(reportId).progress, 0.25);
+		tasks.finish(reportToken, TaskState::Done);
 	}
 
 	void showingTheListNeedsAWindow()
