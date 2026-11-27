@@ -164,9 +164,59 @@ GREEN (logs/test-10-green-direct.log): `Totals: 15 passed, 0 failed, 0 skipped, 
 - Undo and commands: no command, no undo step, no `ControlCommands`/snapshot change. `commands_snapshot.json` is
   untouched.
 
+## Second verification pass (this session) — every claim re-run here
+
+The fix, the two regression cases and the gates were all re-run in this session, so the evidence below is read from
+this session's logs, not from an earlier one. Scripts and logs live in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-186.r1/logs/` (`verify-1.sh`, `verify-2.sh`, `verify-3.sh`).
+
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| save the product diff | `git diff cdcf8681e8^ cdcf8681e8 -- src/core/HardwareOutputBus.cpp > …/logs/fix.patch` | 0 (43 lines) | fix.patch |
+| revert it | `git apply -R …/logs/fix.patch` | 0 | — |
+| build without the fix | `cmake --build build --target HardwareOutputBusTest -j4` | 0 | build-10-red.log |
+| **RED: run without the fix** | `cd build/tests && ctest -R '^HardwareOutputBusTest$' --output-on-failure` | **8** | test-12-red.log |
+| restore the fix | `git apply …/logs/fix.patch` | 0 | — |
+| build with the fix | `cmake --build build --target HardwareOutputBusTest -j4` | 0 | build-11-green.log |
+| **GREEN: run with the fix** | `cd build/tests && ctest -R '^HardwareOutputBusTest$' --output-on-failure` | **0** | test-13-green.log |
+| family build | `cmake --build build --target zene HardwareOutputBusTest HardwareIoTest SurroundTest SurroundDevicePathTest WideDiscreteBusTest WidePinRoutingTest -j4` | 0 | build-12-family.log |
+| family run | `cd build/tests && ctest -R '^(HardwareOutputBusTest\|HardwareIoTest\|SurroundTest\|SurroundDevicePathTest\|WideDiscreteBusTest\|WidePinRoutingTest)$' --output-on-failure` | 0 (6/6 passed) | test-14-family.log |
+| the two cases alone | `cd build/tests && ./HardwareOutputBusTest zeroFrameAddRecordsNoChannels zeroFrameAddLeavesARealRouteRecording` | 0 (`Totals: 4 passed, 0 failed`) | test-15-direct.log |
+
+RED output (logs/test-12-red.log, 13 passed / 2 failed — the only two failures are the new cases):
+
+```
+FAIL!  : HardwareOutputBusTest::zeroFrameAddRecordsNoChannels() '!outputs.active()' returned FALSE. (a zero-frame add made the bus active)
+   Loc: [../../tests/src/core/HardwareOutputBusTest.cpp(257)]
+FAIL!  : HardwareOutputBusTest::zeroFrameAddLeavesARealRouteRecording() 'outputs.channelsInUse() == 2' returned FALSE. (a zero-frame add at channel 9 widened the bus to 11)
+   Loc: [../../tests/src/core/HardwareOutputBusTest.cpp(280)]
+Totals: 13 passed, 2 failed, 0 skipped, 0 blacklisted, 1ms
+```
+
+GREEN output (logs/test-13-green.log): `100% tests passed out of 1`; and running the two cases alone
+(logs/test-15-direct.log) prints `PASS` for both. After the cycle `git status --porcelain` shows no product change
+left behind.
+
+`used`'s writers and readers, re-checked this session by reading the file and grepping the tree: writers are only
+`add()` (`src/core/HardwareOutputBus.cpp:91`) and `addPlane()` (`:108`); `init()` (`:53`) and `swap()` (`:65`) reset it.
+Product callers are `bus.add(...)` at `src/core/HardwareIo.cpp:121`, `:129`, `:278` and `bus.addPlane(...)` at
+`src/core/MixerSurroundMix.cpp:166`; all four pass the render period, so `count > 0` holds for them and their output is
+unchanged. No other class in the tree keeps this bookkeeping.
+
 ## Gates
 
-The prescribed wrapper could not run in this session. Exact output, both attempts:
+The prescribed wrapper could not run in this session either. Exact output of this session's attempt first, then the
+two earlier ones:
+
+This session (logs/gate-9-feature-check.log, EXIT 1) — the wrapper stops in its own baseline clone, before it reads
+this branch at all:
+
+```
+bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12). Stage explicit paths and commit on your own branch only.
+subprocess.CalledProcessError: Command '['git', '-C', '…/qwen/gate-baselines/tree', 'checkout', '-q', '--detach', '23cd3568d9…']' returned non-zero exit status 97.
+```
+
+Earlier attempts:
 
 ```
 $ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>        # EXIT 1
@@ -186,9 +236,12 @@ OSError: [Errno 30] Read-only file system: '.../qwen/gate-baselines/23cd3568d9�
 
 (logs/gate-2.log.) `/home/kruzzzzy/.local/share/zene-bunny-fix` is mounted `ro` for this session (`mount`: `… on
 /home/kruzzzzy/.local/share/zene-bunny-fix type btrfs (ro,…)`), and `touch` there exits 1 with "Read-only file system",
-so the wrapper cannot cache a baseline for this branch's base. `lizard`, which gate 4 needs, is not installed anywhere
-on this box either (`bash tests/complexity-gate.sh --check` → exit 2, "lizard is not installed"); it was installed into
-the run's own scratch (`$TMPDIR/lz/pfx`, outside the repo) to get a real answer out of gate 4.
+so the wrapper cannot cache a baseline for this branch's base. Re-probed this session: `touch
+/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/_probe` → EXIT 1, "Read-only file system", and the same
+for `…/qwen/_probe_mine` → EXIT 1, so the whole gate tree, not only the cache, is read-only here. `lizard`, which gate
+4 needs, is not installed anywhere on this box (`bash tests/complexity-gate.sh --check` → exit 2, "lizard is not
+installed"); it was installed into the run's own scratch this session (`python3 -m pip install --target
+"$TMPDIR/lz" lizard` → PIP_EXIT 0, lizard 1.26.1) to get a real answer out of gate 4.
 
 Because of that, the eight rows the wrapper runs were run directly, in the worktree, with the same commands:
 
@@ -202,6 +255,19 @@ Because of that, the eight rows the wrapper runs were run directly, in the workt
 | doc-figures | `python3 tests/doc-figures-gate.py` | 0 | gate-5-doc-figures.log |
 | complexity (ratchet) | `bash tests/complexity-gate.sh --check` | 0 ("PASS (check mode: no regressions)") | gate-8-complexity.log |
 | file-length (ratchet) | `bash tests/file-length-gate.sh --check` | 0 ("PASS (check mode: no regressions)") | gate-4-file-length.log |
+
+Re-run in this session with the same commands (script `logs/verify-3.sh`, logs gate-10 … gate-17), every row EXIT 0:
+
+| Row | EXIT | Last line of its log | Log |
+| --- | --- | --- | --- |
+| fork-sources | 0 | `PASS: every tracked source in scope is registered (2818 fork-NEW, 1214 inherited, 49 tooling).` | gate-10-fork-sources.log |
+| all-sources-reproduce | 0 | `REPRODUCES: the entry list in all-sources.txt is the recipe's own output.` | gate-11-all-sources-reproduce.log |
+| no-upstream-regression | 0 | `PASS: every change to upstream-inherited code since 01148947ea4d… is declared` | gate-12-no-upstream-regression.log |
+| check-namespace | 0 | `0 errors.` | gate-13-check-namespace.log |
+| no-tautology | 0 | `PASS: every registered test file has test slots and real assertions, no literal tautologies` | gate-14-no-tautology.log |
+| doc-figures | 0 | `RESULT: PASS` | gate-15-doc-figures.log |
+| complexity (ratchet) | 0 | `PASS (check mode: no regressions; baseline not written)` | gate-16-complexity.log |
+| file-length (ratchet) | 0 | `PASS (check mode: no regressions; baseline not written)` | gate-17-file-length.log |
 
 The complexity row failed with the first version of the fix (CCN 11 on `add`, logs/gate-7-complexity.log, exit 1) and
 passes with the final one; no baseline, limit or gate script was edited. `lizard` reports no new item in either file
@@ -220,7 +286,10 @@ this commit touches.
   (logs/test-8-red.log: 2 failed, `zeroFrameAddRecordsNoChannels` on `!outputs.active()` and
   `zeroFrameAddLeavesARealRouteRecording` on `channelsInUse() == 2`); reapplied with `git apply …/logs/fix.patch`
   (EXIT 0), rebuilt (EXIT 0), same command → **0** (logs/test-9-green.log) and the binary directly → 0 with
-  `Totals: 15 passed, 0 failed` (logs/test-10-green-direct.log).
+  `Totals: 15 passed, 0 failed` (logs/test-10-green-direct.log). **Re-run in this session** with the same commands
+  (table under "Second verification pass"): `git apply -R …/fix.patch` EXIT 0, rebuild EXIT 0, ctest → **8**
+  (logs/test-12-red.log, the same two failures), `git apply …/fix.patch` EXIT 0, rebuild EXIT 0, ctest → **0**
+  (logs/test-13-green.log), the two cases alone → 0 with `Totals: 4 passed, 0 failed` (logs/test-15-direct.log).
 - **The test is deterministic: no wall-clock timing, sleeps or races.** It uses `HardwareOutputBus` directly with a
   fixed period of 4 frames and fixed sample values (`SampleFrame(0.5f, 0.75f)`, `SampleFrame(0.25f, 0.75f)`,
   `SampleFrame(0.5f, 0.5f)`, plane `0.6f`). The only input is the frame count handed to `add`/`addPlane` (0 versus 4);
@@ -235,18 +304,20 @@ this commit touches.
   preset or snapshot reads them, so old projects load and render as before. The change can only lower
   `channelsInUse()` and clear less on the next swap; it adds no limit and rejects no caller. The pre-existing 12 cases
   in this test file (limits, mono downmix, residue) pass unchanged, and `HardwareIoTest` and `SurroundTest` pass (3/3,
-  EXIT 0).
+  EXIT 0); re-run in this session with four more bus-area targets — `HardwareIoTest`, `SurroundTest`,
+  `SurroundDevicePathTest`, `WideDiscreteBusTest`, `WidePinRoutingTest` and this test — 6/6 passed (logs/test-14-family.log).
 - **Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE**, so the fourth ask's code reference is not the verdict; the
   contract that makes it real is cited at the top (`include/HardwareOutputBus.h:102`, `active()` at
   `src/core/HardwareOutputBus.cpp:114`, its consumer `include/AudioEngine.h:743`).
-- **`submit_check.py` shows exactly one FAIL, "gates (feature_check.py)", and it is environmental**: the wrapper
-  cannot cache a baseline for base `23cd3568d9…` because `/home/kruzzzzy/.local/share/zene-bunny-fix` is mounted
-  read-only for this session (`mount` shows `ro`; `touch` there exits 1 with "Read-only file system") and its first
-  attempt is stopped earlier still by the lane's `git` shim refusing its own `checkout --detach`
-  (logs/gate-1.log, EXIT 1; logs/gate-2.log, EXIT 1 with `OSError: [Errno 30] Read-only file system`). Both failures
-  happen before the wrapper reads this branch. The same eight gate commands run directly in the worktree all exit 0
-  (table above, logs/gate-4-file-length.log, gate-5-*.log, gate-8-complexity.log); no gate script, baseline or limit
-  was edited. Everything else in the pre-submit check passes: commits on the branch, clean tree, report, tests changed.
+- **`submit_check.py` shows exactly one FAIL, "gates (feature_check.py)", and it is environmental**: re-confirmed in
+  this session — `python3 …/feature_check.py <worktree>` → EXIT 1 (logs/gate-9-feature-check.log), the lane's `git`
+  shim refusing the wrapper's own `git -C …/gate-baselines/tree checkout -q --detach 23cd3568d9…` (exit status 97);
+  the other wall is the read-only mount, where `touch` in `…/qwen/gate-baselines` and in `…/qwen` both exit 1 with
+  "Read-only file system", so the wrapper can never write its baseline cache here. Both failures happen before the
+  wrapper reads this branch. The same eight gate commands run directly in the worktree all exit 0 in this session
+  (second table above, logs gate-10 … gate-17), including the complexity ratchet with lizard 1.26.1 from scratch; no
+  gate script, baseline or limit was edited. Everything else in the pre-submit check passes: commits on the branch,
+  clean tree, report, tests changed.
 
 ## Other findings
 
