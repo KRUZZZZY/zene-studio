@@ -103,6 +103,8 @@ the `EXIT=` line written into that log by `result=$?; echo "EXIT=$result"`.
 | 4b: rebuild with the fix | `cd <worktree> && cmake --build build --target zene ControlChordCommandsTest -j4 > LOGS/build-7.log 2>&1; echo EXIT=$?` | 0 |
 | 4b: **GREEN again** | `cd <worktree>/build/tests && ./ControlChordCommandsTest aDetectionPastTheTickRangeIsRefusedAndWritesNothing > LOGS/test-6.log 2>&1; echo EXIT=$?` | **0** — `Totals: 3 passed, 0 failed` |
 | Gates | `cd /tmp && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/gates-1.log 2>&1; echo EXIT=$?` | 0 — `RESULT: PASS` |
+| Final state: chord family re-run on the committed tree | `cd <worktree>/build/tests && ctest -R 'ChordTrackTest|ChordDetectTest|ChordProgressionTest|ControlChordCommandsTest|ControlChordWriteTest' --output-on-failure > LOGS/test-7.log 2>&1; echo EXIT=$?` | 0 — **5/5 passed** |
+| Completion check | `cd /tmp && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-12 > LOGS/submit-2.log 2>&1; echo EXIT=$?` | 0 — `RESULT: PASS - submit`, no FAIL |
 
 Gate table (`LOGS/gates-1.log`): `fork-sources` PASS, `all-sources-reproduce` PASS,
 `no-upstream-regression` PASS, `check-namespace` PASS, `no-tautology` PASS, `doc-figures` PASS,
