@@ -1,6 +1,15 @@
-FIXED
+BLOCKED
 
 # Cluster new-p14-294: recorder counters may lock on the audio thread
+
+**Status: the bug is fixed and proven (it would be FIXED). This report is BLOCKED only because the gate harness is
+refused by the machine's guard.** `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` exits 1
+because its baseline step `git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach
+23cd3568d9a36b46186ada831ed4f536e29749f2` is refused: `bunny-guard: ... is not allowed in a Bunny lane (AGENTS.md rules
+1, 2, 11, 12)`, exit 97 (`r2/logs/11-gates.log`). `submit_check.py` therefore reports `FAIL gates (feature_check.py)`
+(`r2/logs/30-submit-check.log`). Missing capability: a cached baseline `gate-baselines/23cd3568d9...json`, or a lane
+allowed to run that checkout. Every gate the harness wraps passes when run directly; `complexity` cannot run because `lizard` is not installed (see Gates).
+The fix is in commit 05e3a7b712.
 
 ## Verdict: REAL (low severity, compile-time contract missing), FIXED
 
@@ -100,6 +109,25 @@ The header is 349 lines. The test file grew from 631 to 654 lines; it was alread
 file-length gate reports nothing.
 
 ## Self-check
+
+- **Fails without the fix, passes with it:** `git apply -R r2/logs/fix.patch` EXIT 0, then build EXIT 0, then
+  `ctest -R '^SessionArrangementRecordTest$'` **EXIT 8** (`07-test-revert.log`: only `recorderAudioPathIsLockFree`
+  fails, `Totals: 16 passed, 1 failed`). Then `git apply r2/logs/fix.patch` EXIT 0, build EXIT 0, same ctest **EXIT 0**
+  (`09-test-reapply.log`: `100% tests passed out of 1`).
+- **Deterministic:** the test is a compile-time property evaluated once. It uses no clock, sleep, thread or
+  shared state. The seam is the requires-expression in `declaresLockFreeAudioPath<Recorder>()`, which yields
+  `false` instead of a compile error when the contract is absent.
+- **At the cause and complete:** the contract sits on the class that owns the atomics and covers every
+  atomic `push()` touches. Callers: `recordStart` (two overloads) and `recordStop` all route through `push()`.
+  `closesRecordedStart()` reads `m_read` and `m_write`, which are covered. The test hooks exist only under `LMMS_TESTING`
+  and are not on the production path. Classes outside this one are listed under Other findings.
+- **No collateral damage:** there is no runtime change. The member types and the `recorded()` / `dropped()` return
+  types are unchanged. Nothing is serialised, so old projects load as before. The `static_assert` holds on every CI target (all 64-bit; the
+  same `uint64_t` assert already builds everywhere in `plugins/SpectrumAnalyzer/Analyzer.h:163`). The family run
+  (`05-test-green.log`) passes 7 of 8; the 8th, `ControlSessionTransitions`, fails identically on the base
+  (`03-test-base-transitions.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable. The verdict on the bug is REAL. The branch had no
+  `is_always_lock_free` contract for this class before the fix (the diff of `include/SessionArrangementRecorder.h`).
 
 - Cause, not symptom: the missing compile-time contract is added on the class itself, covering every atomic in
   `push()`. Evidence: the diff of `include/SessionArrangementRecorder.h`.
