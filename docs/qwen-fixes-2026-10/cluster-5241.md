@@ -38,3 +38,10 @@ Races: none involved (pure string functions); TSan not run locally.
 None.
 
 Delegation: Haiku ran the RED build/test, and the GREEN/revert/reapply build-and-test sequences (4 starts, one failed early on my own compile error and one stopped on unbuilt sibling targets); I checked its exit codes against the logs' summaries and the diff myself.
+
+## Self-check
+- **Red without fix, green with it:** with the product diff reverted (`git apply -R fix.patch`, rebuild) `ctest -R '^ProjectRecoveryTest$'` EXIT=8 with 5 failures (test-3-reverted-red.log); with it reapplied EXIT=0 (test-4-reapplied-green.log).
+- **Deterministic:** pure string round trips, plus one test on a `QTemporaryDir` using the file's existing injected-timestamp helpers (`at()`, `writeWithTime`). No sleeps, clocks, threads or races.
+- **Cause and completeness:** the cause is the raw path in a line-oriented format; `formatRecoveryIdentity` is the only writer (called only by `writeRecoveryIdentity`, `ProjectRecovery.cpp`). Readers all go through `parseRecoveryIdentity`: `readRecoveryInfo` (`ProjectRecovery.cpp`) and `RevisionTimeline.cpp:223` (`applyAutosaveIdentity`), so both get the fix with no change. `decideRecovery` and the recovery-family tests (6/6, test-5-family-green.log) are unchanged and pass.
+- **Collateral damage:** a legacy `project=<raw path>` sidecar still parses as before (`aSidecarWrittenByAnOlderBuildStillParses`; the unchanged `anUnreadableIdentityIsTreatedAsAbsent` rows still pass). `version=1` is unchanged, so no sidecar is rejected. No size limit added; the 128 KiB bound is untouched (a path expands at most 3x when encoded, far below it for any real path). Nothing outside the recovery sidecar changed.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED.
