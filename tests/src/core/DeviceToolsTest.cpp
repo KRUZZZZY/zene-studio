@@ -238,6 +238,43 @@ const Plugin::Descriptor RepeatedSaveKeyEffect::s_descriptor
 	nullptr
 };
 
+/*! A device with ONE plain 0..200 number parameter, owned by the test itself.
+ *
+ *  new-p22-48: the NaN refusal is a property of the param_set handler, not of any module a
+ *  build happens to ship, so the device that proves it is built here and put on the channel's
+ *  own chain - controlEffectParameters() finds the model through findChildren, exactly as it
+ *  does for a loaded device, and resolveControlEffect() finds the device by effect->id().
+ */
+class NonFiniteParameterEffect : public Effect
+{
+public:
+	explicit NonFiniteParameterEffect(Model* parent) : Effect{&s_descriptor, parent, nullptr} {}
+
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+public:
+	FloatModel m_volume{100.f, 0.f, 200.f, 1.f, this, QStringLiteral("Volume")};
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor NonFiniteParameterEffect::s_descriptor
+{
+	"nonfiniteparametertest",
+	"Non-finite parameter effect",
+	"One 0..200 number parameter, owned by the test",
+	"LMMS",
+	0x0100,
+	Plugin::Type::Effect,
+	nullptr,
+	nullptr,
+	nullptr
+};
+
 } // namespace
 
 class DeviceToolsTest : public QObject
@@ -316,7 +353,9 @@ private slots:
 
 	//! new-p22-48: a non-finite parameter VALUE never reaches the model either. The schema's number type accepts a
 	//! NaN, so plugin.param_set's range check is what refuses it - written as "inside the range", so the NaN (which
-	//! fails every comparison) is refused with the rest instead of being stored.
+	//! fails every comparison) is refused with the rest instead of being stored. The device is built by the test
+	//! (NonFiniteParameterEffect) and put on the channel's own chain, so no module of the build is needed and the
+	//! check cannot turn into a skip.
 	void aNonFiniteParameterValueIsRefusedBeforeItIsStored();
 
 	//! MX-093: randomise that changes nothing reports no change and takes no undo step of its own.

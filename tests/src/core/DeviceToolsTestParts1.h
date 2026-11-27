@@ -401,10 +401,10 @@ void DeviceToolsTest::aNonFiniteSeedIsRefusedBeforeItIsRead() {
 	channel(1)->m_fxChain.clear();
 }
 void DeviceToolsTest::aNonFiniteParameterValueIsRefusedBeforeItIsStored() {
-	const QString amp = loadByName(ch(1), QStringLiteral("amplifier"));
-	if (amp.isEmpty()) { QSKIP("this build has no amplifier module"); }
-	QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 100.0));
-	const QJsonObject where{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), amp},
+	NonFiniteParameterEffect* effect = new NonFiniteParameterEffect(&channel(1)->m_fxChain);
+	channel(1)->m_fxChain.appendEffect(effect);
+	const QString device = control::effectIdOf(effect);
+	const QJsonObject where{{QStringLiteral("target"), ch(1)}, {QStringLiteral("plugin"), device},
 		{QStringLiteral("name"), QStringLiteral("Volume")}};
 	// new-p22-48: the schema's "number" type is isDouble(), which a NaN passes, so the type check is not the
 	// gate - the handler's range check is. NaN fails BOTH comparisons of an outside-range test, so that form
@@ -415,11 +415,11 @@ void DeviceToolsTest::aNonFiniteParameterValueIsRefusedBeforeItIsStored() {
 		QJsonObject call = where;
 		call.insert(QStringLiteral("value"), value);
 		QCOMPARE(run(QStringLiteral("plugin.param_set"), call).errorKind, ControlErrorKind::InvalidArgs);
-		QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 100.0);
+		QCOMPARE(parameterValue(ch(1), device, QStringLiteral("Volume")), 100.0);
 	}
 	// Inside the range is still accepted, so a refusal above is the value's and not the command's.
-	QVERIFY(setParameter(ch(1), amp, QStringLiteral("Volume"), 40.0));
-	QCOMPARE(parameterValue(ch(1), amp, QStringLiteral("Volume")), 40.0);
+	QVERIFY(setParameter(ch(1), device, QStringLiteral("Volume"), 40.0));
+	QCOMPARE(parameterValue(ch(1), device, QStringLiteral("Volume")), 40.0);
 	channel(1)->m_fxChain.clear();
 }
 void DeviceToolsTest::aRandomiseThatChangesNothingIsAnEmptyUndoStep() {
