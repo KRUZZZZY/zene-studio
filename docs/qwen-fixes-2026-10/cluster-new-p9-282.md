@@ -58,3 +58,24 @@ was unavailable.
   `generationOf(state) != currentGeneration()`. After 2^30 clears no voice would match the current generation and
   per-voice modulation would stop. That many clears (transport stops, layer edits) is unrealistic in one session.
   Not fixed here.
+
+## Self-check
+- **Red without the fix, green with it:** not applicable. This session changed no product code (the diff is this
+  report only), so there is no patch to reverse. The fix tests were proven red and green when the fix landed, in cluster
+  new-p14-197 (`docs/qwen-fixes-2026-10/cluster-new-p14-197.md`, commits `0c03cbf6b8`, `75dd02968f`). In this session they are green:
+  `./InstrumentRoutingTest clearingThePoolDoesNotHandOutAHalfFilledSlot aClaimThatSpansAClearStaysOutOfThePool aStaleClaimSnapshotCannotTakeANewerVoice`
+  -> `EXIT=0`, `Totals: 5 passed, 0 failed` (logs/test-2.log). `ctest -R InstrumentRoutingTest` -> `EXIT=0`, `100% tests
+  passed out of 1` (logs/test-1.log).
+- **Deterministic:** yes. The tests run the interleaving on one thread through the `claim()`/`publish()` seam
+  (`include/ModulationVoices.h`, private, opened to `InstrumentRoutingTest` by `friend`) and `currentGeneration()`.
+  They make no wall-clock calls, use no sleeps and start no threads.
+- **At the cause and complete:** the cause is `clear()` writing `Free` over `Writing` slots. On this branch `clear()`
+  (`src/core/ModulationVoices.cpp:128-134`) writes no slot. Its siblings were checked and agree: `claimable()`
+  (`:58-68`) never takes a `Writing` slot, `publish()` (`:94-109`) stamps the claim's generation, `noteOff()`
+  (`:111-126`) frees only a `Live` slot it found, and `find()`/`voice()`/`activeCount()` (`:30`, `:136`, `:150`) only
+  see the current generation. I made no change, so I checked no new callers.
+- **No collateral damage:** this commit changes only this report. No product code, project format or limit changed.
+  The gates pass: `feature_check.py` -> `EXIT=0`, `RESULT: PASS` (logs/gates-1.log).
+- **ALREADY-FIXED evidence:** `src/core/ModulationVoices.cpp:128-134` (`clear()` only runs
+  `m_generation.fetch_add`) and `src/core/ModulationVoices.cpp:58-68` (`claimable()` refuses `Writing`). Fix commit
+  `0c03cbf6b8` is an ancestor of HEAD (`git merge-base --is-ancestor` printed `ANCESTOR`).
