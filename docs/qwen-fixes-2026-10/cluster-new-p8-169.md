@@ -1,8 +1,14 @@
-FIXED
+BLOCKED
 
 # cluster new-p8-169: voice reads can accept a slot that was freed and reused mid-read
 
-new-p8-169: FIXED
+new-p8-169: BLOCKED. The bug is REAL, and the fix and regression test are committed and proven red/green (see
+below). The gate step cannot run: `feature_check.py` is refused by the session guard (it runs
+`git -C <gate-baselines>/tree checkout -q --detach 23cd3568d9...`, and the guard answers "bunny-guard: ... is not
+allowed in a Bunny lane"; logs/11-gates.log, EXIT=1). `submit_check.py` therefore reports `FAIL gates
+(feature_check.py)` (logs/12-submit-check.log, EXIT=1). Per the run rules I did not work around the guard. Missing
+capability: permission for the gate script to check out its baseline tree. With that, the verdict is FIXED, unless
+the gates show a problem.
 
 ## Decision: REAL
 
@@ -111,4 +117,25 @@ ran the family build and tests and the gate script myself (logs 09-11), and wrot
 
 ## Self-check
 
-(to be completed from the submit_check output)
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-169 > logs/12-submit-check.log 2>&1`
+gave EXIT=1. Its items: PASS commits on the branch, PASS working tree clean, PASS report, PASS tests added or changed, and
+FAIL gates (feature_check.py). That FAIL is the guard refusal described at the top. It is not a gate verdict.
+
+- Red without the fix, green with it: yes. With `fix.patch` (the product files only) reverted, `ctest -R InstrumentRoutingTest`
+  gave EXIT=8 with `FAIL! ... aVoiceReadAcrossAReuseOfItsSlotIsRefused() '!ModulationVoices::endRead(slot, mark)' returned FALSE`
+  (logs/06-test-revert.log). Re-applied, it gave EXIT=0 with "100% tests passed out of 1" (logs/08-test-reapply.log).
+- Deterministic: yes. Single thread, no sleeps and no timing. The interleaving is driven through the private read seam
+  `ModulationVoices::beginRead()` / `endRead()` (`InstrumentRoutingTest` is a friend). The test calls `noteOff`/`noteOn`
+  between them, and it asserts that the same slot was reused.
+- At the cause and complete: the cause is that the slot word repeats across free, re-claim and publish within one pool
+  generation. The counter is bumped at the single place a slot changes owner (`claim()`, whose only caller is `noteOn`).
+  `voice()` is the only reader that copies a voice out, and it is the only user of `beginRead`/`endRead`. The siblings
+  `find()` and `activeCount()` were read. Their separate concerns are listed under "Other findings" and are not changed
+  here. The header was changed together with the .cpp, and every named dependent target was rebuilt
+  (logs/03-build-green.log, logs/09-build-family.log, EXIT=0). Family tests: 9/9 passed (logs/10-test-family.log).
+- No collateral damage: the pool is runtime-only state. Nothing is saved or loaded, so projects are unaffected. No
+  limit or check was added for other callers. A read that the old code accepted is refused only when the slot was
+  re-claimed during it, and the reader then reports that voice the next block, as the existing comment in `voice()`
+  states. No allocation, lock, wait or log was added on the audio path: one atomic RMW plus a fence per claim, and one
+  load plus a fence per read.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable. The verdict on the bug is REAL, shown by the red run above.
