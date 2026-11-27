@@ -149,8 +149,8 @@ EXIT=0
 ## Completion check
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-146` — run on
-commit `e6e2519` (the commit that first held this report; the only change since is this section's text),
-EXIT=0 (`submit-1.log`):
+commit `e6e2519` (the commit that first held this report; every later commit touches this report file
+only), EXIT=0 (`submit-1.log`):
 
 ```
 PRE-SUBMIT CHECK for new-p23-146
