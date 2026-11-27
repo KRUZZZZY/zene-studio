@@ -121,6 +121,7 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 | 18 | `python3 …/qwen/feature_check.py <worktree> > LOG/gates-3.log 2>&1` (after the commits), plus nine 30-second polls of `…/qwen/gate-baselines/23cd3568*.json` | 1 | Same refusal as row 16; the warmer never produced the base cache in ~4.5 minutes, so the gate cannot be run as written from inside this lane |
 | 19 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-1.log 2>&1` | 1 | one FAIL — `gates (feature_check.py)`, i.e. row 16; commits, clean tree, report, tests and registration PASS; the ASK list is answered in Self-check |
 | 20 | the same completion check again after both commits (`LOG/submit-2.log`) | 1 | unchanged: the same single `gates (feature_check.py)` FAIL, everything else PASS |
+| 21 | `cd build/tests && ctest -R "SettingsNoEngineTest\|AudioOutputStatusBoxTest\|ControlRegistryTest" --output-on-failure > LOG/test-6.log 2>&1` — re-run at the committed revision | 0 | 3/3 tests passed; `git status` empty |
 
 ## Self-check
 
