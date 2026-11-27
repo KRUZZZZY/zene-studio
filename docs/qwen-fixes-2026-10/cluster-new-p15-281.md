@@ -104,7 +104,34 @@ Self-check.
 - Platforms: the helper uses only Qt5/Qt6-common API (`QFile::open`, `QFile::handle`). The test seam compiles only
   under `__linux__`. Elsewhere the guard is a no-op, and on Windows the real narrow API is what the test exercises.
   MSVC and macOS builds were not run here (**unverified**).
-- Final verification after the commit: see "Final verification" below.
+- **? The regression test fails with the product change reverted and passes with it:** yes.
+  `git apply -R logs/fix.patch` gave EXIT 0, and `ctest -R BounceInPlaceTest` then gave EXIT 8 (`test-6-red.log`,
+  failing only `framesAndTrimOpenAPathOutsideAnyCodePage`, with `wavFrameCount(src)` returning -1 instead of 2048).
+  `git apply logs/fix.patch` gave EXIT 0, and the same ctest then gave EXIT 0 (`test-7-green.log`).
+- **? Deterministic:** yes. The test has no wall-clock timing, sleeps, threads or races. The seam is the
+  Linux-only `extern "C" sf_open` interposer, armed by the RAII guard `NarrowPathLikeWindows` around the calls under
+  test. The injected values are the non-ASCII file names `render-Ωμέγα-日本語-ü.wav` and `trimmed-Ωμέγα-日本語.wav`
+  and the fixed 2048-frame fixture.
+- **? Fix at the cause and complete:** the cause is the narrowed path handed to libsndfile. Both libsndfile read sites
+  in `BounceInPlace.cpp` now pass a Qt-opened descriptor, and the write sibling (`writeTrimmed`) already did. The
+  callers listed above keep their contract: same return values, same error strings. Other files that have the same
+  pattern are listed under Other findings and are out of this cluster's scope.
+- **? No collateral damage:** no project or saved-data format is touched, and no limit or check was added. A path
+  that opened before still opens, because QFile opens the same name. Only the handoff to libsndfile changed. All 12
+  `BounceInPlaceTest` cases pass (`test-9-final.log`).
+- **? ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable; the verdict is FIXED.
+- **Final verification after commit c01e76f82f** (run by DeepSeek; its sandbox could not write the log folder, so the
+  logs were written to its own tmp dir and copied into the log folder):
+  - `cmake --build build --target zene BounceInPlaceTest -j4`: EXIT 0 (`build-9.log`)
+  - `ctest -R BounceInPlace --output-on-failure`: EXIT 0, 100% tests passed out of 1 (`test-9-final.log`)
+  - `tests/fork-sources-gate.sh`: EXIT 0
+  - `tests/no-upstream-regression-gate.sh`: EXIT 0
+  - `tests/all-sources-reproduce.sh`: EXIT 0
+- **Completion check:** `python3 .../submit_check.py <worktree> new-p15-281` gave EXIT 1 (`submit-check-1.log`). Every
+  row passes except `FAIL gates (feature_check.py)`. That FAIL comes from the guard refusal described under Gates
+  (`feature_check.py:60`, baseline `git checkout --detach` refused with exit 97). It is not a gate finding, and I
+  cannot clear it from this lane without working around the guard. Every individual gate the script wraps passes,
+  except complexity, which cannot run here because lizard is not installed.
 
 ## Other findings (not fixed here)
 
