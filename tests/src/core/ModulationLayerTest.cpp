@@ -516,21 +516,38 @@ private slots:
 		QCOMPARE(unchanged.modulator(0)->routes.front().depth, 0.0f);
 	}
 
+	//! Cluster new-p17-111, round 2: the envelope is the only shape that reads the attack, so
+	//! only its own text is checked. A shape that does not read it keeps the parse it has always
+	//! had - "bad" reads as 0, "nan" as boundedValue()'s fallback of 0.1, a number as written,
+	//! an out-of-range one clamped - so a project that loaded before this fix still loads.
 	void unusedAttackDoesNotRejectOtherShapes()
 	{
-		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
-		doc.appendChild(root);
-		QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
-		modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Sine"));
-		modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
-		modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
-		modulator.setAttribute(QStringLiteral("attack"), QStringLiteral("bad"));
-		root.appendChild(modulator);
-		ModulationLayer layer;
-		QVERIFY(layer.loadSettings(root));
-		QCOMPARE(layer.modulatorCount(), 1);
-		QCOMPARE(layer.modulator(0)->source.attack, 0.0f);
+		struct Case
+		{
+			const char* shape;
+			const char* attack;
+			float expected;
+		};
+		const Case cases[] = {{"sine", "bad", 0.0f}, {"sine", "nan", 0.1f}, {"sine", "0.25", 0.25f},
+			{"saw", "2", 1.0f}, {"triangle", "bad", 0.0f}, {"steps", "bad", 0.0f}};
+		for (const Case& one : cases)
+		{
+			QDomDocument doc;
+			QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+			doc.appendChild(root);
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Unread"));
+			modulator.setAttribute(QStringLiteral("shape"), QString::fromLatin1(one.shape));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			modulator.setAttribute(QStringLiteral("steps"), QStringLiteral("0.5"));
+			modulator.setAttribute(QStringLiteral("attack"), QString::fromLatin1(one.attack));
+			root.appendChild(modulator);
+			ModulationLayer layer;
+			QVERIFY2(layer.loadSettings(root), qPrintable(QStringLiteral("shape %1 attack=%2 was refused")
+				.arg(QString::fromLatin1(one.shape), QString::fromLatin1(one.attack))));
+			QCOMPARE(layer.modulatorCount(), 1);
+			QCOMPARE(layer.modulator(0)->source.attack, one.expected);
+		}
 	}
 
 	//! A boolean attribute that is present and is not "0" or "1" is a corrupt
