@@ -300,8 +300,9 @@ is required by `QVERIFY2` and the decode assertions run. The product change is u
   re-runs the real `feature_check.py` from the read-only `~/.local/share/zene-bunny-fix` mount, which is exactly the
   environment failure described under Gates (`gates-1.log`, EXIT=1); the same row fails in a sibling lane's
   `new-p22-19.r1/logs/submit-1.log`. The identical, unmodified script passes on this tree once its missing base
-  listing is supplied (`gates-5-final-committed.log`, EXIT=0, 5 changed files, every row PASS). Every other
-  pre-submit row is PASS, and each ASK is answered above.
+  listing is supplied (round 1: `gates-5-final-committed.log`, round 2: `.../r2/logs/gates-3.log`; both EXIT=0,
+  5 changed files, every row PASS). Every other pre-submit row is PASS - round 2's `.../r2/logs/submit-1.log` has
+  the same single row - and each ASK is answered above.
 - **Not ALREADY-FIXED or FALSE-POSITIVE**, so there is no code-reference verdict to give; the evidence that it was
   real is the RED run above plus the pre-fix lines `src/core/VideoDecoder.cpp:177-182` and `:111,117,121`, quoted
   from `git show 23cd3568d9:`.
