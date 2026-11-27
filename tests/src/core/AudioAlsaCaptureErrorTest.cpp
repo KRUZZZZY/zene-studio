@@ -164,35 +164,51 @@ extern "C" int printf(const char* format, ...)
 	return length;
 }
 
-extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t* pcm, void*, snd_pcm_uframes_t)
+namespace
 {
-	const int call = ++readiCalls;
-	// cluster 5489: a permanent error: EVERY read fails. A capture thread still reading
-	// after kSpinBound calls is spinning, and is parked there so the test can tell.
-	// Closing mode: the read parks until the drop, then fails like a read on a dropped PCM.
-	const int error = permanentReadError.load(std::memory_order_acquire);
-	if (error != 0 || badfdAfterDrop.load(std::memory_order_acquire))
+
+//! True (and the test told) when a failing read is served after kSpinBound others.
+bool noteSpin(int call, int error)
+{
+	if (error == 0 || call != kSpinBound + 1) { return false; }
+	spinDetected.store(true, std::memory_order_release);
+	if (decided != nullptr) { decided->release(); }
+	return true;
+}
+
+//! Parks the capture thread until the drop; once the capture is closing it no longer parks.
+void parkUntilDropped()
+{
+	if (releaseCapture != nullptr && !captureDropped.load(std::memory_order_acquire))
 	{
-		touchCaptureExitProbe();
-		if (call == 1)
-		{
-			captureThread = std::this_thread::get_id();
-			capturePcm.store(pcm, std::memory_order_release);
-			capturePrepareFails.store(error == -EPIPE, std::memory_order_release);
-		}
-		if (inRead != nullptr) { inRead->release(); }
-		const bool spinning = error != 0 && call == kSpinBound + 1;
-		if (spinning)
-		{
-			spinDetected.store(true, std::memory_order_release);
-			if (decided != nullptr) { decided->release(); }
-		}
-		if ((spinning || error == 0) && releaseCapture != nullptr && !captureDropped.load(std::memory_order_acquire))
-		{
-			releaseCapture->acquire();
-		}
-		return error != 0 ? error : -EBADFD;
+		releaseCapture->acquire();
 	}
+}
+
+//! cluster 5489: a permanent error: EVERY read fails. A capture thread still reading
+//! after kSpinBound calls is spinning, and is parked there so the test can tell.
+//! Closing mode (error 0): the read parks until the drop, then fails like a read on a
+//! dropped PCM.
+snd_pcm_sframes_t failingRead(snd_pcm_t* pcm, int call, int error)
+{
+	touchCaptureExitProbe();
+	if (call == 1)
+	{
+		captureThread = std::this_thread::get_id();
+		capturePcm.store(pcm, std::memory_order_release);
+		capturePrepareFails.store(error == -EPIPE, std::memory_order_release);
+	}
+	if (inRead != nullptr) { inRead->release(); }
+	if (noteSpin(call, error) || error == 0)
+	{
+		parkUntilDropped();
+	}
+	return error != 0 ? error : -EBADFD;
+}
+
+//! cluster 4584: one overrun whose recovery cannot prepare the device, then a hand-over.
+snd_pcm_sframes_t overrunRead(int call)
+{
 	// A capture opened by another test of this file arms neither of the two
 	// hand-over points: its read is simply satisfied, so such a test can start
 	// and stop a capture without the machinery below.
@@ -214,6 +230,19 @@ extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t* pcm, void*, snd_pcm_uframe
 	}
 	releaseCapture->acquire();
 	return 0;
+}
+
+} // namespace
+
+extern "C" snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t* pcm, void*, snd_pcm_uframes_t)
+{
+	const int call = ++readiCalls;
+	const int error = permanentReadError.load(std::memory_order_acquire);
+	if (error != 0 || badfdAfterDrop.load(std::memory_order_acquire))
+	{
+		return failingRead(pcm, call, error);
+	}
+	return overrunRead(call);
 }
 
 extern "C" int snd_pcm_prepare(snd_pcm_t* pcm)

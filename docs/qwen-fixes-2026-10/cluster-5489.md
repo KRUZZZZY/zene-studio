@@ -118,3 +118,34 @@ Delegation:
   - `feature_check.py` (and `submit_check.py`, which reruns it) fails with EXIT=1 before evaluating anything. Its baseline step `git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…` is refused with "bunny-guard: ... is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)" (gates-1.log, submit-1.log). Per the run rules I did not work around it.
   - Every gate script it wraps was run directly in the worktree and passed: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures and file-length all gave EXIT=0. fork-sources was rerun after the commit: EXIT=0.
   - The exception is complexity, which cannot run here ("lizard is not installed"). The hand count is above: every new or changed function is at CCN ≤ 9.
+
+### Round 2: complexity ratchet (sent back by kads_submit_extra)
+- **What came back:** "RATCHET REGRESSION: new function over target: snd_pcm_readi@167-217@tests/src/core/AudioAlsaCaptureErrorTest.cpp (CCN 17)".
+- **Change:** test file only; no product code changed in round 2. The fake `snd_pcm_readi` is now a three-line dispatcher. Its two modes moved into helpers in the anonymous namespace, with identical behaviour:
+  - `failingRead()` handles the cluster 5489 permanent-error and closing modes.
+  - `noteSpin()` is the read-33 spin detector.
+  - `parkUntilDropped()` holds the gate park.
+  - `overrunRead()` is the unchanged cluster 4584 overrun hand-over.
+- **Hand-counted CCN** (1 + if/&&/||/?:; lizard is not installed on this box, so the complexity gate cannot run locally):
+  - `snd_pcm_readi` 3
+  - `failingRead` 6
+  - `noteSpin` 4
+  - `parkUntilDropped` 3
+  - `overrunRead` 5
+  - All are ≤ 10.
+- **Step 4b, round 2** (logs in /home/kruzzzzy/.config/kads/zene/state/runs/5489.r2/logs). The product fix is already committed, so the patch is taken against the base: a plain `git diff` would be empty.
+  - Build and run with the fix:
+    - `cmake --build build -j4 --target zene AudioAlsaCaptureErrorTest` (build-1.log): EXIT=0
+    - `ctest -R AudioAlsaCaptureErrorTest -V` (test-1.log): EXIT=0, "Totals: 8 passed, 0 failed".
+  - Revert: `git diff 23cd3568d9 HEAD -- include/AudioAlsa.h include/AudioInputPath.h src/core/AudioInputPath.cpp src/core/audio/AudioAlsa.cpp > logs/fix.patch && git apply -R logs/fix.patch`: EXIT=0
+  - Rebuild (build-2.log): EXIT=0. `ctest -R AudioAlsaCaptureErrorTest --output-on-failure` (test-2.log): **EXIT=8**, "Totals: 6 passed, 2 failed". `permanentReadErrorStopsTheCapture` and `failedRecoveriesStopTheCaptureAfterABudget` fail with "...after an unrecoverable error: 33 calls".
+  - Reapply: `git apply logs/fix.patch`: EXIT=0. `git status` afterwards shows only the test file modified.
+  - Build the 10 header-dependent test targets plus zene (build-3.log): EXIT=0
+  - `ctest -R AudioAlsaCaptureErrorTest --output-on-failure` (test-3.log): **EXIT=0**
+  - `ctest -R "AudioAlsa|AudioDeviceDiagnostics|CapturePublisher|RecordingInputPath|CpuDiagnosticsDialog" --output-on-failure` (test-4.log): EXIT=0, "100% tests passed out of 10".
+- **Gates, round 2:**
+  - `feature_check.py` (gates-1.log): EXIT=1, still **BLOCKED** by the guard at its baseline `git ... checkout -q --detach 23cd3568d9…` ("bunny-guard: ... is not allowed in a Bunny lane").
+  - Its gate scripts run directly (gate-<name>-1.log): fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures and file-length (`--check`, "PASS ... no regressions") all EXIT=0.
+  - complexity EXIT=2: "lizard is not installed". The CCN figures above are hand counts.
+
+Delegation (round 2): Haiku ran the green build and test, the step-4b revert/rebuild/RED/reapply/GREEN sequence and the family run. I did the test-function split myself: it was a 60-line edit in a file I already had open, smaller than a full spec for it.
