@@ -215,6 +215,30 @@ Extra diagnostics from the send-back note:
   `docs/qwen-fixes-2026-10/cluster-new-p14-149.md`; the completion check (`submit_check.py`,
   `REPORT_DIR + f"cluster-{unit}.md"`) and the procedure require `cluster-new-p23-139.md`, which is this file.
 
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-139`
+(`gate-2-submit.log`, `EXIT=0`), after the commit `442a3b58a9`:
+
+```
+PRE-SUBMIT CHECK for new-p23-139
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-139.md
+  PASS  tests added or changed - tests/src/plugins/ZynAddSubFxInstrumentTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+The five ASK items above are answered, with their exit codes, in the `## Self-check` section.
+
+The proof manifest is at
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-139.r1/logs/proof.json`. The documented
+`schemas/proof.json` is not present on this box (the config directory holds only `state/runs`), so the field
+names from the brief's example are used as given: `unit`, `worktree`, `commit`, `claim`, `artifacts` with
+`kind`, `test_file`, `test`, `red_command`, `red_exit`, `green_command`, `green_exit`.
+
 ## Other findings
 
 - The send-back note's checkpoint 6 refers to dispatcher state outside the worktree (per-run
