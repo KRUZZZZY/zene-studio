@@ -214,6 +214,25 @@ test drives, in order (the state is the stored `metronomeoptions::options().leve
   closure): the code at `src/core/ControlCommandsRecordTools.cpp:82` let NaN through, measured in
   `test-3.log`; the finding's downstream claim is disputed by
   `src/core/MetronomeOptions.cpp:82` and `:129`, which bound NaN to `1.f` before storing it.
+- **Sibling commands of the file I changed** (`record.arm_track`, `record.disarm_all`,
+  `record.disarm_track`, `record.get_state`, `record.input_get_state`, `record.input_set`,
+  `record.journal_begin`, `record.journal_finish`, `record.journal_update`,
+  `record.midi_capture_commit`, `record.midi_capture_status`, `record.recovery_discard`,
+  `record.recovery_get_state`, `record.recovery_place`, `record.recovery_restore`, and the
+  `transport.*` siblings): none of them is affected. They are registered in other files
+  (`ControlCommandsRecording*.cpp`, `ControlCommandsSessionRecordLand.cpp`,
+  `ControlCommandsProjectLifecycle.cpp`), take record routes, takes, journal or recovery arguments,
+  and none of them reads or writes metronome options - a grep for `metronomeoptions::` finds product
+  uses only in `ControlCommandsRecordTools.cpp` and `MetronomeOptions.cpp`. The one metronome sibling,
+  `transport.set_metronome`, takes `enabled` only (`ControlCommandsProjectLifecycle.cpp:507`). The
+  ids in the ask come from the checker grouping every `record.*` id of the snapshot under a file that
+  names the `record.` group at all; this fix changes no other command's arguments, schema or handler.
+- **The remaining FAIL in the completion check is `gates (feature_check.py)`** and it is the wrapper,
+  not a gate: see `## Gates` for the traceback (missing baseline listing for the branch base on a
+  read-only mount, plus a `git checkout` the lane guard refuses) and for the eight constituent gates
+  run directly, all PASS (complexity only after installing its documented `lizard` dependency).
+  Nothing in this fix can make that wrapper run inside this lane without a `git checkout` outside the
+  worktree, which the lane's rules forbid.
 
 ## Other findings
 
