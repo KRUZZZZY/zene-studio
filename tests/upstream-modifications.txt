@@ -6154,3 +6154,6 @@ include/StepRecorderWidget.h	cluster new-p16-242: m_ppb gets a default member in
 tests/src/gui/StepRecorderWidgetTest.cpp	cluster new-p16-242: adds a subprocess regression that paints after setPixelsPerBar(0) and must finish.
 src/tracks/SampleTrack.cpp	cluster 3503: a pattern-store pass whose seek lands at or past the clip window end schedules no handle and latches nothing (the arrangement branch already refuses an empty window); held by tests/src/tracks/SampleClipWindowTest.cpp patternPassPastTheWindowSchedulesNothing
 tests/CMakeLists.txt	cluster 3503: register SamplePatternPassWindowTest, the pattern-pass empty-window regression that does not fit SampleClipWindowTest.cpp under Gate 7.
+src/core/DrumSynth.cpp	cluster 3742: GetDSFileSamples() takes an optional frame window and renders and allocates only the covering blocks, still returning the full length; covered by BrowserFeaturesWindowTest::longDrumSynthRendersOnlyTheWindow.
+include/DrumSynth.h	cluster 3742: declares the optional maxFrames window, renderedFrameCount() and the LMMS_TESTING render-size seam.
+src/core/SampleDecoder.cpp	cluster 3742: decodeLimited() renders a DrumSynth file only up to the analysis window (renderDrumSynth) instead of rendering it whole and cutting it.

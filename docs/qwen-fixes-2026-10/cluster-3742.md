@@ -1,77 +1,69 @@
-ALREADY-FIXED
+FIXED
 
 # Cluster 3742: "Feature analysis decodes the entire audio file into memory"
 
 ## Verdict
 
-The defect was real on the base the finding was written against, and it is already fixed on this
-branch by commit 608e53a1b0 "feat(browser): bound feature analysis to the analysis window (Q050-048)".
-No product code was changed in this session. The earlier SKIPPED-SCOPE note ("the decoder has no
-windowed decode") is out of date: the decoder now has one.
+Round 1 said ALREADY-FIXED. The reviewer was right that this missed a reachable path: the WAV/FLAC/OGG decoders were
+already windowed (commit 608e53a1b0), but a DrumSynth (`.ds`) sample still went through `decodeSampleDS`, which rendered and
+allocated the whole sample and only then cut it to the 20 s window. A `.ds` with a 438020-unit envelope at the supported
+Stretch=1000% is about 99 s (4,382,400 frames at the test engine's rate), as `data/samples/drumsynth/misc/verylong.ds` shows at 100%.
+That path is now fixed too.
 
-## Evidence (read this session)
+## Cause and fix
 
-- `src/core/BrowserFeatures.cpp:121-130`: `analyse` calls
-  `SampleDecoder::decodeLimited(path, FeatureSeconds)` (`:123`), not `SampleDecoder::decode`. It
-  mixes only `std::min(window size, FeatureSeconds * rate)` frames (`:127-128`), and takes the
-  duration from `bounded->totalFrames / rate` (`:130`), i.e. the file metadata, as the finding asks.
-- `src/core/SampleDecoder.cpp:408-432`: `decodeLimited` refuses a non-positive or non-finite window
-  (`:415`), then tries `boundedSF` (`:416`, libsndfile: reads only the window, total frames from the
-  header), `boundedOggVorbis` (`:418`, `reserve(wanted)` and a chunked read, total from
-  `ov_pcm_total`, `:332-340`), and only for DrumSynth (which renders whole) cuts and
-  `shrink_to_fit`s (`:421-430`).
-- The public `decode()` is unchanged (`:393-406`); other callers keep the full decode.
-- Regression test already present: `tests/src/core/BrowserFeaturesWindowTest.cpp`, registered in
-  `tests/CMakeLists.txt:1117` and `tests/fork-sources.txt:2758`.
-  - `analyseUsesBoundedDecodePath` (`:138-147`) fails if `analyse` goes back to `decode()`:
-    it asserts 0 full decodes and 1 limited decode through the `LMMS_TESTING` call counters.
-  - `longFileDecodesOnlyTheWindow` (`:96-115`, wav/flac/ogg, 600 s file): window buffer is
-    exactly 20 s of frames, capacity within one chunk of it, `totalFrames` is the whole length,
-    `analyse().durationSeconds` is the whole file's.
-  - `peakBufferDoesNotScaleWithFileLength` (`:118-135`): a 60 s and a 600 s file give equal buffer
-    capacity; the full decode of the 60 s file is larger (negative control).
-  - `headerWithoutLengthStillReportsDuration` (`:167-181`): streamed WAV header, true duration still reported.
+- Before: `SampleDecoder::decodeLimited` (`src/core/SampleDecoder.cpp`) called `decodeSampleDS(file)`, which called
+  `DrumSynth::GetDSFileSamples` for the whole length (`new int16_t[channels * Length]`, loop `while (tpos < Length)`), built a
+  full `std::vector<SampleFrame>`, then `resize` + `shrink_to_fit`.
+- After:
+  - `include/DrumSynth.h`: `GetDSFileSamples(..., std::int64_t maxFrames = 0)`. With `maxFrames > 0` it renders and allocates only the
+    whole 1200-frame blocks covering the window and still returns the file's full length (`Length`). The default keeps every existing caller unchanged.
+    New `static renderedFrameCount(length, maxFrames)` states how many frames the buffer holds.
+  - `src/core/DrumSynth.cpp`: `renderLength = renderedFrameCount(Length, maxFrames)` sizes the allocation and bounds the render loop; the
+    rendering is sequential, so the prefix is identical to the full render. `Length` is still returned.
+    No new branches in `GetDSFileSamples` (complexity gate: no new item).
+  - `src/core/SampleDecoder.cpp`: new `renderDrumSynth(file, maxSeconds, totalFrames)`; `decodeSampleDS` (the unbounded decoder-table entry) calls it with no window,
+    `decodeLimited` calls it with `maxSeconds`. The result vector is created at exactly the window size (no whole-file vector, no `shrink_to_fit`).
+  - `LMMS_TESTING`-only seam `DrumSynth::lastRenderedFramesForTesting()` reports the frames the last render on this thread sized itself for.
 
-## Commands run (copied from logs in the log folder)
+## Tests (`tests/src/core/BrowserFeaturesWindowTest.cpp`, already registered in `tests/CMakeLists.txt` and `tests/fork-sources.txt`)
 
-- `cmake --build build --target zene BrowserFeaturesWindowTest SampleDecoderLimitTest -j4 > logs/build-1.log 2>&1` EXIT=0
-- `cd build/tests && ctest -R 'BrowserFeatures|SampleDecoderLimit' --output-on-failure > logs/test-1.log 2>&1` EXIT=0
-  - `BrowserFeaturesWindowTest` Passed, `SampleDecoderLimitTest` Passed, "100% tests passed out of 2" (`logs/test-1.log`).
+- `longDrumSynthRendersOnlyTheWindow`: tone-only `.ds` (envelope 438020, Stretch 1000): window is exactly `ceil(20*rate)` frames with capacity equal,
+  `totalFrames` > 4x the window and equal to the full `decode()` length, the render size equals `renderedFrameCount(total, window)` (< window + 1200),
+  and every window frame equals the full render's.
+- `analyseOfLongDrumSynthIsBounded`: `BrowserFeatures::analyse` of that file is valid, reports the whole duration (> 80 s) and rendered less than 21 s of frames.
+- `shortDrumSynthIsRenderedWhole`: a sample shorter than the window is rendered whole.
+- Deterministic: a tone-only render has no random source; the assertions are frame counts from the seam and comparison with a second render. No timing, sleeps or threads.
+  The test calls `Engine::init(true)` because DrumSynth renders at the engine's rate.
 
-## Red/green proof (second session, r1)
+## Red / green (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/3742.r2/logs/`)
 
-There is no product change to revert, so I simulated the pre-fix code: I temporarily changed
-`BrowserFeatures::analyse` back to `SampleDecoder::decode(path)` (diff kept in
-`logs/revert-simulation.patch`), ran the test, then restored the file with
-`git checkout -- src/core/BrowserFeatures.cpp` (`git status --short` empty, EXIT=0).
+The product hunks add a seam the test calls, so a full `git apply -R` of `fix.patch` would only fail to compile. To get a meaningful red I reverted
+only the behaviour: in `renderDrumSynth` the call `GetDSFileSamples(..., engineRate, maxFrames)` was temporarily `..., engineRate, 0)` (render the whole file, as before).
 
-- RED: `cmake --build build --target zene BrowserFeaturesWindowTest -j4 > logs/build-3.log 2>&1` EXIT=0;
-  `cd build/tests && ctest -R BrowserFeaturesWindow --output-on-failure > logs/test-3.log 2>&1` EXIT=8:
-  `BrowserFeaturesWindowTest::analyseUsesBoundedDecodePath()` FAILED, `Actual (calls.full): 1, Expected: 0`
-  (`BrowserFeaturesWindowTest.cpp:145`). The other 9 test functions passed.
-- GREEN (fix as committed): `cmake --build build --target zene BrowserFeaturesWindowTest SampleDecoderLimitTest -j4 > logs/build-4.log 2>&1` EXIT=0;
-  `cd build/tests && ctest -R 'BrowserFeatures|SampleDecoderLimit' --output-on-failure > logs/test-4.log 2>&1` EXIT=0,
-  "100% tests passed out of 2".
+- RED: `cmake --build build --target zene BrowserFeaturesWindowTest -j4 > build-2.log 2>&1` EXIT=0; `cd build/tests && ctest -R BrowserFeaturesWindow --output-on-failure > test-2.log 2>&1` EXIT=8.
+  `longDrumSynthRendersOnlyTheWindow` FAILED: `Actual (rendered): 4382400`, `Expected: 882000` (`BrowserFeaturesWindowTest.cpp:125`);
+  `analyseOfLongDrumSynthIsBounded` FAILED (`:148`). Totals: 11 passed, 2 failed.
+- Fix restored by reversing that one-word edit; `git diff` of the three product files matched `fix.patch` byte for byte (`diff` printed SAME).
+- GREEN: `cmake --build build --target zene BrowserFeaturesWindowTest SampleDecoderLimitTest SampleDecoderShortReadTest SampleDecoderOggChannelTest SampleDecoderOggStateTest DrumSynthTest DrumSynthLevelTest ImportDetectionTest SampleBufferResampleTest -j4 > build-3.log 2>&1` EXIT=0;
+  `cd build/tests && ctest -R 'BrowserFeatures|SampleDecoder|DrumSynth|ImportDetection|SampleBufferResample' --output-on-failure > test-3.log 2>&1` EXIT=0, "100% tests passed out of 9" (family incl. the DrumSynth and decoder tests).
+- An earlier green run (`build-1.log` EXIT=0, `test-1.log` EXIT=8) had two Ogg tests "Not Run" because I had not built them; `build-3`/`test-3` build and pass them.
+- Gates: `python3 .../feature_check.py <worktree> > gates.log 2>&1` EXIT=0, `RESULT: PASS` (complexity and file-length: no new item in my files).
 
 ## Self-check
 
-- Test fails with the product change reverted and passes with it: yes, EXIT=8 (`logs/test-3.log`) then EXIT=0 (`logs/test-4.log`), above.
-  The revert was a manual edit restoring `decode()`, not `git apply -R` of a fix patch, since the fix is in an earlier commit (608e53a1b0).
-- Deterministic: yes. `analyseUsesBoundedDecodePath` uses the `LMMS_TESTING` decode call counters
-  (`SampleDecoder::resetDecodeCallCountsForTesting` / `decodeCallCountsForTesting`) and a generated WAV; the other tests compare buffer sizes and
-  capacities. No timing, sleeps or threads.
-- Fix at the cause and complete: `analyse` is the only decode in `BrowserFeatures.cpp` (`:123`). Other bounded callers already use `decodeLimited`
-  (`ControlCommandsClipImportFile.cpp:220`, `ImportDetection.cpp:90`, `LibraryCellAudio.cpp:354`). Remaining full-`decode` callers are listed under Other findings; I did not assess them.
-- No collateral damage: public `decode()` is unchanged, and `decodeLimited` is a new entry point; the window is 20 s, matching the previous measurement span
-  (`std::min(size, FeatureSeconds * rate)`, `:127`). `durationSeconds` still reflects the whole file (`:130`). No saved data or control commands are involved.
-- ALREADY-FIXED evidence: `src/core/BrowserFeatures.cpp:123` (`decodeLimited`), `:130` (duration from `totalFrames`), `src/core/SampleDecoder.cpp:408`.
+- Test fails with the behaviour reverted and passes with it: yes, EXIT=8 (`test-2.log`) then EXIT=0 (`test-3.log`). The revert is the manual one-word edit above, for the reason given.
+- Deterministic: yes; seam is `DrumSynth::lastRenderedFramesForTesting()` plus exact frame counts, tone-only fixture.
+- Fix at the cause and complete: other callers of `GetDSFileSamples` (`SampleDecoder.cpp` via `renderDrumSynth`; tests `DrumSynthTest`, `DrumSynthLevelTest`, `ImportDetectionTest`, `SampleBufferResampleTest`) use the default `maxFrames = 0`, which renders the whole file as before and all of those tests pass.
+  The other `decodeLimited` callers (`ControlCommandsClipImportFile.cpp:220`, `ImportDetection.cpp:90`, `LibraryCellAudio.cpp:354`) get the window and the full length as before; the window is exactly their requested window (size `ceil(seconds*rate)`).
+- No collateral damage: the unbounded `decode()` path and the render output are unchanged (window frames equal the full render's frames, asserted); no saved data, control command or audio-thread code touched (decoding runs on the caller's thread).
+  A DrumSynth window `maxSeconds` that is not a frame count is still refused (`boundedFrameCount`), now before rendering instead of after.
+- Verdict evidence: `src/core/SampleDecoder.cpp` `renderDrumSynth` / `decodeLimited`; `src/core/DrumSynth.cpp` `renderedFrameCount`, `renderLength` allocation and loop bound.
 
 ## Delegation
 
-Haiku ran the red build and test (build-3 / test-3) and the green build and test (build-4 / test-4); I read the log tails myself to confirm the exit lines and the failing test.
-The first session's Haiku ran build-1 / test-1.
+Delegation: Haiku ran the green build/test (build-1/test-1), the red build/test (build-2/test-2) and the final green build/test (build-3/test-3); I read the failure lines it reported and confirmed the restored diff against `fix.patch` myself.
 
 ## Other findings
 
-- `ControlCommandsBrowserMedia.cpp:249`, `ControlCommandsDeviceTools.cpp:374` and `ControlCommandsDrumRack.cpp:198`
-  still call the full `SampleDecoder::decode`. I did not check whether each needs the whole file, so I make no claim about them.
+- `ControlCommandsBrowserMedia.cpp:249`, `ControlCommandsDeviceTools.cpp:374` and `ControlCommandsDrumRack.cpp:198` still call the full `SampleDecoder::decode`; not assessed.
