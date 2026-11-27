@@ -172,7 +172,8 @@ the RED is the assertion, not a build break.
   it (exit codes).** Reverted: run 10 `git apply -R` EXIT=0, run 11 build EXIT=0,
   run 12 ctest EXIT=8 with the assertion above. Restored: run 13 `git apply`
   EXIT=0, run 14 build EXIT=0, run 15 ctest EXIT=0. The same test also failed
-  before the fix was ever written (runs 1-2, `test-1.log`).
+  before the fix was ever written (round-1 runs 1-2, `test-1.log` in the r1 log
+  folder), and again in round 2 with the whole product change reversed (run 22).
 - **The test is deterministic.** No wall clock, sleeps, threads or timers. It
   calls the commands through `revtest::run` (`ControlRegistry::invoke`) and
   reads `Song::isModified()` immediately after each synchronous return; the
