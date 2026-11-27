@@ -176,10 +176,26 @@ gate the repository fails.
 
 ### Completion check
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p16-159` - the run's
-`FAIL` for `gates (feature_check.py)` is the environment defect documented above, reproduced this
-session as `$L/gates-2.log` (EXIT=1). Every other row and every ASK item is answered by the bullets
-above with the exit codes and log names quoted from this session's runs.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p16-159` ->
+EXIT=1, `$L/submit-check-3.log`, run on commit `eb17e19890` with a clean tree:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p16-159.md
+  PASS  tests added or changed - tests/src/core/PatcherCommandsTest.cpp
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The single `FAIL` is the environment defect in "Gate environment" above: `feature_check.py` cannot
+compute a ratchet baseline inside this lane (`$L/gates-2.log`, EXIT=1, traceback in
+`base_listings()`), while all eight rows it would print PASS when run directly (six file gates
+EXIT=0 each, `$L/gate2-summary.log`; file-length EXIT=0; complexity EXIT=0). It is not something a
+change to the repository can clear, and I did not fake the row. Outside the lane it clears with
+`python3 ~/.local/share/zene-bunny-fix/qwen/warm_feature_baselines.py`, which is the tool written for
+exactly this case. The five ASK items are answered by the five bullets above with the exit codes and
+log names quoted from this session's runs.
 
 ## Other findings
 
