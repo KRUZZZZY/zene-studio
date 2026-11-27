@@ -62,12 +62,13 @@ All commands were run in this worktree (`/home/kruzzzzy/Documents/AI_KOS_PROJECT
 | --- | --- | --- |
 | `cd build/tests && ctest -R '^ControlBusCommands$' --output-on-failure` | `test-1-control-bus-commands.log` | 0 — `1/1 Test #917: ControlBusCommands ... Passed 2.84 sec`, `100% tests passed out of 1`. This is the area's existing registered end-to-end test: it drives the real `zene` binary over the control socket and asserts `bus.create` returns a channel the engine itself calls a bus (`tests/control-bus-commands.py:158-175`), so the handler's normal path is proven on this build. |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 — `RESULT: PASS`, all eight rows PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity` "no new item in your files", `file-length` "no new item in your files"). |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-11` | `submit-check-1.log` | 0 — `RESULT: PASS - submit`; rows: commits on the branch PASS, working tree clean PASS, report PASS, "tests added or changed" PASS (`claim-only closure`), gates PASS. |
 
 No test was added, so no RED/GREEN pair exists; no build was needed because no compiled file changed (the gate run above is on the untouched build tree, and the branch's `zene` binary was already built).
 
 ## Self-check
 
-Answers to `submit_check.py`'s ASK list for this unit (`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-11`, log `submit-check-1.log`):
+Answers to `submit_check.py`'s ASK list for this unit (`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-11` → `RESULT: PASS - submit`, EXIT 0, log `submit-check-1.log`):
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** — Not applicable: the verdict is FALSE-POSITIVE, so there is no product change to revert and nothing to regress. The claim is closed by the code references in (a)-(f), which a reviewer can check with `sed -n '1107,1140p;1720,1748p' src/core/Mixer.cpp` and `sed -n '663,669p;706,709p' include/Mixer.h`. No RED/GREEN exit codes exist and none are claimed.
 2. **"The test is deterministic: no wall-clock timing, sleeps or races."** — No test was written. The one test I ran, `ControlBusCommands`, is the pre-existing registered ctest (control socket, fixed request ids, no sleeps in the assertions this report relies on); its result was EXIT 0 above. The verdict itself rests on static code, which is deterministic by nature.
