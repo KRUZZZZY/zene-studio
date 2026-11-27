@@ -37,12 +37,14 @@ QSemaphore closed;
 
 std::atomic<int> pollCalls{0};
 short pollReventsToReport = 0;
+int pollFailureErrno = 0;
 constexpr int pollSafetyLimit = 100;
 
 void resetDevice()
 {
 	pollCalls = 0;
 	pollReventsToReport = 0;
+	pollFailureErrno = 0;
 	ossWriteCalls = 0;
 	deviceBytes.clear();
 	writerThread = nullptr;
@@ -77,6 +79,12 @@ extern "C" ssize_t zeneOssDeviceWrite(int, const void* buf, size_t size)
 //! hanging it - no timing involved.
 extern "C" int zeneOssDevicePoll(struct pollfd* fds, nfds_t count, int timeoutMs)
 {
+	if (pollFailureErrno != 0)
+	{
+		++pollCalls;
+		errno = pollFailureErrno;
+		return -1;
+	}
 	if (pollReventsToReport == 0)
 	{
 		return ::poll(fds, count, timeoutMs);
@@ -218,6 +226,26 @@ private slots:
 		qputenv("MIDIDEV", QFile::encodeName(path));
 		resetDevice();
 		pollReventsToReport = static_cast<short>(revents);
+		{
+			TestMidiOss midi;
+			QVERIFY(midi.wait(5000));
+			QCOMPARE(pollCalls.load(), 1);
+		}
+		qunsetenv("MIDIDEV");
+	}
+
+	void readerReportsPermanentPollError()
+	{
+		QTemporaryDir tempDir;
+		QVERIFY(tempDir.isValid());
+		const QString path = tempDir.filePath("oss-dev.bin");
+		{ QFile f(path); QVERIFY(f.open(QIODevice::WriteOnly)); f.close(); }
+		qputenv("MIDIDEV", QFile::encodeName(path));
+		resetDevice();
+		pollFailureErrno = EIO;
+		const QByteArray warning = "MidiOss: polling the MIDI input device failed (errno "
+			+ QByteArray::number(EIO) + "); input is stopped";
+		QTest::ignoreMessage(QtWarningMsg, warning.constData());
 		{
 			TestMidiOss midi;
 			QVERIFY(midi.wait(5000));

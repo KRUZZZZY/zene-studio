@@ -287,6 +287,7 @@ void MidiOss::run()
 			{
 				continue;
 			}
+			qWarning( "MidiOss: polling the MIDI input device failed (errno %d); input is stopped", errno );
 			break;
 		}
 		if( ret == 0 )
