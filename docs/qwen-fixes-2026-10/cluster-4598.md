@@ -100,3 +100,29 @@ reviewed every diff and log, and wrote the report, the manifest and the commits.
 ## Other findings
 
 - None.
+
+## Self-check
+
+- **Fails without the fix, passes with it:** with `src/core/audio/AudioJack.cpp` reverted
+  (`git apply -R logs/fix.patch`, EXIT=0) the rebuilt test exits EXIT=8, and both new slots fail
+  (`logs/06-test-revert.log`). With the fix re-applied (`git apply logs/fix.patch`, EXIT=0) it exits
+  EXIT=0 (`logs/08-test-reapply.log`). The first RED run, before the fix was written, was also
+  EXIT=8 (`logs/02-test-red.log`).
+- **Deterministic:** the test drives the private static seam `AudioJack::restartCapture(reopen)`
+  (`include/AudioJack.h:130`) with an injected lambda in place of the JACK reopen, and fixed
+  values: 4 then 6 channels at 48000 Hz, through `AudioInputPath::publishOpen`. No JACK server, no
+  clock, no sleeps, no threads. The two existing slots are unchanged.
+- **Cause and completeness:** the cause is that the shutdown and restart path never published
+  capture state (`AudioJack.cpp:553` callback, `:139` slot, `:163` reopen). The fix publishes in
+  `restartCapture` (`:176-186`), which is reached only from `reopenAfterShutdown`, which is called
+  only from `restartAfterZombified`. A successful reopen still publishes open through
+  `startProcessingImpl` (`:371`). The destructor (`:125-133`) neither double-publishes after a failed
+  restart (`m_client` is null) nor stops publishing closed after a successful one. The publish is
+  kept out of `shutdownCallback`, which JACK requires to be async-signal-safe, so nothing new runs
+  on JACK's threads. The other `AudioJack.h` includer (`AudioDeviceDiagnosticsTest`) and
+  `RecordingInputPathTest` pass (`logs/12-test-family.log`, EXIT=0).
+- **No collateral damage:** no project, save-file, control-command, undo or limit code is touched.
+  The only state that changes is `AudioInputPath::live()` after a JACK shutdown, which is the bug.
+  A working JACK session follows exactly the same publishes as before. Gates `RESULT: PASS`
+  (`logs/09-gates.log`, EXIT=0).
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable. The verdict is FIXED.
