@@ -55,7 +55,27 @@ the file is already in `tests/fork-sources.txt` (line 1821), the changed file is
 `BatchBackup::restore` is ~8, `runCalls` ~7. Unverified by the gate itself.
 
 ## Self-check
-See the completion-check output; items answered below as they came up.
+submit_check.py (logs/submit-check.log, EXIT=1): every item PASS except `gates (feature_check.py)`, which FAILs only because the
+harness refuses the script's `git checkout` of its baseline tree (see Gates above; not worked around).
+
+- Red/green: with the product diff reverted the test failed (`ctest -R NoteCurvesAcross` EXIT=8, `logs/test-final-red.log`, slot
+  `aRefusedClipRollsTheWholeBatchBack`); with it applied it passes (EXIT=0, `logs/test-final-green2.log`).
+- Deterministic: no clocks, sleeps or threads. Inputs are fixed: clip A notes at ticks 24/48 scaled x2; clip B one note at
+  `MaxSongLength - 30` with length 24, which x2 pushes past `MaxSongLength`. The staged redo step comes from a fixed
+  transpose + `control.undo`.
+- Cause and completeness: the cause is that `across()` ignored handler failures. All eleven allowed handlers go through the one
+  `runCalls()` loop, so the rule applies to all of them; I read the failure kinds of each (note.scale/ratchet/transform_where in
+  `ControlCommandsNoteShape.cpp`, transpose/velocity in `...NoteTransform.cpp`, randomize, groove.*, scale.snap_notes). Only
+  `across` calls them in a batch (`acrossCommands()`, `ControlCommandsNoteAcross.cpp:~58`); no other caller changed.
+- Collateral: no file format or saved data touched. Clips with nothing to do (Refused/NotFound) keep the old behaviour, covered by
+  `anEmptyClipIsStillSkippedNotFatal` and the existing `anEditThatChangedNothingIsNotAnUndoStep`. A refusal that used to be a
+  tolerated `ok:false` row (InvalidArgs/Busy from a handler) now fails the batch - that is the intended change.
+  Journalling is switched off only for the restore and put back to its previous value.
+- Siblings listed by the check (groove.*, scale.*): I did not change any of their files or handlers; they are only called through
+  `note.across`, and their no-op answers are Refused (`ControlGrooveSupport.cpp:270`, `ControlCommandsScaleEdit.cpp:95-98`), which stay tolerated.
+- Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+- Unverified: the gate table (blocked), and rollback when a bound evicts undo steps mid-batch (the clip states are restored from the
+  saved copies and the held history is reattached, so it does not depend on the stack; no test drives an eviction).
 
 ## Other findings (not fixed here)
 - `groove.quantize` always takes a checkpoint even when no note moves (`ControlCommandsGrooveEdit.cpp:355`), unlike its siblings.
