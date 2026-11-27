@@ -274,12 +274,14 @@ frame[9]=0x5589894368d5
   (`main.cpp:760`) and the script load (`main.cpp:814`) — so a crash inside a
   modal dialog raised during the load still names the file.
 - `frames`/`frame[i]` are the RAW STACK (§2.7): instruction addresses, never
-  symbolised and never module-resolved, up to `kMaxCrashFrames = 24` of them,
+  symbolised in the handler (the next start names their modules, §2.8), up to `kMaxCrashFrames = 24` of them,
   nearest first. `frame[0]` is the faulting instruction itself where the
   architecture exposes one, so the sequence always starts at the crash site. The
   block is additive: a reader that only wants the named fields below/above is
   unaffected, and a `frames=` line that is absent means this build or platform
   captured none.
+- `modules`/`module[j]` follow the frames (§2.8): the loaded modules the frames
+  fall in, as raw ranges, at most `kMaxReportModules = 12` rows.
 
 ### 2.7 Raw stack context (Q050-224.2, stage 2 of Q050-224)
 
@@ -289,9 +291,11 @@ context; it writes the faulting instruction first and then walks the crashing
 thread's **saved frame-pointer chain**, keeping at most `kMaxCrashFrames`
 addresses. `appendFrames()` writes them through the same capped appenders as
 every other field. There is no `dladdr`, no `backtrace_symbols`, no `.symtab`
-read, no `maps` parse and no module lookup anywhere in the handler: the
-addresses are raw, and a reader resolves them with debug symbols for the build
-the report names in `version=`/`platform=`/`compiler=`.
+read, no `maps` parse and no loader module lookup anywhere in the handler: the
+addresses are raw. The one module-related step the handler takes is an integer
+range compare against a table recorded outside the signal (§2.8). A reader
+resolves the offsets with debug symbols for the build the report names in
+`version=`/`platform=`/`compiler=`.
 
 Why the walk is safe here, and where the argument stops:
 
@@ -324,6 +328,61 @@ Why the walk is safe here, and where the argument stops:
   registration returned but above the recorded ceiling (a very shallow frame)
   yields the PC but no walk; a thread that never registered yields the PC only.
   Windows captures nothing, as everywhere else in this module.
+
+### 2.8 Module attribution (Q050-224.3, stage 3 of Q050-224)
+
+A raw address means nothing in the next process (ASLR maps the same file
+elsewhere), so the report carries what it needs to be read later, and the naming
+happens after the crash, off the signal. Three steps never share a context
+(`include/CrashReporterModules.h`, `src/core/CrashReporterModules.cpp`):
+
+1. **Outside a signal, `recordLoadedModules()`.** `dl_iterate_phdr()` on Linux
+   (`_dyld_*` on macOS) fills a fixed table of the executable mappings: start,
+   end, load bias and the path (the last 79 bytes of it; a longer path keeps its
+   tail behind `...`). It takes the loader lock and allocates, so it runs only
+   from `install()` and after `Plugin::instantiate()` has mapped a plug-in, on the
+   caller's (GUI/control) thread, never on the audio thread and never in the
+   handler. Two tables are used: the writer fills the one the handler is not
+   reading and publishes it with a release store.
+2. **In the handler, `appendModules()`.** For each captured frame it compares the
+   address against the table (raw loads and integer compares, no loader call, no
+   allocation, no lock) and writes `modules=<n>` and one
+   `module[j]=0x<start> 0x<end> 0x<bias> <path>` row per distinct module hit, at
+   most 12. Frames after the first are probed at `address - 1`, since a return
+   address points one past the call and can land on the next module's first byte;
+   frame 0 is the faulting instruction and is exact. The rows follow the frames,
+   so the byte cap would cut a row, never a frame.
+3. **After the crash, `resolvePendingReport()`.** `main()` calls it right after
+   `install()`/`beginSession()`, before anything offers the report. It reads the
+   file (at most `kMaxResolvableReportBytes`), runs the pure text function
+   `resolveReportText()` and replaces the file through a temporary file and a
+   rename. Each `frame[i]=0x<addr>` becomes `frame[i]=0x<addr> <file>+0x<offset>`
+   (offset = address - recorded bias) or `frame[i]=0x<addr> unresolved`, and
+   `resolution=v1`, `frames_resolved=<n>` and `frames_unresolved=<n>` are
+   appended. The `offered` sentinel is not touched.
+
+What is left unchanged on purpose: a report with no frame data, a report with
+frames but no `modules=` line (written before this step), a report that already
+carries `resolution=`, anything over 4096 bytes, and a row the byte cap cut
+(only newline-terminated lines are believed). Names are shown as the file name
+only, with unprintable bytes replaced by `?` and at most 63 bytes kept, because
+a report is a file anyone can edit.
+
+Limits, stated: the table is as current as the last `install()` or plug-in
+instantiation, so a library loaded some other way (a plug-in's own `dlopen`, a
+graphics driver) is `unresolved`; more than 384 executable mappings drop the
+surplus; the file name is not a function name (the offset is what a maintainer
+resolves with the build's debug symbols); a refresh that starts while a handler
+is still reading the previous table could tear one row, which the handler's
+clamped indexes and bounded string reads turn into a wrong row and never an
+out-of-range access. TSan does not run on this box, so the table hand-off is an
+argument (one writer under a mutex, release/acquire publication), not a
+measurement. macOS (`getsegmentdata`) is compile-only here; Windows records
+nothing, like the rest of the module.
+
+Proofs: `CrashReporterModulesTest` (real forked faults in the test binary and in
+libc; both range edges and the return-address rule; old, frame-less, already
+resolved, oversized and cut reports unchanged; the file rewrite).
 
 ---
 
@@ -557,6 +616,7 @@ none:
 | `include/CrashReporter.h` | The API, and the design argument in comments (signals, safety, bounds, re-entrancy). |
 | `src/core/CrashReporter.cpp` | The handler + the bounded writer + the main-thread bookkeeping, and the arm/disarm pair (`install()` / `uninstall()` / `handlersArmed()` / `reportDirectory()` / `handledSignalList()`). |
 | `src/core/CrashReporterFormat.cpp`, `include/CrashReporterFormat.h` | The async-signal-safe formatters and the signal-context readers, moved out of `CrashReporter.cpp` so the arm/disarm code had room inside its zero-tolerance line ratchet (§6). |
+| `src/core/CrashReporterModules.cpp`, `include/CrashReporterModules.h` | Module attribution (§2.8): the table recorded outside signals, the handler's range compare and rows, and the next start's text resolution. |
 | `src/core/CrashReporterWindows.cpp` | The module's Windows no-op half, moved out of the same file's `#else`. |
 | `src/core/ControlCommandsCrash.cpp` | The read (`crash.list_reports`) and the two writers the module really has. |
 | `src/core/ControlCommandsCrashControl.cpp` | The arm pair (`crash.enable` / `crash.disable`). |

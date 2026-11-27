@@ -62,6 +62,7 @@
 
 #include "MainApplication.h"
 #include "CrashReporter.h"
+#include "CrashReporterModules.h"
 #include "SafeStart.h"
 #include "Appearance.h"
 #include "PluginWindowPlatform.h"
@@ -1394,6 +1395,9 @@ int main( int argc, char * * argv )
 	// include/CrashReporter.h and docs/CRASH-REPORTER.md).
 	crashreporter::install( ConfigManager::inst()->workingDir().toStdString() );
 	crashreporter::beginSession();
+	// Name the modules in the previous run's report (if it has raw frames) BEFORE
+	// anything offers it: the post-processing step of Q050-224.3, off the signal.
+	crashreporter::resolvePendingReport();
 	// Safe-start mode's crash marker, read and rewritten in the same place and for
 	// the same reason: the working directory is known here, and the marker has to
 	// be on disk before anything can die (feature row 77, board task #666).

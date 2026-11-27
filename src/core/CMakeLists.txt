@@ -217,6 +217,9 @@ set(LMMS_SRCS
 	# baseline) by splitting that file: the async-signal-safe formatters and the
 	# Windows no-op half live in their own translation units.
 	core/CrashReporterFormat.cpp
+	# Q050-224.3: module attribution for the frames (table outside signals, rows in
+	# the handler, names in the next process).
+	core/CrashReporterModules.cpp
 	core/CrashReporterWindows.cpp
 	# Safe-start mode after a crash (feature row 77, board task #666): the crash
 	# MARKER and the load-time predicate. Beside the crash reporter because it is
