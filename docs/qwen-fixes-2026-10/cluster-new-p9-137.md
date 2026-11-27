@@ -196,6 +196,13 @@ page behaviour is proven by the test above, not by the image.
    source, the destination extension, still selects the format via `findData`.
 5. **ALREADY-FIXED / FALSE-POSITIVE: not claimed** - the parenthesised casts were present at
    `ExportProjectDialog.cpp:287,299` on this branch, and the RED runs above show the defect.
+6. **The completion check's one FAIL is the gate runner, not a gate.** `submit_check.py`
+   reports `FAIL gates (feature_check.py)`; `submit-check-1.log` shows every other row PASS
+   and the five asks above answered here. `feature_check.py` aborts in `base_listings` when
+   the guard refuses the `git checkout` it uses to build its baseline cache (`gate-1.log`,
+   `EXIT=1`, quoted under "Gates"). Its eight underlying gates were therefore run directly on
+   this tree; all eight return `EXIT=0` (`gates-summary-final.txt`, `gate-final-*.log`), and no
+   gate limit, baseline or cache value was written or edited by this session.
 
 Not asserted by the test, stated rather than hidden: the destination path's *extension* is
 private to the dialog (`m_path`, no accessor), so the test proves the page and the selected
