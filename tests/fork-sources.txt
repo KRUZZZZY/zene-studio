@@ -1324,6 +1324,7 @@ include/ProjectInfo.h
 include/ProjectKey.h
 include/ProjectMarkers.h
 include/ProjectRecovery.h
+include/ProjectRevisionUndo.h
 include/ProjectRevisions.h
 include/ProjectSection.h
 include/ProjectSectionRegistry.h
@@ -2185,6 +2186,7 @@ src/core/ProjectJournalStructural.cpp
 src/core/ProjectKey.cpp
 src/core/ProjectMarkers.cpp
 src/core/ProjectRecovery.cpp
+src/core/ProjectRevisionUndo.cpp
 src/core/ProjectRevisions.cpp
 src/core/ProjectSectionRegistry.cpp
 src/core/ProjectWorkspace.cpp
