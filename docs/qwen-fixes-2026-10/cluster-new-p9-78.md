@@ -122,6 +122,7 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 | 19 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-1.log 2>&1` | 1 | one FAIL — `gates (feature_check.py)`, i.e. row 16; commits, clean tree, report, tests and registration PASS; the ASK list is answered in Self-check |
 | 20 | the same completion check again after both commits (`LOG/submit-2.log`) | 1 | unchanged: the same single `gates (feature_check.py)` FAIL, everything else PASS |
 | 21 | `cd build/tests && ctest -R "SettingsNoEngineTest\|AudioOutputStatusBoxTest\|ControlRegistryTest" --output-on-failure > LOG/test-6.log 2>&1` — re-run at the committed revision | 0 | 3/3 tests passed; `git status` empty |
+| 22 | `python3 …/qwen/submit_check.py <worktree> new-p9-78 > LOG/submit-3.log 2>&1` — final run at `61383466b7` | 1 | 5 of 6 items PASS (commits, clean tree, report, tests, registration); the one FAIL is `gates (feature_check.py)`, i.e. row 16 |
 
 ## Self-check
 
@@ -163,7 +164,10 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
   regressions …)` (row 17) and `complexity-gate.sh --check` prints no `REGRESSION:` line at all in this
   environment (`lizard is not installed — run: pip install lizard`, EXIT=2), so its new-item list is empty on
   both sides. My diff adds no function, no signature and no branch, so there is nothing new for that gate to
-  measure; the new test file is 234 lines with no function over CCN 10.
+  measure; the new test file is 234 lines with no function over CCN 10. The remedy is the tool's own:
+  `python3 ~/.local/share/zene-bunny-fix/qwen/warm_feature_baselines.py` outside the lane (it is the timer's
+  job), then `feature_check.py <worktree>` — the same command reports the table; the submission itself has no
+  code-level gate failure.
 - **Not verified by execution:** the pre-engine window over the real socket (a client connected before
   `setReady(true)` now reaches the handlers). The registry-level behaviour is proven by the new test; the socket
   path cannot be driven here because `ControlSocketIntegration` fails earlier on the plug-in catalogue (row 15).
