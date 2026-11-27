@@ -101,3 +101,27 @@ and test and the step-4b revert/re-apply sequence. I did the diagnosis, the fix 
 file), the review of both diffs and logs, the gates, the report and the commit. DeepSeek was not needed.
 
 ## Self-check
+
+- **Fails without the fix, passes with it:** yes.
+  - Without the product change (`git apply -R fix.patch`, rebuilt), ctest gave EXIT=8 and both new cases
+    failed on `!answeredOk` (revert-test-1.log, `Totals: 23 passed, 2 failed`).
+  - With the change re-applied (`git apply fix.patch`, rebuilt), ctest gave EXIT=0 (reapply-test-1.log).
+- **Deterministic:** yes. No sleeps, timers or threads. The seam is the filesystem: the project path is
+  replaced by a directory (`QFile::remove` + `QDir().mkdir`), so `QSaveFile::open` fails every time,
+  without depending on permissions or running as root. The cases call `control.undo` and `control.redo`
+  synchronously through the registry.
+- **At the cause and complete:** yes, within this command.
+  - Both halves of the one recorded step (undo and redo) go through the same helper.
+  - `recordProjectFileWrite` has a single caller, the relink handler.
+  - The readers of the failure channel, `control.undo` and `control.redo`
+    (`src/core/ControlCommandsControl.cpp:349,357,571,580`), already clear and report it.
+  - The same pattern in other commands (`ControlCommandsChain.cpp:131,136` and
+    `ControlCommandsPluginPreset.cpp:372`) is listed under Other findings and left to their own clusters.
+- **No collateral damage:** yes.
+  - No load, save, schema or data-format change.
+  - A successful write takes exactly the old path, and the existing relink case still passes.
+  - No limit or check was added. The only new behaviour is a typed `Refused` answer when the write has
+    already failed.
+  - No new control command, so the ControlCommandsSnapshot canary does not move.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable. The verdict is FIXED, and the RED run shows the
+  defect on the unfixed code.
