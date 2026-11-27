@@ -25,7 +25,15 @@ No build or test was run for this cluster (no product or test change).
 
 ## Self-check
 
-(filled in below after the completion check ran; see the end of this file)
+Completion check (`submit_check.py`, EXIT=1, log `submit-check-1.log`): PASS on commits, clean tree, report, and tests-claim-only closure; FAIL on `gates (feature_check.py)` only, for the reason in the table above (the gate script's own `git checkout --detach` is refused by `bunny-guard`). I could not clear it without bypassing the guard, so it stays red and is reported as BLOCKED-by-environment, not hidden.
+
+1. **Regression test fails without / passes with the fix.** Not applicable: verdict is FALSE-POSITIVE, there is no product change and no test was written or run.
+2. **Deterministic.** No test exists. The argument is static: the divisors depend only on the model range 1..32 ([MeterModel.cpp:35-36](../../src/core/MeterModel.cpp)).
+3. **Fix at the cause, callers and siblings.** No fix. Siblings checked: `ticksPerBeat(sig)` and `getTickWithinBeat` ([TimePos.h:100-109](../../include/TimePos.h)) divide by the same `ticksPerBar(sig) / numerator` and are safe for the same reason. The unchecked sibling risk is a NaN denominator (see Other findings), which I did not confirm.
+4. **No collateral damage.** Nothing changed except this report.
+5. **FALSE-POSITIVE evidence.** [MeterModel.cpp:35-36](../../src/core/MeterModel.cpp) (range 1..32), [AutomatableModel.cpp:639](../../src/core/AutomatableModel.cpp) (clamp), [TimePos.h:149](../../include/TimePos.h) (`192*n/d`), [Song.h:251-254](../../include/Song.h) (the widget's source is the model), [TimeDisplayWidget.cpp:103-108](../../src/gui/widgets/TimeDisplayWidget.cpp) (the divisions).
+
+Unverified: I did not run the widget or any test; the 6-tick bound is arithmetic from the cited code, not an observed run.
 
 ## Other findings
 
