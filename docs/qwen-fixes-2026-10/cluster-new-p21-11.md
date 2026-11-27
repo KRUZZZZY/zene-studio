@@ -32,6 +32,7 @@ Line numbers today (the finding's 114 has moved): the two lines in question are 
 
 - `include/Mixer.h:663-669`: `mixerChannel(int _ch)` returns `m_mixerChannels[_ch]`; in an `LMMS_TESTING` build it first refuses `_ch < 0 || _ch >= size` through the new-p14-29 seam. With `index` produced by (b), neither condition is true: the pointer returned is the `MixerChannel` just created.
 - Consequence for the finding's two scenarios: "returns -1" cannot happen; "returns an index without a channel" cannot happen either, so there is no state in which `channel->m_name` / `channel->isBus()` / `control::channelIdOf(channel)` is a null dereference.
+- The handler cannot even be the first consumer of a bad index: `createBusChannel()` itself dereferences it before returning — `m_mixerChannels[index]->setIsBus(true);` at `src/core/Mixer.cpp:1730`, plus the four `setDisplayName` calls that follow on the same element. An invalid index would already have been dereferenced inside the mixer, before `ControlCommandsBus.cpp:121` ever runs. Only one removal path exists (`Mixer::deleteChannel`, `src/core/Mixer.cpp:1488`, under the change mutex at `:1388`), and the two handler statements are adjacent on the control thread.
 
 ### (d) No exhaustion path exists to make creation fail
 
