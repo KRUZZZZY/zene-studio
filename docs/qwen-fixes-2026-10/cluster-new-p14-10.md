@@ -147,9 +147,9 @@ Notes on the two environment failures (both outside the repository, neither work
   a read-only mount and its own `git checkout --detach` is refused by the lane guard (`gates-1.log` EXIT 1,
   `gates-2.log` EXIT 1). The equivalent run with a writable cache and `lizard` on `PYTHONPATH` printed all eight
   rows PASS, `RESULT: PASS`, EXIT 0 (`gates-5.log`). The installed `submit_check.py` therefore ends with exactly one
-  FAIL, the gates row it computes from that same refusal (`submit-2-installed.log`: everything else PASS, EXIT 1);
+  FAIL, the gates row it computes from that same refusal (`submit-6-installed.log`: everything else PASS, EXIT 1);
   the same check run from a writable copy of the tool, where the gate can write its base listing, is
-  `submit-3.log`.
+  `submit-5.log`: every row PASS, `RESULT: PASS - submit`, EXIT 0.
 - **Sibling commands in the changed file.** `src/core/ControlCommandsClipImportFile.cpp` registers two ids:
   `clip.import_file` (changed: only its length prediction, no schema, no id, no undo-step change) and
   `clip.source_get_state` (read-only, untouched - it reports the clip's detected values and length and refuses
