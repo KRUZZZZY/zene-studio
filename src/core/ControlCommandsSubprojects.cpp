@@ -146,13 +146,25 @@ QStringList liveLinks(const QString& from)
 	return paths;
 }
 
-//! Whether the project at @a from links to @a target through its subprojects, within @a depth levels.
+//! Whether the project at @a from links to @a target through its subprojects, within @a depth levels. Breadth first
+//! with a set of the canonical paths already read: each project file is read once however many links point at it
+//! (the first visit is the shallowest, so the depth limit still holds), not once per path to it.
 bool reaches(const QString& from, const QString& target, int depth)
 {
-	if (depth <= 0) { return false; }
-	for (const QString& path : liveLinks(from))
+	QSet<QString> seen{QFileInfo(from).canonicalFilePath()};
+	QStringList level{from};
+	for (int remaining = depth; remaining > 0 && !level.isEmpty(); --remaining)
 	{
-		if (samePath(path, target) || reaches(path, target, depth - 1)) { return true; }
+		QStringList next;
+		for (const QString& project : level)
+		{
+			for (const QString& path : liveLinks(project))
+			{
+				if (samePath(path, target)) { return true; }
+				if (!seen.contains(QFileInfo(path).canonicalFilePath())) { seen.insert(QFileInfo(path).canonicalFilePath()); next.append(path); }
+			}
+		}
+		level = next;
 	}
 	return false;
 }
