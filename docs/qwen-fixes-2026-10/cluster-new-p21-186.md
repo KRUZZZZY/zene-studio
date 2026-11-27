@@ -269,6 +269,11 @@ Re-run in this session with the same commands (script `logs/verify-3.sh`, logs g
 | complexity (ratchet) | 0 | `PASS (check mode: no regressions; baseline not written)` | gate-16-complexity.log |
 | file-length (ratchet) | 0 | `PASS (check mode: no regressions; baseline not written)` | gate-17-file-length.log |
 
+Re-run once more at the final HEAD, after this report's own commits (`logs/verify-4.sh`): all eight rows EXIT 0 again
+(logs gate-18 … gate-25, same PASS lines). The product and test files are byte-identical to the ones the first run
+measured — `git diff --name-only cdcf8681e8..HEAD -- src include tests` prints nothing — so the gate verdict belongs to
+the committed code, not to a draft.
+
 The complexity row failed with the first version of the fix (CCN 11 on `add`, logs/gate-7-complexity.log, exit 1) and
 passes with the final one; no baseline, limit or gate script was edited. `lizard` reports no new item in either file
 this commit touches.
