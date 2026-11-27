@@ -138,19 +138,36 @@ The evidence those runs printed:
   transaction payloads, the undo steps and the take audio are byte-for-byte what
   they were (`comp.select`'s reply still carries the same composite object, now
   from the single post-write read).
+- **Sibling commands in the command files changed (all 14 `comp.*` ids in
+  `tools/mcp-zene-control/zene_control/commands_snapshot.json`).**
+  - Write saved state and mark it: `comp.select` and `comp.rebuild` (fixed
+    here), `comp.move_edge` (`src/core/ControlCommandsCompGroup.cpp:183`),
+    `comp.select_group` (`:241`), `comp.split_passes` (`:303`),
+    `comp.take_select` (`:358`), `comp.play_all_takes` (`:407`).
+  - Write nothing, correctly unchanged: `comp.get_state` and `comp.lane_list`
+    (read-only), and `comp.audition`, which changes monitoring state only -
+    "not serialized, not journalled" (`include/TakeLane.h:274-283`), so marking
+    the project there would be a false dirty.
+  - Write saved state and do not mark it — pre-existing, outside this finding and
+    unchanged here: `comp.lane_add` (`src/core/ControlCommandsComp.cpp:136`),
+    `comp.lane_remove` (`:209`), `comp.assign` (`:333`), `comp.cycle`
+    (`src/core/ControlCommandsRecordingPass.cpp:133`). Same defect class as this
+    one, reported in Other findings for its own job.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
   FIXED, and the RED runs above show the defect on this branch before the
   change.
 
 ## Other findings
 
-- The same missing mark exists in the comp group's TAKE half, which this finding
-  does not name and this job does not change: `comp.lane_add`
-  (`src/core/ControlCommandsComp.cpp:136`), `comp.lane_remove` (`:209`) and
-  `comp.assign` (`:333`) mutate saved Track/Clip state (the lane list and the
-  clip's lane tag are both in the project file) without calling
+- The same missing mark exists in four comp handlers this finding does not name
+  and this job does not change: `comp.lane_add`
+  (`src/core/ControlCommandsComp.cpp:136`), `comp.lane_remove` (`:209`),
+  `comp.assign` (`:333`) and `comp.cycle`
+  (`src/core/ControlCommandsRecordingPass.cpp:133`). All four write saved
+  Track/Clip state (the lane list, the clip's lane tag, and - for `comp.cycle` -
+  the same segment list `comp.select` writes) without calling
   `Song::setModified()`. Worth its own finding; a test in
-  `TakeLaneCompTest`'s style would fail on the current tree.
+  `TakeLaneCompTest`'s style fails on the current tree.
 - `RecordToolsTest::theRemainingRecordTime` fails on this box before and after
   this change: `cannot measure the volume holding '/home/kruzzzzy/Documents/Zene
   Studio'` (`tests/src/core/RecordToolsTestParts1.h:296`). Environment, not this
