@@ -152,5 +152,6 @@ Answers, in the order the submit check asks them.
 - **Realtime/undo/commands:** no render, process, undo or control-command code was touched; the change adds no
   allocation, lock, wait or log to any audio path and no `ControlCommandsSnapshot` entry.
 - **Registration and gates:** `tests/upstream-modifications.txt` line `6157` added with a reason; `feature_check.py`
-  reports `RESULT: PASS` for all eight gates (`gates-1.log`, EXIT=0); `submit_check.py <worktree> new-p16-61` reports
-  `RESULT: PASS - submit` (`submit-1.log`, EXIT=0).
+  reports `RESULT: PASS` for all eight gates (`gates-1.log`, EXIT=0, and `gates-2.log`, EXIT=0, the run on the committed
+  tree); `submit_check.py <worktree> new-p16-61` reports `RESULT: PASS - submit` (`submit-1.log` and `submit-2.log`,
+  both EXIT=0).
