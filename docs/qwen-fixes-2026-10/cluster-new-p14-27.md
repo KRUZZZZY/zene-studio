@@ -172,6 +172,20 @@ Gates:
 - *Verdict evidence (for a reviewer re-checking):* before `src/core/ControlCommandsMixerTools.cpp:255`
   (`static_cast<float>(std::pow(10.0, db / 20.0))`), after `:267` (`gainFromDb(db)`) with the saturation at
   `:236-240`; `std::clamp`'s NaN pass-through is `src/core/AutomatableModel.cpp:639`.
+- *Sibling commands in the changed command file* (`chain.apply`, `chain.bypass_all`, `chain.clean`,
+  `chain.copy`, `chain.get_state`, `chain.list`, `chain.receive`, `chain.remove`, `chain.rename`,
+  `chain.save`, `meter.arm`, `meter.get_state`, `meter.input`, `meter.inputs`, `meter.measure_file`):
+  none of them is affected, and none needed a change. The file now contains exactly one `std::pow`
+  (`gainFromDb`, `:238`), and `mixer.adjust` is the only command that multiplies an existing fader by a
+  gain; every other handler in the file writes booleans, enums, a colour, milliseconds, an absolute level
+  or a device list through models carrying their own schema ranges:
+  `chain.bypass_all`/`chain.clean` (`:551-556`) switch or remove devices, `meter.set_reference`/`meter.input`
+  (`:526-529`) read or store a calibration level and the input peak, `track.set_delay` (`:531`,
+  `integerProperty(0, 500)`) writes milliseconds. The `chain.*` verbs this file does not define
+  (`copy`/`remove`/`rename`/`save`/`receive`/`get_state`/`list`/`apply`) and `meter.arm`/`meter.measure_file`
+  live in other product files that this change does not touch; their own argument schemas bound their values
+  and none of them computes a dB gain either (`grep`-equivalent: the whole file has one `pow`).
+
 
 ## Other findings
 
