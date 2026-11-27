@@ -137,6 +137,18 @@ a failed copy).
 
 ## Self-check
 
+- **Gates (the one FAIL the completion check reports).** `python3
+  /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` exits 1 in this
+  session before it runs a gate: its base-listings step calls
+  `git -C <qwen>/gate-baselines/tree checkout -q --detach 23cd3568d9...`, the session's git
+  guard refuses `checkout` ("not allowed in a Bunny lane"), and `<qwen>/gate-baselines` is a
+  read-only mount, so the cache entry the script would write cannot be created
+  (`touch` → "Read-only file system"). The same single FAIL is in other lanes' submit-check
+  logs at this base (Q050-224.3.r1, new-p17-111.r1). The identical script run with only that
+  cache directory redirected to a writable copy (seeded from `git archive` of the base
+  commit) exits 0 with all eight gate rows PASS, before and after this report's commit
+  (LOGS/feature-check-2-redirected-cache.log, LOGS/feature-check-3-redirected-cache-after-commit.log).
+  No gate limit, baseline or script was edited.
 - **Each new test FAILS with the product change reverted, then PASSES restored.** No product
   change and no new test: the finding's failure mode is already gone, and the trigger it
   names cannot be produced (`probe-libsndfile-clamp.log`: libsndfile clamps `info.frames` at
