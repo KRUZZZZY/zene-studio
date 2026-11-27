@@ -108,3 +108,45 @@ Delegation:
 - `ControlDrumRackPads` and `ControlDrumRackChains` failed in test-2.log with "build lists no loadable
   audiofileprocessor module". They passed in test-3.log after more targets were built. This looks like a build
   scope issue, and I did not investigate it.
+
+## Self-check
+
+**Fails without the fix, passes with it.** Proof step 4b:
+- `git apply -R logs/fix.patch` exited 0. After the rebuild (build-4.log, EXIT 0), `ctest -R RackZoneFeedRunTest`
+  exited 8 (test-4.log: `aRewireKeepsASoundingZoneVoice ... Actual (busyAfterRewire): 0 Expected (1)`).
+- `git apply logs/fix.patch` exited 0. After the rebuild (build-5.log, EXIT 0), the same ctest exited 0
+  (test-5.log), and again in test-6.log.
+- The first RED run before the fix (test-1.log) also exited 8.
+
+**Deterministic.** The test calls `RackZoneInputs::playVoice` and `endPeriod` directly, with injected values:
+- a ramp `SampleBuffer` at the engine's output rate, so step 1.0 and source frame i = value i exactly;
+- a fixed note id (`&marker`), `generation = 7` and `framesPlayed`.
+
+The re-wire is a synchronous `rack.addChain()` call. The test uses no audio thread, clock, sleep or second
+thread.
+
+**At the cause and complete.**
+- The cause was the voice-freeing `clear()` inside `rebuildRoutingGraph` and inside `prepare`. Both now use
+  `releaseBlocks()`.
+- `RackZoneInputs::prepare` and `clear` are called only from `src/core/Rack.cpp`; fff search for `m_zoneInputs`
+  shows lines 106, 151, 173 and 321 before the fix.
+- Every re-wire path goes through the one `rebuildRoutingGraph()`: `addChain`, `removeChain`,
+  `setSelectedChain`, `setSplit`, `clear`, and the zone hook at `src/core/Rack.cpp:70`.
+- When the rack ends inactive, `rebuildRoutingGraph()` still frees the voices. That covers `Rack::clear()`,
+  project load and a rack dropping to one chain, so stale owners do not take up the 32-voice pool.
+- Voices of notes that are no longer routed are freed by the unchanged `endPeriod()` rule.
+- `releaseBlocks` and `clear` are declared together in the .h and defined in the .cpp. Every target that
+  includes Rack.h or RackZoneInputs.h was rebuilt (build-2.log, build-3.log). Its tests pass: test-3.log has
+  13/13 Rack tests, and test-7.log covers DeviceCopy, DeviceTools, DeviceToolsChain, UndoHonesty,
+  UndoHonestyState and EffectDeviceMenu.
+
+**No collateral damage.**
+- Nothing persisted changed: no save or load code was touched, and the voices are runtime-only.
+- The fix adds no limit or check.
+- Nothing new runs on the audio thread: the changed functions run on the control thread inside the existing
+  model-change guard.
+- No control command was added, and undo is not involved.
+- The gates pass (gates-1.log, EXIT 0).
+
+**ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The RED runs in test-1.log and
+test-4.log show the bug on this branch.
