@@ -168,7 +168,8 @@ GREEN (logs/test-10-green-direct.log): `Totals: 15 passed, 0 failed, 0 skipped, 
 
 The fix, the two regression cases and the gates were all re-run in this session, so the evidence below is read from
 this session's logs, not from an earlier one. Scripts and logs live in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-186.r1/logs/` (`verify-1.sh`, `verify-2.sh`, `verify-3.sh`).
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-186.r1/logs/` (`verify-1.sh`, `verify-2.sh`, `verify-3.sh`,
+`verify-4.sh`).
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
