@@ -108,7 +108,17 @@ The test is deterministic, with no timing and no sleeps. The original config val
 
 - Verdict backed by evidence this session: RED test-1.log and test-4.log (EXIT 8), GREEN test-2.log and test-5.log
   (EXIT 0).
-- The test fails without the fix and passes with it: the 4b sequence above, EXIT 8 then 0.
+- Does the regression test fail with the product change reverted and pass with it? Yes. `git apply -R fix.patch`
+  (EXIT 0), rebuild (EXIT 0), then `ctest -R PreviewOutputTest` gave EXIT 8 (test-4.log, 4 FAIL!). `git apply
+  fix.patch` (EXIT 0), rebuild (EXIT 0), then `ctest -R PreviewOutputTest` gave EXIT 0 (test-5.log).
+- Is the test deterministic? Yes. It has no wall-clock timing, no sleeps, no threads and no audio rendering. It calls
+  `Mixer::deleteChannel`, `moveChannelLeft`/`moveChannelRight` and `clear` synchronously on the test thread, on a
+  layout each function builds itself (`clear()` plus `createChannel()` up to 5 channels). The injected values are the
+  preference indices 1, 2, 3 and 9, and channel ids are recorded before each mutation.
+- ALREADY-FIXED / FALSE-POSITIVE item: not applicable. The verdict is FIXED, and the RED runs show the bug on this
+  branch.
+- Limits and checks added: `channelDeleted` rewrites only a preference with `0 < stored < numChannels`. It rejects no
+  caller, and an out-of-range index is left untouched (tested).
 - Callers and siblings: both renumbering paths (`deleteChannel`, `moveChannelLeft`; `moveChannelRight` delegates to
   `moveChannelLeft`) are covered. `clear()` is excluded on purpose. Every caller of `deleteChannel` (bus.remove,
   undo paths, drum rack, plugin buses, transplant) goes through the same hook. `browser.preview_output` and
@@ -118,6 +128,9 @@ The test is deterministic, with no timing and no sleeps. The original config val
 - Realtime, undo and commands: nothing new on the audio thread, no new control command, no undo change.
 - Registration: Mixer.cpp has a reason line in `tests/upstream-modifications.txt`; the new test is in
   `tests/fork-sources.txt` and `tests/all-sources.txt`. PreviewOutput.{h,cpp} are already fork-new.
+- Completion check (`submit_check.py`, submit-1.log, EXIT 1): every row passes except `FAIL gates (feature_check.py)`.
+  That row is BLOCKED by the environment: the bunny-guard refuses feature_check.py's baseline
+  `git checkout --detach` (exit 97), and I did not work around it.
 - Gates: feature_check.py is blocked by the guard (see Gates). Every individual gate passes except complexity, which
   cannot run without `lizard`; the manual CCN assessment is above.
 
