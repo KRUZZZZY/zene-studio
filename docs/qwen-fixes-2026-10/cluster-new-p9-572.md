@@ -119,8 +119,8 @@ CTest ran from `build/tests`; every command is unpiped, the exit code was append
 
 ## Gates
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped, log
-`gates-1.log`):
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (unpiped; `gates-1.log`
+on the product change, `gates-2-final.log` on the committed tree, 5 changed files - same table, `EXIT=0`):
 
 ```
 feature-check kads-new-p9-572 (base 3436a808b, 4 changed files; logs in .../build/feature-check)
