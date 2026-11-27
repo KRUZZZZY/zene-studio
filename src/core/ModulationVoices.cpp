@@ -137,14 +137,27 @@ auto ModulationVoices::voice(int slot, ModulationVoice* out) const noexcept -> b
 {
 	if (slot < 0 || slot >= VoiceCount || out == nullptr) { return false; }
 	const Slot& from = m_slots[static_cast<std::size_t>(slot)];
-	const std::uint32_t state = from.state.load(std::memory_order_acquire);
-	if (kindOf(state) != Live || generationOf(state) != currentGeneration()) { return false; }
+	ReadMark mark;
+	if (!beginRead(from, &mark)) { return false; }
 	out->track = from.track.load(std::memory_order_relaxed);
 	out->channel = from.channel.load(std::memory_order_relaxed);
 	out->key = from.key.load(std::memory_order_relaxed);
 	out->startedAt = from.startedAt.load(std::memory_order_relaxed);
 	// Freed (and possibly re-claimed) while it was read: report it next block instead.
-	return from.state.load(std::memory_order_acquire) == state;
+	return endRead(from, mark);
+}
+
+auto ModulationVoices::beginRead(const Slot& from, ReadMark* mark) const noexcept -> bool
+{
+	const std::uint32_t state = from.state.load(std::memory_order_acquire);
+	if (kindOf(state) != Live || generationOf(state) != currentGeneration()) { return false; }
+	mark->state = state;
+	return true;
+}
+
+auto ModulationVoices::endRead(const Slot& from, const ReadMark& mark) noexcept -> bool
+{
+	return from.state.load(std::memory_order_acquire) == mark.state;
 }
 
 auto ModulationVoices::activeCount() const noexcept -> int
