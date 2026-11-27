@@ -60,3 +60,10 @@ complexity, file length (my change adds no function above CCN 10 and no new file
   `src_short_to_float_array`/DS paths use `int` frame counts; not touched here.
 
 Delegation: Haiku ran the RED build/test, and the GREEN, reversal (4b), re-apply and family runs.
+
+## Self-check
+- Red/green: with the clamp reverted (`git apply -R fix.patch`), `ctest -R '^SampleDecoderOggChannelTest$'` EXIT=8 (test-3-reversed.log, `FAIL! oggReadRequestsAreBounded`); with it, EXIT=0 (test-4-reapplied.log).
+- Deterministic: no timing or threads. The test decodes a fixture it writes itself and reads the LMMS_TESTING seam `SampleDecoder::oggLargestReadRequestForTesting()`, a plain recorded maximum.
+- Complete: `ov_read_float` is called from exactly one place in `src/` (`oggReadFloat`, found with an fff grep for `ov_read_float`; the other hits are the bundled Carla/JUCE copy, unrelated), and `oggReadFloat` has one caller (`decodeSampleOggVorbis`). `decodeLimited` goes through the same decoders. The result vector and `long samplesRead` were already wide, so no narrow counter remains. Gap: the gate run is blocked (see above) and no real >INT_MAX-frame file was decoded.
+- No collateral damage: ov_read_float returns at most one block per call, so capping the request at 4096 frames changes neither the decoded frames nor the file formats read; no saved data or project format is involved, and no caller legitimately needs a larger request.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE: the named counter was already gone, the int narrowing was not (evidence above).
