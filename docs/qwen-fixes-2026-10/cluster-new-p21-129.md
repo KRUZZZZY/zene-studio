@@ -75,7 +75,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-129.r1/logs
 | 5 | `g++ -std=c++20 -I include -I build -o logs/scratch/samplesframe-probe logs/scratch/samplesframe-probe.cpp` | 0 | `probe-build-2.log` |
 | 6 | `logs/scratch/samplesframe-probe` | 0 | `probe-2.log` — `real_default_constructed_is_zero=1 trivial_default_is_not_zero=1` |
 | 7 | `cmake --build build --target DelayControlsTest EqPeakHandoffTest PeakControllerEffectZeroFrameTest -j4` | 0 | `build-4.log` |
-| 8 | `cd build/tests && ctest -R "DelayLfoAutomationTest|DelayControlsTest|EqPeakHandoffTest|PeakControllerEffectZeroFrameTest" --output-on-failure` | 0 | `test-4.log` — `100% tests passed out of 4` |
+| 8 | `cd build/tests && ctest -R "DelayLfoAutomationTest\|DelayControlsTest\|EqPeakHandoffTest\|PeakControllerEffectZeroFrameTest" --output-on-failure` | 0 | `test-4.log` — `100% tests passed out of 4` |
 | 9 | `git diff --stat -- plugins/ include/ src/` and `git status --porcelain` | 0 | `no-product-change.log` — no product hunk |
 | 10 | `FEATURE_CHECK_LOG_DIR=<log dir>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (exit printed as `GATES_EXIT=0`, not piped) | 0 | `gates-1.log` — every row PASS, `RESULT: PASS` |
 
@@ -103,6 +103,20 @@ feature-check kads-new-p21-129 (base 3436a808b, 1 changed files; ...)
   PASS  file-length             no new item in your files
 RESULT: PASS
 ```
+
+## Round 2 (send-back fix)
+
+The round-1 send-back was the proof manifest only: a `code-reference` needs an integer `line`, and the round-1
+manifest carried ranges as strings (`"43-45"`, `"80-95"`, `"419-457"`). The verdict, the evidence and the test are
+unchanged. `proof.json` now lives in the round-2 log folder, names one integer line per reference, and its commit
+is the one this report is committed with.
+
+| # | Command (worktree root unless noted) | EXIT | Log |
+|---|---|---|---|
+| 11 | `cd build/tests && ctest -R "DelayLfoAutomationTest\|DelayControlsTest\|EqPeakHandoffTest\|PeakControllerEffectZeroFrameTest" --output-on-failure` | 0 | `new-p21-129.r2/logs/test-1.log` — 4/4 passed, `100% tests passed out of 4` |
+| 12 | `FEATURE_CHECK_LOG_DIR=<r2 log dir>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `new-p21-129.r2/logs/gates-1.log` — every row PASS, `RESULT: PASS` |
+
+The ctest family includes `DelayLfoAutomationTest`, so the guard slot re-ran green in this session's log folder.
 
 ## Self-check
 
@@ -135,6 +149,11 @@ RESULT: PASS
    `ControlReversibilityTable*` untouched), so no sibling set applies and the `ControlCommandsSnapshot` canary is
    unmoved.
 10. **Undo.** No command and no undoable edit was added; the test only reads model-independent effect state.
+11. **Proof manifest.** `new-p21-129.r2/logs/proof.json` gives every `code-reference` an integer `line` — 43
+    (`include/SampleFrame.h`), 92 (`plugins/Delay/DelayEffect.cpp`), 80 (`plugins/Eq/EqFader.h`) and 419
+    (`tests/src/plugins/DelayLfoAutomationTest.cpp`) — the format the schema requires; the ranges that were rejected
+    in round 1 now appear only inside the free-text `note` strings. The manifest names the commit this report is
+    committed with.
 
 ## Other findings
 
