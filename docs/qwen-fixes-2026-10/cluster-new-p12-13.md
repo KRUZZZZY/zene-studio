@@ -190,6 +190,9 @@ any gate runs (git shim exit 97, then `[Errno 30] Read-only file system` on the 
 and every gate command passes when run directly (`logs/gate-4.log`, EXIT=0). A lane cannot make
 that row green: the `qwen` package is read-only, and no cache entry exists for base `23cd3568d9`.
 
+Re-run against the committed tree (`cf579e03d1`): `logs/gate-5.log` EXIT=0, same eight PASS rows;
+`logs/submit-2.log` EXIT=1, same single FAIL on `gates (feature_check.py)`.
+
 ## Other findings
 
 1. `feature_check.py` cannot run in a lane today: its `gate-baselines/` cache is on a read-only
