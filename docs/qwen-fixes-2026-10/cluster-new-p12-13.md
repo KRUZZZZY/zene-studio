@@ -18,7 +18,7 @@ could store a note whose `Note::endPos()` wraps through `int`.
 
 - `:253-254` — the first clip's own end (`wideSongEnd`, `:242-245`) is held to a storable tick.
 - `:271-273` — the joined clip's end (the widest later clip end) is held to a storable tick and
-  returned through `joinedEnd`; `joinClips` writes that value (`:329`
+  returned through `joinedEnd`; `joinClips` writes that value (`:331`
   `first->changeLength(TimePos(static_cast<tick_t>(wideEnd - first->startPosition().getTicks())))`).
 - `:307-312` — the preflight runs **before** `addUndoStep` and before any note move, so a refused
   join changes nothing (no journal step, no note, no clip).
@@ -171,6 +171,24 @@ this cluster changes product code at all.
 `src/core/ControlCommandsClipArrange.cpp:262` (start **and** end), `:253-254` and `:271-273`
 (clip ends), with the contract at `include/Note.h:344-348`; fix commit `ea213c3bfd` is an ancestor
 of HEAD (`git merge-base --is-ancestor ea213c3bfd HEAD` → EXIT=0).
+
+## Pre-submit check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-13`
+(`logs/submit-1.log`, EXIT=1):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p12-13.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+```
+
+The one FAIL is the `feature_check.py` crash described above, not a gate row: it happens before
+any gate runs (git shim exit 97, then `[Errno 30] Read-only file system` on the gate's own cache),
+and every gate command passes when run directly (`logs/gate-4.log`, EXIT=0). A lane cannot make
+that row green: the `qwen` package is read-only, and no cache entry exists for base `23cd3568d9`.
 
 ## Other findings
 
