@@ -17,14 +17,16 @@ defect is that its parse writes only the slots an envelope actually carries:
   `envData[env][MAX] = envpts[env][0][lastPoint];` takes the duration from the *previous* file. `LongestEnv`
   (`:111-115`, base `:110-114`) subsequently walks row 0 to its sentinel and uses the same inherited value for the length.
 - The regression test proves the consequence: file A `Envelope=1000,100`, then file B `Envelope=100` renders B
-  with A's 1000 sample duration (`test-1-red.log`), not the zero time of B's `Envelope=0,100` twin.
+  differently from B's own `Envelope=0,100` twin (`test-1-red.log`), because row 0 still holds A's 1000-sample
+  time instead of B's zero.
 
-This is not the earlier `new-p15-56` bug: that fix (`:177-179`) makes an *empty field* store 0. Here the field is
-absent altogether, and the missing slot is never written by anyone.
+This is not the earlier `new-p15-56` bug: that fix makes an *empty field* store 0 (the `!= 1` check at
+`:177-179` plus the token reset at `:206, :213`). Here the field is absent altogether, and the missing slot is
+never written by anyone.
 
 ## Fix
 
-`src/core/DrumSynth.cpp` (8 insertions: one include, six body lines):
+`src/core/DrumSynth.cpp` (7 insertions: one include line, six body lines):
 
 ```cpp
 	// The parse state is thread local and outlives one file, so a row must not keep the points
@@ -54,7 +56,7 @@ existing `DrumSynthTest` family — no new file, so `tests/fork-sources.txt` onl
 - `DrumSynthTest::unpairedEnvelopeValueUsesZeroTime` — renders `Envelope=1000,100`, then the malformed
   `Envelope=100`, then the literal twin `Envelope=0,100`, and requires the malformed render to equal the twin's
   sample for sample (both render the renderer's 2400-sample base, because neither
-duration reaches a 1200-sample block). The earlier render is what leaves 1000 in row 0; the comparison is on
+  duration reaches a 1200-sample block). The earlier render is what leaves 1000 in row 0; the comparison is on
   the complete rendered samples, so an inherited duration changes it. Deterministic: fixed fixture text in a
   `QTemporaryDir`, no timers, sleeps, threads or clock reads, and QTest runs the cases in file order on the main
   thread, so the earlier parse is always the one that precedes the malformed one.
