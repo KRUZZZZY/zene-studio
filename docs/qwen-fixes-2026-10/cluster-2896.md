@@ -67,4 +67,8 @@ only because I had put the three new registry lines out of byte order; re-sorted
 Delegation: Haiku ran the RED, GREEN, reverted-fix and re-apply/gate builds and ctest runs and reported exit codes (I re-read the green ctest log and the gate logs myself); I wrote the fix, test and registrations.
 
 ## Self-check
-(filled in after submit_check, below)
+- Fails reverted / passes with fix: RED run EXIT=8 with the Windows branch stubbed to the old rule (test-red.log); with the product diff reverted the test does not build, EXIT=2 (build-revert.log); GREEN EXIT=0 (test-green.log, test-reapply.log).
+- Deterministic: pure string predicates; the path style is an explicit parameter (`ControlPathStyle`), no filesystem, clock, sleep or thread.
+- Complete: every `startsWith('/')`-style absoluteness test among the finding's sites was checked (see Verdict); the rest already use platform-aware rules.
+- No collateral: POSIX style is exactly the old leading-`/` test, so Linux/macOS accept and refuse the same strings as before; only Windows-form paths newly pass on a Windows host. No saved data, limits, commands or audio-thread code involved.
+- Not ALREADY-FIXED/FALSE-POSITIVE (the `plugin.state_save` half was still broken).
