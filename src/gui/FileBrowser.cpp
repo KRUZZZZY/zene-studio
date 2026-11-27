@@ -225,6 +225,7 @@ void FileBrowser::onSearch(const QString& filter)
 
 	if (filter.isEmpty())
 	{
+		m_searchJob.cancel();  // BUG new-p15-66: a cleared query must not keep scanning the filesystem
 		m_searchTreeWidget->hide();
 		m_fileBrowserTreeWidget->show();
 		return;

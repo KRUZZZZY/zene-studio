@@ -62,6 +62,10 @@ public:
 	//! Callers can connect to the provided signals to interact with the search and its progress.
 	void search(Task task, quint64 generation);
 
+	//! Stop the active search, if any, and wait for its worker to finish. Does nothing when no
+	//! search is active, so a caller can cancel unconditionally.
+	void cancel();
+
 #ifdef LMMS_TESTING
 	//! Test seam: whether a committed search task is still held. The next search() waits for it,
 	//! so a scan whose query the user abandoned shows up here until it is collected or cancelled.
