@@ -75,6 +75,8 @@ namespace
 
 using namespace lmms::crashreporter;
 
+#ifndef Q_OS_WIN
+
 QByteArray slurp(const QString& path)
 {
 	QFile f(path);
@@ -118,8 +120,6 @@ bool contains(const std::string& text, const char* needle)
 {
 	return text.find(needle) != std::string::npos;
 }
-
-#ifndef Q_OS_WIN
 
 bool waitBounded(pid_t pid, int timeoutMs, int& status)
 {
