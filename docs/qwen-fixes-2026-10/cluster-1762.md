@@ -17,3 +17,11 @@ ALREADY-FIXED
 - `cd build/tests && ./TakeLaneTest canSelectRejectsSlipsOutsideTheTickRange takeAtRejectsOverflowingSlipLoadedFromProject resolveSourceRejectsOverflowingSlipLoadedFromProject > .../logs/test-2.log 2>&1` gave EXIT=0, and the log reads `Totals: 5 passed, 0 failed`.
 
 Delegation: Haiku ran the build and both test runs and reported the exit codes. I read `test-2.log` myself to confirm.
+
+## Self-check
+- Regression test red/green: no product change was made, so there is no revert to run. The existing tests pass on the current code (`test-2.log`, EXIT=0). Their red/green proof is in `docs/qwen-fixes-2026-10/cluster-new-p8-234.md`, which I did not re-run.
+- Determinism: all three tests use fixed tick values and a hand-built `takelanes` DOM element. They use no timers, sleeps or threads.
+- Complete and consistent: every site that adds a slip to a tick goes through `addSlipToTick` (`src/core/TakeLane.cpp:377, 543, 557`). `resolve()` does no arithmetic.
+- No collateral damage: nothing was changed. A loaded overflowing slip is still stored as before, and it is rejected only at resolution time.
+- ALREADY-FIXED evidence: `src/core/TakeLane.cpp:138-145` and `:377`, commit c20f92ea59 (ancestor of HEAD).
+- Gates: `feature_check.py` could not run. It exited 1 with `bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane`, then a CalledProcessError traceback (`logs/gates-1.log`). That is a guard refusing the gate's own baseline checkout, not a code failure. I did not work around it. The gates are unverified; no product files changed, so no new complexity or file-length items are possible.
