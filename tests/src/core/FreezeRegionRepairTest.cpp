@@ -358,6 +358,29 @@ private slots:
 		song->tempoMap().edit([](TempoMap& m) { m.clear(); return true; });
 	}
 
+	//! cluster new-p10-434: a pass window beyond INT_MAX frames is cut or refused, never wrapped into Sample's int bounds.
+	void frozenTakeSampleWindowNeverWraps()
+	{
+		const qint64 intMax = std::numeric_limits<int>::max();
+		int in = -7;
+		int out = -7;
+		// Normal window: passed through unchanged.
+		QVERIFY(Track::frozenTakeSampleWindow(100, 48000, in, out));
+		QCOMPARE(in, 100);
+		QCOMPARE(out, 48000);
+		// A take longer than INT_MAX frames: the end is cut to the playable part, not wrapped negative.
+		QVERIFY(Track::frozenTakeSampleWindow(10, intMax + 5000, in, out));
+		QCOMPARE(in, 10);
+		QCOMPARE(out, std::numeric_limits<int>::max());
+		// A pass starting at or beyond INT_MAX: nothing playable, refused (the start would wrap to a wrong region).
+		QVERIFY(!Track::frozenTakeSampleWindow(intMax + 1, intMax + 9000, in, out));
+		QVERIFY(!Track::frozenTakeSampleWindow(intMax, intMax + 9000, in, out));
+		QVERIFY(!Track::frozenTakeSampleWindow((qint64{1} << 32) + 10, (qint64{1} << 32) + 500, in, out));
+		// Empty and negative windows stay refused.
+		QVERIFY(!Track::frozenTakeSampleWindow(500, 500, in, out));
+		QVERIFY(!Track::frozenTakeSampleWindow(-1, 500, in, out));
+	}
+
 	//! Publication: the active/empty state comes from the pinned slot itself, through every transition.
 	void pinnedMapFollowsPublicationTransitions()
 	{

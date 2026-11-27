@@ -1549,6 +1549,17 @@ qint64 Track::frozenTakeSourceFrame(const TempoMap& map, int globalTempo, tick_t
 }
 
 
+bool Track::frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept
+{
+	constexpr qint64 maxFrame = std::numeric_limits<int>::max();
+	const qint64 cutOut = std::min(sourceOut, maxFrame);
+	if (sourceIn < 0 || sourceIn >= cutOut) { return false; }
+	windowIn = static_cast<int>(sourceIn);
+	windowOut = static_cast<int>(cutOut);
+	return true;
+}
+
+
 bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t offset)
 {
 	if (!m_frozen.isFrozen()) { return false; }
@@ -1613,7 +1624,10 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		sourceOut = std::min(sourceOut, frozenTakeSourceFrame(m_frozenLastMap, globalTempo,
 			m_frozen.startTicks, m_frozen.endTicks, static_cast<int>(bufferRate), oneRate));
 	}
-	if (sourceIn >= sourceOut)
+	// Sample holds int frame indices: a window beyond INT_MAX is cut or refused here, never wrapped.
+	int windowIn = 0;
+	int windowOut = 0;
+	if (!frozenTakeSampleWindow(sourceIn, sourceOut, windowIn, windowOut))
 	{
 		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
 		return false;
@@ -1635,8 +1649,8 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	// this pass. The pool keeps each overlapping pass's cursor and resampler
 	// separate and supplies one shared no-effects bus.
 	AudioEngine* const audio = Engine::audioEngine();
-	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, static_cast<int>(sourceIn),
-		static_cast<int>(sourceOut), 1.0f, offset, this, false);
+	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, windowIn,
+		windowOut, 1.0f, offset, this, false);
 	if (handle == nullptr)
 	{
 		frozenVoiceFinished();
