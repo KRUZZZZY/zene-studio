@@ -46,6 +46,7 @@
 #include "SampleClip.h"
 #include "SampleFrame.h"
 #include "SampleTrack.h"
+#include "Song.h"
 #include "TimePos.h"
 
 using namespace lmms;
@@ -167,6 +168,49 @@ private slots:
 		QVERIFY(!track.play(TimePos(boundary + 100), kPeriod, 0, 0));
 		QVERIFY(!clip->isPlaying());
 		QVERIFY(!track.isPlaying());
+		clip->setIsPlaying(false);
+		track.setPlaying(false);
+		drainPlayHandles(track);
+	}
+	//! Cluster new-p12-219: a clip muted as it enters its span is not scheduled, so it must not
+	//! be latched as playing either: unmuted while still inside the span, it resumes on the next pass.
+	void arrangementClipMutedAtItsStartResumesWhenUnmuted()
+	{
+		const int rate = Engine::audioEngine()->outputSampleRate();
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeToneClip(track, rate);
+		QVERIFY(clip->length() > TimePos(8));
+
+		clip->toggleMute();
+		QVERIFY(clip->isMuted());
+		QVERIFY(!track.play(TimePos(0), kPeriod, 0, -1));
+		QVERIFY2(!clip->isPlaying(), "a muted clip schedules no handle and must not latch");
+		QVERIFY(!track.isPlaying());
+
+		clip->toggleMute();
+		QVERIFY(!clip->isMuted());
+		QVERIFY2(track.play(TimePos(4), kPeriod, 0, -1), "the unmuted clip must start inside its span");
+		QVERIFY(clip->isPlaying());
+		clip->setIsPlaying(false);
+		track.setPlaying(false);
+		drainPlayHandles(track);
+	}
+
+	//! Same latch, the pattern-store branch (clipNum >= 0).
+	void patternClipMutedAtItsStartResumesWhenUnmuted()
+	{
+		const int rate = Engine::audioEngine()->outputSampleRate();
+		SampleTrack track(Engine::patternStore());
+		auto* clip = makeToneClip(track, rate);
+
+		clip->toggleMute();
+		QVERIFY(!track.play(TimePos(0), kPeriod, 0, 0));
+		QVERIFY2(!clip->isPlaying(), "a muted clip schedules no handle and must not latch");
+		QVERIFY(!track.isPlaying());
+
+		clip->toggleMute();
+		QVERIFY2(track.play(TimePos(0), kPeriod, 0, 0), "the unmuted clip must start");
+		QVERIFY(clip->isPlaying());
 		clip->setIsPlaying(false);
 		track.setPlaying(false);
 		drainPlayHandles(track);
