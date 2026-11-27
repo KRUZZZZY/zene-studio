@@ -140,8 +140,8 @@ BounceInPlace::Result measure(const BounceInPlace::PreparedRender& prepared)
 	result.sha256 = BounceInPlace::sha256OfFile(prepared.stagedPath);
 	result.path = prepared.outputPath;
 	result.range.start = 0;
-	result.range.end = static_cast<tick_t>(std::llround(
-		static_cast<double>(std::max<qint64>(result.frames, 0)) / Engine::framesPerTick(prepared.sampleRate)));
+	result.range.end = BounceInPlace::ticksAfterFrames(
+		0, std::max<qint64>(result.frames, 0), Engine::framesPerTick(prepared.sampleRate));
 	if (result.frames <= 0 || result.sha256.isEmpty())
 	{
 		return BounceInPlace::Result::failure(QStringLiteral("the bus render produced no audio"));
