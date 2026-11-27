@@ -145,26 +145,41 @@ canary is untouched. No header changed, so only the one translation unit and its
 
 ## Self-check
 
-- **The test fails with the product change reverted and passes with it.** `git apply -R LOGS/fix.patch` →
-  `CTEST_EXIT=8` (`14 passed, 1 failed`, `FAIL!` on the new slot, `LOGS/test-4b-unfixed-1.log`); re-apply →
-  rebuild → `CTEST_EXIT=0` (`15 passed, 0 failed`, `LOGS/test-4b-fixed-1.log`). Both builds recompiled
-  `AutomationPointEdit.cpp.o`, so the difference is not a stale binary.
-- **Fix at the cause, and complete.** The unchecked sums existed once, in `moveByCommand`; the conversion is now
-  `songTicksOf`, the only local→song conversion on this path. Both of its results are checked, and the test drives
-  the destination sum and the source sum separately. The reverse conversion in the item list cannot overflow
-  (reasoned above) and is untouched.
-- **No collateral damage.** For every move whose sums fit, the integers passed to `automation.move_point` are
-  identical to before, so no other caller's behaviour changes; the new branch only takes over a case that was
-  refused outright before. No saved data is read or written differently, and no limit was added that could reject a
-  legitimate caller. The in-place path is the one the function already uses for a control no command can name.
+Each ASK item of `submit_check.py` is answered below, in the checker's order.
+
+- **ASK: the regression test fails with the product change reverted and passes with it (exit codes).**
+  `git apply -R LOGS/fix.patch` → rebuild → `ctest -V -R '^AutomationLaneChildrenTest$'` → **`CTEST_EXIT=8`**
+  (`14 passed, 1 failed`; `FAIL!` on the new slot, `LOGS/test-4b-unfixed-1.log`); `git apply LOGS/fix.patch` →
+  rebuild → same ctest → **`CTEST_EXIT=0`** (`15 passed, 0 failed`, `LOGS/test-4b-fixed-1.log`). Both builds
+  recompiled `AutomationPointEdit.cpp.o` (`sed -n '/AutomationPointEdit/p'` on both build logs), so the difference
+  is not a stale binary. The first, pre-4b RED run (`LOGS/test-red-1.log`) shows the same failure and message.
+- **ASK: the test is deterministic (name the seam or injected values it uses).** The seam is the exported
+  function itself: `gui::automationedit::movePoint(clip, tick, toTick, value, error)` is called directly, with every
+  tick injected as a literal — clip start `INT_MAX - 1000` (2147482647), clip length 960, auto-resize off, point at
+  local 864, then the moves 864→960 (both sums fit), 960→1056 (`INT_MAX + 56`) and 1056→96 (source sum
+  `INT_MAX + 56`). No timer, event loop, sleep, thread or wall clock is involved, and no value is derived from the
+  machine; the undo assertion drives the same journal synchronously through `control.undo`.
+- **ASK: the fix is at the cause and complete.** The unchecked sums existed once, in `moveByCommand`; the
+  conversion is now `songTicksOf` (`src/gui/editors/AutomationPointEdit.cpp:54-69`), the only local→song conversion
+  on this path, and both of its results are checked. The test drives the destination sum and the source sum
+  separately. Callers/siblings checked: both GUI callers of `movePoint` (`AutomationEditorKeys.cpp:152-160`,
+  `ItemListAutomationSource.cpp:88-105`) compute only clip-local ticks, so they gain no unchecked sum; the reverse
+  conversion in the item list (`value - origin()`) cannot overflow for non-negative clip starts and a value clamped
+  at 0, and is untouched; the wider type the value flows into is the command's `tickProperty()` (0..INT_MAX), which
+  the checked ticks always satisfy. The remaining 32-bit arithmetic found on related paths is listed under Other
+  findings, in other files and clusters, and not changed here.
+- **ASK: no collateral damage.** For every move whose sums fit, the integers passed to `automation.move_point` are
+  identical to before (the added check only gates the pair), so no other caller's behaviour changes; the new branch
+  only takes over a case that was refused outright before, so no saved data, project file or command reply changes
+  for any move that already worked, and no limit was added that could reject a legitimate caller. The in-place path
+  is the one the function already uses for a control no command can name, with its own journal checkpoint.
+- **ASK: ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED (the pre-fix code and the
+  RED log show the defect, and the fix is in the same commit).
 - **Undo, realtime, commands.** One `control.undo` reverts the in-place move (asserted in the slot); nothing on a
   render path changed (`movePoint` is GUI-thread only, `songTicksOf` is arithmetic); no command was added, so the
   ControlCommandsSnapshot canary does not move.
 - **Registration and gates.** Both edited files are already listed in `tests/fork-sources.txt`; the gate table above
   is `RESULT: PASS` with exit 0, including complexity (no new item — `songTicksOf` is CCN 5) and file length.
-- **Reachability stated, not assumed.** The report names the two product paths that reach the sum
-  (`automation.add_point` at a local tick near `INT_MAX`, then the editor's keys or its item list) with file:line,
-  so a reviewer can check the claim without re-deriving it.
 
 ## Other findings
 
