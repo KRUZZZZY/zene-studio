@@ -28,3 +28,13 @@ The finding describes a defect that is not on this branch. The main `Mixer::load
 
 ## Delegation
 Haiku ran the build, ctest and verbose test run and reported exit codes. I checked its figures against `build-1.log`, `test-1.log` and `test-2.log`.
+
+## Gates
+`python3 .../feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` gave EXIT=1. It produced no PASS/FAIL table. The script crashed in its baseline step, where it runs `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, and the bunny-guard refused that command: "is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)". I did not look for a way around the refusal. This step is BLOCKED by the environment. This commit changes only this report (docs/), with no product, test or registration file.
+
+## Self-check
+- Regression test fails with the fix reverted and passes with it: not applicable, because there is no product change. The existing tests `aNonDefaultMasterSurvivesReload` and `aNegativeChannelNumberIsRejectedNotIndexed` pass on the current code (EXIT=0 for ctest and for the `-v2` run).
+- Deterministic test: those tests load fixed XML strings through `Mixer::loadSettings`. They use no timing, sleeps or threads.
+- Fix at the cause and complete: nothing was changed. I read every `<= 0` and `< 0` check on the channel-index path. `Mixer.cpp:2924` (bus pre-pass, the master cannot be a bus) is the only `<= 0` check, and it is correct. The main pass (`:2952`), the send targets (`:3036`, `:3082`) and the VCA member channel (`:3189`) all use `parseProjectChannelIndex`, which refuses only negative or too-large values.
+- No collateral damage: no product code changed, so old projects load exactly as before.
+- ALREADY-FIXED evidence: the code citations in "Evidence" above, plus commit `2d3c4f1b1a`, which is an ancestor of HEAD.
