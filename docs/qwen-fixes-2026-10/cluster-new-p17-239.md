@@ -119,7 +119,9 @@ feature-check kads-new-p17-239 (base 23cd3568d, 0 changed files; logs in .../log
 RESULT: PASS
 ```
 
-(LOGS/feature-check-2-redirected-cache.log). The complexity row cannot see a new item here
+(LOGS/feature-check-2-redirected-cache.log). The same run after this report was committed
+(1 changed file, the report) is EXIT=0 with the same eight PASS rows
+(LOGS/feature-check-3-redirected-cache-after-commit.log). The complexity row cannot see a new item here
 because `lizard` is not installed in this session (the gate exits 2 and reports no
 REGRESSION lines); it is moot for this job, whose only change is this document — no source
 file is touched.
