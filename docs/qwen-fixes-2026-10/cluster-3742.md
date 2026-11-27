@@ -38,13 +38,38 @@ windowed decode") is out of date: the decoder now has one.
 - `cd build/tests && ctest -R 'BrowserFeatures|SampleDecoderLimit' --output-on-failure > logs/test-1.log 2>&1` EXIT=0
   - `BrowserFeaturesWindowTest` Passed, `SampleDecoderLimitTest` Passed, "100% tests passed out of 2" (`logs/test-1.log`).
 
-Not done (unverified): I did not re-run the red/green revert of 608e53a1b0, because there is no
-product change in this session to revert; the counter assertions in `analyseUsesBoundedDecodePath`
-are what pin the integration path.
+## Red/green proof (second session, r1)
+
+There is no product change to revert, so I simulated the pre-fix code: I temporarily changed
+`BrowserFeatures::analyse` back to `SampleDecoder::decode(path)` (diff kept in
+`logs/revert-simulation.patch`), ran the test, then restored the file with
+`git checkout -- src/core/BrowserFeatures.cpp` (`git status --short` empty, EXIT=0).
+
+- RED: `cmake --build build --target zene BrowserFeaturesWindowTest -j4 > logs/build-3.log 2>&1` EXIT=0;
+  `cd build/tests && ctest -R BrowserFeaturesWindow --output-on-failure > logs/test-3.log 2>&1` EXIT=8:
+  `BrowserFeaturesWindowTest::analyseUsesBoundedDecodePath()` FAILED, `Actual (calls.full): 1, Expected: 0`
+  (`BrowserFeaturesWindowTest.cpp:145`). The other 9 test functions passed.
+- GREEN (fix as committed): `cmake --build build --target zene BrowserFeaturesWindowTest SampleDecoderLimitTest -j4 > logs/build-4.log 2>&1` EXIT=0;
+  `cd build/tests && ctest -R 'BrowserFeatures|SampleDecoderLimit' --output-on-failure > logs/test-4.log 2>&1` EXIT=0,
+  "100% tests passed out of 2".
+
+## Self-check
+
+- Test fails with the product change reverted and passes with it: yes, EXIT=8 (`logs/test-3.log`) then EXIT=0 (`logs/test-4.log`), above.
+  The revert was a manual edit restoring `decode()`, not `git apply -R` of a fix patch, since the fix is in an earlier commit (608e53a1b0).
+- Deterministic: yes. `analyseUsesBoundedDecodePath` uses the `LMMS_TESTING` decode call counters
+  (`SampleDecoder::resetDecodeCallCountsForTesting` / `decodeCallCountsForTesting`) and a generated WAV; the other tests compare buffer sizes and
+  capacities. No timing, sleeps or threads.
+- Fix at the cause and complete: `analyse` is the only decode in `BrowserFeatures.cpp` (`:123`). Other bounded callers already use `decodeLimited`
+  (`ControlCommandsClipImportFile.cpp:220`, `ImportDetection.cpp:90`, `LibraryCellAudio.cpp:354`). Remaining full-`decode` callers are listed under Other findings; I did not assess them.
+- No collateral damage: public `decode()` is unchanged, and `decodeLimited` is a new entry point; the window is 20 s, matching the previous measurement span
+  (`std::min(size, FeatureSeconds * rate)`, `:127`). `durationSeconds` still reflects the whole file (`:130`). No saved data or control commands are involved.
+- ALREADY-FIXED evidence: `src/core/BrowserFeatures.cpp:123` (`decodeLimited`), `:130` (duration from `totalFrames`), `src/core/SampleDecoder.cpp:408`.
 
 ## Delegation
 
-Haiku ran the build and the ctest run and reported both EXIT codes; I read `logs/test-1.log` myself to confirm.
+Haiku ran the red build and test (build-3 / test-3) and the green build and test (build-4 / test-4); I read the log tails myself to confirm the exit lines and the failing test.
+The first session's Haiku ran build-1 / test-1.
 
 ## Other findings
 
