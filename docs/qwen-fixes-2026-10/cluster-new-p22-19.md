@@ -67,8 +67,8 @@ touched by the new check.
 
 ## Regression test
 
-`tests/src/core/HardwareIoTestParts2.h`, slot `HardwareIoTest::nonFiniteCueFieldsAreRefused()`
-(declared in `tests/src/core/HardwareIoTest.cpp:232-237`), in the existing `HardwareIoTest` family,
+`tests/src/core/HardwareIoTestParts2.h:304`, slot `HardwareIoTest::nonFiniteCueFieldsAreRefused()`
+(declared in `tests/src/core/HardwareIoTest.cpp:232-236`), in the existing `HardwareIoTest` family,
 next to the load-side `nonFiniteCueSettingsSanitizeToDefaults()`:
 
 - normal path: a finite send (`level 0.5`, `pan 0.25`) is accepted; the inclusive edges
@@ -115,6 +115,9 @@ GREEN — fix applied:
 - `cd build/tests && ctest -R 'HardwareIo|MixerWindows|ControlHardwareIo|ControlMixer|ControlStrip' --output-on-failure > LOGS/test-5-family.log 2>&1`
   → EXIT=0, `1/3 HardwareIoTest Passed`, `2/3 MixerWindowsTest Passed`, `3/3 ControlHardwareIo Passed`,
   `100% tests passed out of 3`
+- Final re-run after the report edits (product code unchanged since the green run):
+  `cd build/tests && ctest -R 'HardwareIo|MixerWindows|ControlHardwareIo' --output-on-failure > LOGS/test-8-final.log 2>&1`
+  → EXIT=0, all three `Passed`, `100% tests passed out of 3`
 
 4b — the test catches the bug (product hunks reverted, then restored):
 
@@ -212,7 +215,8 @@ new product file, no inherited file changed, so `tests/upstream-modifications.tx
   logs there.
 - **The one FAIL the pre-submit check prints — `gates (feature_check.py)` — is the lane's read-only
   tool home, not a gate failure.** Evidence in this session: `submit_check.py <worktree> new-p22-19`
-  → EXIT=1 with exactly this one FAIL and the other four rows PASS (`LOGS/submit-1.log`);
+  → EXIT=1 with exactly this one FAIL and the other four rows PASS (`LOGS/submit-1.log` and, after the
+  report edits, `LOGS/submit-2.log`);
   `feature_check.py` itself stops at `feature_check.py:60` with `git -C .../gate-baselines/tree
   checkout -q --detach 23cd3568d...` refused by `bunny-guard` and then `OSError: [Errno 30] Read-only
   file system` (`LOGS/gates-1.log`, EXIT=1); `mount` shows `/home/kruzzzzy/.local/share/zene-bunny-fix`
