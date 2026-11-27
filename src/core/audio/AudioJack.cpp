@@ -162,10 +162,20 @@ void AudioJack::restartAfterZombified()
 
 bool AudioJack::reopenAfterShutdown()
 {
-	if (!initJackClient()) { return false; }
-	m_active = false;
-	startProcessing();
-	return true;
+	return restartCapture([this] {
+		if (!initJackClient()) { return false; }
+		m_active = false;
+		startProcessing();
+		return true;
+	});
+}
+
+
+
+
+bool AudioJack::restartCapture(const std::function<bool()>& reopen)
+{
+	return reopen();
 }
 
 

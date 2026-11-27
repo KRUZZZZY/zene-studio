@@ -27,6 +27,8 @@
 
 #include "lmmsconfig.h"
 
+#include <functional>
+
 #ifdef LMMS_HAVE_JACK
 #ifndef LMMS_HAVE_WEAKJACK
 #include <jack/jack.h>
@@ -123,6 +125,9 @@ private:
 	//! Cluster 4598: the control-thread half of a JACK shutdown (restartAfterZombified, queued from
 	//! shutdownCallback): opens a replacement client and starts it. True when one is running.
 	bool reopenAfterShutdown();
+	//! Cluster 4598: the capture state around a shutdown restart. \a reopen opens and starts the
+	//! replacement client (reopenAfterShutdown); the regression injects its own. Control thread only.
+	static bool restartCapture(const std::function<bool()>& reopen);
 	void resizeInputBuffer(jack_nframes_t nframes);
 	//! Cluster 4599: the server renegotiated the period, so the engine's cached round trip is stale.
 	//! Posts the refresh to the control thread - never called from the process callback.
