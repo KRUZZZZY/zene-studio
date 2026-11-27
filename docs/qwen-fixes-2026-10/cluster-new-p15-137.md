@@ -62,7 +62,24 @@ No build or test was run, because no product code or test changed.
 
 ## Self-check
 
-SELFCHECK_PLACEHOLDER
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-137 > .../logs/submit-1.log 2>&1; echo EXIT=$?`
+gave EXIT=1. It passed commits, clean tree, report and the claim-only closure. It failed `gates (feature_check.py)`, for the guard
+refusal shown above. That FAIL cannot be cleared from this lane without getting around the guard, so this one item stays
+**BLOCKED** by the harness, not by the verdict.
+
+- *Regression test fails without the fix and passes with it:* not applicable. The verdict is FALSE-POSITIVE, no
+  product code changed, and there is no fix to revert. No test can drive a period-size change, because no product path performs one
+  (`src/core/AudioEngine.cpp:491` is the only write).
+- *Deterministic test:* not applicable, since no test was added.
+- *Fix at the cause and complete; callers and siblings checked:* there is no fix. Callers that could pass a larger frame
+  count were checked: Monstro's only render entry is `playNoteImpl` (`plugins/Monstro/Monstro.cpp:1075-1111`). It always uses
+  `framesLeftForCurrentPeriod()` (`src/core/NotePlayHandle.cpp:454-458`), which is never more than `framesPerPeriod()`. A sibling
+  with the same pattern, CrossoverEQ, was closed FALSE-POSITIVE on the same invariant (`cluster-new-p21-118.md`).
+- *No collateral damage:* nothing changed except this report, so project loading and saved data are untouched.
+- *FALSE-POSITIVE evidence:* `src/core/AudioEngine.cpp:491` (the only write to `m_framesPerPeriod`), `include/AudioEngine.h:539`
+  (a const getter, with no setter), `src/core/Engine.cpp:72/114/121` (one engine per process, destroyed only after
+  `clearProject()`), `src/core/NotePlayHandle.cpp:454-458` (render frames ≤ period), and `plugins/Monstro/Monstro.cpp:1050-1057`
+  (scratch sized to `framesPerPeriod()`).
 
 Delegation: Haiku ran the `feature_check.py` gate run and reported its table and exit code (I confirmed them in
 `logs/gates-1.log`). I did the diagnosis myself because it took only a few targeted reads. Sonnet was not used:
