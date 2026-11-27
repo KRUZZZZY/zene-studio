@@ -383,6 +383,9 @@ nothing, like the rest of the module.
 Proofs: `CrashReporterModulesTest` (real forked faults in the test binary and in
 libc; both range edges and the return-address rule; old, frame-less, already
 resolved, oversized and cut reports unchanged; the file rewrite).
+`ControlCrashReportResolution` (`tests/control-crash-report-resolution.py`) is
+the end-to-end leg: the running application is sent SIGSEGV, and a second real
+instance on the same working directory resolves the report before offering it.
 
 ---
 
