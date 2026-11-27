@@ -2,6 +2,9 @@ FIXED
 
 # Cluster new-p17-111: an invalid envelope attack text loaded as zero
 
+Product code and its regression test are committed in `1717dbe608`; the commits after it touch this
+report only (the product files are byte-identical to that commit).
+
 Finding (Luna patrol, BUG 8): `src/core/ModulationLayer.cpp:103` — `toFloat()` returns 0 for text it
 cannot convert when no success flag is asked for, and the finite check then accepted that 0 instead of
 using the fallback attack. A project with `shape="envelope" attack="bad"` loaded with attack 0, an
