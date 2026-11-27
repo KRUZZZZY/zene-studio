@@ -117,6 +117,26 @@ private slots:
 		QCOMPARE(made.result.value(QStringLiteral("length")).toInt(), 1);
 	}
 
+	//! Float division rounds these frames up to 14 ticks; double division truncates to 13.
+	void floatRoundingAtTheSongEndIsRefused()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("rounding.wav"));
+		const browserfixture::WaveSpec spec{1000, 1, 125};
+		QVERIFY(browserfixture::writeWave(file, spec));
+		const QString before = stateOf();
+		const ControlResult refused = run(QStringLiteral("clip.import_file"), {{QStringLiteral("path"), file},
+			{QStringLiteral("position"), static_cast<int>(MaxSongLength) - 13},
+			{QStringLiteral("loop_mode"), QStringLiteral("keep_unstretched")}});
+		QVERIFY2(!refused.ok, "a rounded clip that ends past the song was imported");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(stateOf(), before);
+		const ControlResult made = run(QStringLiteral("clip.import_file"), {{QStringLiteral("path"), file},
+			{QStringLiteral("position"), static_cast<int>(MaxSongLength) - 14},
+			{QStringLiteral("loop_mode"), QStringLiteral("keep_unstretched")}});
+		QVERIFY2(made.ok, qPrintable(made.errorMessage));
+		QCOMPARE(made.result.value(QStringLiteral("length")).toInt(), 14);
+	}
+
 private:
 	QTemporaryDir m_dir;
 };

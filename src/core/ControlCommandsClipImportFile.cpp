@@ -189,7 +189,8 @@ bool prepareMidi(const QString& path, Prepared* out, ControlResult* error)
 qint64 clipLengthTicks(qint64 frames, int sampleRate, const LoopSource& loop, loopwarp::Mode mode)
 {
 	if (frames <= 0 || sampleRate <= 0) { return 0; }
-	const double ticks = static_cast<double>(frames) / static_cast<double>(Engine::framesPerTick(sampleRate));
+	// Match SampleClip::windowTicksFor: float division can round up to a whole tick before truncation.
+	const float ticks = static_cast<float>(frames) / Engine::framesPerTick(sampleRate);
 	// Cluster new-p14-10: SampleClip::changeLength raises a shorter length to one tick, so audio shorter than a
 	// tick still occupies one. Truncating the fraction to zero predicted no length at all, and an import at the
 	// song's end passed the check below and then made a clip that ended past it.
@@ -201,7 +202,7 @@ qint64 clipLengthTicks(qint64 frames, int sampleRate, const LoopSource& loop, lo
 	if (sourceTempo <= 0.0f || projectTempo <= 0.0f) { return sourceTicks; }
 	const float framesPerTick = Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
 	if (framesPerTick <= 0.0f) { return sourceTicks; }
-	return std::max<qint64>(1, static_cast<qint64>(static_cast<double>(frames) / framesPerTick));
+	return std::max<qint64>(1, static_cast<qint64>(static_cast<float>(frames) / framesPerTick));
 }
 
 bool hasReportedLength(const SampleDecoder::BoundedResult& probe)
