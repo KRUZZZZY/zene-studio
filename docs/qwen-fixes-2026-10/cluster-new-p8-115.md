@@ -49,3 +49,13 @@ None.
 - Collateral: the model, the apply path and the command schemas are unchanged. Stereo and absent `audioChannels` count 0 and import as before. Nothing is refused, so no file that loaded before is rejected. The only visible change is one extra key in `loss` and `clean()` turning false for a non-stereo file. Both DawProject tests pass.
 - Not applicable: this is not ALREADY-FIXED or FALSE-POSITIVE.
 - Unverified: `feature_check.py` could not run (see Gates). The `gates` line in submit_check will therefore stay FAIL. That is the `bunny-guard` refusal of the script's baseline `git checkout`, not a gate result.
+
+## Round 2: complexity ratchet
+Round 1's inline `if` raised `parseChannel` from CCN 10 to 11, a new function over the target. The count and its read now live in a helper, `channelCountAttribute` (`src/core/DawProjectReadTracks.cpp`, CCN 2). `parseChannel` is back to its original shape, one call where `intAttribute` was. Behaviour is unchanged.
+- `bash tests/complexity-gate.sh --check` gave EXIT=2: `lizard is not installed`. I could not measure CCN, so the CCN claim is by reading the code and is unverified by the gate. I did not install anything.
+- `feature_check.py` gave EXIT=1 again (`gates.log` in r2): the `bunny-guard` hook refused its baseline `git checkout --detach`. It is not run, and I did not work around it.
+- GREEN (logs in `new-p8-115.r2/logs/`): `build-green.log` EXIT=0, `ctest -R DawProject` (`test-green.log`) EXIT=0, 2 of 2 passed.
+- 4b (`fix.patch` is the reader-file diff against the pre-fix commit, reverted with `git apply -R`):
+  - `build-4b-reverted.log` EXIT=0, so the test compiled.
+  - `ctest -R DawProjectInterchangeRoundTripTest` (`test-4b-reverted.log`) EXIT=8: 66 passed, 1 failed, `nonStereoChannelCountsAreReportedAsLoss`. The assertion was `report.loss.audioChannelsNotApplied` 0 where 2 was expected, at test line 1752.
+  - `git apply fix.patch` EXIT=0. `build-4b-restored.log` EXIT=0. `ctest -R DawProject` (`test-4b-restored.log`) EXIT=0, 2 of 2 passed.
