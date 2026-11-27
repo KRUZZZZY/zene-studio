@@ -23,3 +23,13 @@ The finding reads the model value as "muted". The model is the band-on flag, and
 - The user-facing label and tooltip say "Mute band N", but the model is "band on". The saved attribute names (`mute1..4`) are an existing project-format contract and are not renamed here.
 
 Delegation: none. This was a read-only verdict on a handful of lines, which was smaller than writing a request, and no build or test run was needed.
+
+## Gates
+`python3 .../feature_check.py <worktree>` exited 1 (log `gates-1.log`, EXIT=1). It could not run: its baseline step ran `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, and the session guard refused it (`bunny-guard: ... is not allowed in a Bunny lane`). I did not work around it. This commit changes only this report, no product, test or list file, so no gate input changed. The gate result is unverified.
+
+## Self-check
+- Regression test fails without the product change and passes with it: not applicable. The verdict is FALSE-POSITIVE and no product code changed, so there is no red/green run. The existing `CrossoverEQMuteHistoryTest` was not run this session.
+- Deterministic test: not applicable, no test was added.
+- Fix at the cause and complete: no fix. The only sibling checked was the upstream reference (`tests/reference/CrossoverEQ/CrossoverEQ.cpp:149-179`), which has the same polarity.
+- No collateral damage: nothing changed, so saved projects load as before. Applying the proposed fix would flip the meaning of every stored `mute1..4` value.
+- Contract that shows FALSE-POSITIVE: `plugins/CrossoverEQ/CrossoverEQControlDialog.cpp:102` (`btn-mute-inv`), `data/themes/default/style.css:481-483` and `:517-521` (checked = audible speaker, unchecked = red slashed speaker), `plugins/CrossoverEQ/CrossoverEQ.cpp:95-109` (`enabled` parameter of `addBand`), and `tests/src/plugins/CrossoverEQMuteHistoryTest.cpp:29-30`.
