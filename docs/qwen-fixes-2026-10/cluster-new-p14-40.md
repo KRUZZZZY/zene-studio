@@ -35,7 +35,16 @@ No code was changed, so there is no red/green pair and no fix.patch. The red-wit
 
 ## Self-check
 
-Answered after running submit_check.py (see below).
+- Regression test fails with the fix reverted and passes with it: not applicable. Nothing was changed, so no fix was reverted. The existing test passes at HEAD (test-1.log EXIT=0, test-2.log EXIT=0), and the fix and its red proof belong to cluster new-p17-14.
+- Deterministic: `directNoteEditsMarkProjectDirty` calls the control registry in-process and reads `Song::isModified()` after `markProjectClean()`. It has no timing, sleeps or threads (`tests/src/core/ControlNoteNoOpUndoTest.cpp:501-545`).
+- Complete at the cause: both slide verbs use the single `publishSlideEdit` (`src/core/ControlCommandsNoteSlide.cpp:87-92`). Sibling note verbs call `markProjectEdited` as well (`ControlCommandsNoteEdit.cpp:465`, `ControlCommandsNoteProbability.cpp:156`, `ControlCommandsNoteTransform.cpp:250,294`).
+- Collateral damage: none, since there is no change.
+- ALREADY-FIXED evidence: see the Evidence table above.
+
+## Gate status
+
+`feature_check.py` could not run: it exited 1 (`logs/gates-1.log`, `logs/submit-1.log`) because bunny-guard refused its own
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` (AGENTS.md rules 1, 2, 11, 12), which raised CalledProcessError at `feature_check.py:60`. That is a gate-tool problem, not a finding in my files (this commit adds only this report). I did not work around the guard. The gates item in submit_check stays FAIL for that reason.
 
 ## Other findings
 
