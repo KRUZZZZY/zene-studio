@@ -58,6 +58,7 @@
 #include "RackTestSupport.h"
 #include "RackZones.h"
 #include "ReversibilityTestSupport.h"
+#include "Song.h"
 
 using namespace racktest;
 
@@ -409,6 +410,46 @@ private slots:
 		QVERIFY2(revtest::run(QStringLiteral("plugin.midi_part_add"), {{QStringLiteral("target"), fresh},
 			{QStringLiteral("midi_channel"), 3}, {QStringLiteral("low_key"), 60}}).ok, "a freed slot took no part");
 		QCOMPARE(partCount(fresh), kLimit);
+	}
+
+	//! Cluster new-p12-97: a zone naming layer 0 gates the track's own instrument even while the rack holds
+	//! no extra layer. That state is reachable: rack.layer_remove takes only the removed layer's zones, and a
+	//! saved rack can hold a layer-0 zone with no <layer>. basePlays() answered true before it read the
+	//! zones whenever the rack had no layer, so key 80 sounded through a zone that stops at key 59.
+	void layerZeroZoneGatesTheInstrumentWithoutAnyLayer()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		InstrumentLayers& layers = track->layers();
+		QCOMPARE(layers.layerCount(), 0);
+		QVERIFY(layers.basePlays(80, 100));  // no zone at all: the track's own instrument plays every key
+
+		RackZone low;  // chain 0 is the track's own instrument; keys 0..59, the whole velocity range
+		low.highKey = 59;
+		QVERIFY(layers.zones().addZone(low) >= 0);
+		QCOMPARE(layers.layerCount(), 0);
+		QVERIFY(!layers.basePlays(80, 100));
+		QVERIFY(layers.basePlays(40, 100));
+		QVERIFY(!layers.baseTakesNoteOn(80, 100));  // processOutEvent's note-on gate
+		QVERIFY(!layers.baseTakesNoteOff(80));      // ... and its note-off is swallowed with it
+		QVERIFY(layers.baseTakesNoteOn(40, 100));
+		QVERIFY(layers.baseTakesNoteOff(40));
+
+		// Saved with the zone and no <layer>, the rack loads the same way and the zone still gates.
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("trackcontainer"));
+		doc.appendChild(root);
+		layers.saveSettings(doc, root);
+		auto* reloaded = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(reloaded != nullptr);
+		reloaded->layers().loadSettings(root);
+		QCOMPARE(reloaded->layers().layerCount(), 0);
+		QCOMPARE(reloaded->layers().zones().zoneCount(), 1);
+		QVERIFY(!reloaded->layers().basePlays(80, 100));
+		QVERIFY(reloaded->layers().basePlays(40, 100));
+
+		QVERIFY(layers.zones().removeZone(0));  // dropping the zone gives the whole keyboard back
+		QVERIFY(layers.basePlays(80, 100));
 	}
 
 	//! A saved list longer than the limit (an older project, written before the command had one) loads whole:
