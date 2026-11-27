@@ -178,9 +178,9 @@ No FAIL remained; the five ASK items are answered in the section below.
    (no sleeps beyond its declared readiness poll; its own timeout budget).
 3. **The fix is at the cause and complete: every caller and sibling checked.** No fix was made. The
    siblings were checked to reach the verdict: `--float` (`src/core/main.cpp:1157-1160`, same
-   os-only behaviour), `--dither` (`:1195-1205`), `--dither-mode` (`:1206-1226`), `--src-quality`
-   (`:1227-1243`), `--loudness-report` (`:1172-1183`) — each of those three values has a reader
-   (`ControlCommandsExport.cpp:65-80`); the depth has none.
+   os-only behaviour), `--loudness-report` (`:1172-1186`), `--dither` (`:1195-1205`),
+   `--dither-mode` (`:1206-1222`), `--src-quality` (`:1224-1242`) — each of those three published values
+   has a reader in `export.get_settings` (`ControlCommandsExport.cpp:65-80`); the depth has none.
 4. **No collateral damage.** Nothing changed in the product, so old projects and saved data load exactly
    as before; no limit or check was added. The worktree's only added file is this report.
 5. **Verdict evidence (file:line or intended contract).** `include/ExportRenderSettings.h:65-113` (no
