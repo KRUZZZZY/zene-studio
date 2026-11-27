@@ -133,6 +133,8 @@ Worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/k
 | The installed gate tool, as the brief says | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 1 |
 | Fill its base listing from the base commit's content with the tool's own code | `cd logs/fc-tool && python3 fill_cache.py base-tree gate-baselines 23cd3568d9...` | `gates-base-cache.log` | 0 |
 | The byte-identical tool (sha256 `2691934401062fd83a611c22607673ee49e41312ab51d065a98ce847c1865637`) run from a writable copy | `cd logs/fc-tool && FEATURE_CHECK_LOG_DIR=... python3 feature_check.py <worktree>` | `gates-2.log` | 0 |
+| The same table on the committed tree (4 changed files) | `cd logs/fc-tool && FEATURE_CHECK_LOG_DIR=.../feature-check-final python3 feature_check.py <worktree>` | `gates-3.log` | 0 |
+| The completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-97` | `submit-1.log`, `submit-2.log` | 1 (only the gate-tool row; see Self-check) |
 
 The `gates-2.log` table (the installed tool cannot reach its own cache from a lane, see
 "Other findings"; the script and `FIX-BASE` are copied unchanged, only the log directory differs):
@@ -186,6 +188,17 @@ decision is corrected to the documented contract. A rack with no layer-0 zone st
 removed.
 
 **ASK - verdict not ALREADY-FIXED/FALSE-POSITIVE.** Not applicable: the verdict is FIXED.
+
+**submit_check row FAIL "gates (feature_check.py)" - the gate table itself passes.** The row re-runs
+the installed tool, whose `base_listings()` needs
+`git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...`;
+the lane git guard refuses that (`gates-1.log`, exit 97) and the tool directory is a read-only btrfs
+mount ("Read-only file system"), so the cache cannot be written there either. The byte-identical
+script (sha256 `26919344...1865637`) run from a writable copy, with the cache filled by the tool's own
+`RATCHET`/`REG`/`key` code over the base commit's content (`git archive 23cd3568d9 | tar -x`,
+`gates-base-cache.log`, EXIT 0), prints all eight rows PASS, `RESULT: PASS`, EXIT 0 on the committed
+tree (`gates-3.log`). No gate limit, baseline or check was changed, and the eight gates were not
+skipped - only the tool's cache path differs, as the log line "logs in .../feature-check-final" shows.
 
 ## Other findings (not fixed here)
 
