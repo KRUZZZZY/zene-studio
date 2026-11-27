@@ -230,6 +230,12 @@ No gate limit or baseline was changed or re-anchored (`git status` holds no chan
   frame; the pre-existing past-the-end assertion passes, and the whole `-R Video` family is 11/11). No saved data,
   command, reply key or undo step changed; no limit was added that a legitimate caller could exceed, because the
   only rejected inputs are non-finite times.
+- **The pre-submit check itself.** `submit_check.py` reports one FAIL, `gates (feature_check.py)`, because it
+  re-runs the real `feature_check.py` from the read-only `~/.local/share/zene-bunny-fix` mount, which is exactly the
+  environment failure described under Gates (`gates-1.log`, EXIT=1); the same row fails in a sibling lane's
+  `new-p22-19.r1/logs/submit-1.log`. The identical, unmodified script passes on this tree once its missing base
+  listing is supplied (`gates-5-final-committed.log`, EXIT=0, 5 changed files, every row PASS). Every other
+  pre-submit row is PASS, and each ASK is answered above.
 - **Not ALREADY-FIXED or FALSE-POSITIVE**, so there is no code-reference verdict to give; the evidence that it was
   real is the RED run above plus the pre-fix lines `src/core/VideoDecoder.cpp:177-182` and `:111,117,121`, quoted
   from `git show HEAD:`.
