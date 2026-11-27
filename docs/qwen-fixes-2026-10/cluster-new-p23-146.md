@@ -108,8 +108,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-146.r1/logs` (r
 | 2 | `QT_QPA_PLATFORM=offscreen ./build/zene render data/projects/shorties/DirtyLove.mmpz -o <LOG>/scratch/depth24.wav --range-start 0 --range-end 768 --bit-depth 24` | **0** (`EXIT24=0`) | `repro-2.log` |
 | 3 | `QT_QPA_PLATFORM=offscreen python3 tests/control-export-settings.py "$PWD/build/zene" "$PWD/data/projects/shorties/DirtyLove.mmpz"` | **0** | `repro-3.log` |
 | 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the report) | **0** (`RESULT: PASS`, 8/8 rows) | `gates-1.log` |
-| 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (with the report) | see "Gates" below | `gates-2.log` |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-146` | see "Completion check" below | `submit-1.log` |
+| 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (with the report in the change set) | **0** (`RESULT: PASS`, 8/8 rows) | `gates-2.log` |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-146` | **0** (`RESULT: PASS - submit`) | `submit-1.log` |
 
 No build was run and none was needed: no file under `src/`, `include/` or `plugins/` changed, so the
 existing `build/zene` binary is the tree's own.
@@ -131,7 +131,39 @@ RESULT: PASS
 EXIT=0
 ```
 
-The same table with this report in the change set is in `gates-2.log` (see below).
+The same table with this report in the change set (`gates-2.log`, EXIT=0, "1 changed files"):
+
+```
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+EXIT=0
+```
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-146` — run on
+commit `e6e2519` (the commit that first held this report; the only change since is this section's text),
+EXIT=0 (`submit-1.log`):
+
+```
+PRE-SUBMIT CHECK for new-p23-146
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-146.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+No FAIL remained; the five ASK items are answered in the section below.
 
 ## Self-check
 
