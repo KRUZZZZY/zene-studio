@@ -6189,3 +6189,4 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+tests/CMakeLists.txt	cluster ci-fd7a243c2685c9ce: registers LinkAudioCodecClangParseCheck (tests/ci-fd7a243c-link-audio-codec-clang-parse-check.py), the most-vexing-parse regression for the hosted macos-x86_64 build of LinkAudioCodecTest.cpp; one add_test and one timeout property, no existing test changes.

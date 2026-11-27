@@ -7418,6 +7418,31 @@ if(PYTHON3_EXECUTABLE)
 	set_tests_properties(ClangTemplateKeywordCheck PROPERTIES TIMEOUT 120)
 endif()
 
+# A bare `Type(qualified::name())` statement is ill-formed on the Clang lanes: [dcl.ambig.res]
+# reads it as a declaration of a function with that qualified name, and Clang rejects the
+# translation unit, while GCC parses it as an expression (cluster ci-fd7a243c2685c9ce: the
+# hosted macos-x86_64 build at 3436a808b6 failed on
+# LinkAudioCodecTest.cpp:90 `AudioRing(std::numeric_limits<std::size_t>::max())`). The check
+# scans every first-party test source for the shape, which is red on GCC hosts too, and on a
+# host whose C++ compiler enforces the rule it also parses the real LinkAudioCodecTest
+# translation unit with that unit's own build command. The Windows lanes keep the scan only:
+# there clang++ may be a cross driver whose sysroot is not the lane's, and the scan already
+# covers the defect. The script's fixtures prove both halves can fail.
+if(PYTHON3_EXECUTABLE)
+	find_program(ZENE_VEXING_PARSE_CLANGXX NAMES clang++)
+	set(ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${CMAKE_CXX_COMPILER})
+	if(NOT WIN32 AND ZENE_VEXING_PARSE_CLANGXX AND NOT ZENE_VEXING_PARSE_CLANGXX STREQUAL CMAKE_CXX_COMPILER)
+		list(APPEND ZENE_VEXING_PARSE_COMPILER_ARGS --compiler ${ZENE_VEXING_PARSE_CLANGXX})
+	endif()
+	add_test(NAME LinkAudioCodecClangParseCheck
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/ci-fd7a243c-link-audio-codec-clang-parse-check.py
+			--root ${CMAKE_SOURCE_DIR}
+			--build ${CMAKE_BINARY_DIR}
+			${ZENE_VEXING_PARSE_COMPILER_ARGS})
+	set_tests_properties(LinkAudioCodecClangParseCheck PROPERTIES TIMEOUT 180)
+endif()
+
 # The VST2 test instrument must keep Darwin's C99 <stdio.h> declarations visible
 # (cluster ci-12f4249981b085d6: macos-arm64 saw snprintf undeclared because the
 # fixture's _POSIX_C_SOURCE hid it). The check compiles the real fixture with the
