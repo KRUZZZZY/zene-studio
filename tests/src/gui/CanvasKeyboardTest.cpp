@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <limits>
 
 #include <QAccessible>
 #include <QJsonArray>
@@ -300,6 +301,36 @@ private slots:
 		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("288:62")});  // and it is the cursor now
 		QVERIFY(undo());
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+	}
+
+	//! BUG 17 (cluster new-p10-270): Insert starts the new note at the END of the cursor note, which is a tick_t plus a
+	//! tick_t - an int plus an int. Near the top of the range that sum overflows, and Insert handed note.add the wrapped
+	//! tick as the new note's position: signed overflow (undefined) and a position the command then refused, with
+	//! nothing said. A note that ends past the last tick note.add takes has no room after it. Both are refused up
+	//! front - the sum widened, the range checked - so no position reaches the command and the refusal is spoken.
+	void insertRefusesAPositionPastTheLastTickInsteadOfWrapping()
+	{
+		QWidget* canvas = m_editor->canvas();
+		const auto selectOnly = [this](const Note* note) {
+			return invoke(QStringLiteral("note.select"), {{QStringLiteral("clip"), m_editor->clipId()},
+				{QStringLiteral("notes"), QJsonArray{control::noteIdOf(note)}}}).ok;
+		};
+		// The end does not fit in a tick_t: 2^31 - 100 + 200 ticks. The model and the MIDI importer take any tick
+		// (MidiImport.cpp:417-424); a project file does not - Note::loadSettings clamps to MaxSongLength.
+		const tick_t nearTop = std::numeric_limits<tick_t>::max() - 100;
+		const Note* high = m_clip->addNote(Note(TimePos(200), TimePos(nearTop), 67, 100), false);
+		QVERIFY(high != nullptr);
+		QVERIFY(selectOnly(high));
+		QTest::keyClick(canvas, Qt::Key_Insert);
+		QCOMPARE(m_clip->notes().size(), std::size_t{4});  // the three from init(), then the one just added
+		QVERIFY2(a11y::lastAnnouncement().contains(QStringLiteral("No room")), qPrintable(a11y::lastAnnouncement()));
+		// A note ending past the last tick note.add takes: refused, not moved back onto that tick.
+		const Note* last = m_clip->addNote(Note(TimePos(24), TimePos(MaxSongLength - 8), 69, 100), false);
+		QVERIFY(last != nullptr);
+		QVERIFY(selectOnly(last));
+		QTest::keyClick(canvas, Qt::Key_Insert);
+		QCOMPARE(m_clip->notes().size(), std::size_t{5});
+		QVERIFY(noteAt(m_clip, static_cast<int>(MaxSongLength), 69) == nullptr);
 	}
 
 	void theAreaIsReadAsACanvasWithTheCursorNote()

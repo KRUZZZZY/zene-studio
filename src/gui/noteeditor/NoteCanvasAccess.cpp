@@ -204,8 +204,16 @@ void NoteCanvas::insertAfterCursor()
 	const Note* cursor = cursorNote();
 	const int middle = m_state.grid.keyAtY(height() / 2);
 	const int key = cursor != nullptr ? cursor->key() : scaleKey(middle >= 0 ? middle : DefaultKey);
-	const int start = cursor != nullptr ? static_cast<int>(cursor->pos().getTicks() + cursor->length().getTicks())
-		: std::max(0, NoteGrid::snap(static_cast<int>(m_state.grid.firstVisibleTick()), m_state.gridTicks));
+	// The cursor note's end - summed wide and range-checked (BUG 17, cluster new-p10-270): in tick_t the sum overflowed
+	// and note.add got a wrapped position it could only refuse, so Insert did nothing and said nothing.
+	const qint64 end = cursor != nullptr ? notekeys::tickAfter(*cursor)
+		: static_cast<qint64>(std::max(0, NoteGrid::snap(static_cast<int>(m_state.grid.firstVisibleTick()), m_state.gridTicks)));
+	if (end < 0)
+	{
+		a11y::announceStatus(this, tr("No room after this note"), a11y::Politeness::Assertive);
+		return;
+	}
+	const auto start = static_cast<int>(end);
 	const QJsonObject added = m_editor->run(QStringLiteral("note.add"), {{QStringLiteral("clip"), m_editor->clipId()},
 		{QStringLiteral("key"), key}, {QStringLiteral("position"), start}, {QStringLiteral("length"), m_state.lastLength},
 		{QStringLiteral("velocity"), m_state.lastVelocity}});

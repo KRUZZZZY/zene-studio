@@ -55,6 +55,13 @@ LMMS_EXPORT const Note* neighbour(const NoteVector& notes, const Note* from, Ste
 //! The selected note of @a notes that comes first in that order (whatever order the clip keeps them in), or nullptr.
 LMMS_EXPORT const Note* firstSelected(const NoteVector& notes);
 
+/*! Where a note inserted straight after @a note starts: its end, summed in qint64 because a tick_t plus a tick_t can
+ *  leave a tick_t (an int - LmmsTypes.h), and the narrowed sum used to be handed to note.add as the new note's
+ *  position. -1 when that end is not a tick note.add takes (0..MaxSongLength): a note that ends at or before it has
+ *  room after it, one that ends past it does not. Callers refuse the insert on -1 rather than move the note back onto
+ *  the last tick, so the new note is always where the note above ends or nowhere. */
+LMMS_EXPORT qint64 tickAfter(const Note& note);
+
 //! "C5, 1.1.1, 0.0.1 long, velocity 100" - pitch, start and length in the time format, velocity; ", muted" when it is.
 LMMS_EXPORT QString describe(const Note& note);
 //! "12 notes, 2 selected" (or "No notes").
