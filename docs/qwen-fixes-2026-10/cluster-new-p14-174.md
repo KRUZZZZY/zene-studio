@@ -106,6 +106,12 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-174.r1/logs
 | 13 | the same gate with only `ROOT` pinned and `CACHE` redirected | **0** (8/8 PASS) | `gate-9-feature-check.log`, `gate-10-feature-check-final.log` |
 | 14 | GUI harness `window.screenshot` of this build | 0 | `gui-screenshot-1.log` |
 | 15 | `python3 …/submit_check.py <worktree> new-p14-174` | 1 (one environmental FAIL, see Self-check) | `submit-1.log` |
+| 16 | **manifest RED, from the committed state**: `git diff 16fc6ceaca 4bbca85e00 -- src/gui/clips/MidiClipView.cpp > …/fix.patch && git apply -R …/fix.patch && cmake --build build --target MidiClipLinkedTransposeTest -j4 && cd build/tests && QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` | **8** (build 0, `Totals: 4 passed, 2 failed`) | `test-12-proof-red.log` |
+| 17 | **manifest GREEN, from the same state**: `git apply …/fix.patch && cmake --build build --target zene MidiClipLinkedTransposeTest -j4 && cd build/tests && QT_QPA_PLATFORM=offscreen ctest -R '^MidiClipLinkedTransposeTest$' --output-on-failure` | **0** (1/1 passed; `git status --porcelain` empty) | `test-13-proof-green.log` |
+
+Rows 16 and 17 are the runs `logs/proof.json` records: they replay cleanly from the commit this
+report is on (`git diff 16fc6ceaca 4bbca85e00 -- src/gui/clips/MidiClipView.cpp` is byte-identical
+to the `fix.patch` reversed in rows 5-9, checked with `diff -q`, `PATCH_MATCHES_COMMIT`).
 
 RED (step 7), verbatim:
 
