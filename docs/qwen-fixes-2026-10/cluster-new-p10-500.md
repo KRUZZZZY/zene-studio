@@ -149,10 +149,11 @@ no test is added by this report.
 
 ## Gates
 
-`feature_check.py` **cannot run in this lane**: it computes its ratchet baseline with
-`git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach <base>`, the lane
-guard refuses that checkout, and the cache it would write into is on a read-only mount. The exact
-output is in `feature-check-1.log`:
+`feature_check.py` **cannot run inside this agent session**: it computes its ratchet baseline with
+`git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach <base>`, the
+session's command guard refuses that checkout (it refuses every `git checkout` in a Bunny lane), and
+the cache it would write into is on a read-only mount. The exact output is in
+`feature-check-1.log`:
 
 ```
 bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2'
@@ -212,12 +213,13 @@ script was edited.
   `SampleBuffer.cpp:145-172` with the contract at `:150-156` (the factory rule), `SampleDecoder.cpp:132-142,
   :174, :177-201, :204-249` (the decoders), plus the measured refusals in `test-2-probe.log`,
   `test-3-probe-caf.log` and `test-5-probe-ogg-verbose.log`.
-- **Gates FAIL (`feature_check.py`).** Explained above: the wrapper cannot compute a base listing in
-  this lane (refused checkout inside its own cache tree, plus a read-only cache mount), and the base
-  commit here is not among the cached listings. Its eight gates were run one by one from the worktree
-  and pass (complexity after installing its missing `lizard`). This is an environment limitation of
-  the lane, not a result of this change set (`git diff base..HEAD` has no product file); the same
-  wrapper would fail identically on an untouched checkout of this commit.
+- **Gates FAIL (`feature_check.py`).** Explained above: inside this agent session the wrapper cannot
+  compute a base listing (its own `git checkout` is refused by the session's command guard, and the
+  cache directory it would write is mounted read-only), and the base commit here is not among the
+  cached listings, so it aborts before printing a table. Its eight gates were run one by one from the
+  worktree and pass (complexity after installing its missing `lizard`). This is an environment
+  limitation of the session, not a result of this change set (`git diff base..HEAD` has no product
+  file); the same wrapper would fail identically on an untouched checkout of this commit.
 
 ## Other findings
 
@@ -225,10 +227,10 @@ script was edited.
   (`AudioFileProcessor.cpp:444`). I found no path where a note's frequency is 0 (it derives from the
   MIDI key and the track's base frequency), so I did not touch it; if a future change ever lets a note
   carry frequency 0, the same `+inf -> f_cnt_t` undefined cast applies.
-- `feature_check.py` cannot serve any lane whose base commit is not already in
+- `feature_check.py` cannot serve any agent session whose base commit is not already in
   `~/.local/share/zene-bunny-fix/qwen/gate-baselines`: the cache directory is mounted read-only and
-  the wrapper's own `git checkout` into its cached tree is refused by the lane guard, so it aborts
-  before printing a table. Not fixed here (tooling outside the worktree).
+  the wrapper's own `git checkout` into its cached tree is refused by the session's command guard, so
+  it aborts before printing a table. Not fixed here (tooling outside the worktree).
 - `SamplerEnvelopeTest` had a registered ctest entry but no built executable in this lane's
   `build/tests` (ctest reported "Not Run" on my first family run). Building the target fixed it; the
   test passes. Not a defect.
