@@ -32,3 +32,11 @@ FIXED
 - None.
 
 Delegation: Haiku ran the RED build/test, and the GREEN plus revert/reapply (4b) build/test sequence, and reported exit codes and failing lines. I read the diff and the logs' result lines myself.
+
+## Self-check
+- Fails reverted, passes with the fix: red EXIT=8 (`test-3-red.log`, `AudioAutomationToolsTest.cpp:212`), green EXIT=0 (`test-4-green.log`), see Commands above.
+- Deterministic: the test uses the after-load hook seam (`AutomationSwitches::setAfterLoadHookForTest`) to call `set()` at the exact point a concurrent writer would land. There are no threads, sleeps or timestamps.
+- Complete: `save()` and `shouldPersist()` were the only multi-load readers. `writesAt()` already took one snapshot, `load()` goes through the atomic `set()`, and the single-switch accessors read one bit each.
+- No collateral damage: the saved attributes and their defaults are unchanged (read/write omitted when on, punched omitted when off), so old projects load exactly as before. No limit or check was added.
+- Not applicable: the verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.
+- Gate item: `feature_check.py` could not run (refused by the lane guard, see Gates), so `submit_check.py` reports that gate item as FAIL. This is an environment block, not a gate result on my code.
