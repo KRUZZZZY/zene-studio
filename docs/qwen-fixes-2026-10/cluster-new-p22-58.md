@@ -261,13 +261,40 @@ through project.save/project.open) PASSes, as do `ArrangerTakePunchTest`, `Punch
 **Not ALREADY-FIXED / FALSE-POSITIVE:** not claimed — the verdict is FIXED, with the RED run above as the
 proof that the old code is wrong.
 
+**Sibling commands in the command files I changed — each is consistent with the fix (or untouched).**
+The changed file registers `transport.metronome_options`, `transport.punch_here`, `record.route_source`
+and `record.remaining` (`src/core/ControlCommandsRecordTools.cpp:273-295`). Only `transport.punch_here`
+computes a tick end; the other three do no tick arithmetic (metronome options are level/accent/sound
+flags, `record.route_source` sets an input tap, `record.remaining` divides free bytes by a write rate).
+The pre-submit check also lists the `record.*` commands that live in other files
+(`record.arm_track`, `disarm_all`, `disarm_track`, `get_state`, `input_get_state`, `input_set`,
+`journal_begin`, `journal_finish`, `journal_update`, `midi_capture_commit`, `midi_capture_status`,
+`recovery_discard`, `recovery_get_state`, `recovery_place`, `recovery_restore`): none of them is called by
+`punchHere`, and neither `src/core/ControlCommandsRecorder.cpp` nor
+`src/core/ControlCommandsRecording.cpp` mentions `ticksPerBar`, `MaxSongLength` or `punch_here` at all
+(`multi_grep`, 0 matches), so none shares the arithmetic this fix changes. The other half of
+`transport.punch_here` (edge `out`) is checked above.
+
+**The remaining pre-submit FAIL (`gates (feature_check.py)`) is an environment limit, not skipped work.**
+`logs/gates-1.log` (`GATES_EXIT=1`) shows the script's own failure: it wants
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` and the lane guard refuses that
+command (`bunny-guard: ... is not allowed in a Bunny lane`). The alternative path it has — computing the
+base listing itself — writes into `~/.local/share/zene-bunny-fix/qwen/gate-baselines`, which is mounted
+read-only for this session: `logs/gates-cache-readonly.log` records
+`touch: cannot touch '.../gate-baselines/.write-test': Read-only file system` (`TOUCH_EXIT=1`), the mount
+options `ro,...` from `findmnt`, and that the cache file for base `23cd3568d9` is absent. So the script
+cannot produce its table here for any lane on this train. Every gate it would run was run directly and is
+green (`logs/gates-summary.log`: fork-sources 0, all-sources-reproduce 0, no-upstream-regression 0,
+check-namespace 0, no-tautology 0, doc-figures 0, complexity 0, file-length 0), and its ratchet
+comparison against the base was reproduced with the script's own `key()`/`item_file()`/`RATCHET`
+functions over a clean `git archive 23cd3568d9` extraction: `RATCHET COMPARISON: PASS`,
+`COMPARISON_EXIT=0` (`logs/gates-comparison.log`). The first complexity attempt exited 2 because `lizard`
+is not installed on this box; it was installed into the run's own `$TMPDIR/pylibs` (`PIP_EXIT=0`) and the
+same gate then exited 0.
+
 **Environment limits, seen this session (not worked around):**
-`feature_check.py` exits 1 (`logs/gates-1.log`) because its baseline cache is read-only and its baseline
-tree is dirty, and the lane guard refuses the `git checkout` it needs; each gate was run directly and the
-ratchet comparison reproduced with the script's own functions (`logs/gates-summary.log`,
-`logs/gates-comparison.log`). `lizard` is not installed on this box; it was installed into the run's
-`$TMPDIR/pylibs` for the complexity gate (`PIP_EXIT=0`). `theRemainingRecordTime` fails on this box for a
-missing `~/Documents/Zene Studio` and does so on the untouched branch too
+`feature_check.py` exits 1 (`logs/gates-1.log`) as described above. `theRemainingRecordTime` fails on this
+box for a missing `~/Documents/Zene Studio` and does so on the untouched branch too
 (`logs/test-2-baseline.log`).
 
 ## Other findings
