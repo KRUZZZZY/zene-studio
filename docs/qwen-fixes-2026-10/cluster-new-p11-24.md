@@ -51,6 +51,14 @@ baseline, target or gate was edited. `bash tests/complexity-gate.sh --check` on
 the repaired tree ends `PASS (check mode: no regressions; baseline not written)`,
 EXIT=0 (`complexity-gate-3.log`), with no `REGRESSION` line naming this file.
 
+The same external check that sent round 1 back now passes on the committed tree:
+`kads_submit_extra.py --worktree <worktree>` prints `kads_submit_extra:
+weakening, registration and ratchet checks pass against base 3436a808b6`,
+EXIT=0 (`kads-submit-extra-1.log`), run with the lizard venv on PATH so its
+ratchet step really executes — `lizard` is not installed system-wide on this
+box, so the venv lives under the run's `tmp/` and nothing in the repository or
+the shared environment changed.
+
 ## Regression test
 
 `tests/src/core/TakeLaneCompTest.cpp:496`, slot
