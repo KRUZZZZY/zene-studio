@@ -1,5 +1,6 @@
 /*
- * HardwareOutputBusTest.cpp - the hardware bus reads only the frames of its period
+ * HardwareOutputBusTest.cpp - the hardware bus reads only the frames of its period and records
+ *                             only the channels it wrote
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -238,6 +239,51 @@ private slots:
 		{
 			QVERIFY2(outputs.sample(HardwareOutputBus::MaxChannels - 2, f, zero) == 0.25f, "the kept route's left half is wrong");
 			QVERIFY2(outputs.sample(HardwareOutputBus::MaxChannels - 1, f, zero) == 0.75f, "residue of the dropped route is added into the kept route");
+		}
+	}
+
+	void zeroFrameAddRecordsNoChannels()
+	{
+		// `used` is "the channels written, plus one" (HardwareOutputBus.h:102), and active() is what the
+		// device feed picks its path on (AudioEngine.h:743). A route that hands over no frame writes no
+		// channel, so it must record none: the bus stays "the master on 1/2" and reports the master's pair.
+		HardwareOutputBus outputs;
+		outputs.init(4);
+		const std::vector<SampleFrame> stereo(4, SampleFrame(0.5f, 0.75f));
+		const std::vector<float> plane(4, 0.6f);
+		outputs.add(6, 2, stereo.data(), 0, 1.f);
+		outputs.addPlane(11, plane.data(), 0, 1.f);
+		outputs.swap();
+		QVERIFY2(!outputs.active(), "a zero-frame add made the bus active");
+		QVERIFY2(outputs.channelsInUse() == 2, "a zero-frame add recorded a channel as used (2 is the master's pair)");
+		const SampleFrame zero(0.f, 0.f);
+		for (f_cnt_t f = 0; f < 4; ++f)
+		{
+			QVERIFY2(outputs.sample(6, f, zero) == 0.f, "a zero-frame add wrote a sample");
+			QVERIFY2(outputs.sample(11, f, zero) == 0.f, "a zero-frame plane add wrote a sample");
+		}
+	}
+
+	void zeroFrameAddLeavesARealRouteRecording()
+	{
+		// The guard drops the empty call only: a route that carries frames in the same pass still records
+		// its channels, and a zero-frame add past them does not widen what the bus reports.
+		HardwareOutputBus outputs;
+		outputs.init(4);
+		const std::vector<SampleFrame> stereo(4, SampleFrame(0.25f, 0.75f));
+		const std::vector<SampleFrame> later(4, SampleFrame(0.5f, 0.5f));
+		outputs.setMasterPlacement({-1, 2});
+		outputs.add(0, 2, stereo.data(), 4, 1.f);
+		outputs.add(9, 2, later.data(), 0, 1.f);
+		outputs.swap();
+		QVERIFY2(outputs.active(), "a route with frames did not make the bus active");
+		QVERIFY2(outputs.channelsInUse() == 2, "a zero-frame add at channel 9 widened the bus to 11");
+		const SampleFrame zero(0.f, 0.f);
+		for (f_cnt_t f = 0; f < 4; ++f)
+		{
+			QVERIFY2(outputs.sample(0, f, zero) == 0.25f, "the real route's left half is missing");
+			QVERIFY2(outputs.sample(1, f, zero) == 0.75f, "the real route's right half is missing");
+			QVERIFY2(outputs.sample(9, f, zero) == 0.f, "the zero-frame add wrote a sample");
 		}
 	}
 };

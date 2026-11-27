@@ -29,6 +29,20 @@
 namespace lmms
 {
 
+namespace
+{
+
+/*! The channels a route leaves on the bus: its last channel plus one, and none when it carried no frame.
+ *  `used` is "the channels written, plus one" (HardwareOutputBus.h), and what active() - the device feed's
+ *  choice of path - and the next swap()'s clearing read, so a route that writes nothing records nothing.
+ *  Realtime: a comparison and an addition, as the assignment it replaces. */
+inline int channelsRecorded(f_cnt_t count, int channel) noexcept
+{
+	return count > 0 ? channel + 1 : 0;
+}
+
+} // namespace
+
 void HardwareOutputBus::init(f_cnt_t frames)
 {
 	m_frames = std::max<f_cnt_t>(frames, 1);
@@ -74,7 +88,7 @@ void HardwareOutputBus::add(int start, int width, const SampleFrame* src, f_cnt_
 		{
 			plane[f] += gain * (sides == 1 ? 0.5f * (src[f][0] + src[f][1]) : src[f][s]);
 		}
-		side.used = std::max(side.used, channel + 1);
+		side.used = std::max(side.used, channelsRecorded(count, channel));
 	}
 }
 
@@ -91,7 +105,7 @@ void HardwareOutputBus::addPlane(int channel, const float* src, f_cnt_t frames, 
 		plane[f] += sample;
 		mono[f] += sample;
 	}
-	side.used = std::max(side.used, channel + 1);
+	side.used = std::max(side.used, channelsRecorded(count, channel));
 }
 
 bool HardwareOutputBus::active() const noexcept
