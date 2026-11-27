@@ -1814,6 +1814,90 @@ private slots:
 		QVERIFY(song->tempoMap().map() == beforeMap);
 	}
 
+	//! Luna cluster new-p11-85: a <Clip> that carries <Notes> is kept by the
+	//! reader for whichever track its lane names, and a FOLDER cannot create a
+	//! clip at all (TrackFolder::createClip() returns null,
+	//! src/tracks/TrackFolder.cpp:209). importClip() threw that null away and
+	//! returned, and applyDawProjectModel() still answered true - so an import
+	//! reported success with the clip gone. The clip is not dropped silently
+	//! any more, and the whole document is refused BEFORE the session is
+	//! touched, the same way an uncreatable track type is.
+	void aClipOnATrackThatCannotHoldOneIsRefusedBeforeAnyMutation()
+	{
+		Song* song = Engine::getSong();
+		Engine::mixer()->clear();
+		QString error;
+		const DawProjectModel original = previousSessionModel();
+		QVERIFY2(applyDawProjectModel(song, original, &error), qPrintable(error));
+
+		const int beforeTrackCount = static_cast<int>(song->tracks().size());
+		const int beforeTempo = song->getTempo();
+		const int beforeNumerator = song->getTimeSigModel().numeratorModel().value();
+		const int beforeDenominator = song->getTimeSigModel().denominatorModel().value();
+		const TempoMap beforeMap = song->tempoMap().map();
+		QVERIFY(beforeTrackCount > 0);
+
+		DawProjectModel refused = original;
+		refused.applicationName = QStringLiteral("Zene Studio");
+		refused.applicationVersion = QStringLiteral("0.3.0-alpha");
+		DawProjectTrack folder;
+		folder.id = QStringLiteral("folder1");
+		folder.name = QStringLiteral("Drums Folder");
+		folder.contentType = QStringLiteral("tracks");
+		folder.typeName = QStringLiteral("folder");
+		DawProjectClip dropped;
+		dropped.duration = 4.0;
+		dropped.name = QStringLiteral("Lost");
+		DawProjectNote note;
+		note.key = 60;
+		dropped.notes.append(note);
+		folder.clips.append(dropped);
+		refused.tracks.append(folder);
+		refused.tempo = 90.0;
+
+		// The document KEEPS the clip - that half of the finding is the premise,
+		// not the defect: the reader retains it and the applier loses it.
+		QByteArray xml;
+		QVERIFY2(dawProjectXmlFromModel(refused, &xml, &error), qPrintable(error));
+		DawProjectModel reread;
+		DawProjectReadReport report;
+		QVERIFY2(dawProjectModelFromXml(xml, &reread, &report, &error), qPrintable(error));
+		QCOMPARE(reread.tracks.size(), refused.tracks.size());
+		QCOMPARE(reread.tracks.last().clipCount(), 1);
+		QCOMPARE(reread.tracks.last().noteCount(), 1);
+
+		QString refusedError;
+		QVERIFY2(!applyDawProjectModel(song, reread, &refusedError),
+			"a clip on a track whose createClip() returns null must be refused, not dropped");
+		QVERIFY2(refusedError.contains(QStringLiteral("folder")),
+			"the refusal must name the track type that cannot hold the clip");
+		QVERIFY2(refusedError.contains(QStringLiteral("Drums Folder")),
+			"the refusal must name the track it is about");
+
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
+		QCOMPARE(song->getTimeSigModel().numeratorModel().value(), beforeNumerator);
+		QCOMPARE(song->getTimeSigModel().denominatorModel().value(), beforeDenominator);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+
+		// The caller that shows this to a user is `dawproject.import`: it must
+		// refuse too, with the applier's own words, and it must not have replaced
+		// the session on the way (the command writes the refusal before it
+		// records an undo step).
+		const QString file = m_directory.filePath(QStringLiteral("clip-on-a-folder.dawproject"));
+		DawProjectWriteReport written;
+		QVERIFY2(writeDawProject(file, refused, &written, &error), qPrintable(error));
+		const ControlResult imported = run(QStringLiteral("dawproject.import"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(!imported.ok, "dawproject.import must refuse a clip on a track that cannot hold it");
+		QVERIFY(imported.errorKind == ControlErrorKind::Refused);
+		QVERIFY2(imported.errorMessage.contains(QStringLiteral("Drums Folder")),
+			qPrintable(imported.errorMessage));
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+	}
+
 //! Luna cluster 2216: the engine HAS a release velocity - Note::releaseVelocity
 	//! is written to the file as `relvel` - so the model's `rel` is carried into
 	//! the session and back out. Applying ignored it and exporting set rel=vel,
