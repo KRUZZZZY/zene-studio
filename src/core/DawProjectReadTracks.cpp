@@ -396,6 +396,9 @@ ChannelValues parseChannel(QXmlStreamReader& reader, ReadState& state)
 	values.role = attribute(attributes, QStringLiteral("role"));
 	values.destination = attribute(attributes, QStringLiteral("destination"));
 	values.audioChannels = intAttribute(attributes, state, QStringLiteral("audioChannels"), 2);
+	// LMMS' mixer strips are stereo: any other count is read but cannot be applied,
+	// so it is counted instead of vanishing (a track's own channel as well as a strip).
+	if (values.audioChannels != 2) { state.report->loss.audioChannelsNotApplied++; }
 	values.solo = flagAttribute(attributes, state, QStringLiteral("solo"));
 
 	while (!reader.atEnd())

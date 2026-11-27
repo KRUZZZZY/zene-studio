@@ -368,6 +368,9 @@ struct DawProjectLossReport
 	int fadesNotWritten = 0;
 	//! LMMS tempo-map events that carried both halves: two points, one event.
 	int splitMapEvents = 0;
+	//! <Channel>s (mixer strips and tracks' own) declaring an audioChannels other
+	//! than 2: LMMS' mixer strips are stereo, so the count is read but not applied.
+	int audioChannelsNotApplied = 0;
 
 	//! Every count above, as JSON, for the wire.
 	QJsonObject toJson() const;

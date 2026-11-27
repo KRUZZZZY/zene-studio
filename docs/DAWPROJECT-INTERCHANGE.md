@@ -288,9 +288,9 @@ hash**.
 
 ---
 
-## 7. The lossy mappings, all eleven
+## 7. The lossy mappings, all twelve
 
-The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-11 are
+The format cannot carry 1-6; the engine has 7-8 that the format cannot express; 9-12 are
 properties of the conversion itself. Each line names **where it is counted**, so a caller of
 `dawproject.export` / `dawproject.import` reads the same list as data.
 
@@ -307,6 +307,7 @@ properties of the conversion itself. Each line names **where it is counted**, so
 | 9 | **Time values are beats** — a *foreign* time not on LMMS' 48-per-beat grid is rounded onto it. Times this build writes are exact (section 5). | import | `roundedTimes` |
 | 10 | **The track type's NAME is not in the document** — the format carries `contentType`, and the name is **derived from it on read**, so a model whose `typeName` is spelled another way (`"Instrument"` for the canonical `"instrument"`) comes back in the canonical lowercase spelling. The mapping is case-insensitive in both directions, so the *type* is never lost — only its spelling. | both | — (not a count: it is a spelling) |
 | 11 | **An unusable or repeated id is replaced by a generated `id<n>`** — `xs:ID` must be unique in the document and be an NCName (`Project.xsd:150`), so an id that is empty, starts with a digit, or repeats cannot be written through. **Ids the model does carry do round-trip**: the writer emits the model's own strip and track ids (`mixer0`, `strip1`, `track0`, …) and points every IDREF at *them*, which is what makes the export→import→export cycle stable. | both | — (the writer's `elementId`) |
+| 12 | **Non-stereo channel counts** — a `<Channel audioChannels="n">` (strip or track) with `n` other than 2 is read, but LMMS' mixer strips are stereo, so the count is not applied; it is counted rather than dropped silently. | import | `audioChannelsNotApplied` |
 
 **Losses 10 and 11 were found by the round-trip proof, not by reading the code** — see
 section 9. Before them the writer renumbered every track and strip to `id<n>`, so a model's own
