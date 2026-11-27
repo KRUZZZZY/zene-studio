@@ -443,9 +443,15 @@ public:
 	//! Whether the committed snapshot was silence when it was taken, so the
 	//! receiver can stop pulling a decayed loop instead of staying awake on it.
 	bool feedbackCommittedQuiet() const { return m_feedbackCommittedQuiet; }
-	//! Sender side (doProcessing): copy this period's block into the route's
-	//! private intermediate and record whether it was silence.
-	void writeFeedback(const SampleFrame* in, f_cnt_t frames);
+	//! Whether the committed snapshot already carries the sender's fader and
+	//! post-fader inserts (MX-082), so the receiver reads the fader as 1. It
+	//! travels with the snapshot because the sender's own baked() flag
+	//! describes a different period and its worker may be writing it.
+	bool feedbackCommittedBaked() const { return m_feedbackCommittedBaked; }
+	//! Sender side (doProcessing, after the post-fader inserts): copy this
+	//! period's block into the route's private intermediate and record whether
+	//! it was silence and whether it is the baked post-fader signal.
+	void writeFeedback(const SampleFrame* in, f_cnt_t frames, bool baked);
 	//! A muted sender writes no snapshot (doProcessing never runs); clearing
 	//! here gives the loop silence instead of the last block forever - the
 	//! D2(iii) rule, for feedback sends.
@@ -476,6 +482,9 @@ public:
 		//! write them, prepareMasterMix publishes them to the committed pair).
 		bool m_feedbackQuiet = true;
 		bool m_feedbackCommittedQuiet = true;
+		//! Baked flags captured and published the same way (MX-082).
+		bool m_feedbackBaked = false;
+		bool m_feedbackCommittedBaked = false;
 };
 
 //! A sidechain send (Phase D, task #587). Unlike MixerRoute, sidechain audio

@@ -6189,3 +6189,5 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+src/core/Mixer.cpp	new-p9-285: feedback sends snapshot after the post-fader inserts (postinserts::writeFeedback), and the route commits a baked flag with the snapshot so the receiver reads the fader as 1, like an ordinary post-fader send.
+include/Mixer.h	new-p9-285: MixerRoute::writeFeedback takes the baked flag; feedbackCommittedBaked() and its intermediate/committed members.

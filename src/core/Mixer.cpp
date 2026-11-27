@@ -273,10 +273,12 @@ void MixerRoute::setFeedback( bool on )
 	m_feedbackCommitted.assign( frames, SampleFrame{} );
 	m_feedbackQuiet = true;
 	m_feedbackCommittedQuiet = true;
+	m_feedbackBaked = false;
+	m_feedbackCommittedBaked = false;
 }
 
 
-void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames )
+void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames, bool baked )
 {
 	if( m_feedbackIntermediate.size() < frames )
 	{
@@ -289,6 +291,7 @@ void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames )
 		quiet = in[f][0] == 0.0f && in[f][1] == 0.0f;
 	}
 	m_feedbackQuiet = quiet;
+	m_feedbackBaked = baked;
 }
 
 
@@ -296,6 +299,7 @@ void MixerRoute::clearFeedback()
 {
 	for( auto& frame : m_feedbackIntermediate ) { frame = SampleFrame{}; }
 	m_feedbackQuiet = true;
+	m_feedbackBaked = false;
 }
 
 
@@ -311,6 +315,7 @@ void MixerRoute::commitFeedback()
 			m_feedbackCommitted.begin() );
 	}
 	m_feedbackCommittedQuiet = m_feedbackQuiet;
+	m_feedbackCommittedBaked = m_feedbackBaked;
 }
 
 
@@ -999,19 +1004,6 @@ void MixerChannel::doProcessing()
 
 		// D1: the volume multiply happens after the send loop, producing the
 		// post-fader snapshot used by post-fader sidechain taps.
-		// board card #709: publish this period's block to every outgoing
-		// cycle-permitted send. The receiver reads only the copy
-		// prepareMasterMix() commits before the NEXT period starts, so the
-		// two workers never touch this buffer (the sidechain-intermediate
-		// rule, applied to feedback).
-		for( MixerRoute * senderRoute : m_sends )
-		{
-			if( senderRoute->feedback() )
-			{
-				senderRoute->writeFeedback( m_buffer, fpp );
-			}
-		}
-
 		const float v = m_volumeModel.value();
 		updatePostFaderBuffer(v, fpp);
 
@@ -1025,6 +1017,9 @@ void MixerChannel::doProcessing()
 
 		// 0.5.0 MX-082: the post-fader inserts (skipped while empty: the meters then apply v as before).
 		const float meterGain = m_postInserts.process( *this, v, fpp );
+		// board card #709: publish this period's block to every outgoing cycle-permitted send, after the
+		// post-fader inserts so the loop carries what an ordinary send of the same kind carries.
+		postinserts::writeFeedback( *this, fpp );
 
 		SampleFrame peakSamples = getAbsPeakValues(m_buffer, fpp);
 		m_peakLeft = std::max(m_peakLeft, peakSamples[0] * meterGain);
