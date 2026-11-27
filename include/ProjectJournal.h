@@ -186,6 +186,11 @@ public:
 	 *  the displaced session, and the opened project's own history must not stay beneath it: one more undo
 	 *  would replace the restored session with an earlier state of the OTHER project. Returns the count. */
 	int discardLoadedSteps();
+	/*! Cluster 4039: takes back the NEWEST step and drops it, leaving no redo entry. For an edit that
+	 *  failed after it wrote (ControlRegistry::runHandler): the project returns to how it was before the
+	 *  edit, and since the edit never happened there is nothing to redo. Only that one step is touched -
+	 *  unlike undo(), a step whose objects are gone does not reach the step below it. False when empty. */
+	bool rollBackTopStep();
 
 	bool isJournalling() const
 	{

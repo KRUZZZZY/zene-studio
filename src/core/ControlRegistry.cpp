@@ -395,6 +395,18 @@ bool countsAsChangedResult(const ControlResult& result, const QString& commandId
 		&& result.result.contains(QStringLiteral("__transaction")));
 }
 
+/*! The serial of the step this call leaves on the journal. Cluster 4039: a mutating call that FAILED
+ *  after its handler wrote takes the write back - the project returns to how it was, and no step is
+ *  left that no transaction describes - before coalescing could fold it into the previous step. */
+quint64 settledStepSerial(ProjectJournal* journal, quint64 serialBefore, bool mutating, const QString& commandId,
+	const ControlResult& result)
+{
+	const quint64 produced = journal->topStepSerial();
+	if (!mutating || produced <= serialBefore || countsAsChangedResult(result, commandId, produced)) { return produced; }
+	journal->rollBackTopStep();
+	return serialBefore;  // no step of this call's, even when a bound evicted the one below meanwhile
+}
+
 /*! The record an outer mutating call writes for a step that also holds nested
  *  changes whose own inverse was not kept (the nested record was folded into this
  *  step): when the outer handler supplied no descriptor, it must not claim the
@@ -506,7 +518,7 @@ ControlResult ControlRegistry::runHandler(
 		// can evict steps while the handler runs, so the depth can be exactly
 		// what it was before the call even though a step was pushed. (Found by
 		// measurement - docs/UNDO-BOUNDS.md, "the step serial".)
-		const quint64 produced = journal->topStepSerial();
+		const quint64 produced = settledStepSerial(journal, serialBefore, mutating, commandId, result);
 		if (produced != serialBefore)
 		{
 			step = produced;
