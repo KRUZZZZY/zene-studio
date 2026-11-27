@@ -186,6 +186,11 @@ private slots:
 
 	void changingAnInsertRouteCancelsAnInProgressPing();
 
+	/*! A period that carries no frames has nothing to send and no return to take: the ping waits
+	 *  for a period that carries frames, so its click goes out instead of being written into a
+	 *  send block nothing is played from (cluster new-p21-183). */
+	void aZeroFramePeriodKeepsTheClickForTheNextPeriod();
+
 	void changingReturnRouteDropsQueuedFrames();
 
 	void destinationsParse();
