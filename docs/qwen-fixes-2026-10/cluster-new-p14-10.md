@@ -158,9 +158,10 @@ Notes on the two environment failures (both outside the repository, neither work
 ## Proof manifest
 
 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-10.r1/logs/proof.json` names unit `new-p14-10`, this worktree,
-commit `e9e860a9f511c4a7f4fe12435a514690c5978d01` (the product code and the test above) and the regression-test
-artifact: `tests/src/core/ClipImportSongLimitTest.cpp`, `anAudioFileShorterThanATickAtTheSongEndIsRefused`,
-`red_exit` 8 and `green_exit` 0 with their commands.
+the branch head commit, and the regression-test artifact: `tests/src/core/ClipImportSongLimitTest.cpp`,
+`anAudioFileShorterThanATickAtTheSongEndIsRefused`, `red_exit` 8 and `green_exit` 0 with their commands. The product
+code and the test landed in `e9e860a9f5` and are byte-identical at the head; the commits after it touch only this
+report file.
 
 ## Other findings
 
