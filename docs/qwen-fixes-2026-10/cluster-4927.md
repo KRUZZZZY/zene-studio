@@ -88,3 +88,64 @@ log results and the final `git status` and wrote the product code, tests and thi
 - Collateral: nothing is saved or loaded differently (the model and files are untouched). The only new refusal is when the queue genuinely lacks room, a case where the old code dropped the launch silently; grids with more content cells than the 128-entry table still launch as before because the check counts queue entries, not table entries. The one behaviour change is that empty cells are no longer pushed: a cell emptied without going through `syncSessionLauncher` would keep a stale table entry until the next reset. All model edits end in `syncSessionLauncher` (Q050-489), and the Session test family did not show such a case, but I did not audit every model writer individually.
 - Gates: `feature_check.py` could not run (bunny-guard refused its internal `git checkout --detach`; gates-1.log). That is why the "gates" line of submit_check stays FAIL; I did not bypass it.
 - Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+
+
+# Round 2 (review follow-up)
+
+Verdict unchanged: FIXED. Logs for this round: /home/kruzzzzy/.config/kads/zene/state/runs/4927.r2/logs.
+
+## What the reviewer found, and what changed
+
+1. **Scene and sub-scene checks counted columns the launch loop skips.** `launchFitsQueue` was given `columns + 1` (scene) and
+   `tracks.size()` (sub-scene). Now `launchRequestCount()` (`src/core/ControlCommandsSessionLaunch.cpp`, declared in
+   `ControlCommandsSessionShared.h`) counts only the presses `launchCells` will issue; both use ONE skip rule, `launchesCell`
+   (inside the launchable range, cell not empty). `session.launch_scene` adds the scene marker only when at least one press is issued;
+   `session.subscene_launch` issues none (`ControlCommandsSessionSubScenes.cpp`). A 60-column grid on a 40-track song with one clip
+   needs 3 entries (content, press, marker) and is no longer checked as 42.
+2. **The recording launch published grid content with no capacity check.** `armAndLaunch`
+   (`src/core/ControlCommandsSessionAudioRecord.cpp`) now calls `launchFitsQueue(model, song, 1, &error)` BEFORE `recorder.arm` and before
+   `publishSessionSlotContent`. The model thread is the queue's only producer and the audio thread only frees entries, so room seen at
+   the check is room for every push that follows; a refusal arms, publishes and drops nothing.
+
+No audio-thread code changed (model-thread pushes and a read of `commandQueueSpace()` only). No control command added.
+
+## New regression tests (all deterministic: queue filled with `requestJump`/`requestStop`, drained by calling `processAudio`/`period()` with a fixed clock)
+
+- `tests/src/core/SessionPlaybackRenderTest.cpp`: `aSparseSceneLaunchIsCountedByTheRequestsItIssues` (space 2 refused with nothing queued; space 3 accepted and fully used),
+  `aSparseSubSceneLaunchIsCountedByTheRequestsItIssues` (tracks {0, 1 empty, 50 past the song's tracks}: space 1 refused, space 2 accepted).
+- `tests/src/core/SessionAudioRecordTest.cpp`: `aRecordingLaunchIsRefusedBeforeAnyGridContentIsPublished` (one content cell and one free entry:
+  refused Busy, space still 1, dropped unchanged, recorder idle; after one `period()` the same call arms).
+
+## Commands and EXIT codes (round 2)
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| Green build | `cmake --build build --target zene SessionPlaybackTest SessionPlaybackRenderTest SessionAudioRecordTest SessionSubSceneTest -j4` | 0 | build-green-1.log |
+| Green | `ctest -R '^SessionPlaybackTest$'`, `'^SessionPlaybackRenderTest$'`, `'^SessionAudioRecordTest$'`, `'^SessionSubSceneTest$'` (build/tests) | 0, 0, 0, 0 | test-green-1..4.log |
+| 4b | `git diff -- <4 round-2 product files> > fix.patch`, `git apply -R fix.patch` | 0 / 0 | fix.patch |
+| 4b rebuild | 3 test targets -j4 | 0 | build-red-1.log |
+| 4b reverted | `ctest -R '^SessionPlaybackRenderTest$'` | 8: both new scene/sub-scene tests FAIL (`launched.ok returned FALSE`, 42 needed / 3 free and 4 needed / 2 free, test lines 290, 316) | test-red-1.log |
+| 4b reverted | `ctest -R '^SessionAudioRecordTest$'` | 8: `aRecordingLaunchIsRefusedBeforeAnyGridContentIsPublished` FAIL (space 0, expected 1, test line 623) | test-red-2.log |
+| 4b reapply | `git apply fix.patch`; rebuild | 0; 0 | build-green-2.log |
+| 4b reapplied | the same two ctests | 0, 0 | test-green-5.log, test-green-6.log |
+| Family | `ctest -R 'Session|Record'` | 8: 61 tests, 55 passed, 3 skipped, 3 failed (below) | test-green-7.log |
+| Gate | `python3 .../feature_check.py <worktree>` | 1: bunny-guard refused the script's own `git checkout --detach` of its baseline; no table | gates-1.log |
+
+Family failures, none in code this change touches: `AbletonLinkSessionTest` SIGSEGV (as in round 1); `RecordToolsTest` and `RecordRemainingTest`:
+"cannot measure the volume holding '/home/kruzzzzy/Documents/Zene Studio'" (the same environment check is recorded as pre-existing in
+`docs/qwen-fixes-2026-10/cluster-ci-0b372147c313d00a-port.md:136`; I did not rerun them on the base). Skipped: ControlMidiTakeRecord, ZeneSessionSdkTypecheck, ControlSessionSdk (reason not checked).
+
+## Gates (round 2)
+
+Still BLOCKED, for the same reason (gates-1.log); complexity, file-length and registration are unverified by the script. By hand: no new files; every changed file is
+already registered (`ControlCommandsSessionLaunch.cpp`/`SubScenes.cpp` in `tests/fork-sources.txt`; `ControlCommandsSessionAudioRecord.cpp` and
+`ControlCommandsSessionShared.h` were not looked up). The new functions are `firstColumns`, `launchesCell`, `launchRequestCount` (CCN <= 3 each).
+
+## Self-check (round 2 additions)
+
+- Red/green: the two scene tests and the recording test fail with the round-2 product files reverted (exit 8, test-red-1/2.log) and pass with them (exit 0, test-green-5/6.log).
+- Deterministic: queue state is set by direct calls and drained by calling the scheduler/engine period by hand with a fixed clock; no sleeps, timers or threads.
+- Complete: every caller of `launchFitsQueue` now passes the requests it issues (`launch_slot` 1, `launch_scene` presses + marker-if-any, `subscene_launch` presses, `record_slot` 1);
+  `publishContentBeforeLaunch` callers and the recording launch were the only publishers of the whole grid besides project load (`Song.cpp:2382`, no launch follows it).
+- No collateral: a launch that previously fit still fits (the new counts are never larger than the old ones); nothing saved or loaded changed.
+- Race reasoning (no TSan on this box): only the model thread pushes; the audio thread only pops, so `commandQueueSpace()` can only grow between the check and the pushes.
