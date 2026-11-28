@@ -112,6 +112,29 @@ private slots:
 				"but take neither export branch, so on Windows PLUGIN_EXPORT is __declspec(dllimport) "
 				"and defining it is an error: %1").arg(offenders.join(QStringLiteral("; ")))));
 	}
+
+	// cluster ci-37a5915744248d92: OpulenZLifetimeTest lists none of the plug-in's
+	// sources - OpulenZLifetimeTest.cpp:185 includes
+	// "../../../plugins/OpulenZ/OpulenZ.cpp" - so a SOURCES-only scan never reached
+	// the descriptor that translation unit defines, and the hosted windows-arm64
+	// job (run 46145610160) stopped on it while this audit stayed green. The
+	// include must put the target in the population and the source in the table.
+	void theIncludeCompiledPluginSourceIsAudited()
+	{
+		QCOMPARE(ZENE_PLUGIN_EXPORT_INCLUDE_CANARY_PRESENT, 1);
+		bool audited = false;
+		for (const Site &site : auditedSites())
+		{
+			if (site.target == QStringLiteral("OpulenZLifetimeTest")
+				&& site.source == QStringLiteral("plugins/OpulenZ/OpulenZ.cpp"))
+			{
+				audited = true;
+			}
+		}
+		QVERIFY2(audited, "the audit did not reach the plug-in source OpulenZLifetimeTest "
+			"includes textually, so a consumer-branch export header could reach the "
+			"hosted Windows build unnoticed");
+	}
 };
 
 QTEST_GUILESS_MAIN(PluginExportBranchTest)
