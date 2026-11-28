@@ -39,3 +39,11 @@ functions have CCN <= 10 and no file grew near 500 lines; DeltaTap.cpp is alread
 
 ## Delegation:
 Haiku ran the RED build/test, and the GREEN + revert/reapply build/test sequence; I checked the logs and diff.
+
+## Self-check
+- Red/green: with the fix reverted the new test fails (EXIT=8, test-4.log); with it applied it passes (EXIT=0, test-5.log). Commands above.
+- Deterministic: fixed constant inputs (0.5, 0.0), a stub effect with fixed output, no clocks, sleeps or threads; the effect's enabled model is set directly.
+- Complete: the only producers of the wrong answer were the two `DeltaTap::process` overloads, both changed. Callers `EffectChain.cpp:410,444` and `RoutingChainNodes.cpp:98` OR the result into their continue flag and needed no change. With the tap off, or a block longer than the scratch, the early return is the effect's own result, as before.
+- Collateral: no saved data or file format touched (DeltaTap is session state, never saved). The result can only change from false to true when the delta has a non-zero sample; an effect that returns true still returns true. No allocation, lock or log was added on the audio thread.
+- Not ALREADY-FIXED/FALSE-POSITIVE; the verdict is FIXED (see the red run).
+- Gate: `feature_check.py` could not run in this lane (its internal `git checkout` is refused by bunny-guard), so that submit-check item stays FAIL; see Gates above.
