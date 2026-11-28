@@ -339,6 +339,37 @@ def check_existing_file_refuses_batch(session, recorder, outdir):
                    "target=%r" % (link_target,))
 
 
+#: A section name whose file name is past every filesystem's 255-byte limit: its render fails on its own,
+#: with no timing and no other setup.
+UNWRITABLE_NAME = "x" * 300
+
+
+def check_partial_failure_names_written_files(session, recorder, outdir):
+    """When a later section fails, the reply still names the files an earlier section already wrote.
+
+    Finale renders first and stays on disk; the section with the over-long file name fails second. The
+    refusal must name the failed section AND the path of Finale.wav, so the caller can find (or remove) it.
+    """
+    finale = session.result("section.add", {"start": 6 * ONE_BAR, "end": 7 * ONE_BAR, "name": "Finale"})
+    broken = session.result("section.add", {"start": 7 * ONE_BAR, "end": 8 * ONE_BAR, "name": UNWRITABLE_NAME})
+    named = "error" not in finale and "error" not in broken
+    recorder.check("section.add names the Finale and the unwritable-name sections", named,
+                   repr((finale, broken))[:300])
+    if not named:
+        return
+    directory = os.path.join(outdir, "sections-partial")
+    reply = session.result("render.sections", {"out": directory, "sections": [finale["section"], broken["section"]]},
+                           timeout=SECTIONS_TIMEOUT)
+    error = reply.get("error", {})
+    written = os.path.join(directory, "Finale.wav")
+    recorder.check("a later section failing is still a typed error",
+                   error.get("kind") in ("refused", "invalid_args"), repr(reply)[:300])
+    recorder.check("the earlier section's file stays on disk", os.path.isfile(written),
+                   "listing=%r" % (sorted(os.listdir(directory)) if os.path.isdir(directory) else None,))
+    recorder.check("the error reply names the file already written",
+                   written in error.get("message", ""), repr(error)[:400])
+
+
 def check_quit(session, instance, recorder):
     reply = session.call("control.quit")
     if reply.get("ok") is not True:
@@ -371,6 +402,7 @@ def run_checks(session, instance, recorder, outdir):
     check_portable_names(session, recorder, outdir)
     check_stems_follow_the_selection(session, recorder, outdir)
     check_existing_file_refuses_batch(session, recorder, outdir)
+    check_partial_failure_names_written_files(session, recorder, outdir)
 
 
 def main(argv):
