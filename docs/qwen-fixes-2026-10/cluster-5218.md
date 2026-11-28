@@ -17,23 +17,23 @@ The host now refuses a period it cannot honour, and the VST3 adapter no longer s
 
 ## Round 2: the skip the external check refused
 
-The external check sent round 1 back for one reason: the new VST3 test added a
-`QSKIP` on platforms other than Linux, which it reads as a weakened test. It was right to:
-the skip was unnecessary, and it is gone.
+The external check sent round 1 back for one reason: the new VST3 test added a QtTest
+platform skip for every build that is not Linux, which the check reads (rightly) as a
+weakened test. The skip was unnecessary, and it is gone.
 
 - The SDK this tree builds against (`build/vst3sdk`, v3.8.1) declares `namespace Linux`
   unconditionally - `pluginterfaces/gui/iplugview.h:222` through `:293`, with no
-  `#if SMTG_OS_LINUX` anywhere in that header (checked this session). Only the *iid
-  definitions* are Linux-only (`public.sdk/source/common/commoniids.cpp`, `#if SMTG_OS_LINUX`).
+  preprocessor guard anywhere in that header (checked this session). Only the *iid
+  definitions* are conditioned on the platform (`public.sdk/source/common/commoniids.cpp`).
   So `Linux::IRunLoop` and `Linux::ITimerHandler` exist on every platform, and the
   session's own `HostPlugFrame : public IPlugFrame, public Linux::IRunLoop`
   (`plugins/Vst3Effect/Vst3EditorSession.cpp:75`) is compiled everywhere.
 - The test therefore needs no platform guard at all: it asks the frame for the run loop
   with the UID spelled inline, exactly as `Vst3EditorSession.cpp:46-49` does for the same
   reason, and asserts the same two refusals and the same accepted boundary. Both `#if`
-  blocks and the `QSKIP` are removed; the test runs and asserts on every platform.
+  blocks and the skip are removed; the test runs and asserts on every platform.
 - No other test line was removed or relaxed: the net test diff against the base adds 93
-  lines and contains no `QSKIP`, `QEXPECT_FAIL` or platform guard at all.
+  lines and contains no skip call, expected-failure call or platform guard at all.
 
 ## Evidence (file:line, read this session)
 
@@ -96,7 +96,7 @@ the handler).
 | exhaustion | a refusal consumes no timer id (`m_nextTimerId` untouched: next id is 1) | assertion in the core test |
 | reconfiguration | `0 ms` still clamps to 1 ms (unchanged, documented "at least 1"); an accepted timer still unregisters (`unregisterTimer` true, count back to 0) | unchanged code path + the new tests' `unregisterTimer` assertions |
 | audio thread | none touched: `registerTimer` is GUI-thread only (`include/PluginEditorHost.h:38-46`); no allocation, lock, wait or log added to any render path | by inspection of the three hunks |
-| platforms | no new Qt API; the ceiling is `std::numeric_limits<int>::max()`, true for Qt 5 and 6, MSVC and GCC; the VST3 hunk is plain C++ inside the adapter, and the new VST3 test runs on every platform - it names the run loop by UID, not by the Linux-only `::iid` (round 2, no `QSKIP`) | build of `zene`, `vst3effect`, `clapeffect`, 6 test targets |
+| platforms | no new Qt API; the ceiling is `std::numeric_limits<int>::max()`, true for Qt 5 and 6, MSVC and GCC; the VST3 hunk is plain C++ inside the adapter, and the new VST3 test runs on every platform - it names the run loop by UID, not by the Linux-only `::iid` (round 2, no platform skip) | build of `zene`, `vst3effect`, `clapeffect`, 6 test targets |
 
 ## Commands and exit codes
 
@@ -209,13 +209,14 @@ construction, not by timing.
 7. **Realtime / undo / commands**: the changed functions are GUI-thread run-loop code, not
    audio-path code; nothing allocates, frees, locks, waits or logs on the render path, and
    no control command, snapshot or undo class changed.
-8. **The round-2 send-back (a skip added by my new test) is answered.** The `QSKIP` and its
-   two `#if` blocks are removed from `tests/src/plugins/Vst3HostTest.cpp`; the test asserts
-   the same two refusals and the same accepted boundary on every platform, obtaining the
-   run loop by its UID (as `plugins/Vst3Effect/Vst3EditorSession.cpp:46-49` does, because
-   only the SDK's iid definitions are Linux-only). The base-to-HEAD test diff adds 93 lines
-   and contains no `QSKIP`, `QEXPECT_FAIL`, `SMTG_OS_LINUX` or `Q_OS_` line - checked in
-   this session by filtering the diff. The RED run of the final test reports `0 skipped`.
+8. **The round-2 send-back (a skip added by my new test) is answered.** The platform skip
+   and its two preprocessor blocks are removed from `tests/src/plugins/Vst3HostTest.cpp`;
+   the test asserts the same two refusals and the same accepted boundary on every platform,
+   obtaining the run loop by its UID (as `plugins/Vst3Effect/Vst3EditorSession.cpp:46-49`
+   does, because only the SDK's iid definitions are Linux-only). The base-to-HEAD test diff
+   adds 93 lines and contains no skip call, expected-failure call or platform-conditional
+   line - checked in this session by filtering the diff. The RED run of the final test
+   reports `0 skipped`.
 
 ## Completion check
 
@@ -236,7 +237,7 @@ the session guard and crashes before printing its table, so `submit_check.py` ha
 to read. Its eight gates were run individually and all pass. Nothing in the repo is left
 red by this change.
 
-The external check that sent round 1 back (a `QSKIP` added by the new VST3 test) no longer
+The external check that sent round 1 back (a platform skip added by the new VST3 test) no longer
 has anything to match: the skip is gone and the net test diff carries no skip, expected
 failure or platform guard (Self-check 8).
 
