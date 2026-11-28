@@ -46,3 +46,15 @@ Haiku ran the red build/test, green build/test, and the sibling build/test, and 
 
 ## Other findings
 - ControlDrumRackPads/Chains failed once with "no loadable audiofileprocessor module" before the later build, and ControlDrumRackPads passed afterwards: environment-dependent on plugin build state.
+
+## Self-check
+- Fails reverted, passes fixed: test-1-red.log (fix reverted via `git apply -R fix.patch`) EXIT=8 with the two FAIL lines above;
+  test-3-green-zones.log (fix re-applied) EXIT=0. The compatibility test `chainsWithoutIndexKeepDocumentOrder` passes in both runs, as intended.
+- Deterministic: fixtures are fixed XML strings loaded through `Rack::loadSettings`; no timers, sleeps, threads or clocks.
+- Complete: `<chain>` elements are read only in `Rack::loadSettings` (fff search of src/: only Rack.cpp:83-84 and the writer at :421). The zone and macro loaders
+  only get `chainCount()` / positions and are unchanged; save is unchanged and already writes index = position+1, so save->load round-trips are identical.
+- No collateral damage: a rack with no `index` attributes (older projects) loads in document order as before; a correctly ordered rack (index 1..N in order,
+  the only form the writer produces) loads identically. Only reordered, duplicate, partial or out-of-range indexes change: reordered ones now load at their index, inconsistent
+  ones stay opaque (as an unknown rack version already does) and re-save unchanged. No limit was added that other callers could exceed.
+- Not ALREADY-FIXED/FALSE-POSITIVE: verdict is FIXED.
+- Gates item (feature_check.py) FAILS here only because the script's own `git checkout --detach` is refused by the bunny-guard (gates-1.log); not worked around.
