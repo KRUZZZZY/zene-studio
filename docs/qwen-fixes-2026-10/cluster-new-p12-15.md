@@ -55,7 +55,29 @@ doc-figures, complexity, file-length all PASS; RESULT: PASS. (`tests/fork-source
 - `layOutChord` can still produce `pos + length` beyond `INT32_MAX` for a chord that begins near the limit
   (Block note length is up to `span`); not changed here.
 
-Delegation: Haiku ran the RED build+test, the GREEN build+test, and the final clean ctest + feature_check; I read the logs/diff summary back.
+Delegation: Haiku ran every build, ctest (red, green, green again) and feature_check in both rounds; I wrote the code and report and checked gates.log and git status myself.
+
+## Round 2 (complexity ratchet)
+
+Round 1 was sent back: `chordTrackWrite` had CCN 11 (new over target). It is now split into `readTrackWriteArgs`,
+`vetTrackWrite` (resolve clip, 64-bit origin, `checkChordPositions`) and `trackWriteResult` in
+`src/core/ControlCommandsChordWrite.cpp`; behaviour and argument-error order (pattern, velocity, length) are unchanged.
+Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-15.r2/logs` (`$L`); the patch is the whole product diff against base 3f0657056d.
+
+| Step | Command | EXIT |
+|---|---|---:|
+| Build with fix | `cmake --build build --target zene ControlChordWriteTest -j4 > $L/build-green.log 2>&1` | 0 |
+| GREEN | `cd build/tests && ctest -R '^ControlChordWriteTest$' --output-on-failure > $L/test-green.log 2>&1` | 0 |
+| Reverse whole product change | `git diff 3f0657056d -- src/core/ControlCommandsChordWrite.cpp > $L/fix.patch && git apply -R $L/fix.patch` | 0 |
+| Build, reversed | `cmake --build build --target zene ControlChordWriteTest -j4 > $L/build-red.log 2>&1` | 0 |
+| RED | `ctest -R '^ControlChordWriteTest$' --output-on-failure > $L/test-red.log 2>&1` | 8 |
+| Restore | `git apply $L/fix.patch` | 0 |
+| Rebuild | `cmake --build build --target zene ControlChordWriteTest -j4 > $L/build-green2.log 2>&1` | 0 |
+| GREEN again | `ctest -R '^ControlChordWriteTest$' --output-on-failure > $L/test-green2.log 2>&1` | 0 |
+| Gates | `python3 .../feature_check.py <worktree> > $L/gates.log 2>&1` | 0 |
+
+RED: `Totals: 9 passed, 1 failed`; `aClipLocalPositionThatOverflowsIsRefused() '!written.ok' returned FALSE` (ControlChordWriteTest.cpp:313).
+Gates: all eight PASS (complexity: no new item in your files), RESULT: PASS.
 
 ## Self-check
 
