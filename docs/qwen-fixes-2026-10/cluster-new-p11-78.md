@@ -93,7 +93,7 @@ gate result: the gates are **unverified** in this session.
   siblings of the classification: `plugin.unload` (`ControlReversibilityTableStructure.cpp:138`,
   `TrueInverse`) rebuilds an effect from its state document the same way, and also loses DSP runtime
   state. The `wasm.device_load` row is consistent with it.
-- *No collateral damage.* No product file is changed (`git diff master...HEAD --stat` lists only this
+- *No collateral damage.* No product file is changed (`git diff 23cd3568d9..HEAD --stat`, from the lane base, lists only this
   report), so saved data and old projects load as before.
 - *If the verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the contract.* Contract:
   `include/ControlReversibility.h:49-53` (true_inverse = replaying the object's saved XML, action
