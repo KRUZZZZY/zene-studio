@@ -160,6 +160,35 @@ feature-check kads-new-p23-87 (base 3f0657056, 0 changed files; logs in .../gate
 RESULT: PASS
 ```
 
+Re-run after this report was committed (the gate now sees one changed file, this report):
+
+```
+$ FEATURE_CHECK_LOG_DIR=$LOGS/gate-logs-2 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py \
+    /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-87 \
+    > $LOGS/gates-2-feature_check.log 2>&1; echo EXIT=$?
+EXIT=0
+feature-check kads-new-p23-87 (base 3f0657056, 1 changed files; logs in .../gate-logs-2)
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures / complexity / file-length
+RESULT: PASS
+```
+
+The pre-submit check on that commit reported no FAIL; every item it ASKs is answered under
+"Self-check" below:
+
+```
+$ python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py \
+    /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-87 new-p23-87 \
+    > $LOGS/submit-1-check.log 2>&1; echo EXIT=$?
+EXIT=0
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-87.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
 No build and no test run is reported: no product file changed, so there is no RED/GREEN pair to
 prove, and the two existing test binaries for this area are unchanged by this report. That is a
 deliberate gap, not a claimed result.
