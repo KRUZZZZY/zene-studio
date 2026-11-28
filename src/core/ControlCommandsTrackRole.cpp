@@ -481,6 +481,8 @@ void registerTrackRoleCommands(ControlRegistry& registry)
 		{QStringLiteral("clip_count"), numberProperty()},
 		{QStringLiteral("muted"), booleanProperty()},
 		{QStringLiteral("soloed"), booleanProperty()},
+		{QStringLiteral("muted_by_solo"), booleanProperty()},  // Q050-521
+		{QStringLiteral("muted_own"), booleanProperty()},
 		{QStringLiteral("folder"), stringProperty()},
 		{QStringLiteral("visible"), booleanProperty()},
 	});

@@ -169,6 +169,19 @@ void registerClipAdd(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+//! Q050-521: true when clip.move's optional `track` names ANOTHER track; \p out is then the whole reply - the
+//! move (ControlCommandsClipState.cpp) or the typed refusal of a bad id. Without `track`, or with the clip's own
+//! track, the move below runs exactly as it always has.
+bool movedToAnotherTrack(const control::ClipRef& ref, const QJsonObject& args, tick_t target, ControlResult* out)
+{
+	if (!args.contains(QStringLiteral("track"))) { return false; }
+	Track* destination = control::resolveTrack(args.value(QStringLiteral("track")).toString(), out);
+	if (destination == nullptr) { return true; }
+	if (destination == ref.track) { return false; }
+	*out = control::moveClipToTrack(ref, destination, target);
+	return true;
+}
+
 void registerClipMove(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -178,15 +191,24 @@ void registerClipMove(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Move a clip to an absolute tick position. The arranger's modes apply "
 		"(arrangement.modes): overlap trims or crossfades what it lands on, ripple moves the clips after its old end "
 		"by the same distance, following automation lanes carry their points. One undo step through the "
-		"ProjectJournal (Clip checkpoint, or the track's when the move touches other clips).");
+		"ProjectJournal (Clip checkpoint, or the track's when the move touches other clips). Q050-521: with "
+		"'track' (another track of the SAME type) the clip moves there and keeps its id and all its state (fades, "
+		"gain, envelope, warp markers, notes, source); the overlap mode applies where it lands, ripple and "
+		"following automation do not; a track of another type is refused before anything is written; the reply "
+		"adds track, from_track and previous_clip (the id before the move - the same id). One undo step restores "
+		"both tracks (composite checkpoint).");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("clip"), control::stringProperty()},
 		{QStringLiteral("position"), control::integerProperty(0, MaxSongLength)},
+		{QStringLiteral("track"), control::stringProperty()},
 	}, {QStringLiteral("clip"), QStringLiteral("position")});
 	cmd.resultSchema = control::objectSchema({
 		{QStringLiteral("clip"), control::stringProperty()},
 		{QStringLiteral("position"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("overlap_skipped"), control::stringProperty()},
+		{QStringLiteral("track"), control::stringProperty()},
+		{QStringLiteral("from_track"), control::stringProperty()},
+		{QStringLiteral("previous_clip"), control::stringProperty()},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
@@ -198,6 +220,7 @@ void registerClipMove(ControlRegistry& registry)
 		}
 		const tick_t previous = ref.clip->startPosition().getTicks();
 		const auto target = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble());
+		if (ControlResult moved; movedToAnotherTrack(ref, args, target, &moved)) { return moved; }  // Q050-521
 		// ED-044: a move that trims or crossfades the clips under it changes them too, so the
 		// track's checkpoint (which carries every clip) is taken instead of the clip's.
 		// ED-043: so does a ripple, which moves the clips after it. 0.5.0 theme 2: trim is the default

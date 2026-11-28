@@ -4242,3 +4242,11 @@ rune/ci/summarize.py
 rune/ci/window_check.py
 rune/fetch-rune.sh
 .github/workflows/rune.yml
+# Q050-521 (2026-11-28, Rune E5): transport.loop_*, clip.get_state / clip.rename / clip.move to another track, solo
+# reported apart from mute - the rules header, the command and row units, and the socket test (fork-NEW).
+include/ControlRuneLinkRules.h
+src/core/ControlCommandsClipState.cpp
+src/core/ControlCommandsTransportLoop.cpp
+src/core/ControlReversibilityTableRuneLink.cpp
+tests/control-rune-link-gaps.py
+docs/050-features/Q050-521.md

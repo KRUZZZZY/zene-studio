@@ -1,0 +1,77 @@
+/*
+ * ControlReversibilityTableRuneLink.cpp - the A16 rows of the control-surface gaps the Rune engine
+ *                                         link found (Q050-521): the arrangement loop, clip.get_state
+ *                                         and clip.rename.
+ *
+ * Joined by reversibilityRowTable() (ControlReversibilityTable.cpp) like every group file, so the
+ * block keeps ONE row count and each row's class comes from the row. clip.move's own row is
+ * unchanged: its new `track` argument is still a live-checkpoint true inverse (a composite one of
+ * the two tracks), and the transaction it records names that mechanism.
+ *
+ * Copyright (c) 2026 Zene Studio contributors
+ *
+ * This file is part of LMMS - https://lmms.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program (see COPYING); if not, write to the
+ * Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301 USA.
+ */
+
+#include "ControlReversibility.h"
+
+namespace lmms
+{
+namespace control
+{
+
+namespace
+{
+
+using RC = ReversibilityClass;
+
+//! A literal row: R(id, class, reversible, reason, mechanism, fallback).
+#define R(id, cls, rev, reason, mechanism, fallback) \
+	{ id, cls, reason, mechanism, fallback, rev, nullptr }
+
+const ReversibilityRow kRuneLinkRows[] = {
+	R("transport.loop_get", RC::NotMutating, false,
+		"a read of the song timeline's loop points and loop flag: it writes nothing",
+		"no write: transport.loop_set is the writer", ""),
+	R("transport.loop_set", RC::TrueInverse, true,
+		"the loop points and the loop flag are part of the timeline's own serialized state "
+		"(lp0pos/lp1pos/lpstate, written and read unconditionally), and the timeline is a JournallingObject",
+		"ProjectJournal (Timeline checkpoint taken before the write; the recorded inverse is "
+		"transport.loop_set with the previous loop)", ""),
+	R("clip.get_state", RC::NotMutating, false,
+		"a read of one clip's state (track, edges, name, mute, gain, fades, transpose, source): it writes nothing",
+		"no write: the clip verbs are the writers", ""),
+	R("clip.rename", RC::TrueInverse, true,
+		"the name is part of every clip type's serialized state, and the Clip is a JournallingObject",
+		"ProjectJournal (Clip checkpoint; the recorded inverse is clip.rename with the previous name)", ""),
+};
+
+#undef R
+
+constexpr int kRuneLinkRowCount = static_cast<int>(sizeof(kRuneLinkRows) / sizeof(kRuneLinkRows[0]));
+
+} // namespace
+
+const ReversibilityRow* reversibilityRuneLinkRowTable(int* rowCount)
+{
+	if (rowCount != nullptr) { *rowCount = kRuneLinkRowCount; }
+	return kRuneLinkRows;
+}
+
+} // namespace control
+} // namespace lmms

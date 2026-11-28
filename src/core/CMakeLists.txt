@@ -588,6 +588,10 @@ set(LMMS_SRCS
 	core/ControlCommandsTransportMap.cpp
 	# Punch in/out (0.3.0): the transport's punch region, on the transport group.
 	core/ControlCommandsPunch.cpp
+	# Q050-521 (Rune E5): transport.loop_get / loop_set, and clip.get_state / clip.rename with clip.move's
+	# move to another track.
+	core/ControlCommandsTransportLoop.cpp
+	core/ControlCommandsClipState.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp
@@ -710,6 +714,8 @@ set(LMMS_SRCS
 	# the file ratchet; reversibilityRowTable() joins it, so the block keeps ONE
 	# row count and each row's class still comes from the row.
 	core/ControlReversibilityTableVerbs.cpp
+	# Q050-521: the rows of transport.loop_*, clip.get_state and clip.rename.
+	core/ControlReversibilityTableRuneLink.cpp
 	# The plugin scan-cache and crash-reporter groups' rows (feature rows 46
 	# and 54), in their own file for the reason the routing surface's rows are:
 	# the passive block and the live block are both at the file-length cap.
@@ -1503,6 +1509,7 @@ SET(ZENE_API_SRCS
 	core/ControlReversibilityTableCollab.cpp
 	core/CollabCommandTap.cpp
 	core/ControlReversibilityTableTask.cpp
+	core/ControlReversibilityTableRuneLink.cpp
 )
 
 # The boundary is what the registry is compiled by: every file named above is

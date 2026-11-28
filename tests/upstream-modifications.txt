@@ -6250,3 +6250,8 @@ plugins/MidiImport/MidiImport.cpp	Q050-517 (2026-11-28): readSMF builds its QPro
 .github/workflows/build.yml	Q050-517 (2026-11-28): the linux-x86_64 job gains one step after ctest, "Serve-mode control suite" (python3 tests/serve-mode-suite.py build): the control-socket suite rerun against zene --engine. No existing step changes.
 src/core/CMakeLists.txt	Q050-518 (2026-11-28): registers core/ControlDeferred.cpp and core/ControlRenderJob.cpp.
 tests/CMakeLists.txt	Q050-518 (2026-11-28): registers src/core/ControlDeferredTest.cpp and the ControlConcurrentLongCommands socket test (POSIX, RUN_SERIAL).
+src/core/CMakeLists.txt	Q050-521 (2026-11-28): registers core/ControlCommandsTransportLoop.cpp, core/ControlCommandsClipState.cpp and core/ControlReversibilityTableRuneLink.cpp (the last also in the zene::api boundary list, beside the other row tables).
+tests/CMakeLists.txt	Q050-521 (2026-11-28): registers src/core/ControlRuneLinkRulesTest.cpp and the ControlRuneLinkGaps socket test.
+docs/KNOWN-LIMITATIONS.md	Q050-521 (2026-11-28): appends the section on what the Rune link gap commands leave out, with the measured cost of a fractional tempo (not done).
+README.md	Q050-521 (2026-11-28): the command-count canary 939 -> 943 ids (transport.loop_get/loop_set, clip.get_state, clip.rename).
+docs/RELEASE-NOTES-v0.3.0-alpha.md	Q050-521 (2026-11-28): the A16 histogram block re-taken (+2 true_inverse, +2 not_mutating rows) with its one-line note.

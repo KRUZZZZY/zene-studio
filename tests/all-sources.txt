@@ -355,6 +355,7 @@ include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
 include/ControlRoom.h
+include/ControlRuneLinkRules.h
 include/ControlSampleArray.h
 include/ControlScaleShared.h
 include/ControlServer.h
@@ -1703,6 +1704,7 @@ src/core/ControlCommandsClipLinkState.cpp
 src/core/ControlCommandsClipMute.cpp
 src/core/ControlCommandsClipProcess.cpp
 src/core/ControlCommandsClipRecord.cpp
+src/core/ControlCommandsClipState.cpp
 src/core/ControlCommandsClipTrim.cpp
 src/core/ControlCommandsClock.cpp
 src/core/ControlCommandsCollab.cpp
@@ -1919,6 +1921,7 @@ src/core/ControlCommandsTrackRouting.cpp
 src/core/ControlCommandsTrackSpacers.cpp
 src/core/ControlCommandsTrackVersions.cpp
 src/core/ControlCommandsTransport.cpp
+src/core/ControlCommandsTransportLoop.cpp
 src/core/ControlCommandsTransportMap.cpp
 src/core/ControlCommandsTuner.cpp
 src/core/ControlCommandsUndo.cpp
@@ -2012,6 +2015,7 @@ src/core/ControlReversibilityTablePassive.cpp
 src/core/ControlReversibilityTableRecording.cpp
 src/core/ControlReversibilityTableRevisions.cpp
 src/core/ControlReversibilityTableRouting.cpp
+src/core/ControlReversibilityTableRuneLink.cpp
 src/core/ControlReversibilityTableSafeStart.cpp
 src/core/ControlReversibilityTableSample.cpp
 src/core/ControlReversibilityTableScanAndCrash.cpp
@@ -2976,6 +2980,7 @@ tests/src/core/ControlRenderJobTest.cpp
 tests/src/core/ControlRenderOutputPathTest.cpp
 tests/src/core/ControlResultSchemaTest.cpp
 tests/src/core/ControlRoomTest.cpp
+tests/src/core/ControlRuneLinkRulesTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp

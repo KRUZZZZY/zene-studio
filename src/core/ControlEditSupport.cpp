@@ -33,7 +33,9 @@
 #include <QDomElement>
 
 #include "Clip.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
+#include "ControlRuneLinkRules.h"
 #include "DataFile.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -437,6 +439,7 @@ QJsonObject trackEditState(Track* track, int index)
 	entry.insert(QStringLiteral("type"), control::trackTypeNameOf(track->type()));
 	entry.insert(QStringLiteral("muted"), track->isMuted());
 	entry.insert(QStringLiteral("soloed"), track->isSolo());
+	insertSoloFields(&entry, track);  // Q050-521: muted_by_solo, muted_own
 	entry.insert(QStringLiteral("clip_count"), track->numOfClips());
 	entry.insert(QStringLiteral("folder"), track->parentFolder() != nullptr
 		? control::trackIdOf(track->parentFolder()) : QString());
@@ -453,6 +456,20 @@ QJsonObject trackEditState(Track* track, int index)
 		entry.insert(QStringLiteral("pinned"), folder->isPinned());
 	}
 	return entry;
+}
+
+void insertSoloFields(QJsonObject* entry, const Track* track)
+{
+	// Track::toggleSolo's own two facts: a solo is active when ANY track of the container is
+	// soloed, and the solo leaves an automation track's mute alone unless the legacy behaviour is on.
+	const TrackContainer::TrackList& tracks = track->trackContainer()->tracks();
+	const bool soloActive = std::any_of(tracks.begin(), tracks.end(), [](const Track* t) { return t->isSolo(); });
+	const bool legacy = ConfigManager::inst()->value("app", "sololegacybehavior", "0").toInt() != 0;
+	const bool followsSolo = legacy || track->type() != Track::Type::Automation;
+	const runelink::SoloReport report = runelink::soloReport(soloActive, track->isSolo(), followsSolo,
+		track->isMuted(), track->isMutedBeforeSolo());
+	entry->insert(QStringLiteral("muted_by_solo"), report.mutedBySolo);
+	entry->insert(QStringLiteral("muted_own"), report.mutedOwn);
 }
 
 // ---------------------------------------------------------------------------

@@ -356,6 +356,8 @@ set(LMMS_TESTS
 	# running an empty list on exactly the route the socket must be unlinked by).
 	# Q050-518: deferred command replies - invoke() blocks, invokeDeferred() delivers later, mutating/nested finish now.
 	src/core/ControlDeferredTest.cpp
+	# Q050-521: the Rune link gaps' pure rules - solo reported apart from mute, the loop range, clip move compatibility.
+	src/core/ControlRuneLinkRulesTest.cpp
 	src/core/ControlShutdownHookTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).
@@ -9027,6 +9029,19 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			RUN_SERIAL TRUE
 		)
 	endif()
+	# Q050-521 (Rune E5): the control-surface gaps the Rune engine link worked around - transport.loop_get /
+	# loop_set (saved, undoable), clip.move to another track (id and state kept, refusals typed), clip.get_state,
+	# clip.rename, solo reported apart from mute (muted_by_solo / muted_own), and the fractional-tempo finding.
+	# Also run in serve mode by tests/serve-mode-suite.py (ZENE_HARNESS_ENGINE_SERVE=1).
+	add_test(NAME ControlRuneLinkGaps
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-link-gaps.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneLinkGaps PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-shutdown.py

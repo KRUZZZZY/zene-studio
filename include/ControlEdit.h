@@ -178,6 +178,17 @@ void assignTakeLane(Clip* clip, int lane);
 QJsonObject transactionPayload(const QJsonObject& before, const QString& inverseOp,
 	const QJsonObject& inverseArgs, bool reversible, const QString& mechanism);
 
+//! Q050-521: clip.move's `track` - moves the clip in \p ref to \p destination (a DIFFERENT track) at
+//! \p target, keeping its id and state; refused typed, writing nothing, for a track of another type
+//! or a locked clip the overlap mode would trim. \p ref's clip is deleted: do not use it afterwards.
+//! Defined in ControlCommandsClipState.cpp.
+ControlResult moveClipToTrack(const ClipRef& ref, Track* destination, tick_t target);
+
+//! Q050-521: the solo-aware mute fields every track report carries beside `muted`/`soloed`:
+//! `muted_by_solo` and `muted_own` (include/ControlRuneLinkRules.h, soloReport). Defined in
+//! ControlEditSupport.cpp.
+LMMS_EXPORT void insertSoloFields(QJsonObject* entry, const Track* track);
+
 } // namespace control
 
 } // namespace lmms
