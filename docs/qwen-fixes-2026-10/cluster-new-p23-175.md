@@ -41,6 +41,14 @@ behaviour above is read from the code, not observed.
 ## Self-check
 
 - No product files changed; no build or test commands were run (EXIT codes: none).
+- Gates: `feature_check.py` EXIT=1 and `submit_check.py` EXIT=1 (gates item FAIL). Cause is
+  the environment, not the change: feature_check.py runs `git -C .../gate-baselines/tree
+  checkout -q --detach 23cd3568d9...`, and the bunny-guard refused it ("not allowed in a
+  Bunny lane"); it also hit the disabled-grep guard. Log: logs/gates-1.log. The commit
+  adds only this markdown report, so no complexity or file-length item can be new. I did
+  not work around the guard.
+- Regression-test, determinism, fix-completeness and collateral-damage items: not applicable,
+  no product change was made. Verdict evidence is the file:line list above.
 - Unverified: runtime behaviour of `getModulationByKey` on a missing key (derived from code).
 
 Delegation: none. The whole job was reading five short code ranges, which was smaller
