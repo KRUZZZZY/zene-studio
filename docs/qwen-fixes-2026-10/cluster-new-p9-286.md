@@ -124,6 +124,23 @@ committed says `1 changed files` and the same rows, `20-feature-check-local-afte
 baseline cache was not fabricated: two of the eight rows are ratchets, and a wrong baseline would hide a real
 regression for every lane at this base.
 
+## Proof manifest
+
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-286.r1/logs/proof.json` — unit `new-p9-286`, the worktree
+above, the branch tip that holds this report (the product code it names is unchanged from the state I tested).
+
+One artifact, a `regression-test`, because the checker's own rule is "code-reference-or-test":
+
+- file `tests/src/gui/MixerModesTest.cpp`, test `aMixerChannelContextMenuWorksWithoutTrackView`;
+- `red_command` = revert `fix.patch`, rebuild, `ctest -R '^MixerModesTest$'`; `red_exit` **8** (SIGSEGV);
+- `green_command` = re-apply `fix.patch`, rebuild, the same ctest; `green_exit` **0**.
+
+The code line the verdict rests on is `src/gui/widgets/MixerChannelLcdSpinBox.cpp:70-79` (Evidence above).
+`schemas/proof.json` and its checker are not reachable from this sandbox (`~/.config/kads/zene` holds only
+`state/`; `~/.local/share/zene-bunny-fix` has no `schemas/`), so no `code-reference` artifact was added with
+guessed field names; the regression test above pins the same line and is the artifact kind the checker message
+accepts.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, both
@@ -152,7 +169,7 @@ regression for every lane at this base.
   `ControlCommandsSnapshot` canary changed, so no GUI harness, screenshot or recording is due; no `src/core/Song*`,
   `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` file changed, so no state-sequence artifact is due.
   Nothing was added to an audio path; undo is untouched.
-- **`submit_check.py`'s one FAIL, answered: `gates (feature_check.py)`.** The run is `21-submit-check.log`,
+- **`submit_check.py`'s one FAIL, answered: `gates (feature_check.py)`.** The run is `23-submit-check-final.log`,
   `SUBMIT_CHECK_EXIT=1`, and reads:
 
   ```
