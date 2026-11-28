@@ -4,93 +4,99 @@ FIXED
 
 ## Verdict: REAL (now FIXED)
 
-Before the fix, `AudioEngine::addPlayHandle()` (`src/core/AudioEngine.cpp:1762`) did three things in this order:
-1. It pushed the handle onto the staging list `m_newPlayHandles`.
-2. It called the bus's `addPlayHandle()`, which returned `void`.
-3. It returned `true`.
+Before the fix, `AudioEngine::addPlayHandle()` pushed the handle onto the staging list `m_newPlayHandles`, called the
+bus's `void addPlayHandle()`, and returned `true`. `AudioBusHandle::postPlayHandleEdit()` drops an add silently when a
+realtime producer that is not an audio worker finds the bus edit queue full (`src/core/AudioBusHandle.cpp:338-345`), and
+when the owner stage finds the list and the deferral storage full (`AudioBusHandle.cpp:402-419`). The engine then
+rendered a handle its bus never listed.
 
-`AudioBusHandle::postPlayHandleEdit()` (`src/core/AudioBusHandle.cpp:323`) can drop an add silently in two places:
-- **Realtime drop** (`AudioBusHandle.cpp:338-345`). The caller is under `RealtimeScope`, not in a render stage. The worker deferral buffer is unavailable or full (`AudioEngineWorkerThread::deferPlayHandleEdit`, `src/core/AudioEngineWorkerThread.cpp:90-100`). The bounded `m_playHandleEdits` queue is full. The edit is counted and discarded.
-- **Deferral-storage drop** (`AudioBusHandle::applyPlayHandleEdit`, `AudioBusHandle.cpp:402-419`). The owner stage applies the add directly. The list is at capacity and the fixed deferral storage is full. The edit is counted and discarded.
+## Fix (rounds 1-3, kept)
 
-In both cases the engine still staged the handle and reported success. The render then processed a handle that its bus never lists, so the bus never mixed or released its output. The regression test reproduced this before the fix: `addPlayHandle` returned true and left the handle staged (this session: `L/test-10.log`, below).
+- `include/LocklessList.h:66-106`: `push()` = `reserve()` (lock-free allocator slot) + `publish()` (the same CAS link).
+- `include/AudioBusHandle.h` / `src/core/AudioBusHandle.cpp`: `addPlayHandle()`, `postPlayHandleEdit()` and
+  `applyPlayHandleEdit()` return `false` only on the two drop sites (`AudioBusHandle.cpp:344`, `:416`).
+- `src/core/AudioEngine.cpp:1830-1845` `addPlayHandle()`: reserve the element, post the bus add, publish only on accept.
 
-## Fix
+## Round 4 (this round): no free or delete on the audio thread for a refused add
 
-This follows the round-1 diagnostic checkpoint. The engine gets the bus's answer before the handle is published, so nothing needs undoing.
-- **`include/LocklessList.h:66-106`**: `push()` is split in two:
-  - `reserve()` allocates from the allocator and constructs an unlinked element. It is lock-free and returns nullptr when the allocator is exhausted.
-  - `publish()` is the unchanged CAS link loop.
+The round-3 refusal called `disposePlayHandle(handle, RealtimeScope::isActive())`, which for an ordinary handle is
+`delete` / `NotePlayHandleManager::release` on the audio thread. Following the diagnostic checkpoint:
 
-  `push()` calls both, so it behaves exactly as before for every other user. An unused reservation goes back through the existing `free()`.
-- **`include/AudioBusHandle.h` / `src/core/AudioBusHandle.cpp`**: `addPlayHandle()`, `postPlayHandleEdit()` and `applyPlayHandleEdit()` now return `bool`.
-  - They return `false` only on the realtime drop (`AudioBusHandle.cpp:344`) and on the deferral-storage drop (`AudioBusHandle.cpp:416`).
-  - Every other path returns `true`: owner-stage apply, worker deferral, queue push, waiting push, producer drain, and every removal.
-  - `removePlayHandle()`, `removePlayHandleUnderEngineChangeLock()` and the queue drain in `applyPlayHandleEdits()` discard the result explicitly.
-- **`src/core/AudioEngine.cpp:1772-1782`**: `addPlayHandle()` now runs in three steps:
-  1. It reserves the staging element. On failure it keeps the existing handling.
-  2. It posts the bus add.
-  3. If the bus accepts, it publishes the element and returns `true`. If the bus refuses, it frees the reserved element and follows the existing per-type rule:
-     - `InputMonitorHandle` returns `false`, and its caller keeps ownership.
-     - Every other type goes to `disposePlayHandle(handle, RealtimeScope::isActive())` and returns `false`.
+- `src/core/AudioEngine.cpp:1837-1843`: a refused `InputMonitorHandle` frees its element and returns false (the caller
+  keeps ownership, as before). Every other refusal goes to `refuseStagedPlayHandle()` and returns false; nothing is staged.
+- `src/core/AudioEngine.cpp:473-500` `refuseStagedPlayHandle()`:
+  - off the realtime thread: free the element, `disposePlayHandle(handle, false)` (unchanged behaviour);
+  - realtime, pooled sample voice (`m_sampleVoicePool->find`): free the element, dispose in place (realtime-safe recycle);
+  - realtime, `handOverToOwner()` true: free the element (the owner took it);
+  - realtime, anything else: CAS-push the already reserved element (it still holds the handle, linked through `next`)
+    onto `std::atomic<LocklessList<PlayHandle*>::Element*> m_refusedPlayHandles` (`include/AudioEngine.h:976`). It needs
+    no new capacity, so it cannot fail. Freeing the element on the audio thread is the lock-free allocator free the
+    render already uses (`AudioEngine.cpp`, the staging drain in `renderStageNoteSetup`).
+- `src/core/AudioEngine.cpp:504-518` `reclaimRefusedPlayHandles()` (control thread): exchange the head with nullptr;
+  if anything was parked, take the (recursive) change lock, `disposePlayHandle(handle, false)` each handle and
+  `m_newPlayHandles.free(e)`. The lock keeps the render out while a handle's destructor touches its track.
+- Call sites: the `m_playHandleCapacityTimer` slot next to `MpeStreamSnapshot::reclaimRetired` (`AudioEngine.cpp:621`);
+  `~AudioEngine` after the workers are joined and before the voice pool and the list allocator go (`:672`); the start of
+  `clearNewPlayHandles()` under the change lock (`:1403`); the start of `removePlayHandle()` (`:1919`) and
+  `removePlayHandlesOfTypes()` (`:1976`) under the change lock, guarded by `!RealtimeScope::isActive()` so the audio
+  thread never disposes there. A parked NotePlayHandle or track-bound handle therefore cannot outlive its track.
+- `include/AudioEngine.h`: the two declarations, the member, and `friend class ::AudioBusEditRefusalTest;` next to the
+  existing test friend (`:735`, LMMS_TESTING only). Recorded in `tests/upstream-modifications.txt`.
 
-Realtime: the new path does only what the old path did. That is a lock-free allocator alloc, a CAS loop, and on refusal a lock-free allocator free (the render already calls `m_newPlayHandles.free()` on the audio thread, `AudioEngine.cpp:1104`). It does not lock, wait or log. Disposal on refusal is the same disposal the old code already used for a staging failure.
+Concurrency (local TSan does not run on this box; argued from the design): producers only CAS-push; consumers only
+`exchange(nullptr)`, so each consumer takes a disjoint chain and there is no ABA (no single-element pop). Push is
+release, exchange is acquire, so the consumer sees the element's `value`/`next`.
 
-Ordering: the bus may now list the handle a moment before the engine stages it. The bus skips a handle whose buffer is null (`AudioBusHandle.cpp:245-260`, `ph->buffer().data() != nullptr`). So a listed handle that has not been rendered yet adds nothing to the mix.
+Callers of a `false` return already treat the handle as gone (the pre-existing staging-full path disposed it), so a
+parked handle is never referenced again by its producer.
 
-Local TSan does not run on this machine. The concurrency argument comes from the design only:
-- `reserve()` touches only the thread-safe allocator.
-- `publish()` is the same release-CAS that `push()` used.
-- No other thread can see a reserved element until it is published.
+## Tests
 
-Callers checked:
-- `AudioBusHandle::addPlayHandle` has one product caller (`AudioEngine.cpp:1776`). The test callers in `tests/src/core/FrozenTakeHandoffTest.cpp:516,535` ignore the result and still compile (`FrozenTakeHandoffTest` built and passed, `L/test-12.log`).
-- `applyPlayHandleEdit` callers: owner stage (its result is returned), producer drain (its result is returned), engine-lock removal (discarded), queue drain (discarded), worker drain `AudioEngineWorkerThread.cpp:115` (discarded; see Other findings).
-- `LocklessList::push` keeps its signature and behaviour.
+- `tests/src/core/AudioBusPlayHandleQueueTest.cpp` restored byte-for-byte to base: `git checkout 23cd3568d9 --
+  tests/src/core/AudioBusPlayHandleQueueTest.cpp` (`git diff 23cd3568d9 -- <file>` is empty). This removes the round-3
+  weakening the submit check flagged.
+- `tests/src/core/AudioBusConstructionTest.cpp` deleted, with its entries in `tests/CMakeLists.txt`,
+  `tests/fork-sources.txt` and `tests/all-sources.txt`.
+- New `tests/src/core/AudioBusEditRefusalTest.cpp` (registered in all three lists). Each slot fills a bus's edit queue
+  with `PlayHandle::MaxNumber` edits, then calls `Engine::audioEngine()->addPlayHandle()` once on a joined
+  `std::thread` under `RealtimeScope`, with the allocation probe armed, and records before it asserts:
+  1. `realtimeRefusedAddIsNeitherStagedNorFreedOnTheAudioThread` (the regression): false, not staged, not deleted
+     on the audio thread, no allocation and no free there; `clearNewPlayHandles()` then disposes it exactly once.
+  2. `capacityTimerReclaimsParkedHandle`: the handle is on `m_refusedPlayHandles`; invoking the capacity timer's
+     `timeout` signal (synchronous `QMetaObject::invokeMethod`, no waiting) disposes it once and empties the stack;
+     a second tick disposes nothing.
+  3. `trackRemovalReclaimsParkedHandle`: `removePlayHandlesOfTypes()` reclaims it.
+  4. `realtimeRefusedInputMonitorStaysWithCaller`: false, not staged, not parked, never disposed by the engine.
+  No sleeps, clocks or QSKIP/QEXPECT_FAIL.
 
-## Regression test
-
-`tests/src/core/AudioBusPlayHandleQueueTest.cpp:269` `realtimeAddRefusedByFullBusQueueIsNotStaged`:
-1. It fills a bus's edit queue (`PlayHandle::MaxNumber` edits).
-2. On a plain `std::thread` under `RealtimeScope` (no worker deferral buffer, no render stage), it calls `Engine::audioEngine()->addPlayHandle()` with a counted heap handle on that bus.
-3. It asserts three things: the call returns false, the handle is not in `m_newPlayHandles`, and the engine disposed it exactly once.
-
-It cleans up before asserting, so the run without the fix does not leak or leave a dangling pointer. It is deterministic: the thread is joined, with no sleeps or timing.
-
-## Round 3: file-length gate and the moved tests
-
-Once the round-2 fix was in, the file-length gate failed: `NEW: new file over 500 lines: tests/src/core/AudioBusPlayHandleQueueTest.cpp`. The gate counts code lines. The base file was just under 500, and the regression test pushed it to 546 (`logs/filelength-1.log`).
-
-The regression test needs `AudioEngine`'s test-only friend (`include/AudioEngine.h:727`, `friend class ::AudioBusPlayHandleQueueTest`) to inspect `m_newPlayHandles`, so it stays in that file. Instead, two self-contained cluster new-p15-253 tests were moved into a new file, `tests/src/core/AudioBusConstructionTest.cpp`:
-- `realtimeBusConstructionAllocatesNothing`
-- `realtimeStandaloneBusNameIsStaticAcrossConstructions`
-
-They use only public engine and bus API. Their bodies are byte-for-byte the same as before; I checked this by diffing the removed lines against the new file. They keep the same fixture (`Engine::init(true)`, stopped device).
-
-The new file is registered in three places:
-- `tests/CMakeLists.txt:608`
-- `tests/fork-sources.txt`
-- `tests/all-sources.txt`
-
-Both tests still pass (`logs/move-test-1.log`, `logs/test-12.log`). The new test itself was also shortened by three code lines, with no change in behaviour.
-
-## Commands and EXIT codes (this session; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-223.r3/logs`, L below)
+## Commands and EXIT codes (this session; L = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-223.r4/logs`)
 
 | # | Command | EXIT | Result |
 |---|---|---|---|
-| move build | `cmake --build build --target AudioBusConstructionTest AudioBusPlayHandleQueueTest -j4 > L/move-build-2.log 2>&1` | 0 | built |
-| move test | `cd build/tests && ctest -R "AudioBusConstructionTest\|AudioBusPlayHandleQueueTest" --output-on-failure > L/move-test-1.log 2>&1` | 0 | 100% tests passed out of 2 |
-| 4b patch | `git diff HEAD~2 -- include/LocklessList.h include/AudioBusHandle.h src/core/AudioBusHandle.cpp src/core/AudioEngine.cpp > L/fix.patch` | 0 | |
+| build | `cmake --build build --target zene AudioBusEditRefusalTest AudioBusPlayHandleQueueTest AudioBusHandleTest -j4 > L/build-1.log 2>&1` | 2 | `No rule to make target 'AudioBusEditRefusalTest'` (the new target appeared only after this run's re-configure) |
+| build | `cmake --build build --target zene AudioBusPlayHandleQueueTest AudioBusHandleTest -j4 > L/build-1b.log 2>&1` | 0 | built |
+| build | `cmake --build build --target AudioBusEditRefusalTest -j4 > L/build-2.log 2>&1` | 0 | built |
+| test | `cd build/tests && ctest -R 'AudioBusPlayHandleQueueTest\|AudioBusHandleTest' --output-on-failure > L/test-2.log 2>&1` | 0 | 100% tests passed out of 2 |
+| GREEN | `cd build/tests && ctest -R AudioBusEditRefusalTest --output-on-failure > L/test-3.log 2>&1` | 0 | 100% tests passed out of 1 |
+| 4b patch | `git diff -- src/core/AudioEngine.cpp > L/fix.patch` | 0 | 121 lines |
 | 4b revert | `git apply -R L/fix.patch` | 0 | |
-| 4b revert build | `cmake --build build --target zene AudioBusPlayHandleQueueTest -j4 > L/build-10.log 2>&1` | 0 | built |
-| 4b RED | `cd build/tests && ctest -R AudioBusPlayHandleQueueTest --output-on-failure > L/test-10.log 2>&1` | 8 | `FAIL!  : AudioBusPlayHandleQueueTest::realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE. (addPlayHandle reported a handle whose bus edit was dropped as accepted)`; 0% tests passed, 1 tests failed out of 1 |
-| 4b re-apply | `git apply L/fix.patch` (then `git diff --stat HEAD -- include src` printed nothing) | 0 | |
-| GREEN build | `cmake --build build --target zene AudioBusPlayHandleQueueTest AudioBusConstructionTest AudioBusHandleTest FrozenTakeHandoffTest MixerConcurrencyTest AudioEngineTeardownTest AudioEngineNullRenderTest SampleClipWindowTest SamplePatternPassWindowTest -j4 > L/build-11.log 2>&1` | 0 | built |
-| 4b GREEN | `cd build/tests && ctest -R AudioBusPlayHandleQueueTest --output-on-failure > L/test-11.log 2>&1` | 0 | 100% tests passed out of 1 |
-| family | `cd build/tests && ctest -R "AudioBusPlayHandleQueueTest\|AudioBusConstructionTest\|AudioBusHandleTest\|FrozenTakeHandoffTest\|MixerConcurrencyTest\|AudioEngineTeardownTest\|AudioEngineNullRenderTest\|SampleClipWindowTest\|SamplePatternPassWindowTest" --output-on-failure -j4 > L/test-12.log 2>&1` | 0 | 100% tests passed out of 9 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-3.log 2>&1` | 0 | table below |
+| 4b build | `cmake --build build --target zene AudioBusEditRefusalTest -j4 > L/build-red.log 2>&1` | 0 | |
+| 4b RED | `cd build/tests && ctest -R AudioBusEditRefusalTest --output-on-failure > L/test-red.log 2>&1` | 8 | `Totals: 4 passed, 2 failed`: `realtimeRefusedAddIsNeitherStagedNorFreedOnTheAudioThread` "the refused handle was deleted on the audio thread" and "the refused add freed memory on the audio thread"; `capacityTimerReclaimsParkedHandle` "the refused handle was not parked on the engine's refused stack" |
+| 4b re-apply | `git apply L/fix.patch` | 0 | |
+| 4b build | `cmake --build build --target zene AudioBusEditRefusalTest -j4 > L/build-green.log 2>&1` | 0 | |
+| 4b GREEN | `cd build/tests && ctest -R AudioBusEditRefusalTest --output-on-failure > L/test-green.log 2>&1` | 0 | 100% tests passed out of 1 |
+| family build | `cmake --build build --target zene AudioBusHandleTest AudioBusTest AudioEngineTeardownTest AudioEngineNullRenderTest AudioEngineProfilerTest SessionTuningTest SessionTuningPublicationTest AudioBusPlayHandleQueueTest AudioBusEditRefusalTest InputMonitorTest ArrangingCatchUpTest SessionTuningMenuTest SampleClipWindowTest SampleClipWindowRemainderTest -j4 > L/build-family.log 2>&1` | 0 | built |
+| family | `cd build/tests && ctest -R '<the same 14 names>' --output-on-failure > L/test-family.log 2>&1` | 8 | 93% tests passed, 1 tests failed out of 14: only `ArrangingCatchUpTest::newDocumentsCarryTheirTypesTemplate` "the mastering template could not be written to /home/kruzzzzy/.cache/ArrangingCatchUpTest/..." (environmental, see below) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-1.log 2>&1` | 1 | fork-sources / all-sources-reproduce FAIL: the new test was untracked, so the recipe did not derive it |
+| gates | `git add tests/src/core/AudioBusEditRefusalTest.cpp`, then the same command `> L/gates-2.log 2>&1` | 0 | table below |
 
-Gate table (`L/gates-3.log`):
+The 4b patch is the uncommitted `src/core/AudioEngine.cpp` diff (this round's behaviour change on top of round 3).
+`include/AudioEngine.h` was kept for the RED build: it holds only declarations, the new member and the test friend,
+and with it reverted the test cannot compile, which would prove nothing about behaviour. The RED run therefore shows
+the round-3 behaviour (handle deleted on the audio thread, nothing parked). The round-3 RED against the base product
+code (`addPlayHandle` returned true for a dropped add) is in the round-3 logs and was not rerun this round.
+
+Gate table (`L/gates-2.log`):
 
 ```
   PASS  fork-sources            exit 0
@@ -104,40 +110,54 @@ Gate table (`L/gates-3.log`):
 RESULT: PASS
 ```
 
-Registration: the four changed inherited product files each have a `cluster new-p17-223` entry in `tests/upstream-modifications.txt`. The new test file is in `tests/fork-sources.txt` and `tests/all-sources.txt`. Both gates pass.
-
-Delegation: Sonnet moved the two new-p15-253 tests into `AudioBusConstructionTest.cpp`, registered the file, and ran its build, test and three gates (`move-*.log`). Haiku ran the step-4b revert, re-apply and family sequence (`build-10/11`, `test-10/11/12`). I did the diagnosis, the fix design, the test compaction, the review of both diffs (I diffed the moved bodies against the removed lines), the gate run, this report, the manifest and the commit. DeepSeek was not used. The round-2 fix and test were written in round 2: Sonnet wrote the test, and I made the product edits.
+Delegation: Sonnet wrote `AudioBusEditRefusalTest.cpp` to my design (I then switched slot 2 from a direct reclaim call
+to the timer signal, so the RED build links, and added the allocation assertion). Haiku ran the first green build and
+test pair, the step-4b revert/rebuild/RED/re-apply/rebuild/GREEN sequence, and the engine test family. I did the
+diagnosis review, the product edits in `AudioEngine.h/.cpp` (about 80 lines, already open in my context), the test
+restore/delete and registrations, one target build and the GREEN run, the gates, this report, the manifest and the
+commit. DeepSeek was not used.
 
 ## Other findings
 
-- Follow-up (out of scope, as the checkpoint says): an add that was already accepted and queued can still be dropped later. This happens when it is applied (`AudioBusHandle::applyPlayHandleEdits` queue drain, and the worker deferral drain `AudioEngineWorkerThread.cpp:115`) and the list and the deferral storage are both full. By then `addPlayHandle()` has already returned true. The drop is counted (`droppedPlayHandleEdits`), but the engine still owns a handle that is not listed. A bounded fix belongs in a separate job, for example having the bus's render-time drop tell the engine to remove that handle.
+- Environment: `ArrangingCatchUpTest` needs a writable `~/.cache`; in this sandbox it is read-only, so that suite fails
+  here regardless of this change.
+
+- Follow-up (out of scope): an add already accepted and queued can still be dropped when it is applied
+  (`AudioBusHandle::applyPlayHandleEdits` queue drain, worker deferral drain `AudioEngineWorkerThread.cpp:115`) when
+  the list and the deferral storage are both full. It is counted (`droppedPlayHandleEdits`) but the engine keeps a
+  handle the bus does not list.
+- Pre-existing: when the staging allocator itself is exhausted (`reserve()` returns nullptr) or `criticalXRuns()`
+  refuses the add, `addPlayHandle()` still calls `disposePlayHandle(handle, RealtimeScope::isActive())`, which deletes
+  a non-pooled handle on the audio thread. That path has no reserved element to park; it needs its own bounded design.
 
 ## Self-check
 
-- **Fails without the fix, passes with it.** Step 4b ran this session.
-  - With the fix reverted (`git apply -R L/fix.patch`, rebuild `zene AudioBusPlayHandleQueueTest`), `ctest -R AudioBusPlayHandleQueueTest` gave EXIT=8 (`L/test-10.log`). The failure was `FAIL! ... realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE`.
-  - With the fix re-applied and rebuilt, it gave EXIT=0, 100% of 1 passed (`L/test-11.log`).
-- **Deterministic.** The test has no sleeps, clocks or racing threads.
-  - It fills the bus edit queue directly: `PlayHandle::MaxNumber` pushes into `m_playHandleEdits`, through `#define private public` on `AudioBusHandle.h`.
-  - It makes the single `addPlayHandle()` call on a `std::thread` under `RealtimeScope`, and joins that thread before reading any state.
-  - That plain thread has no worker deferral buffer, so the realtime queue-full drop (`src/core/AudioBusHandle.cpp:338-344`) is reached every time.
-  - It restores the engine and the bus before asserting.
-- **At the cause and complete.** `AudioEngine::addPlayHandle` (`src/core/AudioEngine.cpp:1772-1782`) gets the bus's answer before it publishes the staging element.
-  - Both drop sites return false: `AudioBusHandle.cpp:344` (realtime) and `:416` (deferral storage). Every other path returns true, and removals discard the value explicitly.
-  - `LocklessList::push` (`include/LocklessList.h:65-74`) keeps its contract. It now calls `reserve()` (`:78`) and then `publish()` (`:98`).
-  - `AudioEngine::addPlayHandle` is the only product caller of the bus add. A bus refusal follows the existing per-type refusal rule.
-  - A queued add can still be dropped later, when it is applied. Per the checkpoint, that is a separate bounded follow-up (see Other findings).
-- **No collateral damage.**
-  - No serialization or load path is touched, and no new limit is added.
-  - The 9-suite family passes (`L/test-12.log`).
-  - The audio thread gains no allocation, lock, wait or log: only the lock-free allocator alloc/free and the same CAS loop.
-  - No control command was added.
-  - The two moved tests keep their bodies unchanged and still run.
-- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The RED run with the product change reverted (`L/test-10.log`, EXIT=8) shows the bug on the unfixed code. There, `addPlayHandle` returned true for a handle whose bus add was dropped.
-- **No test skip.** The new test and the moved tests contain no `QSKIP` or `QEXPECT_FAIL`.
-- **Gates.** `feature_check.py` gave EXIT=0, and all 8 rows PASS (`L/gates-3.log`).
-- **State sequence** (the `AudioEngine*` change), driven by `AudioBusPlayHandleQueueTest::realtimeAddRefusedByFullBusQueueIsNotStaged`, in this order:
-  1. The bus edit queue is full (MaxNumber edits) and the engine staging list is empty.
-  2. A realtime `addPlayHandle` finds the bus refusing the add.
-  3. `addPlayHandle` returns false, nothing is staged, and the handle has been disposed once.
-  4. The queue is drained and the bus list cleared (clean engine).
+- **Fails without the fix, passes with it.** RED `L/test-red.log` EXIT=8 (2 slots fail, messages above); GREEN
+  `L/test-green.log` EXIT=0. Both with zene and the test rebuilt after each `git apply`.
+- **Deterministic.** The queue is filled directly; the one `addPlayHandle()` runs on a joined thread; the timer tick
+  is a synchronous `invokeMethod` of its `timeout` signal. No sleeps, clocks or races.
+- **At the cause and complete.** Every refusal branch of `addPlayHandle()` is covered (`AudioEngine.cpp:1837-1843`,
+  `:473-500`); every reclaim site the checkpoint names calls `reclaimRefusedPlayHandles()` (`:621`, `:672`, `:1403`,
+  `:1919`, `:1976`). The pooled and handed-over cases stay in place as before. Siblings checked: the only consumer
+  of `m_refusedPlayHandles` is `reclaimRefusedPlayHandles()`; the only producer is `refuseStagedPlayHandle()`, whose only
+  caller is `addPlayHandle()` (`:1842`). The engine's other disposal paths (`renderStageNoteSetup` removal and the
+  staging drain, `removePlayHandle`, `removePlayHandlesOfTypes`, `clearNewPlayHandles`) never see a parked element,
+  because it is not on `m_newPlayHandles`, `m_playHandles` or the deferral array.
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The bug is real on base 23cd3568d9: there
+  `addPlayHandle()` ignored the bus's (then `void`) add and returned true after staging (round-3 RED, `!accepted`
+  returned FALSE).
+- **No collateral damage.** No load/save path, no limit, no control command. Off-thread refusal and InputMonitor
+  behaviour are unchanged. The base queue test is restored unchanged and passes (`L/test-2.log`).
+  14-suite engine/bus family: 13 pass; the one failure is `ArrangingCatchUpTest::newDocumentsCarryTheirTypesTemplate`
+  writing into `~/.cache`, which is read-only in this sandbox (`mkdir ~/.cache/ArrangingCatchUpTest` -> "Read-only file
+  system", EXIT=1). It is a template-file write, not a play-handle path; not verified on a writable home.
+- **Realtime.** The audio thread now only does the allocator free or a CAS push on refusal; the regression asserts
+  zero allocations and zero frees on that thread. Reclaim runs only off it (guarded by `!RealtimeScope::isActive()`).
+- **No weakening.** `git diff 23cd3568d9 -- tests/src/core/AudioBusPlayHandleQueueTest.cpp` is empty; the new test
+  has no skip.
+- **Gates.** `feature_check.py` EXIT=0, all 8 rows PASS (`L/gates-2.log`).
+- **State sequence** (`AudioEngine*` change), `AudioBusEditRefusalTest::capacityTimerReclaimsParkedHandle`:
+  1. bus edit queue full (MaxNumber edits), staging list and refused stack empty;
+  2. realtime `addPlayHandle` refused: returns false, not staged, not deleted, handle parked on `m_refusedPlayHandles`;
+  3. capacity timer tick: handle disposed once, refused stack empty;
+  4. second tick: nothing disposed again; bus drained and engine clean.
