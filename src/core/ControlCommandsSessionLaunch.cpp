@@ -58,6 +58,7 @@
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "SessionModel.h"
+#include "SessionPlayback.h"
 #include "SessionScheduler.h"
 #include "Song.h"
 
@@ -93,7 +94,8 @@ QJsonObject launchOne(SessionScheduler& scheduler, const SessionClockContext& ct
  *  #597). Without this a launch would still only take its track over and render
  *  nothing. The whole grid goes over rather than only the cell being launched,
  *  because a Follow Action chain fires on the audio thread and can choose a cell
- *  this command never named. One queue push per cell; the grid is small. */
+ *  this command never named. One queue push per NON-EMPTY cell; launchFitsQueue() has
+ *  already refused the launch if the bounded queue cannot take them (4927). */
 void publishContentBeforeLaunch(Song* song)
 {
 	if (song != nullptr)
@@ -158,6 +160,7 @@ void registerLaunchSlot(ControlRegistry& registry)
 					"position in the song's track list, and this song has %2")
 					.arg(track).arg(song->tracks().size()));
 		}
+		if (!launchFitsQueue(*model, *song, 1, &error)) { return error; }
 		const LaunchRequest request = launchRequestOf(*model, model->slot(track, scene), args);
 		const SessionClockContext ctx = clockOf(*song);
 		publishContentBeforeLaunch(song);
@@ -222,6 +225,8 @@ void registerLaunchScene(ControlRegistry& registry)
 					.arg(scene).arg(model->sceneCount()));
 		}
 		const int columns = launchableColumns(*model, *song);
+		// One press per launchable column, plus the scene marker (requestSceneLaunch).
+		if (!launchFitsQueue(*model, *song, static_cast<std::size_t>(columns) + 1, &error)) { return error; }
 		const SessionClockContext ctx = clockOf(*song);
 		int syncTick = 0;
 		bool inSync = true;
@@ -328,6 +333,18 @@ QJsonArray sessioncontrol::launchCells(const SessionModel& model, Song& song, in
 		launched.append(entry);
 	}
 	return launched;
+}
+
+bool sessioncontrol::launchFitsQueue(const SessionModel& model, Song& song, std::size_t launches, ControlResult* error)
+{
+	const std::size_t needed = sessionContentCommandCount(model) + launches;
+	const std::size_t space = song.sessionScheduler().commandQueueSpace();
+	if (needed <= space) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::Busy,
+		QStringLiteral("the launch queue cannot take this launch: the grid's clips and the launch need %1 queue "
+			"entries and %2 are free. Nothing was launched; retry, or session.stop_all and clear cells to shrink the grid")
+			.arg(needed).arg(space));
+	return false;
 }
 
 int sessioncontrol::launchableColumnCount(const SessionModel& model, Song& song)

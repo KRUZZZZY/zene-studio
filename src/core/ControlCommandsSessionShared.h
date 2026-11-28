@@ -480,6 +480,11 @@ inline void recordSessionEdit(const QString& before, const SessionModel& model, 
 QJsonArray launchCells(const SessionModel& model, Song& song, int scene, const std::vector<int>& columns, int launchable,
 	const QJsonObject& args, int* syncTick, bool* inSync, LaunchQuantisation* quantisation);
 
+/*! 4927: false, with @a error set to Busy, when the scheduler's bounded command queue cannot take the grid's
+ *  content plus @a launches launch requests. Checked BEFORE anything is queued, so a refused launch queues nothing
+ *  rather than launching against stale or missing cell content (ControlCommandsSessionLaunch.cpp). */
+bool launchFitsQueue(const SessionModel& model, Song& song, std::size_t launches, ControlResult* error);
+
 //! The columns a launch can take over: the grid's, but no more than the song has tracks (ControlCommandsSessionLaunch.cpp).
 int launchableColumnCount(const SessionModel& model, Song& song);
 

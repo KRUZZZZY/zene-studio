@@ -231,6 +231,44 @@ private slots:
 		}
 	}
 
+	//! 4927: a launch whose content cannot all be queued is REFUSED, with nothing queued, instead of
+	//! launching against stale or missing cell content. The queue is filled to the brim (no audio
+	//! thread drains it here), the launch must say Busy and drop nothing; once drained it works.
+	void aLaunchIsRefusedWhenTheQueueCannotTakeItsContent()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		QVERIFY( Track::create( Track::Type::Pattern, song ) != nullptr );
+		QVERIFY( run( QStringLiteral( "session.set_grid" ),
+			{{QStringLiteral( "tracks" ), 1}, {QStringLiteral( "scenes" ), 1}} ).ok );
+		QVERIFY( run( QStringLiteral( "session.set_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0},
+			 {QStringLiteral( "type" ), QStringLiteral( "midi" )}, {QStringLiteral( "pattern" ), 0}} ).ok );
+
+		SessionScheduler& scheduler = song->sessionScheduler();
+		SessionClockContext ctx;
+		ctx.ticksPerBar = 192;
+		ctx.framesPerTick = 4.0f;
+		ctx.transportRunning = true;
+		scheduler.processAudio( ctx, 16 );  // drain what the edits queued
+		while( scheduler.commandQueueSpace() > 0 )
+		{
+			QVERIFY( scheduler.requestJump( 0, 0, 0 ) );
+		}
+		const std::uint64_t dropped = scheduler.droppedCommands();
+
+		const ControlResult refused = run( QStringLiteral( "session.launch_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( !refused.ok, "a launch that could not queue its content reported success" );
+		QCOMPARE( refused.errorKind, ControlErrorKind::Busy );
+		QCOMPARE( scheduler.droppedCommands(), dropped );
+
+		scheduler.processAudio( ctx, 16 );
+		const ControlResult accepted = run( QStringLiteral( "session.launch_slot" ),
+			{{QStringLiteral( "track" ), 0}, {QStringLiteral( "scene" ), 0}} );
+		QVERIFY2( accepted.ok, qPrintable( accepted.errorMessage ) );
+	}
+
 	//! The control: a column taken over by a cell that holds NOTHING produces no
 	//! sound.
 	//!
