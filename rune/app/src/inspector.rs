@@ -237,11 +237,20 @@ fn note_section(s: &App, t: &Theme) -> El {
     let Some((_, cstart, _)) = s.pr_geometry() else { return e };
     e = e.child(el().h(1.0).my(2.0).fill(t.line));
     let picked = s.selected_notes();
+    // The steppers' boxes: the lead note's value (the one that snaps), or "mixed".
+    let same = |f: &dyn Fn(&Note) -> i64| picked.iter().all(|n| f(n) == f(&picked[0]));
+    let shown = |f: &dyn Fn(&Note) -> i64, txt: &dyn Fn(i64) -> String| if picked.is_empty() { String::new() } else if same(f) { txt(f(&picked[0])) } else { "mixed".into() };
+    let vals = [
+        shown(&|n| n.pitch as i64, &|p| pitch_name(p as u8)),
+        shown(&|n| cstart + n.start, &bar_beat),
+        shown(&|n| cstart + n.start + n.len, &bar_beat),
+        shown(&|n| n.vel as i64, &|v| v.to_string()),
+    ];
     let steps = |e: El| {
-        e.child(hint(stepper(t, "Pitch", String::new(), Command::Transpose(-1), Command::Transpose(1)), s, "A semitone down or up (Down, Up; Shift for an octave)"))
-            .child(hint(stepper(t, "Time", String::new(), Command::NudgeSelection(-1), Command::NudgeSelection(1)), s, "To the previous or next grid line (Left, Right; Shift for 1/48 beat)"))
-            .child(hint(stepper(t, "End", String::new(), Command::ResizeSelection(-1), Command::ResizeSelection(1)), s, "The end to the previous or next grid line ([, ])"))
-            .child(hint(stepper(t, "Vel", String::new(), Command::NudgeVelocity(-5), Command::NudgeVelocity(5)), s, "Velocity 5 softer or harder (1 to 127)"))
+        e.child(hint(stepper(t, "Pitch", vals[0].clone(), Command::Transpose(-1), Command::Transpose(1)), s, "A semitone down or up (Down, Up; Shift for an octave)"))
+            .child(hint(stepper(t, "Time", vals[1].clone(), Command::NudgeSelection(-1), Command::NudgeSelection(1)), s, "To the previous or next grid line (Left, Right; Shift for 1/48 beat)"))
+            .child(hint(stepper(t, "End", vals[2].clone(), Command::ResizeSelection(-1), Command::ResizeSelection(1)), s, "The end to the previous or next grid line ([, ])"))
+            .child(hint(stepper(t, "Vel", vals[3].clone(), Command::NudgeVelocity(-5), Command::NudgeVelocity(5)), s, "Velocity 5 softer or harder (1 to 127)"))
     };
     match picked.as_slice() {
         [] => {

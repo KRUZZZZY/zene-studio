@@ -42,20 +42,21 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 153 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 166 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 153: 31 link unit tests (5 of them the project store's pure tests, 3 the
-`changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 20 deterministic
+On Linux and macOS the count is 166: 31 link unit tests (5 of them the project store's pure tests, 3 the
+`changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 21 deterministic
 project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
-real-engine link tests (`link/tests/real_engine.rs`) and 82 UI tests (6 on the link, `app/src/link_tests.rs`;
+real-engine link tests (`link/tests/real_engine.rs`) and 94 UI tests (12 on the piano roll, `app/src/roll_tests.rs`:
+10 against the fake engine, 1 frame-cost measurement, 1 real-engine test in `app/src/real_roll_tests.rs`; 6 on the link, `app/src/link_tests.rs`;
 6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
 arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
 waveforms, `app/src/wave_tests.rs`; 1 frame-cost measurement, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 4
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs` and the two in `real_arrange_tests.rs`).
-The 12 real-engine tests (the 7 link tests, one in `link_tests.rs` and these 4) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 70 tests.
+The 13 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 4 and `real_roll_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+unix-socket tests compile to one test each that prints why it was skipped: 72 tests.
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
 
@@ -324,12 +325,92 @@ reference snapshots made with `--snap --settle-ms 8000` (the browser searching `
 `--commands` with `browser.search bass`; the arrangement of `composed.mmpz` zoomed in, with real
 waveforms and the MIDI clip). A real-device session for "hear it" must be arranged separately and safely.
 
+## Piano roll: note editing on the engine's notes (Q050-510)
+
+Open a MIDI clip with a double-click, P (with the clip selected) or the inspector's button; the roll
+shows the engine's notes of that clip (`note.list`, the replies, other clients' events), the clip's
+bounds (shaded outside, its end named), the song's grid at the current snap, a name on every C, and
+the velocity lane. It follows the clip when another client moves or resizes it, and closes with a
+notice when the clip is deleted (by an undo, a redo or another client). `app/src/roll.rs` is the view
+and its gestures, `app/src/roll_edit.rs` the keyboard, menu and field edits, `app/src/roll_tests.rs`
+and `app/src/real_roll_tests.rs` the evidence.
+
+- **Edits** (pointer / keyboard / Notes and Edit menus / inspector): add (click an empty cell; drag right
+  to set the length; N at the playhead), select (click, Shift- or Ctrl-click adds or removes, Shift-drag
+  a box, Ctrl+A; Enter on a focused note), move (drag; Left/Right a grid step, Shift+Left/Right 1/48 beat;
+  Up/Down a semitone, Shift+Up/Down an octave), resize (either edge; `[`/`]`), delete (Delete,
+  right-click), duplicate (Ctrl+D), velocity (lane drag: a selected note's bar moves every selected note
+  by the same amount; steppers; typed), cut/copy/paste (Ctrl+X/C/V; the clipboard is the UI's: the
+  engine's follows its own note selection), quantise (Q), the inspector's typed pitch (C4, F#3, 60),
+  start (bar.beat.tick), length (1/16, 0.5 beats, 1 bar) and velocity (1..127). Escape cancels a drag:
+  nothing is sent.
+- **One grid rule with the arrangement**: a drag snaps the note's SONG position to the nearest grid line,
+  a nudge goes to the next line (`App::grid_step`), a typed value is taken as typed (a note in a clip that
+  starts off the grid lands on the arrangement's lines). G turns snap off, Alt bypasses it for one drag.
+- **Bounds**: notes stay inside their clip and the key range (0..127); a drag or key that would leave is
+  held at the edge and the status says so; a typed value outside is refused with the reason, never
+  clamped. (The engine itself accepts a note past its clip's end and keeps the clip's length: measured.)
+- **Protocol: committed at the gesture's end, not streamed.** The engine journals every `note.edit` as an
+  undo step of its own: it declares no coalescing for it (`control.undo_depth`'s `coalescing.commands`),
+  measured 30 streamed calls = 30 undo steps, and its journal keeps 100. A streamed 600-frame drag (snap
+  off) sent 502 `note.edit`s and pushed older history out of the journal (depth grew 51 to the cap). So a
+  note gesture is held in the UI (shown at once, nothing sent) and committed once: a move, transpose,
+  resize, quantise or velocity change of any number of notes is ONE `note.edit` and ONE engine undo step;
+  a paste or duplicate one `note.add_many`; a cut or multi-delete one `note.remove_many`; the contract's
+  §2.3.2. `ZENE_STREAM_NOTES=1` streams for measurement, one `note.edit` per clip in flight, the newest
+  values replacing what waited.
+- **The store** applies an own note edit from its reply (the engine refuses out-of-range values rather
+  than clamping, keeps note ids through `note.edit` and names new ones in `note.add`'s reply: measured)
+  and skips its event, so own edits reread nothing; another client's note event rereads that one clip's
+  notes. A `note.edit` that changes nothing after rounding answers `edited: 0`, sends no event and makes no
+  undo step: its overlay goes at the reply and the history does not count it (its Undo says there is
+  nothing to undo instead of unwinding an older edit).
+- **Undo and redo** are the engine's (`zene_history`); note ids survive them (a removed note comes back
+  under its id: measured), so the selection stays on the same notes; a note no longer there is dropped
+  from the selection and the status says how many.
+- **Audition** (A): `transport.audition_start {position, track}` (play the clip's track alone from the
+  selected note) and `transport.audition_stop`; the engine has no single-note preview. The state shown is
+  the engine's answer; the demo says audition is not available. Nothing is ever called audible.
+- **Accessibility**: notes are focusable `list-item`s named "Note C4 at bar 1 beat 2" with the value
+  "C4, starts 1.2.000, length 1/8, velocity 100"; selection and focus differ; the roll is a named grid.
+- **Velocity units**: 1..127 in the UI, the engine's 0..200 (100 = full) at the view edge; engine values
+  above 100 show as 127 and are not written back unless edited.
+
+Measured (2026-11-28, engine `0.4.0-alpha.8818+fac498f`, Dummy device, debug build unless stated, a loaded
+20-core machine, load average 25-28): every edit step's `note.*` ack p50 0.40 ms, p95 0.70 ms (19 steps), each
+exactly one engine undo step, 0 differences against `note.list` after each of 57 steps (edits, the undo walk
+to the empty clip, the redo walk); another connection's note edit shown in 2 frames (3 of 3); a 600-frame
+drag: one `note.edit` (ack 1.7-45 ms across runs), UI frame p95 7.8-9.3 ms; streamed (snap off): 502
+`note.edit`s, ack p50 0.20 ms, p95 0.99 ms, max 4.8 ms. 2,000-note clip on the engine: 32 notes built on
+screen, open 8.4 ms, scroll/zoom p95 11 ms, 600-frame drag p95 10.7 ms; streamed `note.edit` ack p50 0.21 ms,
+p95 14.3 ms, max 118 ms (the engine re-sorts the clip's 2,000 notes per edit). Release build, demo model
+(`perf_piano_roll_2000_notes`): open 3.6 ms, scroll/zoom p95 1.9 ms, a one-note drag p95 1.3 ms, all 2,000
+notes dragged p95 1.9 ms. Offline renders of the edited clip (eight A3 notes): 35 of 35 windows non-silent,
+peak -3.9 dBFS; an octave up halves the autocorrelation period (18.2 ms to 9.1 ms, ratio 2.0). Save and
+reopen in a fresh engine: the clip's notes equal the UI model. Evidence: `$ZENE_ENGINE_EVIDENCE/real-roll/`.
+
+Not done here: Shift-click extending a range (Shift-click adds one note), a note context menu, the
+engine's own clipboard and note selection (UI-side instead), streaming as the default (see above), MPE,
+probability and the other `note.edit` fields beyond position, length, key and velocity.
+
+**Terra human-use review (Q050-510): PENDING TERRA, not run** (skipped by the owner on 2026-11-28 while
+Terra is reworked; it is not passed). What it needs: a perf build of this branch; the fixture `roll.mmpz`
+the real-engine test saves (`$ZENE_ENGINE_EVIDENCE/real-roll/roll.mmpz`: a TripleOscillator track with a
+two-bar MIDI clip of eight A3 notes); the launch line `zene-rune --engine-bin $B --engine-sandbox --project
+roll.mmpz --engine-log-dir DIR` (Dummy device; a real-device session for "hear it" must be arranged
+separately and safely); the scenario `rune-q050-510` in `plans/rune-review-scenarios.json` (open the clip,
+add and move notes, change length and velocity, undo and redo, then play/render); and the two reference
+snapshots made with `--snap --settle-ms 8000 --size 1366x768 --scale 1` on that fixture: the piano roll with
+the notes selected and the velocity lane (`--commands` with `window.note_editor_set 10` and `select.all`;
+10 is the clip's id when a fresh engine opens the file) and the same clip in the arrangement
+(`select.clip 10`).
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least 49 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least 72 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.
