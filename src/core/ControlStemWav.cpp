@@ -38,6 +38,7 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QDir>
 #include <QFile>
 #include <QSaveFile>
 
@@ -139,6 +140,29 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 	{
 		*error = QStringLiteral("cannot finish writing %1: %2").arg(path, file.errorString());
 		return false;
+	}
+	return true;
+}
+
+
+/*! The sequential writer this set-writer started as: each stem replaces its file
+ *  as soon as it is written. */
+bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
+{
+	for (int i = 0; i < NumStems; ++i)
+	{
+		const auto& stem = stems[static_cast<size_t>(i)];
+		const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
+		if (stem == nullptr)
+		{
+			*error = QStringLiteral("no '%1' stem to write").arg(name);
+			return false;
+		}
+		const QString path = QDir(directory).filePath(name + QStringLiteral(".wav"));
+		if (!stemWriteWavFile(path, *stem, sampleRate, error))
+		{
+			return false;
+		}
 	}
 	return true;
 }

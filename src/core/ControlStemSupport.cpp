@@ -345,20 +345,25 @@ public:
 		}
 
 		const JobRecord record = m_jobs.value(jobId);
+		for (int i = 0; i < NumStems; ++i)
+		{
+			if (stems[static_cast<size_t>(i)] == nullptr)
+			{
+				*error = QStringLiteral("stem job %1 has no '%2' stem")
+					.arg(jobId).arg(QString::fromLatin1(stemName(static_cast<Stem>(i))));
+				return false;
+			}
+		}
+		// All four files are published as one set (stemWriteStemSet), never one by one.
+		if (!stemWriteStemSet(stems, record.sampleRate, directory, error))
+		{
+			return false;
+		}
 		QJsonArray files;
 		for (int i = 0; i < NumStems; ++i)
 		{
 			const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
-			if (stems[static_cast<size_t>(i)] == nullptr)
-			{
-				*error = QStringLiteral("stem job %1 has no '%2' stem").arg(jobId).arg(name);
-				return false;
-			}
 			const QString path = QDir(directory).filePath(name + QStringLiteral(".wav"));
-			if (!stemWriteWavFile(path, *stems[static_cast<size_t>(i)], record.sampleRate, error))
-			{
-				return false;
-			}
 			QJsonObject entry;
 			entry.insert(QStringLiteral("name"), QFileInfo(path).fileName());
 			entry.insert(QStringLiteral("stem"), name);

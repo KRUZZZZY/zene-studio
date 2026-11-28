@@ -203,6 +203,17 @@ LMMS_EXPORT bool stemWriteWavFile(const QString& path,
 	int sampleRate,
 	QString* error);
 
+/*! Writes the four stems of \a stems into \a directory as `<stem>.wav`, as ONE
+ *  set: either all four files are replaced or none is. A failed write (a full
+ *  disk on the third stem, say) leaves every file of an earlier generation as it
+ *  was and no staging file behind. The directory must already exist. False with a
+ *  typed message on any failure.
+ */
+LMMS_EXPORT bool stemWriteStemSet(const StemSet& stems,
+	int sampleRate,
+	const QString& directory,
+	QString* error);
+
 //! Lowercase hex SHA-256 of \a path; empty when it cannot be read. The result
 //! verb reports this per stem, so a caller can verify the file it got.
 LMMS_EXPORT QString stemSha256OfFile(const QString& path);
