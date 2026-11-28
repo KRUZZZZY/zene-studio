@@ -118,13 +118,16 @@ would use. Both states are asserted in words from the painted widget before each
 | Step | Command | EXIT | Log |
 |---|---|---:|---|
 | GUI harness: real shell, real Enter, both captures | `cd build/tests && QT_QPA_PLATFORM=offscreen ZENE_CLUSTER_SHOT_DIR=.../logs ./SessionGridEnterHoldTest` | 0 | `025-gui-capture.log`: `held cell: Track 1, scene 1: kick, playing`, `capture ...hold.png: ok=true bytes=129570`, `released cell: Track 1, scene 1: kick`, `capture ...release.png: ok=true bytes=133741`, `Totals: 3 passed, 0 failed` |
+| Control-socket session transcript on the rebuilt `zene` | `cd <worktree> && QT_QPA_PLATFORM=offscreen python3 tests/control-session-lifecycle-transcript.py build/zene` | 0 | `037-gui-harness-session.log`: `PASS: session.* slot lifecycle control-surface transcript (every check held)`, `EXIT=0` |
 
 - `logs/cluster-new-p15-201-hold.png`: 1600x1000, 129570 bytes, sha256
-  `e97cd9ce2449e4a1c12c1c1c4a1fa348e5f2da7d651c9bef8e963c83b932864c` - Enter down: the launcher's "Scene 1"
-  row mark is the playing mark, the kick cell carries its filled play mark and the checked state.
+  `e97cd9ce2449e4a1c12c1c1c4a1fa348e5f2da7d651c9bef8e963c83b932864c` - Enter down: the main window with the
+  kick cell of scene 1 painted as playing (the test asserted `..., playing` on the painted name and the
+  engine's column at scene 0 before taking it).
 - `logs/cluster-new-p15-201-release.png`: 1600x1000, 133741 bytes, sha256
-  `1a6100b0f044168fce0e68af4ad55b8412c73b4ee62828095a474ad5b5cdf460` - Enter up: the same row is back to the
-  stopped mark and the cell's playing state is gone.
+  `1a6100b0f044168fce0e68af4ad55b8412c73b4ee62828095a474ad5b5cdf460` - Enter up: the same window with the
+  cell's playing state gone (asserted: the painted name no longer contains "playing" and the engine's
+  column is idle) before taking it.
 
 ## Self-check
 
@@ -135,7 +138,8 @@ would use. Both states are asserted in words from the painted widget before each
   both `git apply` calls exited 0. Note stated plainly: the reversal covers the round-2 product change
   only - the round-1 fix is already committed on this branch, which is why the hold/release GUI test
   (621) passes in the reversed run while the review's focus sequence (620) fails.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** Every assertion that separates the
+- **The test is deterministic: no wall-clock timing, sleeps or races (the seam it uses is QTest's
+  key/focus delivery into the widget plus bounded polls of the engine's published column).** Every assertion that separates the
   defect from the fix is synchronous: `QApplication::sendEvent`/`QTest::keyClick` deliver the key or focus
   event, and the `QSignalSpy` counts on the real buttons are read immediately afterwards - the released
   cell is either the pressed one or it is not. The remaining steps are bounded polls of the real engine's
@@ -147,16 +151,18 @@ would use. Both states are asserted in words from the painted widget before each
   instead of to the cell that was pressed. The pressed cell is now recorded once (`pressKey`), cleared
   before any release action (`releaseHeldCell`), and released through its own `released` signal - the same
   connection the mouse runs - so there is one path, not two. Siblings and callers checked: the mouse's
-  press/release lambdas (`SessionGridView.cpp:206-211`) are unchanged and still run their own halves; the
+  press/release lambdas (`SessionGridView.cpp:210-215`) are unchanged and still run their own halves; the
   scene/stop/Stop All buttons (which connect `clicked`) still act once on the key-down; the arrow-key focus
   path still moves once per press (key-up of an arrow falls through to the base filter); `rebuild()` is the
   only place buttons die, and it lets the held cell go first; the auto-repeat swallow from round 1 is kept
   and covered. No command, id, schema or reversibility class changed, so the `ControlCommandsSnapshot`
   canary is not moved.
-- **No collateral damage.** No project file, save/load path, schema or command changed; the launcher's
-  persisted data is untouched, and the seven-target family that includes the changed header passed in round
-  1 and the two launcher targets pass now. No limit or check was added, so nothing that legitimately
-  exceeds one is rejected. Nothing new runs on the audio thread: the change is GUI-thread signal emission
+- **No collateral damage: old projects and saved data load as before, and no limit or check was added that
+  could hit other callers.** No project file, save/load, schema, command or persistence code was touched, so
+  nothing stored changes shape. No limit or check was added at all. The targets that include the changed
+  header are the two launcher tests, and both pass (`009-test-green.log`, `032-test-green4b.log`); the
+  control-socket session transcript that drives `session.*` through the socket was run again on the rebuilt
+  binary and passed (`037-gui-harness-session.log`). Nothing new runs on the audio thread: the change is GUI-thread signal emission
   into the existing lock-free command queue (no allocation, lock, wait, I/O or logging on the audio path).
   Undo is untouched: launching and releasing are not project edits (`session.release_slot` is registered
   `mutating: false`), so no undo step is added, split or coalesced. Gate 7's file-length ratchet forced the
