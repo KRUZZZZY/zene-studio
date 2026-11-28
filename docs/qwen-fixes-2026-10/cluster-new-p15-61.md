@@ -1,0 +1,52 @@
+FIXED
+
+# new-p15-61: EQ filter cutoff clamp reached Nyquist (and 0 Hz), leaving cookbook biquads degenerate
+
+## Verdict: REAL
+
+Before the fix `EqFilter::clampFrequency` (`plugins/Eq/EqFilter.h`) clamped the cutoff to `[0, 0.5 * fs]`. Both ends are degenerate for the cookbook biquads that `EqLp12Filter`, `EqHp12Filter`, `EqLowShelfFilter` and `EqHighShelfFilter` use (`calcCoefficents()` at `plugins/Eq/EqFilter.h:200-445`):
+
+- At Nyquist `w0 = 2*pi_f*f/fs` is `pi_f` (float pi is slightly above pi). `cos(w0) = -1` and `sin(w0)` can be negative, so `alpha < 0` and the low-pass denominator is `a2/a0 = (1-alpha)/(1+alpha) > 1`: a pole outside the unit circle. I measured `sin(w0)` in float with a scratch program (`logs/scratch/t.cpp`): negative (-8.7e-08) at fs = 8000, 48000, 96000, 192000 Hz when the cutoff is exactly Nyquist.
+- `std::nextafter(nyquist, 0)` alone (the finding's suggested fix) is not enough: `w0` becomes `3.1415925`, `sin = +1.5e-07`, but `cos(w0)` is still exactly `-1.0f`, so `a1 = 2/a0` and the poles are `-1` and `-(1-alpha)/(1+alpha)`: one pole stays exactly on the unit circle. A real margin is needed.
+- At 0 Hz (NaN and negative values clamped to 0) `c = 1`, `s = 0`: a double pole on `z = 1`.
+
+## Fix
+
+`plugins/Eq/EqFilter.h`: `clampFrequency` is the one shared helper used by `EqFilter::setSampleRate`, `setFrequency`, `setParameters` and the `EqPeakFilter::setParameters` override, so LP/HP/shelves/peak are covered in one place. It now returns:
+
+- `0` for a non-positive or non-finite sample rate (guard);
+- otherwise the cutoff clamped to `[min(1 Hz, max), 0.499 * fs]` (`EqFilter::MinFrequency`, `EqFilter::MaxFrequencyRatio`); NaN maps to the floor (previously 0 Hz, cluster new-p15-62).
+
+The clamp is applied to the stored `m_freq`, and the "changed" checks compare the requested value (`setParameters`, `setFrequency`) or the clamped value (peak override), so a request above the limit does not recompute coefficients every frame (test `clampedFrequencyDoesNotRecalculateEveryFrame`). Nothing allocates, locks or logs; it is the same arithmetic as before.
+
+Behaviour change outside the bug: cutoffs below 1 Hz or above 0.499*fs are now limited (the Eq plugin UI range is far inside that). Peak filters at exactly Nyquist used to be bypassed by the `m_freq >= nyquist` branch; they now get a real peak at 0.499*fs.
+
+Old tests that asserted the previous clamp contract (cutoff exactly Nyquist / 0 Hz) were updated to the new limits (`bulkFrequencyAboveNyquistUsesNyquist`, `liveFrequencyAboveNyquistUsesNyquist`, `sampleRateChangeReclampsRequestedFrequency`, `peakFilterBulkFrequencyIsClamped`, `peakFilterSampleRateChangeReclampsFrequency`; `nonFiniteFrequencyFallsBackToZeroHertz` renamed `...ToFloor`). The assertions keep their strength: they still compare exact frequencies / bit-identical impulse responses, only the expected limit changed.
+
+## Regression test
+
+`tests/src/plugins/EqFilterTest.cpp`, new slots (deterministic, no timing): `cutoffAboveNyquistStaysBelowNyquistForEveryFilter`, `cutoffAtNyquistStaysBelowNyquistForEveryFilter`, `cutoffBelowFloorIsRaisedForEveryFilter` (LP, HP, low/high shelf, peak; bulk, live and sample-rate-change paths; fs 8k-192k; +inf, NaN, negatives), `invalidSampleRateClampsToZeroHertz`, `clampedFrequencyDoesNotRecalculateEveryFrame`. Note: the filter output cannot show the defect (the LP zero at -1 cancels the pole, and growth is ~1e-7 per sample), so the test asserts the cutoff and `sin(w0)` stay clear of the degenerate values.
+
+## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-61.r1/logs`)
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| RED build (new tests only, old fix absent) | `cmake --build build --target EqFilterTest -j4 > build-red.log 2>&1` | 0 |
+| RED run | `cd build/tests && ctest -R EqFilterTest --output-on-failure > test-red.log 2>&1` | 8 (`Totals: 13 passed, 3 failed`) |
+| 4b revert | `git diff -- plugins/Eq/EqFilter.h > fix.patch && git apply -R fix.patch` | 0 |
+| 4b RED build | `cmake --build build --target EqFilterTest -j4 > build-4b-red.log 2>&1` | 0 |
+| 4b RED run | `ctest -R EqFilterTest --output-on-failure > test-4b-red.log 2>&1` | 8 (`Totals: 7 passed, 9 failed`) |
+| 4b re-apply | `git apply fix.patch` | 0 |
+| GREEN build | `cmake --build build --target EqFilterTest EqPeakHandoffTest EqCurveTest eq -j4 > build-4b-green.log 2>&1` | 0 |
+| GREEN run | `ctest -R "EqFilterTest\|EqPeakHandoffTest\|EqCurveTest" --output-on-failure > test-4b-green.log 2>&1` | 0 (3/3 passed) |
+| Earlier family run `ctest -R Eq` (`test-green2.log`) | EqFilterTest, EqCurveTest, EqPeakHandoffTest passed; `SfzFilterEqDescriptionTest` Not Run (executable not built; an SFZ test that does not include `EqFilter.h`, not rebuilt) | 8 |
+| Gate | `python3 .../feature_check.py <worktree> > feature-check.log 2>&1` | 1: **BLOCKED by environment**, see below |
+
+Gate: `feature_check.py` could not produce its table. It aborts with `bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed` (`logs/feature-check.log`), a `CalledProcessError` from `feature_check.py:60`. I did not work around the guard. The gate's checks were therefore not seen this session. By hand: new/changed functions in `EqFilter.h` and the test are small (`clampFrequency` has 4 decision points); `EqFilterTest.cpp` is about 320 lines; no new product file; `tests/upstream-modifications.txt` has a new `plugins/Eq/EqFilter.h` line (file ends with a newline); no new control commands.
+
+## Other findings
+
+- `EqLp12/Hp12/LowShelf/HighShelf::calcCoefficents` divide by `m_sampleRate` without a guard, so they compute NaN coefficients while the sample rate is still 0 (before `setSampleRate`). Not changed here; the clamp now returns 0 Hz for that case so the NaN is only `0/0`.
+- `EqPeakFilter::calcCoefficents` still has an unreachable-in-practice `m_freq >= nyquist` bypass branch.
+
+Delegation: Haiku built and ran EqFilterTest/EqPeakHandoffTest/EqCurveTest for RED, GREEN and the 4b revert/re-apply sequence; I verified the logs and the `git diff --stat` myself. I wrote the fix and tests.

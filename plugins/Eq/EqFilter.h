@@ -149,13 +149,25 @@ public:
 	}
 
 
+	/// Cutoff limits applied by every filter, as a fraction of the sample rate
+	/// (upper) and in Hz (lower).
+	static constexpr float MaxFrequencyRatio = 0.499f;
+	static constexpr float MinFrequency = 1.0f;
+
 protected:
 	static inline float clampFrequency(float freq, float sampleRate)
 	{
+		// Cookbook biquads degenerate at both ends of the range: a cutoff at 0 Hz
+		// puts a double pole on z=1, and a cutoff at Nyquist puts one on z=-1
+		// (in float arithmetic sin(w0) can even be negative there, which makes
+		// the low-pass poles slightly unstable). Keep the cutoff strictly inside.
+		if (!(sampleRate > 0.0f) || !std::isfinite(sampleRate)) { return 0.0f; }
+		const float maxFreq = sampleRate * MaxFrequencyRatio;
+		const float minFreq = std::min(MinFrequency, maxFreq);
 		// std::clamp returns NaN unchanged, and a NaN frequency would make
-		// the non-peak filters compute NaN coefficients; use 0 Hz instead
-		if (std::isnan(freq)) { return 0.0f; }
-		return std::clamp(freq, 0.0f, std::max(sampleRate, 0.0f) * 0.5f);
+		// the non-peak filters compute NaN coefficients; use the floor instead
+		if (std::isnan(freq)) { return minFreq; }
+		return std::clamp(freq, minFreq, maxFreq);
 	}
 
 	///
