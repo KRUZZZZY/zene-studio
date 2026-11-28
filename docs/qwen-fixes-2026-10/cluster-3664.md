@@ -76,3 +76,14 @@ None.
   (local TSan unavailable): all construction/destruction happens on the GUI thread.
 - Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
 - Gates: see "Gates (step 5): BLOCKED" above; the submit check's own gates line fails for the same guard refusal.
+
+## Round 2
+
+The round-1 manifest was refused because the screenshot artifact carried extra `command`/`exit` fields; the schema
+allows only `kind`, `path` and `sha256` there. The manifest is rewritten (`3664.r2/logs/proof.json`). The product code is unchanged
+since round 1 (commit 4ac4ff4e47). I re-ran the GUI harness against the current `build/zene`:
+`python3 -I 3664.r2/logs/tuner_gui_driver.py build/zene 3664.r2/logs > gui-harness.log 2>&1` EXIT=0; screenshot
+`tuner-open.png` sha256 c50f76575085fd1baee54ef83bd3735c64f6b91b3f658962c29fb6a5f2735f26.
+Gates were re-tried: `feature_check.py <worktree> > 3664.r2/logs/gates.log 2>&1` EXIT=1, the same bunny-guard refusal of its
+baseline `git checkout --detach` (still BLOCKED; not worked around). The red/green runs above were not repeated: they were run in round 1
+(logs in `3664.r1/logs`) on the same product code.
