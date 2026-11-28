@@ -1209,6 +1209,9 @@ set(LMMS_TESTS
 	# board card #708: the schedule clock's PURE half - the boundary grid, the
 	# registry's typed refusals and the livecode.* A16 rows, no audio device.
 	src/core/ScriptClockTest.cpp
+	# cluster new-p14-288: one livecode poll's hook work is bounded and fair - a poll stops at its
+	# instruction budget, the fires it cannot afford stay owed, and a heavy schedule cannot starve the ones after it.
+	src/core/ScriptClockPollBudgetTest.cpp
 	# CODE-6: the Lua MEMORY budget beside the instruction budget. The same
 	# script completes under the shipping cap and is refused, typed, under one
 	# it cannot fit in - the pair is the proof, because a refusal on its own is
@@ -9586,6 +9589,9 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	# The grid test opens no audio device but builds a QApplication: offscreen,
 	# the same property the engine QTests carry.
 	set_tests_properties(ScriptClockTest PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	)
+	set_tests_properties(ScriptClockPollBudgetTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	)
 else()

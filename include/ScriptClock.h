@@ -137,7 +137,8 @@ struct ScriptSchedule
 	quint64 fires = 0;          //!< dispatches that completed (Ok or an error)
 	quint64 errors = 0;         //!< dispatches that failed
 	quint64 budgetExceeded = 0; //!< failures whose message is the typed budget bound
-	quint64 pollBudgetSkips = 0; //!< fires dropped because the poll's work budget was spent
+	quint64 pollBudgetSkips = 0; //!< fires dropped because the schedule already owed MaxPendingFires
+	int pending = 0;            //!< fires owed: crossed but not yet run (at most MaxPendingFires)
 	qint64 lastFirePos = -1;    //!< play-head ticks when the slot fired last
 	QString lastError;          //!< the last failure, logs folded in
 	QString lastErrorKind;      //!< "budget" | "script" | ""
@@ -169,10 +170,15 @@ public:
 	//! poll has run this much it dispatches nothing more, so the synchronous
 	//! work of one poll is bounded by this plus the budget of the run that
 	//! crossed it - not by schedules x CrossCap x budget. The first fire of a
-	//! poll always runs (a single schedule may legitimately need more); the
-	//! fires left over are dropped, counted per schedule as poll_budget_skips,
-	//! and every schedule stays armed for the next boundary.
+	//! poll always runs (a single schedule may legitimately need more). The
+	//! fires a poll could not afford stay OWED (pending) and run on the
+	//! following polls; the next poll resumes with the schedule after the last
+	//! one served (round robin), so a heavy schedule cannot starve the ones
+	//! after it. A schedule owes at most MaxPendingFires; crossings beyond that
+	//! are counted as poll_budget_skips.
 	static constexpr quint64 PollInstructionBudget = 10000000;
+	//! The most fires one schedule may owe at once.
+	static constexpr int MaxPendingFires = ScriptClockGrid::CrossCap;
 
 	//! Never destroyed (the MidiClock singleton's argument): command handlers,
 	//! the timer and tests reach it for the process's life.
@@ -213,8 +219,17 @@ private:
 	//! Anchor the grid to the live transport without emitting an edge, so the
 	//! first poll after polling starts or resumes fires nothing stale.
 	void primeGrid();
-	void fireHook(const QString& hook, int count, qint64 pos);
-	void runEntry(ScriptSchedule& entry, int count, qint64 pos);
+	//! Add \a count crossed boundaries to every schedule on \a hook, up to
+	//! MaxPendingFires owed each; the excess is counted as poll_budget_skips.
+	void queueHook(const QString& hook, int count);
+	//! Indices of m_schedules in dispatch order: transport, then bar, then beat,
+	//! registry order within each.
+	std::vector<std::size_t> dispatchOrder() const;
+	//! Run up to \a count fires of \a entry while the poll budget lasts; returns
+	//! how many were consumed (a Busy-skipped fire counts as consumed).
+	int runEntry(ScriptSchedule& entry, int count, qint64 pos);
+	//! Run the owed fires, resuming at m_cursor, until the poll budget is spent.
+	void drainPending(qint64 pos);
 	//! Parse-only check on a scratch state; no code runs and no engine is touched.
 	static bool parses(const QString& source, QString* error);
 
@@ -227,6 +242,7 @@ private:
 	quint64 m_coalesced = 0;
 	//! Instructions the current poll has run so far (PollInstructionBudget).
 	quint64 m_pollSpent = 0;
+	std::size_t m_cursor = 0; //!< position in the dispatch order the next poll resumes from
 
 	// The last observation, for stateJson (the grid holds the grid side).
 	bool m_playing = false;

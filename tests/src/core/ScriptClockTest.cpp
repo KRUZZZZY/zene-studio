@@ -181,14 +181,6 @@ private slots:
 	//! the raw run error, while the folded lastError still shows the log line.
 	void aLogLineCannotMasqueradeAsABudgetFailure();
 
-	//! One poll that crosses CrossCap bars used to run every schedule once per
-	//! crossed boundary, synchronously, so schedules x CrossCap x budget of Lua
-	//! ran on the timer thread in a single tick. Pinned: a poll still runs its
-	//! first fire, never errors on a legal fire, does not run all 16 fires of 4
-	//! heavy schedules, reports the dropped ones as poll_budget_skips, and still
-	//! fires a single schedule whose one fire alone exceeds any per-poll cap.
-	void onePollBoundsHookWorkAcrossSchedules();
-
 	//! The contract table classes the group's three ids the way the card
 	//! demands: two snapshots with their inverse named, one read that mutates
 	//! nothing. Read out of the table itself, not restated from this file.
@@ -549,109 +541,6 @@ void ScriptClockTest::aLogLineCannotMasqueradeAsABudgetFailure()
 
 	song->stop();
 	QVERIFY2(clock.removeSchedule(QStringLiteral("lc-t-masq"), &error), qPrintable(error));
-}
-
-void ScriptClockTest::onePollBoundsHookWorkAcrossSchedules()
-{
-	Song* song = Engine::getSong();
-	QVERIFY(song != nullptr);
-	ScriptClock& clock = ScriptClock::instance();
-	QString error;
-	QCOMPARE(clock.scheduleCount(), 0);
-
-	const int scheduleTotal = 4;
-	QStringList ids;
-	for (int index = 0; index < scheduleTotal; ++index)
-	{
-		const QString id = QStringLiteral("lc-t-poll-%1").arg(index);
-		ids.append(id);
-		error.clear();
-		// About 4M Lua instructions per fire, legal under its own 8M budget.
-		QVERIFY2(clock.setSchedule(id, QStringLiteral("for i = 1, 4000000 do end"),
-			QStringLiteral("bar"), 8000000, &error), qPrintable(error));
-	}
-
-	// Anchor the grid; this poll fires nothing.
-	song->playSong();
-	clock.pollOnce();
-
-	const auto runsAndErrors = [&clock](const QStringList& which, int& runs, int& errors, int& skips)
-	{
-		runs = 0;
-		errors = 0;
-		skips = 0;
-		const QJsonObject state = clock.stateJson();
-		for (const QString& id : which)
-		{
-			const QJsonObject one = entryFor(state, id);
-			// `fires` counts every completed dispatch, the failed ones included.
-			runs += one.value(QStringLiteral("fires")).toInt();
-			errors += one.value(QStringLiteral("errors")).toInt();
-			skips += one.value(QStringLiteral("poll_budget_skips")).toInt();
-		}
-	};
-	const auto busySkips = [&clock]()
-	{
-		return clock.stateJson().value(QStringLiteral("counters")).toObject()
-			.value(QStringLiteral("busy_skips")).toInt();
-	};
-
-	int runsBefore = 0;
-	int errorsBefore = 0;
-	int skipsBefore = 0;
-	runsAndErrors(ids, runsBefore, errorsBefore, skipsBefore);
-	const int busyBefore = busySkips();
-
-	// Cross exactly CrossCap bars: demand is 4 schedules x 4 boundaries = 16 fires.
-	song->setPlayPos(song->getPlayPos().getTicks() + song->ticksPerBar() * ScriptClockGrid::CrossCap);
-	clock.pollOnce();
-
-	int runsAfter = 0;
-	int errorsAfter = 0;
-	int skipsAfter = 0;
-	runsAndErrors(ids, runsAfter, errorsAfter, skipsAfter);
-	const int runs = runsAfter - runsBefore;
-	const int errorsDelta = errorsAfter - errorsBefore;
-	const int skips = skipsAfter - skipsBefore;
-	const int busyDelta = busySkips() - busyBefore;
-
-	// Clean up before asserting so a failure cannot leak schedules into later tests.
-	song->stop();
-	for (const QString& id : ids)
-	{
-		error.clear();
-		QVERIFY2(clock.removeSchedule(id, &error), qPrintable(error));
-	}
-
-	const int demand = scheduleTotal * ScriptClockGrid::CrossCap;
-	QVERIFY2(runs >= 1, "the first fire of a poll always runs");
-	QCOMPARE(errorsDelta, 0);
-	QVERIFY2(runs < demand,
-		"one poll must not run every crossed boundary of every schedule synchronously");
-	QVERIFY2(skips > 0, "the fires a poll drops must be reported as poll_budget_skips");
-	QCOMPARE(runs + skips + busyDelta, demand);
-
-	// Guard: one schedule whose single fire exceeds any per-poll cap must still fire.
-	QVERIFY2(clock.setSchedule(QStringLiteral("lc-t-poll-heavy"),
-		QStringLiteral("for i = 1, 11000000 do end"), QStringLiteral("bar"), 20000000, &error),
-		qPrintable(error));
-	song->playSong();
-	clock.pollOnce();
-
-	// The schedule is new, so its counters are absolute.
-	song->setPlayPos(song->getPlayPos().getTicks() + song->ticksPerBar());
-	clock.pollOnce();
-
-	const QJsonObject heavyEntry = entryFor(clock.stateJson(), QStringLiteral("lc-t-poll-heavy"));
-	const int heavyFires = heavyEntry.value(QStringLiteral("fires")).toInt();
-	const int heavyErrors = heavyEntry.value(QStringLiteral("errors")).toInt();
-
-	song->stop();
-	error.clear();
-	QVERIFY2(clock.removeSchedule(QStringLiteral("lc-t-poll-heavy"), &error), qPrintable(error));
-
-	QCOMPARE(heavyFires, 1);
-	QCOMPARE(heavyErrors, 0);
 }
 
 void ScriptClockTest::registryCountIsBounded()

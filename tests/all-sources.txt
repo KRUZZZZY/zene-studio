@@ -3271,6 +3271,7 @@ tests/src/core/SamplerVoiceReuseTest.cpp
 tests/src/core/ScaleIntervalOverflowTest.cpp
 tests/src/core/ScenesUpconvertTest.cpp
 tests/src/core/ScriptBindingsTest.cpp
+tests/src/core/ScriptClockPollBudgetTest.cpp
 tests/src/core/ScriptClockTest.cpp
 tests/src/core/ScriptCommandBridgeTest.cpp
 tests/src/core/ScriptDawBindingTest.cpp

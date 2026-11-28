@@ -369,7 +369,7 @@ QString ScriptClock::newScheduleId()
 	return id;
 }
 
-void ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
+int ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
 {
 	ScriptEngine* engine = ScriptEngine::instance();
 	// The budget is per fire, applied and put back the way script.run applies
@@ -380,13 +380,9 @@ void ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
 	{
 		engine->setInstructionBudget(static_cast<quint64>(entry.budget));
 	}
-	for (int fired = 0; fired < count; ++fired)
+	int fired = 0;
+	for (; fired < count && m_pollSpent < PollInstructionBudget; ++fired)
 	{
-		if (m_pollSpent >= PollInstructionBudget)
-		{
-			entry.pollBudgetSkips += static_cast<quint64>(count - fired);
-			break;
-		}
 		QString error;
 		const ScriptEngine::RunResult result = engine->runString(entry.source, &error,
 			QStringLiteral("=(livecode:%1)").arg(entry.id));
@@ -412,14 +408,62 @@ void ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
 		if (entry.lastErrorKind == QLatin1String("budget")) { entry.budgetExceeded++; }
 	}
 	if (entry.budget > 0) { engine->setInstructionBudget(previous); }
+	return fired;
 }
 
-void ScriptClock::fireHook(const QString& hook, int count, qint64 pos)
+void ScriptClock::queueHook(const QString& hook, int count)
 {
 	for (ScriptSchedule& entry : m_schedules)
 	{
-		if (entry.hook == hook) { runEntry(entry, count, pos); }
+		if (entry.hook != hook) { continue; }
+		const int queued = std::min(count, MaxPendingFires - entry.pending);
+		entry.pending += queued;
+		entry.pollBudgetSkips += static_cast<quint64>(count - queued);
 	}
+}
+
+std::vector<std::size_t> ScriptClock::dispatchOrder() const
+{
+	std::vector<std::size_t> order;
+	order.reserve(m_schedules.size());
+	for (const char* hook : {HookTransport, HookBar, HookBeat})
+	{
+		const QString name = QString::fromLatin1(hook);
+		for (std::size_t index = 0; index < m_schedules.size(); ++index)
+		{
+			if (m_schedules[index].hook == name) { order.push_back(index); }
+		}
+	}
+	return order;
+}
+
+void ScriptClock::drainPending(qint64 pos)
+{
+	const std::vector<std::size_t> order = dispatchOrder();
+	const std::size_t total = order.size();
+	if (total == 0)
+	{
+		m_cursor = 0;
+		return;
+	}
+	for (std::size_t step = 0; step < total; ++step)
+	{
+		const std::size_t slot = (m_cursor + step) % total;
+		ScriptSchedule& entry = m_schedules[order[slot]];
+		if (entry.pending == 0) { continue; }
+		if (m_pollSpent >= PollInstructionBudget)
+		{
+			m_cursor = slot;
+			return;
+		}
+		entry.pending -= runEntry(entry, entry.pending, pos);
+		if (entry.pending > 0)
+		{
+			m_cursor = (slot + 1) % total;
+			return;
+		}
+	}
+	m_cursor = 0;
 }
 
 void ScriptClock::pollOnce()
@@ -445,11 +489,12 @@ void ScriptClock::pollOnce()
 
 	if (events.playEdge || events.stopEdge)
 	{
-		fireHook(QString::fromLatin1(HookTransport),
-			(events.playEdge ? 1 : 0) + (events.stopEdge ? 1 : 0), pos);
+		queueHook(QString::fromLatin1(HookTransport),
+			(events.playEdge ? 1 : 0) + (events.stopEdge ? 1 : 0));
 	}
-	if (events.bars > 0) { fireHook(QString::fromLatin1(HookBar), events.bars, pos); }
-	if (events.beats > 0) { fireHook(QString::fromLatin1(HookBeat), events.beats, pos); }
+	if (events.bars > 0) { queueHook(QString::fromLatin1(HookBar), events.bars); }
+	if (events.beats > 0) { queueHook(QString::fromLatin1(HookBeat), events.beats); }
+	drainPending(pos);
 }
 
 QJsonObject ScriptClock::stateJson() const
@@ -479,6 +524,7 @@ QJsonObject ScriptClock::stateJson() const
 		one.insert(QStringLiteral("errors"), static_cast<qint64>(entry.errors));
 		one.insert(QStringLiteral("budget_exceeded"), static_cast<qint64>(entry.budgetExceeded));
 		one.insert(QStringLiteral("poll_budget_skips"), static_cast<qint64>(entry.pollBudgetSkips));
+		one.insert(QStringLiteral("pending_fires"), entry.pending);
 		one.insert(QStringLiteral("last_fire_ticks"), entry.lastFirePos);
 		one.insert(QStringLiteral("last_error"), entry.lastError);
 		one.insert(QStringLiteral("last_error_kind"), entry.lastErrorKind);
