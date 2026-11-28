@@ -443,6 +443,24 @@ private slots:
 		QVERIFY(!headerEntry(header, QStringLiteral("project_tools")).value(QStringLiteral("overflowed")).toBool());
 	}
 
+	void destroyingTheHeaderWhileItsMenuIsOpenDoesNotDeleteTheMenuTwice()
+	{
+		auto* header = new ShellHeader;
+		header->resize(600, 40);
+		header->show();
+		bool sawMenu = false;
+		QTimer::singleShot(0, [&] {  // runs inside the menu's nested event loop
+			QPointer<QWidget> popup = QApplication::activePopupWidget();
+			sawMenu = !popup.isNull();
+			if (!sawMenu) { return; }
+			delete header;  // the menu may go with it; the event handler must not destroy it a second time
+			if (!popup.isNull()) { popup->close(); }
+		});
+		QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), header->mapToGlobal(QPoint(10, 10)));
+		QApplication::sendEvent(header, &event);
+		QVERIFY(sawMenu);  // reaching here at all: the old code aborted with a double free
+	}
+
 	void theStateReportsTheRegionsAndTheFooterFit()
 	{
 		World world;
