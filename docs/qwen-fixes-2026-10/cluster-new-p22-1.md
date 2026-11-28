@@ -106,8 +106,10 @@ subprocess.CalledProcessError: Command '['git', '-C', '.../gate-baselines/tree',
 ```
 
 I did not bypass the guard. I also could not fill the missing cache entry the way the gate would:
-`~/.local/share/zene-bunny-fix/qwen/gate-baselines` is mounted read-only in this lane (`OSError:
-[Errno 30] Read-only file system`, log `make_base_listings_attempt` output in this session). The
+the whole install is a read-only mount here —
+`touch ~/.local/share/zene-bunny-fix/qwen/gate-baselines/.write-probe` → EXIT=1
+`Read-only file system`, and `mount` reports `/dev/nvme0n1p2 on
+/home/kruzzzzy/.local/share/zene-bunny-fix type btrfs (ro,...)` (log `readonly-probe.log`). The
 same refusal is in a sibling lane's log
 (`/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-85.r2/logs/gates-1.log`), so this is an
 environment condition, not this change.
@@ -168,9 +170,10 @@ this report), so no ratchet item can be new in a file this branch changed.
 ## Other findings
 
 - `feature_check.py` cannot run for any lane in this environment: its base cache entry for
-  `23cd3568...` is missing and `gate-baselines` is read-only, while the git shim refuses its
-  internal `checkout --detach`. The sibling lane `new-p18-85` has the identical refusal
-  (`new-p18-85.r2/logs/gates-1.log`) and failed its pre-submit check on it.
+  `23cd3568...` is missing, `~/.local/share/zene-bunny-fix` is mounted read-only
+  (`readonly-probe.log`), and the git shim refuses its internal `checkout --detach`. The sibling
+  lane `new-p18-85` has the identical refusal (`new-p18-85.r2/logs/gates-1.log`) and failed its
+  pre-submit check on it.
 - `ClipEdits` exposes `envelope`/`envelopeCount` as public fields and `Clip::setClipEdits`
   (`include/Clip.h:177`) assigns them without validation; the `0..MaxGainPoints` invariant is
   maintained by the four writers, not by the type. That is a robustness observation, not this
