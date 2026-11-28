@@ -206,13 +206,29 @@ LMMS_EXPORT bool stemWriteWavFile(const QString& path,
 /*! Writes the four stems of \a stems into \a directory as `<stem>.wav`, as ONE
  *  set: either all four files are replaced or none is. A failed write (a full
  *  disk on the third stem, say) leaves every file of an earlier generation as it
- *  was and no staging file behind. The directory must already exist. False with a
- *  typed message on any failure.
+ *  was and no staging file behind. The staging and backup files use names that are
+ *  free when chosen (`<stem>.wav.staging`, `<stem>.wav.previous`, then `-1`, `-2`...),
+ *  so a file of the user's with such a name is never overwritten or removed. The
+ *  directory must already exist. False with a typed message on any failure.
  */
 LMMS_EXPORT bool stemWriteStemSet(const StemSet& stems,
 	int sampleRate,
 	const QString& directory,
 	QString* error);
+
+/*! A test seam for stemWriteStemSet(): the file operations it performs, so a test
+ *  can make the Nth rename or write fail the way a full disk would. A null member
+ *  means the real operation. Not for production use; the control handlers run on one
+ *  thread, so the seam is not synchronised.
+ */
+struct StemSetFileOps
+{
+	bool (*rename)(const QString& from, const QString& to) = nullptr;
+	bool (*write)(const QString& path, const SampleBuffer& buffer, int sampleRate, QString* error) = nullptr;
+};
+
+//! Installs \a ops (default-constructed = the real operations) and returns the previous ones.
+LMMS_EXPORT StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops);
 
 //! Lowercase hex SHA-256 of \a path; empty when it cannot be read. The result
 //! verb reports this per stem, so a caller can verify the file it got.

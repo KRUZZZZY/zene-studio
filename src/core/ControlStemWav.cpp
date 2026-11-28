@@ -149,6 +149,19 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 namespace
 {
 
+StemSetFileOps g_fileOps;
+
+bool renameFile(const QString& from, const QString& to)
+{
+	return g_fileOps.rename != nullptr ? g_fileOps.rename(from, to) : QFile::rename(from, to);
+}
+
+bool writeStem(const QString& path, const SampleBuffer& buffer, int sampleRate, QString* error)
+{
+	return g_fileOps.write != nullptr ? g_fileOps.write(path, buffer, sampleRate, error)
+									  : stemWriteWavFile(path, buffer, sampleRate, error);
+}
+
 const char* const kStagingSuffix = ".staging";
 const char* const kPreviousSuffix = ".previous";
 
@@ -195,7 +208,7 @@ bool stageSet(const StemSet& stems, const QStringList& finals, int sampleRate, Q
 	for (int i = 0; i < NumStems; ++i)
 	{
 		const QString staging = finals.at(i) + QLatin1String(kStagingSuffix);
-		if (!stemWriteWavFile(staging, *stems[static_cast<size_t>(i)], sampleRate, error))
+		if (!writeStem(staging, *stems[static_cast<size_t>(i)], sampleRate, error))
 		{
 			removeWithSuffix(finals, kStagingSuffix);
 			return false;
@@ -212,7 +225,7 @@ void restoreOne(const QString& path, bool published)
 	if (QFileInfo::exists(previous))
 	{
 		QFile::remove(path);
-		QFile::rename(previous, path);
+		renameFile(previous, path);
 	}
 	else if (published)
 	{
@@ -232,12 +245,12 @@ void rollBackPublished(const QStringList& finals, int failed)
 //! Moves stem \a i's staged file over its final name, keeping what was there as a backup.
 bool publishOne(const QString& path, QString* error)
 {
-	if (QFileInfo::exists(path) && !QFile::rename(path, path + QLatin1String(kPreviousSuffix)))
+	if (QFileInfo::exists(path) && !renameFile(path, path + QLatin1String(kPreviousSuffix)))
 	{
 		*error = QStringLiteral("cannot replace %1").arg(path);
 		return false;
 	}
-	if (!QFile::rename(path + QLatin1String(kStagingSuffix), path))
+	if (!renameFile(path + QLatin1String(kStagingSuffix), path))
 	{
 		*error = QStringLiteral("cannot publish %1").arg(path);
 		return false;
@@ -246,6 +259,13 @@ bool publishOne(const QString& path, QString* error)
 }
 
 } // namespace
+
+StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops)
+{
+	const StemSetFileOps previous = g_fileOps;
+	g_fileOps = ops;
+	return previous;
+}
 
 bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
 {
