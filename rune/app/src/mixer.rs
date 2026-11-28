@@ -82,11 +82,10 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         .child(el().absolute(4.0, zero).size(18.0, 1.0).fill(t.text_faint))
         .child(el().absolute(2.0, (1.0 - p) * travel).size(22.0, THUMB_H).radius(3.0).fill(t.text_dim).border(1.0, t.bg)
             .child(el().absolute(3.0, THUMB_H / 2.0 - 1.0).size(16.0, 2.0).fill(t.bg)))
-        .on_step(move |s: &mut App, steps: i32, tx: &mut Tx| {
-            // Arrows: 1 dB a step; Shift: 0.1 dB (the contract's fine control, not the only path).
-            let k = if tx.mods().shift { 0.1 } else { 1.0 };
+        .on_step(move |s: &mut App, steps: i32, _tx: &mut Tx| {
+            // Arrows: 1 dB a step (fine values: Shift-drag or the typed entry).
             let db = s.project.track(id).map_or(0.0, |t| t.volume_db);
-            let next = if db <= -60.0 && steps > 0 { -59.0 } else { ((db + steps as f32 * k) * 10.0).round() / 10.0 };
+            let next = if db <= -60.0 && steps > 0 { -59.0 } else { ((db + steps as f32) * 10.0).round() / 10.0 };
             s.run(Command::SetVolume(id, next.clamp(-60.0, 6.0)));
         })
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
@@ -120,10 +119,9 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         .child(el().absolute(0.0, 5.0).size(56.0, 4.0).radius(2.0).fill(t.bg).border(1.0, t.line))
         .child(el().absolute(27.5, 3.0).size(1.0, 8.0).fill(t.text_faint))
         .child(el().absolute(28.0 + tr.pan * 25.0 - 3.0, 2.0).size(6.0, 10.0).radius(2.0).fill(t.text_dim))
-        .on_step(move |s: &mut App, steps: i32, tx: &mut Tx| {
-            let k = if tx.mods().shift { 0.01 } else { 0.05 };
+        .on_step(move |s: &mut App, steps: i32, _tx: &mut Tx| {
             let pan = s.project.track(id).map_or(0.0, |t| t.pan);
-            s.run(Command::SetPan(id, ((pan + steps as f32 * k) * 100.0).round() / 100.0));
+            s.run(Command::SetPan(id, ((pan + steps as f32 * 0.05).clamp(-1.0, 1.0) * 100.0).round() / 100.0));
         })
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
             match d.phase {
@@ -190,7 +188,7 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
             .cursor(Cursor::Pointer).on_press(move |s: &mut App| s.run(Command::SelectTrack(id))))
         .child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")))
         .child(label(if by_solo { "SOLO-MUTED".to_string() } else { format!("{kind}{fx}") }, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(STRIP_W - 6.0).key(format!("strip-kind-{id}")))
-        .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (Shift: 0.1 dB); type a value in the inspector")))
+        .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))
         .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")))
         .child(toggles)
         .child(row().center_y().gap(3.0).child(icon(&icons::ARROW_RIGHT, 10.0).color(t.text_faint)).child(label(out, T_SMALL, t.text_dim).truncate().max_w(STRIP_W - 22.0)));

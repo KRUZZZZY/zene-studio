@@ -62,6 +62,8 @@ mod wave_tests;
 mod perf_tests;
 #[cfg(test)]
 mod transport_tests;
+#[cfg(test)]
+mod mixer_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
 #[cfg(all(test, unix))]

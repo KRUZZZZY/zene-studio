@@ -106,7 +106,11 @@ pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
         }
     }
     let owned = |ch: &str| Some(ch) != master.as_deref() && users.get(ch).copied() == Some(1) && v.channel(ch).is_some();
-    let strip_of = |ch: &str| CH_BASE + id_number(ch).unwrap_or(0);
+    // A channel the engine has not named yet (`~<local>`) keeps its local id, clear of every other.
+    let strip_of = |ch: &str| match ch.strip_prefix('~') {
+        Some(n) => n.parse().unwrap_or(0),
+        None => CH_BASE + id_number(ch).unwrap_or(0),
+    };
     // Where a channel sends, as a strip id (`None`: the master).
     let feeds = |ch: &str| v.channel(ch).and_then(|c| c.sends.first()).filter(|to| Some(to.as_str()) != master.as_deref()).map(|to| strip_of(to));
 
