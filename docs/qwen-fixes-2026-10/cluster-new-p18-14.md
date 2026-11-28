@@ -216,6 +216,15 @@ is no undo step and no `ControlCommandsSnapshot` change.
 **8. GUI.** No GUI file changed; there is no user-facing control for this behaviour, so
 there is no GUI harness run and no screenshot to attach.
 
+**9. Completion check.** `submit_check.py … new-p18-14` (`submit-check-1.log`) EXIT=1 with
+`PASS` on commits, clean tree, report, tests, and one `FAIL` — `gates (feature_check.py)`,
+which is the environmental refusal item 6 describes (the check re-runs the same script). All
+five ASK items are answered above (1-5). The FAIL cannot be cleared from this lane: the gate
+needs to write `gate-baselines/<base>.json` and that directory is read-only here, while the
+missing baseline would require the `--detach` checkout the lane's git shim refuses. The
+eight gates themselves were run individually and all exit 0; the fix and its red/green proof
+do not depend on that table.
+
 ## Other findings
 
 - `lizard` is not installed for the system python on this box and PEP 668 refuses
