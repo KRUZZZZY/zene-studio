@@ -219,7 +219,8 @@ construction, not by timing.
 
 ## Completion check
 
-`python3 .../qwen/submit_check.py <worktree> 5218` (`submit-check-1.log`, EXIT 1):
+Round 2 (`.../runs/5218.r2/logs/submit-check-1.log`, EXIT 1) - identical to round 1 apart
+from the rework, which the check does not flag:
 
 ```
 PASS  commits on the branch
@@ -234,6 +235,10 @@ The one FAIL is the item answered in Self-check 6: `feature_check.py` itself is 
 the session guard and crashes before printing its table, so `submit_check.py` has no table
 to read. Its eight gates were run individually and all pass. Nothing in the repo is left
 red by this change.
+
+The external check that sent round 1 back (a `QSKIP` added by the new VST3 test) no longer
+has anything to match: the skip is gone and the net test diff carries no skip, expected
+failure or platform guard (Self-check 8).
 
 ## Other findings
 
