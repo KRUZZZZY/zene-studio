@@ -158,6 +158,12 @@ reason), `docs/A16-REVERSIBILITY.md:39-41`, `:132-136`, `:163` (the contract), a
 
 ## Other findings
 
+- `render.render` passes the caller's `out` straight to the render child and has no "the file
+  already exists" gate (`src/core/ControlCommandsProject.cpp` has no `overwrite` or
+  `already exists` branch; the child writes `out` in place), while its sibling `render.sections`
+  refuses the whole batch when a target exists (`src/core/ControlCommandsRenderSections.cpp:280-285`).
+  That is an overwrite-gate question, not this finding (the contract assigns the overwrite decision
+  to the caller: `ControlReversibilityTablePassive.cpp:215-216`), and it needs its own verdict.
 - `control.commands_list` publishes only the boolean `mutating`, not the A16 class
   (`src/core/ControlRegistry.cpp:677`), so an agent that wants the honest class of a `not_mutating`
   command must read the contract table or the docs. That is a metadata improvement, not this bug,
