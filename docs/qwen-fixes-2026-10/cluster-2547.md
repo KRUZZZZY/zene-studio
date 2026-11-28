@@ -39,7 +39,19 @@ individually; they are part of the passing `SmfInterchangeTest` executable.
 
 ## Self-check
 
-- Verdict has evidence: file:line citations above and a passing test run (test-1.log).
-- No product code changed, so no registration, realtime, undo or command-count impact.
+- Regression test fails without / passes with the fix: not applicable, ALREADY-FIXED, no product change. The existing tests pass (EXIT=0, above).
+- Deterministic: the tests use fixed tick values written to a map and a temp directory; no clocks, sleeps or threads.
+- Complete at the cause: `src/core/SmfInterchange.cpp:216-263` covers the only caller of the widening (`trackBody`); the one other
+  `writeConductorTrack` caller is `src/core/ControlCommandsInterchange.cpp:254`, which only passes the map. The sibling wrap in
+  `plugins/MidiExport/MidiExport.cpp` is listed under Other findings.
+- No collateral damage: nothing changed.
+- Verdict evidence: `src/core/SmfInterchange.cpp:218-238` and `:256-263`, plus `tests/src/core/SmfInterchangeTest.cpp:368,425`.
+
+## Gate step: BLOCKED
+
+`python3 .../feature_check.py <worktree>` exited 1 (`log gates-1.log`): its baseline step runs
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, and the session's bunny-guard refused that command
+("not allowed in a Bunny lane", exit 97). I did not work around it. No product file changed, so no gate input changed;
+`submit_check.py` therefore reports FAIL on `gates (feature_check.py)` only, all other items PASS.
 
 Delegation: Haiku built `SmfInterchangeTest` and ran it under ctest, reporting both exit codes; I read the code and wrote the report myself.
