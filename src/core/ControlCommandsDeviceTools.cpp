@@ -118,7 +118,8 @@ bool readCrossovers(const QJsonObject& args, RackSplit* split, ControlResult* er
 	for (const QJsonValue& value : values)
 	{
 		const double hz = value.toDouble(-1.0);
-		if (!value.isDouble() || hz < RackSplit::MinCrossoverHz || hz > RackSplit::MaxCrossoverHz)
+		// NaN compares false against every bound, so the range test alone lets it through.
+		if (!value.isDouble() || !std::isfinite(hz) || hz < RackSplit::MinCrossoverHz || hz > RackSplit::MaxCrossoverHz)
 		{
 			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("a crossover is a frequency in Hz between %1 and %2").arg(static_cast<double>(RackSplit::MinCrossoverHz)).arg(static_cast<double>(RackSplit::MaxCrossoverHz)));

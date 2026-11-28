@@ -87,7 +87,9 @@ void RackSplit::load(const QDomElement& rack)
 	{
 		bool ok = false;
 		const float hz = value.toFloat(&ok);
-		if (!ok || crossoverCount >= MaxBands - 1) { continue; }
+		// Qt reads "nan" as a NaN float, and a NaN has no clamped value: clamp() passes it through to
+		// the filters, where it would turn every band's output into NaN. Drop it like unreadable text.
+		if (!ok || std::isnan(hz) || crossoverCount >= MaxBands - 1) { continue; }
 		crossovers[static_cast<std::size_t>(crossoverCount++)] = std::clamp(hz, MinCrossoverHz, MaxCrossoverHz);
 	}
 	std::sort(crossovers.begin(), crossovers.begin() + crossoverCount);
