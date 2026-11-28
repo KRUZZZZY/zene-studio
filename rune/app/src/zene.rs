@@ -141,6 +141,10 @@ pub struct ZeneEngine {
     mixer: crate::mixer_model::MixerView,
     /// (store version, catalogue version) the mixer facts were built from.
     mixer_built: (u64, u64),
+    /// During a gesture: each streamed fader or pan, when it was last sent and its value. A control
+    /// held still longer than the engine's 400 ms merge window would split the drag into several
+    /// engine undo steps, so its value is sent again (the same value: nothing changes but the run).
+    streamed: Vec<(Instant, Change)>,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -204,6 +208,7 @@ impl ZeneEngine {
             catalog: Default::default(),
             mixer: Default::default(),
             mixer_built: (u64::MAX, u64::MAX),
+            streamed: Vec::new(),
         };
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
         tele::spawn(sh, Pace::from_env(), telemetry);
@@ -286,6 +291,7 @@ impl ZeneEngine {
         if ui_live && !self.awaiting_load && self.store.phase() == Phase::Ready {
             let hold = self.in_gesture && !self.stream_clips;
             deferred = self.sync_now(&conn, ui, hold, self.in_gesture);
+            self.keep_run(&conn);
             self.history.pump(&mut self.store, &conn);
         }
         self.store.pump(&conn);
@@ -314,6 +320,11 @@ impl ZeneEngine {
         let deferred = s.deferred;
         self.shadow = next;
         for (id, c) in sent {
+            if coalesce && matches!(c, Change::ChannelVolume { .. } | Change::ChannelPan { .. }) {
+                let same = |x: &Change| std::mem::discriminant(x) == std::mem::discriminant(&c) && x.echo() == c.echo();
+                self.streamed.retain(|(_, x)| !same(x));
+                self.streamed.push((Instant::now(), c.clone()));
+            }
             self.history.sent(id, c);
         }
         let mut log = self.log.lock().unwrap();
@@ -349,6 +360,26 @@ impl ZeneEngine {
         self.own_requests += (self.library.requests - before) as u32;
         self.catalog.start(conn);
         self.own_requests += 1;
+    }
+
+    /// A streamed control held still during a gesture: its value again before the engine's merge
+    /// window closes, so the whole drag stays one engine undo step (docs/UNDO-BOUNDS.md: 400 ms).
+    fn keep_run(&mut self, conn: &Connection) {
+        if !self.in_gesture {
+            self.streamed.clear();
+            return;
+        }
+        const RESEND: Duration = Duration::from_millis(250);
+        for i in 0..self.streamed.len() {
+            let (at, c) = self.streamed[i].clone();
+            if at.elapsed() < RESEND || self.store.pending(|x| x == &c || (std::mem::discriminant(x) == std::mem::discriminant(&c) && x.echo() == c.echo())) {
+                continue;
+            }
+            if let Ok(id) = self.store.send(conn, c.clone()) {
+                self.history.sent(id, c);
+                self.streamed[i].0 = Instant::now();
+            }
+        }
     }
 
     /// Rebuild the mixer facts when the store or the effect catalogue changed (not per frame).

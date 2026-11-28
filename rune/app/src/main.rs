@@ -70,6 +70,8 @@ mod real_sync_tests;
 mod real_transport_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_tests;
+#[cfg(all(test, unix))]
+mod real_mixer_tests;
 
 use std::time::Duration;
 

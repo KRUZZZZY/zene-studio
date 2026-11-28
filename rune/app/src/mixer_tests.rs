@@ -118,6 +118,15 @@ mod unix {
         for i in 1..=30 {
             r.rt.pointer_move(x, y - i as f32);
             r.frames(1);
+            if i == 15 {
+                // Held still past the engine's 400 ms merge window: the value is sent again so the
+                // drag stays one engine step.
+                let t0 = std::time::Instant::now();
+                while t0.elapsed() < std::time::Duration::from_millis(700) {
+                    r.frames(1);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
         }
         r.rt.pointer_up(x, y - 30.0);
         r.settle();
