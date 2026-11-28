@@ -1,8 +1,29 @@
-FIXED
+BLOCKED
 
 # Cluster new-p14-332: loading accepts composites larger than the playback snapshot
 
-new-p14-332: FIXED
+new-p14-332: BLOCKED. The bug is REAL, and the fix is committed (ecaf55713a) and proven: RED exits 8, GREEN exits 0, details below. Only the
+required gate step, `feature_check.py`, cannot complete from inside this lane.
+
+## Blocker (missing capability)
+
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` exits **1** (rerun this session,
+  `23-feature-check.log`). It fails before printing its table:
+  `bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2' is not allowed in a Bunny lane`
+  (`CalledProcessError ... returned non-zero exit status 97`). The script computes its ratchet baseline in a checkout
+  outside this worktree. The run rules forbid working around a refused command, so I did not hand-write the cache file
+  `gate-baselines/23cd3568d9....json`.
+- `tests/complexity-gate.sh --check` exits **2**: `complexity-gate: lizard is not installed — run: pip install lizard`
+  (`26-gate-complexity.log`).
+- What would unblock it: the owner pre-builds the baseline cache for base `23cd3568d9`, or allows the baseline checkout,
+  and installs `lizard`. Then rerun `feature_check.py` and `submit_check.py`.
+- Every other gate was rerun this session at HEAD 078028df16, directly in the worktree:
+  - `fork-sources-gate.sh` exited 0, `all-sources-reproduce.sh` 0, `no-upstream-regression-gate.sh` 0,
+    `scripted/check-namespace` 0, `no-tautology-gate.sh` 0, `doc-figures-gate.py` 0 (`26-gate-*.log`).
+  - `file-length-gate.sh --check` exited 0, with no REGRESSION line.
+- Fresh check at HEAD: `cmake --build build -j4 --target zene TakeLaneCompPlaybackTest TakeLaneTest` exited 0
+  (`24-build-head.log`). `ctest -R '^(TakeLaneCompPlaybackTest|TakeLaneTest)$' --output-on-failure` exited 0 with 2/2 passed
+  (`25-test-head.log`).
 
 ## Finding
 
