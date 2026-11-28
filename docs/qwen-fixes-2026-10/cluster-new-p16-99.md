@@ -1,4 +1,12 @@
-FIXED: an LCD float's update() cast the model's value to int unchecked, so NaN, an infinity or any value past 2^31 reached an undefined conversion and the field painted its result; it now shows the no-number text for a value it cannot show.
+FIXED
+
+# Cluster new-p16-99: an LCD float's update() cast values it cannot show
+
+`update()` converted the model's float value to `int` for the fractional display, and
+`LcdWidget::setValue(float)` converted it again, without checking finiteness or range: NaN, an
+infinity or any value past 2^31 reached an undefined conversion and the field painted its result
+(`-2147483648` on x86-64). Both now check first and paint the no-number text the rest of the
+interface uses, and every showable value renders exactly as before.
 
 ## Verdict: REAL
 
