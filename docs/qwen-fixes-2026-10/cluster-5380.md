@@ -46,6 +46,9 @@ so I reproduced the pre-fix reader by hand: `quint64 absolute` -> `quint32 absol
 - Collateral: no product code changed in this job; the 4.29-billion-tick control in
   `SmfInterchangeTest::anAbsoluteFileTickBeyondTheReaderRangeIsRefused` still reads back (passed in test-3.log).
 - Registration: nothing new added; no registration change needed.
+- Determinism: the test writes a fixed byte sequence (`longTrackFile()`, 17 x 0x0FFFFFFF deltas) to a temp file and reads it; no clocks, sleeps, threads or randomness.
+- Fix at the cause and complete: the accumulator type and its bound are the cause (`SmfInterchangeReader.cpp:324,334`); the writer-side sibling guard is `SmfInterchange.cpp:218`.
+- ALREADY-FIXED evidence: `SmfInterchangeReader.cpp:324` (quint64) and `:334-340` (refusal), `include/SmfInterchange.h:133`.
 - Tests gained no skips; no new function added.
 
 Delegation: Haiku ran the green build+ctest, the red build+ctest and the final green build+ctest
