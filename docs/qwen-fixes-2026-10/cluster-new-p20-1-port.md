@@ -134,11 +134,13 @@ lives in an existing suite: `cmake --build build --target JournalUnreadableSidec
 
 ## Gates
 
-`feature_check.py` printed one table, `RESULT: PASS`, exit **0**
-(`logs/gates-1.log`): `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
+`feature_check.py` printed one table twice: `RESULT: PASS`, exit **0** on the pre-commit
+state (`logs/gates-1.log`) and **0** again on the final committed state including this report
+(`logs/gates-2-final.log`): `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
 `check-namespace`, `no-tautology`, `doc-figures` all `exit 0`; `complexity` and `file-length`
 both "no new item in your files". A baseline run before any edit (`logs/gates-0-baseline.log`)
-was also `RESULT: PASS`.
+was also `RESULT: PASS`. `submit_check.py` printed `RESULT: PASS - submit` with no FAIL item,
+exit **0** (`logs/submit-2-final.log`, after the commit).
 
 ## Self-check
 
