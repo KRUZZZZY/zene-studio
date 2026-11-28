@@ -1240,6 +1240,9 @@ include/LayoutMenu.h
 include/LevelBar.h
 include/LibraryCommandMenus.h
 include/LinkAudioFollower.h
+# cluster new-p21-219 (2026-11): the TX copy loop lifted out of LinkAudioStream::sendFrames so the
+# regression can drive it with a scripted writer - the frames a partially accepted chunk loses.
+include/LinkAudioSend.h
 include/LinkAudioStream.h
 include/LinkPeerTransport.h
 include/LinkPhaseLock.h

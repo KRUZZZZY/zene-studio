@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <QFile>
@@ -58,6 +59,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "LinkAudioSend.h"
 #include "LinkAudioStream.h"
 #include "SampleFrame.h"
 // Naming the probe is what links it (tests/CMakeLists.txt); its operator new is the whole program's.
@@ -184,6 +186,13 @@ private slots:
 	 *  channel by channel instead - this pins that (the values themselves are pinned by
 	 *  loopbackExchangeIsSampleExact, which compares every sample of the round trip). */
 	void theFrameArrayIsNotReadAsAFlatFloatArray();
+
+	/*! The TX ring takes what fits and says how much it took (AudioRing::write). A chunk it
+	 *  accepted in part must be resent from the first frame it refused: advancing by the chunk
+	 *  instead loses the frames between the two, silently, and the peer plays a hole. The ring
+	 *  drains on the I/O thread, so a partial take at a chosen frame cannot be made without a
+	 *  race - the scripted writer is the seam (include/LinkAudioSend.h). */
+	void aPartiallyTakenChunkIsResentFromItsFirstRefusedFrame();
 
 	/*! The engine's sample rate changed (the audio device was switched): the frames queued for
 	 *  playback were captured at the old rate and must not be played at the new one. */
