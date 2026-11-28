@@ -43,6 +43,10 @@ struct Op {
     calls: u32,
     in_flight: Option<u64>,
     first_command: Option<String>,
+    /// Undo: the commands the step put in the engine's journal, as its events showed (Q050-512);
+    /// more exact than the accepted requests (a request answered as refused or as a no-op can
+    /// still have been journalled, and counting it short made an undo absorb an older step).
+    commands: Option<u32>,
 }
 
 #[derive(Default)]
@@ -109,7 +113,11 @@ impl History {
 
     /// The UI asked to undo (or redo) step `token` (0: a step this UI did not make).
     pub fn request(&mut self, token: u64, redo: bool, label: &str) {
-        self.queue.push_back(Op { token, redo, label: label.to_string(), want: None, done: 0, calls: 0, in_flight: None, first_command: None });
+        self.request_counted(token, redo, label, None);
+    }
+    /// As `request`, with the number of journal commands the step is known to hold.
+    pub fn request_counted(&mut self, token: u64, redo: bool, label: &str, commands: Option<u32>) {
+        self.queue.push_back(Op { token, redo, label: label.to_string(), want: None, done: 0, calls: 0, in_flight: None, first_command: None, commands });
     }
 
     pub fn name(&mut self, token: u64, label: &str) {
@@ -189,7 +197,7 @@ impl History {
             if op.want.is_none() {
                 let want = match (token, redo) {
                     (0, _) => 1,
-                    (_, false) => hints.len() as u32,
+                    (_, false) => op.commands.filter(|n| *n > 0).unwrap_or(hints.len() as u32),
                     (t, true) => self.steps.get(&t).map_or(0, |s| s.engine_steps),
                 };
                 self.queue.front_mut().unwrap().want = Some(want);

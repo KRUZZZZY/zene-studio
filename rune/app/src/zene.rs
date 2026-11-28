@@ -808,7 +808,8 @@ impl Engine for ZeneEngine {
     }
 
     fn journal(&mut self, token: u64, redo: bool, label: &str) {
-        self.history.request(token, redo, label);
+        let commands = if redo || token == 0 { None } else { self.journal.commands_of(token, &self.history) };
+        self.history.request_counted(token, redo, label, commands);
     }
 
     fn name_step(&mut self, token: u64, label: &str) {

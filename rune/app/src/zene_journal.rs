@@ -160,6 +160,10 @@ pub fn humanize(cmd: &str) -> String {
     if known.is_empty() { cmd.to_string() } else { known.to_string() }
 }
 
+fn pending_unconfirmed(own_top: Option<u64>, history: &History, j: &Journal) -> bool {
+    own_top.is_some_and(|t| history.unconfirmed(t, |id| j.was_seen(id)))
+}
+
 impl Journal {
     /// A request this UI sent as an edit (its events will name it).
     pub fn sent(&mut self, id: u64, cmd: &str, args: &Value) {
@@ -359,6 +363,14 @@ impl Journal {
         true
     }
 
+    /// The journal commands this UI's step `token` holds, as its events showed (undo side).
+    pub fn commands_of(&self, token: u64, history: &History) -> Option<u32> {
+        self.stack.iter().rev().find(|e| Self::own_token(e, history) == Some(token)).and_then(|e| match &e.what {
+            What::Own(r) => Some(r.len() as u32),
+            _ => None,
+        })
+    }
+
     /// The engine's counts are the authority, but they may run ahead of the events still to come,
     /// so the mirror drops only what the engine says it dropped: the oldest steps its bound evicted,
     /// and the redo steps when it has none.
@@ -403,10 +415,14 @@ impl Journal {
             return match self.stack.last() {
                 Some(e) if e.what == What::Save => UndoTarget::Blocked(Self::blocked(e)),
                 _ if !d.can_undo => UndoTarget::Nothing,
-                Some(e) => match Self::own_token(e, history) {
+                // This UI's own steps (and its seeks) are unwound by its own step bookkeeping, as
+                // since Q050-509, so an undo and its redo stay symmetric; only another
+                // connection's step goes one engine step at a time.
+                Some(e) if matches!(e.what, What::Own(_) | What::Seek) => match own_top.or_else(|| Self::own_token(e, history)) {
                     Some(t) => UndoTarget::Own(t),
-                    None => UndoTarget::Engine(if e.label.is_empty() { humanize(&e.cmd) } else { e.label.clone() }),
+                    None => UndoTarget::Engine(e.label.clone()),
                 },
+                Some(e) => UndoTarget::Engine(if e.label.is_empty() { humanize(&e.cmd) } else { e.label.clone() }),
                 None => UndoTarget::Engine("the engine's last step".into()),
             };
         }
@@ -414,10 +430,11 @@ impl Journal {
             return UndoTarget::Nothing;
         }
         match self.redo.last() {
-            Some(e) => match Self::own_token(e, history) {
+            Some(e) if matches!(e.what, What::Own(_) | What::Seek) => match own_top.or_else(|| Self::own_token(e, history)) {
                 Some(t) => UndoTarget::Own(t),
-                None => UndoTarget::Engine(if e.label.is_empty() { humanize(&e.cmd) } else { e.label.clone() }),
+                None => UndoTarget::Engine(e.label.clone()),
             },
+            Some(e) => UndoTarget::Engine(if e.label.is_empty() { humanize(&e.cmd) } else { e.label.clone() }),
             None => UndoTarget::Engine("the engine's last undone step".into()),
         }
     }
@@ -438,7 +455,12 @@ impl Journal {
                 UndoTarget::Blocked(w) => Some(w.clone()),
                 _ => None,
             },
-            undo_label: name(undo),
+            // What the engine undoes next: a seek on top is named as one even though this UI's
+            // step bookkeeping carries it.
+            undo_label: match self.stack.last() {
+                Some(e) if e.what == What::Seek && !pending_unconfirmed(own_top, history, self) => Some(e.label.clone()),
+                _ => name(undo),
+            },
             redo_label: name(self.target(true, None, history)),
             depth: d.depth,
             redo_depth: d.redo_depth,
