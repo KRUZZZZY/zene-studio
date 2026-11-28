@@ -224,7 +224,87 @@ with `git archive 23cd3568d9 | tar -x -C $TMPDIR/gate-base` and both ratchets ru
 `worktree_file_length=0` - an empty difference set in both directions. No limit, baseline or gate file was
 changed by this work.
 
+The pre-submit check (`submit_check.py`, `logs/submit-check-1.log`) prints one FAIL and it is this wrapper:
+`FAIL  gates (feature_check.py)`, because that script exits 1 on this box before it can print a table
+(`SUBMIT_CHECK_EXIT=1`; everything else is PASS/WARN: commits, clean tree, report, feature record, GUI
+test, manual, tests registered, POSIX paths). The per-gate exits above are what the wrapper would have
+reported.
+
 ## Self-check
+
+### Answers to the pre-submit check's ASK items
+
+The check (`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> Q050-265.1-port`,
+`logs/submit-check-1.log`) asks eight questions; the one FAIL it prints is the gate wrapper, answered
+under "Gates" above and at the end of this list.
+
+1. *Each new test FAILS with the product change reverted, then PASSES restored.* Yes, with exit codes:
+   revert `src/core/OutOfProcessHosting.cpp` (`git apply -R logs/fix.patch`, `EXIT=0`), build `EXIT=0`,
+   `ctest` `EXIT=8` with all four suites failed; restore (`git apply logs/fix.patch`, `EXIT=0`), build
+   `EXIT=0`, `ctest` `EXIT=0` 4/4. Reverting the *whole* port cannot run the tests at all (CMake generate
+   fails, `EXIT=2`), which is the honest limit of a port and why the switch-level revert is the proof.
+2. *Every acceptance criterion is proven by a test I ran.*
+   Criterion 1 (select isolation per instance through GUI and agent; a fixture crash leaves project and
+   host alive): `Vst3IsolationTest::aFixtureCrashLeavesTheHostAndTheProjectAlive` - `EXIT=0` in
+   `test-1.log`/`test-5-final-green.log`, and `EXIT=8` in `test-2-red-a.log` when the switch is reverted;
+   GUI half `Vst3IsolationMenuTest::theHostingMenuIsolatesTheInstanceAndBringsItBack` - `EXIT=0`.
+   Criterion 2 (save non-default state, crash, restart, saved state restored, status and agent read-back):
+   `Vst3IsolationTest::aRestartRestoresTheSavedStateAndTheAgentSurfaceReportsIt` - `EXIT=0`, `EXIT=8` red;
+   instrument half `Vst3InstrumentIsolationTest::anInstrumentInstanceIsIsolatedToo` - `EXIT=0`, `EXIT=8`
+   red. Every row's exit code is in the same four logs named above.
+3. *Each edit is ONE undo step, and every new or changed command has an honest reversibility class.*
+   The port changes no command and adds none: `oop.set_mode` / `oop.restart` / `oop.get_state` already
+   exist and keep their classes, which is why `ControlCommandsSnapshot` and `ReversibilityContractTest`
+   pass (`test-1.log` and `test-5-final-green.log`). Isolation is a host-side mode, not a project edit, so
+   the honest undo assertion is that the depth does NOT move: `Vst3IsolationMenuTest` asserts
+   `control.undo_depth` is unchanged across the menu's trigger, and the saved `separateprocess` attribute
+   is written with the instance, not as a separate edit step.
+4. *Nothing added runs on the audio thread and allocates, frees, locks, waits, does I/O or emits a signal -
+   name the functions and say why each is safe.* The flagged lines are all GUI-thread members of
+   `Vst3Effect` (`plugins/Vst3Effect/Vst3Effect.cpp:148-262`): `hostingState()` (a `QString` for the
+   status line), `hostingProcessId()`, `startClient()` (its `qWarning` lines are the "cannot isolate"
+   reports), `setHostingMode()`, `reloadPlugin()` and `hostingReport()`. They are called from the
+   `oop.*` handlers and the device menu, never from `processImpl()`. Between them and the audio thread sits
+   `vst3::AudioProcessGate` (`plugins/Vst3Effect/Vst3Host.h:87-125`): the audio side is
+   `tryEnterAudioProcess()`/`leaveAudioProcess()` - two bounded lock-free atomics, the class
+   `static_assert`s `is_always_lock_free` - and only the GUI side spins in `beginReconfigure()`. The
+   audio-thread half of the feature is `ClientHost::process()` (`Vst3ClientHost.cpp:514`, contract in
+   `Vst3ClientHost.h:38-58`): plane copies, a slot header, four relaxed atomics, no allocation, no lock, no
+   wait, no I/O, no Qt object, no `QProcess`. This port adds no new code there.
+5. *Old projects still load and render as before; new data round-trips.* `separateprocess` is written only
+   when an instance is isolated and its absence selects the in-process branch, so pre-existing projects are
+   unchanged on load and on save. The round trip is asserted in
+   `Vst3InstrumentIsolationTest::anInstrumentInstanceIsIsolatedToo` (attribute plus state chunk) and the
+   pre-existing `Vst3EffectIntegrationTest` / `Vst3InstrumentIntegrationTest` / `Vst3ChunkProbeTest` pass
+   unchanged in the same family run.
+6. *Completeness through the real user path and the agent path, and the edge cases tried.* GUI:
+   `Vst3IsolationMenuTest` triggers the real `QAction` of the Hosting submenu of a real VST3 instance and
+   checks the resulting state (`oop.get_state`, pid, `Restart its process` -> new pid, undo depth
+   unchanged). Agent: the same actions through `oop.set_mode` / `oop.restart` / `oop.get_state` on an
+   effect and on an instrument. Edge cases exercised: a client process that dies inside its own `process()`
+   (null-pointer write in the fixture) and one killed from outside (SIGKILL); a restart that must restore
+   saved non-default state rather than defaults; a late client (`aLateClientResumesWhenItCatchesUp`); an
+   export between periods (`anExportWaitsForTheClientBetweenPeriods`); a project loaded from a saved
+   element coming back isolated. Not tried: a machine without a GPU/Wayland (the editor path is the
+   pre-existing one) and Windows/macOS.
+7. *The GUI test drives the visible control and checks that the same registered command ran.*
+   `Vst3IsolationMenuTest::theHostingMenuIsolatesTheInstanceAndBringsItBack` builds the submenu the device
+   menu builds, asserts the action's `data()` is `oop.set_mode`, `QAction::trigger()`s it (the user's
+   gesture), and then checks the effect is isolated in its own process and that `oop.get_state` agrees -
+   the command's own read-back, not a direct model write. It deliberately expects undo depth UNCHANGED:
+   `oop.*` is not a project-mutating command, so "+1" would be the wrong assertion for this family.
+8. *Qt 5.15 / MSVC / macOS < 10.15 portability.* No Qt-6-only API in the ported code (`QStringLiteral`,
+   `QProcess`, `QByteArray`, `<atomic>`, `<cstdint>`); the `_WIN32`/`__APPLE__` branches and the
+   `Info.plist.in` bundle template are the accepted branch's; no `std::filesystem` and no `windows.h`
+   macro name is introduced. Windows and macOS were not built in this lane - stated as unverified rather
+   than claimed.
+9. *The FAIL row: gates.* `feature_check.py` cannot run on this machine for ANY lane (its baseline cache
+   is on a read-only mount and it first runs a `git checkout --detach` the lane's git shim refuses with
+   exit 97); the identical traceback is in other lanes' logs at this base commit. Each gate was run
+   directly instead - seven PASS, and the complexity gate PASS after `lizard` was installed into this run's
+   scratch dir - with the exits listed in "Gates". No gate file, limit or baseline was touched.
+
+### Detail
 
 * **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
   `git apply -R logs/fix.patch` (the family-switch hunk) -> build `EXIT=0`, `ctest -R` `EXIT=8`, four
