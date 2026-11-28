@@ -1067,6 +1067,9 @@ set(LMMS_TESTS
 	src/core/NoteCommandTransactionsTest.cpp
 	# 0.5.0 Q050-040 (L07): a note under the playhead starts when its track or clip is unmuted.
 	src/core/UnmuteChaseTest.cpp
+	# cluster new-p16-235: an enabled loop whose begin equals its end renders no range and must
+	# not trap the play head on its first tick; a real loop must still wrap and count the wrap.
+	src/core/SongEmptyLoopRangeTest.cpp
 	# 0.5.0 L07 (Q050-015): what each articulation sends before its note, and the map's edits moving the notes with them.
 	src/core/ArticulationPlaybackTest.cpp
 	# Q050-074.1: each instrument track's synthesis load by track id, and a late period at its song position.
