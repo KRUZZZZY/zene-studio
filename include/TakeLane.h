@@ -249,7 +249,8 @@ public:
 	bool resolve(int tick, int* laneIndex, int* sourceOffset) const;
 	//! The index in segments() of the segment resolve() answers \p tick with: the first one, in order, that starts at
 	//! or before \p tick and ends after it; -1 when none covers it. Reads only (render path: InstrumentTrack::compPlays).
-	//! \p probes, when given, receives how many lookup steps it took - the test seam for the lookup's bound.
+	//! O(log n): two binary searches, no allocation. \p probes, when given, receives how many lookup steps it took -
+	//! the test seam for the lookup's bound.
 	int segmentIndexAt(int tick, int* probes = nullptr) const;
 
 	/*! The take the composite would read at \p tick: the clip on the resolved
@@ -313,10 +314,15 @@ private:
 	//! Merges neighbouring segments that are the same lane at the same slip.
 	void mergeSegments();
 	int fillGaps(int spanBegin, int spanEnd);
+	//! Recomputes m_coverEnd from m_segments. Every write to m_segments ends with it (under the change lock).
+	void reindexSegments();
 	void publishTakeGroup(int groupId, int activeLane, const std::vector<Clip*>& clips) const;
 
 	std::vector<TakeLane> m_lanes;
 	std::vector<TakeLaneSegment> m_segments;
+	//! m_coverEnd[i] is the largest endTick among m_segments[0..i]: non-decreasing even when a loaded composite
+	//! overlaps, so segmentIndexAt() binary-searches it for the first segment that still covers a tick (cluster new-p8-235).
+	std::vector<int> m_coverEnd;
 	std::vector<TakeGroupSelection> m_takeGroups;
 	int m_nextLaneIndex = 0;
 	std::atomic<bool> m_playAllTakes{false};
