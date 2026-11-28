@@ -79,6 +79,17 @@ pub struct ETransport {
     pub position: i64,
 }
 
+/// The arrangement loop (`transport.loop_get`): `[start, end)` in engine ticks, and whether the
+/// transport plays round it. `known` is false until the engine answered (an engine without
+/// `transport.loop_get` never does, and the front end says so instead of drawing a made-up loop).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ELoop {
+    pub enabled: bool,
+    pub start: i64,
+    pub end: i64,
+    pub known: bool,
+}
+
 /// Clip fields the engine accepts but never reports back (`clip.list` has no gain, mute or source;
 /// there is no `clip.get_state`): what this front end last set or what a creating reply said. Kept
 /// apart so a reread never resets them.
@@ -94,6 +105,7 @@ pub struct ClipExtra {
 pub struct EProject {
     pub file: Option<String>,
     pub transport: ETransport,
+    pub loop_region: ELoop,
     /// In the engine's order.
     pub tracks: Vec<ETrack>,
     /// In the engine's order.
@@ -188,6 +200,8 @@ impl EProject {
         let call = |cmd: &str, args: Value| conn.call(cmd, args, timeout).map_err(|e| format!("{cmd}: {e}"));
         let mut p = EProject { file: parse_file(&call("project.get_state", json!({}))?), ..Default::default() };
         p.transport = parse_transport(&call("transport.get_state", json!({}))?)?;
+        // An engine without the loop commands (before Q050-521) still reads.
+        p.loop_region = call("transport.loop_get", json!({})).ok().and_then(|v| parse_loop(&v).ok()).unwrap_or_default();
         p.tracks = parse_tracks(&call("track.overview", json!({}))?)?;
         p.channels = parse_channels(&call("mixer.get_state", json!({}))?)?;
         for t in p.tracks.clone() {
@@ -229,6 +243,13 @@ pub fn parse_transport(v: &Value) -> Result<ETransport, String> {
         return Err(format!("transport.get_state: not an object: {v}"));
     }
     Ok(ETransport { tempo: v["tempo"].as_f64().unwrap_or(120.0), playing: v["playing"].as_bool().unwrap_or(false), position: v["position_ticks"].as_i64().unwrap_or(0) })
+}
+
+pub fn parse_loop(v: &Value) -> Result<ELoop, String> {
+    let (Some(start), Some(end)) = (v["start_ticks"].as_i64(), v["end_ticks"].as_i64()) else {
+        return Err(format!("transport.loop_get: no start_ticks/end_ticks: {v}"));
+    };
+    Ok(ELoop { enabled: v["enabled"].as_bool().unwrap_or(false), start, end, known: true })
 }
 
 pub fn parse_tracks(v: &Value) -> Result<Vec<ETrack>, String> {

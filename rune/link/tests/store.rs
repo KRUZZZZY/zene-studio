@@ -125,6 +125,10 @@ mod unix {
         if v.transport.tempo != f.tempo as f64 {
             out.push(format!("tempo {} vs {}", v.transport.tempo, f.tempo));
         }
+        let l = &v.loop_region;
+        if (l.enabled, l.start, l.end) != (f.loop_enabled, f.loop_start, f.loop_end) {
+            out.push(format!("loop {l:?} vs {} [{}, {})", f.loop_enabled, f.loop_start, f.loop_end));
+        }
         let vt: Vec<(&str, &str, bool, bool, Option<&str>)> = v.tracks.iter().map(|t| (t.id.as_str(), t.name.as_str(), t.muted, t.soloed, t.channel.as_deref())).collect();
         let ft: Vec<(&str, &str, bool, bool, Option<&str>)> = f.tracks.iter().map(|t| (t.id.as_str(), t.name.as_str(), t.muted, t.soloed, t.channel.as_deref())).collect();
         if vt != ft {
@@ -163,8 +167,10 @@ mod unix {
         assert_eq!((v.tracks.len(), v.clips.len(), v.note_count()), (4, 12, 120));
         assert!(r.st.time_to_first_model().is_some());
         assert_eq!(r.st.stats.full_resyncs, 0);
-        // The snapshot is bounded: one read per scope (4 + 4 tracks + 12 clips), probes aside.
-        assert_eq!(r.st.stats.reads_sent, 20, "{:#?}", r.st.stats);
+        // The snapshot is bounded: one read per scope (5, the loop included, + 4 tracks + 12 clips),
+        // probes aside.
+        assert_eq!(r.st.stats.reads_sent, 21, "{:#?}", r.st.stats);
+        assert_eq!(v.loop_region, zene_link::store::model::ELoop { enabled: false, start: 0, end: 192, known: true }, "the engine's default loop");
         assert!(r.st.stats.peak_reads_in_flight <= 32);
     }
 
@@ -224,6 +230,39 @@ mod unix {
         assert_eq!(r.st.view().notes_of(&id).len(), 3);
         let remaps = r.st.take_remaps();
         assert!(remaps.contains(&(77, id.clone())) && remaps.iter().filter(|(l, _)| (900..903).contains(l)).count() == 3, "{remaps:?}");
+    }
+
+    #[test]
+    fn the_loop_is_engine_state_set_refused_followed_and_undone() {
+        use zene_link::store::model::ELoop;
+        let mut r = Rig::new(song(1, 1, 2));
+        r.settle();
+        let lp = |r: &Rig| r.st.view().loop_region.clone();
+        // Set: shown at once, confirmed by the reply, retired by its echo.
+        r.send(Change::Loop { enabled: true, start: 192, end: 576 });
+        assert_eq!(lp(&r), ELoop { enabled: true, start: 192, end: 576, known: true });
+        r.settle();
+        assert_eq!((r.fe.project().loop_enabled, r.fe.project().loop_start, r.fe.project().loop_end), (true, 192, 576));
+        // Refused (end before start): reverted to the engine's loop, and said.
+        r.send(Change::Loop { enabled: true, start: 576, end: 192 });
+        r.settle();
+        assert_eq!(lp(&r), ELoop { enabled: true, start: 192, end: 576, known: true });
+        let n = r.st.take_notices();
+        assert!(n.iter().any(|n| n.contains("transport.loop_set") && n.contains("refused rather than swapped")), "{n:?}");
+        // Another client's loop arrives from its event alone, within two frames, without a reread.
+        let reads = r.st.stats.reads_sent;
+        r.fe.apply("transport.loop_set", json!({"enabled": false, "start_ticks": 0, "end_ticks": 96})).unwrap();
+        r.frames(2);
+        assert_eq!(lp(&r), ELoop { enabled: false, start: 0, end: 96, known: true });
+        assert_eq!(r.st.stats.reads_sent, reads);
+        // ... and a partial one (the engine echoes the arguments it got) is reread.
+        r.fe.apply("transport.loop_set", json!({"enabled": true})).unwrap();
+        r.settle();
+        assert!(lp(&r).enabled);
+        // Undo in the engine: a full resync puts the loop back as the engine has it.
+        r.fe.apply("control.undo", json!({})).unwrap();
+        r.settle();
+        assert_eq!(lp(&r), ELoop { enabled: false, start: 0, end: 96, known: true });
     }
 
     #[test]

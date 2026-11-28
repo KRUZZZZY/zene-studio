@@ -21,6 +21,9 @@
 //!   data-safety rules for quitting (see `session.rs`). Its [`status::Status`] is what the UI shows;
 //!   every failure carries a sentence saying what happened and what the user can do.
 //!
+//! [`render`] and [`wav`] are the playback evidence: an offline `render.render` of a range on a
+//! connection of its own, measured from the WAV (peak, RMS, duration, non-silent windows).
+//!
 //! [`fake`] is a small fake engine (in-process server or the `zene-fake-engine` binary) for the
 //! deterministic tests; nothing in the UI starts it.
 
@@ -30,11 +33,13 @@ pub mod fake;
 pub mod plog;
 pub mod process;
 pub mod proto;
+pub mod render;
 pub mod runtime;
 pub mod session;
 pub mod store;
 pub mod status;
 pub mod transport;
+pub mod wav;
 
 pub use conn::{Completion, ConnOptions, Connection, Counters};
 pub use error::LinkError;

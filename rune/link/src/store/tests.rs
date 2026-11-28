@@ -108,3 +108,21 @@ fn replies_of_the_wrong_shape_are_errors_not_panics() {
     assert_eq!(id_number("clip-42"), Some(42));
     assert_eq!(id_number("~7"), None);
 }
+
+#[test]
+fn loop_events_and_edits_state_the_whole_loop_or_reread_it() {
+    let p = project();
+    let full = classify(&ev(1, "transport.loop_set", json!({"enabled": true, "start_ticks": 96, "end_ticks": 384})), &p);
+    assert_eq!(full, Effect::Set(SetField::Loop(ELoop { enabled: true, start: 96, end: 384, known: true })));
+    assert_eq!(classify(&ev(1, "transport.loop_set", json!({"start_ticks": 96})), &p), Effect::Dirty(vec![Scope::Loop]));
+    assert_eq!(classify(&ev(1, "transport.seek", json!({"ticks": 9})), &p), Effect::Dirty(vec![Scope::Transport]));
+    let c = Change::Loop { enabled: true, start: 0, end: 192 };
+    assert_eq!(c.command(), ("transport.loop_set", json!({"enabled": true, "start_ticks": 0, "end_ticks": 192})));
+    let mut r = p.clone();
+    c.apply(&mut r, None);
+    assert_eq!(r.loop_region, ELoop { enabled: true, start: 0, end: 192, known: true });
+    // The reply is the engine's loop as it now is.
+    c.apply(&mut r, Some(&json!({"enabled": true, "start_ticks": 48, "end_ticks": 192})));
+    assert_eq!(r.loop_region.start, 48);
+    assert!(parse_loop(&json!({"enabled": true})).is_err(), "a loop without its range is malformed, not a made-up loop");
+}

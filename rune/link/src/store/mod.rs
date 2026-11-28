@@ -6,7 +6,7 @@
 //!
 //! **One store, three writers, one ordering rule.**
 //! 1. *Snapshot and rereads.* [`ProjectStore::pump`] sends reads for the dirty parts of the store
-//!    (its [`Scope`]s: project, transport, tracks, mixer, the clips of one track, the notes of one
+//!    (its [`Scope`]s: project, transport, the loop, tracks, mixer, the clips of one track, the notes of one
 //!    clip) without waiting, at most `max_reads_in_flight` at a time; a dirty set coalesces any
 //!    number of reasons to reread one scope into one read. Each batch of reads is preceded by
 //!    `events.get_state`, whose `seq` is a floor of what the reads cover: an event at or below the
@@ -57,6 +57,8 @@ use model::*;
 pub enum Scope {
     Project,
     Transport,
+    /// The arrangement loop (`transport.loop_get`).
+    Loop,
     Tracks,
     Mixer,
     Clips(String),
@@ -68,6 +70,7 @@ impl Scope {
         match self {
             Scope::Project => ("project.get_state", json!({})),
             Scope::Transport => ("transport.get_state", json!({})),
+            Scope::Loop => ("transport.loop_get", json!({})),
             Scope::Tracks => ("track.overview", json!({})),
             Scope::Mixer => ("mixer.get_state", json!({})),
             Scope::Clips(t) => ("clip.list", json!({"track": t, "limit": CLIP_LIST_LIMIT})),
@@ -278,7 +281,7 @@ impl ProjectStore {
     pub fn full_resync(&mut self, why: &str) {
         self.stats.full_resyncs += 1;
         let _ = why;
-        for s in [Scope::Project, Scope::Transport, Scope::Tracks, Scope::Mixer] {
+        for s in [Scope::Project, Scope::Transport, Scope::Loop, Scope::Tracks, Scope::Mixer] {
             self.dirty.insert(s);
         }
         self.covered.clear();
@@ -496,6 +499,7 @@ impl ProjectStore {
                 Ok(())
             }
             Scope::Transport => parse_transport(v).map(|t| self.base.transport = t),
+            Scope::Loop => parse_loop(v).map(|l| self.base.loop_region = l),
             Scope::Tracks => parse_tracks(v).map(|tracks| {
                 let new = self.base.set_tracks(tracks);
                 let children: Vec<String> = if r.resync { self.base.tracks.iter().map(|t| t.id.clone()).collect() } else { new };

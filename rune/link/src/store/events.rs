@@ -12,11 +12,12 @@
 use serde_json::Value;
 
 use super::Scope;
-use super::model::EProject;
+use super::model::{ELoop, EProject};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SetField {
     Tempo(f64),
+    Loop(ELoop),
     TrackName(String, String),
     TrackMute(String, bool),
     ChannelName(String, String),
@@ -28,6 +29,7 @@ impl SetField {
     pub fn scope(&self) -> Scope {
         match self {
             SetField::Tempo(_) => Scope::Transport,
+            SetField::Loop(_) => Scope::Loop,
             SetField::TrackName(..) | SetField::TrackMute(..) => Scope::Tracks,
             _ => Scope::Mixer,
         }
@@ -36,6 +38,7 @@ impl SetField {
     pub fn echo_key(&self) -> (&'static str, &str) {
         match self {
             SetField::Tempo(_) => ("transport.set_tempo", ""),
+            SetField::Loop(_) => ("transport.loop_set", ""),
             SetField::TrackName(t, _) => ("track.rename", t),
             SetField::TrackMute(t, _) => ("track.set_mute", t),
             SetField::ChannelName(c, _) => ("mixer.rename_channel", c),
@@ -46,6 +49,7 @@ impl SetField {
     pub fn apply(&self, p: &mut EProject) {
         match self {
             SetField::Tempo(b) => p.transport.tempo = *b,
+            SetField::Loop(l) => p.loop_region = l.clone(),
             SetField::TrackName(t, n) => {
                 if let Some(t) = p.track_mut(t) { t.name = n.clone(); }
             }
@@ -118,6 +122,14 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
     let set = |f: Option<SetField>| f.map_or(Effect::Dirty(vec![dirty_for_unreadable(cmd)]), Effect::Set);
     match cmd {
         "transport.set_tempo" => return set(args["bpm"].as_f64().map(|b| SetField::Tempo(b.clamp(10.0, 999.0)))),
+        // The engine's event carries the arguments: all three state the loop; fewer need a reread.
+        "transport.loop_set" => {
+            let full = args["enabled"].as_bool().zip(args["start_ticks"].as_i64()).zip(args["end_ticks"].as_i64());
+            return match full {
+                Some(((enabled, start), end)) => Effect::Set(SetField::Loop(ELoop { enabled, start, end, known: true })),
+                None => Effect::Dirty(vec![Scope::Loop]),
+            };
+        }
         "track.rename" => return set(str_arg(args, "track").zip(args["name"].as_str()).map(|(t, n)| SetField::TrackName(t.into(), n.into()))),
         "track.set_mute" => return set(str_arg(args, "track").zip(args["muted"].as_bool()).map(|(t, m)| SetField::TrackMute(t.into(), m))),
         "mixer.rename_channel" => return set(str_arg(args, "channel").zip(args["name"].as_str()).map(|(c, n)| SetField::ChannelName(c.into(), n.into()))),

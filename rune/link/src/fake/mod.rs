@@ -29,11 +29,15 @@ pub struct FakeConfig {
     pub never_ready: bool,
     /// Close a connection with no subscription after this much silence.
     pub idle_close: Option<std::time::Duration>,
+    /// Answer `mixer.meters` as an engine from before Q050-519 would (an unknown command).
+    pub no_meters: bool,
+    /// `render.render` takes at least this long (its reply is deferred; other connections go on).
+    pub render_delay: std::time::Duration,
 }
 
 impl Default for FakeConfig {
     fn default() -> Self {
-        FakeConfig { serve: true, proto: 1, ready_after: std::time::Duration::ZERO, never_ready: false, idle_close: None }
+        FakeConfig { serve: true, proto: 1, ready_after: std::time::Duration::ZERO, never_ready: false, idle_close: None, no_meters: false, render_delay: std::time::Duration::ZERO }
     }
 }
 
@@ -47,12 +51,16 @@ impl FakeConfig {
             ready_after: std::time::Duration::from_millis(var("FAKE_ZENE_READY_MS").and_then(|v| v.parse().ok()).unwrap_or(0)),
             never_ready: var("FAKE_ZENE_NEVER_READY").as_deref() == Some("1"),
             idle_close: var("FAKE_ZENE_IDLE_MS").and_then(|v| v.parse().ok()).map(std::time::Duration::from_millis),
+            no_meters: var("FAKE_ZENE_NO_METERS").as_deref() == Some("1"),
+            render_delay: std::time::Duration::ZERO,
         }
     }
 }
 
 #[cfg(unix)]
 pub mod project;
+#[cfg(unix)]
+pub mod transport;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -71,6 +79,7 @@ mod imp {
 
     use super::FakeConfig;
     use super::project::{FProject, is_edit};
+    use super::transport::Clock;
 
     type Writer = Arc<Mutex<UnixStream>>;
 
@@ -82,6 +91,8 @@ mod imp {
 
     struct Shared {
         cfg: FakeConfig,
+        /// Playback: not project state (never journalled or saved), as in the engine.
+        clock: Mutex<Clock>,
         started: Instant,
         state: Mutex<State>,
         subscribers: Mutex<HashMap<u64, Writer>>,
@@ -122,6 +133,7 @@ mod imp {
             let listener = UnixListener::bind(socket)?;
             let shared = Arc::new(Shared {
                 cfg,
+                clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
                 state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new() }),
                 subscribers: Mutex::new(HashMap::new()),
@@ -216,6 +228,17 @@ mod imp {
         }
         pub fn modified(&self) -> bool {
             self.shared.state.lock().unwrap().project.modified
+        }
+        /// The play head now (sub-tick), as `mixer.meters` would report it.
+        pub fn position(&self) -> f64 {
+            let st = self.shared.state.lock().unwrap();
+            self.shared.clock.lock().unwrap().position(&st.project)
+        }
+        pub fn playing(&self) -> bool {
+            self.shared.clock.lock().unwrap().playing
+        }
+        pub fn metronome(&self) -> bool {
+            self.shared.clock.lock().unwrap().metronome
         }
         /// The newest event seq.
         pub fn seq(&self) -> u64 {
@@ -379,6 +402,18 @@ mod imp {
             }
             "events.get_state" => return Ok(json!({"seq": *sh.seq.lock().unwrap(), "session": session, "overflows": 0})),
             _ => {}
+        }
+        if let Some(r) = super::transport::handle(sh.cfg.no_meters, &sh.clock, &sh.state, |st: &State| &st.project, cmd, args) {
+            if cmd == "transport.seek" && r.is_ok() {
+                // As the engine: a seek is journalled (not here) and announced.
+                emit(sh, "edit", cmd, args.clone());
+            }
+            return r;
+        }
+        if cmd == "render.render" {
+            let project = sh.state.lock().unwrap().project.clone();
+            std::thread::sleep(sh.cfg.render_delay);
+            return super::transport::render(&project, args);
         }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = st.project.read(cmd, args) {

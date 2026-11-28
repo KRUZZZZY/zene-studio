@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 
 use super::Scope;
-use super::model::{ClipExtra, EClip, ENote, EProject, ETrack};
+use super::model::{ClipExtra, EClip, ELoop, ENote, EProject, ETrack};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoteData {
@@ -31,6 +31,8 @@ pub struct NoteEdit {
 pub enum Change {
     /// Whole BPM: `transport.set_tempo` takes an integer.
     Tempo { bpm: i64 },
+    /// The arrangement loop, all three fields at once (`transport.loop_set`), engine ticks.
+    Loop { enabled: bool, start: i64, end: i64 },
     TrackName { track: String, name: String },
     TrackMute { track: String, muted: bool },
     TrackSolo { track: String, soloed: bool },
@@ -78,6 +80,7 @@ impl Change {
         use Change::*;
         match self {
             Tempo { bpm } => ("transport.set_tempo", json!({"bpm": bpm})),
+            Loop { enabled, start, end } => ("transport.loop_set", json!({"enabled": enabled, "start_ticks": start, "end_ticks": end})),
             TrackName { track, name } => ("track.rename", json!({"track": track, "name": name})),
             TrackMute { track, muted } => ("track.set_mute", json!({"track": track, "muted": muted})),
             TrackSolo { track, soloed } => ("track.set_solo", json!({"track": track, "solo": soloed})),
@@ -132,6 +135,7 @@ impl Change {
         use Change::*;
         match self {
             Tempo { .. } => vec![Scope::Transport],
+            Loop { .. } => vec![Scope::Loop],
             TrackName { .. } | TrackMute { .. } | TrackSolo { .. } | TrackRemove { .. } => vec![Scope::Tracks],
             TrackAdd { .. } => vec![Scope::Tracks, Scope::Mixer],
             ChannelName { .. } | ChannelVolume { .. } | ChannelPan { .. } | ChannelMute { .. } | ChannelSolo { .. } => vec![Scope::Mixer],
@@ -148,6 +152,7 @@ impl Change {
         let e = |cmd: &'static str, target: &str| Some(Echo { cmd, target: target.to_string() });
         match self {
             Tempo { .. } => e("transport.set_tempo", ""),
+            Loop { .. } => e("transport.loop_set", ""),
             TrackName { track, .. } => e("track.rename", track),
             TrackMute { track, .. } => e("track.set_mute", track),
             ChannelName { channel, .. } => e("mixer.rename_channel", channel),
@@ -164,6 +169,11 @@ impl Change {
         let num = |k: &str| reply.and_then(|r| r[k].as_f64());
         match self {
             Tempo { bpm } => p.transport.tempo = num("tempo").unwrap_or(*bpm as f64),
+            Loop { enabled, start, end } => {
+                // The reply states the loop as the engine now has it.
+                let int = |k: &str| reply.and_then(|r| r[k].as_i64());
+                p.loop_region = ELoop { enabled: reply.and_then(|r| r["enabled"].as_bool()).unwrap_or(*enabled), start: int("start_ticks").unwrap_or(*start), end: int("end_ticks").unwrap_or(*end), known: true };
+            }
             TrackName { track, name } => {
                 if let Some(t) = p.track_mut(track) { t.name = name.clone(); }
             }

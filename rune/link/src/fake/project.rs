@@ -61,8 +61,11 @@ pub struct FProject {
     pub channels: Vec<FChannel>,
     pub clips: Vec<FClip>,
     pub notes: Vec<FNote>,
-    pub playing: bool,
-    pub position: i64,
+    /// The arrangement loop `[loop_start, loop_end)` in ticks and whether it is on (project state:
+    /// journalled and saved, as in the engine). Playback state lives in the fake's transport clock.
+    pub loop_enabled: bool,
+    pub loop_start: i64,
+    pub loop_end: i64,
     next: u64,
     next_ch: u64,
 }
@@ -80,7 +83,8 @@ fn not_found(what: &str, id: &str) -> (&'static str, String) {
 impl FProject {
     /// A project of instrument tracks, each on a mixer channel of its own, and the master.
     pub fn with_tracks(names: &[String], tempo: i64) -> FProject {
-        let mut p = FProject { tempo, next: 1, next_ch: 1, ..Default::default() };
+        // The engine's default loop: the first bar, off.
+        let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, ..Default::default() };
         p.channels.push(FChannel { id: "ch-0".into(), name: "Master".into(), master: true, volume: 1.0, pan: 0.0, muted: false, soloed: false });
         for n in names {
             p.add_track("instrument", n);
@@ -116,15 +120,47 @@ impl FProject {
         let v = super::load_project(path)?;
         let names: Vec<String> = v["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
         let mut p = FProject::with_tracks(&names, v["tempo"].as_i64().unwrap_or(120));
+        if let Some(l) = v.get("loop") {
+            p.loop_enabled = l["enabled"].as_bool().unwrap_or(false);
+            p.loop_start = l["start_ticks"].as_i64().unwrap_or(0);
+            p.loop_end = l["end_ticks"].as_i64().unwrap_or(192);
+        }
         p.file = Some(path.to_path_buf());
         Ok(p)
     }
 
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, json!({"tracks": self.track_names(), "tempo": self.tempo}).to_string())?;
+        std::fs::write(path, json!({"tracks": self.track_names(), "tempo": self.tempo, "loop": self.loop_json()}).to_string())?;
         self.file = Some(path.to_path_buf());
         self.modified = false;
         Ok(())
+    }
+
+    pub fn loop_json(&self) -> Value {
+        json!({"enabled": self.loop_enabled, "start_ticks": self.loop_start, "end_ticks": self.loop_end})
+    }
+
+    /// Whether some unmuted track has a note sounding at `tick` (the fake's notion of "audible"),
+    /// and on which channels.
+    pub fn sounding_channels(&self, tick: f64) -> Vec<String> {
+        let mut out = Vec::new();
+        for t in self.tracks.iter().filter(|t| !t.muted) {
+            let on = self.clips.iter().filter(|c| c.track == t.id).any(|c| {
+                self.notes.iter().filter(|n| n.clip == c.id).any(|n| {
+                    let (a, b) = ((c.start + n.position) as f64, (c.start + n.position + n.length).min(c.start + c.length) as f64);
+                    a <= tick && tick < b
+                })
+            });
+            if let (true, Some(ch)) = (on, &t.channel) {
+                out.push(ch.clone());
+            }
+        }
+        out
+    }
+
+    /// The end of the last clip, in ticks.
+    pub fn song_end(&self) -> i64 {
+        self.clips.iter().map(|c| c.start + c.length).max().unwrap_or(0)
     }
 
     fn track_json(&self, t: &FTrack, i: usize) -> Value {
@@ -157,8 +193,8 @@ impl FProject {
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
         Some(Ok(match cmd {
-            "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len(), "playing": self.playing}),
-            "transport.get_state" => json!({"playing": self.playing, "position_ticks": self.position, "tempo": self.tempo, "paused": false}),
+            "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len()}),
+            "transport.loop_get" => self.loop_json(),
             "track.overview" | "track.list" => json!({"count": self.tracks.len(), "tracks": self.tracks.iter().enumerate().map(|(i, t)| self.track_json(t, i)).collect::<Vec<_>>()}),
             "mixer.get_state" => {
                 let ch: Vec<Value> = self.channels.iter().enumerate().map(|(i, c)| {
@@ -347,6 +383,24 @@ impl FProject {
                 json!({"clip": c, "removed": ids.len()})
             }
             "arrangement.modes" => json!({"overlap": a["overlap"]}),
+            "transport.loop_set" => {
+                // As the engine: validated before anything is written, never swapped.
+                if a.get("enabled").is_none() && a.get("start_ticks").is_none() && a.get("end_ticks").is_none() {
+                    return Err(("invalid_args", "give at least one of enabled, start_ticks, end_ticks".into()));
+                }
+                let start = a["start_ticks"].as_i64().unwrap_or(self.loop_start);
+                let end = a["end_ticks"].as_i64().unwrap_or(self.loop_end);
+                if start < 0 || end > 1_919_808 {
+                    return Err(("invalid_args", format!("the loop [{start}, {end}) is outside the timeline")));
+                }
+                if end <= start {
+                    return Err(("invalid_args", format!("'end_ticks' ({end}) must be past 'start_ticks' ({start}): an empty or inverted loop is refused rather than swapped")));
+                }
+                self.loop_start = start;
+                self.loop_end = end;
+                if let Some(e) = a["enabled"].as_bool() { self.loop_enabled = e; }
+                self.loop_json()
+            }
             _ => return Ok(None),
         };
         if modifies {
