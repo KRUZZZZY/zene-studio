@@ -172,6 +172,8 @@ private slots:
 
 	void malformedInsertLatencyUsesTheMeasuredFigure();
 
+	void savedExtremeInsertLatencyIsBoundedToTheDelayLine();
+
 	void savedInsertMeasurementAtAnotherSampleRateIsDiscarded();
 
 	void liveInsertMeasurementIsDiscardedWhenSampleRateChanges();

@@ -291,6 +291,28 @@ void HardwareIoTest::malformedInsertLatencyUsesTheMeasuredFigure() {
 	QCOMPARE(insert.settings().latencyOverride, -1);
 	QCOMPARE(insert.latencyFrames(), 512);
 }
+void HardwareIoTest::savedExtremeInsertLatencyIsBoundedToTheDelayLine() {
+	const auto loadInsert = [](HardwareInsert& insert, const char* name, const char* value) {
+		QDomDocument doc;
+		QDomElement channel = doc.createElement(QStringLiteral("channel"));
+		doc.appendChild(channel);
+		QDomElement element = doc.createElement(QStringLiteral("hardwareinsert"));
+		element.setAttribute(QStringLiteral("on"), 1);
+		element.setAttribute(QLatin1String(name), QLatin1String(value));
+		channel.appendChild(element);
+		insert.load(channel, 64);
+	};
+	HardwareInsert typed;
+	loadInsert(typed, "latency", "2147483647");
+	QCOMPARE(typed.settings().latencyOverride, LatencyCompensation::MaxFrames);
+	QCOMPARE(typed.latencyFrames(), LatencyCompensation::MaxFrames);  // PDC sums this: it must stay in range
+	HardwareInsert measured;
+	loadInsert(measured, "measured", "2147483647");
+	QCOMPARE(measured.latencyFrames(), LatencyCompensation::MaxFrames);
+	HardwareInsert inRange;
+	loadInsert(inRange, "latency", "512");
+	QCOMPARE(inRange.latencyFrames(), 512);
+}
 void HardwareIoTest::savedInsertMeasurementAtAnotherSampleRateIsDiscarded() {
 	AudioEngine* engine = Engine::audioEngine();
 	const sample_rate_t currentRate = engine->outputSampleRate();
