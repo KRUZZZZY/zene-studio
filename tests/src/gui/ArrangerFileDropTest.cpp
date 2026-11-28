@@ -569,58 +569,12 @@ private slots:
 		QVERIFY(!enter.isAccepted());
 	}
 
-	//! cluster new-p14-350: a locked track's lane takes no clip from a file drop. The lock is checked below the drop
-	//! helper, by the command every drop route runs (clip.import_file: targetTrack refuses a locked track, and the
-	//! registry's EditLocks::refuses refuses it before the handler). Unlocking the same track lets the very same drop
-	//! land, so the refusal is the lock's and not a broken drop.
-	void anAudioFileDroppedOnALockedLaneMakesNoClip()
-	{
-		const QString audio = file(QStringLiteral("locked-lane.wav"));
-		QVERIFY(write(audio, wavFile()));
-		TrackContentWidget* lane = viewOf(m_sample)->getTrackContentWidget();
-		QVERIFY(run(QStringLiteral("track.set_locked"), {{QStringLiteral("track"), control::trackIdOf(m_sample)}}).ok);
-		const QString locked = stateOf();
-		getGUI()->mainWindow()->statusBar()->clearMessage();
-		PluginDrag refused({audio});
-		QVERIFY2(!refused.dropOn(lane, QPoint(2 * PixelsPerBar, 10)), "a locked lane took a file drop and made a clip");
-		QCOMPARE(m_sample->numOfClips(), 0);
-		QCOMPARE(stateOf(), locked);
-		QVERIFY2(getGUI()->mainWindow()->statusBar()->currentMessage().contains(QStringLiteral("locked")),
-			"the refused drop does not say the track is locked");
-		QVERIFY(run(QStringLiteral("track.set_locked"), {{QStringLiteral("track"), control::trackIdOf(m_sample)},
-			{QStringLiteral("locked"), false}}).ok);
-		PluginDrag taken({audio});
-		QVERIFY2(taken.dropOn(lane, QPoint(2 * PixelsPerBar, 10)), "the unlocked lane refused the same drop");
-		QCOMPARE(m_sample->numOfClips(), 1);
-	}
+	//! cluster new-p14-350: a locked track's lane takes no clip from a file drop, and unlocking it lets the very
+	//! same drop land (its body is in ArrangerFileDropTestParts1.h, as the arranger timeline suite does).
+	void anAudioFileDroppedOnALockedLaneMakesNoClip();
 
 	//! The other two file-drop routes into a locked track: onto one of its clips, and onto its header.
-	void aFileDroppedOnALockedTracksClipOrHeaderMakesNoClip()
-	{
-		const QString audio = file(QStringLiteral("locked-clip.wav"));
-		QVERIFY(write(audio, wavFile()));
-		QVERIFY(run(QStringLiteral("clip.add"), {{QStringLiteral("track"), control::trackIdOf(m_sample)},
-			{QStringLiteral("position"), 3 * Bar}}).ok);
-		QCoreApplication::processEvents();
-		ClipView* clipView = nullptr;
-		for (ClipView* candidate : m_editor->findChildren<ClipView*>())
-		{
-			if (candidate->getClip() == m_sample->getClip(0)) { clipView = candidate; }
-		}
-		QVERIFY(clipView != nullptr);
-		QVERIFY(run(QStringLiteral("track.set_locked"), {{QStringLiteral("track"), control::trackIdOf(m_sample)}}).ok);
-		const QString locked = stateOf();
-		PluginDrag onClip({audio});
-		QVERIFY2(!onClip.dropOn(clipView, QPoint(0, 5)), "a locked track's clip took a file drop and made a clip");
-		QCOMPARE(stateOf(), locked);
-		PluginDrag onHeader({audio});
-		const int head = viewOf(m_sample)->getTrackContentWidget()->x();
-		QVERIFY2(!onHeader.dropOn(viewOf(m_sample), QPoint(head / 2, 10)), "a locked track's header took a file drop");
-		QCOMPARE(stateOf(), locked);
-		QCOMPARE(m_sample->numOfClips(), 1);
-		QVERIFY(run(QStringLiteral("track.set_locked"), {{QStringLiteral("track"), control::trackIdOf(m_sample)},
-			{QStringLiteral("locked"), false}}).ok);
-	}
+	void aFileDroppedOnALockedTracksClipOrHeaderMakesNoClip();
 
 private:
 	QTemporaryDir m_home;
@@ -629,6 +583,8 @@ private:
 	Track* m_instrument = nullptr;
 	Track* m_sample = nullptr;
 };
+
+#include "ArrangerFileDropTestParts1.h"
 
 QTEST_MAIN(ArrangerFileDropTest)
 #include "ArrangerFileDropTest.moc"
