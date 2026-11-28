@@ -141,6 +141,25 @@ The commit this report rides on changes one file, `docs/qwen-fixes-2026-10/clust
 no source, test or list file is touched, so registration (`tests/fork-sources.txt`,
 `tests/upstream-modifications.txt`), complexity and file-length have nothing new to judge.
 
+`submit_check.py <worktree> 5074` (`submit-1.log`) then exited 1 with four PASS rows and this
+one FAIL:
+
+```
+PRE-SUBMIT CHECK for 5074
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-5074.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+That FAIL is the baseline-cache crash above, not a gate: its detail row is the traceback from
+`gates-1.log`, and the eight gates themselves were run one by one (table above) with seven
+green and the eighth unable to run for a missing tool. It cannot be cleared from inside the
+lane without bypassing the bunny git guard, which I did not do; outside the jail the owner's
+`kads-feature-baselines.timer` runs `warm_feature_baselines.py` to fill exactly this cache.
+
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it (exit
