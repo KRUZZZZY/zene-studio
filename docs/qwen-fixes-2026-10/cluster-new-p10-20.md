@@ -88,6 +88,7 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-20.r1/logs`
 | 4b: rebuild | `cmake --build build --target zene CanvasKeyboardTest TakeLanesPanelTest MidiCompLaneGuiTest ItemListPanelTest ArrangerTakePunchTest -j4` | 0 | `build-5.log` |
 | 4b: test must PASS | `cd build/tests && ctest -R '^CanvasKeyboardTest$' --output-on-failure` | 0 | `test-5.log`: `100% tests passed out of 1` |
 | Family | `cd build/tests && ctest -R '^(CanvasKeyboardTest\|TakeLanesPanelTest\|MidiCompLaneGuiTest\|ItemListPanelTest\|ArrangerTakePunchTest)$' --output-on-failure` | 0 | `test-6.log`: `100% tests passed out of 5` |
+| Family, at the committed HEAD | same command as the row above | 0 | `test-7.log`: `100% tests passed out of 5` (the committed tree is green) |
 
 ## Gates
 
