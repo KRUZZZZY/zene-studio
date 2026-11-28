@@ -93,6 +93,16 @@ public:
 		{
 			runPushHookForTesting();
 			const std::uint64_t read = m_read.load(std::memory_order_acquire);
+			if (read > position)
+			{
+				// Round 3: this producer's position is stale. Another producer claimed it and the consumer
+				// has already delivered that event, so the head is PAST the position read above and the
+				// unsigned distance below would wrap to a huge number, refusing an event while the queue is
+				// empty. Re-read the claim position - the consumer is never past it - and decide on that.
+				// (When read <= position the distance is exact, so a refusal there is a real full queue.)
+				position = m_write.load(std::memory_order_relaxed);
+				continue;
+			}
 			if (position - read >= limit)
 			{
 				m_overflow.fetch_add(1, std::memory_order_relaxed);

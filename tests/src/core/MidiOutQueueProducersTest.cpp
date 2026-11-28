@@ -89,6 +89,43 @@ private slots:
 		QVERIFY2(has(71, 101), "the main thread's event did not arrive intact");
 		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 0ull);
 	}
+
+	//! Round 3, the reviewer's stale-claim case: a producer that read its position before another producer
+	//! claimed it, and whose event the consumer then delivered, must re-read the claim position instead of
+	//! measuring the distance from the position it no longer owns - that unsigned difference wraps and
+	//! refuses an event although the queue is empty. Held at the push hook, the case is deterministic: the
+	//! held push is accepted, its event is delivered intact, and no refusal is counted.
+	void aStaleClaimPositionIsRetriedNotRefused()
+	{
+		MidiOutQueue queue;
+		TwoProducerHold hold;
+		g_twoProducerHold = &hold;
+		queue.setPushHookForTesting(&holdFirstPushHook);
+		const MidiEvent held(lmms::MidiNoteOn, 0, 72, 96);
+		const MidiEvent other(lmms::MidiNoteOn, 0, 73, 97);
+		bool heldAccepted = false;
+		std::thread audioPath([&] { heldAccepted = queue.push(held, TimePos(), nullptr); });
+		const bool reached = hold.entered.tryAcquire(1, 10000);
+		const bool otherAccepted = reached && queue.push(other, TimePos(), nullptr);
+		MidiOutQueue::Command command;
+		const bool otherDelivered = otherAccepted && queue.pop(command);
+		const int otherKey = otherDelivered ? command.event.key() : -1;
+		hold.release.release();
+		audioPath.join();
+		queue.setPushHookForTesting(nullptr);
+		g_twoProducerHold = nullptr;
+
+		QVERIFY2(reached, "the stalled producer never reached the queue");
+		QVERIFY2(!hold.timedOut.load(), "the stalled producer was never released");
+		QVERIFY2(otherDelivered, "the second producer's event was not delivered while the first was held");
+		QCOMPARE(otherKey, 73);
+		QVERIFY2(heldAccepted,
+			"the held push was refused although the queue had room: its claim position was stale");
+		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 0ull);
+		QVERIFY2(queue.pop(command), "the held producer's event never arrived");
+		QCOMPARE(int(command.event.key()), 72);
+		QCOMPARE(int(command.event.velocity()), 96);
+	}
 };
 
 QTEST_GUILESS_MAIN(MidiOutQueueProducersTest)
