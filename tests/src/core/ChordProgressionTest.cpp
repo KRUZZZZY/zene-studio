@@ -38,6 +38,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <algorithm>
 #include <limits>
 
 #include "ChordProgression.h"
@@ -432,6 +433,62 @@ private slots:
 		QCOMPARE(notes[0].length, 96);
 		QCOMPARE(notes[1].pos, 32);
 		QCOMPARE(notes[2].pos, 64);
+	}
+
+	/*! The broken pattern holds the chord's ROOT for the whole step, and an
+	 *  inversion is what makes that different from "the LOWEST tone": the
+	 *  seeded voicing lifts the root an octave and keeps the result ascending,
+	 *  so a layout that holds the first tone of what it was handed holds the
+	 *  third or the fifth instead. The held note is found by its LENGTH (it is
+	 *  the whole step, the other two are one slot each) and asserted by PITCH
+	 *  CLASS, and the seeds below really do draw inversions - otherwise a held
+	 *  keys[0] would be no bug at all. */
+	void aSeededInversionHoldsTheChordRoot()
+	{
+		Request request;
+		request.progression = QStringLiteral("I-V-vi-IV");
+		request.scale = QStringLiteral("Major");
+		request.root = 0;
+		request.steps = 1;
+		request.stepTicks = 96;
+		request.pattern = Pattern::Broken;
+		request.variation = 1.0f;
+
+		std::vector<ChordStep> chords;
+		QString error;
+		QVERIFY2(chordsFor(request, &chords, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(chords.size()), 1);
+		const int rootKey = chords.front().rootKey;
+		const int rootClass = chords.front().root;
+		QCOMPARE(rootKey % 12, rootClass);
+
+		int inverted = 0;
+		for (uint32_t seed = 0; seed < 64; ++seed)
+		{
+			request.seed = seed;
+			std::vector<NoteSpec> notes;
+			QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+			QCOMPARE(static_cast<int>(notes.size()), 3);
+
+			// Which voicing this seed drew: the chord's tones are one per note,
+			// so the LOWEST key is the root's key only in root position. A held
+			// keys[0] cannot change this fact - it changes a LENGTH, not a key.
+			int lowest = notes.front().key;
+			for (const NoteSpec& note : notes) { lowest = std::min(lowest, note.key); }
+			if (lowest != rootKey) { ++inverted; }
+
+			const NoteSpec* held = &notes.front();
+			for (const NoteSpec& note : notes)
+			{
+				if (note.length > held->length) { held = &note; }
+			}
+			QVERIFY2(held->key % 12 == rootClass,
+				qPrintable(QStringLiteral("seed %1 holds key %2 (pitch class %3) for the whole "
+					"step, and the chord's root is %4 (pitch class %5): %6")
+					.arg(seed).arg(held->key).arg(held->key % 12)
+					.arg(rootKey).arg(rootClass).arg(keysOf(notes))));
+		}
+		QVERIFY2(inverted > 0, "no seed drew an inversion, so a held keys[0] was never the bug");
 	}
 
 	//! layOutChord is the ONE definition both generators use, so it is asserted
