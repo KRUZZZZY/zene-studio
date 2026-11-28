@@ -271,6 +271,14 @@ public:
 	 *  file cannot be opened - in which case nothing is changed. */
 	bool freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 			const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region = false);
+	/*! Opens \a path as a take's audio, on the calling thread: nullptr, with \a error filled, when the path is
+	 *  empty or the file cannot be decoded. A caller that edits the arrangement before it installs the take
+	 *  (a region freeze cuts clips) opens the file FIRST, so an unreadable take is refused before any edit. */
+	static std::shared_ptr<const SampleBuffer> openFrozenTakeAudio(const QString& path, QString* error);
+	//! freezeTo() with the take's \a audio already opened by openFrozenTakeAudio(): refuses (false, nothing
+	//! changed) only a region window that does not end past its start, or no audio.
+	bool freezeToAudio(std::shared_ptr<const SampleBuffer> audio, const QString& path, tick_t startTicks,
+			tick_t endTicks, const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region);
 	/*! A region take covers [startTicks, endTicks) and must end past its start: an inverted or empty window
 	 *  has no end boundary, so the source would stay silent from its start onward. freezeTo() refuses one,
 	 *  and so does the project load; the freeze verbs check it before they cut any clip. */

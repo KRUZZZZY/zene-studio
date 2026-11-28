@@ -37,6 +37,7 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <memory>
 #include <vector>
 
 #include <QDir>
@@ -52,6 +53,7 @@
 #include "ControlBounceSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "SampleBuffer.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -89,6 +91,28 @@ std::vector<Track::FrozenTake::MutedClip> control::isolateFreezeRegion(Track* tr
 			{QStringLiteral("length_ticks"), static_cast<qint64>(clip.second)}});
 	}
 	return muted;
+}
+
+bool control::installFreezeTake(Track* track, const BounceInPlace::Result& rendered,
+		const BounceInPlace::Range& range, bool wholeTrack, QJsonArray* cut, QString* error)
+{
+	const tick_t start = wholeTrack ? 0 : range.start;
+	if (!wholeTrack && !Track::isValidRegionWindow(start, rendered.range.end))
+	{
+		*error = QStringLiteral("the rendered region does not end past its start; no edit was applied");
+		return false;
+	}
+	// new-p14-51: the take is opened BEFORE the checkpoint and the cuts, so a file that cannot be read refuses
+	// with the arrangement and the journal as they were (it used to refuse after the cuts were made).
+	std::shared_ptr<const SampleBuffer> audio = Track::openFrozenTakeAudio(rendered.path, error);
+	if (audio == nullptr) { return false; }
+	track->addJournalCheckPoint();
+	// A whole-track freeze mutes NOTHING: the play() substitution already silences the source for the whole
+	// take. A region freeze first cuts the clips that cross the region's edges at those edges (one undo step with
+	// the freeze), so the pieces inside are muted and the pieces outside keep playing.
+	std::vector<Track::FrozenTake::MutedClip> muted;
+	if (!wholeTrack) { muted = isolateFreezeRegion(track, range, cut); }
+	return track->freezeToAudio(std::move(audio), rendered.path, start, rendered.range.end, muted, error, !wholeTrack);
 }
 
 void control::insertFrozenRecovery(Track* track, QJsonObject* report)
@@ -209,20 +233,8 @@ ControlResult freezeRange(const QJsonObject& args, bool regionRequired)
 	}
 
 	QJsonArray overlapping;
-	track->addJournalCheckPoint();
-	// A whole-track freeze mutes NOTHING: the play() substitution already
-	// silences the source for the whole take. A region freeze first cuts the clips that cross
-	// the region's edges at those edges (one undo step with the freeze), so the pieces inside are
-	// muted and the pieces outside keep playing: the source is silent only inside the region.
-	std::vector<Track::FrozenTake::MutedClip> muted;
-	if (!wholeTrack)
-	{
-		muted = control::isolateFreezeRegion(track, range, &overlapping);
-	}
-
 	QString freezeError;
-	if (!track->freezeTo(rendered.path, wholeTrack ? 0 : range.start, rendered.range.end,
-			muted, &freezeError, !wholeTrack))
+	if (!control::installFreezeTake(track, rendered, range, wholeTrack, &overlapping, &freezeError))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, freezeError);
 	}
