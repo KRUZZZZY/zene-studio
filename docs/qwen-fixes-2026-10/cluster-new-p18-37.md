@@ -43,3 +43,10 @@ The InstrumentLayerZonePublishTest failures are environmental (no instrument plu
 None.
 
 Delegation: Haiku ran the three build/ctest batches (build-1, build-2-red, build-3-green) and reported exit codes and failing names. I checked the RED/GREEN fact against the logs and the restored diff myself.
+
+## Self-check
+- Red/green: with the conversion reverted the test fails (`test-2-red.log`, EXIT=8, Actual 2 Expected 4); with the fix it passes (`test-3-green.log`, EXIT=0). Recorded in the table above.
+- Deterministic: the test calls `InstrumentMidiParts::noteOnChannel` with fixed key, velocity and base-velocity values. It uses no clock, thread, sleep or random value.
+- Complete: the other conversion site and its only caller are both changed. A search for `MidiDefaultVelocity` shows the remaining uses are unrelated: Sfxr and the piano preview, and `ControlCommandsLibraryClips.cpp:139`, which takes a velocity default for a library clip. `liveLayersFor` (`InstrumentLayers.cpp:508`) already used the base velocity and is untouched.
+- No collateral damage: the new parameters default to `MidiDefaultVelocity`, which equals the default `baseVelocity` (63), so default tracks and old projects behave as before. No save-format change, and no limit or check was added. The `std::max(1, ...)` guard only prevents a divide by zero, because the model's minimum is 1. Existing `InstrumentRoutingTest` cases (24) still pass.
+- Verdict is FIXED, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
