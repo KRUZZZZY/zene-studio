@@ -102,10 +102,11 @@ void LcdWidget::setValue(int value)
 
 bool LcdWidget::canShowAsInteger(float value)
 {
-	// An int is 32 bits wide, so the cast is defined only for |value| < 2^31, and only a finite
-	// value has one at all.
+	// An int is 32 bits wide: the cast is defined for INT_MIN (-2^31) up to the float below 2^31,
+	// and only a finite value has one at all. -2^31 is exactly representable, so the low end is
+	// inclusive; 2^31 is not an int, so the high end is not.
 	constexpr float limit = 2147483648.f;
-	return std::isfinite(value) && value > -limit && value < limit;
+	return std::isfinite(value) && value >= -limit && value < limit;
 }
 
 void LcdWidget::setValueUnavailable()

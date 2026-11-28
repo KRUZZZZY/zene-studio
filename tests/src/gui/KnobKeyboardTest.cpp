@@ -52,6 +52,7 @@
 #include <QWheelEvent>
 #include <QWidget>
 
+#include <cmath>
 #include <limits>
 #include <memory>
 
@@ -712,6 +713,41 @@ private slots:
 		QCOMPARE(whole->displayTextForTest(), QStringLiteral("3"));
 		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("750"));
 		QCOMPARE(finite.value(), 3.75f);  // the field never writes the model back
+	}
+
+	//! The lower end of the int range IS representable: -2^31 is INT_MIN, so the field shows that
+	//! number. The next float below it and 2^31 have no int at all and show the no-number text.
+	void lcdFloatShowsTheLowestRepresentableInteger()
+	{
+		const float lowest = -2147483648.f;  // exactly INT_MIN
+		const float belowLowest = std::nextafter(lowest, -std::numeric_limits<float>::infinity());
+		QVERIFY(belowLowest < lowest);
+		FloatModel model(lowest, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("000"));
+
+		model.setValue(belowLowest);
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+		QCOMPARE(fraction->displayTextForTest(), noNumberText());
+
+		model.setValue(2147483648.f);  // 2^31 is NOT representable
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+
+		model.setValue(lowest);  // and the number comes back
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+
+		LcdWidget field(3, nullptr);  // the field's own float entry point agrees
+		field.setValue(lowest);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("-2147483648"));
+		field.setValue(belowLowest);
+		QCOMPARE(field.displayTextForTest(), noNumberText());
 	}
 
 	void aComboBoxStepsLikeAList()
