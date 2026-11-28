@@ -241,6 +241,27 @@ mod unix {
     }
 
     #[test]
+    fn a_seek_is_not_an_unsaved_change_but_a_tempo_edit_is() {
+        let d = dir();
+        let fe = FakeEngine::start(&d.join("e.sock"), FakeConfig::default(), None).unwrap();
+        let mut s = Session::attach(&fe.socket, opts(&d));
+        s.wait_ready(T).unwrap();
+        until(&mut s, "subscribed", |s| s.subscription().is_some());
+        call(&s, "transport.seek", json!({"ticks": 96}));
+        let t0 = Instant::now();
+        let mut seen = Vec::new();
+        while !seen.iter().any(|e: &serde_json::Value| e["command"] == "transport.seek") {
+            assert!(t0.elapsed() < T, "the seek's event never arrived");
+            s.tick();
+            seen.extend(s.take_events());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!s.project().modified(), "a seek made the project look unsaved");
+        call(&s, "transport.set_tempo", json!({"bpm": 99}));
+        until(&mut s, "the tempo edit counted", |s| s.project().modified());
+    }
+
+    #[test]
     fn keepalive_holds_an_idle_connection_that_the_engine_would_close() {
         let d = dir();
         let sock = d.join("e.sock");

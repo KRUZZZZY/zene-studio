@@ -12,7 +12,8 @@
 //! 1. `control.quit {save:false}` and SIGTERM are only ever sent by [`Session::exit`] when the caller
 //!    chose [`ExitChoice::Discard`], or after a fresh read says nothing is unsaved.
 //! 2. "Unsaved" is the engine's `modified` flag OR any `project_changed` event since the last
-//!    `project.save`/`project.open` (the engine's flag misses some edits; see the README).
+//!    `project.save`/`project.open` (the engine's flag misses some edits; see the README), except
+//!    `transport.seek`'s, which changes nothing a save keeps.
 //! 3. Closing the front end never stops an engine it attached to.
 //! 4. A session dropped without an exit decision stops its engine only if nothing is unsaved;
 //!    otherwise it leaves the engine running and says how to reach it.
@@ -631,6 +632,10 @@ impl Session {
                     info.changed_since_save = false;
                     self.poll_pending = false; // reread file and flag at once
                 }
+                // A seek is announced (and journalled) but changes nothing a save keeps: the
+                // engine reports `modified: false` and `unsaved_changes: "none"` after seeks
+                // (measured 2026-11-28), so it must not make closing ask about unsaved changes.
+                "transport.seek" => {}
                 _ => info.changed_since_save = true,
             }
         }
