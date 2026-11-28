@@ -59,10 +59,21 @@ public:
 	static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 		"MidiOutQueue requires lock-free 64-bit atomics");
 
+#ifdef LMMS_TESTING
+	/*! Test seam, never set by the product: push() calls @a hook after it has read the producer position and
+	 *  before it claims it, so a test can hold a producer in that window on purpose instead of hoping for a
+	 *  race. Null (unset) everywhere outside a test. */
+	void setPushHookForTesting(void (*hook)()) noexcept
+	{
+		m_pushHookForTesting = hook;
+	}
+#endif
+
 	//! Producer side (the audio thread). Never waits, allocates, or locks.
 	bool push(const MidiEvent& event, const TimePos& time, const MidiPort* port, std::int64_t dueNs = 0) noexcept
 	{
 		const auto write = m_write.load(std::memory_order_relaxed);
+		runPushHookForTesting();
 		const auto read = m_read.load(std::memory_order_acquire);
 		// Q3244: a note-off may also use the reserve, so a full queue (and the burst behind it) costs no note
 		// its release. Every other event stops at Capacity, exactly as before.
@@ -112,12 +123,24 @@ public:
 	}
 
 private:
+	//! Runs the test hook if one is set; an empty body in a product build.
+	void runPushHookForTesting() noexcept
+	{
+#ifdef LMMS_TESTING
+		if (m_pushHookForTesting != nullptr) { m_pushHookForTesting(); }
+#endif
+	}
+
 	std::array<Command, Slots> m_slots{};
 	alignas(64) std::atomic<std::uint64_t> m_write{0};
 	alignas(64) std::atomic<std::uint64_t> m_read{0};
 	std::atomic<std::uint64_t> m_overflow{0};
 	//! Set by the first accepted push after an acknowledgeWake(); see pushAndRequestWake().
 	std::atomic<bool> m_wakePending{false};
+#ifdef LMMS_TESTING
+	//! The setPushHookForTesting() callback; only a test sets it.
+	void (*m_pushHookForTesting)() = nullptr;
+#endif
 };
 
 } // namespace lmms
