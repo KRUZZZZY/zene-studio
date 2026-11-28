@@ -122,7 +122,12 @@ std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuf
 	{
 		return nullptr;
 	}
-	if (resampled != nullptr && resampled->size() > 0) { return resampled; }
+	// Unsupported ratios are passed through by resampleBuffer. Never install those samples
+	// as though they were at the engine rate.
+	if (resampled != nullptr && resampled->size() > 0)
+	{
+		return resampled->sampleRate() == static_cast<sample_rate_t>(rate) ? resampled : nullptr;
+	}
 	if (expected == 0) { return source; }
 	return nullptr;
 }

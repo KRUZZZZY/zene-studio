@@ -204,13 +204,16 @@ private slots:
 
 		EffectChain chain{nullptr};
 		auto effect = std::make_unique<ConvolutionReverbEffect>(&chain, nullptr);
+		const QString valid = dir.filePath(QStringLiteral("previous.wav"));
+		QVERIFY(writeWav(valid, static_cast<int>(Engine::audioEngine()->outputSampleRate()), 300));
+		QVERIFY(effect->loadImpulse(valid));
 		const QString pathBefore = effect->impulsePath();
 		const int tailBefore = effect->tailFrames();
 
 		QString error;
 		const bool loaded = tryLoad(*effect, wav1Hz, error);
 		QVERIFY2(error.isEmpty(), qPrintable(QStringLiteral("loadImpulse threw on a 1 Hz impulse: %1").arg(error)));
-		QVERIFY2(!loaded, "loadImpulse accepted a 1 Hz impulse that resamples to nothing at the engine's rate");
+		QVERIFY2(!loaded, "loadImpulse accepted a 1 Hz impulse that cannot be resampled to the engine's rate");
 		QCOMPARE(effect->impulsePath(), pathBefore);
 		QCOMPARE(effect->tailFrames(), tailBefore);
 	}
