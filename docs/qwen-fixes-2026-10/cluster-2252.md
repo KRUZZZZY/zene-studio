@@ -106,6 +106,13 @@ Dither and Resampling greyed out, and Start disabled, with the render under way.
 - The regression test FAILS with the product change reverted (4b: `git apply -R logs/fix.patch`
   EXIT 0, rebuild EXIT 0, `ctest -R ExportQualityControlsTest` EXIT 8) and PASSES with it restored
   (`git apply logs/fix.patch` EXIT 0, rebuild EXIT 0, ctest EXIT 0).
+- Deterministic: no wall-clock timing, sleeps or races. The seam is that `QAbstractButton::click()`
+  runs `onStartButtonClicked` synchronously, so the combos' enabled state is read before any event
+  loop or render-thread signal can run. The render is then stopped through `reject()`, and
+  `ProjectRenderer::abortProcessing` sets `m_abort` and `wait()`s for the thread
+  (`ProjectRenderer.cpp:393-397`) before anything is asserted. The test ran 1.57 s red and 0.85 s
+  green.
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable. The verdict is FIXED (REAL; evidence above).
 - The fix is at the cause. Neither the dialog's widgets nor the commands guarded against a change
   during the render. The GUI entry point that produces the change is now closed for the render's
   duration.
@@ -124,6 +131,10 @@ Dither and Resampling greyed out, and Start disabled, with the render under way.
 - The GUI test clicks the real Start button (`start->click()`).
 - Gates: BLOCKED by the environment guard (see Gates). The six gates that ran all passed. The
   complexity and file-length ratchets were not run.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 2252`
+  gave EXIT 1 (`logs/submit-check-1.log`). Its only FAIL is "gates (feature_check.py)", which is the
+  guard refusal above. The other items are PASS: commits on the branch, working tree clean, report
+  present, tests added or changed.
 
 Delegation: Sonnet wrote the regression test and ran the RED build/test. Haiku ran the GREEN
 build, the test family and the step-4b revert/reapply proof, and a second Haiku looked for the
