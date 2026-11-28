@@ -124,6 +124,26 @@ The ratchet rows are judged against items in files the branch changed. This comm
 source file, so neither ratchet has an item of mine to compare; the complexity exit 2 is the train's existing red
 list. The same environmental block is recorded in `docs/qwen-fixes-2026-10/cluster-new-p21-30.md`.
 
+I also checked whether a baseline could be taken from the cache tree that is already detached at the base commit,
+`git -C .../gate-baselines/tree rev-parse HEAD` -> `23cd3568d9` (the base). It cannot: the tree is dirty with 250
+entries, 169 of them under `src/`, `include/`, `plugins/` or `tests/` (`git -C .../tree status --porcelain | wc -l`,
+and the same command filtered to those paths). A listing computed from it would not be the base listing, and the
+cache directory is read-only, so I did not fabricate one.
+
+The pre-submit check (`submit-1.log`, `submit-2.log`) shows the effect and nothing else:
+
+```
+PRE-SUBMIT CHECK for 5182
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-5182.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting            EXIT=1
+```
+
+That single FAIL is the wrapper's blocked baseline step above, not a red product gate.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, and I ran
