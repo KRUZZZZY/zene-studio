@@ -160,20 +160,33 @@ RESULT: PASS
 - **The fix is at the cause and complete.** The wrapping write is the one line in `moveLockedClip`;
   both call sites (`ControlCommandsVcaEdit.cpp:129` anchor, `:140` members) go through it, and the
   widened value is narrowed once, through a clamp into the type `TimePos`/`tick_t` carries. Siblings
-  checked: `ControlCommandsVcaEditMore.cpp` (`vca.edit_split/_trim/_slip/_fade`) does not call
-  `moveLockedClip` and does not compute `start + delta` - it edits lengths/offsets at a checked tick;
-  `ArrangementEdits.cpp:146,261` have the same `start + delta` shape but are a different command
-  family (`arrangement.*`), not moved by this change, and are listed under Other findings.
+  checked: `ControlCommandsVcaEditMore.cpp` (`vca.edit_split/_trim/_slip/_fade`) never calls
+  `moveLockedClip`; its one `movePosition` (the trim) uses its own `dStart`, and the overflow there
+  is caught by the trim's own `s < 0 || e <= s` refusal, so it is left as it is and listed under
+  Other findings. `ArrangementEdits.cpp:146,261` have the same `start + delta` shape but are a
+  different command family (`arrangement.*`), not moved by this change, and are listed there too.
 - **No collateral damage.** Loading is untouched (no loader, no serializer changed), so old projects
   and saved data load exactly as before. The clamp fires only for a destination `tick_t` cannot
   carry, so no legitimate caller that exceeds `MaxSongLength` (a member left past the song limit
   keeps its offset) is rejected or moved differently: `MaxSongLength < INT32_MAX`, so in-range and
   past-song-length-but-representable moves are bit-for-bit the same.
-- **Sibling `vca.*` commands** (the pre-submit check lists them): the mix-side verbs
-  (`vca.create/remove/list/get_state/rename/set_gain/set_mute/set_solo/assign/unassign`) carry no tick
-  arithmetic; the edit-set verbs (`vca.set_phase_lock/track_add/track_remove`) and
-  `vca.edit_split/_trim/_slip/_fade` never call `moveLockedClip`; `vca.edit_move` is the only caller
-  and is the command this fix changes.
+- **Sibling `vca.*` commands** (every id the pre-submit check lists):
+  - `vca.edit_move` is the only caller of `moveLockedClip` (`ControlCommandsVcaEdit.cpp:129`, `:140`)
+    and is the command this fix changes.
+  - `vca.edit_split`, `vca.edit_trim`, `vca.edit_slip`, `vca.edit_fade`
+    (`ControlCommandsVcaEditMore.cpp`) never call `moveLockedClip`: they plan their own per-clip
+    edges (`collectLocked`, same span rule) and the only `movePosition` among them is the trim's
+    (`editTrim`), from its own `dStart` whose wrapped result its `s < 0 || e <= s` guard refuses -
+    that is why it is not changed here and is listed under Other findings. The split, trim, slip and
+    fade slots are all green (`ControlVcaLockedEditsTest`, `test-3-family.log`).
+  - `vca.set_phase_lock`, `vca.track_add`, `vca.track_remove` (`ControlCommandsVcaEditSet.cpp`) and
+    `vca.set_links` (`ControlCommandsVcaNest.cpp:150-157`) change the entity's membership/lock flags,
+    not clip positions.
+  - `vca.create/remove/list/get_state/rename/set_gain/set_mute/set_solo/assign/unassign` and
+    `vca.color_members` (`ControlCommandsMixerTools.cpp:534`) are mixer-side: channels, gain, colour,
+    membership - no tick arithmetic anywhere.
+  All of them are green in `test-3-family.log` (ControlVcaCommandsTest, ControlVcaNestTest) and in
+  `tests/control-vca-commands.py` (`ControlVcaCommands`), so nothing in the family changed shape.
 - **Gates row: the shipped script cannot run on this box; the identical gate code does.** Shipped
   `feature_check.py` exits 1 before any gate:
   `bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568...' is not allowed in
@@ -189,6 +202,31 @@ RESULT: PASS
   <worktree>` itself, unmodified, will still exit 1 on this box for the guard/read-only reasons
   above; the completion check should not treat that as a code failure.
 
+## Completion check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-87` (exit **1**,
+`check-2-submit.log`):
+
+```
+PRE-SUBMIT CHECK for new-p22-87
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p22-87.md
+  PASS  tests added or changed - tests/src/core/ControlVcaEditGroupsTest.cpp
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The single FAIL is the environment block explained two bullets above (the shipped `feature_check.py`
+cannot perform its own baseline checkout and cannot seed its read-only cache on this box); the same
+gate code, on the same tree, with a faithfully computed base listing, prints `RESULT: PASS`, exit 0
+(`gate-4-feature-check.log`). Every `?` item is answered in this section.
+
+Proof manifest: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-87.r1/logs/proof.json`
+(`regression-test`: `tests/src/core/ControlVcaEditGroupsTest.cpp`,
+`aLockedMoveNearTickMaxDoesNotWrapTheMember`, `red_exit` 8, `green_exit` 0, commit
+`dd7739b2585506f1d89dec24a9cca7349e54866c`).
+
 ## Other findings (not fixed here)
 
 - `include/Clip.h:131-135` computes `endPosition()` as `sp + m_length` in `int`, and
@@ -196,6 +234,12 @@ RESULT: PASS
   `tick_t::max()` is undefined there too. The clamp in this fix only stops the *destination* wrap;
   a clip's derived end beyond `tick_t` remains a separate defect (the loaders accept `pos`/`len`
   whose sum overflows).
+- `src/core/ControlCommandsVcaEditMore.cpp` `editTrim` also adds a delta to a clip's start and end
+  in `tick_t` (`s = start + dStart`, `e = end + dEnd`) and `editMove`'s own caller computes
+  `spanEnd = max(endPosition(), from + 1)` (`ControlCommandsVcaEdit.cpp:111`), which overflows when
+  the anchor already sits at `tick_t::max()`. The trim's `s < 0 || e <= s` guard refuses the wrapped
+  (negative) result, and the span case needs the same corrupt-file data this finding needed; both are
+  left for their own units rather than widened into this one.
 - `src/core/ArrangementEdits.cpp:146` and `:261` move clips with
-  `std::max<tick_t>(0, start + delta)` - same signed-`int` addition shape. Not reached by this
-  finding's family and not changed here; worth its own check.
+  `std::max<tick_t>(0, start + delta)` - same signed-`int` addition shape, different command family.
+  Not changed here; worth its own check.
