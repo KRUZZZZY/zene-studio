@@ -249,6 +249,7 @@ private slots:
 	//! MX-114: a note-on made after the parts were cleared forgets the channel an earlier note-on of its key used,
 	//! so its note-off keeps its own fallback channel; a note that started on a part still ends on that part.
 	void midiPartsForgetChannelAfterClear();
+	void midiPartsUseTheTrackBaseVelocity();
 
 	//! MX-112: a layer rack stacks - matchMask reports every matching chain, resolve() still the first zone.
 	void zonesReportEveryMatch();

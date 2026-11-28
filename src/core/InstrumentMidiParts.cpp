@@ -24,6 +24,8 @@
 
 #include "InstrumentMidiParts.h"
 
+#include <algorithm>
+
 #include <QDomDocument>
 #include <QDomElement>
 
@@ -37,9 +39,9 @@ namespace
 {
 
 //! A MIDI velocity in the zones' velocity space (the engine's note volume: velocity 64 is volume 100).
-int volumeOfVelocity(int velocity)
+int volumeOfVelocity(int velocity, int baseVelocity)
 {
-	return velocity * DefaultVolume / MidiDefaultVelocity;
+	return velocity * DefaultVolume / std::max(1, baseVelocity);
 }
 
 bool validKey(int key) { return key >= 0 && key < NumKeys; }
@@ -51,7 +53,7 @@ InstrumentMidiParts::InstrumentMidiParts()
 	for (auto& channel : m_keyChannel) { channel.store(-1, std::memory_order_relaxed); }
 }
 
-auto InstrumentMidiParts::noteOnChannel(int key, int velocity, int fallback) -> int
+auto InstrumentMidiParts::noteOnChannel(int key, int velocity, int fallback, int baseVelocity) -> int
 {
 	if (!validKey(key)) { return fallback; }
 	if (!active())
@@ -60,7 +62,7 @@ auto InstrumentMidiParts::noteOnChannel(int key, int velocity, int fallback) -> 
 		m_keyChannel[static_cast<std::size_t>(key)].store(-1, std::memory_order_relaxed);
 		return fallback;
 	}
-	const int zone = m_zones.resolve(key, volumeOfVelocity(velocity));
+	const int zone = m_zones.resolve(key, volumeOfVelocity(velocity, baseVelocity));
 	const RackZone* part = zone >= 0 ? m_zones.zone(zone) : nullptr;
 	const int channel = part != nullptr ? part->chain : fallback;
 	m_keyChannel[static_cast<std::size_t>(key)].store(static_cast<std::int8_t>(channel), std::memory_order_relaxed);
