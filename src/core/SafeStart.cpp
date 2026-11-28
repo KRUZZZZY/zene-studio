@@ -275,6 +275,23 @@ bool writeAcknowledged(const std::string& path)
 	return file.commit();
 }
 
+//! CONSUME the acknowledgement on behalf of this launch: it only ever meant
+//! "the NEXT launch is a normal one", so it is used up here. It counts as used
+//! up only when the file is really GONE - an acknowledgement left on disk by a
+//! failed removal would be read again by every later launch, and would mask the
+//! crash it was meant to answer and every crash after it. A consumption that
+//! cannot complete degrades to "not acknowledged", the SAFE reading this module
+//! takes for every other failure, so the session runs safe and the next launch
+//! tries again.
+bool consumeAcknowledged(const std::string& path)
+{
+	if (path.empty() || !pathExists(path)) { return false; }
+	if (QFile::remove(QString::fromStdString(path))) { return true; }
+	qWarning("safe-start: the acknowledgement at %s cannot be removed, so this session "
+		"runs safe and the next launch tries again", path.c_str());
+	return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -375,10 +392,11 @@ void beginSession()
 	s.previousRunMarkerFound = s.previous.present;
 
 	// CONSUME the acknowledgement: it only ever meant "the NEXT launch is a
-	// normal one", so it is removed as it is read. A decision taken about one
-	// crash therefore cannot mask a second one.
-	const bool wasAcknowledged = pathExists(acknowledgedFile);
-	if (wasAcknowledged) { QFile::remove(QString::fromStdString(acknowledgedFile)); }
+	// normal one", so it is removed as it is read, and only a successful
+	// removal counts as having read it. A decision taken about one crash
+	// therefore cannot mask a second one, and an acknowledgement that cannot be
+	// unlinked cannot mask the crashes that follow it either.
+	const bool wasAcknowledged = consumeAcknowledged(acknowledgedFile);
 
 	s.safeStart = s.markerWasPresent && !wasAcknowledged;
 	if (s.safeStart) { s.safeStartRuns = s.previous.safeStartRuns + 1; }
