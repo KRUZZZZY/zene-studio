@@ -9027,6 +9027,20 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			RUN_SERIAL TRUE
 		)
 	endif()
+	# Q050-519 (Rune E3): mixer.meters - every strip's meters and the sub-tick play head in one read.
+	# The strips are mixer.get_state's; a fed channel reads signal and an unfed one silence, as
+	# mixer.strip_get says; `position` is inside its tick and advances between ticks; 200 strips read
+	# at 60 Hz with p95 under 4 ms. RUN_SERIAL: it asserts a latency percentile.
+	add_test(NAME ControlMetersFrame
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-meters-frame.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlMetersFrame PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+		RUN_SERIAL TRUE
+	)
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-shutdown.py

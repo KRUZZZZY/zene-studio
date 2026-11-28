@@ -63,6 +63,7 @@ const ReversibilityRow kMixingRows[] = {
 	R("mixer.set_strip", RC::TrueInverse, true, "it changes a channel's own settings (saved with the project)",
 		"action checkpoint: the recorded undo step puts the channel's previous strip settings back", ""),
 	R("mixer.strip_get", RC::NotMutating, false, "it reads a channel's settings and meters. Nothing is written", "no write", ""),
+	R("mixer.meters", RC::NotMutating, false, "it reads every channel's meters and the play head. Nothing is written", "no write", ""),
 	// Q050-088: the strip's Console section; a knob dragged on the strip is one gesture, so a run on one channel coalesces.
 	RC("mixer.console_strip", RC::TrueInverse, true, "it changes one channel's trim, polarity, EQ and its Console's drive and "
 		"glue compressor (saved with the project)", "action checkpoint: the recorded undo step puts the channel's previous "

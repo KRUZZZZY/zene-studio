@@ -25,7 +25,10 @@
 #include <QJsonObject>
 
 #include "ControlEdit.h"
+#include <algorithm>
+
 #include "ControlRegistry.h"
+#include "ControlTransportFrame.h"
 
 #include "ControlReversibility.h"
 #include "ControlTrackRole.h"
@@ -122,6 +125,28 @@ QJsonObject trackState(Track* track, int index)
 }
 
 } // namespace
+
+double controlSubTickPosition(qint64 ticks, double frameOffset, double framesPerTick)
+{
+	if (!(framesPerTick > 0.0) || !(frameOffset > 0.0)) { return static_cast<double>(ticks); }
+	// Strictly below one tick: 1 - 2^-20 of a tick is far finer than any display.
+	constexpr double MaxFraction = 1.0 - 1.0 / 1048576.0;
+	return static_cast<double>(ticks) + std::min(frameOffset / framesPerTick, MaxFraction);
+}
+
+QJsonObject controlTransportFrame()
+{
+	Song* song = Engine::getSong();
+	const qint64 ticks = song->getPlayPos().getTicks();
+	QJsonObject frame;
+	frame.insert(QStringLiteral("playing"), song->isPlaying());
+	frame.insert(QStringLiteral("paused"), song->isPaused());
+	frame.insert(QStringLiteral("position_ticks"), ticks);
+	frame.insert(QStringLiteral("position"), controlSubTickPosition(ticks, song->getTimeline().frameOffset(),
+		Engine::framesPerTick()));
+	frame.insert(QStringLiteral("tempo"), song->getTempo());
+	return frame;
+}
 
 void registerTransportCommands(ControlRegistry& registry)
 {
@@ -312,17 +337,14 @@ void registerTransportCommands(ControlRegistry& registry)
 			{QStringLiteral("playing"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 			{QStringLiteral("paused"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 			{QStringLiteral("position_ticks"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+			// Q050-519: the play head between ticks - position_ticks plus the fraction of the tick played so far.
+			{QStringLiteral("position"), numberProperty()},
 			{QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 			{QStringLiteral("master_volume"), numberProperty()},
 		});
 		cmd.handler = [](const QJsonObject&) {
-			Song* song = Engine::getSong();
-			QJsonObject result;
-			result.insert(QStringLiteral("playing"), song->isPlaying());
-			result.insert(QStringLiteral("paused"), song->isPaused());
-			result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(song->getPlayPos().getTicks()));
-			result.insert(QStringLiteral("tempo"), song->getTempo());
-			result.insert(QStringLiteral("master_volume"), song->masterVolume());
+			QJsonObject result = controlTransportFrame();
+			result.insert(QStringLiteral("master_volume"), Engine::getSong()->masterVolume());
 			return ControlResult::success(result);
 		};
 		registry.registerCommand(cmd);
