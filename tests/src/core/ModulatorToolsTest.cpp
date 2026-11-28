@@ -154,6 +154,31 @@ private slots:
 		QVERIFY(std::abs(value(QStringLiteral("1e-1 + 0.1"), 0.0) - 0.2) < 1e-6);
 	}
 
+	//! Cluster 5171: an exponent's explicit sign is part of the number. "1e+3" is 1000,
+	//! not a parse failure at the 'e'; every exponent digit is consumed; and a sign with
+	//! nothing after it is still a malformed number. The plus and the minus share one
+	//! scanner, so the unsigned and negative forms are checked here beside it.
+	void aSignedExponentIsReadWhole()
+	{
+		QVERIFY(compiles(QStringLiteral("1e+3")));
+		QVERIFY(compiles(QStringLiteral("1E+3")));
+		QVERIFY(compiles(QStringLiteral("2E+4")));
+		QVERIFY(compiles(QStringLiteral("1.5e+2")));
+		QVERIFY(compiles(QStringLiteral("1e+30")));
+		// In range, so the value is visible instead of being clamped to 1: 100 * 0.01 is 1.
+		QVERIFY(std::abs(value(QStringLiteral("1e+2 * 0.01"), 0.0) - 1.0) < 1e-6);
+		// Every exponent digit belongs to the number: one left behind is a parse error.
+		QCOMPARE(value(QStringLiteral("1e+23 / 1e+23"), 0.0), 1.0);
+		// The unsigned form still reads whole - the finding's "1e3 is refused" does not
+		// reproduce - and the negative form still keeps its sign.
+		QCOMPARE(value(QStringLiteral("1e3 / 1000"), 0.0), 1.0);
+		QVERIFY(compiles(QStringLiteral("1e-3")));
+		// A sign with no digits is still refused, so is a doubled sign and a split one.
+		QVERIFY(!compiles(QStringLiteral("1e+")));
+		QVERIFY(!compiles(QStringLiteral("1e++3")));
+		QVERIFY(!compiles(QStringLiteral("1e+ 3")));
+	}
+
 	//! Cluster 3265: a finite literal larger than the float range is refused at
 	//! compile time, because the evaluator turns the resulting infinity into
 	//! silence rather than the clamped 1 the contract promises.
