@@ -20,8 +20,11 @@
  * Licensed under the GNU General Public License version 2 or later.
  */
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -33,6 +36,7 @@
 #include <QtTest>
 
 #include "AudioDevice.h"
+#include "AudioBus.h"
 #include "AudioEngine.h"
 #include "ConvolutionFftw.h"
 #include "ConvolutionKernel.h"
@@ -78,6 +82,66 @@ bool writeWav(const QString& path, int rate, int frames)
 	}
 	QFile file(path);
 	return file.open(QIODevice::WriteOnly) && file.write(out) == out.size();
+}
+
+//! A 32-bit float stereo WAV at @a rate Hz holding one frame, (@a left, @a right); false if it cannot be written.
+bool writeFloatWav(const QString& path, int rate, float left, float right)
+{
+	QByteArray out;
+	const auto put16 = [&out](quint16 v) {
+		out.append(static_cast<char>(v & 0xFFu));
+		out.append(static_cast<char>(v >> 8));
+	};
+	const auto put32 = [&out](quint32 v) {
+		for (int shift = 0; shift < 32; shift += 8) { out.append(static_cast<char>((v >> shift) & 0xFFu)); }
+	};
+	const auto putFloat = [&put32](float v) {
+		quint32 bits = 0;
+		static_assert(sizeof(bits) == sizeof(v));
+		std::memcpy(&bits, &v, sizeof(bits));
+		put32(bits);
+	};
+	out.append("RIFF", 4);
+	put32(36u + 8u);
+	out.append("WAVEfmt ", 8);
+	put32(16u);                                 // fmt chunk size
+	put16(3u);                                  // IEEE float
+	put16(2u);                                  // stereo
+	put32(static_cast<quint32>(rate));
+	put32(static_cast<quint32>(rate) * 8u);     // byte rate
+	put16(8u);                                  // block align
+	put16(32u);                                 // bits per sample
+	out.append("data", 4);
+	put32(8u);
+	putFloat(left);
+	putFloat(right);
+	QFile file(path);
+	return file.open(QIODevice::WriteOnly) && file.write(out) == out.size();
+}
+
+//! Runs a steady 0.5 signal through @a effect (in a chain of its own) for several kernel partitions; true if every
+//! sample that came out is finite, and @a peak is the largest magnitude seen.
+bool outputStaysFinite(EffectChain& chain, float& peak)
+{
+	const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+	std::vector<SampleFrame> block(fpp);
+	SampleFrame* data[1] = {block.data()};
+	peak = 0.f;
+	for (int period = 0; period < 4 * ConvolutionKernel::Partition / static_cast<int>(fpp) + 4; ++period)
+	{
+		for (SampleFrame& frame : block) { frame = SampleFrame(0.5f, 0.5f); }
+		AudioBus bus{data, 1, fpp};
+		chain.processAudioBuffer(bus);
+		for (const SampleFrame& frame : block)
+		{
+			for (int c = 0; c < 2; ++c)
+			{
+				if (!std::isfinite(frame[c])) { return false; }
+				peak = std::max(peak, std::abs(frame[c]));
+			}
+		}
+	}
+	return true;
 }
 
 //! Loads @a path into @a effect. An exception comes back as @a error, not out of the test runner.
@@ -279,6 +343,52 @@ private slots:
 		QVERIFY2(error.isEmpty(), qPrintable(QStringLiteral("loadImpulse threw at another rate: %1").arg(error)));
 		QVERIFY2(loaded, "a normal impulse at another valid rate did not load");
 		QCOMPARE(effect->impulsePath(), atOther);
+	}
+
+	//! Normalising a response so quiet that its gain exceeds the largest float must not make the kernel infinite:
+	//! a one-frame float impulse of 1e-40 (denormal) is scaled to unit energy in double, so the reverb stays finite.
+	void aVeryQuietImpulseNormalisesToAFiniteKernel()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const int engineRate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		const QString quiet = dir.filePath(QStringLiteral("impulse-quiet.wav"));
+		QVERIFY(writeFloatWav(quiet, engineRate, 1e-40f, 1e-40f));
+		const std::shared_ptr<const SampleBuffer> decoded = SampleBuffer::fromFile(quiet);
+		QVERIFY2(decoded != nullptr && decoded->size() == 1 && decoded->data()[0][0] > 0.f && decoded->data()[0][0] < 1e-37f,
+			"precondition failed: the quiet float WAV did not decode as one tiny positive frame");
+
+		EffectChain chain{nullptr};
+		auto* effect = new ConvolutionReverbEffect(&chain, nullptr);
+		chain.appendEffect(effect);
+		QString error;
+		QVERIFY2(tryLoad(*effect, quiet, error) && error.isEmpty(), qPrintable(error));
+
+		float peak = 0.f;
+		QVERIFY2(outputStaysFinite(chain, peak), "a 1e-40 impulse normalised to an infinite gain: the reverb output is not finite");
+		QVERIFY2(peak > 0.1f, "the normalised quiet impulse produced no output at all");
+	}
+
+	//! A non-finite sample in a decoded response is dropped, not spread through the kernel.
+	void aNonFiniteImpulseSampleIsDropped()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const int engineRate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		const QString bad = dir.filePath(QStringLiteral("impulse-nan.wav"));
+		QVERIFY(writeFloatWav(bad, engineRate, std::numeric_limits<float>::quiet_NaN(), 0.5f));
+
+		EffectChain chain{nullptr};
+		auto* effect = new ConvolutionReverbEffect(&chain, nullptr);
+		chain.appendEffect(effect);
+		QString error;
+		QVERIFY2(tryLoad(*effect, bad, error) && error.isEmpty(), qPrintable(error));
+
+		float peak = 0.f;
+		QVERIFY2(outputStaysFinite(chain, peak), "a NaN impulse sample made the reverb output non-finite");
+		// The chain zeroes a corrupt (non-finite) block, so finite alone proves little: the response's finite
+		// sample must still sound.
+		QVERIFY2(peak > 0.1f, "a NaN impulse sample silenced the whole response: the finite sample was lost with it");
 	}
 
 	//! A path that does not decode is refused, and the state is left as it was.
