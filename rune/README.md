@@ -42,18 +42,20 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 118 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 153 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 118: 27 link unit tests (5 of them the project store's pure tests, 2 the
-WAV measurements), 13 deterministic lifecycle tests and 13 deterministic project-store tests against the
-fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7 real-engine link tests
-(`link/tests/real_engine.rs`) and 58 UI tests (6 on the link, `app/src/link_tests.rs`; 6 on live engine
-state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 5 play-head rules,
-`app/src/playhead.rs`; 1 real-engine sync test, `app/src/real_sync_tests.rs`; 1 real-engine transport
-test, `app/src/real_transport_tests.rs`). The 10 real-engine tests only print `DID NOT RUN` unless
-`ZENE_ENGINE_BIN` is set (below). On Windows the unix-socket tests compile to one test each that prints
-why it was skipped: 61 tests.
+On Linux and macOS the count is 153: 31 link unit tests (5 of them the project store's pure tests, 3 the
+`changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 20 deterministic
+project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
+real-engine link tests (`link/tests/real_engine.rs`) and 82 UI tests (6 on the link, `app/src/link_tests.rs`;
+6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
+arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
+waveforms, `app/src/wave_tests.rs`; 1 frame-cost measurement, `app/src/perf_tests.rs`; 5 play-head rules;
+2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 4
+real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs` and the two in `real_arrange_tests.rs`).
+The 11 real-engine tests only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+unix-socket tests compile to one test each that prints why it was skipped: 70 tests.
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
 
@@ -119,16 +121,16 @@ model at the view edge, `app/src/zene_sync.rs` turns the UI's edits back into en
   one. Selection is UI state (the engine has none without its Qt window); UI ids are the engine ids'
   numbers, so it stays on the same objects across resyncs and follows a new object's local id to the
   engine's id.
-- **Undo and redo** go to the engine's journal (`control.undo`/`control.redo`); the store rereads what
-  changed. The UI's snapshot undo is the demo's only.
+- **Undo and redo** go to the engine's journal (`control.undo`/`control.redo`) through
+  `app/src/zene_history.rs` (Q050-509, below); the store applies their `changes` reports. The UI's
+  snapshot undo is the demo's only.
 - **Telemetry** (transport, meters) is read on its own thread behind the `TelemetrySource` trait:
   `mixer.meters` (Q050-519), one request for every strip and the sub-tick play head, every 8 ms while
   playing and 50 ms while stopped (`ZENE_TELEMETRY_US`, `ZENE_TELEMETRY_IDLE_US`). An engine that answers
   `mixer.meters` as an unknown command gets per-strip polling (`transport.get_state` plus one
   `mixer.strip_get` per channel) and the status says so (Q050-508, below).
 - **Waits that remain**: start-up waits up to 20 s for the engine and its first snapshot (then the
-  window opens with a loading status); the close question's fresh read waits up to 2 s, and dropping
-  the link restores the overlap mode with one bounded call (exit path only).
+  window opens with a loading status); the close question's fresh read waits up to 2 s (exit path only).
 
 Engine behaviour the link works around (measured on the Q050-517 build, `16111db59b`):
 
@@ -204,7 +206,7 @@ counts a seek as an unsaved change, since the engine reports `unsaved_changes: n
 returns the play head to where playback started; there is no `transport.pause` and no read of the
 metronome state; `transport.play`/`stop` emit no event, so another client's play is seen by telemetry.
 
-**Terra human-use review: PENDING TERRA, not run** (the owner skipped it on 2026-11-28 while Terra is
+**Terra human-use review (Q050-508): PENDING TERRA, not run** (the owner skipped it on 2026-11-28 while Terra is
 reworked; it is not passed). What it needs: a perf build of this branch, the fixture
 `notes.mmpz` the real-engine test writes (`$ZENE_ENGINE_EVIDENCE/real-transport/notes.mmpz`: Notes, a note
 on every beat of bars 1-4, and Silent, no notes, each on a channel of its own), the launch line
@@ -241,6 +243,85 @@ python3 rune/ci/check_png.py out.png 1366 768
 python3 rune/ci/window_check.py --exe $B --timeout 90 --out window.json
 $B --script rune/scripts/drag-clip.json --size 1366x768 --scale 1 --frames 110 --out frames/
 ```
+
+## Browser and arrangement: the first composition flow (Q050-509)
+
+With an engine the browser shows the engine's library and the arrangement edits the engine's clips;
+the demo keeps its own library and its UI-side rules.
+
+- **Browser** (`app/src/browser_engine.rs`, `app/src/zene_library.rs`): `browser.roots` (places),
+  `browser.tags` (tag chips when there are tags), paged `browser.query` (50 a page; the next page is read
+  when the list's end is laid out in view, by Down past the last row, or by pressing it), `plugin.list`
+  for instruments. The kind chips are what the engine distinguishes: Instruments, Audio, MIDI, Presets
+  (it has no loop/one-shot distinction, so neither has the browser). Each query has a generation; a
+  page of an older one is dropped. Rows show the engine's facts (its name, kind, the file size: it
+  reports no length without probing; tempo and key when it reports them) and, for audio, an overview from
+  `sample.peaks` by path (bounded: 2 in flight, 256 kept; `building` asked again after `retry_ms`;
+  `browser.peaks` is never used, it blocks the engine on an unread file). An item that cannot be used
+  says why (the engine's reason). Audition is `browser.preview`/`browser.preview_stop`; its state is
+  the engine's answer (`playing`). Nothing is audible with the sandbox's Dummy device and nothing claims so.
+- **Adding content** (`engine::Intent::AddContent`, one engine undo step each): drag onto a lane (a
+  ghost names the target, or why the lane refuses: wrong type, an instrument onto an existing track),
+  double-click or Enter. Audio and MIDI files: `clip.import_file` onto the track, or without one onto a
+  new track the engine makes. Instruments: `track.add {instrument}`. Presets: `browser.load` (a new
+  instrument track). A refusal before sending, or the engine's own (a missing file, a plug-in that does
+  not load), marks the row and is said; the project is unchanged.
+- **Arrangement editing**: select (click, Shift-click adds or removes, Ctrl+A), move (a drag commits one
+  `clip.move` per clip at its end; another track of the same type is `clip.move {track}`, the clip keeps
+  its id; Shift+Up/Down and the inspector's arrows do the same from the keyboard and by click), resize
+  (the right edge), duplicate (Ctrl+D: `clip.duplicate`), split at the play head (Ctrl+E: `clip.split`),
+  mute (0), rename (inspector), delete (Delete). The engine applies its overlap mode (`arrangement.modes`)
+  as the user set it; the store applies the reply's `changes` report (and other connections' events)
+  without rereading any clip list; a refusal reverts with the engine's reason. One grid rule: a drag
+  snaps to the nearest line, the keyboard nudge and the inspector's steppers go to the next line, a typed
+  start is taken as typed; G turns snap off, Alt bypasses it during one drag. Clips and track rows are
+  focusable, named objects (kind, track, bar and beat, length, muted, selected); Enter selects.
+- **Undo and redo** (`app/src/zene_history.rs`): a UI step remembers the engine requests it sent; its
+  undo sends `control.undo` until the engine reports (`undone_commands`) as many commands unwound, so a
+  four-clip drag (four `clip.move`s: the engine has no command that moves a set) is one Undo that
+  restores all four; steps the engine merged (same command, same target, inside 400 ms) are absorbed.
+  A redo answered `redone` that changed none of the clips it was expected to is said (the engine's known
+  defect after a redone `track.add`, reproduced by `real_engine_an_empty_redo_after_a_track_add_is_said`).
+- **Waveforms** (`app/src/zene_wave.rs`): each visible audio clip draws `sample.peaks {clip}` at the buckets
+  its width needs, placed by the mapping the reply states; once that mapping is known the clip asks for
+  exactly the source frames under its start and end (the engine's default range for a clip is its whole
+  source). Cached by clip, geometry, tempo and buckets (4 in flight, 4 MiB kept, least recently drawn
+  evicted); a clip without its peaks yet shows a placeholder that says so, never demo art.
+- **Frame cost** (U8, `app/src/perf_tests.rs`): clips, track headers and mixer strips are memoised on what
+  they show, and a project with more than 48 strips builds only those near the mixer's visible part.
+
+Emulations deleted: forcing the overlap mode to `free` and sending the UI's own trims (and restoring the
+mode on exit); a lane change as delete plus recreate; the local clip gain and mute bookkeeping (now
+`arrangement.get_state` and `clip.get_state`); the demo browser's items mapped onto real files; the
+`browser.peaks` whole-file overviews and the flat stand-in art. What remains: tempo is whole BPM (the
+engine has no fractional tempo); a multi-clip move is one command per clip (no batch command).
+
+Engine behaviour found here (measured on the Q050-523 build, `e4b9b1a523`): `clip.move {track}` clears a
+sample clip's name (an imported clip's file stem and a name set with `clip.rename`), and `control.undo`
+does not bring it back; an undo that restores a track checkpoint brings its sample clips back without
+their names. The link reads the moved clip's state once after a cross-track move and every clip's name
+and mute (one `arrangement.get_state`) after an undo or redo, so the UI shows what the engine has.
+`arrangement.get_state`'s clip entries carry mute, gain and name but not offset or file.
+
+Measured on the real engine (`real_arrange_tests.rs`, 2026-11-28, Dummy device, debug build, this loaded
+machine): drag-to-commit acks p50 0.58 ms, p95 1.5 ms (10 clip edits); 2-3 frames from a gesture's end
+until nothing is in flight; 1-2 requests per edit; 0 clip lists reread across 12 structural edits and
+the undo and redo walks; 4 `sample.peaks` requests (3.3 KB) while zooming and scrolling. Offline render of
+the composed arrangement (`composed.wav`, never called audible): 37 windows, 17 non-silent, peak -0.15
+dBFS. Headless drag frames (release build): 200 lanes / 2,000 clips p95 2.3 ms (15.7 ms before), 40 / 320
+p95 6.1 ms.
+
+**Terra human-use review (Q050-509): PENDING TERRA, not run** (skipped by the owner on 2026-11-28 while
+Terra is reworked; it is not passed). What it needs: a perf build of this branch; the launch line
+`zene-rune --engine-bin $B --engine-sandbox --engine-log-dir DIR` (the engine's default project; the
+factory library is the engine's data directory, read only); the fixture `composed.mmpz` the real-engine
+test saves (`$ZENE_ENGINE_EVIDENCE/real-arrange/composed.mmpz`: two factory audio files on tracks of their
+own, a MIDI clip with four notes on an instrument track, after the edits) for the arrangement cases;
+the scenario `rune-q050-509` in `plans/rune-review-scenarios.json` (search for an installed sound, add
+it, place and move a clip, resize and duplicate it, mute it, undo/redo, then play/render); and the two
+reference snapshots made with `--snap --settle-ms 8000` (the browser searching `bass`:
+`--commands` with `browser.search bass`; the arrangement of `composed.mmpz` zoomed in, with real
+waveforms and the MIDI clip). A real-device session for "hear it" must be arranged separately and safely.
 
 ## Hosted CI
 
