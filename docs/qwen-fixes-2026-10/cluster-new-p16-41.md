@@ -155,6 +155,14 @@ proof.
 - Gates: see the table above - all eight rows PASS with the gate's own logic; the mandated invocation
   itself exits 1 on the read-only `gate-baselines` mount plus the lane git guard, which is an
   environment fault, not a gate result.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  new-p16-41` (`submit-1.log`, EXIT=1) passes commits, clean tree, report and tests, and reports one
+  FAIL, `gates (feature_check.py)` - the same crash quoted above. It cannot be cleared from inside the
+  lane: writing the base cache needs `gate-baselines/`, which is mounted read-only (`touch` and
+  `write_file` both return EROFS), and the checkout the gate would do instead is denied by the git shim.
+  Seed `qwen/gate-baselines/23cd3568d9a36b46186ada831ed4f536e29749f2.json` with `{"complexity": [],
+  "file-length": []}` (the two listings measured in the base tree are empty) and the mandated command
+  prints the PASS table above; no gate limit or in-repo baseline was touched.
 
 ## Other findings
 
