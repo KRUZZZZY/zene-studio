@@ -39,6 +39,7 @@
 
 #include "DesignTokens.h"
 #include "ModelView.h"
+#include "UnattendedRun.h"
 
 namespace lmms::a11y
 {
@@ -185,7 +186,8 @@ void installAccessibility()
 {
 	installAccessibleWidgets();
 	auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
-	if (app == nullptr || directChildOfType<AccessibleMode>(app, QStringLiteral("zeneAccessibleMode")) != nullptr)
+	// A served engine's QApplication (zene --engine --editors) shows plug-in editors only: no interface to ring.
+	if (app == nullptr || isEngineServe() || directChildOfType<AccessibleMode>(app, QStringLiteral("zeneAccessibleMode")) != nullptr)
 	{
 		return;
 	}

@@ -68,6 +68,8 @@ ControlResult contextHelp()
 
 ControlResult help(const QJsonObject& args)
 {
+	// The Help Center is a window of the interface: a served engine with editors has a display but no interface.
+	if (controlMainWindow() == nullptr) { return noInterface(QStringLiteral("app.help")); }
 	if (args.value(QStringLiteral("context")).toBool()) { return contextHelp(); }
 	if (args.value(QStringLiteral("whats_this")).toBool())
 	{
@@ -92,6 +94,7 @@ ControlResult tour(const QJsonObject& args)
 {
 	QString error;
 	QWidget* window = gui::getGUI() != nullptr ? gui::getGUI()->mainWindow() : nullptr;
+	if (window == nullptr) { return noInterface(QStringLiteral("app.tour")); }  // a tour walks the main window
 	gui::GuidedTour* started = gui::GuidedTour::start(args.value(QStringLiteral("name")).toString(), window, &error);
 	if (started == nullptr) { return ControlResult::failure(ControlErrorKind::NotFound, error); }
 	return ControlResult::success({{QStringLiteral("name"), args.value(QStringLiteral("name"))}, {QStringLiteral("steps"), started->stepCount()}});

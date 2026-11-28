@@ -63,6 +63,13 @@ LMMS_EXPORT bool hasDisplay();
 LMMS_EXPORT bool isEngineServe();
 LMMS_EXPORT void setEngineServe(bool serve);
 
+//! Q050-522: true when a served engine (`zene --engine --editors`) got a display its plug-in editors can open on: it
+//! then runs a QApplication with no window but those editors, and hasDisplay() is true so `requires: display` lets
+//! plugin.editor_* through (the other display commands refuse typed: there is no main window). False otherwise,
+//! including every plain `--engine`. Set by engineserve::createApplication() before the registry exists.
+LMMS_EXPORT bool isEngineServeEditors();
+LMMS_EXPORT void setEngineServeEditors(bool editors);
+
 } // namespace lmms
 
 #endif // LMMS_UNATTENDED_RUN_H

@@ -40,6 +40,7 @@ private slots:
 	void cleanup()
 	{
 		setEngineServe(false);
+		setEngineServeEditors(false);
 		setAgentInstance(false);
 	}
 
@@ -103,6 +104,81 @@ private slots:
 
 		if (saved.isNull()) { qunsetenv("QT_QPA_PLATFORM"); }
 		else { qputenv("QT_QPA_PLATFORM", saved); }
+	}
+
+	//! Q050-522: a served engine that got a display for editors has one - `requires: display` lets
+	//! plugin.editor_* through - and is still unattended (no dialog may wait on a click). Plain serve mode is not
+	//! touched by the flag's existence: false until createApplication() sets it.
+	void serveModeWithEditorsHasADisplay()
+	{
+		const QByteArray saved = qgetenv("QT_QPA_PLATFORM");
+		qputenv("QT_QPA_PLATFORM", "xcb");
+		setEngineServe(true);
+		QVERIFY(!isEngineServeEditors());
+		QVERIFY(!hasDisplay());
+		setEngineServeEditors(true);
+		QVERIFY(hasDisplay());
+		setAgentInstance(true);  // serve mode always has --control-socket
+		QVERIFY(isUnattendedRun());
+		// The flag alone does not invent a display on a headless platform.
+		qputenv("QT_QPA_PLATFORM", "offscreen");
+		QVERIFY(!hasDisplay());
+		if (saved.isNull()) { qunsetenv("QT_QPA_PLATFORM"); }
+		else { qputenv("QT_QPA_PLATFORM", saved); }
+	}
+
+	//! The serve-mode decision table for --editors (EngineServe.h), row by row.
+	void editorsDecision_data()
+	{
+		QTest::addColumn<QByteArray>("platform");
+		QTest::addColumn<QByteArray>("display");
+		QTest::addColumn<bool>("platformArgument");
+		QTest::addColumn<bool>("reachable");
+		QTest::addColumn<bool>("editors");
+		QTest::addColumn<QByteArray>("setPlatform");
+		QTest::addColumn<QString>("reasonPart");
+		QTest::newRow("X11 desktop") << QByteArray() << QByteArray(":0") << false << true << true << QByteArray("xcb") << QString();
+		QTest::newRow("Wayland desktop with XWayland") << QByteArray() << QByteArray(":1") << false << true << true
+			<< QByteArray("xcb") << QString();
+		QTest::newRow("xcb chosen") << QByteArray("xcb") << QByteArray(":77") << false << true << true << QByteArray() << QString();
+		QTest::newRow("no DISPLAY") << QByteArray() << QByteArray() << false << false << false << QByteArray()
+			<< QStringLiteral("DISPLAY is not set");
+		QTest::newRow("dead DISPLAY") << QByteArray() << QByteArray(":99") << false << false << false << QByteArray()
+			<< QStringLiteral("no X server answers on DISPLAY=:99");
+		QTest::newRow("offscreen") << QByteArray("offscreen") << QByteArray(":0") << false << true << false << QByteArray()
+			<< QStringLiteral("QT_QPA_PLATFORM=offscreen");
+		QTest::newRow("native wayland") << QByteArray("wayland") << QByteArray(":0") << false << true << false << QByteArray()
+			<< QStringLiteral("embed only in X11");
+		QTest::newRow("-platform") << QByteArray() << QByteArray(":0") << true << true << false << QByteArray()
+			<< QStringLiteral("-platform");
+		QTest::newRow("xcb, no DISPLAY") << QByteArray("xcb") << QByteArray() << false << false << false << QByteArray()
+			<< QStringLiteral("DISPLAY is not set");
+	}
+
+	void editorsDecision()
+	{
+		QFETCH(QByteArray, platform);
+		QFETCH(QByteArray, display);
+		QFETCH(bool, platformArgument);
+		QFETCH(bool, reachable);
+		QFETCH(bool, editors);
+		QFETCH(QByteArray, setPlatform);
+		QFETCH(QString, reasonPart);
+		const engineserve::EditorsDecision decision = engineserve::decideEditors({platform, display, platformArgument, reachable});
+		QCOMPARE(decision.editors, editors);
+		QCOMPARE(decision.qpaPlatform, setPlatform);
+		if (editors) { QVERIFY(decision.reason.isEmpty()); }
+		else { QVERIFY2(decision.reason.contains(reasonPart), qPrintable(decision.reason)); }
+	}
+
+	//! The probe answers false for what is not a display, or not an answering one; it never throws or hangs.
+	void displayProbeRefusesWhatIsNotThere()
+	{
+		QVERIFY(!engineserve::x11DisplayReachable(QByteArray()));
+		QVERIFY(!engineserve::x11DisplayReachable("not-a-display"));
+		QVERIFY(!engineserve::x11DisplayReachable(":-1"));
+		QVERIFY(!engineserve::x11DisplayReachable(":65000"));      // no such socket
+		QVERIFY(!engineserve::x11DisplayReachable("unix:65000.0"));
 	}
 };
 
