@@ -320,8 +320,10 @@ def check_clip_move_refusals(session, ids):
     if state(session, ids["midi"]) != before or clip_counts(session, ids) != counts:
         problems.append("a refused clip.move changed the arrangement")
     plain = session.result("clip.move", {"clip": ids["midi"], "position": before["position"] + BAR})
-    if sorted(plain) != ["clip", "position"] or plain["clip"] != ids["midi"]:
-        problems.append("clip.move without 'track' replied %r, expected exactly {clip, position}" % plain)
+    # `changes` is Q050-520's change report, which every structural clip edit carries; what a move
+    # without 'track' must not carry is any of the cross-track fields (track, from_track, previous_clip).
+    if sorted(set(plain) - {"changes"}) != ["clip", "position"] or plain["clip"] != ids["midi"]:
+        problems.append("clip.move without 'track' replied %r, expected {clip, position} (and `changes`)" % plain)
     session.result("control.undo")
     return problems
 

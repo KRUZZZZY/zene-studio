@@ -9051,6 +9051,7 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 		RUN_SERIAL TRUE
+	)
 	# Q050-521 (Rune E5): the control-surface gaps the Rune engine link worked around - transport.loop_get /
 	# loop_set (saved, undoable), clip.move to another track (id and state kept, refusals typed), clip.get_state,
 	# clip.rename, solo reported apart from mute (muted_by_solo / muted_own), and the fractional-tempo finding.
@@ -9061,6 +9062,9 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			$<TARGET_FILE:zene>
 	)
 	set_tests_properties(ControlRuneLinkGaps PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
 	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
 	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,
