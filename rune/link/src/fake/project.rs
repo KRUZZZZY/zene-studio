@@ -19,6 +19,9 @@ pub struct FTrack {
     pub channel: Option<String>,
     pub muted: bool,
     pub soloed: bool,
+    /// The track's own mute (`muted_own`) and whether another's solo silences it (`muted_by_solo`).
+    pub muted_own: bool,
+    pub by_solo: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +81,8 @@ pub struct FProject {
     /// The content library `browser.*`, `clip.import_file` and `sample.peaks` serve (not project
     /// state: it is here so the edits that read it can).
     pub library: Vec<super::library::LibEntry>,
+    /// Device chains by target (`trk-<n>` or `ch-<n>`), Q050-511.
+    pub chains: std::collections::HashMap<String, Vec<super::mixer::FDevice>>,
     next: u64,
     next_ch: u64,
 }
@@ -125,7 +130,7 @@ impl FProject {
     pub fn add_track(&mut self, kind: &str, name: &str) -> String {
         let id = self.id("trk");
         let channel = matches!(kind, "instrument" | "sample").then(|| self.add_channel(name));
-        self.tracks.push(FTrack { id: id.clone(), name: name.into(), kind: kind.into(), channel, muted: false, soloed: false });
+        self.tracks.push(FTrack { id: id.clone(), name: name.into(), kind: kind.into(), channel, muted: false, soloed: false, muted_own: false, by_solo: false });
         id
     }
 
@@ -181,7 +186,7 @@ impl FProject {
     }
 
     fn track_json(&self, t: &FTrack, i: usize) -> Value {
-        json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed,
+        json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed, "muted_own": t.muted_own, "muted_by_solo": t.by_solo,
                "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()})
     }
 
@@ -209,6 +214,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::mixer::read(self, cmd, args) {
+            return Some(r);
+        }
         Some(Ok(match cmd {
             "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len()}),
             "transport.loop_get" => self.loop_json(),
@@ -270,6 +278,13 @@ impl FProject {
             }
             return Ok(Some(r));
         }
+        if let Some(r) = super::mixer::edit(self, cmd, a) {
+            let r = r?;
+            if cmd != "mixer.clear_clips" {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
         // As the real engine: the tempo and the session's overlap mode leave `modified` alone.
         let modifies = !matches!(cmd, "transport.set_tempo" | "arrangement.modes");
         let r = match cmd {
@@ -298,16 +313,6 @@ impl FProject {
                 let name = arg_str(a, "name")?.to_string();
                 self.track_mut(arg_str(a, "track")?)?.name = name.clone();
                 json!({"track": a["track"], "name": name})
-            }
-            "track.set_mute" => {
-                let m = a["muted"].as_bool().unwrap_or(false);
-                self.track_mut(arg_str(a, "track")?)?.muted = m;
-                json!({"track": a["track"], "muted": m})
-            }
-            "track.set_solo" => {
-                let s = a["solo"].as_bool().unwrap_or(false);
-                self.track_mut(arg_str(a, "track")?)?.soloed = s;
-                json!({"track": a["track"], "soloed": s})
             }
             "mixer.add_channel" => json!({"channel": self.add_channel("Channel"), "index": self.channels.len() - 1}),
             "mixer.rename_channel" => {
@@ -446,5 +451,5 @@ impl FNote {
 
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
-    !matches!(cmd, "arrangement.modes")
+    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips")
 }
