@@ -84,6 +84,10 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-267.r1/logs/`.
 | `git apply logs/fix.patch` | 0 | `reapply-1.log` — `APPLY_EXIT=0` |
 | `cmake --build build --target AutomationTrackTest -j4` (restored) | 0 | `build-5-green.log` — `BUILD_EXIT=0` |
 | `ctest -R '^AutomationTrackTest$' --output-on-failure` (restored) | 0 | `test-5-green.log` — 100% passed out of 1 |
+| `git show 6747ebe95d -- src/tracks/AutomationTrack.cpp \| git apply -R` (the literal `red_command` in `logs/proof.json`) | 0 | `proof-replay.log` — `REVERSE_EXIT=0` |
+| rebuild + `ctest` after that reverse | 0 / 8 | `build-9-proof-red.log`, `test-9-proof-red.log` — `EXIT=8`, same FAIL |
+| `git apply logs/fix.patch` (the literal `green_command` step) | 0 | `proof-replay.log` — `REAPPLY_EXIT=0`, `git status` empty |
+| rebuild + `ctest` | 0 / 0 | `build-10-proof-green.log`, `test-10-proof-green.log` — 100% passed out of 1 |
 | `cmake --build build --target zene -j4` | 0 | `build-6-zene.log` |
 | `cmake --build build --target AutomationLanesTest AutomationLaneChildrenTest -j4` | 0 | `build-7-family.log` |
 | `ctest -R '^(AutomationTrackTest\|AutomationLanesTest\|AutomationLaneChildrenTest)$'` | 0 | `test-7-family.log` — 3/3 passed |
@@ -136,7 +140,11 @@ above and passes for this patch. The five ASK items are answered in the Self-che
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes):** proven
   both ways this session. Product-only patch reversed (`git apply -R logs/fix.patch`, `APPLY_REVERSE_EXIT=0`),
   rebuilt (`BUILD_EXIT=0`), `ctest` `EXIT=8` with `Actual -2, Expected -1`; patch re-applied
-  (`APPLY_EXIT=0`), rebuilt (`BUILD_EXIT=0`), `ctest` `EXIT=0`.
+  (`APPLY_EXIT=0`), rebuilt (`BUILD_EXIT=0`), `ctest` `EXIT=0`. The manifest's commands were then replayed
+  literally against the commit (`proof-replay.log`, `test-9-proof-red.log`, `test-10-proof-green.log`): red
+  `EXIT=8`, green `EXIT=0`, tree clean afterwards. `proof.json` expresses the revert through
+  `git show <commit> -- <path>` because the product change is committed; the session itself logged the
+  equivalent `git diff > fix.patch` then `git apply -R fix.patch` on the working tree.
 - **The test is deterministic:** it builds a `QDomDocument` element in memory and calls the real
   `loadTrackSpecificSettings` / `saveTrackSpecificSettings`. No wall clock, sleeps, files, event loop or
   threads; the values are the injected `follows` attributes listed in the table.
