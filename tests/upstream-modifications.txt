@@ -6255,3 +6255,5 @@ tests/CMakeLists.txt	Q050-521 (2026-11-28): registers src/core/ControlRuneLinkRu
 docs/KNOWN-LIMITATIONS.md	Q050-521 (2026-11-28): appends the section on what the Rune link gap commands leave out, with the measured cost of a fractional tempo (not done).
 README.md	Q050-521 (2026-11-28): the command-count canary 939 -> 943 ids (transport.loop_get/loop_set, clip.get_state, clip.rename).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Q050-521 (2026-11-28): the A16 histogram block re-taken (+2 true_inverse, +2 not_mutating rows) with its one-line note.
+src/core/SampleClip.cpp	Q050-521 (2026-11-28): saveSettings writes the clip's `name` (only when it is not empty, so an unnamed clip serialises byte for byte as before) and loadSettings reads it with reset-on-absence. It was never persisted, so a named sample clip lost its name on save/reopen and on every journal restore (track-checkpoint undo, clip.move to another track). Regression: SampleClipNameTest, ControlRuneLinkGaps.
+tests/CMakeLists.txt	Q050-521 (2026-11-28): registers src/tracks/SampleClipNameTest.cpp.
