@@ -12,7 +12,7 @@ removed any existing `.previous` and overwrote any `.staging`, and its roll-back
 - Staging names and backup names come from `freeSibling()`: `<stem>.wav.staging` / `.previous`, then `-1`, `-2`... the first name that does not exist
   (a symlink counts as existing). `QFile::rename` never overwrites. So every file the export creates or removes is one it created itself;
   a user's file or directory with a look-alike name is never overwritten, removed or mistaken for a backup. The old unconditional `QFile::remove(.previous)` is gone.
-- Each `Part` records what was really done (`staged`, `backedUp`, `published`). Roll-back removes a final file only if this export published it, and restores
+- Each `Slot` records what was really done (`staged`, `backedUp`, `published`). Roll-back removes a final file only if this export published it, and restores
   a backup only if this export made it (and only when the final name is free). A failed backup rename therefore cannot delete an untouched original.
   If a restore rename itself fails, the error names the kept backup.
 - Staged files are removed only if this export wrote them (`staged`). Backups are removed only after the whole set is published.
@@ -42,7 +42,7 @@ Branch commits this round: seam-only commit (round-1 algorithm routed through th
 ## Self-check
 - Red/green: with the fix reverted `ctest -R ControlStemWav` EXIT=8 (test-3-4b-red.log); with it EXIT=0 (test-4-4b-green.log).
 - Deterministic: failures are injected through `StemSetFileOps` by operation count, or by a directory/null stem; files live in a QTemporaryDir; no sleeps, timing or threads.
-- Complete: only caller of the set write is `writeResult`; the other WAV writer caller writes a single file. Staging, backup and roll-back share the Part flags. Not covered: a failure of the roll-back's own restore rename (the message path naming the kept backup) and a symlink decoy.
+- Complete: only caller of the set write is `writeResult`; the other WAV writer caller writes a single file. Staging, backup and roll-back share the Slot flags. Not covered: a failure of the roll-back's own restore rename (the message path naming the kept backup) and a symlink decoy.
 - No collateral damage: no project or saved-data format involved; success output is the same four files; the export no longer touches files it did not create. Races: a third party creating a staging/backup name between the existence check and the write is not guarded (rename itself never overwrites); the export runs on the single control thread. TSan not run (does not run on this box).
 - Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
 
