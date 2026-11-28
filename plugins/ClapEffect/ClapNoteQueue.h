@@ -171,9 +171,19 @@ public:
 	}
 
 	//! Consumer only. @returns false when the queue is empty
+	//!
+	//! Slots claimed before the last reset() are forgotten as they come out:
+	//! one producer may still have been filling its slot when reset() ran, so
+	//! reset() cannot drain past it and leaves the rest to the consumer here.
+	//! Bounded: at most a ring's worth of positions lie behind the horizon.
 	auto pop(NoteEventIn* event) -> bool
 	{
-		return dequeue(event) || popDeferredRelease(event);
+		while (dequeue(event))
+		{
+			if (!m_discarding) { return true; }
+			m_discarding = m_dequeue.load(std::memory_order_relaxed) != m_discardEnd;
+		}
+		return popDeferredRelease(event);
 	}
 
 	//! Main thread only, and only while the audio thread cannot be popping
@@ -181,16 +191,22 @@ public:
 	//!
 	//! The PRODUCERS may still be running: live MIDI input reaches push() from
 	//! its own thread without the engine's change lock (InstrumentTrack::
-	//! processInEvent). So this drains as the consumer would, through the same
-	//! per-slot protocol, instead of rewriting the sequences and indices under
-	//! a producer - a push that claimed its slot before such a rewrite
-	//! published it after, a lap out of step with the indices (cluster 1894).
-	//! A push that lands during the drain is kept for the next block, as if it
-	//! had arrived just after prepare(). Bounded even if a producer keeps
-	//! pushing: one pass of the ring, every deferred-release flag, and the
-	//! pop that settles them.
+	//! processInEvent). So nothing here rewrites a slot's sequence or the
+	//! indices under a producer (cluster 1894: a push that claimed its slot
+	//! before such a rewrite published it after, a lap out of step with the
+	//! indices). Instead every position claimed so far - m_enqueue now - is the
+	//! horizon: pop() discards each slot before it as it is published, so a
+	//! push that completed behind a slot another producer has reserved but not
+	//! yet filled is forgotten too, and so is that reserved slot's late event.
+	//! A push that claims after this point is not held back by the horizon
+	//! (one that lands while the drain runs may go with it). The drain takes
+	//! what is already published, and the deferred releases, now; it is bounded
+	//! even if a producer keeps pushing: one pass of the ring, every
+	//! deferred-release flag, and the pop that settles them.
 	void reset()
 	{
+		m_discardEnd = m_enqueue.load(std::memory_order_acquire);
+		m_discarding = m_dequeue.load(std::memory_order_relaxed) != m_discardEnd;
 		NoteEventIn discarded;
 		for (std::size_t i = 0; i < kResetDrainBound && pop(&discarded); ++i) {}
 	}
@@ -352,6 +368,10 @@ private:
 	std::atomic<std::uint32_t> m_outstandingReleases{0};
 	//! consumer only: deferred releases popped since the last settle
 	std::uint32_t m_handedOut = 0;
+	//! consumer only: m_enqueue when reset() last ran - slots before it are forgotten
+	std::uint32_t m_discardEnd = 0;
+	//! consumer only: m_dequeue has not yet reached m_discardEnd
+	bool m_discarding = false;
 };
 
 } // namespace lmms::clap

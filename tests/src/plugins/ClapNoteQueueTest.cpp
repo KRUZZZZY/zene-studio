@@ -150,6 +150,7 @@ private slots:
 	void resetForgetsDeferredRelease();
 	void releasesWithRoomAreUnchanged();
 	void resetWithAPushInFlightKeepsTheRing();
+	void resetForgetsACompletedPushBehindAReservedSlot();
 
 private:
 	static void checkReleaseDelivered(std::uint8_t type, std::uint8_t channel, int key);
@@ -254,6 +255,8 @@ void ClapNoteQueueTest::releasesWithRoomAreUnchanged()
 //! leave the ring consistent: the events still come out in the order they were pushed, and the ring
 //! keeps accepting. The old reset rewrote every slot's sequence and both indices under that producer,
 //! so a later push popped out ahead of the in-flight one and the next push at that slot spun forever.
+//! The in-flight push overlaps the reset, so it is forgotten with everything else that claimed its slot
+//! before reset() (round 2: the reset's horizon); only the push made after the reset comes out.
 void ClapNoteQueueTest::resetWithAPushInFlightKeepsTheRing()
 {
 	auto queue = std::make_unique<NoteQueue>();
@@ -266,9 +269,8 @@ void ClapNoteQueueTest::resetWithAPushInFlightKeepsTheRing()
 
 	std::vector<NoteEventIn> delivered;
 	QVERIFY(drainUntilEmpty(*queue, delivered));
-	QCOMPARE(delivered.size(), std::size_t{2});
-	QCOMPARE(delivered[0].key, std::int16_t{61}); // not lost, and not behind a later push
-	QCOMPARE(delivered[1].key, std::int16_t{62});
+	QCOMPARE(delivered.size(), std::size_t{1});
+	QCOMPARE(delivered[0].key, std::int16_t{62}); // the in-flight event neither survives nor overtakes
 
 	// The ring still takes and hands out events after the in-flight slot.
 	QVERIFY(queue->push(makeEvent(kNoteOff, 0, 61)));
@@ -276,6 +278,37 @@ void ClapNoteQueueTest::resetWithAPushInFlightKeepsTheRing()
 	QVERIFY(queue->pop(&event));
 	QCOMPARE(event.type, kNoteOff);
 	QCOMPARE(event.key, std::int16_t{61});
+	QVERIFY(!queue->pop(&event));
+}
+
+//! Cluster 1894, round 2: one producer has reserved a slot and not yet published it when a second
+//! producer's push completes in the slot after it; then prepare() resets. The completed push was queued
+//! before the reset, so the reset must forget it - a reset that stops draining at the reserved slot left
+//! it queued for the re-prepared plug-in. The reserved slot's late event is forgotten too (its push
+//! claimed before the reset), and a push made after the reset is delivered.
+void ClapNoteQueueTest::resetForgetsACompletedPushBehindAReservedSlot()
+{
+	auto queue = std::make_unique<NoteQueue>();
+	std::uint32_t reserved = 0;
+	QVERIFY(NoteQueueTestAccess::claim(*queue, &reserved)); // producer 1 reserves slot 0 ...
+	QVERIFY(queue->push(makeEvent(kNoteOn, 0, 62)));        // ... producer 2's push completes in slot 1
+	queue->reset();                                         // prepare() on the main thread
+	NoteQueueTestAccess::publish(*queue, reserved, makeEvent(kNoteOn, 0, 61)); // producer 1 publishes late
+	QVERIFY(queue->push(makeEvent(kNoteOn, 0, 63)));        // live input after the re-prepare
+
+	std::vector<NoteEventIn> delivered;
+	QVERIFY(drainUntilEmpty(*queue, delivered));
+	QCOMPARE(countOf(delivered, kNoteOn, 0, 62), 0); // queued before the reset: forgotten
+	QCOMPARE(countOf(delivered, kNoteOn, 0, 61), 0); // claimed before the reset: forgotten
+	QCOMPARE(delivered.size(), std::size_t{1});
+	QCOMPARE(delivered[0].key, std::int16_t{63});
+
+	// Past the horizon the ring is an ordinary FIFO again.
+	QVERIFY(queue->push(makeEvent(kNoteOff, 0, 63)));
+	NoteEventIn event;
+	QVERIFY(queue->pop(&event));
+	QCOMPARE(event.type, kNoteOff);
+	QCOMPARE(event.key, std::int16_t{63});
 	QVERIFY(!queue->pop(&event));
 }
 
