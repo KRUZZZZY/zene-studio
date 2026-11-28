@@ -49,7 +49,10 @@ is exactly the finding's "when": it starts a recording, asserts 0 steps, runs `t
 0 steps, runs `transport.seek` and asserts 1 step, undoes the probe, stops, and asserts the saved workflow holds 1
 step. It also asserts `!readCommand->mutating` at `:142`. It passes at HEAD.
 
-## Commands run (this session)
+## Commands run (round 2)
+
+Round 1 was sent back only because its `proof.json` used string line ranges; every step below was re-run in round 2
+and the logs named here are this round's.
 
 | Step | Command | Exit | Log |
 |---|---|---|---|
@@ -62,10 +65,9 @@ step. It also asserts `!readCommand->mutating` at `:142`. It passes at HEAD.
 | `git status --porcelain` after restore | empty | 0 | - |
 | Rebuild | `cmake --build build --target ControlCommandsMacrosTest -j4 > <logs>/build-3.log 2>&1; ...` | 0 | `build-3.log` |
 | Test restored | `ctest -R ControlCommandsMacrosTest --output-on-failure > <logs>/test-3.log 2>&1; echo "EXIT=$?"` | 0 (1/1 passed) | `test-3.log` |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-1.log 2>&1; echo "EXIT=$?" >> ...` (clean tree, 0 changed files) | 0 (all PASS) | `gates-1.log` |
-| Gates, with this report present | same command, `... > <logs>/gates-2.log` (1 changed file: this report) | 0 (all PASS) | `gates-2.log` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-1.log 2>&1; echo "EXIT=$?" >> ...` (1 changed file: this report) | 0 (all PASS) | `gates-1.log` |
 
-`<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/2834.r1/logs`.
+`<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/2834.r2/logs`.
 
 The red probe is the finding's own scenario made real: remove `mutating` from `notifyObserver`'s condition and the
 read is recorded. `test-2.log` shows the failure at `ControlCommandsMacrosTest.cpp:150`, actual 1 step against the
