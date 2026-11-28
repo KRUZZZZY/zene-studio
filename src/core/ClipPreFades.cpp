@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "AudioEngine.h"
 #include "ClipAudioLoop.h"
@@ -53,11 +54,23 @@ bool comped(const SampleClip& clip)
 
 std::int64_t framesAt(double ticks, double framesPerTick) { return static_cast<std::int64_t>(std::llround(ticks * framesPerTick)); }
 
+//! The tick the clip's source frame 0 sits at, widened: start + offset of a malformed project can pass the tick range.
+std::int64_t originOf(const SampleClip& clip)
+{
+	return static_cast<std::int64_t>(clip.startPosition().getTicks()) + static_cast<std::int64_t>(clip.startTimeOffset().getTicks());
+}
+
+//! @a ticks held in the tick range, so a span edge never wraps.
+TimePos clampedTick(std::int64_t ticks)
+{
+	return TimePos(static_cast<tick_t>(std::clamp<std::int64_t>(ticks, std::numeric_limits<tick_t>::min(), std::numeric_limits<tick_t>::max())));
+}
+
 //! The source frame under the clip's end, where its hidden tail begins.
 std::int64_t endFrame(const SampleClip& clip, double framesPerTick)
 {
-	const int origin = clip.startPosition().getTicks() + clip.startTimeOffset().getTicks();
-	return static_cast<std::int64_t>(clip.sampleWindow().sourceIn) + framesAt(clip.endPosition().getTicks() - origin, framesPerTick);
+	const std::int64_t span = static_cast<std::int64_t>(clip.endPosition().getTicks()) - originOf(clip);
+	return static_cast<std::int64_t>(clip.sampleWindow().sourceIn) + framesAt(static_cast<double>(span), framesPerTick);
 }
 
 //! leadTicks' mirror: the pre-fade-out, no longer than the source frames after the clip's end, so the ramp
@@ -94,12 +107,12 @@ int leadTicks(const SampleClip& clip)
 
 TimePos spanStart(const SampleClip& clip)
 {
-	return engaged(clip) ? TimePos(clip.startPosition().getTicks() - leadTicks(clip)) : clip.startPosition();
+	return engaged(clip) ? clampedTick(static_cast<std::int64_t>(clip.startPosition().getTicks()) - leadTicks(clip)) : clip.startPosition();
 }
 
 TimePos spanEnd(const SampleClip& clip)
 {
-	return engaged(clip) ? TimePos(clip.endPosition().getTicks() + tailTicks(clip)) : clip.endPosition();
+	return engaged(clip) ? clampedTick(static_cast<std::int64_t>(clip.endPosition().getTicks()) + tailTicks(clip)) : clip.endPosition();
 }
 
 SampleWindow window(const SampleClip& clip, TimePos at)
@@ -107,11 +120,11 @@ SampleWindow window(const SampleClip& clip, TimePos at)
 	if (!engaged(clip)) { return {clip.sourceFrameAt(at), clip.sourceFrameAt(clip.endPosition())}; }
 	const double framesPerTick = clip.clipFramesPerTick();
 	const SampleWindow own = clip.sampleWindow();
-	const int origin = clip.startPosition().getTicks() + clip.startTimeOffset().getTicks();
+	const std::int64_t origin = originOf(clip);
 	const auto size = static_cast<std::int64_t>(sampleOf(clip).sampleSize());
 	const auto in = static_cast<std::int64_t>(own.sourceIn);
 	const auto out = static_cast<std::int64_t>(own.sourceOut);
-	const std::int64_t from = in + framesAt(at.getTicks() - origin, framesPerTick);
+	const std::int64_t from = in + framesAt(static_cast<double>(static_cast<std::int64_t>(at.getTicks()) - origin), framesPerTick);
 	// The hidden tail is the audio under the clip's end and after it; a clip longer than its audio has none.
 	const std::int64_t atEnd = endFrame(clip, framesPerTick);
 	const std::int64_t to = atEnd <= out ? atEnd + framesAt(tailTicks(clip), framesPerTick) : out;
