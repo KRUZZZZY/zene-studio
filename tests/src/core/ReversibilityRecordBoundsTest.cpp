@@ -151,6 +151,12 @@ private slots:
 		// The newest record is still there, it is inside the cap, it kept the step
 		// serial an undo needs, and it says out loud what could not be retained.
 		const QJsonObject record = stateOf(QStringLiteral("automation.clear"));
+		ControlRegistry::Transaction measured;
+		measured.command = record.value(QStringLiteral("command")).toString();
+		measured.before = record.value(QStringLiteral("before")).toObject();
+		measured.inverse = record.value(QStringLiteral("inverse")).toObject();
+		measured.mechanism = record.value(QStringLiteral("mechanism")).toString();
+		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), control::serialisedRecordBytes(measured));
 		QCOMPARE(record.value(QStringLiteral("command")).toString(), QStringLiteral("automation.clear"));
 		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
 		QVERIFY2(before.value(QStringLiteral("state_not_retained")).toBool(),
@@ -170,6 +176,26 @@ private slots:
 		QCOMPARE(record.value(QStringLiteral("reversible")).toBool(), true);
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(static_cast<int>(clip->getTimeMap().size()), points + 1);
+	}
+
+	void mechanismTextIsIncludedAtTheCap()
+	{
+		ControlRegistry::Transaction tx;
+		tx.command = QStringLiteral("a16.boundary");
+		tx.before = QJsonObject{{QStringLiteral("blob"), QString(control::MaxTransactionBytes, QLatin1Char('b'))}};
+		tx.inverse = QJsonObject{{QStringLiteral("blob"), QString()}};
+		ControlRegistry::Transaction bounded = tx;
+		bounded.before = QJsonObject{{QStringLiteral("state_not_retained"), true},
+			{QStringLiteral("requested_bytes"), 300000}, {QStringLiteral("cap_bytes"), control::MaxTransactionBytes}};
+		const int room = control::MaxTransactionBytes - control::serialisedRecordBytes(bounded);
+		tx.inverse = QJsonObject{{QStringLiteral("blob"), QString(room, QLatin1Char('x'))}};
+		ControlRegistry::instance()->recordTransaction(tx);
+		const QJsonObject record = stateOf(tx.command);
+		bounded.before = record.value(QStringLiteral("before")).toObject();
+		bounded.inverse = record.value(QStringLiteral("inverse")).toObject();
+		bounded.mechanism = record.value(QStringLiteral("mechanism")).toString();
+		QVERIFY(control::serialisedRecordBytes(bounded) <= control::MaxTransactionBytes);
+		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), control::serialisedRecordBytes(bounded));
 	}
 
 	/*! The other half of the same bound: when even the inverse descriptor is larger

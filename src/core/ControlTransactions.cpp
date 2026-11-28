@@ -94,9 +94,10 @@ void boundRecord(ControlRegistry::Transaction& tx)
 	tx.bytes = control::serialisedRecordBytes(tx);
 	const QString dropped = QStringLiteral("this step's before-state is %1 bytes, more than the whole record cap "
 		"(%2), so the state is NOT retained here; ").arg(requested).arg(control::MaxTransactionBytes);
+	tx.mechanism = dropped + tx.mechanism;
+	tx.bytes = control::serialisedRecordBytes(tx);
 	if (tx.bytes <= control::MaxTransactionBytes)
 	{
-		tx.mechanism = dropped + tx.mechanism;
 		return;
 	}
 
@@ -111,7 +112,7 @@ void boundRecord(ControlRegistry::Transaction& tx)
 	tx.mechanism = QStringLiteral("%1neither is its inverse (%2 bytes)%3; ").arg(dropped).arg(inverseBytes)
 		.arg(inverseWasTheWayBack
 			? QStringLiteral(", so control.undo refuses this record typed instead of unwinding a later step")
-			: QString()) + tx.mechanism;
+			: QString()) + tx.mechanism.mid(dropped.size());
 	tx.bytes = control::serialisedRecordBytes(tx);
 }
 
