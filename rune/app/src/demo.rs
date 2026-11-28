@@ -282,7 +282,7 @@ pub fn project() -> Project {
         track(T_DRUM_BUS, "Drum Bus", Bus, 0, -2.0, 0.0, None, ""),
         track(T_MASTER, "Master", Master, 7, 0.0, 0.0, None, ""),
     ];
-    let mut p = Project { name: "Night Transit (demo)".into(), tempo: 108.0, tracks, clips: Vec::new(), length: 32 * BAR, next_id: 100 };
+    let mut p = Project { name: "Night Transit (demo)".into(), tempo: 108.0, loop_region: Some(LoopRegion::DEFAULT), tracks, clips: Vec::new(), length: 32 * BAR, next_id: 100 };
     // Bars are 1-based here, as on the ruler.
     let audio = |p: &mut Project, t, name: &str, bar: i64, bars: i64, f, seed| {
         let id = p.fresh_id();

@@ -103,6 +103,72 @@ fn space_and_the_play_button_run_the_same_command() {
 }
 
 #[test]
+fn the_demo_loop_toggles_with_l_wraps_playback_and_is_undoable() {
+    let mut rt = app();
+    assert_eq!(rt.state.project.loop_region, Some(LoopRegion::DEFAULT));
+    key(&mut rt, Key::Text("l".into()));
+    assert!(rt.state.project.loop_region.unwrap().enabled, "L turns the loop on");
+    let mut a = App::new();
+    a.run(Command::ToggleLoop);
+    a.run(Command::SetLoop { start: BAR, end: 2 * BAR });
+    a.run(Command::Seek(2 * BAR - 10));
+    a.run(Command::Play);
+    let p = a.project.clone();
+    a.engine.advance(0.0, &p);
+    a.engine.advance(0.1, &p);
+    assert!((BAR..2 * BAR).contains(&a.position()), "wrapped round the loop: {}", a.position());
+    // Refused before anything changes: an empty or inverted loop.
+    a.run(Command::SetLoop { start: 3 * BAR, end: 3 * BAR });
+    assert!(a.status.contains("must be after its start"), "{}", a.status);
+    assert_eq!(a.project.loop_region.unwrap().start, BAR);
+    a.undo();
+    assert_eq!(a.project.loop_region.unwrap().end, 4 * BAR, "the loop edit is one undo step");
+}
+
+#[test]
+fn space_plays_with_a_fader_focused_and_typing_never_fires_transport_keys() {
+    let mut rt = app();
+    rt.update(|_, tx| tx.focus(format!("fader-{T_BASS}"), true));
+    settle(&mut rt);
+    key(&mut rt, Key::Text(" ".into()));
+    assert!(rt.state.playing(), "Space reached the transport through a focused fader (S5 defect 4)");
+    key(&mut rt, Key::Text(" ".into()));
+    assert!(!rt.state.playing());
+    assert!(crate::ui::space_plays_on(Some("ruler")) && crate::ui::space_plays_on(None) && !crate::ui::space_plays_on(Some("loop")));
+    // The browser's search field: Space and L are text.
+    let before = rt.state.project.loop_region;
+    rt.state.search.focused = true;
+    rt.update(|_, tx| tx.focus("browser-search", true));
+    settle(&mut rt);
+    type_text(&mut rt, " l");
+    assert!(rt.state.search.text.ends_with(" l"), "the field took the keys: {:?}", rt.state.search.text);
+    assert!(!rt.state.playing() && rt.state.project.loop_region == before, "typing fired a transport key");
+}
+
+#[test]
+fn tempo_entry_is_validated_never_silently_rounded() {
+    let demo = TempoRule::DEMO;
+    assert_eq!(demo.parse("108.5"), Ok(108.5));
+    assert!(demo.parse("108.55").unwrap_err().contains("0.1"));
+    assert!(demo.parse("300").unwrap_err().contains("outside"));
+    let eng = TempoRule::ENGINE;
+    assert_eq!(eng.parse(" 133 bpm"), Ok(133.0));
+    let e = eng.parse("120.5").unwrap_err();
+    assert!(e.contains("whole BPM") && e.contains("120") && e.contains("121"), "{e}");
+    assert!(eng.parse("fast").unwrap_err().contains("not a tempo"));
+    assert_eq!((eng.step(120.0, 1.0), eng.step(999.0, 1.0), eng.text(120.0)), (Some(121.0), None, "120".to_string()));
+    assert_eq!(demo.text(108.0), "108.0");
+    assert_eq!(parse_position("5"), Ok(4 * BAR));
+    assert_eq!(parse_position("5.3.120"), Ok(4 * BAR + 2 * TPB + 120));
+    assert!(parse_position("0").is_err() && parse_position("2.5").is_err() && parse_position("x").is_err());
+    // Through the command layer: a refused value leaves the tempo as it was and says why.
+    let mut a = App::new();
+    a.run(Command::SetTempo(1000.0));
+    assert_eq!(a.project.tempo, 108.0);
+    assert!(a.status.contains("outside"), "{}", a.status);
+}
+
+#[test]
 fn simulated_playback_advances_the_position_and_stops_at_the_end() {
     let mut a = App::new();
     a.run(Command::Play);

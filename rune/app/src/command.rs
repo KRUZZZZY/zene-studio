@@ -21,8 +21,14 @@ pub enum Command {
     Stop,
     Rewind,
     Seek(i64),
+    /// Move the play head by this many bars (from where it is, snapped to the bar).
+    SeekBars(i64),
     SetTempo(f32),
     NudgeTempo(f32),
+    ToggleLoop,
+    /// The loop region `[start, end)` in ticks; keeps whether it is on.
+    SetLoop { start: i64, end: i64 },
+    ToggleMetronome,
     // history
     Undo,
     Redo,
@@ -206,8 +212,12 @@ pub static ACTIONS: &[Action] = &[
     act("view.tracks_standard", "Track Height: Standard", M::View, None, "The default lane height", C::SetDensity(Density::Standard)),
     act("view.tracks_tall", "Track Height: Tall", M::View, None, "Taller lanes for detailed clip work", C::SetDensity(Density::Tall)),
     div(act("view.theme", "Switch Theme (System, Light, Dark)", M::View, None, "Follow the system appearance, or force light or dark", C::CycleTheme)),
-    act("transport.toggle", "Play / Stop", M::Transport, named(ChordKey::Space), "Start or stop simulated playback", C::TogglePlay),
+    act("transport.toggle", "Play / Stop", M::Transport, named(ChordKey::Space), "Start or stop playback. Space works whenever you are not typing in a field; on a focused button Space presses the button", C::TogglePlay),
     act("transport.rewind", "Return to Start", M::Transport, named(ChordKey::Home), "Move the playhead to bar 1", C::Rewind),
+    act("transport.back_bar", "Back One Bar", M::Transport, key(','), "Move the playhead one bar earlier", C::SeekBars(-1)),
+    act("transport.forward_bar", "Forward One Bar", M::Transport, key('.'), "Move the playhead one bar later", C::SeekBars(1)),
+    div(act("transport.loop_toggle", "Loop On / Off", M::Transport, key('l'), "Play round the loop region on the ruler, or stop looping. Drag the ruler's top strip, or type the loop's start and end in the inspector, to set the region", C::ToggleLoop)),
+    act("transport.metronome", "Metronome On / Off", M::Transport, key('k'), "Switch the metronome click on or off", C::ToggleMetronome),
     div(act("transport.tempo_up", "Tempo +1", M::Transport, None, "Raise the tempo by 1 bpm", C::NudgeTempo(1.0))),
     act("transport.tempo_down", "Tempo -1", M::Transport, None, "Lower the tempo by 1 bpm", C::NudgeTempo(-1.0)),
     div(act("track.toggle_mute", "Mute Track", M::Transport, key('m'), "Mute or unmute the selected track", C::ToggleMute)),
@@ -215,6 +225,9 @@ pub static ACTIONS: &[Action] = &[
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
+
+/// Why the loop controls do nothing on an engine that cannot report its loop.
+pub const NO_LOOP: &str = "This engine reports no loop (it has no transport.loop_get), so the loop cannot be shown or set";
 
 pub fn action(id: &str) -> Option<&'static Action> {
     ACTIONS.iter().find(|a| a.id == id)
@@ -260,6 +273,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "engine.restart" => C::EngineRestart,
         "transport.stop" => C::Stop,
         "transport.seek" => C::Seek(n(0)?),
+        "transport.loop_set" => C::SetLoop { start: n(0)?, end: n(1)? },
         "transport.set_tempo" => C::SetTempo(f(0)?),
         "select.clip" => C::SelectClip(n(0)? as u32, false),
         "select.track" => C::SelectTrack(n(0)? as u32),
@@ -313,11 +327,40 @@ impl App {
                 self.engine.send(EngineCommand::Seek(0));
                 self.set_scroll(0.0);
             }
-            C::Seek(t) => self.engine.send(EngineCommand::Seek(t.clamp(0, self.project.length))),
-            C::SetTempo(bpm) => self.edit("Change tempo", |p| p.tempo = (bpm * 10.0).round().clamp(400.0, 2400.0) / 10.0),
-            C::NudgeTempo(d) => {
-                let t = self.project.tempo + d;
-                self.run(C::SetTempo(t));
+            C::Seek(t) => {
+                let end = self.project.length.max(self.project.loop_region.map_or(0, |l| l.end));
+                self.engine.send(EngineCommand::Seek(t.clamp(0, end)));
+            }
+            C::SeekBars(n) => {
+                let to = snap_floor(self.position(), BAR) + n * BAR;
+                self.run(C::Seek(to.max(0)));
+            }
+            C::SetTempo(bpm) => {
+                // Validated, never silently rounded: the engine takes whole BPM (TempoRule).
+                let rule = self.engine.tempo_rule();
+                match rule.parse(&bpm.to_string()) {
+                    Ok(v) => self.edit("Change tempo", |p| p.tempo = v),
+                    Err(e) => self.status = e,
+                }
+            }
+            C::NudgeTempo(d) => match self.engine.tempo_rule().step(self.project.tempo, d) {
+                Some(t) => self.run(C::SetTempo(t)),
+                None => self.status = format!("The tempo is already at the {} of its range", if d > 0.0 { "top" } else { "bottom" }),
+            },
+            C::ToggleLoop => match self.project.loop_region {
+                Some(l) => self.edit(if l.enabled { "Loop off" } else { "Loop on" }, |p| p.loop_region = Some(LoopRegion { enabled: !l.enabled, ..l })),
+                None => self.status = NO_LOOP.into(),
+            },
+            C::SetLoop { start, end } => match self.project.loop_region {
+                None => self.status = NO_LOOP.into(),
+                Some(_) if start < 0 || end <= start => {
+                    self.status = format!("The loop was not changed: its end ({}) must be after its start ({})", bar_beat(end), bar_beat(start));
+                }
+                Some(l) => self.edit("Set loop", |p| p.loop_region = Some(LoopRegion { start, end, ..l })),
+            },
+            C::ToggleMetronome => {
+                let on = self.engine.snapshot().metronome.unwrap_or(false);
+                self.engine.send(EngineCommand::Metronome(!on));
             }
             C::Undo => self.undo(),
             C::Redo => self.redo(),

@@ -195,5 +195,7 @@ pub fn project(v: &EProject, peaks: &HashMap<String, Peaks>, next_id: u32) -> (P
     let length = ((end + BAR - 1) / BAR * BAR).max(8 * BAR);
     let name = v.file.as_deref().and_then(|f| std::path::Path::new(f).file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into());
     let tempo = v.transport.tempo as f32;
-    (Project { name, tempo, tracks, clips, length, next_id: next_id.max(LOCAL_BASE) }, maps)
+    let l = &v.loop_region;
+    let loop_region = l.known.then(|| LoopRegion { enabled: l.enabled, start: l.start * TICK_SCALE, end: l.end * TICK_SCALE });
+    (Project { name, tempo, loop_region, tracks, clips, length, next_id: next_id.max(LOCAL_BASE) }, maps)
 }

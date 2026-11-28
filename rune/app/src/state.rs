@@ -109,7 +109,9 @@ pub const STRIP_METER_H: f32 = 98.0;
 
 pub const IDLE_HINT: &str = "Hover a control to see what it does. Ctrl+K searches every command.";
 pub const HEADER_W: f32 = 196.0;
-pub const RULER_H: f32 = 24.0;
+pub const RULER_H: f32 = 30.0;
+/// The ruler's top strip, where a drag sets the loop region; below it a click or drag seeks.
+pub const LOOP_H: f32 = 11.0;
 pub const VEL_H: f32 = 52.0;
 pub const KEYS_W: f32 = 46.0;
 pub const NOTE_H: f32 = 14.0;
@@ -197,6 +199,13 @@ pub struct App {
     pub name_edit: TextEdit,
     /// What `name_edit` currently mirrors, so a selection change refills it once.
     pub name_for: Selection,
+    /// Typed entry for the tempo (transport bar) and the loop's start and end (inspector). Each
+    /// shows the current value while it is not being edited (`sync_fields`).
+    pub tempo_edit: TextEdit,
+    pub loop_start_edit: TextEdit,
+    pub loop_end_edit: TextEdit,
+    /// Where a ruler drag would seek: drawn at once, sent once at the drag's end.
+    pub seek_preview: Option<i64>,
 
     pub hint: &'static str,
     pub status: String,
@@ -283,6 +292,10 @@ impl App {
             item_drag: None,
             name_edit: TextEdit::new(""),
             name_for: Selection::None,
+            tempo_edit: TextEdit::new(""),
+            loop_start_edit: TextEdit::new(""),
+            loop_end_edit: TextEdit::new(""),
+            seek_preview: None,
             hint: "",
             status: String::new(),
             exit_prompt: None,
@@ -295,6 +308,7 @@ impl App {
             art: Art::new(),
         };
         app.sync_live();
+        app.sync_fields();
         app
     }
 
@@ -623,7 +637,7 @@ impl App {
     /// Push engine state into the live values the playhead, readouts and meters are bound to.
     pub fn sync_live(&mut self) {
         let snap = self.engine.snapshot();
-        let pos = snap.position;
+        let pos = self.seek_preview.map_or(snap.position, |t| t as f64);
         self.live.playhead.set([self.tick_to_x(pos), 0.0]);
         let pr_x = match self.pr_clip.and_then(|id| self.project.clip(id)) {
             Some(c) => self.pr_tick_to_x(pos - c.start as f64),
@@ -639,6 +653,24 @@ impl App {
             let hy = (STRIP_METER_H * (1.0 - hold)).min(STRIP_METER_H - 1.5);
             m.hold.set([0.0, hy, STRIP_METER_W, if hold > 0.01 { 1.5 } else { 0.0 }]);
         }
+    }
+    /// Refill the typed-entry fields with the current values, except one being edited.
+    pub fn sync_fields(&mut self) -> bool {
+        let rule = self.engine.tempo_rule();
+        let lp = self.project.loop_region;
+        let want = [
+            rule.text(self.project.tempo),
+            lp.map_or(String::new(), |l| bar_beat(l.start)),
+            lp.map_or(String::new(), |l| bar_beat(l.end)),
+        ];
+        let mut changed = false;
+        for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit].into_iter().zip(want) {
+            if !e.focused && e.text != w {
+                *e = TextEdit::new(w);
+                changed = true;
+            }
+        }
+        changed
     }
     pub fn meter(&self, id: TrackId) -> Option<&MeterLive> {
         self.live.meters.iter().find(|m| m.track == id)
@@ -673,7 +705,7 @@ impl Default for App {
 
 /// What an undo step holds when the engine's journal owns the history: nothing to restore.
 fn history_marker() -> Project {
-    Project { name: String::new(), tempo: 0.0, tracks: Vec::new(), clips: Vec::new(), length: 0, next_id: 0 }
+    Project { name: String::new(), tempo: 0.0, loop_region: None, tracks: Vec::new(), clips: Vec::new(), length: 0, next_id: 0 }
 }
 
 /// Fader travel (0 bottom, 1 top) to decibels: +6 at the top, 0 dB near three quarters,
@@ -795,10 +827,6 @@ impl App {
             self.apply_engine_update(p, &remap);
             changed = true;
         }
-        for m in self.engine.take_messages() {
-            self.status = m;
-            changed = true;
-        }
         for n in self.engine.take_notices() {
             self.link_notice = Some(n);
         }
@@ -823,6 +851,11 @@ impl App {
                 self.status = n.clone();
                 changed = true;
             }
+        }
+        // Results (a refused edit, the telemetry source) come after the link status: they are newer.
+        for m in self.engine.take_messages() {
+            self.status = m;
+            changed = true;
         }
         changed
     }

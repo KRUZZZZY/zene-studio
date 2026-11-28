@@ -111,6 +111,8 @@ mod imp {
         /// Replies to this command are kept back until `release_replies` (`hold_replies`).
         hold_cmd: Mutex<Option<String>>,
         held_replies: Mutex<Vec<(Writer, String)>>,
+        /// Requests naming this command are refused (`refuse`).
+        refuse_cmd: Mutex<Option<String>>,
     }
 
     pub struct FakeEngine {
@@ -149,6 +151,7 @@ mod imp {
                 held_events: Mutex::new(None),
                 hold_cmd: Mutex::new(None),
                 held_replies: Mutex::new(Vec::new()),
+                refuse_cmd: Mutex::new(None),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -281,6 +284,11 @@ mod imp {
                 let _ = w.lock().unwrap().write_all(line.as_bytes());
             }
         }
+        /// Refuse every request naming `cmd` (kind `refused`) until called with `None`, as the
+        /// engine refuses `transport.play` without an audio device.
+        pub fn refuse(&self, cmd: Option<&str>) {
+            *self.shared.refuse_cmd.lock().unwrap() = cmd.map(String::from);
+        }
         /// Write a raw line to every connection (malformed input, foreign events).
         pub fn inject(&self, line: &str) {
             let ws: Vec<Writer> = self.shared.writers.lock().unwrap().values().cloned().collect();
@@ -388,6 +396,9 @@ mod imp {
         let ready = !sh.cfg.never_ready && sh.started.elapsed() >= sh.cfg.ready_after;
         if !ready && cmd != "control.ping" {
             return Err(("not_ready", "the engine is still starting".into()));
+        }
+        if conn.is_some() && sh.refuse_cmd.lock().unwrap().as_deref() == Some(cmd) {
+            return Err(("refused", format!("{cmd} is refused by the test")));
         }
         let session = sh.session.lock().unwrap().clone();
         match cmd {

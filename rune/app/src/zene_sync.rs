@@ -72,6 +72,7 @@ impl Sync<'_> {
         let ui = if hold_clips { held(shadow, ui) } else { ui.clone() };
         let mut next = ui.clone();
         self.tempo(shadow, &ui, &mut next);
+        self.loop_region(shadow, &ui, &mut next);
         self.tracks(shadow, &ui, &mut next);
         self.clips(shadow, &ui, &mut next);
         next
@@ -81,11 +82,28 @@ impl Sync<'_> {
         if (ui.tempo - shadow.tempo).abs() <= 1e-3 {
             return;
         }
+        // The command layer only makes whole BPM in engine mode (TempoRule::ENGINE); anything else
+        // reaching here (a script) is recorded, and the engine's own refusal reverts it.
         if ui.tempo.fract().abs() > 1e-3 {
-            self.gap("transport.set_tempo takes whole BPM; the UI's 0.1 BPM steps are rounded");
+            self.gap("transport.set_tempo takes whole BPM; a fractional tempo reached the sync and was rounded");
         }
         if !self.send(Change::Tempo { bpm: ui.tempo.round() as i64 }) {
             next.tempo = shadow.tempo;
+            self.deferred += 1;
+        }
+    }
+
+    /// The loop: one `transport.loop_set` with all three fields; a gesture's frames are held, so a
+    /// ruler drag commits once at its end.
+    fn loop_region(&mut self, shadow: &Project, ui: &Project, next: &mut Project) {
+        let Some(l) = ui.loop_region.filter(|_| ui.loop_region != shadow.loop_region) else { return };
+        if shadow.loop_region.is_none() {
+            self.gap("this engine reports no loop (no transport.loop_get); the loop cannot be set");
+            next.loop_region = None;
+            return;
+        }
+        if !self.send(Change::Loop { enabled: l.enabled, start: to_engine(l.start), end: to_engine(l.end) }) {
+            next.loop_region = shadow.loop_region;
             self.deferred += 1;
         }
     }
@@ -337,9 +355,11 @@ fn note_data(n: &Note) -> NoteData {
     NoteData { position: to_engine(n.start), length: to_engine(n.len).max(1), key: n.pitch as i64, velocity: vel_to_engine(n.vel) }
 }
 
-/// `ui` with every clip whose geometry changed (or that appeared or went) as `shadow` has it.
+/// `ui` with every clip whose geometry changed (or that appeared or went), and the loop, as
+/// `shadow` has them.
 fn held(shadow: &Project, ui: &Project) -> Project {
     let mut p = ui.clone();
+    p.loop_region = shadow.loop_region;
     p.clips = shadow
         .clips
         .iter()

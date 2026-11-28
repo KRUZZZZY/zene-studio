@@ -41,8 +41,17 @@ fn ruler(s: &App, t: &Theme) -> El {
     let w = s.lanes_width();
     let bar_px = s.ppb * BEATS_PER_BAR as f32;
     let step = [1i64, 2, 4, 8, 16].into_iter().find(|n| bar_px * *n as f32 >= 46.0).unwrap_or(16);
+    let pos = s.seek_preview.unwrap_or_else(|| s.position());
     let mut e = el().key("ruler").grow(1.0).min_w(0.0).h(RULER_H).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line).clip_rounded(0.0).cursor(Cursor::Pointer)
-        .role("slider").label("Playhead position");
+        .role("slider").label("Playhead position").a11y_value(format!("bar {} beat {}", pos / BAR + 1, (pos % BAR) / TPB + 1))
+        .range_value(pos as f64, 0.0, s.project.length.max(BAR) as f64).focusable(true);
+    // The loop region: a band across the top strip, its state written out as well as coloured.
+    if let Some(l) = s.project.loop_region {
+        let (x0, x1) = (s.tick_to_x(l.start as f64), s.tick_to_x(l.end as f64));
+        let (fill, edge) = if l.enabled { (t.accent.alpha(0.35), t.accent) } else { (t.text_faint.alpha(0.18), t.text_faint) };
+        let name = format!("Loop {}, {} to {}", if l.enabled { "on" } else { "off" }, bar_beat(l.start), bar_beat(l.end));
+        e = e.child(el().key("loop-band").absolute(x0, 0.0).size((x1 - x0).max(2.0), LOOP_H).fill(fill).border_sides([0.0, 2.0, 0.0, 2.0], edge).help(name.clone()).label(name).inert());
+    }
     let mut bar = (s.scroll / BAR as f64).floor() as i64;
     loop {
         let x = s.tick_to_x((bar * BAR) as f64);
@@ -50,9 +59,9 @@ fn ruler(s: &App, t: &Theme) -> El {
             break;
         }
         let major = bar % step == 0;
-        e = e.child(el().absolute(x.round(), if major { 0.0 } else { RULER_H - 6.0 }).size(1.0, RULER_H).fill(if major { t.line } else { t.grid_bar }));
+        e = e.child(el().absolute(x.round(), if major { LOOP_H } else { RULER_H - 6.0 }).size(1.0, RULER_H).fill(if major { t.line } else { t.grid_bar }).inert());
         if major && x > -30.0 {
-            e = e.child(text(format!("{}", bar + 1)).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, 5.0));
+            e = e.child(text(format!("{}", bar + 1)).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, LOOP_H + 4.0).inert());
         }
         bar += 1;
     }
@@ -61,17 +70,82 @@ fn ruler(s: &App, t: &Theme) -> El {
     if end < w {
         e = e.child(el().absolute(end.round(), 0.0).size(2.0, RULER_H).fill(t.text_faint).help("End of song"));
     }
-    let head = el().key("playhead-cap").absolute(-5.0, RULER_H - 10.0).size(11.0, 10.0).corners([2.0, 2.0, 6.0, 6.0]).fill(t.accent).live_offset(&s.live.playhead);
-    hint(e.child(head), s, "Click or drag the ruler to move the playhead")
-        .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            let tick = snap_to(s.x_to_tick(d.x).max(0.0) as i64, s.grid(tx.mods().alt));
-            s.run(Command::Seek(tick));
-            s.sync_live();
-            if d.phase == Phase::Move {
-                tx.live_only();
-            }
+    let head = el().key("playhead-cap").absolute(-5.0, RULER_H - 10.0).size(11.0, 10.0).corners([2.0, 2.0, 6.0, 6.0]).fill(t.accent).live_offset(&s.live.playhead).inert();
+    hint(e.child(head), s, "Top strip: drag to set the loop region. Below: click or drag to move the playhead. Focused: Left/Right move it a grid step, Shift a bar")
+        .on_drag(ruler_drag)
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| {
+            let step = if ev.mods.shift { BAR } else { s.grid(false).max(TPB / 4) };
+            let to = match ev.key {
+                rune::Key::Left => (snap_floor(s.position() - 1, step)).max(0),
+                rune::Key::Right => snap_floor(s.position(), step) + step,
+                _ => return false,
+            };
+            s.run(Command::Seek(to));
+            true
         })
         .on_wheel(|s: &mut App, e: WheelEvent, _tx: &mut Tx| wheel(s, e, Some(e.x)))
+}
+
+/// What a press on the ruler started: a seek (below the top strip) or a loop drag (on it),
+/// which moves one edge when pressed near it and draws a new region otherwise.
+#[derive(Clone, Copy, PartialEq)]
+enum RulerDrag {
+    Seek,
+    Loop { anchor: i64, edge: Option<bool> },
+}
+
+thread_local! {
+    static RULER: std::cell::Cell<RulerDrag> = const { std::cell::Cell::new(RulerDrag::Seek) };
+}
+
+fn ruler_drag(s: &mut App, d: &mut Drag, tx: &mut Tx) {
+    let grid = s.grid(tx.mods().alt).max(1);
+    let tick = snap_to(s.x_to_tick(d.x).max(0.0) as i64, grid);
+    if d.phase == Phase::Down {
+        let mode = match s.project.loop_region.filter(|_| d.y < LOOP_H) {
+            Some(l) => {
+                let near = |t: i64| (s.tick_to_x(t as f64) - d.x).abs() <= 6.0;
+                let edge = if near(l.end) { Some(true) } else if near(l.start) { Some(false) } else { None };
+                s.begin_gesture("Set loop");
+                RulerDrag::Loop { anchor: tick, edge }
+            }
+            None => RulerDrag::Seek,
+        };
+        RULER.with(|r| r.set(mode));
+    }
+    match RULER.with(|r| r.get()) {
+        RulerDrag::Seek => {
+            // Drawn at once, sent once: a seek is an undo step in the engine, so not per frame.
+            s.seek_preview = Some(tick.clamp(0, s.project.length.max(s.project.loop_region.map_or(0, |l| l.end))));
+            if d.phase == Phase::Up {
+                if let Some(t) = s.seek_preview.take().filter(|_| !d.cancelled()) {
+                    s.run(Command::Seek(t));
+                }
+            }
+        }
+        RulerDrag::Loop { anchor, edge } => {
+            if let (Some(l), true) = (s.project.loop_region, d.phase != Phase::Up) {
+                let (a, b) = match edge {
+                    Some(true) => (l.start, tick.max(l.start + grid)),
+                    Some(false) => (tick.min(l.end - grid).max(0), l.end),
+                    None => (anchor.min(tick), anchor.max(tick)),
+                };
+                if b > a {
+                    s.project.loop_region = Some(LoopRegion { start: a, end: b, ..l });
+                }
+            }
+            if d.phase == Phase::Up {
+                // Committed once, at the gesture's end (one undo step, one transport.loop_set).
+                if d.cancelled() { s.cancel_gesture() } else { s.end_gesture() }
+            }
+        }
+    }
+    s.sync_live();
+    if d.phase == Phase::Move && RULER.with(|r| r.get()) == RulerDrag::Seek {
+        tx.live_only();
+    } else {
+        tx.instant();
+    }
 }
 
 fn kind_icon(k: TrackKind) -> &'static rune::Icon {

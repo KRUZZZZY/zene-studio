@@ -131,10 +131,85 @@ impl Clip {
     }
 }
 
+/// The arrangement loop, `[start, end)` in ticks, and whether the transport plays round it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoopRegion {
+    pub enabled: bool,
+    pub start: i64,
+    pub end: i64,
+}
+
+impl LoopRegion {
+    /// Bars 1 to 4, off: the demo's loop before anyone sets one.
+    pub const DEFAULT: LoopRegion = LoopRegion { enabled: false, start: 0, end: 4 * BAR };
+}
+
+/// What tempo values the engine behind the UI takes. The real engine stores whole BPM only
+/// (`transport.set_tempo` refuses 120.5), so the UI steps, enters and shows whole BPM with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempoRule {
+    pub min: f32,
+    pub max: f32,
+    /// Only whole BPM.
+    pub whole: bool,
+}
+
+impl TempoRule {
+    /// The simulation: 0.1 BPM steps from 40 to 240.
+    pub const DEMO: TempoRule = TempoRule { min: 40.0, max: 240.0, whole: false };
+    /// The engine: whole BPM from 10 to 999 (`transport.set_tempo`'s schema).
+    pub const ENGINE: TempoRule = TempoRule { min: 10.0, max: 999.0, whole: true };
+
+    pub fn text(&self, bpm: f32) -> String {
+        if self.whole { format!("{bpm:.0}") } else { format!("{bpm:.1}") }
+    }
+    /// A typed tempo, validated: the entry is never silently rounded or clamped (the contract's
+    /// numeric-entry rule); the error says what the engine takes.
+    pub fn parse(&self, text: &str) -> Result<f32, String> {
+        let t = text.trim().trim_end_matches("bpm").trim_end_matches("BPM").trim();
+        let v: f32 = t.parse().map_err(|_| format!("\"{}\" is not a tempo: type a number of beats per minute", text.trim()))?;
+        if !v.is_finite() || v < self.min || v > self.max {
+            return Err(format!("{t} BPM is outside {}..{} BPM", self.min, self.max));
+        }
+        if self.whole && v.fract().abs() > 1e-6 {
+            return Err(format!("{t} BPM was not applied: the engine's tempo is whole BPM only (type {:.0} or {:.0})", v.floor(), v.ceil()));
+        }
+        if !self.whole && ((v * 10.0).fract().abs() > 1e-3) {
+            return Err(format!("{t} BPM was not applied: tempo takes steps of 0.1 BPM"));
+        }
+        Ok(v)
+    }
+    /// How a step of `d` BPM from `bpm` lands, or `None` past the range.
+    pub fn step(&self, bpm: f32, d: f32) -> Option<f32> {
+        let v = if self.whole { (bpm + d).round() } else { ((bpm + d) * 10.0).round() / 10.0 };
+        (v >= self.min && v <= self.max).then_some(v)
+    }
+}
+
+/// A typed position: `bar`, `bar.beat` or `bar.beat.tick` (1-based bars and beats, as the
+/// readout writes it). Returns ticks.
+pub fn parse_position(text: &str) -> Result<i64, String> {
+    let t = text.trim();
+    let parts: Vec<&str> = t.split('.').collect();
+    let num = |s: &str| s.trim().parse::<i64>().map_err(|_| format!("\"{t}\" is not a position: type bar, bar.beat or bar.beat.tick, e.g. 5 or 5.3"));
+    let (bar, beat, tick) = match parts.as_slice() {
+        [b] => (num(b)?, 1, 0),
+        [b, be] => (num(b)?, num(be)?, 0),
+        [b, be, tk] => (num(b)?, num(be)?, num(tk)?),
+        _ => return Err(format!("\"{t}\" is not a position: type bar, bar.beat or bar.beat.tick")),
+    };
+    if bar < 1 || !(1..=BEATS_PER_BAR).contains(&beat) || !(0..TPB).contains(&tick) {
+        return Err(format!("\"{t}\" is not a position: bars start at 1, beats run 1..{BEATS_PER_BAR}, ticks 0..{}", TPB - 1));
+    }
+    Ok((bar - 1) * BAR + (beat - 1) * TPB + tick)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     pub name: String,
     pub tempo: f32,
+    /// `None`: the engine cannot report one (an engine without `transport.loop_get`).
+    pub loop_region: Option<LoopRegion>,
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
     /// Song length in ticks (the ruler and playback end here).

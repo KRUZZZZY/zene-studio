@@ -3,7 +3,7 @@
 
 use rune::{Cursor, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 
-use crate::command::{ACTIONS, Action, Command, menu_title};
+use crate::command::{ACTIONS, Action, Command, action_for_key, menu_title};
 use crate::demo;
 use crate::icons;
 use crate::model::*;
@@ -114,7 +114,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.show_inspector {
         mid = mid.child(inspector::view(s, &t));
     }
-    let mut root = col().w_full().h_full().fill(t.bg)
+    let mut root = col().w_full().h_full().fill(t.bg).on_key(focused_transport_key)
         .child(menu_bar(s, &t)).child(transport(s, &t)).child(mid).child(status(s, &t));
     if let Some(m) = s.menu {
         root = root.child(scrim(None)).child(dropdown(s, &t, m, cx));
@@ -130,6 +130,69 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root = root.child(el().key("exit-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().fill(t.scrim)).child(exit_dialog(&t, p));
     }
     root
+}
+
+/// Transport keys while a control other than a text field has focus (S5 defect 4: Space did not
+/// start playback while a mixer control had focus, because Rune gives Space to the focused
+/// control). Text fields never reach this handler: Rune keeps their keys. Space on a focused
+/// button still presses it (the platform convention); on a slider or the ruler, which have no
+/// press of their own, it plays or stops.
+fn focused_transport_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(a) = action_for_key(ev) else { return false };
+    if !is_transport_key(&a.command) || (a.command == Command::TogglePlay && !space_plays_on(tx.focused())) {
+        return false;
+    }
+    s.menu = None;
+    s.run(a.command.clone());
+    true
+}
+
+pub fn is_transport_key(c: &Command) -> bool {
+    matches!(c, Command::TogglePlay | Command::Rewind | Command::ToggleLoop | Command::ToggleMetronome | Command::SeekBars(_))
+}
+
+/// Focused elements that take Space as play/stop: the ones with no press of their own.
+pub const SPACE_PLAYS_ON: &[&str] = &["fader-", "pan-", "ruler"];
+
+pub fn space_plays_on(focused: Option<&str>) -> bool {
+    focused.is_none_or(|k| SPACE_PLAYS_ON.iter().any(|p| k.starts_with(p)))
+}
+
+/// A typed numeric entry: shows the value while not edited; Enter applies it through `submit`
+/// (which validates and says why a value was refused, keeping the text); Escape puts the value back.
+pub fn entry(t: &Theme, key: &str, name: &str, w: f32, edit: &rune::TextEdit, field: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, String) -> bool) -> El {
+    let input = text_input(edit, T_READOUT).key(key.to_string()).single_line().w(w - 12.0).color(t.text).caret(t.accent, t.accent.alpha(0.3)).label(name.to_string())
+        .on_edit(field)
+        .on_submit(move |s: &mut App, tx: &mut Tx| {
+            let text = field(s).text.clone();
+            if submit(s, text) {
+                field(s).focused = false;
+                tx.blur();
+            }
+        })
+        .on_input_key(move |s: &mut App, ev: &KeyEvent, tx: &mut Tx| {
+            if ev.key == Key::Escape {
+                field(s).focused = false;
+                s.sync_fields();
+                tx.blur();
+                return true;
+            }
+            false
+        });
+    row().center().w(w).h(22.0).px(6.0).radius(4.0).fill(t.bg).border(1.0, t.line).focus_within_ring(2.0, 0.0, t.accent).child(input)
+}
+
+fn submit_tempo(s: &mut App, text: String) -> bool {
+    match s.engine.tempo_rule().parse(&text) {
+        Ok(v) => {
+            s.run(Command::SetTempo(v));
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
 }
 
 /// Everything under an overlay: a press here closes it.
@@ -181,12 +244,34 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(icon(if playing { &icons::SQUARE } else { &icons::PLAY }, 16.0).color(if playing { t.on_accent } else { t.text }))
         .child(label(if playing { "Stop" } else { "Play" }, T_STRONG, if playing { t.on_accent } else { t.text }));
     let play = if playing { play.fill(t.accent).hover(t.accent) } else { play };
+    let rule = s.engine.tempo_rule();
     let tempo = row().center_y().gap(4.0)
-        .child(on_cmd(icon_button(t, &icons::MINUS, "Tempo down").key("tempo-down").w(TARGET).h(TARGET), Command::NudgeTempo(-1.0)))
-        .child(col().center().w(64.0).h(34.0).radius(5.0).fill(t.bg).border(1.0, t.line)
-            .child(label(format!("{:.1}", s.project.tempo), T_READOUT, t.text).key("tempo"))
-            .child(label("bpm", T_SMALL, t.text_faint)))
-        .child(on_cmd(icon_button(t, &icons::PLUS, "Tempo up").key("tempo-up").w(TARGET).h(TARGET), Command::NudgeTempo(1.0)));
+        .child(on_cmd(icon_button(t, &icons::MINUS, "Tempo down 1 BPM").key("tempo-down").w(TARGET).h(TARGET), Command::NudgeTempo(-1.0)))
+        .child(col().center().w(64.0).h(34.0).gap(1.0)
+            .child(entry(t, "tempo", "Tempo, beats per minute", 64.0, &s.tempo_edit, |s| &mut s.tempo_edit, submit_tempo))
+            .child(label(if rule.whole { "whole bpm" } else { "bpm" }, T_SMALL, t.text_faint)))
+        .child(on_cmd(icon_button(t, &icons::PLUS, "Tempo up 1 BPM").key("tempo-up").w(TARGET).h(TARGET), Command::NudgeTempo(1.0)));
+    let tempo_help = if rule.whole {
+        "Tempo in WHOLE beats per minute: the engine stores whole BPM only. Type a value and press Enter; - and + step by 1"
+    } else {
+        "Tempo in beats per minute (0.1 steps). Type a value and press Enter; - and + step by 1"
+    };
+    // Loop and metronome: the state is written out, not left to colour.
+    let (loop_text, loop_on) = match s.project.loop_region {
+        Some(l) if l.enabled => ("Loop on".to_string(), true),
+        Some(_) => ("Loop off".to_string(), false),
+        None => ("No loop".to_string(), false),
+    };
+    let looper = hint(on_cmd(toggle(t, loop_on, t.accent).key("loop").h(30.0).w(80.0).label(loop_text.clone()).disabled(s.project.loop_region.is_none())
+        .child(icon(&icons::REPEAT, 15.0).color(if loop_on { t.on_accent } else { t.text_faint }))
+        .child(label(loop_text, T_LABEL, if loop_on { t.on_accent } else { t.text_dim })), Command::ToggleLoop),
+        s, if s.project.loop_region.is_some() { "Loop on or off (L). Drag the ruler's top strip to set the region; type it in the inspector" } else { crate::command::NO_LOOP });
+    let metro = s.engine.snapshot().metronome;
+    let metro_text = match metro { Some(true) => "Click on", Some(false) => "Click off", None => "Click ?" };
+    let metro_btn = hint(on_cmd(toggle(t, metro == Some(true), t.accent).key("metronome").h(30.0).w(84.0).label(metro_text)
+        .child(icon(&icons::METRONOME, 15.0).color(if metro == Some(true) { t.on_accent } else { t.text_faint }))
+        .child(label(metro_text, T_LABEL, if metro == Some(true) { t.on_accent } else { t.text_dim })), Command::ToggleMetronome),
+        s, if metro.is_some() { "Metronome click on or off (K)" } else { "Metronome on or off (K). The engine reports the click's state only when it is switched, so it shows ? until then" });
     // Snap: the state is written out ("Snap 1/4" or "Snap off"), not left to colour.
     let snap_text = if s.snap_on { format!("Snap {}", s.snap.label()) } else { "Snap off".to_string() };
     let snap = row().center_y().gap(2.0)
@@ -202,13 +287,15 @@ fn transport(s: &App, t: &Theme) -> El {
         let b = icon_button(t, ic, &name).key(key).h(30.0).disabled(!live);
         if live { on_cmd(b, c) } else { b.opacity(0.4) }
     };
-    row().center_y().w_full().h(TRANSPORT_H).px(10.0).gap(10.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+    row().center_y().w_full().h(TRANSPORT_H).px(10.0).gap(8.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
         .child(hint(on_cmd(icon_button(t, &icons::SKIP_BACK, "Return to start").key("rewind").h(32.0), Command::Rewind), s, "Return to bar 1 (Home)"))
-        .child(hint(on_cmd(play, Command::TogglePlay), s, "Play or stop simulated playback (Space). No audio is produced"))
+        .child(hint(on_cmd(play, Command::TogglePlay), s, if s.engine.link_status().is_some() { "Play or stop the engine's transport (Space). The engine decides the audio device" } else { "Play or stop simulated playback (Space). No audio is produced" }))
         .child(readout(t, &s.live.position, "000.0.000", 104.0, "bar . beat . tick"))
         .child(readout(t, &s.live.clock, "00:00.0", 76.0, "min : sec"))
-        .child(hint(tempo, s, "Tempo in beats per minute"))
+        .child(hint(tempo, s, tempo_help))
         .child(col().center().w(40.0).h(34.0).child(label("4/4", T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
+        .child(looper)
+        .child(metro_btn)
         .child(snap)
         .child(row().gap(4.0)
             .child(hist(&icons::UNDO_2, undo_name, !s.undo.is_empty(), Command::Undo, "undo"))
@@ -241,7 +328,11 @@ fn engine_chip(s: &App, t: &Theme) -> El {
                 zene_link::status::Severity::Problem => (&icons::CABLE, t.mute),
             };
             let chip = if st.severity() == zene_link::status::Severity::Problem { chip.border(1.0, t.mute) } else { chip };
-            chip.help(st.sentence()).label(st.sentence()).child(icon(ic, 13.0).color(color)).child(label(st.label(), T_SMALL, color))
+            let help = match s.engine.link_detail() {
+                Some(d) => format!("{} {d}.", st.sentence()),
+                None => st.sentence(),
+            };
+            chip.help(help.clone()).label(help).child(icon(ic, 13.0).color(color)).child(label(st.label(), T_SMALL, color))
         }
     }
 }
@@ -285,6 +376,8 @@ fn exit_dialog(t: &Theme, p: &ExitPrompt) -> El {
 fn checked(s: &App, c: &Command) -> Option<bool> {
     Some(match c {
         Command::ToggleSnap => s.snap_on,
+        Command::ToggleLoop => s.project.loop_region.is_some_and(|l| l.enabled),
+        Command::ToggleMetronome => s.engine.snapshot().metronome == Some(true),
         Command::SetSnap(g) => s.snap == *g,
         Command::ToggleBrowser => s.show_browser,
         Command::ToggleInspector => s.show_inspector,
@@ -303,6 +396,7 @@ fn available(s: &App, c: &Command) -> bool {
         Command::SplitAtPlayhead | Command::ToggleClipMute => !s.sel.clips().is_empty(),
         Command::ToggleMute | Command::ToggleSolo => s.focus_track().is_some(),
         Command::AddSelectedItem => s.browse_sel.is_some(),
+        Command::ToggleLoop => s.project.loop_region.is_some(),
         Command::EngineReconnect => matches!(s.engine.link_status(), Some(zene_link::Status::Disconnected { .. } | zene_link::Status::Reconnecting { .. })),
         Command::EngineRestart => matches!(s.engine.link_status(), Some(zene_link::Status::EngineExited { restarting: false, .. } | zene_link::Status::StartFailed { .. })),
         _ => true,

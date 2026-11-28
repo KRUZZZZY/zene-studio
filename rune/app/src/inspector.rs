@@ -8,7 +8,7 @@ use crate::icons;
 use crate::model::*;
 use crate::state::*;
 use crate::theme::*;
-use crate::ui::{button, hint, label, on_cmd, section, stepper, toggle};
+use crate::ui::{button, entry, hint, icon_button, label, on_cmd, section, stepper, toggle};
 
 pub const INSPECTOR_W: f32 = 248.0;
 
@@ -136,7 +136,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         Selection::None => {
             p = p.child(head(t, &icons::FILE_MUSIC, "Project", None))
                 .child(field(t, "Name", s.project.name.clone()))
-                .child(hint(stepper(t, "Tempo", format!("{:.1} bpm", s.project.tempo), Command::NudgeTempo(-1.0), Command::NudgeTempo(1.0)), s, "Project tempo"))
+                .child(hint(stepper(t, "Tempo", format!("{} bpm", s.engine.tempo_rule().text(s.project.tempo)), Command::NudgeTempo(-1.0), Command::NudgeTempo(1.0)), s, if s.engine.tempo_rule().whole { "Project tempo, whole BPM (the engine stores whole BPM only). Type it in the transport bar" } else { "Project tempo. Type it in the transport bar" }))
+                .child(loop_section(s, t))
                 .child(field(t, "Length", length_text(s.project.length)))
                 .child(field(t, "Tracks", format!("{}", s.project.lanes().count())))
                 .child(field(t, "Clips", format!("{}", s.project.clips.len())))
@@ -146,6 +147,52 @@ pub fn view(s: &App, t: &Theme) -> El {
         }
     }
     p
+}
+
+/// The loop: on/off, and its start and end typed (bar.beat.tick) or stepped a bar at a time.
+fn loop_section(s: &App, t: &Theme) -> El {
+    let Some(l) = s.project.loop_region else {
+        return label(crate::command::NO_LOOP, T_LABEL, t.text_dim).wrap();
+    };
+    let edge = |name: &str, key: &str, edit: &rune::TextEdit, field: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, String) -> bool, dec: Command, inc: Command| {
+        let b = |ic: &'static rune::Icon, what: String, k: String, c: Command| on_cmd(icon_button(t, ic, &what).key(k).w(TARGET).h(TARGET), c);
+        row().center_y().gap(4.0).h(TARGET + 2.0)
+            .child(label(name, T_LABEL, t.text_dim).w(62.0))
+            .child(b(&icons::MINUS, format!("Loop {} one bar earlier", name.to_lowercase()), format!("{key}-down"), dec))
+            .child(entry(t, key, &format!("Loop {}, bar.beat.tick", name.to_lowercase()), 86.0, edit, field, submit))
+            .child(b(&icons::PLUS, format!("Loop {} one bar later", name.to_lowercase()), format!("{key}-up"), inc))
+    };
+    col().gap(4.0)
+        .child(row().child(check(t, "Loop", l.enabled, t.accent, Command::ToggleLoop, "inspector-loop")))
+        .child(hint(edge("Start", "loop-start", &s.loop_start_edit, |s| &mut s.loop_start_edit, submit_loop_start, Command::SetLoop { start: (l.start - BAR).max(0), end: l.end }, Command::SetLoop { start: l.start + BAR, end: l.end }), s, "Where the loop starts. Type bar, bar.beat or bar.beat.tick and press Enter"))
+        .child(hint(edge("End", "loop-end", &s.loop_end_edit, |s| &mut s.loop_end_edit, submit_loop_end, Command::SetLoop { start: l.start, end: l.end - BAR }, Command::SetLoop { start: l.start, end: l.end + BAR }), s, "Where the loop ends (the loop plays up to this point). Type bar, bar.beat or bar.beat.tick and press Enter"))
+}
+
+fn submit_loop(s: &mut App, text: String, start: bool) -> bool {
+    let Some(l) = s.project.loop_region else { return false };
+    match parse_position(&text) {
+        Ok(t) => {
+            let (a, b) = if start { (t, l.end) } else { (l.start, t) };
+            if b <= a {
+                s.status = format!("The loop was not changed: its end ({}) must be after its start ({})", bar_beat(b), bar_beat(a));
+                return false;
+            }
+            s.run(Command::SetLoop { start: a, end: b });
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
+}
+
+fn submit_loop_start(s: &mut App, text: String) -> bool {
+    submit_loop(s, text, true)
+}
+
+fn submit_loop_end(s: &mut App, text: String) -> bool {
+    submit_loop(s, text, false)
 }
 
 /// The selected note, when the piano roll has exactly one.
