@@ -549,7 +549,11 @@ private slots:
 	{
 		QString device;
 		QString deviceName;
-		if (!loadableDevice(&device, &deviceName)) { QSKIP("this build lists no loadable effect module"); }
+		// An assertion, not a skip: this case is the product-level pin for the
+		// redo rule, so a build without a loadable effect module must fail here
+		// rather than retire the case silently.
+		QVERIFY2(loadableDevice(&device, &deviceName),
+			"this build lists no loadable effect module, so the case cannot run");
 		ProjectJournal* journal = Engine::projectJournal();
 		QVERIFY(journal != nullptr);
 		Mixer* mixer = Engine::mixer();
