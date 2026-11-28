@@ -59,14 +59,15 @@ impulse, so the engine-rate-to-1-Hz ratio is outside libsamplerate's window `[1/
 
 ## The controlled experiment: what the failure really needs (all reverted; tree clean)
 
-Three states, one build and one run each, with the same test binary target:
+Three code states plus the revert that restores the base, one build and one run each, with the same
+test binary target:
 
 | State | Build | Run | Result |
 | --- | --- | --- | --- |
-| 1. Fix base as committed | - | `ctest -R '^ConvolutionFftwPlanScopeTest$'` | EXIT 0 (`test-5-restored-green.log`) |
+| 1. Fix base as committed | `build-1.log` / `build-5-record.log` EXIT 0 | `ctest -R '^ConvolutionFftwPlanScopeTest$'` | EXIT 0, `1/1 Passed` (`test-2.log`); 10/10 on repeats (`test-repeat.log`) |
 | 2. + train-56's pass-through, simulated locally: `if (ratio < 1.0/256 || ratio > 256) return input;` at the top of `resampleBuffer()` (stands in for `32c5b8f37c` / `676fdb0044`, cluster new-p16-204) | `build-2-experiment.log` EXIT 0 | `test-3-simulated-56.log` | **EXIT 8**: `FAIL! : ...unresamplableImpulseIsRefused() '!loaded' returned FALSE. (loadImpulse accepted a 1 Hz impulse ...)` `Loc: [ConvolutionFftwPlanScopeTest.cpp(210)]` |
 | 3. + the repair's guard in `atRate()` (return the resampled buffer only when `resampled->sampleRate() == rate`) | `build-3-experiment-guard.log` EXIT 0 | `test-4-simulated-56-with-guard.log` | EXIT 0, `1/1 Passed` |
-| 4. Both experiment edits reverted with `git diff > experiment-both.patch && git apply -R experiment-both.patch` (EXIT 0, `git status --porcelain` empty), rebuilt | `build-4-restore.log` EXIT 0 | `test-5-restored-green.log` | EXIT 0 |
+| 4. Both experiment edits reverted with `git diff > experiment-both.patch && git apply -R experiment-both.patch` (EXIT 0, `git status --porcelain` empty), rebuilt | `build-4-restore.log` EXIT 0 | `test-5-restored-green.log` | EXIT 0, `1/1 Passed` |
 
 State 2 reproduces the finding exactly: the assertion text, the file and line, and ctest's exit 8.
 State 3 shows the cause and that the repair's hunk removes it. State 4 shows the worktree is back at
