@@ -584,6 +584,40 @@ int main( int argc, char * * argv )
 			// stdout and the process exit code reports success.
 			coreOnly = true;
 		}
+		else if (arg == "dump" || arg == "--dump" || arg == "-d" ||
+			arg == "compress" || arg == "--compress" ||
+			arg == "upgrade" || arg == "--upgrade" || arg == "-u" ||
+			arg == "makebundle")
+		{
+			// The file utilities read or write ONE project file and return from
+			// the second parsing stage, so they need neither a window nor a
+			// platform plugin. Their actions were still handled there - after
+			// gui::MainApplication had been constructed - so a machine with no Qt
+			// platform plugin died inside QGuiApplication's platform integration
+			// before the verb ran: `zene dump file.mmpz` measured exit 134 with
+			// nothing on stdout, and `--dump` of a missing file never printed its
+			// refusal either. Recognising the verbs here is what makes the
+			// application object QCoreApplication for them.
+			coreOnly = true;
+		}
+		else if (arg == "--output" || arg == "-o" || arg == "--import" ||
+			arg == "--profile" || arg == "-p" || arg == "--control-socket" ||
+			arg == "--format" || arg == "-f" || arg == "--samplerate" || arg == "-s" ||
+			arg == "--bitrate" || arg == "-b" || arg == "--mode" || arg == "-m" ||
+			arg == "--bit-depth" || arg == "--tail-bars" ||
+			arg == "--range-start" || arg == "--range-end" ||
+			arg == "--capture-channel" || arg == "--channels" ||
+			arg == "--dither-mode" || arg == "--src-quality")
+		{
+			// None of these is acted on in this stage, but each one's VALUE is the
+			// next argument, and a value can read like an action: a project file,
+			// an output path or a control socket literally named "dump" must not
+			// choose the application type above. Stepping over the value keeps the
+			// decision a function of the command rather than of an operand. (The
+			// verbs' own operands stay unconsumed: the second stage is the parser
+			// of record and reads them there.)
+			if( i + 1 < argc ) { ++i; }
+		}
 		else if (arg == "--report")
 		{
 			// The report option belongs to "master" alone, so this stage - the
