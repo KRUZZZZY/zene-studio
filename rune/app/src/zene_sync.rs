@@ -17,6 +17,14 @@
 //! itself (Q050-509 removed the Phase 0 emulation that forced the overlap mode to `free` and sent
 //! the UI's own trims). Split, duplicate and file import are the engine's commands too
 //! (`engine::Intent`), sent by `zene` rather than derived from a model difference.
+//!
+//! Note edits (Q050-510) commit once at a gesture's end too, by default: the engine journals every
+//! `note.edit` as a step of its own (it declares no coalescing for it; measured: 30 streamed calls,
+//! 30 undo steps, and its journal keeps 100), so a streamed 600-frame drag would be 600 undo steps
+//! and would push the user's earlier history out of the journal. The contract (§2.3.2) says a drag
+//! commits once. `ZENE_STREAM_NOTES=1` streams them for measurement: at most one `note.edit` per
+//! clip in flight, the newest values replacing what waited (the difference is taken again each
+//! frame), so a fast drag cannot build a queue.
 
 use zene_link::Connection;
 use zene_link::store::{Change, NoteData, NoteEdit, ProjectStore};
@@ -33,6 +41,9 @@ pub struct Sync<'a> {
     pub sent_log: &'a mut Vec<(u64, Change)>,
     pub sent: usize,
     pub deferred: usize,
+    /// A gesture is in progress and notes stream (`ZENE_STREAM_NOTES=1`): at most one `note.edit`
+    /// per clip in flight.
+    pub stream_gate: bool,
 }
 
 impl Sync<'_> {
@@ -69,10 +80,10 @@ impl Sync<'_> {
     }
 
     /// Send what differs between `shadow` and `ui`; returns the new shadow.
-    pub fn run(&mut self, shadow: &Project, ui: &Project, hold_clips: bool) -> Project {
-        // While a gesture moves clips, their geometry stays as the engine has it: only what is heard
-        // during a drag (faders, pan, mute, solo, tempo) and note edits inside a clip go out (S2).
-        let ui = if hold_clips { held(shadow, ui) } else { ui.clone() };
+    pub fn run(&mut self, shadow: &Project, ui: &Project, hold_clips: bool, hold_notes: bool) -> Project {
+        // While a gesture moves clips (or notes), their geometry (and notes) stay as the engine has
+        // them: only what is heard during a drag (faders, pan, mute, solo, tempo) goes out (S2).
+        let ui = if hold_clips || hold_notes { held(shadow, ui, hold_clips, hold_notes) } else { ui.clone() };
         let mut next = ui.clone();
         self.tempo(shadow, &ui, &mut next);
         self.loop_region(shadow, &ui, &mut next);
@@ -299,6 +310,12 @@ impl Sync<'_> {
     /// Note differences inside one clip. Returns the notes the new shadow should hold: the UI's,
     /// except notes whose change had to wait, which keep their old version.
     fn notes(&mut self, cid: &str, old: &[Note], new: &[Note]) -> Vec<Note> {
+        if self.stream_gate && self.store.note_edit_pending(cid) {
+            // Streaming: the clip's previous note.edit is unanswered; this frame's values wait and
+            // the next frame's replace them.
+            self.deferred += 1;
+            return old.to_vec();
+        }
         let mut keep: Vec<Note> = new.to_vec();
         let mut gone = Vec::new();
         for o in old.iter().filter(|o| !new.iter().any(|n| n.id == o.id)) {
@@ -354,18 +371,31 @@ fn note_data(n: &Note) -> NoteData {
     NoteData { position: to_engine(n.start), length: to_engine(n.len).max(1), key: n.pitch as i64, velocity: vel_to_engine(n.vel) }
 }
 
-/// `ui` with every clip whose geometry changed (or that appeared or went), and the loop, as
-/// `shadow` has them.
-fn held(shadow: &Project, ui: &Project) -> Project {
+/// `ui` with what a gesture holds back as `shadow` has it: (`clips`) every clip whose geometry
+/// changed or that appeared or went, and the loop; (`notes`) every MIDI clip's notes.
+fn held(shadow: &Project, ui: &Project, clips: bool, notes: bool) -> Project {
     let mut p = ui.clone();
-    p.loop_region = shadow.loop_region;
+    if clips {
+        p.loop_region = shadow.loop_region;
+    }
     p.clips = shadow
         .clips
         .iter()
         .map(|sc| match ui.clip(sc.id) {
-            Some(c) if c.start == sc.start && c.len == sc.len && c.track == sc.track => c.clone(),
+            Some(c) if !clips || (c.start == sc.start && c.len == sc.len && c.track == sc.track) => {
+                let mut x = c.clone();
+                if notes && c.is_midi() {
+                    x.kind = sc.kind.clone();
+                }
+                x
+            }
             _ => sc.clone(),
         })
         .collect();
+    if !clips {
+        // Clips the gesture made or removed go out as usual (only notes are held).
+        p.clips.extend(ui.clips.iter().filter(|c| shadow.clip(c.id).is_none()).cloned());
+        p.clips.retain(|c| ui.clip(c.id).is_some());
+    }
     p
 }

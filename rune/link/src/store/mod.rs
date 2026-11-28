@@ -238,6 +238,10 @@ pub struct ProjectStore {
     pub stats: StoreStats,
 }
 
+/// The outcome of an accepted edit that changed nothing (a `note.edit` answered `edited: 0`): not
+/// in the engine's journal.
+pub const NOOP_OUTCOME: &str = "accepted, changed nothing (no undo step)";
+
 /// Own reports remembered for echo matching, and outcomes kept for the caller.
 const MAX_OWN_REPORTS: usize = 1024;
 const MAX_OUTCOMES: usize = 4096;
@@ -421,6 +425,7 @@ impl ProjectStore {
         }
     }
     /// (request id, `None` if accepted, else the engine's reason) of edits answered since the last call.
+    /// An accepted edit that changed nothing (no engine undo step) reads [`NOOP_OUTCOME`].
     pub fn take_outcomes(&mut self) -> Vec<(u64, Option<String>)> {
         self.outcomes.drain(..).collect()
     }
@@ -674,7 +679,7 @@ impl ProjectStore {
                     self.journal_results.push((id, Ok(v.clone())));
                 }
                 if self.overlays[i].change.is_note() {
-                    self.note_reply(i, v);
+                    self.note_reply(i, id, v);
                     return;
                 }
                 if self.overlays[i].change.structural() {
@@ -774,10 +779,15 @@ impl ProjectStore {
     /// (`edited: 0`, a value that rounds to what the note has) records no undo step and sends no
     /// event, so nothing is waited for. Otherwise its own event is still to come and is skipped
     /// (unless it came first: it was then recognised and not applied, see `apply_event`).
-    fn note_reply(&mut self, i: usize, v: &Value) {
+    fn note_reply(&mut self, i: usize, id: u64, v: &Value) {
         let o = self.overlays.remove(i);
         let noop = matches!(o.change, Change::NoteEdit { .. }) && v["edited"].as_i64() == Some(0);
         if noop {
+            // Not journalled by the engine: a front end's history must not count it as a step to
+            // undo (its Undo would unwind an older edit). Its outcome says so.
+            if let Some(out) = self.outcomes.iter_mut().rev().find(|o| o.0 == id) {
+                out.1 = Some(NOOP_OUTCOME.to_string());
+            }
             self.stats.note_noops += 1;
             return;
         }

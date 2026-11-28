@@ -83,6 +83,26 @@ pub enum Command {
     AddNote { clip: ClipId, start: i64, len: i64, pitch: u8, vel: u8 },
     RemoveNote { clip: ClipId, note: NoteId },
     SetVelocity { clip: ClipId, note: NoteId, vel: u8 },
+    // piano roll keyboard and fields (Q050-510)
+    /// Select one note of the open clip (`true`: add or remove it).
+    SelectNote(NoteId, bool),
+    /// Up/Down: the selected notes a semitone (Shift: an octave, through `MoveClipLane`).
+    Transpose(i32),
+    /// Shift+Left/Right: the selection by the finest step (one engine tick: 1/48 beat).
+    NudgeFine(i64),
+    /// `[` / `]`: the selection's ends to the previous or next grid line.
+    ResizeSelection(i64),
+    /// The selected notes' velocity by this much (1..127).
+    NudgeVelocity(i32),
+    /// One note's song start, length, pitch and velocity, each as given (`None` keeps it).
+    EditNote { note: NoteId, start: Option<i64>, len: Option<i64>, pitch: Option<u8>, vel: Option<u8> },
+    Quantize,
+    CopyNotes,
+    CutNotes,
+    PasteNotes,
+    InsertNote,
+    /// Play the open clip's track alone from the selected note (the engine's audition), or stop.
+    AuditionNote,
     // grid
     ToggleSnap,
     SetSnap(Snap),
@@ -177,7 +197,8 @@ impl Chord {
             }
             (Key::Text(t), ChordKey::Space) => t == " " && !m.cmd && !self.primary,
             (Key::Delete | Key::Backspace, ChordKey::Delete) => !m.cmd,
-            (Key::Home, ChordKey::Home) | (Key::Left, ChordKey::Left) | (Key::Right, ChordKey::Right) => !m.cmd && !m.shift,
+            (Key::Home, ChordKey::Home) => !m.cmd && !m.shift,
+            (Key::Left, ChordKey::Left) | (Key::Right, ChordKey::Right) => !m.cmd && m.shift == self.shift,
             (Key::Escape, ChordKey::Escape) | (Key::Enter, ChordKey::Enter) => true,
             (Key::Up, ChordKey::Up) | (Key::Down, ChordKey::Down) => !m.cmd && m.shift == self.shift,
             _ => false,
@@ -221,8 +242,22 @@ pub static ACTIONS: &[Action] = &[
     act("clip.toggle_mute", "Mute Clip", M::Edit, key('0'), "Silence the selected clips without removing them", C::ToggleClipMute),
     act("clip.nudge_left", "Nudge Left", M::Edit, named(ChordKey::Left), "Move the selection one grid step earlier", C::NudgeSelection(-1)),
     act("clip.nudge_right", "Nudge Right", M::Edit, named(ChordKey::Right), "Move the selection one grid step later", C::NudgeSelection(1)),
-    act("clip.move_up", "Move to Track Above", M::Edit, shift_named(ChordKey::Up), "Move the selected clip to the nearest track of its type above (the engine keeps the clip's id and state)", C::MoveClipLane(-1)),
-    act("clip.move_down", "Move to Track Below", M::Edit, shift_named(ChordKey::Down), "Move the selected clip to the nearest track of its type below", C::MoveClipLane(1)),
+    act("clip.nudge_fine_left", "Nudge Left (Fine)", M::Edit, shift_named(ChordKey::Left), "Move the selected clips or notes 1/48 beat earlier (the engine's resolution), whatever the grid", C::NudgeFine(-1)),
+    act("clip.nudge_fine_right", "Nudge Right (Fine)", M::Edit, shift_named(ChordKey::Right), "Move the selected clips or notes 1/48 beat later", C::NudgeFine(1)),
+    act("clip.move_up", "Move Up (Track Above, or Notes an Octave)", M::Edit, shift_named(ChordKey::Up), "Move the selected clip to the nearest track of its type above (the engine keeps the clip's id and state); in the piano roll, the selected notes an octave up", C::MoveClipLane(-1)),
+    act("clip.move_down", "Move Down (Track Below, or Notes an Octave)", M::Edit, shift_named(ChordKey::Down), "Move the selected clip to the nearest track of its type below; in the piano roll, the selected notes an octave down", C::MoveClipLane(1)),
+    act("edit.shorten", "Shorten", M::Edit, key('['), "Move the end of the selected clips or notes to the previous grid line", C::ResizeSelection(-1)),
+    act("edit.lengthen", "Lengthen", M::Edit, key(']'), "Move the end of the selected clips or notes to the next grid line", C::ResizeSelection(1)),
+    div(act("note.transpose_up", "Transpose Up", M::Notes, named(ChordKey::Up), "Move the selected notes a semitone up (Shift+Up: an octave)", C::Transpose(1))),
+    act("note.transpose_down", "Transpose Down", M::Notes, named(ChordKey::Down), "Move the selected notes a semitone down (Shift+Down: an octave)", C::Transpose(-1)),
+    act("note.insert", "Add Note", M::Notes, key('n'), "Add a note at the playhead (inside the open clip), at the selected note's pitch and the last length used", C::InsertNote),
+    act("note.quantize", "Quantise", M::Notes, key('q'), "Move the selected notes' starts (all the clip's notes when none is selected) to the nearest grid line", C::Quantize),
+    act("note.velocity_up", "Velocity +5", M::Notes, None, "Play the selected notes harder", C::NudgeVelocity(5)),
+    act("note.velocity_down", "Velocity -5", M::Notes, None, "Play the selected notes softer", C::NudgeVelocity(-5)),
+    div(act("note.copy", "Copy Notes", M::Notes, ctrl('c'), "Copy the selected notes of the piano roll", C::CopyNotes)),
+    act("note.cut", "Cut Notes", M::Notes, ctrl('x'), "Copy the selected notes and delete them", C::CutNotes),
+    act("note.paste", "Paste Notes", M::Notes, ctrl('v'), "Paste copied notes into the open clip at the playhead (inside the clip; else at its start)", C::PasteNotes),
+    div(act("note.audition", "Audition from Note", M::Notes, key('a'), "Play the open clip's track alone from the selected note through the engine's audio device (the engine's audition), or stop. Nothing is heard on a silent (Dummy) device", C::AuditionNote)),
     div(act("select.all", "Select All", M::Edit, ctrl('a'), "Select every clip, or every note when the piano roll has the selection", C::SelectAll)),
     act("select.none", "Deselect", M::Edit, named(ChordKey::Escape), "Clear the selection", C::Deselect),
     div(act("grid.toggle_snap", "Snap to Grid", M::Edit, key('g'), "Turn grid snapping on or off. Hold Alt while dragging to bypass it once", C::ToggleSnap)),
@@ -272,6 +307,7 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Engine => "Engine",
         M::Help => "Help",
         M::Snap => "Edit > Grid",
+        M::Notes => "Notes",
     }
 }
 
@@ -319,6 +355,12 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "note.add" => C::AddNote { clip: n(0)? as u32, start: n(1)?, len: n(2)?, pitch: n(3)? as u8, vel: n(4)? as u8 },
         "note.remove" => C::RemoveNote { clip: n(0)? as u32, note: n(1)? as u32 },
         "note.velocity_set" => C::SetVelocity { clip: n(0)? as u32, note: n(1)? as u32, vel: n(2)? as u8 },
+        // note.edit NOTE START LEN PITCH VEL (UI ticks; `-` keeps a field)
+        "note.edit" => {
+            let o = |i: usize| -> Result<Option<i64>, String> { if args.get(i) == Some(&"-") { Ok(None) } else { n(i).map(Some) } };
+            C::EditNote { note: n(0)? as u32, start: o(1)?, len: o(2)?, pitch: o(3)?.map(|v| v.clamp(0, 255) as u8), vel: o(4)?.map(|v| v.clamp(0, 255) as u8) }
+        }
+        "note.select" => C::SelectNote(n(0)? as u32, args.get(1) == Some(&"add")),
         "window.note_editor_set" => C::OpenPianoRoll(n(0)? as u32),
         "browser.search" => C::LibSearch(rest.trim().to_string()),
         "browser.kind" => C::LibKind(match rest.trim() {
@@ -410,6 +452,7 @@ impl App {
             }
             C::SelectAll => {
                 if self.notes_active() {
+                    self.pr_active = true;
                     self.sel_notes = self.pr_notes().iter().map(|n| n.id).collect();
                 } else {
                     self.sel_notes.clear();
@@ -442,19 +485,46 @@ impl App {
                     if trim { p.trim_under(&[id]); }
                 })
             }
+            C::MoveClipLane(dir) if self.notes_active() => self.transpose_notes(-dir * 12),
             C::MoveClipLane(dir) => self.move_selection_lane(dir),
-            C::NudgeSelection(steps) => {
-                let d = steps * self.snap.ticks();
-                if self.notes_active() {
-                    let (clip, ids) = (self.pr_clip, self.sel_notes.clone());
-                    self.edit("Nudge notes", |p| {
-                        let Some(c) = clip.and_then(|id| p.clip_mut(id)) else { return };
-                        let len = c.len;
-                        let Some(notes) = c.notes_mut() else { return };
-                        if notes.iter().filter(|n| ids.contains(&n.id)).all(|n| n.start + d >= 0 && n.start + d < len) {
-                            notes.iter_mut().filter(|n| ids.contains(&n.id)).for_each(|n| n.start += d);
+            C::SelectNote(id, add) => self.select_note(id, add),
+            C::Transpose(d) if self.notes_active() => self.transpose_notes(d),
+            C::Transpose(_) => self.status = "Up and Down transpose the selected notes in the piano roll".into(),
+            C::NudgeFine(d) if self.notes_active() => self.nudge_notes_fine(d),
+            C::NudgeFine(d) => {
+                let ids = self.sel.clips().to_vec();
+                self.edit("Nudge clips", |p| {
+                    if ids.iter().filter_map(|id| p.clip(*id)).all(|c| c.start + d * ENGINE_TICK >= 0) {
+                        for id in &ids {
+                            if let Some(c) = p.clip_mut(*id) { c.start += d * ENGINE_TICK; }
                         }
-                    });
+                    }
+                });
+            }
+            C::ResizeSelection(steps) if self.notes_active() => self.resize_notes_step(steps),
+            C::ResizeSelection(steps) => {
+                let ends: Vec<(ClipId, i64)> = self.sel.clips().iter().filter_map(|id| self.project.clip(*id)).map(|c| (c.id, self.grid_step(c.end(), steps) - c.start)).collect();
+                let trim = !self.engine.owns_overlap();
+                self.edit("Resize clips", |p| {
+                    for (id, len) in &ends {
+                        if let Some(c) = p.clip_mut(*id) { c.len = (*len).max(TPB / 4); }
+                    }
+                    if trim { p.trim_under(&ends.iter().map(|e| e.0).collect::<Vec<_>>()); }
+                });
+            }
+            C::NudgeVelocity(d) => self.nudge_velocity(d),
+            C::EditNote { note, start, len, pitch, vel } => self.edit_note(note, start, len, pitch, vel),
+            C::Quantize => self.quantize_notes(),
+            C::CopyNotes => {
+                self.copy_notes();
+            }
+            C::CutNotes => self.cut_notes(),
+            C::PasteNotes => self.paste_notes(),
+            C::InsertNote => self.insert_note(),
+            C::AuditionNote => self.audition_note(),
+            C::NudgeSelection(steps) => {
+                if self.notes_active() {
+                    self.nudge_notes(steps);
                 } else {
                     // One grid rule everywhere: the lead clip lands on the next grid line in that
                     // direction (as a drag and the inspector's steppers land), the others keep
@@ -683,6 +753,7 @@ impl App {
                     self.pr_scroll = 0.0;
                 }
                 self.pr_clip = Some(id);
+                self.pr_active = true;
                 self.show_dock = true;
                 self.dock_tab = DockTab::PianoRoll;
             }
@@ -690,7 +761,7 @@ impl App {
                 self.edit("Add note", |p| {
                     let id = p.fresh_id();
                     if let Some(notes) = p.clip_mut(clip).and_then(|c| c.notes_mut()) {
-                        notes.push(Note { id, start: start.max(0), len: len.max(TPB / 8), pitch: pitch.clamp(PITCH_LO, PITCH_HI), vel: vel.clamp(1, 127) });
+                        notes.push(Note { id, start: start.max(0), len: len.max(ENGINE_TICK), pitch: pitch.clamp(PITCH_LO, PITCH_HI), vel: vel.clamp(1, 127) });
                     }
                 });
             }
@@ -827,7 +898,7 @@ impl App {
 
     /// Whether Delete, Duplicate, Nudge and Select All speak for notes rather than clips.
     pub fn notes_active(&self) -> bool {
-        !self.sel_notes.is_empty() && self.show_dock && self.dock_tab == DockTab::PianoRoll && self.pr_clip.is_some()
+        (self.pr_active || !self.sel_notes.is_empty()) && self.show_dock && self.dock_tab == DockTab::PianoRoll && self.pr_clip.is_some()
     }
     pub fn pr_notes(&self) -> &[Note] {
         self.pr_clip.and_then(|id| self.project.clip(id)).map_or(&[], |c| c.notes())
@@ -837,21 +908,31 @@ impl App {
         if self.notes_active() {
             let (clip, ids) = (self.pr_clip, self.sel_notes.clone());
             let mut made = Vec::new();
+            let mut dropped = 0;
             self.edit("Duplicate notes", |p| {
                 let mut next = p.next_id;
-                let Some(notes) = clip.and_then(|id| p.clip_mut(id)).and_then(|c| c.notes_mut()) else { return };
+                let Some(c) = clip.and_then(|id| p.clip_mut(id)) else { return };
+                let len = c.len;
+                let Some(notes) = c.notes_mut() else { return };
                 let picked: Vec<Note> = notes.iter().filter(|n| ids.contains(&n.id)).copied().collect();
                 let (lo, hi) = picked.iter().fold((i64::MAX, 0), |(lo, hi), n| (lo.min(n.start), hi.max(n.start + n.len)));
                 for mut n in picked {
+                    n.start += hi - lo;
+                    if n.start + n.len > len {
+                        dropped += 1;
+                        continue;
+                    }
                     next += 1;
                     n.id = next;
-                    n.start += hi - lo;
                     made.push(n.id);
                     notes.push(n);
                 }
                 p.next_id = next;
             });
             if !made.is_empty() { self.sel_notes = made; }
+            if dropped > 0 {
+                self.status = format!("{dropped} cop{} would end past the clip and {} left out: notes stay inside their clip", if dropped == 1 { "y" } else { "ies" }, if dropped == 1 { "was" } else { "were" });
+            }
             return;
         }
         let ids = self.sel.clips().to_vec();

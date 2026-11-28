@@ -17,6 +17,8 @@ mod icons;
 mod inspector;
 mod library;
 mod model;
+mod roll;
+mod roll_edit;
 // The play head is driven by the engine link (unix sockets only until Q050-524).
 #[cfg_attr(not(unix), allow(dead_code))]
 mod playhead;
@@ -26,6 +28,8 @@ mod timeline;
 mod ui;
 #[cfg(unix)]
 mod zene;
+#[cfg(unix)]
+mod zene_audition;
 #[cfg(unix)]
 mod zene_history;
 #[cfg(unix)]
@@ -45,6 +49,10 @@ mod zene_wave;
 mod tests;
 #[cfg(all(test, unix))]
 mod engine_tests;
+#[cfg(test)]
+mod roll_tests;
+#[cfg(all(test, unix))]
+mod real_roll_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
@@ -356,19 +364,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.run(Command::CloseOverlays);
         return true;
     }
-    // Arrow keys in the browser list and on selected notes.
+    // Arrow keys in the browser list (on selected notes they are the Notes menu's commands).
     if s.notes_active() {
-        let dp = match ev.key {
-            Key::Up => 1,
-            Key::Down => -1,
-            _ => 0,
-        };
-        if dp != 0 {
-            s.begin_note_gesture("Transpose notes");
-            s.drag_notes(0, if ev.mods.shift { dp * 12 } else { dp }, 1);
-            s.end_gesture();
-            return true;
-        }
+        // Up/Down and the other arrows are the Notes and Edit menus' keys: handled below.
     } else if let (true, Some(cur)) = (s.lib_on(), s.lib_sel.clone()) {
         // The engine library's list: Up/Down move the highlight; past the last item, the next page.
         let keys: Vec<String> = s.engine.library().map(|l| l.items.iter().map(|i| i.key.clone()).collect()).unwrap_or_default();

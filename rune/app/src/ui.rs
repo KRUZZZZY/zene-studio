@@ -205,7 +205,7 @@ fn scrim(fill: Option<rune::Color>) -> El {
     }
 }
 
-const MENUS: [(MenuId, &str); 6] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Help, "menu-help")];
+const MENUS: [(MenuId, &str); 7] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Notes, "menu-notes"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Help, "menu-help")];
 
 fn menu_bar(s: &App, t: &Theme) -> El {
     let mut bar = row().center_y().w_full().h(MENU_H).px(8.0).gap(2.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
@@ -394,6 +394,10 @@ fn available(s: &App, c: &Command) -> bool {
         Command::Redo => !s.redo.is_empty(),
         Command::DuplicateSelection | Command::DeleteSelection | Command::NudgeSelection(_) => s.notes_active() || !s.sel.clips().is_empty(),
         Command::SplitAtPlayhead | Command::ToggleClipMute => !s.sel.clips().is_empty(),
+        Command::Transpose(_) | Command::NudgeVelocity(_) | Command::CopyNotes | Command::CutNotes | Command::Quantize | Command::AuditionNote => s.notes_active(),
+        Command::PasteNotes => s.notes_active() && !s.note_clipboard.is_empty(),
+        Command::InsertNote => s.pr_clip.is_some(),
+        Command::NudgeFine(_) | Command::ResizeSelection(_) => s.notes_active() || !s.sel.clips().is_empty(),
         Command::ToggleMute | Command::ToggleSolo => s.focus_track().is_some(),
         Command::AddSelectedItem => s.browse_sel.is_some(),
         Command::ToggleLoop => s.project.loop_region.is_some(),

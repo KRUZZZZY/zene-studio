@@ -136,6 +136,11 @@ pub struct ZeneEngine {
     /// Send clip geometry on every frame of a drag (`ZENE_STREAM_CLIPS=1`) instead of at its end.
     /// S2: the engine applies its overlap rule to every intermediate position, so it is off.
     stream_clips: bool,
+    /// Send note edits on every frame of a drag (`ZENE_STREAM_NOTES=1`, for measurement) instead of
+    /// at its end: the engine journals each `note.edit` as its own undo step (Q050-510, zene_sync).
+    pub stream_notes: bool,
+    /// The engine's audition (`transport.audition_start`/`stop`) behind the piano roll's preview.
+    audition: crate::zene_audition::Audition,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -196,6 +201,8 @@ impl ZeneEngine {
             absorbed: Vec::new(),
             facts_asked: Default::default(),
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
+            stream_notes: std::env::var("ZENE_STREAM_NOTES").is_ok_and(|v| v == "1"),
+            audition: Default::default(),
         };
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
         tele::spawn(sh, Pace::from_env(), telemetry);
@@ -277,7 +284,7 @@ impl ZeneEngine {
         let mut deferred = 0;
         if ui_live && !self.awaiting_load && self.store.phase() == Phase::Ready {
             let hold = self.in_gesture && !self.stream_clips;
-            deferred = self.sync_now(&conn, ui, hold);
+            deferred = self.sync_with(&conn, ui, hold, self.in_gesture && !self.stream_notes, self.in_gesture && self.stream_notes);
             self.history.pump(&mut self.store, &conn);
         }
         self.store.pump(&conn);
@@ -293,13 +300,19 @@ impl ZeneEngine {
     /// Send what the UI changed since the engine's last projection (`hold`: clip geometry waits for
     /// the gesture's end). Returns how many edits had to wait.
     fn sync_now(&mut self, conn: &Connection, ui: &Project, hold: bool) -> usize {
+        self.sync_with(conn, ui, hold, false, false)
+    }
+
+    /// As `sync_now`; `hold_notes`: note edits wait for the gesture's end; `stream_gate`: notes
+    /// stream, one `note.edit` per clip in flight.
+    fn sync_with(&mut self, conn: &Connection, ui: &Project, hold: bool, hold_notes: bool, stream_gate: bool) -> usize {
         if *ui == self.shadow {
             return 0;
         }
         let mut gaps = Vec::new();
         let mut sent = Vec::new();
-        let mut s = crate::zene_sync::Sync { store: &mut self.store, conn, maps: &self.maps, gaps: &mut gaps, sent_log: &mut sent, sent: 0, deferred: 0 };
-        let next = s.run(&self.shadow, ui, hold);
+        let mut s = crate::zene_sync::Sync { store: &mut self.store, conn, maps: &self.maps, gaps: &mut gaps, sent_log: &mut sent, sent: 0, deferred: 0, stream_gate };
+        let next = s.run(&self.shadow, ui, hold, hold_notes);
         let deferred = s.deferred;
         self.shadow = next;
         for (id, c) in sent {
@@ -340,6 +353,10 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
+        if let Some(m) = self.audition.on_completion(&c) {
+            self.messages.push(m);
+            return;
+        }
         if self.transport.on_completion(&c) {
             self.own_requests += 1;
             return;
@@ -738,6 +755,20 @@ impl Engine for ZeneEngine {
     fn clip_source(&self, clip: ClipId) -> Option<String> {
         let eid = self.engine_clip(clip)?;
         self.store.base().clip_states.get(eid).and_then(|s| s.path.clone())
+    }
+
+    fn audition(&mut self, at: Option<(TrackId, i64)>) -> Result<(), String> {
+        let conn = self.session.connection().cloned().ok_or("the engine is not connected")?;
+        let track = match at {
+            Some((t, _)) => Some(self.engine_track(t).filter(|e| !e.starts_with('~')).ok_or("its track is not named by the engine yet")?.to_string()),
+            None => None,
+        };
+        self.own_requests += 1;
+        self.audition.send(&conn, track.zip(at.map(|a| to_engine(a.1).max(0))))
+    }
+
+    fn auditioning(&self) -> Option<bool> {
+        Some(self.audition.on)
     }
 
     fn intent(&mut self, ui: &Project, intent: &Intent) -> Option<Result<(), String>> {

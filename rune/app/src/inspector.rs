@@ -227,23 +227,96 @@ fn submit_loop_end(s: &mut App, text: String) -> bool {
     submit_loop(s, text, false)
 }
 
-/// The selected note, when the piano roll has exactly one.
+/// The piano roll's selection: one note's exact values (typed, or stepped as the keys step them),
+/// or a multi-selection's common values with mixed ones marked as mixed (Q050-510).
 fn note_section(s: &App, t: &Theme) -> El {
     let mut e = col().gap(6.0);
     if !s.notes_active() {
         return e;
     }
-    let Some(clip) = s.pr_clip else { return e };
+    let Some((_, cstart, _)) = s.pr_geometry() else { return e };
     e = e.child(el().h(1.0).my(2.0).fill(t.line));
-    if let [id] = s.sel_notes[..] {
-        let Some(n) = s.pr_notes().iter().find(|n| n.id == id).copied() else { return e };
-        e = e.child(head(t, &icons::KEYBOARD_MUSIC, &format!("Note {}", pitch_name(n.pitch)), None))
-            .child(field(t, "Start", bar_beat(n.start)))
-            .child(field(t, "Length", length_text(n.len)))
-            .child(hint(stepper(t, "Velocity", format!("{}", n.vel), Command::SetVelocity { clip, note: id, vel: n.vel.saturating_sub(5).max(1) }, Command::SetVelocity { clip, note: id, vel: (n.vel + 5).min(127) }), s, "How hard the note is played, 1 to 127"));
-    } else {
-        e = e.child(head(t, &icons::KEYBOARD_MUSIC, &format!("{} notes selected", s.sel_notes.len()), None))
-            .child(label("Delete removes them, Ctrl+D repeats them, arrows nudge.", T_LABEL, t.text_dim).wrap());
+    let picked = s.selected_notes();
+    let steps = |e: El| {
+        e.child(hint(stepper(t, "Pitch", String::new(), Command::Transpose(-1), Command::Transpose(1)), s, "A semitone down or up (Down, Up; Shift for an octave)"))
+            .child(hint(stepper(t, "Time", String::new(), Command::NudgeSelection(-1), Command::NudgeSelection(1)), s, "To the previous or next grid line (Left, Right; Shift for 1/48 beat)"))
+            .child(hint(stepper(t, "End", String::new(), Command::ResizeSelection(-1), Command::ResizeSelection(1)), s, "The end to the previous or next grid line ([, ])"))
+            .child(hint(stepper(t, "Vel", String::new(), Command::NudgeVelocity(-5), Command::NudgeVelocity(5)), s, "Velocity 5 softer or harder (1 to 127)"))
+    };
+    match picked.as_slice() {
+        [] => {
+            e = e.child(head(t, &icons::KEYBOARD_MUSIC, "No note selected", None))
+                .child(label("Click a note, Tab to one and press Enter, or press N to add one at the playhead.", T_LABEL, t.text_dim).wrap());
+        }
+        [n] => {
+            let typed = |name: &str, key: &str, what: &str, edit: &rune::TextEdit, field: fn(&mut App) -> &mut rune::TextEdit, submit: fn(&mut App, String) -> bool| {
+                row().center_y().gap(4.0).h(TARGET + 2.0).child(label(name, T_LABEL, t.text_dim).w(62.0)).child(entry(t, key, what, 150.0, edit, field, submit))
+            };
+            e = e.child(head(t, &icons::KEYBOARD_MUSIC, &format!("Note {}", pitch_name(n.pitch)), None))
+                .child(hint(typed("Pitch", "note-pitch", "Note pitch, a name such as C4 or a MIDI number", &s.note_pitch_edit, |s| &mut s.note_pitch_edit, submit_note_pitch), s, "Type a pitch (C4, F#3, 60) and press Enter"))
+                .child(hint(typed("Start", "note-start", "Note start, bar.beat.tick", &s.note_start_edit, |s| &mut s.note_start_edit, submit_note_start), s, "Type where the note starts in the song (bar.beat.tick) and press Enter; it must be inside the clip"))
+                .child(hint(typed("Length", "note-length", "Note length: 1/16, beats or bars", &s.note_len_edit, |s| &mut s.note_len_edit, submit_note_len), s, "Type a length (1/16, 1/8, 0.5 beats, 1 bar) and press Enter"))
+                .child(hint(typed("Velocity", "note-velocity", "Note velocity, 1 to 127", &s.note_vel_edit, |s| &mut s.note_vel_edit, submit_note_vel), s, "Type how hard the note is played (1 to 127) and press Enter"));
+            e = steps(e);
+        }
+        many => {
+            let range = |v: Vec<i64>, f: &dyn Fn(i64) -> String| {
+                let (lo, hi) = (v.iter().min().copied().unwrap_or(0), v.iter().max().copied().unwrap_or(0));
+                if lo == hi { f(lo) } else { format!("mixed ({} to {})", f(lo), f(hi)) }
+            };
+            e = e.child(head(t, &icons::KEYBOARD_MUSIC, &format!("{} notes selected", many.len()), None))
+                .child(field(t, "Pitch", range(many.iter().map(|n| n.pitch as i64).collect(), &|p| pitch_name(p as u8))))
+                .child(field(t, "Start", range(many.iter().map(|n| cstart + n.start).collect(), &bar_beat)))
+                .child(field(t, "Length", range(many.iter().map(|n| n.len).collect(), &length_text)))
+                .child(field(t, "Velocity", range(many.iter().map(|n| n.vel as i64).collect(), &|v| v.to_string())));
+            e = steps(e);
+        }
     }
-    e
+    e.child(row().gap(6.0)
+        .child(on_cmd(button(t).key("note-quantize").grow(1.0).child(label("Quantise", T_LABEL, t.text)), Command::Quantize))
+        .child(on_cmd(button(t).key("note-duplicate").grow(1.0).child(label("Duplicate", T_LABEL, t.text)), Command::DuplicateSelection))
+        .child(on_cmd(button(t).key("note-delete").grow(1.0).child(label("Delete", T_LABEL, t.text)), Command::DeleteSelection)))
+}
+
+fn one_note(s: &App) -> Option<NoteId> {
+    match s.sel_notes[..] {
+        [id] => Some(id),
+        _ => None,
+    }
+}
+
+/// Run a typed note value through `parse`; a refusal keeps the text and says why.
+fn submit_note<T>(s: &mut App, text: &str, parse: impl Fn(&str) -> Result<T, String>, edit: impl Fn(NoteId, T) -> Command) -> bool {
+    let Some(id) = one_note(s) else { return false };
+    match parse(text) {
+        Ok(v) => {
+            s.run(edit(id, v));
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
+}
+
+fn submit_note_pitch(s: &mut App, text: String) -> bool {
+    submit_note(s, &text, crate::roll_edit::parse_pitch, |note, p| Command::EditNote { note, start: None, len: None, pitch: Some(p), vel: None })
+}
+
+fn submit_note_start(s: &mut App, text: String) -> bool {
+    submit_note(s, &text, parse_position, |note, t| Command::EditNote { note, start: Some(t), len: None, pitch: None, vel: None })
+}
+
+fn submit_note_len(s: &mut App, text: String) -> bool {
+    submit_note(s, &text, crate::roll_edit::parse_length, |note, l| Command::EditNote { note, start: None, len: Some(l), pitch: None, vel: None })
+}
+
+fn submit_note_vel(s: &mut App, text: String) -> bool {
+    let parse = |t: &str| match t.trim().parse::<i64>() {
+        Ok(v) if (1..=127).contains(&v) => Ok(v as u8),
+        Ok(v) => Err(format!("Velocity {v} was not applied: velocity is 1 to 127")),
+        Err(_) => Err(format!("\"{}\" is not a velocity: type a whole number 1 to 127", t.trim())),
+    };
+    submit_note(s, &text, parse, |note, v| Command::EditNote { note, start: None, len: None, pitch: None, vel: Some(v) })
 }

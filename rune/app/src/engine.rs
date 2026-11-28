@@ -133,6 +133,15 @@ pub trait Engine {
     fn library_more(&mut self) {}
     /// Audition a file through the engine (`None` stops it).
     fn library_preview(&mut self, _path: Option<&str>) {}
+    /// Audition (`transport.audition_start`): play `track` alone from `at` (UI ticks); `None` stops it.
+    /// `Err` says why it cannot (the demo has no audio engine, so it has no audition).
+    fn audition(&mut self, _at: Option<(TrackId, i64)>) -> Result<(), String> {
+        Err("Audition is not available in the demo: there is no audio engine and no sound is ever made here".into())
+    }
+    /// Whether the engine says an audition runs (`None`: this engine has no audition).
+    fn auditioning(&self) -> Option<bool> {
+        None
+    }
     /// Mark an item as failed for a reason found before anything was sent.
     fn library_fail(&mut self, _key: &str, _why: &str) {}
     /// The engine's waveform for an audio clip, as close to `buckets` as is cached (`None`: not

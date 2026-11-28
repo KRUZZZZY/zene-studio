@@ -60,6 +60,8 @@ pub enum MenuId {
     Engine,
     Help,
     Snap,
+    /// The piano roll's note commands (Q050-510).
+    Notes,
 }
 
 /// A context menu opened at a window point.
@@ -119,8 +121,11 @@ pub const LOOP_H: f32 = 11.0;
 pub const VEL_H: f32 = 52.0;
 pub const KEYS_W: f32 = 46.0;
 pub const NOTE_H: f32 = 14.0;
-pub const PITCH_LO: u8 = 24;
-pub const PITCH_HI: u8 = 96;
+/// The key range: the engine's (MIDI 0..127, `note.edit`'s schema). The roll shows all of it.
+pub const PITCH_LO: u8 = 0;
+pub const PITCH_HI: u8 = 127;
+/// The engine's time resolution in UI ticks (48 engine ticks a beat): the finest note step.
+pub const ENGINE_TICK: i64 = 10;
 
 pub struct Lives {
     pub playhead: Live<[f32; 2]>,
@@ -185,6 +190,19 @@ pub struct App {
     /// A marquee being dragged in the piano roll, `[x0, y0, x1, y1]` in grid points.
     pub marquee: Option<[f32; 4]>,
     pub last_vel: u8,
+    /// The piano roll is where the user is working (they opened it, clicked or focused in it):
+    /// Delete, Duplicate, Select All, the arrows and the clipboard speak for its notes.
+    pub pr_active: bool,
+    /// Notes copied or cut in the piano roll, start relative to the earliest (UI state: the engine's
+    /// own clipboard follows its note selection, which this UI does not drive).
+    pub note_clipboard: Vec<Note>,
+    /// What a note drag would do, drawn beside the lead note: pitch, start and length.
+    pub pr_tag: Option<String>,
+    /// Typed entry for a selected note's pitch, start, length and velocity (inspector).
+    pub note_pitch_edit: TextEdit,
+    pub note_start_edit: TextEdit,
+    pub note_len_edit: TextEdit,
+    pub note_vel_edit: TextEdit,
     /// Scroll position when a middle-button pan began.
     pub pan_origin: (f64, f32),
     /// Whether the last view was built while playing (poll re-runs the view when it flips).
@@ -295,6 +313,13 @@ impl App {
             note_origin: Vec::new(),
             marquee: None,
             last_vel: 96,
+            pr_active: false,
+            note_clipboard: Vec::new(),
+            pr_tag: None,
+            note_pitch_edit: TextEdit::new(""),
+            note_start_edit: TextEdit::new(""),
+            note_len_edit: TextEdit::new(""),
+            note_vel_edit: TextEdit::new(""),
             pan_origin: (0.0, 0.0),
             was_playing: false,
             scratch: TextEdit::new(""),
@@ -426,6 +451,7 @@ impl App {
         }
     }
     pub fn end_gesture(&mut self) {
+        self.pr_tag = None;
         if let Some((before, label)) = self.gesture.take() {
             if self.project != before {
                 self.record(before, label);
@@ -434,6 +460,7 @@ impl App {
         }
     }
     pub fn cancel_gesture(&mut self) {
+        self.pr_tag = None;
         if let Some((before, _)) = self.gesture.take() {
             self.project = before;
             self.after_project_change();
@@ -488,6 +515,7 @@ impl App {
         };
         if self.pr_clip.is_some_and(|id| p.clip(id).is_none_or(|c| !c.is_midi())) {
             self.pr_clip = None;
+            self.pr_active = false;
         }
         let notes = self.pr_clip.and_then(|id| p.clip(id)).map(|c| c.notes());
         self.sel_notes.retain(|n| notes.is_some_and(|ns| ns.iter().any(|x| x.id == *n)));
@@ -499,6 +527,7 @@ impl App {
 
     pub fn select_clip(&mut self, id: ClipId, additive: bool) {
         self.sel_notes.clear();
+        self.pr_active = false;
         self.sel = match (&self.sel, additive) {
             (Selection::Clips(v), true) => {
                 let mut v = v.clone();
@@ -511,6 +540,7 @@ impl App {
     }
     pub fn select_track(&mut self, id: TrackId) {
         self.sel_notes.clear();
+        self.pr_active = false;
         self.sel = Selection::Track(id);
         self.sync_name_edit(false);
     }
@@ -638,24 +668,31 @@ impl App {
     }
 
     // ---- note gestures -----------------------------------------------------------------
+    //
+    // One grid rule with the arrangement: a drag snaps the SONG position (clip start plus the note's
+    // offset) to the nearest grid line, so a note in a clip that starts off the grid still lands on
+    // the arrangement's lines. Notes never leave their clip (start at or after its start, end at or
+    // before its end) or the key range (0..127); a drag that would is held at the edge and the status
+    // says so.
 
     /// A note drag starts: remember the selected notes as they are.
     pub fn begin_note_gesture(&mut self, label: &'static str) {
         self.begin_gesture(label);
+        self.pr_active = true;
         let ids = self.sel_notes.clone();
         self.note_origin = self.pr_notes().iter().filter(|n| ids.contains(&n.id)).copied().collect();
+    }
+    /// The open clip's (id, start, length).
+    pub fn pr_geometry(&self) -> Option<(ClipId, i64, i64)> {
+        self.pr_clip.and_then(|id| self.project.clip(id)).map(|c| (c.id, c.start, c.len))
     }
     /// Move the notes of the gesture by a tick and pitch delta; the first one snaps.
     pub fn drag_notes(&mut self, dticks: i64, dpitch: i32, grid: i64) {
         let Some(lead) = self.note_origin.first().copied() else { return };
-        let Some(clip) = self.pr_clip else { return };
-        let len = self.project.clip(clip).map_or(BAR, |c| c.len);
-        let min_start = self.note_origin.iter().map(|n| n.start).min().unwrap_or(0);
-        let max_start = self.note_origin.iter().map(|n| n.start).max().unwrap_or(0);
-        let delta = (snap_to(lead.start + dticks, grid) - lead.start).clamp(-min_start, (len - 1 - max_start).max(-min_start));
-        let (lo, hi) = self.note_origin.iter().fold((127i32, 0i32), |(lo, hi), n| (lo.min(n.pitch as i32), hi.max(n.pitch as i32)));
-        let dp = dpitch.clamp(PITCH_LO as i32 - lo, PITCH_HI as i32 - hi);
+        let Some((clip, cstart, clen)) = self.pr_geometry() else { return };
+        let want = snap_to(cstart + lead.start + dticks, grid) - cstart - lead.start;
         let origin = self.note_origin.clone();
+        let (delta, dp, clamped) = clamp_move(&origin, clen, want, dpitch);
         if let Some(notes) = self.project.clip_mut(clip).and_then(|c| c.notes_mut()) {
             for o in &origin {
                 if let Some(n) = notes.iter_mut().find(|n| n.id == o.id) {
@@ -664,22 +701,64 @@ impl App {
                 }
             }
         }
+        if let Some(c) = clamped {
+            self.status = c;
+        }
+        let l = Note { start: lead.start + delta, pitch: (lead.pitch as i32 + dp) as u8, ..lead };
+        self.pr_tag = Some(note_tag(&l, cstart));
     }
-    /// Resize the notes of the gesture from their right edges.
+    /// Resize the notes of the gesture from their right edges (the end snaps).
     pub fn resize_notes(&mut self, dticks: i64, grid: i64) {
-        let Some(clip) = self.pr_clip else { return };
-        let min = if grid > 1 { grid } else { TPB / 8 };
+        let Some((clip, cstart, clen)) = self.pr_geometry() else { return };
+        let min = if grid > 1 { grid.min(TPB / 8).max(ENGINE_TICK) } else { ENGINE_TICK };
         let origin = self.note_origin.clone();
-        let mut last = None;
+        let (mut last, mut clamped) = (None, false);
         if let Some(notes) = self.project.clip_mut(clip).and_then(|c| c.notes_mut()) {
             for o in &origin {
                 if let Some(n) = notes.iter_mut().find(|n| n.id == o.id) {
-                    n.len = (snap_to(o.start + o.len + dticks, grid) - o.start).max(min);
-                    last = Some(n.len);
+                    let end = snap_to(cstart + o.start + o.len + dticks, grid) - cstart;
+                    if end > clen {
+                        clamped = true;
+                    }
+                    n.len = (end.min(clen) - o.start).max(min);
+                    last = Some(*n);
                 }
             }
         }
-        if let Some(l) = last { self.last_note_len = l; }
+        if clamped {
+            self.status = format!("Held at the clip's end ({}): a note cannot reach past its clip. Lengthen the clip in the timeline first", bar_beat(cstart + clen));
+        }
+        if let Some(l) = last {
+            self.last_note_len = l.len;
+            self.pr_tag = Some(note_tag(&l, cstart));
+        }
+    }
+    /// Resize the notes of the gesture from their left edges: the start snaps, the end stays.
+    pub fn resize_notes_left(&mut self, dticks: i64, grid: i64) {
+        let Some((clip, cstart, _)) = self.pr_geometry() else { return };
+        let min = if grid > 1 { grid.min(TPB / 8).max(ENGINE_TICK) } else { ENGINE_TICK };
+        let origin = self.note_origin.clone();
+        let (mut last, mut clamped) = (None, false);
+        if let Some(notes) = self.project.clip_mut(clip).and_then(|c| c.notes_mut()) {
+            for o in &origin {
+                if let Some(n) = notes.iter_mut().find(|n| n.id == o.id) {
+                    let end = o.start + o.len;
+                    let want = snap_to(cstart + o.start + dticks, grid) - cstart;
+                    if want < 0 {
+                        clamped = true;
+                    }
+                    n.start = want.clamp(0, end - min);
+                    n.len = end - n.start;
+                    last = Some(*n);
+                }
+            }
+        }
+        if clamped {
+            self.status = format!("Held at the clip's start ({}): a note cannot start before its clip", bar_beat(cstart));
+        }
+        if let Some(l) = last {
+            self.pr_tag = Some(note_tag(&l, cstart));
+        }
     }
 
     // ---- live values -------------------------------------------------------------------
@@ -718,7 +797,7 @@ impl App {
             lp.map_or(String::new(), |l| bar_beat(l.end)),
             clip_start,
         ];
-        let mut changed = false;
+        let mut changed = self.sync_note_fields();
         for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit, &mut self.clip_start_edit].into_iter().zip(want) {
             if !e.focused && e.text != w {
                 *e = TextEdit::new(w);
@@ -756,6 +835,33 @@ impl Default for App {
     fn default() -> Self {
         App::new()
     }
+}
+
+/// How far a set of notes may move: `want` ticks and `dpitch` keys, held so every note stays in
+/// `[0, clen]` and in the key range. Returns (ticks, keys, a sentence when something was held).
+pub fn clamp_move(notes: &[Note], clen: i64, want: i64, dpitch: i32) -> (i64, i32, Option<String>) {
+    if notes.is_empty() {
+        return (0, 0, None);
+    }
+    let lo = -notes.iter().map(|n| n.start).min().unwrap_or(0);
+    let hi = notes.iter().map(|n| clen - n.start - n.len).min().unwrap_or(0).max(0);
+    let delta = want.clamp(lo.min(0), hi.max(lo.min(0)));
+    let (plo, phi) = notes.iter().fold((127i32, 0i32), |(a, b), n| (a.min(n.pitch as i32), b.max(n.pitch as i32)));
+    let dp = dpitch.clamp(PITCH_LO as i32 - plo, PITCH_HI as i32 - phi);
+    let mut why = Vec::new();
+    if delta != want {
+        why.push(if want < delta { "the clip's start" } else { "the clip's end" });
+    }
+    if dp != dpitch {
+        why.push(if dpitch > dp { "the top of the key range (G9, MIDI 127)" } else { "the bottom of the key range (C-1, MIDI 0)" });
+    }
+    let said = (!why.is_empty()).then(|| format!("Held at {}: notes stay inside their clip and the key range", why.join(" and ")));
+    (delta, dp, said)
+}
+
+/// A note as the drag tag and the accessibility value say it: pitch, song position, length, velocity.
+pub fn note_tag(n: &Note, clip_start: i64) -> String {
+    format!("{} · {} · {} · vel {}", pitch_name(n.pitch), bar_beat(clip_start + n.start), length_text(n.len), n.vel)
 }
 
 /// What an undo step holds when the engine's journal owns the history: nothing to restore.
@@ -854,11 +960,19 @@ impl App {
             Selection::Track(t) if p.track(t).is_none() => Selection::None,
             other => other,
         };
-        if self.pr_clip.is_some_and(|id| p.clip(id).is_none_or(|c| !c.is_midi())) {
+        if let Some(gone) = self.pr_clip.filter(|id| p.clip(*id).is_none_or(|c| !c.is_midi())) {
+            // The clip open in the piano roll was deleted (by an undo, a redo or another client):
+            // the roll closes and says so; nothing else is touched.
             self.pr_clip = None;
+            self.pr_active = false;
+            self.status = format!("The piano roll closed: its clip ({gone}) is no longer in the engine's project");
         }
         let notes = self.pr_clip.and_then(|id| p.clip(id)).map(|c| c.notes());
+        let before = self.sel_notes.len();
         self.sel_notes.retain(|n| notes.is_some_and(|ns| ns.iter().any(|x| x.id == *n)));
+        if self.sel_notes.len() < before && self.pr_clip.is_some() {
+            self.status = format!("{} selected note{} no longer in the engine's project", before - self.sel_notes.len(), if before - self.sel_notes.len() == 1 { " is" } else { "s are" });
+        }
         self.ensure_meters();
         self.sync_name_edit(false);
     }
