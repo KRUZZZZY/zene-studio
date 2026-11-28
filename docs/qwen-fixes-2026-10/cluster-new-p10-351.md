@@ -163,7 +163,8 @@ overflow symptom itself.
 - **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE**, so the code-or-contract item does not apply; the
   decision's evidence is in "Evidence in the product files" above, and the observed RED failure is the
   reproduction (the wrapped endpoint collapsed the selection to `[0, 4410)`).
-- **Completion check (`submit_check.py <worktree> new-p10-351`).** `submit-check-4.log`, EXIT 1: PASS on `commits on
+- **Completion check (`submit_check.py <worktree> new-p10-351`).** `submit-check-4.log` and `submit-check-5.log`, both
+  EXIT 1, identical rows: PASS on `commits on
   the branch`, `working tree clean`, `report docs/qwen-fixes-2026-10/cluster-new-p10-351.md` and `tests added or
   changed - tests/src/gui/SampleEditorDialogTest.cpp`; the only FAIL is `gates (feature_check.py)`, whose cause is
   the read-only `~/.local/share/zene-bunny-fix` mount plus the lane guard's refusal of the baseline checkout, both
