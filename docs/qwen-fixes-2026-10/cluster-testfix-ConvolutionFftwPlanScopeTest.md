@@ -45,9 +45,13 @@ impulse, so the engine-rate-to-1-Hz ratio is outside libsamplerate's window `[1/
   its rate, or already has the requested rate. There is **no** pass-through for a ratio the converter
   cannot serve on this branch: the ratio goes to `AudioResampler`, and
   `src/core/SampleBufferResample.cpp:45` (`resampler.process(...)` inside `pump()`) is where an
-  out-of-window ratio fails - libsamplerate's `SRC_ERR_BAD_SRC_RATIO`, documented at
-  `include/AudioResampler.h:105-123` and recorded in this tree's own logs
-  (`docs/qwen-fixes-2026-10/cluster-new-p10-94.md:113`: *"SRC ratio outside [1/256, 256]"*).
+  out-of-window ratio fails - libsamplerate's `SRC_ERR_BAD_SRC_RATIO`: the bounds are
+  `src/3rdparty/libsamplerate/common.h:27` (`#define SRC_MAX_RATIO 256`) and
+  `:181-182` (`is_bad_src_ratio`), the rejection is `src/3rdparty/libsamplerate/samplerate.c:103-106`,
+  and the throw is `src/core/AudioResampler.cpp:501-504` (`src_process` error ->
+  `throw std::runtime_error`). This tree recorded the same message at
+  `docs/qwen-fixes-2026-10/cluster-new-p10-94.md:113` (*"SRC ratio outside [1/256, 256]"*), and the case
+  itself states the window at `tests/src/plugins/ConvolutionFftwPlanScopeTest.cpp:190`.
 - So on this base `resampleBuffer()` throws, `atRate()` returns `nullptr` at
   `ConvolutionReverb.cpp:122`, `buildKernel()` returns false at `ConvolutionReverb.cpp:238`
   (`if (impulse == nullptr) { return false; }`), and `loadImpulse()` returns false: the assertion at
