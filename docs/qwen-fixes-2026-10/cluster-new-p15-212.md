@@ -29,6 +29,10 @@ Limitation (unverified by harness): the control socket has no way to open the he
 
 ## Self-check
 - Regression test fails without the fix and passes with it: yes, EXIT=8 (abort) then EXIT=0, above.
+- Deterministic: the only seam is the event loop's own order: `QTimer::singleShot(0)` queued before `sendEvent` runs inside `QMenu::exec`'s nested loop (the popup is already shown by then); no sleeps or timings.
+- Fix complete: callers/siblings are listed under "Fix" (DeviceCard already safe; no other stack menu with exec in ShellChrome.cpp).
+- No collateral damage: no saved data, limits or commands involved; the menu is still the header's child, so its entries' forms keep their parent and the menu's contents and order are unchanged.
+- ALREADY-FIXED/FALSE-POSITIVE: not applicable (REAL).
 - No skips (QSKIP/QEXPECT_FAIL) added: none in the test.
 - New function CCN: no new function; `contextMenuEvent` gained no branch. Gate `complexity` PASS.
 - Registration: no new file; both changed files were already registered; gate PASS.
