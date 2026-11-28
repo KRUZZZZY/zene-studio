@@ -71,7 +71,7 @@ The final round was run after the test definitions were moved into `DeviceToolsT
 
 An earlier round of the same proof (`logs/build-3-revert.log`, `logs/test-5-red-after-revert.log` EXIT 2, `logs/build-4-restore.log`, `logs/test-6-green-restored.log` EXIT 0, `logs/test-7-family-restored.log` EXIT 0) was run before that move and showed the same result.
 
-**Note on `test-3-family.log` (EXIT 8):** this build tree has only two test binaries (`build/tests/DeviceToolsTest`, `build/tests/DeviceToolsChainTest`); the other 13 tests matching `Rack` are reported `***Not Run` because their executables are not built here. The two script tests that did run, `ControlDrumRackPads` and `ControlDrumRackChains`, fail with `FAIL: build lists no loadable audiofileprocessor module` - a missing plug-in binary in this tree, on a path this change does not touch. Both `DeviceTools*` binaries passed in that same run. The clean family run for the files I changed is `test-4`/`test-11`: `100% tests passed out of 2`.
+**Note on `test-3-family.log` (EXIT 8):** this build tree has only two test binaries (`build/tests/DeviceToolsTest`, `build/tests/DeviceToolsChainTest`); of the 15 tests matching `DeviceTools|Rack`, 11 are reported `***Not Run` because their executables are not built here, and the two that passed are those two binaries. The two script tests that did run, `ControlDrumRackPads` and `ControlDrumRackChains`, fail with `FAIL: build lists no loadable audiofileprocessor module` - a missing plug-in binary in this tree, on a path this change does not touch. Both `DeviceTools*` binaries passed in that same run. The clean family run for the files I changed is `test-4`/`test-11`: `100% tests passed out of 2`.
 
 ## Gates
 
@@ -124,4 +124,4 @@ The first gate run (`logs/gates-1.log`, EXIT 1) failed `file-length`: `NEW: new 
 ## Other findings
 
 - `RackSplit::save` writes a NaN crossover as the text `nan` (`src/core/RackSplit.cpp:77`); it is only unreachable now because both readers refuse NaN. A future caller that bypasses `readCrossovers`/`load` would reintroduce the poisoning. Not changed here (no path reaches it).
-- This build tree builds only `DeviceToolsTest` and `DeviceToolsChainTest`, so `ctest -R 'DeviceTools|Rack'` reports 13 tests `***Not Run`; `ControlDrumRackPads` and `ControlDrumRackChains` fail with `build lists no loadable audiofileprocessor module`. Environment gaps, not regressions from this change.
+- This build tree builds only `DeviceToolsTest` and `DeviceToolsChainTest`, so `ctest -R 'DeviceTools|Rack'` reports 11 of its 15 tests `***Not Run`; `ControlDrumRackPads` and `ControlDrumRackChains` fail with `build lists no loadable audiofileprocessor module`. Environment gaps, not regressions from this change.
