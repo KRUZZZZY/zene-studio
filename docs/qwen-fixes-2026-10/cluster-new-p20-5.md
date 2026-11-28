@@ -115,8 +115,9 @@ statement that DIRECTION 2 would fail is read from the test source at
 | `cmake --build build --target ReversibilityContractTest -j4` | `logs/build-1.log` | 0 (process exit) |
 | `cmake --build build --target ReversibilityContractTest -j4` (no-op rerun with `echo EXIT=$?`) | `logs/build-2.log` | `EXIT=0` |
 | `cd build/tests && ctest -R ReversibilityContractTest --output-on-failure` | `logs/test-1.log` | `EXIT=0` (`1/1 Test #248 ... Passed`) |
-| `FEATURE_CHECK_LOG_DIR=...logs/feature-check python3 .../feature_check.py <worktree>` | `logs/gates-1.log` | `EXIT=0` (all 8 rows PASS) |
-| `python3 .../submit_check.py <worktree> new-p20-5` | `logs/submit-1.log` | see below |
+| `FEATURE_CHECK_LOG_DIR=...logs/feature-check python3 .../feature_check.py <worktree>` (pre-commit, 0 changed files) | `logs/gates-1.log` | `EXIT=0` (all 8 rows PASS, `RESULT: PASS`) |
+| the same gates after this report's commit (1 changed file, `doc-figures` included) | `logs/gates-2.log` | `EXIT=0` (all 8 rows PASS, `RESULT: PASS`) |
+| `python3 .../submit_check.py <worktree> new-p20-5` | `logs/submit-1.log` | `EXIT=0` (`RESULT: PASS - submit`, no FAIL) |
 
 `build-1.log` was started through a background runner, so its `EXIT=` line is the runner's
 `exit_code: 0`; `build-2.log` is the same command with `echo EXIT=$?` inside the log and records
