@@ -14,8 +14,11 @@ produce non-finite values when the route is evaluated":
   `src/core/ModulationLayer.cpp:406` and `!(source.phase >= 0.0f) || !(source.phase < 1.0f)` at `:417`.
   Both are as old as the feature: `git log -S"!(source.rateHz >= MinRateHz)"` names only
   052c8bcc14727f906873bdd5511128c925680e95, the commit that introduced the modulation layer.
-- route depth: this was real, and it is already fixed on this branch. `modulator.target_set` stored
-  `std::clamp(NaN)` because the only guard was the clamp; commit 0a0e3a5cfc3346cd44e0a9658333c20bc6e9a68d
+- route depth: this was real, and it is already fixed on this branch. Before the fix `modulator.target_set`
+  had no depth check, and the route went through `modulationRouteFromArgs`'s `std::clamp`, which returns
+  its NaN argument unchanged (neither `NaN < -1` nor `1 < NaN` holds), so the NaN reached the layer -
+  reproduced below by removing the guard, where the command accepts the NaN route and the test's
+  refusal assertion fails. Commit 0a0e3a5cfc3346cd44e0a9658333c20bc6e9a68d
   ("cluster new-p18-1, 201, 4802: fix modulation commands", ancestor of HEAD, `git merge-base
   --is-ancestor` exit 0) put `if (!std::isfinite(depth) || depth < -1.0 || depth > 1.0)` in front of
   `modulationRouteFromArgs` at `src/core/ControlCommandsModulatorRoutes.cpp:239`, and the same check on
