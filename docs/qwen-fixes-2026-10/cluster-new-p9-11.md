@@ -133,14 +133,15 @@ RESULT: FAIL - 1 item(s) to fix before submitting
 ```
 
 The one FAIL is the gates row, and it is the environment limit described above: `submit_check.py`
-(`submit_check.py:196-199`) shells out to the real `feature_check.py`, which cannot create its
+(`submit_check.py:166-170`) shells out to the real `feature_check.py`, which cannot create its
 per-base baseline cache on the read-only `zene-bunny-fix` mount (and whose checkout the lane guard
 refuses, `gates-011.log`). The same eight gates, run through the byte-identical copy with the baseline
 computed from the real base tree, are all PASS (`gates-013-table-after-commit.log`, EXIT 0). Nothing
 else is FAILing; all five ASK items are answered in the Self-check section.
 
-Re-run after the last commit: `gates-015-final-table.log` (all PASS, EXIT 0), `submit-016-final.log`
-(same four PASS and the gates FAIL), `test-017-final.log` (`Totals: 11 passed, 0 failed`, EXIT 0).
+The last full run before this report's own final edit (product code unchanged since `6d64d4a63f`):
+`gates-018-postfinal-table.log` (all PASS, EXIT 0), `submit-019-postfinal.log` (same four PASS and the
+gates FAIL), `test-017-final.log` (`Totals: 11 passed, 0 failed`, EXIT 0).
 
 ## Self-check
 
@@ -150,9 +151,9 @@ Re-run after the last commit: `gates-015-final-table.log` (all PASS, EXIT 0), `s
   (`build-007-red-proof.log`, `build-009-green-proof.log`); the reverse/forward `git apply` exit 0.
 - Deterministic: the test passes explicit ticks (-1.0, -0.5, -1e6, -37.5, -1000.0) and explicit edit
   values. No wall-clock, no sleeps, no threads, no I/O.
-- Cause and completeness: the clamp is at the one conversion from a signed tick to `f_cnt_t`; the four
-  call sites and the render-path siblings are listed above and none is affected; `envelopeGainAt` keeps
-  the raw tick so its documented "hold before the first point" behaviour is untouched.
+- Cause and completeness: the clamp is at the one conversion from a signed tick to `f_cnt_t`; the three
+  product call sites and the render-path siblings are listed above and none is affected; `envelopeGainAt`
+  keeps the raw tick so its documented "hold before the first point" behaviour is untouched.
 - Collateral damage: ticks >= 0 are bit-for-bit what they were (all callers already clamp to the span);
   the new test asserts tick 0's value for a fade-in, a fade-out-only clip, a gain and an envelope. No
   project data or save format changes.
