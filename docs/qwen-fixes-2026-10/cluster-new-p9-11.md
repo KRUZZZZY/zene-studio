@@ -61,6 +61,8 @@ first argument) and every existing in-range result are unchanged.
 | 4b GREEN rebuild | `cmake --build <wt>/build --target ClipEditsTest zene -j4` | `build-009-green-proof.log` | 0 |
 | 4b GREEN test | `cd build/tests && ./ClipEditsTest` | `test-010-green-proof.log` (11 passed, 0 failed) | 0 |
 | gates (official command) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt>` | `gates-011.log` | 1 |
+| gates (relocated copy) | `FEATURE_CHECK_LOG_DIR=$LOGS/feature-check-logs python3 $LOGS/feature-check-copy/feature_check.py <wt>` | `gates-012-table.log`, `gates-013-table-after-commit.log` | 0 |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p9-11` | `submit-014.log` | 1 |
 
 ## Gates: the official command cannot run in this session
 
@@ -113,6 +115,29 @@ item (`gate-mine-file-length.log`, EXIT 0; `tests/src/core/ClipEditsTest.cpp` is
 
 `src/core/ClipEdits.cpp` (6 added lines, 1 changed) and `tests/src/core/ClipEditsTest.cpp` (the new slot).
 No command, undo, serialisation, GUI or header change; `git status` is clean after the commit.
+
+## Completion check
+
+`submit_check.py <wt> new-p9-11` (`submit-014.log`, EXIT 1) reports:
+
+```
+PRE-SUBMIT CHECK for new-p9-11
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p9-11.md
+  PASS  tests added or changed - tests/src/core/ClipEditsTest.cpp
+  FAIL  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     ... five items, each answered below ...
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The one FAIL is the gates row, and it is the environment limit described above: `submit_check.py`
+(`submit_check.py:196-199`) shells out to the real `feature_check.py`, which cannot create its
+per-base baseline cache on the read-only `zene-bunny-fix` mount (and whose checkout the lane guard
+refuses, `gates-011.log`). The same eight gates, run through the byte-identical copy with the baseline
+computed from the real base tree, are all PASS (`gates-013-table-after-commit.log`, EXIT 0). Nothing
+else is FAILing; all five ASK items are answered in the Self-check section.
 
 ## Self-check
 
