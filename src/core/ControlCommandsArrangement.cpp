@@ -204,6 +204,8 @@ void registerTrackAdd(ControlRegistry& registry)
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("pinned"), control::booleanProperty()},
 		{QStringLiteral("soloed"), control::booleanProperty()},
+		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
+		{QStringLiteral("muted_own"), control::booleanProperty()},
 		{QStringLiteral("track_count"), control::numberProperty()},
 		{QStringLiteral("visible"), control::booleanProperty()},
 	});
@@ -291,6 +293,8 @@ void registerTrackRemove(ControlRegistry& registry)
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
 		{QStringLiteral("soloed"), control::booleanProperty()},
+		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
+		{QStringLiteral("muted_own"), control::booleanProperty()},
 		{QStringLiteral("type"), control::stringProperty()},
 		{QStringLiteral("lanes_removed"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("visible"), control::booleanProperty()},

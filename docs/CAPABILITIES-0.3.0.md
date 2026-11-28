@@ -189,6 +189,12 @@ position) and `clip.slip` (moves the audio inside a fixed clip rectangle, report
 every render). **Linked / smart clips** are a persisted group id with a write-through mirror:
 `clip.link_create`, `clip.link_get_state`, `clip.link_sync`, `clip.link_remove`
 (`ClipLinkTest`, `ClipLinkPersistenceTest` — the relation survives save/reload).
+**Q050-521 (Rune E5):** `clip.move` takes an optional `track` (another track of the same type: the clip
+keeps its id and all its state, one undo restores both tracks); `clip.get_state` reads one clip with what
+`clip.list` omits (track, edges, offset, name, mute, gain, fades, transpose, and an audio clip's source path,
+sample rate, frames, start frame, reversed); `clip.rename` sets its name. `track.list`, `track.get_state`,
+`track.overview` and `arrangement.get_state` report `muted_by_solo` and `muted_own` beside `muted`
+(`ControlRuneLinkGaps`, `ControlRuneLinkRulesTest`; `docs/050-features/Q050-521.md`).
 
 **Notes.** `note.add`, `note.move`, `note.resize`, `note.remove`, `note.select`, `note.velocity_set`;
 **probability and randomisation**: `note.probability_set` (chance in [0,1] that a note plays in a
@@ -252,6 +258,11 @@ reads it, `track.set_arm` arms a real capture, and the recorder itself is drivab
 
 **Punch in/out.** `transport.punch_set` sets the tick range `[start, end)` the transport records
 inside; `transport.punch_get_state`, `transport.punch_clear` (`ControlPunchTranscript`).
+
+**Arrangement loop.** `transport.loop_set` sets any of `start_ticks`, `end_ticks` (the loop is
+`[start, end)`, an empty or inverted range refused) and `enabled`; `transport.loop_get` reads them. Saved with
+the project in the application and in serve mode; one undo restores the previous loop (`ControlRuneLinkGaps`,
+Q050-521).
 
 **Retrospective capture.** MIDI: `midi.retro_capture_arm`, `midi.retro_capture_status`,
 `midi.retro_capture_to_clip` — a rolling window of what you just played, **8192 events, the most

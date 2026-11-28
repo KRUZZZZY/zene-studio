@@ -72,6 +72,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerTrackStructureCommands(registry);
 	registerTransportTempoMapCommands(registry);
 	registerTransportPunchCommands(registry);
+	registerTransportLoopCommands(registry);  // Q050-521: the arrangement loop
 	registerRecordingCommands(registry);
 	registerRecordingRecoveryCommands(registry);
 	registerRecordingPlaceCommand(registry);
@@ -212,6 +213,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerTrackMonitorCommands(registry);
 	registerPluginEditorCommands(registry);
 	registerClipTrimCommands(registry);
+	registerClipStateCommands(registry);  // Q050-521: clip.get_state, clip.rename
 	// The destructive waveform editor's first slice (board card #706): the
 	// sample.* group over SampleClip's non-destructive model - the generator,
 	// then the four bakers - each its own translation unit. No compile-time

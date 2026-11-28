@@ -3384,3 +3384,45 @@ A VST3 or CLAP editor gesture is one journal step per parameter, drained from a 
   back. Settings and Help > Check for Updates remain.
 - Answering in Settings or in the question is an undo step like any `app.update_check_set` (it can be undone with Edit > Undo).
 - The feed's version tags must be SemVer (`v1.2.3`, `1.2.3-rc.1`); a release tagged otherwise is passed over.
+
+## The Rune link's control-surface gaps (Q050-521, 2026-11-28)
+
+`transport.loop_get` / `transport.loop_set`, `clip.get_state`, `clip.rename`, `clip.move`'s `track` and the solo
+fields (`muted_by_solo`, `muted_own`) are in (`docs/050-features/Q050-521.md`). What they leave out:
+
+- **Fractional tempo: NOT DONE.** The tempo is an integer wherever it is stored or followed, so a front end cannot
+  set 120.5 BPM by any route, and the surface refuses one (`invalid_args`) rather than round it. Measured cost of
+  doing it, every place it touches:
+  - the model: `Song::m_tempoModel` is an `IntModel` (`include/Song.h:859`, mapped as `int` at `:87`) and
+    `Song::getTempo()` returns `bpm_t` = `std::uint16_t` (`include/Song.h:401`, `include/LmmsTypes.h:45`);
+    `MinTempo`/`DefaultTempo`/`MaxTempo` are `bpm_t` (`include/Song.h:78-80`). A `FloatModel` (or a second,
+    fractional model) is needed, with its step, its knob/spin box and its journal checkpoint;
+  - the readers: 72 `getTempo()` call sites in 48 files (`grep -rn 'getTempo()' src plugins include`), 36 uses of
+    `bpm_t`, and the `tempoChanged(bpm_t)` signal's emit and connect sites. They include
+    `Song::setTempo()` (`src/core/Song.cpp:378`: `NotePlayHandle::resize(bpm_t)` and its `m_origTempo`,
+    `VstSyncController::setTempo`), `Engine::updateFramesPerTick()` (`src/core/Engine.cpp:152`, which divides by the
+    integer tempo - the frames-per-tick scalar itself is already a `float`), tempo-synced knobs
+    (`TempoSyncKnobModel::calculateTempoSyncTime(bpm_t)`), `TimePos::ticksToMilliseconds(…, bpm_t)`, the MIDI
+    exporter and the VST/VST3/CLAP/Carla hosts' transport (those plug-in APIs already take a `double`);
+  - the file format: the song's `bpm` attribute is written and read by `IntModel::saveSettings/loadSettings`
+    (`src/core/Song.cpp:2555`, `:2158`); a fractional tempo needs a new attribute beside it (an older build reading
+    `bpm` must keep working), a `DataFile` upgrade rule, and the tempo automation clip on the model, whose values an
+    `IntModel` quantises to whole BPM;
+  - the tempo map: `TempoMapEvent::tempo` is an `int` (`include/TempoMap.h:90`), saved as the integer `bpm`
+    attribute (`src/core/TempoMap.cpp:352`), `tempoAtTick()` returns an `int`, and the playback follower applies
+    that rounded value (`Song::followTempoMap`, `src/core/Song.cpp:1550`, into
+    `Engine::updateFramesPerTickForTempo(int)`). A ramp's exact tempo exists (`TempoMap::exactTempoAtTick`) but is
+    used only for seconds (`secondsAtTick`), so inside a ramp playback steps at whole BPM. **The tempo map is
+    therefore not a route to a fractional tempo either**; `transport.tempo_map_add` takes an integer `bpm`.
+  - the surface: `transport.set_tempo`'s and `transport.tempo_map_add`'s `bpm` are integer properties; both would
+    gain a number form, with `transport.get_state`'s `tempo` kept an integer for existing clients.
+  Estimate: an L unit on its own (model + format + map + every reader + a render-length test at 120.5 BPM).
+- **`clip.move` to another track** keeps the clip's id, but the clip OBJECT is new (its state restored into a clip
+  the destination built - the song editor's own paste path): a take-group or comp-lane tag is cleared, as a paste
+  clears it, and ripple and following automation are not applied (both are moves along one track). A locked
+  destination track, and a locked clip the overlap mode would trim on it, refuse the move before anything is written.
+- **Solo** is exclusive in this engine (soloing a track un-solos the one before), so "several soloed tracks" means
+  a solo moved from one track to another; `mutedBeforeSolo` is kept across that move. A mute set during a solo on
+  a governed track is replaced by `mutedBeforeSolo` when the solo ends - the engine's behaviour, which
+  `muted_own` reports truthfully.
+- `clip.set_gain` still refuses MIDI clips ("audio clips only in this release").

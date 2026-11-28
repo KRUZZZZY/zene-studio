@@ -97,12 +97,18 @@ bool clipRefused(const QString& clip, QString* why)
 	return true;
 }
 
-//! A clip.move whose overlap mode would trim or fade a locked clip where it lands.
+//! A clip.move whose overlap mode would trim or fade a locked clip where it lands. A move to ANOTHER track
+//! (Q050-521, clip.move's `track`) lands on that track, so it is not judged by this track's clips: the move
+//! checks the destination itself before it writes (ControlCommandsClipState.cpp, crossTrackProblem).
 bool moveRefused(const QJsonObject& args, QString* why)
 {
 	ControlResult ignored;
 	control::ClipRef ref;
 	if (!control::resolveClip(args.value(QStringLiteral("clip")).toString(), &ref, &ignored)) { return false; }
+	if (args.contains(QStringLiteral("track")) && args.value(QStringLiteral("track")).toString() != control::trackIdOf(ref.track))
+	{
+		return false;
+	}
 	const auto start = static_cast<tick_t>(args.value(QStringLiteral("position")).toDouble());
 	const Clip* locked = arrangement::lockedUnder(ref.clip, start, start + ref.clip->length().getTicks(), arrangement::modes().overlap);
 	if (locked == nullptr) { return false; }
