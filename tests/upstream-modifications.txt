@@ -6189,3 +6189,4 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+tests/CMakeLists.txt	cluster new-p15-29: registers ControlSessionRecordLandPatternTest, its own target, because the two new landing refusals took ControlSessionRecordLandTest past the 500-code-line ratchet; the test proves a MIDI launch whose pattern the PatternStore no longer holds is refused before the recorder ring is consumed.
