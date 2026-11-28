@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "../core/AllocationProbe.h"
+#include "ArrangementEdits.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
@@ -61,6 +62,7 @@
 #include "SampleClip.h"
 #include "SamplePlayHandle.h"
 #include "SampleTrack.h"
+#include "SampleWindow.h"
 #include "RealtimeScope.h"
 #include "Song.h"
 #include "TakeLane.h"
@@ -743,6 +745,75 @@ private slots:
 		QVERIFY2(playFrom(track, 240).isEmpty(),  // third pass: 240 is lane 1, so the lane-0 note must not play
 			"the comp was read at the note's first-pass position (48) instead of the pass playing (240)");
 		delete track;
+	}
+
+	//! Cluster new-p10-353: auditioning a lane with NO comp segments is a comp too - that
+	//! lane's takes sound whole, gated by applyComp over ONE run that spans the whole clip
+	//! (snapshotComp, src/core/SamplePlayHandle.cpp:355-372). A pass that begins in the MIDDLE
+	//! of the clip therefore begins inside that run and must play at unity: the 64-frame ramp
+	//! belongs to the run's edges, the clip's own start and end.
+	//! It faded in instead. snapshotClipEdits' early return (:265) asked only "no segments?"
+	//! and left m_envelopeStart 0, so applyComp (:408) measured the pass from the clip's first
+	//! frame and ramped its first CompRampFrames frames in as though playback had begun at the
+	//! clip's edge. The schedule's own predicate counts the audition as a comp
+	//! (src/tracks/SampleTrack.cpp:275), and so do snapshotComp, prefades::comped
+	//! (src/core/ClipPreFades.cpp:51) and audioloop::comped (src/core/ClipAudioLoop.cpp:48).
+	//! Measured against the same pass with no comp at all: the audition gate is unity inside
+	//! the run, so the two renders are bit-identical. The clip-start pass keeps its ramp.
+	void auditionPassStartingMidClipDoesNotFadeIn()
+	{
+		// The early return has to be reachable for this to be the finding's case: the automatic
+		// fade off (ED-177, its default 0 ms). A non-zero fade would mask the defect, not fix it.
+		QCOMPARE(arrangement::autoFadeMs(), 0);
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0);
+		TakeLaneModel& comp = track.takeLanes();
+		QVERIFY(comp.addLane() >= 0);
+		QCOMPARE(static_cast<int>(comp.segments().size()), 0);  // audition only - nothing is comped
+		const SampleWindow own = take->sampleWindow();
+		const SampleWindow mid{static_cast<f_cnt_t>(own.sourceIn + own.length() / 2), own.sourceOut};
+		QVERIFY(mid.length() > 512);
+
+		const auto firstPeriod = [](SampleClip* clip, const SampleWindow& window) {
+			SamplePlayHandle handle(clip, window);
+			std::array<SampleFrame, 512> period{};
+			handle.play(std::span<SampleFrame>(period));
+			return period;
+		};
+
+		comp.setAuditionLane(-1);
+		const std::array<SampleFrame, 512> ungatedMid = firstPeriod(take, mid);
+		const std::array<SampleFrame, 512> ungatedStart = firstPeriod(take, own);
+		comp.setAuditionLane(0);
+		const std::array<SampleFrame, 512> auditionedMid = firstPeriod(take, mid);
+		const std::array<SampleFrame, 512> auditionedStart = firstPeriod(take, own);
+
+		std::printf("AUDITION_MIDCLIP_EVIDENCE mid: ungated[0]=%.6f auditioned[0]=%.6f auditioned[63]=%.6f "
+			"auditioned[64]=%.6f start: ungated[0]=%.6f auditioned[0]=%.6f auditioned[64]=%.6f\n",
+			ungatedMid[0][0], auditionedMid[0][0], auditionedMid[63][0], auditionedMid[64][0],
+			ungatedStart[0][0], auditionedStart[0][0], auditionedStart[64][0]);
+		QVERIFY2(ungatedMid[0][0] > 0.49f, "the reference pass is silent - the take did not render");
+		// The finding: a pass that began inside the auditioned lane's run is gated at unity.
+		for (std::size_t i = 0; i < auditionedMid.size(); ++i)
+		{
+			QVERIFY2(auditionedMid[i][0] == ungatedMid[i][0] && auditionedMid[i][1] == ungatedMid[i][1],
+				qPrintable(QStringLiteral("the audition gate altered frame %1 of a pass that began mid-clip: %2 vs %3")
+					.arg(i).arg(auditionedMid[i][0]).arg(ungatedMid[i][0])));
+		}
+		// And the ramp stays where the run begins: the fix must not drop the gate at the clip's edge.
+		QVERIFY2(auditionedStart[0][0] < 0.05f,
+			qPrintable(QStringLiteral("the audition no longer ramps at the clip's start: %1").arg(auditionedStart[0][0])));
+		QCOMPARE(auditionedStart[64][0], ungatedStart[64][0]);
+
+		// The sibling path: a comp with an explicit segment over the whole clip already took the
+		// offset before this fix (its segments made `comped` true), so its mid-clip pass is at
+		// unity too. The audition now agrees with it; the segmented path itself is unchanged.
+		comp.setAuditionLane(-1);
+		QVERIFY(comp.selectSegment(0, take->length().getTicks(), 0));
+		QCOMPARE(static_cast<int>(comp.segments().size()), 1);
+		const std::array<SampleFrame, 512> segmentedMid = firstPeriod(take, mid);
+		QVERIFY2(segmentedMid[0][0] > 0.49f,
+			qPrintable(QStringLiteral("a segmented comp fades in at a mid-clip start: %1").arg(segmentedMid[0][0])));
 	}
 
 private:

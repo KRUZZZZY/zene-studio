@@ -265,9 +265,15 @@ void SamplePlayHandle::snapshotClipEdits(const SampleClip* clip, const SampleWin
 {
 	m_edits = withValidOffsetFades(clip->clipEdits(), clip->length().getTicks());
 	// The comp gate (R3.1) measures against the same span, so the span is taken
-	// for a comped clip too; a clip with neither stays on the early return.
+	// for a comped clip too; a clip with neither stays on the early return. An
+	// auditioned lane IS a comp - the schedule's own predicate
+	// (src/tracks/SampleTrack.cpp:275), and snapshotComp below - so a pass that
+	// starts mid-clip takes the offset even when no segment names the clip's
+	// lane and the clip itself is neutral: the gate's run then begins at the
+	// clip's own edge, not at wherever playback started.
 	const Track* owner = clip->getTrack();
-	const bool comped = owner != nullptr && !owner->takeLanes().segments().empty();
+	const bool comped = owner != nullptr
+		&& (!owner->takeLanes().segments().empty() || owner->takeLanes().auditionLane() >= 0);
 	// ED-177: the automatic fade (a relaxed atomic, set from the UI) applies to unedited clips too.
 	const int autoFadeMs = arrangement::autoFadeMs();
 	if (!comped && !editsOrAutoFade(autoFadeMs)) { return; }
