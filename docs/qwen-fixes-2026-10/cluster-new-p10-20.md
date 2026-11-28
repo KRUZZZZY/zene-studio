@@ -154,6 +154,24 @@ is driven in the widget test above, because the shell's take lanes hold no take 
   guards these expressions.
 - **Other checks.** `git status` was clean before the commit; only `src/gui/CompSwipeStrip.cpp`,
   `tests/src/gui/CanvasKeyboardTest.cpp` and this report are in the commit.
+- **Completion check (`submit_check.py`, `submit-1.log`), EXIT=1.** Every row PASS except one:
+  `FAIL gates (feature_check.py)`. That row re-runs `feature_check.py` verbatim, and it cannot run in this lane:
+  it must write its baseline cache under `~/.local/share/zene-bunny-fix/qwen/gate-baselines/`, which is mounted
+  read-only for this session (`touch` -> `Read-only file system`), and it must run `git checkout --detach` there,
+  which the lane's git shim refuses (`bunny-guard: ... is not allowed in a Bunny lane`, exit 97). Both are recorded
+  in `gates-1.log`. The gate table itself, produced by the same gate code with its cache redirected into the log
+  folder (`gates-3.log`, EXIT=0), is PASS on all eight rows; that is the evidence for this row, and the FAIL is the
+  environment, not a gate finding. Everything else the check asks is answered above:
+  - *regression test fails reverted, passes restored*: 8 then 0 (`test-4.log`, `test-5.log`), plus the RED-only run
+    (`test-1.log`, 8).
+  - *deterministic*: injected span via `comp.select`/`comp.get_state` (and the `setState` shape), driven with
+    `QTest::keyClick`; no sleep, clock or thread.
+  - *fix at the cause, callers and siblings checked*: both adds are 64-bit (`CompSwipeStrip.cpp:474-480`, `:511`);
+    `moveKey()`, `keyPressEvent()`, `cycleAtCursor()`, `commitDrag()`, `tickAt()`/`xOf()` read and unchanged in
+    effect.
+  - *no collateral damage*: in-range sums are identical; no command, save format or check changed; the existing
+    comp tests pass untouched (`test-2.log`, `test-6.log`).
+  - *ALREADY-FIXED / FALSE-POSITIVE*: not the verdict; the base code is cited under Verdict above.
 
 ## Other findings
 
