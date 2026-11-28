@@ -75,6 +75,7 @@ All logs are new numbered files in
 | Rebuild with the fix | `cmake --build build --target SfzSimdHelperAlignmentTest -j4 > .../logs/build-3-green.log 2>&1 && cd build/tests && ctest -R SfzSimdHelperAlignmentTest --output-on-failure > .../logs/test-3-green.log 2>&1; echo CHAIN_EXIT=$?` - CHAIN_EXIT=0, `1/1 ... Passed`. |
 | Test family | `cmake --build build --target SfzSimdGainAVXTest -j4 > .../logs/build-4-family.log 2>&1 && cd build/tests && ctest -R 'SfzSimd' --output-on-failure > .../logs/test-4-family.log 2>&1; echo CHAIN_EXIT=$?` - CHAIN_EXIT=0, `2/2` passed (`SfzSimdHelperAlignmentTest`, `SfzSimdGainAVXTest`). |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?` - EXIT=0, all eight rows `PASS`, `RESULT: PASS` (`logs/gates-1.log`). |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-114 > .../logs/completion-1.log 2>&1; echo EXIT=$?` - EXIT=0, `RESULT: PASS - submit`, every mechanical row `PASS`; the five ASK items are answered below (`logs/completion-1.log`). |
 
 ## Self-check
 
