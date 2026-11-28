@@ -29,3 +29,10 @@ Fix: one line, `m_toneState = {};` after `m_dampState = {};` (FrequencyShifterEf
 - The four pre-existing failing slots above, likely environmental (missing stk-rawwaves assets / LADSPA SWH Decimator fixture). Not touched.
 
 Delegation: Haiku ran the RED build+ctest, then the GREEN build+ctest and the 4b revert/reapply cycle (I checked the results in the logs myself). The fix, test design, report and commit are mine.
+
+## Self-check
+- Reverted vs fixed: with the product change reverted the new slot FAILED (test-revert.log, ctest EXIT=8, `toneAfter[0] == 0.f && toneAfter[1] == 0.f returned FALSE`); with it applied it PASSED (test-green.log and test-reapply.log). The ctest EXIT=8 in every run comes from four unrelated slots that also failed in the RED run before any product change. The proof manifest records red_exit=8 and green_exit=0, where green_exit=0 means the new slot passed, not the whole ctest run.
+- Deterministic: yes. The test uses the existing seam `AudioDevice::setSampleRateForTesting` plus a direct `engine->sampleRateChanged()` call, one fixed 256-frame constant input buffer, and reads state through the `FrequencyShifterEffectTestAccess` friend. There are no sleeps, timers, threads or wall-clock use.
+- Complete at the cause: `updateSampleRate` has two callers, the constructor (FrequencyShifterEffect.cpp:62, where the state is already zero) and the `AudioEngine::sampleRateChanged` connection (line 60). Every sample-rate-dependent state is now reset or recomputed: Hilbert filters (lines 270-271), ring buffer and write index (275-277), damp state (278), tone state (279, the fix), and `m_trueDelay` (281). Phase, LFO phase and shift state are rate-independent (radians and Hz) and were left alone on purpose, see the verdict section.
+- No collateral damage: the change zeroes one in-memory filter state during a sample-rate change. It is not saved in projects and adds no limit, check or control command. It runs in the sampleRateChanged slot, not in `processImpl`, and does not allocate.
+- Not applicable: the verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.
