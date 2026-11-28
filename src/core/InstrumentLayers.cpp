@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -358,6 +359,36 @@ void InstrumentLayers::saveSettings(QDomDocument& doc, QDomElement& parent) cons
 	parent.appendChild(element);
 }
 
+namespace
+{
+
+//! The saved zones of @a layers with each chain renamed to the slot its layer was loaded into. @a slotOf holds,
+//! for each saved <layer> entry in order, the slot it got (0 when the entry was skipped): a zone that names a
+//! skipped entry goes with it. Chain 0 (the base instrument) and values that are not numbers are kept as saved.
+auto zonesWithLoadedChains(const QDomElement& layers, const std::vector<int>& slotOf) -> QDomDocument
+{
+	QDomDocument doc;
+	QDomElement out = doc.createElement(QStringLiteral("layers"));
+	doc.appendChild(out);
+	for (QDomElement zone = layers.firstChildElement(QStringLiteral("zone")); !zone.isNull();
+		zone = zone.nextSiblingElement(QStringLiteral("zone")))
+	{
+		QDomElement copy = doc.importNode(zone, true).toElement();
+		bool isNumber = false;
+		const int chain = zone.attribute(QStringLiteral("chain")).toInt(&isNumber);
+		if (isNumber && chain >= 1)
+		{
+			const int slot = static_cast<std::size_t>(chain) <= slotOf.size() ? slotOf[static_cast<std::size_t>(chain) - 1] : 0;
+			if (slot == 0) { continue; }
+			copy.setAttribute(QStringLiteral("chain"), slot);
+		}
+		out.appendChild(copy);
+	}
+	return doc;
+}
+
+} // namespace
+
 void InstrumentLayers::loadSettings(const QDomElement& parent)
 {
 	clear();
@@ -365,17 +396,22 @@ void InstrumentLayers::loadSettings(const QDomElement& parent)
 	if (element.isNull()) { publishMix(); return; }
 	m_mix[0] = readMix(element);
 	int index = 0;
+	std::vector<int> slotOf;  // per saved entry: the slot it loaded into, or 0 when it was skipped
 	for (QDomElement entry = element.firstChildElement(QStringLiteral("layer"));
 		!entry.isNull() && index < MaxLayers; entry = entry.nextSiblingElement(QStringLiteral("layer")))
 	{
 		const QDomElement element = entry.firstChildElement(QStringLiteral("track"));
+		slotOf.push_back(0);
 		if (InstrumentTrack* track = newLayerTrack(&element))
 		{
 			adopt(track, ++index);
+			slotOf.back() = index;
 			m_mix[static_cast<std::size_t>(index)] = readMix(entry);
 		}
 	}
-	m_zones.loadSettings(element, layerCount() + 1);
+	// A skipped entry compacts the slots, so the saved zone chains are renamed to where their layers went.
+	const QDomDocument loadedZones = zonesWithLoadedChains(element, slotOf);
+	m_zones.loadSettings(loadedZones.documentElement(), layerCount() + 1);
 	publishMix();
 }
 
