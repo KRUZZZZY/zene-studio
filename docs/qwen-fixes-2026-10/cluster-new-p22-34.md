@@ -13,7 +13,7 @@ clamps exactly as before.
 |---|---|
 | The clamp cannot reject a NaN | Before the change, `src/core/ControlCommandsMixerMeters.cpp:143` was `const auto after = static_cast<float>(std::clamp(args.value("position").toDouble(), -1.0, 1.0));`. `std::clamp(v, lo, hi)` returns `v` when `!(v < lo)` and `!(hi < v)`; for NaN both are true, so it returned NaN. |
 | NaN reached the store unchecked | `include/MixerOptions.h:65`: `void setCrossfader(float position) { m_crossfader.store(std::clamp(position, -1.f, 1.f), ...); }` - the same clamp, so the NaN was stored, not clamped. |
-| The args schema cannot stop it | The command declares `{position, numberProperty()}` (`src/core/ControlCommandsMixerMeters.cpp:221`), i.e. `type: number` with no `minimum`/`maximum`. `src/core/ControlSchema.cpp:49` accepts any double as a number, and `checkRange` (`:84-86`, `:88-100`) compares with `<`/`>`, which are false for NaN - so a NaN passes validation and the handler was the only guard. |
+| The args schema cannot stop it | The command declares `{position, numberProperty()}` (`src/core/ControlCommandsMixerMeters.cpp:238`), i.e. `type: number` with no `minimum`/`maximum`. `src/core/ControlSchema.cpp:49` accepts any double as a number, and `checkRange` (`:84-86`, `:88-100`) compares with `<`/`>`, which are false for NaN - so a NaN passes validation and the handler was the only guard. |
 | The handler is where a QJsonValue double arrives | `src/core/ControlRegistry.cpp:255` validates and then runs the handler; `QJsonValue` holds a non-finite double in memory, so an in-process caller (a menu, a script bridge, a test) can hand the handler a NaN even though a JSON document cannot spell one. |
 | Project loading was already guarded, the command was not | `src/core/MixerOptions.cpp:81-83` (cluster new-p10-252) refuses a non-finite stored value on load and keeps `loadingNanCrossfaderUsesCentre` green; the command was the remaining way in. |
 
@@ -37,7 +37,7 @@ Totals: 29 passed, 2 failed, 0 skipped, 0 blacklisted, 546ms
   NaN nor an infinity is stored (the finding's "validate finite and range before clamping");
 - `:144-146` a finite request is clamped to the travel and set with its one undo step, as before.
 
-The handler (`src/core/ControlCommandsMixerMeters.cpp:151-177`) now calls that helper and returns its
+The handler (`src/core/ControlCommandsMixerMeters.cpp:151-174`) now calls that helper and returns its
 failure *before* it touches a channel's side (`:162-163`), so a refused call changes nothing at all. The
 helper carries the branch instead of the handler so the handler's CCN stays at its measured 10 (the
 complexity ratchet keys `crossfader@src/core/ControlCommandsMixerMeters.cpp`; it has no baseline entry,
@@ -181,6 +181,24 @@ Not applicable - the verdict is FIXED, and "Evidence: the defect was real" above
 `src/core/ControlSchema.cpp:49,84-100`) plus the RED runs (`test-1.log`, `test-8-newtest-red.log`) that
 show the NaN was stored.
 
+**? Sibling commands in the command files you changed - confirm each is consistent with your fix.**
+Only one command file changed, `src/core/ControlCommandsMixerMeters.cpp`, and it registers five commands:
+
+- `mixer.crossfader` (`:235`) - the command fixed here; its three cases pass in `test-9-green-family.log`.
+- `mixer.send_meters` (read only, `:218`) - takes `channel` only and writes nothing; no position and
+  no clamp, so it cannot carry a NaN into a store. Unaffected.
+- `mixer.eq_compare` (read only, `:222`) - `points` goes through `toInt` and `std::clamp(..., 2, 128)`,
+  so a non-finite double becomes 0 and is clamped to 2; nothing is stored. Unaffected
+  (`sendMetersAndEqCompare` passes).
+- `monitor.control_room` (`:228`) - clamps `trim_db` and `dim_db` with the same `std::clamp`, so it is
+  the same defect class; `controlroom::setState` sanitises non-finite values before the audio path reads
+  them, which is why `theControlRoomSurvivesAnOutOfRangeState` passes. It is listed under Other findings
+  and was not changed here (it is a different command, outside this finding's scope).
+- `browser.preview_output` (`:240`) - takes `channel` (a string id) and stores a channel index; no
+  float position and no clamp. Unaffected. The other `browser.*` verbs the check lists
+  (`browser.browse`, `browser.peaks_start`, ...) are registered in `src/core/ControlCommandsBrowser.cpp`,
+  which this change does not touch.
+
 ## Other findings
 
 1. `include/MixerOptions.h:65` - `MixerOptions::setCrossfader` clamps with the same `std::clamp`, so a
@@ -188,7 +206,7 @@ show the NaN was stored.
    command now refuses non-finite input and project loading already refuses it
    (`src/core/MixerOptions.cpp:81-83`), so no shipped path can reach it; hardening the inline setter is a
    header change with a wider rebuild and belongs to its own unit.
-2. `src/core/ControlCommandsMixerMeters.cpp:201-203` - `monitor.control_room` clamps `trim_db` and
+2. `src/core/ControlCommandsMixerMeters.cpp:205-207` - `monitor.control_room` clamps `trim_db` and
    `dim_db` with the same `std::clamp`, so a NaN there also passes through the clamp; the module's
    `controlroom::setState` sanitises non-finite values before they reach the audio path, which is why
    `theControlRoomSurvivesAnOutOfRangeState` is green. Same defect class, different command - not changed
