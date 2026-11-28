@@ -78,10 +78,15 @@ No timing, sleeps or races: the test drives the upgrade on a fixed in-memory doc
 | 4b GREEN; cwd `build/tests` | `ctest -R UpgradeExtendedNoteRangeTest --output-on-failure` | 0 | `test-5.log`: 1/1 passed |
 | Collateral: build the load/upgrade family; cwd worktree | `cmake --build build --target DataFileFormatTest DataFileSaveIntegrityTest DataFileContainerRecoveryTest LegacyPatternUpgradeTest -j2` | 0 | `build-6.log` |
 | Collateral: cwd `build/tests` | `ctest -R 'DataFile\|Upgrade\|SongLoad' --output-on-failure` | 0 | `test-7.log`: 5/5 passed (incl. UpgradeExtendedNoteRangeTest) |
+| Final GREEN on the committed source; cwd worktree | `cmake --build build --target zene UpgradeExtendedNoteRangeTest -j2` | 0 | `build-7.log` |
+| Final GREEN; cwd `build/tests` | `ctest -R UpgradeExtendedNoteRangeTest --output-on-failure` | 0 | `test-8.log`: 1/1 passed |
 
 `test-6.log` (exit 8) is not a product result: that family run happened before the four
 DataFile binaries existed, and CTest reported them "Not Run". `build-6.log` then built them and
 `test-7.log` is the real run.
+
+`submit_check.py` (`submit-1.log`) reports PASS for commits, clean tree, report and tests, and one
+FAIL - `gates (feature_check.py)` - whose cause is the lane guard above, not this change.
 
 ## Gates
 
@@ -112,34 +117,46 @@ unchanged at 9, `fixAutomationTracks` unchanged at its grandfathered 17).
 
 ## Self-check
 
-- Fails with the product change reverted, passes with it: RED EXIT=8 (`test-2.log`, and again
-  `test-4.log` with `fix.patch` reversed), GREEN EXIT=0 (`test-3.log`, `test-5.log`).
-- Every acceptance criterion is proven by a test run here: malformed base-note id no longer claims
-  id 0 (`malformedBaseNoteIdDoesNotClaimAnAutomationObjectWithIdZero`, EXIT=0 in `test-3.log`);
-  the overflow form too (`overflowingBaseNoteIdDoesNotClaimAnAutomationObjectWithIdZero`);
-  malformed object id no longer targets a real id 0 (`malformedAutomationObjectIdDoesNotTargetABaseNoteWithIdZero`);
-  the valid id 0 still matches (`baseNoteIdZeroStillMatchesItsAutomationObject`).
-- Undo/commands: not applicable. The change is inside a load-time `DataFile` upgrade over a
-  `QDomDocument`; it creates no undo step and registers no command (no `ControlCommands*` file
-  touched, so the commands snapshot is untouched).
-- Audio thread: nothing added runs on it. The upgrade runs during project load on the loading
-  thread; the diff adds no allocation, lock, wait, I/O or signal to any render path.
-- Old projects and saved data: for well-formed ids the comparison is identical; the four load /
-  upgrade tests and the existing 21 cases in this binary pass (`test-7.log`, `test-3.log`). A real
-  numeric id 0 is still matched, so nothing legitimate is rejected.
-- Completeness, real path and edge cases: the user path is "open an old project whose base note
-  was automated", which is exactly the document shape the tests build (`basenote` element with an
-  `id`, `automationpattern` with `object` children, `time` nodes). Edge cases tried: not-a-number
-  id, an id above `uint`, an empty-free mix where the base note is the one saved with id 0, a mixed
-  pattern that must split, and the valid id-0 control. There is no agent command for this path.
-- GUI: no GUI file changed, so no GUI harness run is required.
-- Portability: `QString::toUInt(bool*)`, `QDomElement` and `std::set` only - no Qt-6-only API,
+Answers to the pre-submit check's ASK list (`submit-1.log`):
+
+- *The regression test FAILS with the product change reverted and PASSES with it (exit codes).*
+  RED EXIT=8 twice: once with the product untouched (`test-2.log`) and once with `fix.patch`
+  reversed and rebuilt (`patch-1.log` `REVERSE_EXIT=0`, `build-4.log` EXIT=0, `test-4.log`
+  EXIT=8). GREEN EXIT=0 after restoring the patch (`patch-2.log` `APPLY_EXIT=0`, `build-5.log`
+  EXIT=0, `test-5.log` EXIT=0), and again on the committed source (`build-7.log` EXIT=0,
+  `test-8.log` EXIT=0). The same three cases fail in both RED runs and pass in both GREEN runs.
+- *The test is deterministic.* No wall clock, sleeps or races: it calls `UpgradeExtendedNoteRange::upgrade()`
+  directly on a document it builds in memory and compares fixed attribute values (10 and 22, and
+  the object ids kept in each pattern). No timestamps are involved; nothing is injected because
+  nothing time- or thread-dependent is read.
+- *The fix is at the cause and complete.* Every id read for this decision goes through
+  `readSavedId()`: the base-note collection (`addAutomatedBaseNoteId`, `:212`) and all three
+  object-id sites (`isAutomatedBaseNoteId` at `:117`, `:409`, `:437`). A malformed id means "no
+  object" everywhere, so the pattern analysis, the split decision and both removal loops agree;
+  the mixed-pattern test proves the two loops, and the analysis-only alternative would have failed
+  its object-id expectations. No other caller in the tree reads these id spaces (search for
+  `attribute("id").toUInt` finds only `:63`, inside the new helper).
+- *No collateral damage.* A valid numeric id 0 is still matched (`baseNoteIdZeroStillMatchesItsAutomationObject`),
+  so the check rejects malformed text only. For well-formed ids every comparison is unchanged;
+  `DataFileFormatTest`, `DataFileSaveIntegrityTest`, `DataFileContainerRecoveryTest`,
+  `LegacyPatternUpgradeTest` and the 21 pre-existing cases of this binary all pass (`test-7.log`).
+  No saved-data format changed and the upgrade itself is untouched for valid input.
+- *ALREADY-FIXED / FALSE-POSITIVE evidence.* Not applicable: the verdict is FIXED, and the RED
+  runs above show the defect before the change.
+- *Undo/commands.* Not applicable: no command file, no undo step, no reversibility class touched.
+  The upgrade runs on a `QDomDocument` during load.
+- *Audio thread.* Not applicable: no render/process/play code is touched. The added helpers run
+  only inside the load-time upgrade.
+- *GUI.* Not applicable: no file under `src/gui` or `include/gui` changed, so no GUI harness or
+  screenshot is required.
+- *Completeness through the real path.* The user path is opening an old project with an automated
+  base note; the tests build exactly that document shape (`basenote` element with `id`,
+  `automationpattern` with `object` children and `time` nodes). Edge cases tried: text that is not
+  a number, an id above `uint`, the base note itself saved with id 0 (both as the target of a real
+  object and as the false target of a malformed one), and the valid id-0 control. There is no
+  agent command for this path, so none was added.
+- *Portability.* `QString::toUInt(bool*)`, `QDomElement` and `std::set` only - no Qt-6-only API,
   no POSIX-only code, no `std::filesystem`. Qt 5.15 / MSVC safe.
-- Siblings checked: the other three id reads in the same file (`analyzeAutomationPattern` and both
-  removal loops) use the same predicate; the base-note collection uses the checked reader; no other
-  file in the tree reads these two id spaces with an unchecked `toUInt()` (code search for
-  `attribute("id").toUInt` returns only `src/core/UpgradeExtendedNoteRange.cpp:63`, inside the new
-  helper).
 
 ## Other findings
 
