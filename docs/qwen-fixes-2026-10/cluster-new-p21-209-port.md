@@ -112,6 +112,9 @@ RESULT: PASS
 EXIT=0
 ```
 
+Re-run with the report in the tree (`logs/feature-check-3.log`): the same table, `1 changed files` (this report),
+`RESULT: PASS`, `EXIT=0`.
+
 ## Self-check
 
 1. **Does the regression test fail with the product change reverted, and pass with it?** Yes, and the exit codes are
