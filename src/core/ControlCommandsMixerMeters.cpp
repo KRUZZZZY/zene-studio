@@ -126,6 +126,27 @@ const QStringList& crossfadeSides()
 	return sides;
 }
 
+/*! MX-172 / cluster new-p22-34: the crossfader's position from 'position', with its one undo step.
+ *  std::clamp passes NaN straight through (both of its comparisons are false), so a NaN request used to
+ *  be stored as the position; an infinity is not a place on the fader either. A request that is not a
+ *  number is therefore refused before the clamp, and only a finite one - at or beyond the end of travel
+ *  alike - is clamped and set. A call without 'position' is a report and changes nothing. */
+ControlResult setCrossfaderPosition(const QJsonObject& args, float before)
+{
+	if (!args.contains(QStringLiteral("position"))) { return ControlResult::success(); }
+	const double requested = args.value(QStringLiteral("position")).toDouble();
+	if (!std::isfinite(requested))
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'position' is the crossfader's place between -1 (side A only) and 1 (side B only): "
+				"%1 is not a finite number, so it is refused rather than stored as the position").arg(requested));
+	}
+	const auto after = static_cast<float>(std::clamp(requested, -1.0, 1.0));
+	MixerOptions::instance().setCrossfader(after);
+	addUndoStep([before]() { MixerOptions::instance().setCrossfader(before); }, [after]() { MixerOptions::instance().setCrossfader(after); });
+	return ControlResult::success();
+}
+
 //! MX-172: the crossfader's position, and which side a channel is on. One undo step.
 ControlResult crossfader(const QJsonObject& args)
 {
@@ -138,12 +159,8 @@ ControlResult crossfader(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'side' puts a 'channel' on a side: name the channel"));
 	}
-	if (args.contains(QStringLiteral("position")))
-	{
-		const auto after = static_cast<float>(std::clamp(args.value(QStringLiteral("position")).toDouble(), -1.0, 1.0));
-		MixerOptions::instance().setCrossfader(after);
-		addUndoStep([before]() { MixerOptions::instance().setCrossfader(before); }, [after]() { MixerOptions::instance().setCrossfader(after); });
-	}
+	const ControlResult moved = setCrossfaderPosition(args, before);
+	if (!moved.ok) { return moved; }
 	if (sided)
 	{
 		addUndoStep(QVector<JournallingObject*>{&channel->m_crossfadeSideModel});
