@@ -96,3 +96,28 @@ Delegation: Sonnet wrote the regression test and ran the RED build and test (`bu
 ## Other findings
 
 - Follow-up (out of scope, as the checkpoint says): an add that was already accepted and queued can still be dropped later. This happens when it is applied (`AudioBusHandle::applyPlayHandleEdits` queue drain, and the worker deferral drain `AudioEngineWorkerThread.cpp:115`) and the list and the deferral storage are both full. By then `addPlayHandle()` has already returned true. The drop is counted (`droppedPlayHandleEdits`), but the engine still owns a handle that is not listed. A bounded fix belongs in a separate job, for example having the bus's render-time drop tell the engine to remove that handle.
+
+## Self-check
+
+- **Fails without the fix, passes with it.** These exit codes come from `logs/test-8.log` and `logs/test-9.log` (step 4b):
+  - Fix reverted (`git apply -R logs/fix.patch`, rebuild `zene AudioBusPlayHandleQueueTest`): `ctest -R AudioBusPlayHandleQueueTest` EXIT=8. The failure is `FAIL! realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE`.
+  - Fix re-applied and rebuilt: EXIT=0, 100% of 1 passed.
+
+  The first RED run, before any product edit, also failed: `logs/test-1.log`, EXIT=8.
+- **Deterministic.** The test has no sleeps, clocks or racing threads.
+  - It sets up the full-queue state directly through the existing white-box access (`#define private public` for `AudioBusHandle`, and `friend class AudioBusPlayHandleQueueTest` in `AudioEngine`). It pushes `PlayHandle::MaxNumber` edits into `m_playHandleEdits`.
+  - It runs the single `addPlayHandle()` call on a `std::thread` under `RealtimeScope` and joins it before reading any state.
+  - The plain thread has no worker deferral buffer, so `deferPlayHandleEdit` returns false at `AudioEngineWorkerThread.cpp:93`. The queue-full realtime drop at `AudioBusHandle.cpp:338-345` is therefore reached every time.
+- **At the cause and complete.** The drop now reaches the engine before the handle is published. Every caller and sibling was checked (see the "Callers checked" list under Fix):
+  - Both drop sites return false. These are the realtime queue-full drop (`AudioBusHandle.cpp:344`) and the deferral-storage drop (`:416`). The deferral-storage drop reaches `addPlayHandle` through the owner-stage path (`:327-330`) and the producer-drain path.
+  - Every other path returns true. Removals ignore the value explicitly.
+  - `AudioEngine::addPlayHandle` is the only product caller of the bus add. Its existing per-type refusal rule (InputMonitorHandle returns false and its caller keeps ownership; other types are disposed) is applied unchanged to a bus refusal.
+  - `LocklessList::push` keeps its contract for every other list user.
+  - The remaining gap is a drop of an add that was already accepted and is applied later. It is listed under Other findings as a bounded follow-up, as the checkpoint instructed.
+- **No collateral damage.**
+  - Nothing touches serialization or project loading.
+  - No limit or check was added. The bus refuses only in the two cases where it was already dropping the edit, so callers that used to succeed still succeed (the 8-suite family passes, `logs/test-7.log`, EXIT=0).
+  - Nothing new runs on the audio thread: no allocation, lock, wait or log. Only the lock-free allocator alloc/free and the same CAS are used.
+  - No control command was added.
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The RED runs (`test-1.log`, `test-8.log`) show the bug on the unfixed code.
+- **Gates.** `feature_check.py` was run twice (`logs/gates-1.log`, `logs/gates-2.log`, EXIT=1 both times). It cannot run in this lane: the command guard refuses the script's own `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` before any gate executes. This is an environment block, not a gate result. The gate table is therefore unverified this session and must be re-run where that checkout is allowed (the train). It was not worked around.
