@@ -149,6 +149,26 @@ All are at most 10.
 - Gates: the gate driver is BLOCKED by the guard, as shown above. Every wrapped gate it can run passes. The
   complexity gate is not measured because lizard is missing; the hand count is above.
 - `git status` is clean after the commit.
+- ALREADY-FIXED or FALSE-POSITIVE evidence: not applicable, because the verdict is REAL/FIXED.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-235
+  > logs/submit-1.log 2>&1` gave **EXIT=1**.
+  - Passing items: commits on the branch, working tree clean, report present, and tests added or changed.
+  - The only FAIL is `gates (feature_check.py)`.
+
+## BLOCKED step: the gate driver
+
+`feature_check.py` cannot run in this lane. The environment's guard refuses the driver's own baseline step
+(`feature_check.py:60`), as recorded in `logs/gates-2.log`:
+
+```
+bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12).
+subprocess.CalledProcessError: ... returned non-zero exit status 97.
+```
+
+The checkout runs outside this worktree, in a shared cache, so I did not work around the guard. What is missing is
+permission for that baseline checkout (or a pre-populated baseline tree) in the lane. The gates the driver wraps
+were run directly; the table above shows every one passing except complexity, which is unmeasured because
+`lizard` is not installed. The fix itself is verified by the red/green runs.
 
 Delegation:
 - Sonnet #1 wrote the seam, the new file, the registrations and both test slots, built them and ran the RED test.
