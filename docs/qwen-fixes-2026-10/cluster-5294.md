@@ -29,6 +29,12 @@ tests/src/core/RoutingGraphTest.cpp: `SaveRefusesNodesLoadCannotRebuild` (rows `
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> EXIT=1 (gates-1.log). It aborted before printing any table: the script runs `git -C .../gate-baselines/tree checkout -q --detach <sha>` and the lane guard refused it ("not allowed in a Bunny lane"). I did not work around the guard. So complexity, file-length and registration gate results are unverified. By inspection: `save()` gained one loop and one `&&` condition (CCN well under 10), no new file was added, and both product files and the test are already listed in tests/fork-sources.txt (lines 1364, 2217).
 
 ## Self-check
+- Red/green: with the product change reverted, `ctest -R RoutingGraph` EXIT=8, `Totals: 29 passed, 3 failed` (the three `SaveRefusesNodesLoadCannotRebuild` rows, test-2.log). With it reapplied, RoutingGraphTest Passed (test-3.log); the ctest exit was 8 only because two other RoutingGraph executables were not built in that run, and they passed in test-4.log. The proof manifest records red_exit 8 and green_exit 0 for RoutingGraphTest alone.
+- Deterministic: the test builds a graph in memory and inspects the DOM; no clock, sleep, thread or random input, and no seam needed.
+- Complete: callers of `save()` are the two existing RoutingGraphTest cases only (no src/ caller, searched). Siblings: the four node types that `createNode()` does not know (chain_input, effect, rack_chain, rack_sum) are all covered by the `createNode()` check; `load()` is untouched.
+- No collateral damage: graphs of loadable node types serialize exactly as before (existing round-trip tests pass); no project loading path calls `save()`; no limit added.
+- Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.
+- Open: the gates item FAILs in submit_check because feature_check.py cannot run here (lane guard refuses its baseline `git checkout`). This is an environment block, not a gate result.
 Delegation: Haiku ran the red/green/revert build-and-test sequence and the sibling-target build and ctest run; I read the resulting logs (tails) myself and wrote the fix, test and this report.
 
 ## Other findings
