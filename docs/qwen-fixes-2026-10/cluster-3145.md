@@ -82,3 +82,20 @@ Registration: `src/core/audio/AudioFileWave.cpp` is already in `tests/upstream-m
 
 Delegation: Haiku ran every build and ctest (RED, GREEN, the revert/reapply proof and the final rerun); I wrote the
 test, the fix and this report, read the diffs and checked the exit codes and evidence lines it reported.
+
+## Self-check
+
+- **Red/green:** with `fix.patch` reverted the new test fails, `ctest -R ExportWavDitherTest` EXIT=8 (`test-7-red.log`: 0 non-zero
+  samples at silence, +0.3 LSB mean 0.0444); with the fix applied EXIT=0 (`test-8-green.log`), and the 4-test export family EXIT=0 (`test-6-green.log`).
+- **Deterministic:** fixed splitmix64 seed (`ExportDither::DefaultSeed`), constant inputs, a fresh device per write, no clock, sleep or thread.
+  The expected statistics (25% non-zero, mean 0.3) have thresholds well clear of the measured values (4096 expected vs 4053 observed
+  under the 1/8 threshold of 2048; mean 0.2994 vs a 0.05 tolerance).
+- **Complete / siblings:** every 16-bit dither quantiser was checked. `writeBuffer` rounds (`AudioFileWave.cpp:63-95`, `:221`), the noise
+  shaper rounds (`ExportNoiseShaper.cpp:78`), 24-bit goes through libsndfile's float path, and `writeInterleaved` was the only truncating
+  dithered path; it now rounds, and the byte-for-byte equality with the `writeBuffer` path is asserted by the test. The undithered
+  `convertToS16` and the undithered interleaved branch still truncate, on purpose (byte-identical default exports).
+- **No collateral damage:** the change is reached only when a dither is requested (off by default) and the shaper is not in use. No saved
+  data, project format, header, command or limit is touched.
+- **Verdict type:** FIXED, not ALREADY-FIXED / FALSE-POSITIVE; the already-fixed `writeBuffer` part is cited above with file:line.
+- **Open item:** `feature_check.py` cannot complete here (guard refuses its baseline `git checkout`; `lizard` missing for the complexity gate),
+  so `submit_check`'s "gates" row is FAIL for that environmental reason. Individual gates run directly are listed under "Gates".
