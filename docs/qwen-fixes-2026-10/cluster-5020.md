@@ -271,6 +271,9 @@ feature-check kads-5020 (base 23cd3568d, 10 changed files; ...)
 RESULT: PASS
 ```
 
+The same table on the final tree (after the round-2 doc commits) is `logs/gate-22-wrapper-final.log`,
+EXIT=0, `RESULT: PASS`, with all eight rows `PASS`.
+
 and the eight gates run by hand in round 2 (`fork-sources` `gate-11-fork-sources.log` 0,
 `all-sources` `gate-12-all-sources.log` 0, `no-upstream` `gate-13-no-upstream.log` 0, `namespace`
 `gate-14-check-namespace.log` 0, `no-tautology` `gate-15-no-tautology.log` 0, `doc-figures`
