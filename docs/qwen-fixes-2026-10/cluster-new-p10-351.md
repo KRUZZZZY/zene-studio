@@ -134,6 +134,11 @@ overflow symptom itself.
 - `src/gui/SampleEditorDialog.cpp:325-340` (`describe()`) reports `length` as `to - from`; that is safe today
   because both are clamped to `frames() <= INT_MAX`, but it is the same "two frame counts" shape worth keeping in
   mind if `frames()` ever becomes a 64-bit count.
+- During this session an unrequested hunk appeared in `tests/src/gui/SampleEditorDialogTest.cpp` (mtime 12:05:35,
+  an env-gated `grab().save()` evidence block referencing a `ZENE_EVIDENCE_DIR` convention). No process of this
+  session wrote it (only this lane's own `vibe` process was running), and it is not part of this fix, so it was
+  restored with `git checkout -- tests/src/gui/SampleEditorDialogTest.cpp` (EXIT 0). The committed test is the one
+  whose RED/GREEN runs are recorded above, and `git status` is clean at the end of the session.
 
 ## Self-check
 
