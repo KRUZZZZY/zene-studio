@@ -17,7 +17,7 @@ called once, from `rollNotes` (`:141`). The clamp bounds the note's **start** to
 `0..MaxSongLength` and never looks at the note's **length**, so the note's END —
 `position + length`, `Note::endPos()` at `include/Note.h:344-348` — can be written past the
 song limit. `MaxSongLength = 9999 * DefaultTicksPerBar` = 1,919,808 ticks
-(`include/Song.h:81`, `DefaultTicksPerBar = 192` at `include/TimePos.h:38`).
+(`include/Song.h:81`, `DefaultTicksPerBar = 192` at `include/TimePos.h:39`).
 
 That end bound is a live contract in this tree, held by every other note verb that writes a
 note's place:
@@ -25,16 +25,17 @@ note's place:
 * `note.edit`: `checkEndPosition` (`src/core/ControlCommandsNoteEdit.cpp:161-173`) refuses
   `position + length > MaxSongLength` with `InvalidArgs`, in 64 bits;
 * `note.resize`: the same rule (`tests/src/core/NoteEditRangeTest.cpp:151-173`);
-* `note.add_many`: the same rule (`tests/src/core/NoteShapeValidationTest.cpp:126-149`);
+* `note.add_many`: the same rule (`tests/src/core/NoteShapeValidationTest.cpp:134-158`);
 * `note.repeat`, `note.scale`: refused past the limit (`NoteToolsTest.cpp:280-290`,
-  `NoteShapeValidationTest.cpp:151-176`);
+  `NoteShapeValidationTest.cpp:160-186`);
 * `note.move`: refused before anything changes, with the same wide-type end sum
   (`src/core/ControlCommandsNotes.cpp:262-270`).
 
 `note.randomize` was the only note-position writer that could produce a state these verbs
 refuse to create, and it reported it as a success. Reproduced by the RED run below: a legal
-note whose end is exactly `MaxSongLength` (position `MaxSongLength - 10`, length 10) rolled
-later was written with `endPos() = 1920832 > MaxSongLength`.
+note whose end is exactly `MaxSongLength` (position `MaxSongLength - 10`, length 10) was rolled
+to a start the old clamp allowed, and its `endPos()` came out past `MaxSongLength` — the failing
+assertion is the end invariant itself (`NoteShapeValidationTest.cpp:231`).
 
 ## The fix
 
@@ -69,9 +70,9 @@ same end limit and stay untouched; the `note.transform` family moves keys and ve
 ## Regression proof
 
 Test slot `randomizeKeepsANoteEndingInsideTheSongLimit`
-(`tests/src/core/NoteShapeValidationTest.cpp:192-234`) — the existing file for "a note that would
-end past the song limit"; a new test file was not needed (that file is at 229 code lines, the
-ratchets stay green, log `gate-file-length-final.log`). The test builds a legal note whose end is
+(`tests/src/core/NoteShapeValidationTest.cpp:192-237`) — the existing file for "a note that would
+end past the song limit"; a new test file was not needed, and the file stays at 266 code lines,
+under the 500-line ratchet (log `gate-file-length-final.log`). The test builds a legal note whose end is
 exactly the limit plus a control note with room, picks the seed by reading the engine's own
 `NoteRandom::rollUnit` (so it drives the draw the handler makes, not a guess), rolls, and asserts
 the end invariant, the clamped start and that the control note still moved. Deterministic: fixed
@@ -181,18 +182,17 @@ PASS, 0 stale entries); no new product file and no inherited file was touched, s
   is the fixture's starting state and it remains legal). A legacy negative-length note keeps its
   previous bound (`max(0, length)`), and a note longer than the song is held at 0 rather than
   clamped to a negative bound. Other notes in the same roll are unaffected (asserted).
-* **Sibling commands in the command file I changed.** `ControlCommandsNoteRandom.cpp` registers
-  three ids: `note.random_seed_get`, `note.random_seed_set` and `note.randomize`. The seed pair
-  only reads/writes `Song::midiSeed` and never a note position, so it is not affected. The other
-  51 `note.*` ids live in other files; the ones that write a note position are `note.move`,
-  `note.restore_timing`, `note.ratchet`/`note.slice` (clipboard), `note.scale` and
-  `note.transform_where`. Of those, the end limit is enforced visibly in `note.edit`
-  (`ControlCommandsNoteEdit.cpp:161-173`), `note.move` (`ControlCommandsNotes.cpp:262-270`),
-  `note.resize`, `note.add_many`, `note.scale` and `note.repeat` (the tests above); the rest were
-  left exactly as they were — this job fixes the roll's clamp and does not change another verb's
-  range behaviour. Their tests (`NoteEditingCommandsTest`, `NoteCommandTransactionsTest`,
-  `NoteToolsTest`, `NoteEditRangeTest`, `NoteShapeValidationTest`, `ReversibilityContractTest`,
-  `ControlCommandsSnapshot`) all pass (`test-11-family-final.log`).
+* **Sibling commands.** `ControlCommandsNoteRandom.cpp` registers three ids: `note.random_seed_get`,
+  `note.random_seed_set` and `note.randomize`. The seed pair only reads/writes `Song::midiSeed` and
+  never a note position, so this clamp cannot affect it. The other 51 `note.*` ids live in other
+  files; where one of them writes a note's place it enforces the same end limit in its own words
+  (`note.edit` `ControlCommandsNoteEdit.cpp:161-173`, `note.move`
+  `ControlCommandsNotes.cpp:262-270`, `note.resize`, `note.add_many`, `note.scale`, `note.repeat`).
+  None of them was modified, so none of them changed behaviour, and every test that exercises the
+  note verbs passes unchanged: `NoteEditingCommandsTest`, `NoteCommandTransactionsTest`,
+  `NoteToolsTest`, `NoteEditRangeTest`, `NoteShapeValidationTest`,
+  `ControlNoteExpressionCommandsTest`, `NoteNoOpEditUndoStepTest`, `ControlNoteNoOpUndoTest`,
+  `ReversibilityContractTest`, `ControlCommandsSnapshot` (`test-11-family-final.log`).
 * **Undo.** Unchanged: one `addJournalCheckPoint()` per call, as before (`:382`); no new control
   command, no new transaction field. `NoteNoOpEditUndoStepTest` and `ControlNoteNoOpUndoTest` PASS.
 * **Audio thread.** Nothing added runs on it: the changed function is called from a control
