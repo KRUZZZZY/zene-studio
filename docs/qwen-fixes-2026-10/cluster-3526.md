@@ -76,7 +76,43 @@ used: there was no fix or test to write.
 
 ## Self-check
 
-(filled in below)
+Commands run, with the EXIT values as printed (logs in `~/.config/kads/zene/state/runs/3526.r1/logs/`):
+
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/01-feature_check.log 2>&1; echo EXIT=$?`
+  gave **EXIT=1**. No PASS/FAIL table was printed. The lane guard refused the script's own
+  baseline checkout, so the script crashed before it checked anything:
+  `bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane`,
+  then `CalledProcessError ... returned non-zero exit status 97` (`feature_check.py:60`).
+  The brief says to stop when a command is refused, and I did not work around the guard.
+  This step is **BLOCKED** by the environment, not by this change. This change adds only
+  this Markdown report and no product, test or list file, so the registration,
+  complexity and file-length gates have nothing new of mine to judge. That last point is
+  inference: the gate itself never ran.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 3526 > logs/02-submit_check.log 2>&1; echo EXIT=$?`
+  gave **EXIT=1**. Every row passes except `FAIL gates (feature_check.py)`, which is the
+  guard refusal above.
+
+Answers to the "?" items:
+
+- **The test fails with the fix reverted and passes with it.** Not applicable. The verdict
+  is FALSE-POSITIVE, so there is no product change to revert and no regression test. The
+  race cannot be reached through any product entry point (see the Verdict section).
+- **The test is deterministic.** Not applicable, for the same reason: no test was added.
+- **The fix is at the cause and complete.** No fix. I checked every caller of the three
+  readers and of `commit()` in `src/`: `ControlCommandsMts.cpp` (through
+  `ControlRegistry::runOnUiThread`, `ControlRegistry.cpp:219-230` and `:274`),
+  `MicrotunerConfig.cpp:447` and `:493` (GUI dialog), `SessionTuningMenu.cpp` (through
+  `ControlRegistry::invoke`), and `NotePlayHandle.cpp:681` (the audio-thread reader, which
+  uses the pinned `noteToFreq` / `isActive`, `SessionTuning.h:102-125`).
+- **No collateral damage.** No product code changed (the only file in the diff is this
+  report), so loading old projects and saved data is unchanged.
+- **The code or contract behind the FALSE-POSITIVE verdict:**
+  - `include/SessionTuning.h:268-270`: `commit` is "Control thread only".
+  - `src/core/ControlRegistry.cpp:219-230`: every command handler is marshalled onto the
+    app thread.
+  - `include/SessionTuning.h:102-125`: the only off-thread readers pin their slot.
+  - `src/core/SessionTuning.cpp:379-381` and `:295`: the same-thread order in which a read
+    finishes before its own commit starts, or runs after it.
 
 ## Other findings
 
