@@ -15,6 +15,7 @@ mod engine;
 mod icons;
 mod inspector;
 mod model;
+mod playhead;
 mod state;
 mod theme;
 mod timeline;
@@ -23,6 +24,10 @@ mod ui;
 mod zene;
 #[cfg(unix)]
 mod zene_sync;
+#[cfg(unix)]
+mod zene_telemetry;
+#[cfg(unix)]
+mod zene_transport;
 #[cfg(unix)]
 mod zene_view;
 
@@ -34,6 +39,8 @@ mod engine_tests;
 mod link_tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod transport_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
 
@@ -151,6 +158,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             changed |= s.scroll != before;
         }
     }
+    changed |= s.sync_fields();
     s.sync_live();
     // S5 proposal: the readouts are live values the accessibility tree does not follow, so speak
     // what changed: the tempo, and where the playhead is when it stops or is moved while stopped.
@@ -159,7 +167,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     A11Y_LAST.with(|last| {
         let (was_playing, was_pos, was_tempo) = last.get();
         if was_tempo.is_some_and(|t| t != tempo) {
-            tx.announce(format!("Tempo {tempo:.1} bpm"), rune::LiveRegion::Polite);
+            tx.announce(format!("Tempo {} bpm", s.engine.tempo_rule().text(tempo as f32)), rune::LiveRegion::Polite);
         } else if !playing && (was_playing || was_pos.is_some_and(|p| p != pos)) {
             tx.announce(format!("Position {}, {}", s.live.position.get(), s.live.clock.get()), rune::LiveRegion::Polite);
             changed = true;

@@ -16,8 +16,12 @@
 //! - **Undo and redo** go to the engine's journal (`control.undo`, `control.redo`); the store
 //!   rereads what they changed. The UI's snapshot undo is for the demo only.
 //! - **Telemetry** (transport position, playing flag, meters) is read on its own thread through
-//!   one seam, [`TelemetrySource`]; today that is `transport.get_state` plus one `mixer.strip_get`
-//!   per channel, until the engine's one-call read (Q050-519) drops in behind the same trait.
+//!   one seam, [`TelemetrySource`] (`zene_telemetry`): `mixer.meters`, one request for every strip
+//!   and the sub-tick play head, or per-strip polling on an engine without it.
+//! - **Transport** (Q050-508): play, stop, seek and the metronome go out at once and show at once,
+//!   then follow the engine (`zene_transport`); the play head is the engine's sub-tick position run
+//!   on at the tempo for at most one poll period (`playhead`). Tempo and the loop are project
+//!   state and travel with the sync (`zene_sync`), so their refusals revert like any edit.
 //!
 //! Units at the view edge: the UI counts 480 ticks a beat, the engine 48; faders are decibels here
 //! and linear gain there; note velocity is 1..127 here and 0..200 (100 the default) there.
@@ -38,6 +42,9 @@ use crate::demo;
 use crate::engine::{Engine, EngineCommand, EngineSnapshot, meter_scale};
 use crate::model::*;
 pub use crate::zene_view::{LOCAL_BASE, TICK_SCALE};
+use crate::zene_telemetry::{self as tele, ConnSlot, Pace, TeleShared};
+pub use crate::zene_telemetry::{AutoSource, MeterRead, PerStripPoll, Telemetry, TelemetrySource};
+use crate::zene_transport::{Kind, TransportLink};
 use crate::zene_view::{self, ViewMaps, to_engine, ui_id};
 
 /// How long start-up waits for the engine and its first snapshot before the window opens anyway.
@@ -49,56 +56,11 @@ const MAX_PEAK_REQUESTS: usize = 4;
 /// Measurement vectors keep at most this many entries (the oldest half goes).
 const LOG_CAP: usize = 50_000;
 
-fn keep<T>(v: &mut Vec<T>, x: T) {
+pub(crate) fn keep<T>(v: &mut Vec<T>, x: T) {
     if v.len() >= LOG_CAP {
         v.drain(..LOG_CAP / 2);
     }
     v.push(x);
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Telemetry {
-    pub playing: bool,
-    /// Engine ticks.
-    pub ticks: i64,
-    pub tempo: f64,
-    /// Channel id -> post-fader RMS (max of left and right), linear.
-    pub levels: Vec<(String, f32)>,
-    /// When this sample was taken, and how long the read that produced it took.
-    pub at: Option<Instant>,
-    pub cycle_ms: f32,
-    pub samples: u64,
-}
-
-/// One telemetry read: transport state and a level per mixer channel. Runs on the telemetry
-/// thread (blocking calls are fine there). Today's source is [`PerStripPoll`]; the engine's coming
-/// one-call read (Q050-519) implements this trait and nothing else changes.
-pub trait TelemetrySource: Send {
-    fn read(&mut self, conn: &Connection, channels: &[String]) -> Result<Telemetry, LinkError>;
-    /// Requests one read sends, for the measurements.
-    fn requests_per_read(&self, channels: usize) -> usize;
-}
-
-/// `transport.get_state` plus `mixer.strip_get` for every channel: 1 + N round trips a read.
-pub struct PerStripPoll;
-
-impl TelemetrySource for PerStripPoll {
-    fn read(&mut self, conn: &Connection, channels: &[String]) -> Result<Telemetry, LinkError> {
-        let t = Duration::from_secs(2);
-        let tr = conn.call("transport.get_state", json!({}), t)?;
-        let mut levels = Vec::with_capacity(channels.len());
-        for ch in channels {
-            if let Ok(m) = conn.call("mixer.strip_get", json!({"channel": ch}), t) {
-                let m = &m["meters"];
-                let l = m["rms_left"].as_f64().unwrap_or(0.0).max(m["rms_right"].as_f64().unwrap_or(0.0));
-                levels.push((ch.clone(), l as f32));
-            }
-        }
-        Ok(Telemetry { playing: tr["playing"].as_bool().unwrap_or(false), ticks: tr["position_ticks"].as_i64().unwrap_or(0), tempo: tr["tempo"].as_f64().unwrap_or(120.0), levels, ..Default::default() })
-    }
-    fn requests_per_read(&self, channels: usize) -> usize {
-        1 + channels
-    }
 }
 
 /// What the link measures (shared with the telemetry thread). Every vector is bounded.
@@ -122,9 +84,6 @@ pub struct LinkLog {
     /// Requests the telemetry thread sent.
     pub telemetry_requests: u64,
 }
-
-/// The connection the telemetry thread uses: replaced on every new `Ready`, `None` while down.
-type ConnSlot = Arc<Mutex<Option<Connection>>>;
 
 pub struct ZeneEngine {
     pub session: Session,
@@ -169,9 +128,10 @@ pub struct ZeneEngine {
     /// Requests the UI thread sent outside the store this frame.
     own_requests: u32,
     last_advance: Option<f64>,
-    seen_sample: u64,
-    sample_at: Option<Instant>,
-    base_position: f64,
+    /// Play, stop, seek, metronome and the play head (Q050-508).
+    pub transport: TransportLink,
+    /// The telemetry source in use, as last announced in the status.
+    source_seen: &'static str,
     in_gesture: bool,
     /// Send clip geometry on every frame of a drag (`ZENE_STREAM_CLIPS=1`) instead of at its end.
     /// S2: the engine applies its overlap rule to every intermediate position, so it is off.
@@ -180,7 +140,7 @@ pub struct ZeneEngine {
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
 pub fn empty_project() -> Project {
-    Project { name: "No engine".into(), tempo: 120.0, tracks: Vec::new(), clips: Vec::new(), length: 8 * BAR, next_id: LOCAL_BASE }
+    Project { name: "No engine".into(), tempo: 120.0, loop_region: None, tracks: Vec::new(), clips: Vec::new(), length: 8 * BAR, next_id: LOCAL_BASE }
 }
 
 /// Attach to a running engine at `path` (never stopped by this UI). For the Phase 0 engine tests.
@@ -199,7 +159,7 @@ impl ZeneEngine {
     /// Wrap a session; at start-up wait (bounded, start-up only) for the engine and its first
     /// snapshot; start the telemetry thread.
     pub fn start(session: Session) -> ZeneEngine {
-        ZeneEngine::start_with(session, Box::new(PerStripPoll))
+        ZeneEngine::start_with(session, Box::new(AutoSource::default()))
     }
 
     pub fn start_with(mut session: Session, telemetry: Box<dyn TelemetrySource>) -> ZeneEngine {
@@ -238,15 +198,13 @@ impl ZeneEngine {
             overlap_req: None,
             own_requests: 0,
             last_advance: None,
-            seen_sample: 0,
-            sample_at: None,
-            base_position: 0.0,
+            transport: TransportLink::new(Pace::from_env().playing),
+            source_seen: "",
             in_gesture: false,
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
         };
-        let us = |k: &str, d: u64| Duration::from_micros(std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d));
-        let period = Pace { playing: us("ZENE_TELEMETRY_US", 8000), stopped: us("ZENE_TELEMETRY_IDLE_US", 50_000) };
-        spawn_telemetry(e.tele_conn.clone(), e.tele.clone(), e.meter_channels.clone(), e.stop.clone(), e.log.clone(), e.tele_requests.clone(), period, telemetry);
+        let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
+        tele::spawn(sh, Pace::from_env(), telemetry);
         let left = STARTUP_WAIT.saturating_sub(t0.elapsed());
         e.wait_loaded(left);
         e
@@ -280,7 +238,8 @@ impl ZeneEngine {
         self.own_requests = 0;
         if self.session.generation() != self.conn_gen {
             self.conn_gen = self.session.generation();
-            *self.tele_conn.lock().unwrap() = Some(conn.clone());
+            *self.tele_conn.lock().unwrap() = Some((self.conn_gen, conn.clone()));
+            self.transport.reset();
             if self.session.ready_kind() != ReadyKind::Reconnected {
                 // A new engine process (or the first): its project replaces the UI's.
                 self.awaiting_load = true;
@@ -307,6 +266,7 @@ impl ZeneEngine {
             }
         }
         self.messages.extend(self.store.take_notices());
+        self.messages.extend(self.transport.take_messages());
         let mut deferred = 0;
         if ui_live && !self.awaiting_load && self.store.phase() == Phase::Ready {
             if *ui != self.shadow {
@@ -362,6 +322,10 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: overlap mode, library, peaks, undo/redo, transport.
     fn on_completion(&mut self, c: Completion) {
+        if self.transport.on_completion(&c) {
+            self.own_requests += 1;
+            return;
+        }
         if Some(c.id) == self.overlap_req {
             self.overlap_req = None;
             if self.overlap_before.is_none() {
@@ -485,14 +449,19 @@ impl ZeneEngine {
         self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0
     }
 
-    fn send_transport(&mut self, cmd: &str, args: Value) {
-        match self.session.connection() {
-            Some(c) => match c.send(cmd, args) {
-                Ok(_) => self.own_requests += 1,
-                Err(e) => keep(&mut self.log.lock().unwrap().errors, format!("{cmd}: {e}")),
-            },
-            None => keep(&mut self.log.lock().unwrap().errors, format!("{cmd}: the engine is not connected")),
-        }
+    fn send_transport(&mut self, kind: Kind) {
+        let conn = self.session.connection().cloned();
+        self.transport.send(conn.as_ref(), kind);
+        self.own_requests += 1;
+        self.snap.playing = self.transport.playing();
+        self.snap.metronome = self.transport.metronome();
+        // A refusal or a message must reach the status line even before the next frame's follow.
+        self.messages.extend(self.transport.take_messages());
+    }
+
+    /// The telemetry source in use (`mixer.meters` or `per-strip polling`), once a sample came.
+    pub fn telemetry_source(&self) -> &'static str {
+        self.tele.lock().unwrap().source
     }
 }
 
@@ -510,54 +479,6 @@ fn file_peaks(r: &Value, tempo: f64) -> Option<Peaks> {
         })
         .collect();
     Some(Peaks(out.into()))
-}
-
-/// How often telemetry is read: at display rate while playing, at 20 Hz while stopped (meters fall
-/// to rest and the playhead only moves when someone seeks or presses play, which a 50 ms read still
-/// catches). Measured on the real engine with 7 strips: 8 ms always costs about 1,000 requests and
-/// 450 KB a second on the wire while nothing happens.
-#[derive(Clone, Copy)]
-struct Pace {
-    playing: Duration,
-    stopped: Duration,
-}
-
-/// The telemetry thread: one `source.read` per period on the session's current connection.
-#[allow(clippy::too_many_arguments)]
-fn spawn_telemetry(slot: ConnSlot, tele: Arc<Mutex<Telemetry>>, chans: Arc<Mutex<Vec<String>>>, stop: Arc<AtomicBool>, log: Arc<Mutex<LinkLog>>, count: Arc<AtomicU64>, pace: Pace, mut source: Box<dyn TelemetrySource>) {
-    let _ = std::thread::Builder::new().name("zene-telemetry".into()).spawn(move || {
-        while !stop.load(Ordering::Relaxed) {
-            let t0 = Instant::now();
-            let conn = slot.lock().unwrap().clone();
-            let Some(conn) = conn.filter(|c| c.is_open()) else {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            };
-            let list: Vec<String> = chans.lock().unwrap().clone();
-            count.fetch_add(source.requests_per_read(list.len()) as u64, Ordering::Relaxed);
-            let Ok(mut sample) = source.read(&conn, &list) else {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            };
-            let cycle = t0.elapsed().as_secs_f32() * 1000.0;
-            let period = if sample.playing { pace.playing } else { pace.stopped };
-            {
-                let mut t = tele.lock().unwrap();
-                sample.at = Some(Instant::now());
-                sample.cycle_ms = cycle;
-                sample.samples = t.samples + 1;
-                *t = sample;
-            }
-            {
-                let mut l = log.lock().unwrap();
-                keep(&mut l.cycles, cycle);
-                l.telemetry_requests = count.load(Ordering::Relaxed);
-            }
-            if let Some(rest) = period.checked_sub(t0.elapsed()) {
-                std::thread::sleep(rest);
-            }
-        }
-    });
 }
 
 /// What `reconcile` found: one line per field where the engine and the UI model disagree.
@@ -582,6 +503,10 @@ pub fn compare(ui: &Project, truth: &Project) -> Mismatches {
     let mut out = Vec::new();
     if (truth.tempo - ui.tempo.round()).abs() > 1e-3 {
         out.push(format!("tempo: ui {} engine {}", ui.tempo, truth.tempo));
+    }
+    let lp = |l: Option<LoopRegion>| l.map(|l| (l.enabled, to_engine(l.start), to_engine(l.end)));
+    if lp(ui.loop_region) != lp(truth.loop_region) {
+        out.push(format!("loop: ui {:?} engine {:?}", ui.loop_region, truth.loop_region));
     }
     for t in &ui.tracks {
         let Some(e) = truth.track(t.id) else {
@@ -648,22 +573,14 @@ impl Drop for ZeneEngine {
 impl Engine for ZeneEngine {
     fn send(&mut self, command: EngineCommand) {
         match command {
-            EngineCommand::Play => {
-                self.send_transport("transport.play", json!({}));
-                self.snap.playing = true;
-            }
-            EngineCommand::Stop => {
-                self.send_transport("transport.stop", json!({}));
-                self.snap.playing = false;
-            }
+            EngineCommand::Play => self.send_transport(Kind::Play),
+            EngineCommand::Stop => self.send_transport(Kind::Stop),
             EngineCommand::Seek(t) => {
-                self.send_transport("transport.seek", json!({"ticks": to_engine(t)}));
+                self.send_transport(Kind::Seek(to_engine(t)));
                 self.snap.position = (to_engine(t) * TICK_SCALE) as f64;
-                // Telemetry older than this seek must not pull the playhead back.
-                self.sample_at = None;
-                self.seen_sample = self.tele.lock().unwrap().samples + 1;
             }
-            // Tempo is part of the project and travels with the sync.
+            EngineCommand::Metronome(on) => self.send_transport(Kind::Metronome(on)),
+            // Tempo and the loop are part of the project and travel with the sync.
             EngineCommand::SetTempo(_) => {}
         }
     }
@@ -678,22 +595,19 @@ impl Engine for ZeneEngine {
         if let Some(at) = t.at {
             keep(&mut self.log.lock().unwrap().staleness, at.elapsed().as_secs_f32() * 1000.0);
         }
-        if t.samples > self.seen_sample {
-            self.snap.playing = t.playing;
-            // The engine reports whole ticks (48 a beat); between two reports the playhead runs
-            // on at the tempo, capped at one engine tick so it never passes the next report.
-            if self.sample_at.is_none() || (t.ticks * TICK_SCALE) as f64 != self.base_position {
-                self.base_position = (t.ticks * TICK_SCALE) as f64;
-                self.sample_at = t.at;
+        if t.source != self.source_seen && !t.source.is_empty() {
+            if !self.source_seen.is_empty() || t.source != "mixer.meters" {
+                self.messages.push(telemetry_sentence(t.source));
             }
-            self.seen_sample = t.samples;
+            self.source_seen = t.source;
         }
-        if let (true, Some(at)) = (self.snap.playing, self.sample_at) {
-            let run = at.elapsed().as_secs_f64() * t.tempo / 60.0 * TPB as f64;
-            self.snap.position = self.base_position + run.min(TICK_SCALE as f64);
-        } else if self.sample_at.is_some() {
-            self.snap.position = self.base_position;
-        }
+        self.transport.on_sample(&t);
+        let lp = self.store.view().loop_region;
+        self.transport.playhead.set_loop((lp.known && lp.enabled).then_some((lp.start as f64, lp.end as f64)));
+        let now_s = self.transport.secs(Instant::now());
+        self.snap.position = self.transport.playhead.position(now_s) * TICK_SCALE as f64;
+        self.snap.playing = self.transport.playing();
+        self.snap.metronome = self.transport.metronome();
 
         // Meters: the engine's post-fader RMS per channel, with the simulation's ballistics.
         let fall = dt * 0.34;
@@ -725,6 +639,15 @@ impl Engine for ZeneEngine {
 
     fn meters_note(&self) -> &'static str {
         "Meters are the engine's post-fader RMS per mixer channel. Tracks on the master or a shared channel have no strip of their own."
+    }
+
+    fn tempo_rule(&self) -> TempoRule {
+        TempoRule::ENGINE
+    }
+
+    fn link_detail(&self) -> Option<String> {
+        let src = self.telemetry_source();
+        (!src.is_empty()).then(|| telemetry_sentence(src))
     }
 
     fn gesture(&mut self, active: bool) {
@@ -791,6 +714,14 @@ impl Engine for ZeneEngine {
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+/// What the status says about the telemetry source.
+fn telemetry_sentence(source: &str) -> String {
+    match source {
+        "mixer.meters" => "Meters and play head: one mixer.meters read per frame".to_string(),
+        s => format!("Meters and play head: {s} (this engine has no mixer.meters; one request per channel per frame)"),
     }
 }
 

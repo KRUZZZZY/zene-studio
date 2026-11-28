@@ -15,6 +15,8 @@ pub enum EngineCommand {
     Stop,
     Seek(i64),
     SetTempo(f32),
+    /// The metronome click on or off (the engine's `transport.set_metronome`; the simulation has none).
+    Metronome(bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,6 +26,8 @@ pub struct EngineSnapshot {
     pub position: f64,
     /// Per strip: (track, level 0..1, held peak 0..1).
     pub meters: Vec<(TrackId, f32, f32)>,
+    /// The metronome switch; `None` when the engine has not said (it reports it only when set).
+    pub metronome: Option<bool>,
 }
 
 impl EngineSnapshot {
@@ -54,6 +58,15 @@ pub trait Engine {
     /// overviews for clips the UI created from a file. Not an undo step.
     fn take_model_patch(&mut self) -> Vec<(ClipId, Peaks)> {
         Vec::new()
+    }
+    /// The tempo values this engine takes (the real engine: whole BPM).
+    fn tempo_rule(&self) -> TempoRule {
+        TempoRule::DEMO
+    }
+    /// A sentence about how this engine's state reaches the UI (the telemetry source), for the
+    /// engine chip's tooltip.
+    fn link_detail(&self) -> Option<String> {
+        None
     }
     /// A pointer gesture is in progress (true) or over (false). An engine may hold back edits
     /// that only make sense once the gesture ends.
@@ -114,7 +127,7 @@ pub struct SimEngine {
 
 impl SimEngine {
     pub fn new(tempo: f32) -> Self {
-        SimEngine { snap: EngineSnapshot::default(), tempo, last: None }
+        SimEngine { snap: EngineSnapshot { metronome: Some(false), ..Default::default() }, tempo, last: None }
     }
 }
 
@@ -137,6 +150,7 @@ impl Engine for SimEngine {
             EngineCommand::Stop => self.snap.playing = false,
             EngineCommand::Seek(t) => self.snap.position = t.max(0) as f64,
             EngineCommand::SetTempo(t) => self.tempo = t,
+            EngineCommand::Metronome(on) => self.snap.metronome = Some(on),
         }
     }
 
@@ -145,7 +159,15 @@ impl Engine for SimEngine {
         self.last = Some(now);
         let before = self.snap.clone();
         if self.snap.playing {
+            let before = self.snap.position;
             self.snap.position += dt * self.tempo as f64 / 60.0 * TPB as f64;
+            // Round the loop, as the engine plays it: only a play head that was inside it wraps.
+            if let Some(l) = project.loop_region.filter(|l| l.enabled && l.end > l.start) {
+                let (s, e) = (l.start as f64, l.end as f64);
+                if before < e && self.snap.position >= e {
+                    self.snap.position = s + (self.snap.position - e) % (e - s);
+                }
+            }
             if self.snap.position >= project.length as f64 {
                 self.snap.position = project.length as f64;
                 self.snap.playing = false;
