@@ -59,3 +59,20 @@ Haiku ran the RED build+test and the GREEN build+test (and the extra TunerTapTes
 ## Other findings
 
 None.
+
+## Self-check
+
+- Red/green: with the product change reverted (`git apply -R fix.patch`) ctest EXIT=8 and the slot fails (test-red.log:27-30);
+  with it applied ctest EXIT=0 (test-green.log), WorkspaceAccessTest 27 passed.
+- Deterministic: two `TunerWindow` objects built and destroyed on the stack in a fixed order; `tuner.get_state` is read
+  synchronously. No timers waited on, no sleeps, no threads. The 100 ms refresh timer is never needed for the assertions.
+- Complete: `TunerWindow` is constructed only at ControlCommandsWorkspace.cpp:172 (via `openDialog`) and in tests; the
+  `TunerTap::setSource(Off)` call was in the destructor only (tuner.set from the buttons and the command is unchanged and
+  still switches source on request). Every construction increments the counter and every destruction decrements it, so the
+  count stays consistent even when a window is destroyed without being shown.
+- Collateral: no saved data, project file or command schema involved; the first-window behaviour (source Off -> input) and
+  the last-window-closes -> Off behaviour are unchanged (`theTunerWindowListensWhileOpen` still passes). The counter is
+  GUI-thread only; nothing runs on the audio thread (no lock/alloc added there). Races reasoned about only in the design
+  (local TSan unavailable): all construction/destruction happens on the GUI thread.
+- Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+- Gates: see "Gates (step 5): BLOCKED" above; the submit check's own gates line fails for the same guard refusal.
