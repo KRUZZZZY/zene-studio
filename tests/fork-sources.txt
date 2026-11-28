@@ -771,6 +771,7 @@ src/core/ControlCommandsNoteRecord.cpp
 src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlNoteRecord.cpp
 src/core/ControlStepInput.cpp
+src/core/InstrumentLayerZoneRemap.cpp
 src/gui/noteeditor/NoteStepInput.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
@@ -1226,6 +1227,7 @@ include/InputReadings.h
 include/InspectorChannelRouting.h
 include/InspectorPanel.h
 include/InstrumentCommandMenus.h
+include/InstrumentLayerZoneRemap.h
 include/InstrumentLayers.h
 include/InstrumentMidiParts.h
 include/InstrumentOutputBus.h
@@ -4216,5 +4218,3 @@ docs/qwen-fixes-2026-10/cluster-new-p10-333.md
 # cluster new-p12-56 (2026-11): the per-period controller notification is a control-thread timer, not a
 # Qt signal emitted from the render thread - the regression drives the timer by its object name (fork-NEW).
 tests/src/core/ControllerFrameNotificationTest.cpp
-include/InstrumentLayerZoneRemap.h
-src/core/InstrumentLayerZoneRemap.cpp

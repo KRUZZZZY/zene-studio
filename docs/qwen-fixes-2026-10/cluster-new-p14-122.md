@@ -13,8 +13,10 @@ load yields 1 layer and 0 zones (chain 2 fails `isValidRackZone` against chainCo
 
 ## Fix
 
-src/core/InstrumentLayers.cpp: the load loop records, per saved `<layer>` entry, the slot it loaded into (0 if skipped).
-A file-local `zonesWithLoadedChains` copies the saved `<zone>` elements into a scratch document with each chain renamed
+src/core/InstrumentLayers.cpp (`loadSettings`): the load loop records, per saved `<layer>` entry, the slot it loaded into (0 if skipped).
+`zonesWithLoadedChains` (new files include/InstrumentLayerZoneRemap.h and src/core/InstrumentLayerZoneRemap.cpp, kept out of
+InstrumentLayers.cpp so that file stays at 500 code lines for the file-length gate; registered in tests/fork-sources.txt, tests/all-sources.txt
+and src/core/CMakeLists.txt) copies the saved `<zone>` elements into a scratch document with each chain renamed
 to that slot; a zone naming a skipped entry (or an entry past the layer limit) is dropped, chain 0 and non-numeric values
 pass through unchanged for the existing validation. `RackZones` is untouched (no header change). With no skipped entry
 the mapping is the identity, so existing projects load exactly as before. Nothing runs on the audio thread; no command
@@ -37,10 +39,16 @@ Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-122.r1/log
 - Family: `ctest -R 'InstrumentLayer|InstrumentMidiPart|RackZone|HybridTrack'` EXIT=0, 100% passed, 11 of 11 (green-family-2.log, after
   building those test targets and `tripleoscillator`; an earlier run, green-family-1.log, had 7 Not Run test binaries and one
   failure, `ControlHybridTrackRoleTranscript`, because tripleoscillator was not built; it passes once built).
-- 4b revert: `git diff -- src/core/InstrumentLayers.cpp > logs/fix.patch && git apply -R logs/fix.patch` EXIT=0; rebuild
+- First 4b round (helper still inside InstrumentLayers.cpp): `git diff -- src/core/InstrumentLayers.cpp > logs/fix.patch && git apply -R logs/fix.patch` EXIT=0; rebuild
   `zene InstrumentLayerZonePublishTest` EXIT=0 (revert-build-1.log); ctest EXIT=8, same failure, Actual 0 Expected 1 (revert-test-1.log).
   `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0 (reapply-build-1.log); ctest EXIT=0 (reapply-test-1.log).
-- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, all 8 rows PASS (gates-1.log).
+- The file-length gate then failed (InstrumentLayers.cpp 525 code lines, limit 500; gates-2.log) and the helper moved to its own file. Second
+  round on the final code: `ctest -R 'InstrumentLayer|InstrumentMidiPart|RackZone|HybridTrack'` EXIT=0, 11 of 11 passed (green-family-3.log);
+  4b with `git diff HEAD~2 -- src/core/InstrumentLayers.cpp > logs/fix2.patch && git apply -R logs/fix2.patch` EXIT=0, rebuild EXIT=0
+  (revert-build-2.log), ctest EXIT=8 with Actual (zones.zoneCount()): 0, Expected 1, Totals 11 passed, 1 failed (revert-test-2.log);
+  `git apply logs/fix2.patch` EXIT=0, rebuild EXIT=0 (reapply-build-2.log), ctest EXIT=0 (reapply-test-2.log).
+- Gates on the final tree: `python3 .../feature_check.py <worktree>` EXIT=0, all 8 rows PASS (gates-4.log; gates-3.log failed only on
+  the all-sources manifest until the two new paths were added).
 
 ## Self-check
 
