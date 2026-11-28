@@ -819,7 +819,9 @@ impl Engine for ZeneEngine {
         let p = self.session.project();
         Some(crate::project_file::FileInfo {
             file: p.file.clone(),
-            modified: p.modified(),
+            // An edit sent and not yet answered is unsaved too (a New pressed in the same frame as
+            // an edit must still ask).
+            modified: p.modified() || self.store.overlays_len() > 0,
             known: p.known,
             busy: self.files.busy(),
             recovered_from: self.files.recovered_from.clone().map(|o| o.unwrap_or_else(|| PathBuf::from("untitled.mmpz"))),
