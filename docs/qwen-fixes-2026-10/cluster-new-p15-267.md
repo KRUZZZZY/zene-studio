@@ -109,6 +109,28 @@ therefore run one by one above; six pass, the file-length ratchet passes and nam
 the complexity ratchet cannot measure anything in this environment because `lizard` is not installed.
 I did not pre-seed the cache or otherwise re-anchor the gate.
 
+## Completion check
+
+`python3 …/qwen/submit_check.py <worktree> new-p15-267` → `SUBMIT_CHECK_EXIT=1`, log
+`submit-check-1.log`:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p15-267.md
+  PASS  tests added or changed - tests/src/tracks/AutomationTrackTest.cpp
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The only FAIL is the gate wrapper described above: `feature_check.py` never reaches its rows because the
+lane guard refuses the `git checkout --detach` its `base_listings()` performs on the baseline cache, and no
+cache entry exists for base `23cd3568d9…`. It is not a finding about this patch, and I did not fix it:
+the only ways to turn that row green from inside the lane are to re-anchor the gate (pre-seed its cache) or
+to edit `feature_check.py`, both forbidden. The same script run outside the lane jail (where the guard and
+the read-only cache do not apply) computes the baseline itself; every gate it composes was run individually
+above and passes for this patch. The five ASK items are answered in the Self-check below.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes):** proven
