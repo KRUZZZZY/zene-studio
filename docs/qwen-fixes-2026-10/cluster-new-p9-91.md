@@ -6,10 +6,11 @@ ALREADY-FIXED
 
 The defect was **real**, and on this branch it is **already fixed at the cause** in
 `src/core/ControlStructuralSupport.cpp`. The fix landed in `d3a5b4b89f` ("fix(rework 51e7da51f): a redo
-after a refused undo removes nothing", 2026-10-08), which is an ancestor of HEAD `23cd3568d9`
-(`git merge-base --is-ancestor d3a5b4b89f HEAD` -> `YES_ANCESTOR`). This session changed **no product
-code**; it added the regression test that pins the fix (the existing test, as it stands after
-new-p14-82, no longer reaches the product's redo - see below).
+after a refused undo removes nothing", 2026-10-08), which is an ancestor of this branch's HEAD
+(`git merge-base --is-ancestor d3a5b4b89f HEAD` -> EXIT=0, `logs/commands.log`; the branch was cut from
+`23cd3568d9` and its last commit is `71ebb457e`). This session changed **no product code**; it added the
+regression test that pins the fix (the existing test, as it stands after new-p14-82, no longer reaches the
+product's redo - see below).
 
 The two halves of the finding, against the code at HEAD:
 
@@ -58,9 +59,9 @@ run below shows the old suite stayed green with the guard undone while the new c
 | Normal (removal undo builds the device) | existing `aScriptsRemovedEffectIsUndoneByItsOwnStep`, `aPluginUnloadOfTheLastEffectOfAnEnabledChainRestoresItOnUndo`; the device is rebuilt at its slot and the redo takes exactly that device out | PASS (EXIT 0) |
 | Failure (restore refused) | new `aRedoOfARemovalWhoseUndoBuiltNothingRemovesNoSibling`: undo builds nothing, redo removes nothing, `takeStructuralRestoreFailure()` reports the refusal | PASS (EXIT 0) |
 | Exhaustion | existing `aScriptsRemovedEffectIsUndoneOnceAtTheUndoCap`, `...AtCapOne`: the removal is still one step at the undo cap and no checkpoint is left behind | PASS (EXIT 0) |
-| Reconfiguration (chain rebuilt) | `madeEffect()`'s slot fallback stays for the callers that need a rebuilt chain - the run-away case; `removeBuiltDevice()` is used only by the removal redo, where the journal's ordering cannot rebuild the chain between that undo and its redo | not changed by this session (no product diff) |
+| Reconfiguration (chain rebuilt) | `madeEffect()`'s slot fallback stays for the callers that need it after a rebuild; `removeBuiltDevice()` is used only by the removal redo, where the journal's ordering cannot rebuild the chain between that undo and its redo | not changed by this session (no product diff) |
 | Audio thread | no product code changed; the seam flips an atomic flag on the control thread only (`AudioEngine.cpp:645-648`) | n/a |
-| Platform/build | test-only Qt/QtTest code, no Qt-6-only API, no POSIX path; the test file is already registered in `tests/CMakeLists.txt` (ctest #415) and unchanged in `tests/fork-sources.txt` / `tests/upstream-modifications.txt` | PASS |
+| Platform/build | test-only Qt/QtTest code, no Qt-6-only API, no POSIX path; the test file is already registered in `tests/CMakeLists.txt` (ctest #415) and unchanged in `tests/fork-sources.txt` / `tests/upstream-modifications.txt` | n/a (no new product code) |
 
 ## Commands and their exit codes
 
@@ -197,7 +198,7 @@ Worktree `kads-new-p9-91`, logs in `~/.config/kads/zene/state/runs/new-p9-91.r1/
   `feature_check.py` aborts before it prints any table, inside `base_listings()`. It runs
   `git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…`, which the
   lane guard denies (`bunny-guard: '…' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)`, then a
-  `CalledProcessError`; `logs/gates-1.log`, SUBMIT_EXIT=1), and the cache file it wants is on a read-only
+  `CalledProcessError`; `logs/gates-1.log`, GATES_EXIT=1), and the cache file it wants is on a read-only
   mount (`~/.local/share/zene-bunny-fix` is `ro,nosuid,nodev,noatime,…` per `findmnt -T …/qwen/gate-baselines`;
   `touch` there answers `Read-only file system`), so a lane can neither run the checkout nor write
   `gate-baselines/23cd3568d9….json`. The base is the train tip (`FIX-BASE` = `050/m0-train-54`,
