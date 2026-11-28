@@ -160,8 +160,16 @@ ControlResult wrap(const QJsonObject& args)
 	const QString id = channelIdOf(channel);
 	const int index = rack.chainCount();
 	const int selected = all ? index : Rack::Parallel;
+	const int selectedBefore = rack.selectedChain();
 	addWrappingChain(id, selected);
-	removeDevicesRecorded(target.chain, devices);
+	if (removeDevicesRecorded(target.chain, devices) < static_cast<int>(devices.size()))
+	{
+		// The journal would not record the removal, so the devices stayed: the chain made for them goes again and
+		// the selection returns, rather than a copy of the devices beside the originals (new-p22-93).
+		rack.removeChain(index);
+		rack.setSelectedChain(selectedBefore);
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the undo journal is not recording, so the devices were not wrapped"));
+	}
 	const QJsonArray ids = recreateDevices([id, index]() -> EffectChain* {
 		ControlResult unused;
 		Rack* current = resolveRack(id, &unused);

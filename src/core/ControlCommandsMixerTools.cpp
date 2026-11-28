@@ -476,9 +476,9 @@ ControlResult clean(const QJsonObject& args)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a bypassed device's state is too large to keep for an undo"));
 	}
-	removeDevicesRecorded(chainFinder(args), bypassed);
+	const int removed = removeDevicesRecorded(chainFinder(args), bypassed);
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("removed"), static_cast<int>(bypassed.size())}});
+	return ControlResult::success({{QStringLiteral("removed"), removed}});
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,

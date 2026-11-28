@@ -124,13 +124,14 @@ bool devicesRecordable(const std::vector<Effect*>& effects)
 		[](Effect* effect) { return controlEffectStateXml(effect).size() <= StructuralSnapshotLimit; });
 }
 
-void removeDevicesRecorded(EffectChain* chain, const std::vector<Effect*>& effects)
+int removeDevicesRecorded(EffectChain* chain, const std::vector<Effect*>& effects)
 {
-	removeDevicesRecorded(recordedChainFinder(chain), effects);
+	return removeDevicesRecorded(recordedChainFinder(chain), effects);
 }
 
-void removeDevicesRecorded(const std::function<EffectChain*()>& chainOf, const std::vector<Effect*>& effects)
+int removeDevicesRecorded(const std::function<EffectChain*()>& chainOf, const std::vector<Effect*>& effects)
 {
+	int removed = 0;
 	EffectChain* chain = chainOf();
 	for (auto it = effects.rbegin(); it != effects.rend() && chain != nullptr; ++it)
 	{
@@ -143,15 +144,22 @@ void removeDevicesRecorded(const std::function<EffectChain*()>& chainOf, const s
 		// The chain is found again on every run (review L10-L03-L02-1 #2): a rack chain an undo deleted
 		// and a redo made again is a new object.
 		auto holder = std::make_shared<QPointer<Effect>>(*it);
-		addStructuralUndoStep(
-			[chainOf, state, slot, holder]() {
-				if (EffectChain* current = chainOf()) { *holder = recreateEffectFromState(current, state, slot); }
-			},
-			[chainOf, holder, slot, plugin]() { removeRecordedEffect(chainOf(), *holder, slot, plugin); },
-			state.size());
+		// A step the journal refused is no inverse: a device taken out then could never come back, so it stays
+		// (new-p22-93). The journal's state does not change inside this loop, so the rest would be refused too.
+		if (!addStructuralUndoStep(
+				[chainOf, state, slot, holder]() {
+					if (EffectChain* current = chainOf()) { *holder = recreateEffectFromState(current, state, slot); }
+				},
+				[chainOf, holder, slot, plugin]() { removeRecordedEffect(chainOf(), *holder, slot, plugin); },
+				state.size()))
+		{
+			break;
+		}
 		chain->removeEffect(*it);
 		(*it)->deleteLater();
+		++removed;
 	}
+	return removed;
 }
 
 bool journalChainRemoval(const QString& channelId, int index, const QStringList& states, int selectedBefore)
