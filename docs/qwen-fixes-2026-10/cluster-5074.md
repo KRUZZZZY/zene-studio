@@ -38,13 +38,13 @@ and passes again once it is reverted.
   container is STORE`, used only by the `.mmpz` v2 container
   (`src/core/ProjectContainer.cpp:321`). `docs/DAWPROJECT-INTERCHANGE.md:127-130` states the
   split: "The writer stores, the reader also inflates. ... The container this build READS may
-  be STORE or DEFLATE (method 8)", and the `.mmpz` v2 container "shares the ZIP code but not
-  this contract".
+  be STORE or DEFLATE (method 8)", and `:169` adds that the `.mmpz` v2 container "shares the
+  ZIP code but not this contract".
 
 The earlier `SKIPPED-SCOPE` note quoted `docs/DAWPROJECT-INTERCHANGE.md:124` as narrowing the
 method to STORE. That text has been replaced: the same document now says the reader accepts
-DEFLATE and narrows only the `.mmpz` container (line 127 and the last paragraph of that
-section).
+DEFLATE and narrows only the `.mmpz` container (line 127 for the reader, line 169 for the
+`.mmpz` split).
 
 ## The regression test that proves it
 
@@ -184,7 +184,7 @@ lane without bypassing the bunny git guard, which I did not do; outside the jail
    (`include/DawProjectInterchange.h:435`, `allowDeflate = true`). The only sibling that
    deliberately differs is the `.mmpz` v2 container's strict reader
    (`DawProjectZipRead.cpp:604-608`, called from `ProjectContainer.cpp:321`); it stays
-   STORE-only by contract (`docs/DAWPROJECT-INTERCHANGE.md:127-130`) and is pinned by the
+   STORE-only by contract (`docs/DAWPROJECT-INTERCHANGE.md:127-130`, `:169`) and is pinned by the
    test's `theStrictReaderStoresOnly` slot, which passes in `test-2.log`.
 4. **No collateral damage.** The DAWproject/ProjectContainer family passes 6/6 after its
    binaries were built (`test-4.log`: `ProjectContainerTest`, `ProjectContainerEntriesTest`,
