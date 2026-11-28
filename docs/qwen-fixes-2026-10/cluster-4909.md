@@ -44,6 +44,11 @@ the command set and the result shape are unchanged, so no control command was ad
 - Old projects/saved data: load path (`Mixer.cpp:3153-3156`) untouched.
 - Unverified: TSan does not run on this box; the change is control-thread only, `refreshGroups()` is the same call the undo of vca.set_links makes.
 
+- Fails without the fix, passes with it: test-5.log EXIT 8 (fix reverted), test-6.log EXIT 0 (fix reapplied), see the table.
+- Seam: none needed; the test uses direct command calls and reads group state, no clocks or threads.
+- Complete: callers of `snapshotGroup`/`restoreGroup` are only `removeGroup` (`ControlCommandsVca.cpp` undo/redo lambdas); `vca.create` undo makes a default group so needs no extra fields.
+- Sibling commands: `vca.set_links` and `vca.set_parent` already restore through `apply()` (`ControlCommandsVcaNest.cpp:65`); `vca.assign` (also:true) is what produced the shared members `restoreGroup` now restores; `vca.create`, `vca.rename`, `vca.set_gain`, `vca.set_mute`, `vca.list`, `vca.get_state`, `vca.color_members` and the `vca.edit_*` commands do not use `GroupSnapshot` and are unchanged. All 9 `Vca` ctests pass (test-4.log).
+
 ## Other findings
 
 - `restoreGroup` does not touch other groups whose `parentId` pointed at the removed group; they keep the id, which re-links on undo (so the fix covers it) but dangle while the group is gone. Not changed here.
