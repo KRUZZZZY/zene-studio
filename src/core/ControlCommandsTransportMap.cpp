@@ -44,6 +44,8 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <limits>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -519,7 +521,25 @@ void registerSetActiveCommand(ControlRegistry& registry)
 //! ED-151 (0.5.0 L05): a tempo event per hit of a free performance - each kept transient is 'beats'
 //! beats after the one before, so the map's bars land on the playing. Hits closer than a 300 BPM
 //! sixteenth are taken as one.
-std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
+//!
+//! BUG new-p15-33: the offset was added to the clip's first tick in tick_t. That first tick is a
+//! timeline position a project file chooses (`pos` -> SampleClip::loadSettings ->
+//! Clip::movePosition, which clamps at zero only), and a saved clip can put it near tick_t's
+//! maximum: the sum then wrapped, which is undefined behaviour and left a negative tick that only
+//! TempoMap::validEvent() happened to reject. The tick is computed in 64-bit now and a mapping that
+//! would leave the range is refused by name, before anything is written.
+bool beatMapTick(tick_t first, std::size_t index, int beats, int beatTicks, tick_t* out)
+{
+	const qint64 tick = static_cast<qint64>(first) + static_cast<qint64>(index) * beats * beatTicks;
+	if (tick < 0 || tick > static_cast<qint64>(std::numeric_limits<tick_t>::max())) { return false; }
+	*out = static_cast<tick_t>(tick);
+	return true;
+}
+
+//! Fill @a events with the beat map of @a clip's performance; false - and @a events left empty -
+//! when a generated tick is outside the range the map can carry (beatMapTick). True with an empty
+//! @a events when the audio holds fewer than two hits.
+bool beatMapEvents(SampleClip& clip, int beats, std::vector<TempoMapEvent>& events)
 {
 	const double rate = std::max(1, clip.sample().sampleRate());
 	std::vector<f_cnt_t> hits;
@@ -527,20 +547,24 @@ std::vector<TempoMapEvent> beatMapEvents(SampleClip& clip, int beats)
 	{
 		if (hits.empty() || (frame - hits.back()) / rate >= 0.05) { hits.push_back(frame); }
 	}
-	std::vector<TempoMapEvent> events;
-	if (hits.size() < 2) { return events; }
+	events.clear();
+	if (hits.size() < 2) { return true; }
 	const tick_t first = clip.timelinePosAt(hits.front()).getTicks();
 	const int beatTicks = DefaultTicksPerBar / std::max(1, Engine::getSong()->getTimeSigModel().getDenominator());
 	for (std::size_t i = 0; i + 1 < hits.size() && events.size() + 1 < static_cast<std::size_t>(TempoMap::MaxEvents); ++i)
 	{
 		const double seconds = (hits[i + 1] - hits[i]) / rate;
 		TempoMapEvent event;
-		event.tick = first + static_cast<tick_t>(i) * beats * beatTicks;
+		if (!beatMapTick(first, i, beats, beatTicks, &event.tick))
+		{
+			events.clear();
+			return false;
+		}
 		event.hasTempo = true;
 		event.tempo = std::clamp(static_cast<int>(std::lround(60.0 * beats / seconds)), TempoMapMinTempo, TempoMapMaxTempo);
 		events.push_back(event);
 	}
-	return events;
+	return true;
 }
 
 void registerFromClipCommand(ControlRegistry& registry)
@@ -563,7 +587,13 @@ void registerFromClipCommand(ControlRegistry& registry)
 		if (!control::resolveClip(args.value(QStringLiteral("clip")).toString(), &ref, &error)) { return error; }
 		auto* sample = dynamic_cast<SampleClip*>(ref.clip);
 		if (sample == nullptr) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("beat mapping reads a sample clip")); }
-		const std::vector<TempoMapEvent> events = beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1));
+		std::vector<TempoMapEvent> events;
+		if (!beatMapEvents(*sample, args.value(QStringLiteral("beats")).toInt(1), events))
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("the beat map would run past the last tick the tempo map can carry (%1)")
+					.arg(static_cast<qint64>(std::numeric_limits<tick_t>::max())));
+		}
 		if (events.empty()) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("fewer than two hits in the clip's audio")); }
 		Song* song = Engine::getSong();
 		const TempoMap before = song->tempoMap().map();
