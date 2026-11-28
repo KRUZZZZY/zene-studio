@@ -130,8 +130,8 @@ proof.
   (`fix-reverted-guard.patch`) and rebuilding gives `test-8-final-red.log` EXIT=1 at
   `ControlModulatorCommandsTest.cpp:551`; restoring them gives `test-9-restored-final.log` EXIT=0. The
   rate/phase half is proved the same way against `ModulationLayer.cpp:406` (`test-4-red-rate.log` EXIT=1
-  at `:529`, then restored EXIT=0). No product file is left modified: `git status --porcelain` shows only
-  the test and this report.
+  at `:529`, then restored EXIT=0). No product file is left modified: the commit that carries this
+  report leaves `git status --porcelain` empty (`submit-2.log`, `GITSTATUS_DONE` with nothing above it).
 - Deterministic: the two methods call `ControlRegistry::instance()->invoke()` synchronously and read the
   layer and runtime back; the only inputs are `std::numeric_limits<double>::quiet_NaN()` and the fixed
   fixture values (depth 0.25). No sleeps, no wall-clock reads, no threads, no ordering assumptions.
