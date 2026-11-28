@@ -522,15 +522,12 @@ bool TakeLaneModel::span(int* beginTick, int* endTick) const
 
 bool TakeLaneModel::resolve(int tick, int* laneIndex, int* sourceOffset) const
 {
-	for (const TakeLaneSegment& seg : m_segments)
-	{
-		if (tick < seg.beginTick) { break; }
-		if (tick >= seg.endTick) { continue; }
-		if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
-		if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
-		return true;
-	}
-	return false;
+	const int index = segmentIndexAt(tick);
+	if (index < 0) { return false; }
+	const TakeLaneSegment& seg = m_segments[static_cast<std::size_t>(index)];
+	if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
+	if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
+	return true;
 }
 
 

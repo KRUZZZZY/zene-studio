@@ -247,6 +247,10 @@ public:
 	//! not cover it (there is no "default lane" answer: an uncovered tick is
 	//! simply not comped).
 	bool resolve(int tick, int* laneIndex, int* sourceOffset) const;
+	//! The index in segments() of the segment resolve() answers \p tick with: the first one, in order, that starts at
+	//! or before \p tick and ends after it; -1 when none covers it. Reads only (render path: InstrumentTrack::compPlays).
+	//! \p probes, when given, receives how many lookup steps it took - the test seam for the lookup's bound.
+	int segmentIndexAt(int tick, int* probes = nullptr) const;
 
 	/*! The take the composite would read at \p tick: the clip on the resolved
 	 *  lane whose own range covers \p tick AND the slipped tick, plus its source

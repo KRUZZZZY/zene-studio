@@ -764,6 +764,7 @@ docs/qwen-fixes-2026-10/sol-train-29-file-length.md
 plugins/Vst3Effect/Vst3HostParameters.cpp
 src/core/ControlRegistryShutdown.cpp
 src/core/TakeLanePersistence.cpp
+src/core/TakeLaneLookup.cpp
 src/wasm/WasmSandboxInternals.h
 src/wasm/WasmSandboxModules.cpp
 tests/src/core/ArrangeToolsTestParts1.h
