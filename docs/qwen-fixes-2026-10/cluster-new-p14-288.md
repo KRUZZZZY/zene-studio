@@ -126,6 +126,32 @@ passed.
 
 ## Self-check
 
+Answers to the completion check's questions (`24-submit-check.log`):
+
+- **The test fails with the product change reverted and passes with it.** Yes. Reverted: `git apply -R
+  logs/fix.patch` EXIT 0, build EXIT 0, `ctest -R ScriptClockTest` EXIT 8
+  (`06-test-reverted.log`: `'runs < demand' returned FALSE`, `ScriptClockTest.cpp(629)`). Re-applied: `git
+  apply logs/fix.patch` EXIT 0, build EXIT 0, `ctest -R ScriptClockTest` EXIT 0 (`08-test-reapplied.log`).
+- **The test is deterministic.** Yes. It uses no sleeps, no wall clock and no threads of its own. The values
+  are injected: the play head is moved directly with `Song::setPlayPos` by exactly `CrossCap × ticksPerBar`,
+  and the test calls `ScriptClock::pollOnce()` itself rather than waiting for the QTimer. The work per fire
+  is a fixed Lua loop (`for i = 1, 4000000 do end`), whose instruction count is exact. The one interaction
+  with another thread is the script worker, and `runOnWorker` joins it before returning.
+- **The fix is at the cause and complete.** Yes; see "Callers and siblings" below. The bound lives in the
+  only loop that dispatches hook runs (`runEntry`, reached only from `fireHook` ← `pollOnce`). Both
+  `recordRunMemory` call sites were checked.
+- **No collateral damage.** Saved data and projects are not involved, because schedules are not persisted.
+  The added limit does not reject callers that legitimately exceed it: the first fire of every poll always
+  runs with the schedule's full budget, as the test's guard half shows with an 11M-instruction fire against
+  the 10M poll budget. `script.run` and every other `runString` caller are outside the poll and unaffected.
+  Aggregate counters and the command description are unchanged.
+- **ALREADY-FIXED or FALSE-POSITIVE:** does not apply. The verdict is FIXED.
+- **Gates row FAIL:** `feature_check.py` cannot run in this session, because the lane guard refuses its
+  baseline `git checkout` (`14-feature-check.log`). Every gate script it wraps was run directly; results are
+  in the Gates section above. Seven gates passed. The complexity gate could not run because lizard is
+  missing, and I counted CCN by hand instead. I did not edit the gate wrapper and did not run the refused
+  command another way.
+
 - **Verdict with evidence:** REAL. Pre-fix code is cited above, and the RED run (02, 06) shows 16 runs in
   one poll.
 - **Test fails without the fix and passes with it:** 06 EXIT 8 and 08 EXIT 0, both with the same test file.
