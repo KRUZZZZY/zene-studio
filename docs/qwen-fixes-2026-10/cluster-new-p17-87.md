@@ -165,3 +165,73 @@ complexity gate was given the tool from a `pip install --target <log folder>/too
   invocations abort (exit 134) instead of printing their message. The reported finding
   names only the four file utilities, and changing that ordering would change error
   reporting for every option, so it is left as it is and recorded here.
+
+## Self-check
+
+Answers to the `submit_check.py` ASK items, each with the evidence above.
+
+* **The regression test FAILS with the product change reverted and PASSES with it.**
+  Reverted: `git diff -- src/core/main.cpp > logs/fix.patch` (exit 0) →
+  `git apply -R logs/fix.patch` (exit 0) → rebuild (`build-5.log`, `BUILD_EXIT=0`) →
+  `cd build/tests && ctest -R FileVerbsHeadless --output-on-failure` (`test-7.log`,
+  `RED_EXIT=8`; the five `headless:` cases fail with `exit -6`, the two controls pass).
+  Restored: `git apply logs/fix.patch` (exit 0) → rebuild (`build-6.log`,
+  `BUILD_EXIT=0`) → `ctest -R "FileVerbsHeadless|MmpzV2CliRefusal"` (`test-8.log`,
+  `GREEN_EXIT=0`, 2/2 passed). An earlier round with the same patch produced the same
+  pair (`test-4.log` `RED_EXIT=8` without it, `test-5.log` `GREEN_EXIT=0` with it).
+  The manifest's red/green exits are those runs.
+* **The test is deterministic.** No sleep, no wall-clock budget, no thread, no clock
+  read. The seam is one environment value the test sets itself —
+  `QT_QPA_PLATFORM=zene-no-such-platform`, a platform name no Qt build has, which Qt
+  refuses deterministically in `createPlatformIntegration()` (the control case proves
+  it is fatal: `CONTROL: the unavailable platform stops a GUI start`). Fixtures are
+  written by the test (a fixed document, a fixed `qCompress` frame), every assertion is
+  on the process's exit code or its exact bytes, and each run gets its own directory,
+  `HOME` and XDG config/data roots. The only bound is a 60 s per-verb timeout against a
+  hung binary, never a wait the result depends on.
+* **The fix is at the cause and complete.** The cause is the first argument pass not
+  knowing the four verbs, so `coreOnly` stayed false and `gui::MainApplication`
+  (`src/core/main.cpp:778-780`) was constructed for a run that never needs it. The four
+  siblings — `dump`, `compress`, `upgrade`, `makebundle` — are all recognised in the
+  same one branch (`:587-602`), with the same spellings the second pass accepts
+  (`dump`/`--dump`/`-d`, `compress`/`--compress`, `upgrade`/`--upgrade`/`-u`,
+  `makebundle`). The second pass is untouched: it is still the parser of record, so
+  every action's operands, messages and refusals are unchanged, and no value is
+  consumed twice. The other path into the same decision — an operand that reads like a
+  verb — is covered by `src/core/main.cpp:603-620` (values of every value-taking option
+  stepped over) and by the `CONTROL: a value named like a verb stays a value` case.
+  Every other command's application decision is byte-for-byte the old one: options with
+  values are stepped over, and options without values fall through exactly as before.
+* **No collateral damage.** The load/save path is untouched: the four verbs run the
+  same code in the same order, with the same exit codes and the same bytes as the
+  `wide platform` control cases show (the pre-change behaviour, which still passes).
+  `MmpzV2CliRefusal` — the suite that pins v1/v2 detection, the missing-input refusals
+  and the `--tail-bars` scope — passes unchanged (`test-8.log`), and so do the
+  `dump refuses a missing input` / `writes no document` cases on both platforms. No new
+  limit or check was introduced, so no other caller can be rejected by one. `git
+  status` is clean after the commit.
+* **ALREADY-FIXED / FALSE-POSITIVE row: not applicable.** The verdict is FIXED, decided
+  on the code (`src/core/main.cpp:484,587-602,778-780`) and on the measured abort.
+
+## Self-check: the `gates (feature_check.py)` FAIL
+
+`python3 …/feature_check.py <worktree>` exits 1 before printing its table, because it
+cannot build its base-comparison listing: its cache directory is read-only in this
+session and the lane guard refuses the checkout it needs —
+
+    $ touch …/qwen/gate-baselines/.probe-write
+    touch: cannot touch '…/gate-baselines/.probe-write': Read-only file system
+    TOUCH_EXIT=1
+    $ python3 …/feature_check.py <worktree>        # logs/gates-1.log
+    bunny-guard: 'git -C …/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…'
+    is not allowed in a Bunny lane (AGENTS.md rules …)
+    GATES_EXIT=1
+
+That is a session limitation, not a gate finding: run individually from the worktree,
+all eight gates the orchestrator runs exit 0 (table above: fork-sources, all-sources,
+no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity,
+file-length). The two ratchet gates print no `REGRESSION:` line at all in this tree
+(`gate-complexity.log`: `PASS (check mode: no regressions; baseline not written)`;
+`gate-file-length.log`: `PASS (check mode: no regressions…)`), so the row that needs the
+base listing has nothing to subtract and is green by the gates' own output. No gate,
+baseline or ratchet file was edited.
