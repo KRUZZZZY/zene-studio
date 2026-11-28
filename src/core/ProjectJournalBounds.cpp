@@ -124,6 +124,27 @@ int ProjectJournal::retainedStepsFrom(quint64 serial) const
 
 
 
+quint64 ProjectJournal::topStepOrigin() const
+{
+	return m_undoCheckPoints.isEmpty() ? 0 : m_undoCheckPoints.last().originSerial();
+}
+
+
+
+
+bool ProjectJournal::holdsOrigin( quint64 origin ) const
+{
+	if( origin == 0 ) { return false; }
+	for( const CheckPoint & step : m_undoCheckPoints )
+	{
+		if( step.originSerial() == origin ) { return true; }
+	}
+	return false;
+}
+
+
+
+
 quint64 ProjectJournal::oldestStepSerial() const
 {
 	// An empty stack reports the NEXT serial to be issued: every already-issued

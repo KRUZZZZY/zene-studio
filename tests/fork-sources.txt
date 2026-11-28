@@ -4242,3 +4242,5 @@ rune/ci/summarize.py
 rune/ci/window_check.py
 rune/fetch-rune.sh
 .github/workflows/rune.yml
+# Q050-520 (2026-11-28): the clip-move undo regressions (fork-NEW).
+tests/src/core/ClipMoveUndoTest.cpp

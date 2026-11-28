@@ -2920,6 +2920,7 @@ tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipLinkPersistenceTest.cpp
 tests/src/core/ClipLinkTest.cpp
 tests/src/core/ClipLinkTestSupport.h
+tests/src/core/ClipMoveUndoTest.cpp
 tests/src/core/ClipOffsetFadePairTest.cpp
 tests/src/core/ClipOffsetFadeTest.cpp
 tests/src/core/ClipPolarityTest.cpp
