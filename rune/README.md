@@ -54,7 +54,7 @@ arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/s
 waveforms, `app/src/wave_tests.rs`; 1 frame-cost measurement, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 4
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs` and the two in `real_arrange_tests.rs`).
-The 11 real-engine tests only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+The 12 real-engine tests (the 7 link tests, one in `link_tests.rs` and these 4) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
 unix-socket tests compile to one test each that prints why it was skipped: 70 tests.
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
