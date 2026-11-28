@@ -37,3 +37,8 @@ None.
 - No product code or test changed; no skips added; no new functions; no control commands added.
 
 Delegation: Haiku built LibraryBrowserTest and ran its ctest (both EXIT=0); I read the logs and the code myself.
+- Red without the fix / green with it: no fix made here. Green EXIT=0 seen this session; the red (8 failures pre-fix) is claimed only by commit 1064e85d26's message and is unverified by me.
+- Determinism: the test uses fixed tick values (2^28, 2^28-1, INT32_MAX) and a temp dir; no timing, sleeps or threads.
+- Cause and completeness: the only encoder is `putVarLen` (`ControlCommandsLibraryClips.cpp:91`); all four call sites checked (`:150`, `:156`, `:166`; definition `:91`). The delta of the first event is from tick 0, covered by the test.
+- Collateral: no change in this session. The existing cap rejects only deltas an SMF cannot hold; nothing else calls it.
+- ALREADY-FIXED evidence: `src/core/ControlCommandsLibraryClips.cpp:88,93,156,196`, commit 1064e85d26 (ancestor of HEAD).
