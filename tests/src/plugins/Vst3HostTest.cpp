@@ -183,7 +183,6 @@ public:
 	FrameProbeView m_view;
 };
 
-#if SMTG_OS_LINUX
 //! A stand-in timer handler: it counts the onTimer() calls the run loop delivers to it.
 class TimerProbeHandler : public Steinberg::Linux::ITimerHandler
 {
@@ -199,7 +198,6 @@ public:
 
 	int ticks = 0;
 };
-#endif
 
 //! The queue @a changes holds for parameter @a id, or nullptr.
 auto queueFor(Steinberg::Vst::IParameterChanges& changes, Steinberg::Vst::ParamID id) -> Steinberg::Vst::IParamValueQueue*
@@ -747,9 +745,6 @@ void Vst3HostTest::testEditorFrameRefusesANullOutPointer()
  *  A period the run loop cannot honour is refused instead, and no handler is kept. */
 void Vst3HostTest::testEditorTimerPeriodPastQtsSignedIntervalIsRefused()
 {
-#if !SMTG_OS_LINUX
-	QSKIP("Linux::IRunLoop is the Linux run loop, and the SDK declares it only for Linux");
-#else
 	FrameProbeController controller;
 	Vst3EditorSession session(&controller);
 	session.setWindowSystem(PluginWindowSystem::X11);
@@ -757,9 +752,13 @@ void Vst3HostTest::testEditorTimerPeriodPastQtsSignedIntervalIsRefused()
 	QVERIFY2(session.open(reinterpret_cast<void*>(1), &error), qPrintable(error));
 	Steinberg::IPlugFrame* frame = controller.m_view.frame();
 	QVERIFY(frame != nullptr);
+	// The run loop is asked for by its UID, spelled here for the reason Vst3EditorSession.cpp
+	// spells it: the SDK declares Linux::IRunLoop on every platform but defines its ::iid only
+	// when it builds for Linux (public.sdk/source/common/commoniids.cpp), so naming it would not
+	// link elsewhere. The interface itself is what an editor asks the frame for.
+	const Steinberg::TUID runLoopIid = INLINE_UID(0x18C35366, 0x97764F1A, 0x9C5B8385, 0x7A871389);
 	Steinberg::Linux::IRunLoop* loop = nullptr;
-	QCOMPARE(frame->queryInterface(Steinberg::Linux::IRunLoop::iid, reinterpret_cast<void**>(&loop)),
-		Steinberg::kResultOk);
+	QCOMPARE(frame->queryInterface(runLoopIid, reinterpret_cast<void**>(&loop)), Steinberg::kResultOk);
 	QVERIFY(loop != nullptr);
 
 	TimerProbeHandler handler;
@@ -782,7 +781,6 @@ void Vst3HostTest::testEditorTimerPeriodPastQtsSignedIntervalIsRefused()
 
 	loop->release();
 	session.close();
-#endif
 }
 
 /*! Luna cluster 3625: a plug-in or a caller that reports a value with no

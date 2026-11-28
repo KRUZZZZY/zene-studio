@@ -15,6 +15,26 @@ spin on the GUI thread while the host had answered `true` and handed out a timer
 The host now refuses a period it cannot honour, and the VST3 adapter no longer shortens a
 `uint64` SDK interval into that range.
 
+## Round 2: the skip the external check refused
+
+The external check sent round 1 back for one reason: the new VST3 test added a
+`QSKIP` on platforms other than Linux, which it reads as a weakened test. It was right to:
+the skip was unnecessary, and it is gone.
+
+- The SDK this tree builds against (`build/vst3sdk`, v3.8.1) declares `namespace Linux`
+  unconditionally - `pluginterfaces/gui/iplugview.h:222` through `:293`, with no
+  `#if SMTG_OS_LINUX` anywhere in that header (checked this session). Only the *iid
+  definitions* are Linux-only (`public.sdk/source/common/commoniids.cpp`, `#if SMTG_OS_LINUX`).
+  So `Linux::IRunLoop` and `Linux::ITimerHandler` exist on every platform, and the
+  session's own `HostPlugFrame : public IPlugFrame, public Linux::IRunLoop`
+  (`plugins/Vst3Effect/Vst3EditorSession.cpp:75`) is compiled everywhere.
+- The test therefore needs no platform guard at all: it asks the frame for the run loop
+  with the UID spelled inline, exactly as `Vst3EditorSession.cpp:46-49` does for the same
+  reason, and asserts the same two refusals and the same accepted boundary. Both `#if`
+  blocks and the `QSKIP` are removed; the test runs and asserts on every platform.
+- No other test line was removed or relaxed: the net test diff against the base adds 93
+  lines and contains no `QSKIP`, `QEXPECT_FAIL` or platform guard at all.
+
 ## Evidence (file:line, read this session)
 
 - The bug, at exactly the finding's line:
@@ -76,7 +96,7 @@ the handler).
 | exhaustion | a refusal consumes no timer id (`m_nextTimerId` untouched: next id is 1) | assertion in the core test |
 | reconfiguration | `0 ms` still clamps to 1 ms (unchanged, documented "at least 1"); an accepted timer still unregisters (`unregisterTimer` true, count back to 0) | unchanged code path + the new tests' `unregisterTimer` assertions |
 | audio thread | none touched: `registerTimer` is GUI-thread only (`include/PluginEditorHost.h:38-46`); no allocation, lock, wait or log added to any render path | by inspection of the three hunks |
-| platforms | no new Qt API; the ceiling is `std::numeric_limits<int>::max()`, true for Qt 5 and 6, MSVC and GCC; the VST3 hunk is inside the existing `SMTG_OS_LINUX` region and the new test is compiled out elsewhere (`QSKIP`) | build of `zene`, `vst3effect`, `clapeffect`, 6 test targets |
+| platforms | no new Qt API; the ceiling is `std::numeric_limits<int>::max()`, true for Qt 5 and 6, MSVC and GCC; the VST3 hunk is plain C++ inside the adapter, and the new VST3 test runs on every platform - it names the run loop by UID, not by the Linux-only `::iid` (round 2, no `QSKIP`) | build of `zene`, `vst3effect`, `clapeffect`, 6 test targets |
 
 ## Commands and exit codes
 
@@ -106,6 +126,20 @@ Builds and tests ran with `-j4`; ctest from `build/tests`. Logs:
 | gate 7 file-length | `bash tests/file-length-gate.sh --check` | 0 | `gate-file-length.log` (0 REGRESSION lines) |
 | committed state | `cmake --build build --target zene PluginEditorHostTest Vst3HostTest -j 4`, then `ctest -R '^(PluginEditorHostTest\|Vst3HostTest)$'` | 0, 0 | `build-7-head.log`, `test-7-head.log` (2/2 passed at commit `5d43134e41`) |
 
+Round 2 (the reworked test, `.../runs/5218.r2/logs/`):
+
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| rework build | `cmake --build build --target Vst3HostTest -j 4` | 0 | `build-1-rework.log` |
+| rework run (test passes with the fix, no skip) | `ctest -R '^Vst3HostTest$' --output-on-failure` | 0 | `test-1-rework.log` |
+| 4b: product patch saved | `git diff $(git merge-base HEAD $(cat .../qwen/FIX-BASE)) -- include/PluginEditorHost.h src/core/PluginEditorHost.cpp plugins/Vst3Effect/Vst3EditorSession.cpp > .../fix.patch` | 0 | 64 lines |
+| 4b: patch reversed | `git apply -R .../fix.patch` | 0 | - |
+| 4b: rebuild without the fix, then run (must fail) | `cmake --build build --target PluginEditorHostTest Vst3HostTest -j 4`; `ctest -R '^(PluginEditorHostTest\|Vst3HostTest)$'` | 0; 8 | `build-2-red-reverted.log`, `test-2-red-reverted.log` (0 skipped) |
+| 4b: patch restored | `git apply .../fix.patch` | 0 | - |
+| 4b: rebuild with the fix, then run (must pass) | `cmake --build build --target PluginEditorHostTest Vst3HostTest -j 4`; `ctest -R '^(PluginEditorHostTest\|Vst3HostTest\|Vst3ChunkProbeTest\|ClapHostTest)$'` | 0; 0 | `build-3-green.log`, `test-3-green.log` (4/4) |
+| gate (composite) | `python3 .../qwen/feature_check.py <worktree>` | 1 | `gate-feature-check.log` - still the guard-blocked baseline step, see Self-check 6 |
+| gates 1-7 run individually | the same eight scripts as above, with `lizard` in a scratch venv on `PATH` | 0 each | `gate-simple.log`, `gate-*.log` (0 REGRESSION lines in both ratchets) |
+
 The failing runs, quoted from the logs:
 
 ```
@@ -128,17 +162,18 @@ construction, not by timing.
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it.**
-   Reverted (`git apply -R fix.patch`, EXIT 0; rebuild EXIT 0): `ctest -R
-   '^(PluginEditorHostTest|Vst3HostTest)$'` EXIT 8, both tests fail
-   (`test-4-red-reverted.log`). Restored (`git apply fix.patch`, EXIT 0; rebuild EXIT 0):
-   same command EXIT 0 (`test-5-green-reapplied.log`). The original RED runs before any
-   product change also failed: EXIT 8 each (`test-1-red-editorhost.log`,
-   `test-2-red-vst3host.log`).
+   Round 2, on the final test (the one without the skip): reverted (`git apply -R
+   fix.patch`, EXIT 0; rebuild EXIT 0) `ctest -R '^(PluginEditorHostTest|Vst3HostTest)$'`
+   EXIT 8 - both tests fail, `Totals: 5 passed, 1 failed` and `25 passed, 1 failed`, 0
+   skipped (`test-2-red-reverted.log`). Restored (`git apply fix.patch`, EXIT 0; rebuild
+   EXIT 0) the same run EXIT 0, 4/4 passed (`test-3-green.log`). Round 1 produced the same
+   two directions before the rework (`test-1-red-editorhost.log`, `test-2-red-vst3host.log`,
+   `test-4-red-reverted.log`, `test-5-green-reapplied.log`).
 2. **The test is deterministic.** No injected timestamps are needed: the seam is the
    host's own contract - the bool it returns, the id it writes, and `timerCount()`. The
    tests call `registerTimer`/`unregisterTimer` and inspect that state; no timer is waited
    for or raced against (`tests/src/core/PluginEditorHostTest.cpp:140-158`,
-   `tests/src/plugins/Vst3HostTest.cpp:748-791`).
+   `tests/src/plugins/Vst3HostTest.cpp:746-786`).
 3. **The fix is at the cause and complete.** Cause: the narrowing cast at
    `src/core/PluginEditorHost.cpp:141`. Checked every caller of
    `PluginEditorHost::registerTimer` (only two exist: `plugins/Vst3Effect/Vst3EditorSession.cpp:118`
@@ -164,14 +199,23 @@ construction, not by timing.
    (`gate-feature-check.log`), because its baseline cache for this base commit does not
    exist yet and computing it needs a `git checkout`. Not worked around. The eight gates
    it wraps were run individually in this worktree instead: all EXIT 0, with zero
-   REGRESSION lines from the complexity and file-length ratchets (`gate-simple.log`,
-   `gate-complexity-2.log`, `gate-file-length.log`). `lizard`, the complexity gate's
+   REGRESSION lines from the complexity and file-length ratchets
+   (`.../runs/5218.r2/logs/gate-simple.log`, `gate-complexity.log`, `gate-file-length.log`;
+   the round-1 run is `.../runs/5218.r1/logs/`). `lizard`, the complexity gate's
    documented tool, is not installed on this box (`complexity-gate: lizard is not
-   installed`, EXIT 2); I installed it into a throwaway venv inside this run's log folder
-   and put it on `PATH` for that one run - the system Python was not modified.
+   installed`, EXIT 2); I installed it into a throwaway venv inside the run's log folder
+   and put it on `PATH` for that one run - the system Python was not modified, and the
+   venv is deleted.
 7. **Realtime / undo / commands**: the changed functions are GUI-thread run-loop code, not
    audio-path code; nothing allocates, frees, locks, waits or logs on the render path, and
    no control command, snapshot or undo class changed.
+8. **The round-2 send-back (a skip added by my new test) is answered.** The `QSKIP` and its
+   two `#if` blocks are removed from `tests/src/plugins/Vst3HostTest.cpp`; the test asserts
+   the same two refusals and the same accepted boundary on every platform, obtaining the
+   run loop by its UID (as `plugins/Vst3Effect/Vst3EditorSession.cpp:46-49` does, because
+   only the SDK's iid definitions are Linux-only). The base-to-HEAD test diff adds 93 lines
+   and contains no `QSKIP`, `QEXPECT_FAIL`, `SMTG_OS_LINUX` or `Q_OS_` line - checked in
+   this session by filtering the diff. The RED run of the final test reports `0 skipped`.
 
 ## Completion check
 
