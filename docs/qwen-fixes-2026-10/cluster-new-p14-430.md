@@ -51,7 +51,7 @@ At the cause: the layout is told which tone is the root instead of guessing it f
 - `src/core/ChordProgression.cpp:483-492` — `layOutChord`'s `Broken` branch passes the named root.
 - `include/ChordProgression.h:170-187` — `layOutChord` gains a trailing `int rootKey = -1`
   ("the lowest tone"), and the `broken` contract is written down next to the declaration.
-- `src/core/ChordProgression.cpp:537-546` — `generateNotes` hands the voiced root over with the
+- `src/core/ChordProgression.cpp:537-547` — `generateNotes` hands the voiced root over with the
   voices.
 
 Siblings and callers checked:
@@ -203,6 +203,10 @@ EXIT=0
   exact commit: `PASS` on all eight rows, EXIT 0 (`gate-3.log`; per-gate logs in
   `<logs>/feature-check-final/`). Nothing under `gate-baselines/` was written or changed, and no
   limit, threshold or ratchet file was touched.
+- **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE**, so the last ask does not apply: the
+  defect is shown by the code at `src/core/ChordProgression.cpp:444-451` (HEAD before the change,
+  holding `keys[0]`) against the contract at `docs/CHORD-TRACK.md:98-99` and
+  `include/ChordProgression.h:77`, and by the reproduced `test-1.log` failure quoted above.
 - **Not applicable here:** no GUI file, command id or reversibility class changed, so no
   ControlCommandsSnapshot canary, manual page or GUI-harness screenshot is due; no
   `src/core/Song*`, `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` file was
