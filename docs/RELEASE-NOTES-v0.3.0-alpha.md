@@ -1149,8 +1149,10 @@ after merging `050/m0-train-26`, 2026-11-12): `record.midi_capture_commit` adds 
 
 **Q050-521** (the Rune link's control-surface gaps, 2026-11-28): `transport.loop_set` and `clip.rename` add two `true_inverse` rows (a Timeline and a Clip journal checkpoint) and `transport.loop_get` and `clip.get_state` two `not_mutating` rows - `rows=952 true_inverse=470 snapshot=42 irreversible=25 not_mutating=415` in the block's reference configuration. This lane's build has the wasm sandbox off, so it measures 943 rows = 469 + 39 + 25 + 410, the published block less the nine `wasm.*` rows.
 
+**Q050-523** (the waveform lane, 2026-11-28): `sample.peaks`, `sample.read` and `sample.release` add three `not_mutating` rows (they read a clip's buffer or a file; the peak pyramid cache is derived memory and a handle file lives in the instance's private temporary directory) - `rows=956 true_inverse=470 snapshot=42 irreversible=25 not_mutating=419` in the block's reference configuration.
+
 <!-- A16-HISTOGRAM-BEGIN
-     measured: rows=953 true_inverse=470 snapshot=42 irreversible=25 not_mutating=416
+     measured: rows=956 true_inverse=470 snapshot=42 irreversible=25 not_mutating=419
      configuration: telemetry.status wasm.load session.get_state stem.get_state app.update_check_get
      option telemetry.status rows=2 not_mutating=2
      option wasm.load rows=9 true_inverse=1 snapshot=3 not_mutating=5

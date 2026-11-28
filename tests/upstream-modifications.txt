@@ -6262,3 +6262,9 @@ include/ProjectJournal.h	Q050-520 (2026-11-28): additive - CheckPoint::origin (t
 src/core/CMakeLists.txt	Q050-520 (2026-11-28): registers core/ControlChangeReport.cpp.
 tests/CMakeLists.txt	Q050-520 (2026-11-28): registers src/core/ClipMoveUndoTest.cpp (the clip-move undo regressions).
 tests/CMakeLists.txt	Q050-520 (2026-11-28): registers the ControlChangeReport socket test (reply/event change reports).
+src/core/CMakeLists.txt	Q050-523 (2026-11-28): registers core/ControlCommandsSampleWaveform.cpp, core/ControlSampleWaveform.cpp, core/WaveformHandles.cpp, core/WaveformPeaks.cpp and core/WaveformPyramids.cpp.
+tests/CMakeLists.txt	Q050-523 (2026-11-28): registers src/core/WaveformPeaksTest.cpp and the ControlSamplePeaks socket test (RUN_SERIAL: it asserts latencies).
+include/ControlRegistryGroups.h	Q050-523 (2026-11-28): declares registerSampleWaveformCommands (sample.peaks / read / release). One declaration and its comment; no existing declaration, group or id changes.
+src/core/ControlRegistryRegistrations.cpp	Q050-523 (2026-11-28): one call to registerSampleWaveformCommands beside registerSampleStereoCommands. Registration only; no existing call, order or id changes.
+README.md	Q050-523 (2026-11-28): the command-count canary 944 -> 947 ids (sample.peaks, sample.read, sample.release).
+docs/RELEASE-NOTES-v0.3.0-alpha.md	Q050-523 (2026-11-28): the A16 histogram block re-taken (+3 not_mutating rows) with its one-line note.

@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T19:17:33Z",
+  "captured_at": "2026-11-28T19:47:42Z",
   "commands": [
     {
       "args_schema": {
@@ -30719,6 +30719,396 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "buckets": {
+            "maximum": 8192,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "channels": {
+            "enum": [
+              "mix",
+              "split"
+            ],
+            "type": "string"
+          },
+          "clip": {
+            "type": "string"
+          },
+          "encoding": {
+            "enum": [
+              "auto",
+              "json",
+              "base64",
+              "file"
+            ],
+            "type": "string"
+          },
+          "end_frame": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "start_frame": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "buckets"
+        ],
+        "type": "object"
+      },
+      "description": "Waveform peaks at any zoom: min/max per bucket over the SOURCE frame range [start_frame, end_frame) of an audio clip's buffer ('clip'; default range: the frames the clip sounds, 'audible') or a file ('path'; default: all of it). 'buckets' 1..8192; a range with fewer frames than buckets answers one bucket per frame ('one_bucket_per_frame'), never invented data. The range is clamped to the source and reported as applied, with the clip-to-source mapping (window, audible, reversed, position_ticks, frames_per_tick, lead_frames, warped). Values are float32 per bucket per channel (channels 'mix' = (L+R)/2, or 'split' = left, right), min then max: 'values' (encoding json), little-endian bytes as 'base64', or a 'handle' file (encoding file; free it with sample.release). Ranges up to 524288 frames are scanned; a wider one is answered from a peak pyramid built once on a worker: until it is built the reply is status 'building' with the task.list 'task'. Read only.",
+      "group": "sample",
+      "id": "sample.peaks",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "audible": {
+            "type": "object"
+          },
+          "base64": {
+            "type": "string"
+          },
+          "buckets": {
+            "maximum": 8192,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "channel_order": {
+            "enum": [
+              "mix",
+              "left,right"
+            ],
+            "type": "string"
+          },
+          "channels": {
+            "maximum": 2,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "clip": {
+            "type": "string"
+          },
+          "clip_start_frame": {
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "type": "number"
+          },
+          "encoding": {
+            "enum": [
+              "json",
+              "base64",
+              "file"
+            ],
+            "type": "string"
+          },
+          "end_frame": {
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "f32le"
+            ],
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer"
+          },
+          "frames_per_bucket": {
+            "type": "number"
+          },
+          "frames_per_tick": {
+            "type": "number"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "handle_path": {
+            "type": "string"
+          },
+          "lead_frames": {
+            "type": "integer"
+          },
+          "method": {
+            "enum": [
+              "scan",
+              "pyramid"
+            ],
+            "type": "string"
+          },
+          "one_bucket_per_frame": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "position_ticks": {
+            "type": "integer"
+          },
+          "pyramid": {
+            "type": "object"
+          },
+          "range_frames": {
+            "type": "integer"
+          },
+          "requested_buckets": {
+            "type": "integer"
+          },
+          "retry_ms": {
+            "type": "integer"
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "sample_rate": {
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "clip",
+              "path"
+            ],
+            "type": "string"
+          },
+          "source_channels": {
+            "type": "integer"
+          },
+          "start_frame": {
+            "type": "integer"
+          },
+          "start_time_offset_ticks": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "building"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "type": "integer"
+          },
+          "values": {
+            "type": "array"
+          },
+          "warped": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "enum": [
+              "mix",
+              "split"
+            ],
+            "type": "string"
+          },
+          "clip": {
+            "type": "string"
+          },
+          "encoding": {
+            "enum": [
+              "auto",
+              "json",
+              "base64",
+              "file"
+            ],
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "start_frame": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_frame",
+          "frames"
+        ],
+        "type": "object"
+      },
+      "description": "The samples of a SOURCE frame range of an audio clip's buffer ('clip') or a file ('path'): 'frames' frames from 'start_frame' (clamped to the source, reported as applied) as float32, interleaved per frame (channels 'split' = left, right; 'mix' = (L+R)/2). At most 16384 frames in encoding json, 131072 in base64, 1048576 in file; page through longer ranges. Encoding 'auto' (default) inlines base64 up to 256 KiB and writes a handle file beyond (free it with sample.release). Read only.",
+      "group": "sample",
+      "id": "sample.read",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "audible": {
+            "type": "object"
+          },
+          "base64": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "channel_order": {
+            "enum": [
+              "mix",
+              "left,right"
+            ],
+            "type": "string"
+          },
+          "channels": {
+            "maximum": 2,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "clip": {
+            "type": "string"
+          },
+          "clip_start_frame": {
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "type": "number"
+          },
+          "encoding": {
+            "enum": [
+              "json",
+              "base64",
+              "file"
+            ],
+            "type": "string"
+          },
+          "end_frame": {
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "f32le"
+            ],
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer"
+          },
+          "frames_per_tick": {
+            "type": "number"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "handle_path": {
+            "type": "string"
+          },
+          "lead_frames": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "position_ticks": {
+            "type": "integer"
+          },
+          "range_frames": {
+            "type": "integer"
+          },
+          "read_frames": {
+            "type": "integer"
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "sample_rate": {
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "clip",
+              "path"
+            ],
+            "type": "string"
+          },
+          "source_channels": {
+            "type": "integer"
+          },
+          "start_frame": {
+            "type": "integer"
+          },
+          "start_time_offset_ticks": {
+            "type": "integer"
+          },
+          "values": {
+            "type": "array"
+          },
+          "warped": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
+      "description": "Delete the handle file an encoding 'file' reply of sample.peaks or sample.read wrote. Handles also go when the store passes 32 files or 128 MiB (oldest first) and when the instance quits. Writes no project state.",
+      "group": "sample",
+      "id": "sample.release",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "held": {
+            "type": "integer"
+          },
+          "held_bytes": {
+            "type": "integer"
+          },
+          "released": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
           "clip": {
             "type": "string"
           }
@@ -42503,23 +42893,23 @@
       }
     }
   ],
-  "count": 944,
+  "count": 947,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 36975464,
-    "binary_sha256": "0848c3fceadb1d69fbcd02f52698120b67347892e656b085157770faabb01e98",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/build/zene",
+    "binary_bytes": 37172360,
+    "binary_sha256": "a185bb66185bea4806aae55dba2f80000c314f4ce8d295e553e694c5dd0ca7a6",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-986h6jb8/zene.sock",
-    "version": "0.4.0-alpha.8806+9296229"
+    "source_socket": "/tmp/zctl-run-7li_630j/zene.sock",
+    "version": "0.4.0-alpha.8807+4d3fec5"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 944,
-    "ids_sha256": "93050662e70fc7e586db93f51c6cc550214d3a07e965123979deefde871af609"
+    "id_count": 947,
+    "ids_sha256": "661e83546112d4aa8e22b5428cce322b5bdfd187f2719325d22e0b9d8f16c717"
   }
 }

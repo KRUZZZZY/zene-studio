@@ -189,6 +189,16 @@ const ReversibilityRow kDeviceRows[] = {
 	R("clip.source_get_state", RC::NotMutating, false, "it reads what an import detected in a sample clip's file and what "
 		"the clip plays. Nothing is written", "no write", ""),
 	R("sample.spectrogram", RC::NotMutating, false, "it reads a clip's frequency content. Nothing is written", "no write", ""),
+	// Q050-523 (Rune E7): the waveform lane. The pyramid cache is derived memory state and a handle file lives in the
+	// instance's private temporary directory, removed by sample.release, the store's bound or the quit; no project state.
+	R("sample.peaks", RC::NotMutating, false, "it reads a clip's buffer or a file and may fill the in-memory peak pyramid "
+		"cache or write a handle file in the instance's private temporary directory; nothing in the project changes",
+		"no write: the cache and the handle store are bounded and neither is saved", ""),
+	R("sample.read", RC::NotMutating, false, "it reads a frame range of a clip's buffer or a file and may write a handle "
+		"file in the instance's private temporary directory; nothing in the project changes",
+		"no write: the handle store is bounded, and emptied when the instance quits", ""),
+	R("sample.release", RC::NotMutating, false, "it deletes a handle file this instance wrote in its private temporary "
+		"directory; nothing in the project changes", "no write: the file was the instance's own scratch output", ""),
 	R("track.folder_move", RC::TrueInverse, true, "it moves every clip inside a folder", "journal checkpoints of the folder's tracks", ""),
 	R("track.folder_spans", RC::NotMutating, false, "it lists a folder's summary clips. Nothing is written", "no write", ""),
 	R("track.folder_span_select", RC::NotMutating, false, "it selects summary clips: interface state, never saved", "no write", ""),

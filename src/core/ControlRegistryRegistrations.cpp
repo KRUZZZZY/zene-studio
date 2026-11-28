@@ -157,6 +157,7 @@ void registerControlCommands(ControlRegistry& registry)
 	registerClipImportFileCommands(registry);  // 0.5.0 L04 (Q050-031)
 	registerSampleRangeCommands(registry);
 	registerSampleStereoCommands(registry);  // 0.5.0 L05 (Q050-106): sample.split_stereo
+	registerSampleWaveformCommands(registry);  // Q050-523 (Rune E7): sample.peaks / read / release
 	registerMixerMeterCommands(registry);
 	registerMixerMaskingCommands(registry);  // 0.5.0 L08 (Q050-231.1)
 	registerHardwareIoCommands(registry);  // 0.5.0 F1: audio.io_*, mixer.hardware_*, mixer.cue_*

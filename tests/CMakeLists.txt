@@ -710,6 +710,9 @@ set(LMMS_TESTS
 	src/core/PluginScanWorkerTest.cpp
 	# Q050-010: browser.peaks_start's job through app.tasks: ids, cancels at every stage, failure, responsiveness.
 	src/core/PeakJobsTest.cpp
+	# Q050-523 (Rune E7): bucket math, the peak pyramid against a brute-force scan, the float32 wire layout,
+	# the handle directory rules and the pyramid LRU.
+	src/core/WaveformPeaksTest.cpp
 	# 0.5.0 Q050-018: a project with unavailable instruments/effects keeps their XML and reports placeholders
 	src/core/MissingDevicesPreserveTest.cpp
 	# Q050-018 review round 2: every mixer chain, save/reopen and the real GUI project-loaded notice.
@@ -9078,6 +9081,21 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	set_tests_properties(ControlChangeReport PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
+	)
+	# Q050-523 (Rune E7): sample.peaks / sample.read / sample.release on a generated 10 minute stereo file - values
+	# equal a Python reference by path and by clip in every encoding, clip window and reverse mapping, typed refusals,
+	# the handle lifecycle, and the acceptance line: 100 ms windows answered in one round trip with p95 under 5 ms,
+	# control.ping answered while the pyramid builds. RUN_SERIAL: it asserts latencies. Also run in serve mode by
+	# tests/serve-mode-suite.py (ZENE_HARNESS_ENGINE_SERVE=1).
+	add_test(NAME ControlSamplePeaks
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-sample-peaks.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlSamplePeaks PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+		RUN_SERIAL TRUE
 	)
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}

@@ -936,6 +936,9 @@ LMMS_EXPORT void registerSampleRangeCommands(ControlRegistry& registry);
 //! 0.5.0 L05 (Q050-106): sample.split_stereo, the stereo source as two mono WAV files
 //! (ControlCommandsSampleStereo.cpp).
 LMMS_EXPORT void registerSampleStereoCommands(ControlRegistry& registry);
+//! Q050-523 (Rune E7): sample.peaks / read / release, ranged peaks and samples with binary transport
+//! (ControlCommandsSampleWaveform.cpp).
+LMMS_EXPORT void registerSampleWaveformCommands(ControlRegistry& registry);
 //! 0.5.0 L09 (MX-053, MX-140, MX-042): mixer.send_meters, mixer.eq_compare, browser.preview_output, monitor.control_room
 //! (ControlCommandsMixerMeters.cpp).
 LMMS_EXPORT void registerMixerMeterCommands(ControlRegistry& registry);

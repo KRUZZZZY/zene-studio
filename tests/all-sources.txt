@@ -358,6 +358,7 @@ include/ControlReversibility.h
 include/ControlRoom.h
 include/ControlRuneLinkRules.h
 include/ControlSampleArray.h
+include/ControlSampleWaveform.h
 include/ControlScaleShared.h
 include/ControlServer.h
 include/ControlStemSource.h
@@ -1010,7 +1011,10 @@ include/VstSyncData.h
 include/WarpMarkers.h
 include/WarpPublication.h
 include/WaveformData.h
+include/WaveformHandles.h
+include/WaveformPeaks.h
 include/WaveformPreview.h
+include/WaveformPyramids.h
 include/WcagContrast.h
 include/WorkflowRecordingIndicator.h
 include/WorkflowRun.h
@@ -1881,6 +1885,7 @@ src/core/ControlCommandsSampleEdit.cpp
 src/core/ControlCommandsSampleRange.cpp
 src/core/ControlCommandsSampleStereo.cpp
 src/core/ControlCommandsSampleTools.cpp
+src/core/ControlCommandsSampleWaveform.cpp
 src/core/ControlCommandsSamplerTake.cpp
 src/core/ControlCommandsScale.cpp
 src/core/ControlCommandsScaleEdit.cpp
@@ -2040,6 +2045,7 @@ src/core/ControlReversibilityTableWasmRender.cpp
 src/core/ControlReversibilityTableWindow.cpp
 src/core/ControlRoom.cpp
 src/core/ControlSampleArray.cpp
+src/core/ControlSampleWaveform.cpp
 src/core/ControlScaleSupport.cpp
 src/core/ControlSchema.cpp
 src/core/ControlServer.cpp
@@ -2381,6 +2387,9 @@ src/core/VideoReference.cpp
 src/core/ViewMemory.cpp
 src/core/VstSyncController.cpp
 src/core/WaveformData.cpp
+src/core/WaveformHandles.cpp
+src/core/WaveformPeaks.cpp
+src/core/WaveformPyramids.cpp
 src/core/audio/AudioAlsa.cpp
 src/core/audio/AudioDevice.cpp
 src/core/audio/AudioFileDevice.cpp
@@ -3424,6 +3433,7 @@ tests/src/core/W3EngineTest.cpp
 tests/src/core/WarpMarkersTest.cpp
 tests/src/core/WarpQuantizeTest.cpp
 tests/src/core/WaveformDataTest.cpp
+tests/src/core/WaveformPeaksTest.cpp
 tests/src/core/WideDiscreteBusTest.cpp
 tests/src/core/WidePinRoutingTest.cpp
 tests/src/core/WorkerAltStackTest.cpp
