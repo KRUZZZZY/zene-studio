@@ -231,7 +231,8 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	mainLayout->addWidget(exportSettingsGroupBox);
 	mainLayout->addWidget(m_fileFormatSettingsGroupBox);
 	// Dither and resampling, through export.set_dither / export.set_src_quality.
-	mainLayout->addWidget(makeExportQualityControls(this));
+	m_qualityControls = makeExportQualityControls(this);
+	mainLayout->addWidget(m_qualityControls);
 	mainLayout->addStretch();
 	mainLayout->addWidget(m_loudnessResultLabel);
 	mainLayout->addLayout(startCancelButtonsLayout);
@@ -514,6 +515,9 @@ void ExportProjectDialog::onStartButtonClicked()
 	}
 	m_renderManager = std::make_unique<RenderManager>(outputSettings, format, m_path);
 	m_startButton->setEnabled(false);
+	// The render uses (and on its way out restores) the process-wide dither and resampling
+	// selection, so a change made while it runs would alter it part-way and then be discarded.
+	m_qualityControls->setEnabled(false);
 
 	Engine::getSong()->setExportLoop(m_exportAsLoopBox->isChecked());
 	Engine::getSong()->setRenderBetweenMarkers(m_exportBetweenLoopMarkersBox->isChecked());
