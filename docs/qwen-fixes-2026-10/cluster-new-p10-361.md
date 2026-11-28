@@ -35,6 +35,19 @@ formula rounded to 0. Cause and verdict are unchanged; the numbers below are the
 - a note from -5, 8 ticks long (three of them inside the first bar) must still be drawn once - `<step>E</step>` with
   `<duration>3</duration>` - because the fix must not drop what the clip can hear.
 
+## Test matrix
+| path | coverage |
+| --- | --- |
+| normal | notes at tick 0 and later: `aClipBecomesAScore` and `aChordOfMixedLengthsBecomesVoices` (unchanged, pass in `test-5-green-fix.log`) |
+| the defect | a note wholly before the score's first tick: the new slot, notes at -3 and -2 |
+| a note crossing tick 0 | the new slot, the note at -5 that keeps three ticks inside the bar |
+| refusal / failure | `aScoreRefusesTicksTooLargeToSnap` (the 3471 tick-range refusal) still passes; this fix adds no refusal |
+| exhaustion | no new bound: `lastScoreTick` and the `int64` width of the 3471 fix are untouched, and `snapped` still computes `ticks +/- Grid / 2` in 64 bits |
+| reconfiguration | none exists for this feature: the time signature is an argument, not state, and the exporter reads nothing else |
+| audio thread | none: `musicXmlOf` is called only from `clip.export_musicxml` on the control thread and from the test; the diff adds no allocation, lock, wait, log or Qt call, and `snapped` is called from no render path |
+| platforms | a ternary on `std::int64_t` with integer division, no new API, so Qt 5.15 / MSVC / macOS build the same code; no POSIX path handling added |
+| not applicable | no `state-sequence` (no Song / record / undo / transport / take / AudioEngine file touched) and no GUI harness or screenshot (no `src/gui` change) |
+
 ## Commands (exit codes copied from the logs in .../runs/new-p10-361.r1/logs)
 - Baseline: `cmake --build build --target zene ArrangeToolsTest -j4 > build-1.log` EXIT=0;
   `cd build/tests && ctest -R '^ArrangeToolsTest$' --output-on-failure > test-1.log` EXIT=0 (1/1 passed).
