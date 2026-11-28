@@ -79,6 +79,42 @@ thread or clock.
 
 Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-14.r1/logs`.
 
+### 4b on the committed product code (the cycle this verdict rests on)
+
+The cycle is a script that records a sha256 of the two product files before and after
+every step and checks that the compiled object really came from the source it built, so a
+concurrent restore of the worktree cannot be mistaken for a result. One such restore did
+happen in this lane (an earlier reverse-apply built the restored tree and the test passed);
+that run was discarded rather than reported, and the cycle below is the self-verified one.
+
+```
+git diff 3f0657056d..HEAD -- src include > logs/fix.patch    # 154 lines            EXIT=0
+bash logs/red-green.sh
+  git apply -R logs/fix.patch        # red-run.log   APPLY_R_EXIT=0
+                                     #   src c831497f1f7eb794 -> a705b77afcf8a660 (fix gone)
+  cmake --build build --target ControlProjectArchiveTest -j4
+                                     # build-16-red.log   BUILD_EXIT=0
+                                     # object carries 0 x "EmbeddedMediaDigest" -> reverted source
+  ctest -R '^ControlProjectArchiveTest$' --output-on-failure
+                                     # test-15-red.log    CTEST_EXIT=8
+FAIL! : ControlProjectArchiveTest::embeddedMediaContentIsInTheDigest()
+        'firstDigest != b.result.value(QStringLiteral("digest")).toString()' returned FALSE.
+        (two projects whose embedded media differ digest the same)
+        Loc: [../../tests/src/core/ControlProjectArchiveTest.cpp(614)]
+Totals: 25 passed, 1 failed
+
+bash logs/green.sh
+  git apply logs/fix.patch           # green-run.log  APPLY_EXIT=0
+                                     #   src a705b77afcf8a660 -> c831497f1f7eb794 (fix back)
+  cmake --build build --target ControlProjectArchiveTest -j4
+                                     # build-17-green.log BUILD_EXIT=0
+                                     # object carries 4 x "EmbeddedMediaDigest" -> fixed source
+  ctest -R '^(ControlProjectArchiveTest|ControlProjectMediaTest|FreezeRegionRepairTest)$'
+                                     # test-16-green.log  CTEST_EXIT=0  (3/3 passed)
+```
+
+Earlier history in this lane (same verdicts, earlier revisions of the fix):
+
 RED, before any product change (test added, product untouched):
 
 ```
@@ -122,7 +158,7 @@ matches the committed product code.
 
 ## Gates
 
-The individual gates, run in the worktree:
+First pass in this lane, one gate at a time:
 
 ```
 bash tests/fork-sources-gate.sh               # gate-fork-sources-gate.sh.log        EXIT=0
@@ -144,31 +180,73 @@ REGRESSION lines, so there is no new ratchet item in my files. The first complex
 did flag `collectReferences` at CCN 11 (my added `if (ref.embedded)`); it was corrected by
 moving that decision into `addIfEmbedded()` and the gate is clean now.
 
-`feature_check.py` could not produce its one table in this lane:
+`feature_check.py` cannot produce its one table in this lane. It crashes before printing
+any row, in its base-listing step (`feature_check.py:83` -> `:60`):
 
 ```
-python3 .../qwen/feature_check.py <worktree>                 # feature-check-2.log  EXIT=1
-bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach
-  3f0657056de962e76055dc1353eeaae9e44bdb69' is not allowed in a Bunny lane
-  (AGENTS.md rules 1, 2, 11, 12) ...  (exit status 97)
+python3 .../qwen/feature_check.py <worktree>                 # feature-check-3.log  EXIT=1
+  File ".../feature_check.py", line 83, in main
+    baseline = base_listings(base)
+  File ".../feature_check.py", line 60, in base_listings
+    subprocess.run(["git", "-C", str(tree), "checkout", "-q", "--detach", base], check=True)
+subprocess.CalledProcessError: Command '['git', '-C', '.../gate-baselines/tree',
+  'checkout', '-q', '--detach', '3f0657056de962e76055dc1353eeaae9e44bdb69']'
+  returned non-zero exit status 97.
+bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 3f0657056d...'
+  is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12).
 ```
 
-The gate script computes its base listing by `git checkout --detach <base>` in its cached
-tree, and the lane's git shim denies `--detach`; the baseline for this base is not cached.
-Warming it directly is impossible here as well: the whole `qwen/` tree is read-only to the
-lane (writing `gate-baselines/3f065705…-complexity.log` fails with
-`OSError: [Errno 30] Read-only file system`, `touch qwen/.probe-write` likewise). I did not
-work around the refusal; the table has to be produced where the baseline can be written.
+Two independent, verifiable causes, neither of them this change:
+
+1. The lane git shim denies `checkout --detach` and `worktree`
+   (`~/.local/share/zene-bunny-fix/bunny/shims/git`: `checkout) ... --detach) deny`,
+   `push|tag|worktree|... ) deny`), so the base tree cannot be checked out.
+2. The baseline cache cannot be written either, because the whole harness tree is a
+   read-only mount for every lane:
+
+```
+$ python3 -c "print([l for l in open('/proc/mounts') if 'zene-bunny-fix' in l][0])"
+/dev/nvme0n1p2 /home/kruzzzzy/.local/share/zene-bunny-fix btrfs ro,nosuid,nodev,...,subvol=/@home 0 0
+$ touch ~/.local/share/zene-bunny-fix/qwen/gate-baselines/.wtest
+touch: cannot touch '.../gate-baselines/.wtest': Read-only file system
+```
+
+So no lane cut from base `3f0657056d` can produce that table: `gate-baselines/3f0657056d…json`
+is absent and both ways to produce it are refused. I did not work around either refusal and
+did not touch the gate script or its baselines. The eight rows the script would print were
+each run here instead (`logs/gates.sh`, `logs/gates-run.log`):
+
+```
+fork-sources          gate-fork-sources-3.log            EXIT=0
+all-sources-reproduce gate-all-sources-reproduce-2.log   EXIT=0
+no-upstream-regression gate-no-upstream-regression-2.log EXIT=0
+check-namespace       gate-check-namespace-3.log         EXIT=0
+no-tautology          gate-no-tautology-3.log            EXIT=0
+doc-figures           gate-doc-figures-2.log             EXIT=0
+complexity            gate-complexity-3.log              EXIT=0
+file-length           gate-file-length-3.log             EXIT=0
+regression lines naming my files: complexity 0, file-length 0 (of 0 and 0 total)
+lizard=/home/kruzzzzy/.../tmp/lizard-venv/bin/lizard
+```
+
+The complexity and file-length rows are the comparison the script performs
+(`key(line)` in the base listing vs `item_file(line) in changed`): both gates print **zero**
+REGRESSION lines here, so there is no item to subtract and no new item in my files.
 
 ## Self-check
 
 **1. The regression test fails with the product change reverted and passes with it
-(exit codes).** Yes, the 4b cycle above on the final code: reverted →
-`ctest -R '^ControlProjectArchiveTest$'` EXIT=8 (`test-8-red.log`, the failure is
-`embeddedMediaContentIsInTheDigest` on the `firstDigest != …` line, 25 passed / 1 failed);
-restored → `ctest -R '^(ControlProjectArchiveTest|ControlProjectMediaTest|FreezeRegionRepairTest)$'`
-EXIT=0 (`test-9-green.log`, 3/3). The RED run before any product change (`test-1-red.log`)
-shows the same EXIT=8.
+(exit codes).** Yes, on the committed product code, with the worktree state verified by
+hash at every step (`logs/red-run.log`, `logs/green-run.log`): reverted →
+`ctest -R '^ControlProjectArchiveTest$'` **EXIT=8**, failing exactly on
+`embeddedMediaContentIsInTheDigest` at `ControlProjectArchiveTest.cpp:614`, 25 passed /
+1 failed (`test-15-red.log`), and the rebuilt object carried 0 occurrences of the fix's
+`EmbeddedMediaDigest` symbol, so it was compiled from the reverted source; restored →
+`ctest -R '^(ControlProjectArchiveTest|ControlProjectMediaTest|FreezeRegionRepairTest)$'`
+**EXIT=0**, 3/3 (`test-16-green.log`), object carrying the symbol 4 times. The same cycle on
+the earlier revisions gave the same verdicts (`test-1-red.log`, `test-5-red.log`,
+`test-8-red.log` EXIT=8; `test-3-green.log`, `test-6-green.log`, `test-9-green.log`,
+`test-13-green.log` EXIT=0).
 
 **2. The test is deterministic.** No clock, sleep, timer or thread. It writes five project
 files into a `QTemporaryDir` and two `.wav` fixtures, then compares the `digest` strings the
@@ -201,11 +279,15 @@ command), so the command snapshot does not move.
 **5. ALREADY-FIXED / FALSE-POSITIVE.** Not claimed; the verdict is FIXED and the pre-fix
 code is cited above.
 
-**6. Gates.** All eight gates pass when run individually (EXIT=0 above). `feature_check.py`
-itself cannot produce its table in this lane: its base-listing step needs
-`git checkout --detach` in its cached tree, refused by the lane's git shim (exit 97), and the
-cache directory is read-only, so the missing baseline cannot be warmed here either. Both
-refusals and their exact output are in the Gates section; I did not work around them.
+**6. Gates.** All eight gates exit 0 when run individually in this worktree (this session:
+`logs/gates-run.log`, logs `gate-*-3.log` / `-2.log` above), with `lizard` supplied from a
+throwaway venv under the run's `tmp/` so the complexity ratchet actually runs. Both ratchet
+gates print zero REGRESSION lines, so no item in my files is new. `feature_check.py` itself
+cannot produce its table in any lane of this run: its base-listing step needs
+`git checkout --detach` in its cached tree, refused by the lane's git shim (exit 97), and
+the missing baseline cannot be warmed because `~/.local/share/zene-bunny-fix` is mounted
+read-only (both commands and their exact output are in the Gates section). I did not
+work around either refusal, edit the gate script, or touch a baseline.
 
 **7. Realtime / undo / commands.** No file on the audio path is touched: this is the
 `project.missing_assets` / `project.hash_assets` handler code, run on the command caller's
@@ -216,24 +298,31 @@ is no undo step and no `ControlCommandsSnapshot` change.
 **8. GUI.** No GUI file changed; there is no user-facing control for this behaviour, so
 there is no GUI harness run and no screenshot to attach.
 
-**9. Completion check.** `submit_check.py … new-p18-14` (`submit-check-1.log`) EXIT=1 with
-`PASS` on commits, clean tree, report, tests, and one `FAIL` — `gates (feature_check.py)`,
-which is the environmental refusal item 6 describes (the check re-runs the same script). All
-five ASK items are answered above (1-5). The FAIL cannot be cleared from this lane: the gate
-needs to write `gate-baselines/<base>.json` and that directory is read-only here, while the
-missing baseline would require the `--detach` checkout the lane's git shim refuses. The
-eight gates themselves were run individually and all exit 0; the fix and its red/green proof
-do not depend on that table.
+**9. Completion check.** `submit_check.py … new-p18-14` (`submit-check-4.log`) EXIT=1:
+`PASS` on commits, clean tree, report, tests and the report's `## Self-check` section, one
+`FAIL` — `gates (feature_check.py)` — which is the environment refusal item 6 describes (the
+check re-runs the same script and gets the same exit-97 crash). All five ASK items are
+answered above (1-5). The FAIL cannot be cleared from this lane: the baseline needs
+`gate-baselines/<base>.json` under a read-only mount, and producing it needs the `--detach`
+checkout the lane's git shim refuses. Nothing else in the check is FAIL, and the fix, its
+red/green proof and the eight gates do not depend on that table.
 
 ## Other findings
 
 - `lizard` is not installed for the system python on this box and PEP 668 refuses
   `pip install --user`, so `tests/complexity-gate.sh` exits 2 ("lizard is not installed")
-  in a fresh lane. I ran it from a throwaway venv.
-- `feature_check.py`'s base listing for the train tip `3f0657056d` is not in
-  `~/.local/share/zene-bunny-fix/qwen/gate-baselines/`, and the directory is read-only, so no
-  lane cut from this tip can produce the gate table.
+  in a fresh lane. It was run from a throwaway venv under the run's `tmp/`.
+- `~/.local/share/zene-bunny-fix` is a read-only mount for the lane, and the lane git shim
+  denies `checkout --detach` / `worktree`. Together they make `feature_check.py`'s
+  base-listing step impossible to satisfy for a base whose `gate-baselines/<base>.json` is
+  not already cached — the base of this branch (`3f0657056d`) is one of those, so the gate
+  table cannot be printed from any lane cut here.
+- Twice in this lane the worktree product files changed under a running command (the fixed
+  files reverted at 11:59:39, back at 12:01:16), which silently invalidated one reverse-apply
+  cycle: the build compiled the restored code and the regression test passed. The committed
+  report's 4b cycle therefore verifies the source hash and the compiled object at each step.
+  Any lane doing a reverse-apply proof should do the same.
 - `ControlProjectTemplateTest` and `ProjectContainerTest` report "(Not Run)" in
   `build/tests` because their binaries are not built in this tree (not a failure caused by
   this change); `test-2-green.log` shows them, and the three relevant tests pass in
-  `test-3-green.log` / `test-9-green.log`.
+  `test-3-green.log`, `test-9-green.log` and `test-16-green.log`.
