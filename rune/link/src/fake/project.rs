@@ -276,7 +276,7 @@ impl FProject {
             "track.add" => {
                 let kind = a["type"].as_str().unwrap_or("instrument");
                 if let Some(i) = a["instrument"].as_str() {
-                    let known = super::library::plugins()["devices"].as_array().unwrap().iter().any(|d| d["key"] == i && d["loadable"] == true);
+                    let known = super::library::plugins()["devices"].as_array().unwrap().iter().any(|d| d["name"] == i && d["loadable"] == true);
                     if !known {
                         return Err(("not_found", format!("track.add: no loadable instrument plug-in '{i}'")));
                     }

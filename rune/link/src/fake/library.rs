@@ -138,9 +138,9 @@ pub fn query(lib: &[LibEntry], a: &Value) -> Result<Value, (&'static str, String
 
 pub fn plugins() -> Value {
     json!({"devices": [
-        {"id": "dev-1", "name": "TripleOscillator", "key": "tripleoscillator", "kind": "instrument", "format": "builtin", "vendor": "Zene Studio", "loadable": true},
-        {"id": "dev-2", "name": "Kicker", "key": "kicker", "kind": "instrument", "format": "builtin", "vendor": "Zene Studio", "loadable": true},
-        {"id": "dev-3", "name": "Missing Synth", "key": "missingsynth", "kind": "instrument", "format": "lv2", "vendor": "", "loadable": false},
+        {"id": "dev-1", "display_name": "TripleOscillator", "name": "tripleoscillator", "kind": "instrument", "format": "builtin", "vendor": "Zene Studio", "loadable": true},
+        {"id": "dev-2", "display_name": "Kicker", "name": "kicker", "kind": "instrument", "format": "builtin", "vendor": "Zene Studio", "loadable": true},
+        {"id": "dev-3", "display_name": "Missing Synth", "name": "missingsynth", "kind": "instrument", "format": "lv2", "vendor": "", "loadable": false},
     ], "count": 3, "total": 3})
 }
 

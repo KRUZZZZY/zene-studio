@@ -158,6 +158,8 @@ pub trait Engine {
     fn real_waves(&self) -> bool {
         false
     }
+    /// The UI shows a clip's details: read what the engine has not said about it yet (its file).
+    fn need_clip_facts(&mut self, _clip: ClipId) {}
     /// Where an audio clip's sound comes from (its file), as the engine reports it.
     fn clip_source(&self, _clip: ClipId) -> Option<String> {
         None

@@ -72,6 +72,7 @@ fn parse_item(v: &Value) -> Option<LibItem> {
         path: Some(path),
         plugin: None,
         duration_s: meta["duration_seconds"].as_f64(),
+        size_bytes: v["size_bytes"].as_u64(),
         tempo: v["tempo_bpm"].as_f64().filter(|_| v["tempo_known"] != false),
         key_name: v["key"].as_str().filter(|k| !k.is_empty() && *k != "unknown").map(String::from),
         tags: v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect(),
@@ -81,14 +82,15 @@ fn parse_item(v: &Value) -> Option<LibItem> {
 
 /// One `plugin.list` instrument.
 fn parse_instrument(v: &Value) -> Option<LibItem> {
-    let name = v["name"].as_str().filter(|n| !n.is_empty())?.to_string();
-    let plugin = v["key"].as_str().or(v["plugin"].as_str()).or(v["name"].as_str()).map(String::from)?;
+    // The engine: `name` is the plug-in's key (`tripleoscillator`), `display_name` what people read.
+    let plugin = v["key"].as_str().or(v["plugin"].as_str()).or(v["name"].as_str()).filter(|n| !n.is_empty()).map(String::from)?;
+    let name = v["display_name"].as_str().filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| plugin.clone());
     let loadable = v["loadable"].as_bool().unwrap_or(true);
     let problem = (!loadable).then(|| v["reason"].as_str().filter(|r| !r.is_empty()).map(String::from).unwrap_or_else(|| "the engine reports this plug-in as not loadable (missing or failed to load)".to_string()));
     let vendor = v["vendor"].as_str().filter(|x| !x.is_empty());
     let format = v["format"].as_str().filter(|x| !x.is_empty());
     let tags: Vec<String> = [format, vendor].into_iter().flatten().map(String::from).collect();
-    Some(LibItem { key: format!("plugin:{plugin}"), name, kind: LibKind::Instrument, path: None, plugin: Some(plugin), duration_s: None, tempo: None, key_name: None, tags, problem })
+    Some(LibItem { key: format!("plugin:{plugin}"), name, kind: LibKind::Instrument, path: None, plugin: Some(plugin), duration_s: None, size_bytes: None, tempo: None, key_name: None, tags, problem })
 }
 
 impl LibraryLink {
@@ -318,8 +320,9 @@ impl LibraryLink {
             }
             Req::Preview(path) => match &c.result {
                 Ok(v) => {
+                    // The engine answers `playing` (true while its preview runs).
                     self.view.previewing = match path {
-                        Some(p) if v["previewing"] != false => Some(p),
+                        Some(p) if v["playing"] != false && v["previewing"] != false => Some(p),
                         _ => None,
                     };
                 }

@@ -89,6 +89,8 @@ pub struct Wave {
     pub reversed: bool,
     /// Warp markers exist: the linear mapping does not hold (drawn as such, labelled).
     pub warped: bool,
+    /// The source frames `[start, end)` the buckets cover.
+    pub frames: (i64, i64),
 }
 
 impl Wave {

@@ -410,6 +410,12 @@ impl ProjectStore {
     pub fn take_journal_results(&mut self) -> Vec<(u64, Result<Value, String>)> {
         std::mem::take(&mut self.journal_results)
     }
+    /// Read one clip's full state (`clip.get_state`: its file, offset, mute) at the next pump.
+    pub fn refresh_clip(&mut self, clip: &str) {
+        if self.base.clip(clip).is_some() {
+            self.dirty.insert(Scope::ClipState(clip.to_string()));
+        }
+    }
     /// (request id, `None` if accepted, else the engine's reason) of edits answered since the last call.
     pub fn take_outcomes(&mut self) -> Vec<(u64, Option<String>)> {
         self.outcomes.drain(..).collect()
@@ -591,10 +597,24 @@ impl ProjectStore {
                     self.base.notes.insert(c.clone(), notes);
                 }
             }),
+            // The engine's arrangement.get_state entries carry mute and gain but not every clip's
+            // offset or file (measured): what an entry leaves out keeps what the store knew.
             Scope::ClipStates => parse_clip_states(v).map(|list| {
+                let raw: Vec<&Value> = v["clips"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
                 for (id, st) in list {
-                    if self.base.clip(&id).is_some() {
-                        self.base.clip_states.insert(id, st);
+                    if self.base.clip(&id).is_none() {
+                        continue;
+                    }
+                    let entry = raw.iter().find(|e| e["id"].as_str().or(e["clip"].as_str()) == Some(id.as_str()));
+                    let has = |k: &str| entry.is_some_and(|e| e.get(k).is_some());
+                    let e = self.base.clip_states.entry(id).or_default();
+                    e.muted = st.muted;
+                    e.gain_db = st.gain_db;
+                    if has("offset") {
+                        e.offset = st.offset;
+                    }
+                    if has("path") {
+                        e.path = st.path;
                     }
                 }
             }),

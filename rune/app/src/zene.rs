@@ -131,6 +131,8 @@ pub struct ZeneEngine {
     in_gesture: bool,
     /// UI steps an undo also unwound, for the App to drop from its undo stack.
     absorbed: Vec<u64>,
+    /// Clips whose full state was asked for (once each) because the UI shows their details.
+    facts_asked: std::collections::HashSet<String>,
     /// Send clip geometry on every frame of a drag (`ZENE_STREAM_CLIPS=1`) instead of at its end.
     /// S2: the engine applies its overlap rule to every intermediate position, so it is off.
     stream_clips: bool,
@@ -192,6 +194,7 @@ impl ZeneEngine {
             source_seen: "",
             in_gesture: false,
             absorbed: Vec::new(),
+            facts_asked: Default::default(),
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
         };
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -661,7 +664,7 @@ impl Engine for ZeneEngine {
         let eid = self.engine_clip(clip)?;
         let c = self.store.base().clip(eid)?;
         let off = self.store.base().clip_states.get(eid).map_or(0, |s| s.offset);
-        self.waves.get(eid, (c.start, c.length, off), buckets)
+        self.waves.get(eid, (c.start, c.length, off, self.store.base().transport.tempo.round() as i64), buckets)
     }
 
     fn want_waves(&mut self, wants: &[(ClipId, u32)]) {
@@ -673,7 +676,7 @@ impl Engine for ZeneEngine {
                 let eid = self.store.resolved(*id).or_else(|| self.maps.clip(*id).map(|c| c.0))?;
                 let c = base.clip(eid).filter(|c| c.kind == "audio")?;
                 let off = base.clip_states.get(eid).map_or(0, |s| s.offset);
-                Some((eid.to_string(), (c.start, c.length, off), *b))
+                Some((eid.to_string(), (c.start, c.length, off, base.transport.tempo.round() as i64), *b))
             })
             .collect();
         let before = self.waves.requests;
@@ -721,6 +724,15 @@ impl Engine for ZeneEngine {
 
     fn library_fail(&mut self, key: &str, why: &str) {
         self.library.fail(key, why);
+    }
+
+    fn need_clip_facts(&mut self, clip: ClipId) {
+        let Some(eid) = self.engine_clip(clip).map(String::from) else { return };
+        let base = self.store.base();
+        let known = base.clip_states.get(&eid).is_some_and(|s| s.path.is_some());
+        if !known && base.clip(&eid).is_some_and(|c| c.kind == "audio") && self.facts_asked.insert(eid.clone()) {
+            self.store.refresh_clip(&eid);
+        }
     }
 
     fn clip_source(&self, clip: ClipId) -> Option<String> {

@@ -79,6 +79,8 @@ pub struct LibItem {
     /// The plug-in name `track.add {instrument}` takes.
     pub plugin: Option<String>,
     pub duration_s: Option<f64>,
+    /// The file's size, when the engine reports it (it does not report a length without probing).
+    pub size_bytes: Option<u64>,
     pub tempo: Option<f64>,
     pub key_name: Option<String>,
     pub tags: Vec<String>,
@@ -92,6 +94,8 @@ impl LibItem {
         let mut m = self.kind.label().to_string();
         if let Some(d) = self.duration_s.filter(|d| *d > 0.0) {
             m.push_str(&format!(" · {}", duration_text(d)));
+        } else if let Some(b) = self.size_bytes {
+            m.push_str(&format!(" · {}", if b < 1024 * 1024 { format!("{:.1} KB", b as f64 / 1024.0) } else { format!("{:.1} MB", b as f64 / 1048576.0) }));
         }
         if let Some(t) = self.tempo {
             m.push_str(&format!(" · {t:.0} bpm"));
@@ -188,7 +192,7 @@ mod tests {
     use crate::model::TrackKind;
 
     fn item(kind: LibKind) -> LibItem {
-        LibItem { key: "k".into(), name: "Thing".into(), kind, path: None, plugin: None, duration_s: Some(2.0), tempo: Some(120.0), key_name: Some("A".into()), tags: Vec::new(), problem: None }
+        LibItem { key: "k".into(), name: "Thing".into(), kind, path: None, plugin: None, duration_s: Some(2.0), size_bytes: None, tempo: Some(120.0), key_name: Some("A".into()), tags: Vec::new(), problem: None }
     }
 
     #[test]

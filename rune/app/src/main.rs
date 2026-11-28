@@ -246,6 +246,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    // The inspector shows a single audio clip: its file, if the engine has not said it yet.
+    if let [id] = s.sel.clips() {
+        let id = *id;
+        s.engine.need_clip_facts(id);
+    }
     // The mixer scrolled: the strips near the new position are built.
     let mv = s.mixer_view.get();
     if MIXER_SEEN.with(|m| m.replace(mv)) != mv {
