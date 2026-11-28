@@ -28,7 +28,11 @@ Seen in this session: before the fix, both new failure tests found the old `drum
 - Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS, all 8 rows PASS (gates.log)
 
 ## Self-check
-(see below, filled after submit_check)
+- Red/green: with src/core/ControlStemWav.cpp's fix reverted, `ctest -R ControlStemWav` EXIT=8 (test-4b-red.log); with it, EXIT=0 (test-4b-green.log).
+- Deterministic: no timing or threads; the failures are induced by a directory occupying `vocals.wav` and by a null third stem; the files are in a QTemporaryDir.
+- Complete: the only caller of the per-file loop (`writeResult`) now goes through `stemWriteStemSet`; the other `stemWriteWavFile` caller (src/gui/StemSplitController.cpp) writes one file and is unchanged. The result JSON still reads the published files.
+- No collateral damage: no saved data or project format involved; success output is the same four files (aStemSetWritesFourFilesAndNoStagingFile; ControlStemExportVerb and ControlStemExportTest pass). New refusal (a directory named like a stem) previously failed too, only later.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE.
 
 ## Other findings
 - ControlStemCommands is Skipped locally (pre-existing; not investigated).
