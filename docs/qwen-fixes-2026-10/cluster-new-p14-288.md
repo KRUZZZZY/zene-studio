@@ -216,6 +216,22 @@ File-length: `src/core/ScriptEngine.cpp` is at 661 code lines against its grandf
     (e.g. `ScriptBindings.cpp:554-562`) are not serialised against UI edits. That is inherent to the
     asynchronous design the checkpoint prescribes.
 - **ALREADY-FIXED or FALSE-POSITIVE:** does not apply.
+- **Sibling commands in the changed command files** (`ControlCommandsLivecode.cpp`,
+  `ControlCommandsScript.cpp`):
+  - `livecode.get_state` reports the new `in_flight` / `in_flight_id`, which its result schema declares, and
+    per-schedule `pending_fires`. The counters and description are unchanged.
+  - `livecode.schedule` has the same handler. A live edit while that schedule's fire runs lets the running
+    fire finish with the old source; later fires use the new one. The completion is matched by id, so the
+    counters stay on the slot.
+  - `livecode.unschedule` goes through `removeSchedule`, which cancels that schedule's fire in flight.
+  - `livecode.get_source` reads `scheduleState` and is unaffected.
+  - `script.run` passes its `budget` to the run (the set-and-restore is gone) and reports the same budget
+    value. **Behaviour change:** while a hook fire holds the single script worker, `script.run` answers
+    Busy ("another script is already running"). This is the engine's existing exclusivity rule. Before,
+    the two could never overlap, because both were synchronous on the UI thread.
+  - `script.list` and `script.set_memory_budget` are unaffected. `script.list` lists files. The memory
+    budget is read by the worker when each run starts, async runs included.
+  - ControlLivecodeCommands and the family tests passed three times (logs 11-13).
 
 Delegation:
 - Sonnet wrote the three regression tests and the ScriptClockTest async-safety changes, and proved them red
