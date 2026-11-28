@@ -56,8 +56,12 @@ constructs the effect. Not run this session (unverified here).
 
 ## Self-check
 
-- Realtime/undo/commands: nothing changed.
-- Gates (`feature_check.py`) and `submit_check.py`: see the final response for results.
+- Regression test RED/GREEN: not applicable. Verdict is ALREADY-FIXED, no product change, so there is no reverted state to fail against. No test was added or run.
+- Determinism: no test added, so no timing/sleeps/races involved.
+- Cause and siblings: the cause (control callbacks calling `updateFilters()` that reads `m_sampleRatio`) is gone. `updateFilters()` has one caller, `plugins/MultitapEcho/MultitapEcho.cpp:142` in `processImpl()`; `ampSamplesChanged`, `lpSamplesChanged`, `lengthChanged` (`MultitapEchoControls.cpp:122-164`) only store pending atomics.
+- Collateral damage: none, no product or saved-data code changed.
+- ALREADY-FIXED proof: `MultitapEchoControls.cpp:139-148` and `MultitapEcho.cpp:58-69` (see above); fix commit `36bb0682a` is an ancestor of HEAD (EXIT=0, logs/evidence-1.log).
+- Gates: `feature_check.py` EXIT=1 and could NOT run: it died in `base_listings` on `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, which the lane's bunny-guard refuses ("is not allowed in a Bunny lane", logs/gates.log). This is an environment block, not a gate result; no code gate was evaluated. Only a docs file is added, so no new function/file-length/registration items exist.
 
 ## Other findings
 
