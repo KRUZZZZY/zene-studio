@@ -56,6 +56,8 @@ mod browser_tests;
 #[cfg(test)]
 mod wave_tests;
 #[cfg(test)]
+mod perf_tests;
+#[cfg(test)]
 mod transport_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
@@ -217,6 +219,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    // The mixer scrolled: the strips near the new position are built.
+    let mv = s.mixer_view.get();
+    if MIXER_SEEN.with(|m| m.replace(mv)) != mv {
+        changed = true;
+    }
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -302,6 +309,7 @@ fn visible_audio(s: &App) -> Vec<(model::ClipId, u32)> {
 }
 
 thread_local! {
+    static MIXER_SEEN: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
     static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };

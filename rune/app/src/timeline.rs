@@ -4,7 +4,7 @@
 //! middle-drag pans. Clip drags apply instantly; nothing here animates.
 
 use rune::shape::LineCap;
-use rune::{Cursor, Drag, El, MagnifyEvent, Phase, PointerButton, Shape, Tx, WheelEvent, canvas, col, el, icon, row, text};
+use rune::{Cursor, Drag, El, MagnifyEvent, Phase, PointerButton, Shape, Tx, WheelEvent, canvas, col, el, icon, memo, row, text};
 
 use crate::command::Command;
 use crate::demo;
@@ -148,6 +148,36 @@ fn ruler_drag(s: &mut App, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
+/// Everything a track's header or strip shows of it, hashed (f32 by bits).
+pub fn track_hash(t: &Track) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (t.id, &t.name, t.kind as u8, t.color, t.volume_db.to_bits(), t.pan.to_bits(), t.mute, t.solo, t.output, &t.source, t.strip).hash(&mut h);
+    h.finish()
+}
+
+/// Everything a clip element shows, hashed: the clip, its place and size on screen, its selection,
+/// its lane's audibility and name, the zoom, the theme and (audio) the waveforms the engine gave.
+fn clip_version(s: &App, c: &Clip, tr: &Track, x: f32, y: f32, w: f32, th: f32, audible: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (c.id, c.track, c.start, c.len, &c.name, c.gain_db.to_bits(), c.muted).hash(&mut h);
+    match &c.kind {
+        ClipKind::Audio { peaks, offset } => {
+            (0u8, std::sync::Arc::as_ptr(&peaks.0) as *const u8 as usize, peaks.0.len(), *offset, s.engine.waves_version()).hash(&mut h);
+        }
+        ClipKind::Midi { notes } => {
+            1u8.hash(&mut h);
+            for n in notes {
+                (n.id, n.start, n.len, n.pitch, n.vel).hash(&mut h);
+            }
+        }
+        ClipKind::Other { kind } => (2u8, kind).hash(&mut h),
+    }
+    (s.sel.has_clip(c.id), x.to_bits(), y.to_bits(), w.to_bits(), th.to_bits(), tr.color, &tr.name, audible, s.ppb.to_bits(), s.lanes_width().to_bits(), s.theme).hash(&mut h);
+    h.finish()
+}
+
 fn kind_icon(k: TrackKind) -> &'static rune::Icon {
     match k {
         TrackKind::Audio => &icons::AUDIO_LINES,
@@ -170,6 +200,11 @@ fn headers(s: &App, t: &Theme) -> El {
         let selected = s.focus_track() == Some(tr.id);
         let audible = s.project.audible(tr);
         let id = tr.id;
+        let n_clips = s.project.clips.iter().filter(|c| c.track == id).count();
+        // U8: a header is rebuilt only when what it shows changed (not on every frame of a drag).
+        let out_name = tr.output.and_then(|b| s.project.track(b)).map(|b| b.name.clone());
+        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some());
+        e = e.child(memo(format!("track-{id}"), ver, || {
         let name_c = if audible { t.text } else { t.text_faint };
         let mut info = col().grow(1.0).min_w(0.0).justify_center().gap(if th < 48.0 { 2.0 } else { 5.0 })
             .child(row().center_y().gap(6.0)
@@ -188,7 +223,6 @@ fn headers(s: &App, t: &Theme) -> El {
             }
         }
         let kind = match tr.kind { TrackKind::Audio => "audio", TrackKind::Instrument => "instrument", TrackKind::Pattern => "pattern, read-only", TrackKind::Automation => "automation, read-only", _ => "read-only" };
-        let n_clips = s.project.clips.iter().filter(|c| c.track == id).count();
         let state = format!("{}{}", if tr.mute { ", muted" } else { "" }, if tr.solo { ", soloed" } else { "" });
         let mut h = row().key(format!("track-{id}")).absolute(0.0, y).size(HEADER_W - 1.0, th).center_y().gap(6.0).pr(8.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("row").label(format!("Track {}, {kind}, {n_clips} clip{}{state}", tr.name, if n_clips == 1 { "" } else { "s" })).cursor(Cursor::Pointer)
@@ -207,7 +241,8 @@ fn headers(s: &App, t: &Theme) -> El {
             .child(on_cmd(letter_toggle(t, "S", tr.solo, t.solo, if tr.solo { "Unsolo track" } else { "Solo track" }).label(format!("Solo {}", tr.name)).description("").key(format!("solo-{id}")), Command::SetSolo(id, !tr.solo)));
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
-        e = e.child(hint(h, s, "Click (or focus it and press Enter) to select the track. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id))));
+        hint(h, s, "Click (or focus it and press Enter) to select the track. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id)))
+        }));
     }
     e
 }
@@ -433,7 +468,10 @@ fn lane_area(s: &App, t: &Theme) -> El {
             if x + cw < 0.0 || x > w {
                 continue;
             }
-            e = e.child(clip_el(s, t, c, tr.color, x, y + 2.0, cw.max(4.0), th - 5.0, audible));
+            // U8: a clip is rebuilt only when it or its place on screen changed; a drag rebuilds the
+            // dragged clips, not every clip of the arrangement.
+            let ver = clip_version(s, c, tr, x, y, cw, th, audible);
+            e = e.child(memo(format!("clip-{}", c.id), ver, || clip_el(s, t, c, tr.color, x, y + 2.0, cw.max(4.0), th - 5.0, audible)));
         }
     }
     // Past the song's end.

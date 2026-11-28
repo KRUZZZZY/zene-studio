@@ -104,6 +104,7 @@ impl WaveCache {
                 }
                 None => {
                     self.failed.insert(k.clip, format!("the engine's peaks reply could not be read: {}", zene_link::proto::clip(&v.to_string())));
+                    self.version += 1;
                 }
             },
             Err(e) => {

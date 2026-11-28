@@ -242,12 +242,19 @@ impl Engine for SimEngine {
             }
         }
         let pos = self.snap.position as i64;
+        // The clips under the playhead, by track: one pass over the clips, not one per track.
+        let mut under: std::collections::HashMap<TrackId, Vec<&Clip>> = std::collections::HashMap::new();
+        if self.snap.playing {
+            for c in project.clips.iter().filter(|c| !c.muted && c.start <= pos && pos < c.end()) {
+                under.entry(c.track).or_default().push(c);
+            }
+        }
         // Source level for each lane: the loudest unmuted clip under the playhead.
         let mut raw: Vec<(TrackId, f32)> = Vec::with_capacity(project.tracks.len());
         for t in &project.tracks {
             let mut level = 0.0f32;
             if self.snap.playing && project.audible(t) {
-                for c in project.clips.iter().filter(|c| c.track == t.id && !c.muted && c.start <= pos && pos < c.end()) {
+                for c in under.get(&t.id).into_iter().flatten() {
                     let rel = pos - c.start;
                     let src = match &c.kind {
                         ClipKind::Audio { .. } => c.peak_at(rel),

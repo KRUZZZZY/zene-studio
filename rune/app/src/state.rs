@@ -232,6 +232,9 @@ pub struct App {
     /// status line still says it when the restart is over.
     pub link_notice: Option<String>,
 
+    /// The mixer's horizontal scroll (offset, viewport width), set by its scroll handler; the view
+    /// builds only the strips near it in a large project.
+    pub mixer_view: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// Observed window rects, for hit-testing drops and sizing the visible range.
     pub lanes_rect: [f32; 4],
     pub pr_rect: [f32; 4],
@@ -319,6 +322,7 @@ impl App {
             quit_requested: false,
             link_seen: None,
             link_notice: None,
+            mixer_view: Default::default(),
             lanes_rect: [432.0, 98.0, 686.0, 390.0],
             pr_rect: [282.0, 518.0, 836.0, 174.0],
             live,

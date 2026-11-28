@@ -153,16 +153,57 @@ fn strip(s: &App, t: &Theme, tr: &Track) -> El {
     e
 }
 
+/// More strips than this and only those near the visible part of the mixer are built (U8: a
+/// 200-track project built and laid out 201 strips every frame of a clip drag).
+const STRIPS_ALWAYS_BUILT: usize = 48;
+
 fn mixer(s: &App, t: &Theme) -> El {
-    let mut strips = row().key("mixer").grow(1.0).min_h(0.0).w_full().scroll_x();
-    // A strip per mixer channel: a lane track shows one only when it alone feeds a channel
-    // (with an engine, tracks on the master or on a shared channel have no fader of their own).
-    for tr in s.project.tracks.iter().filter(|t| t.kind.is_lane() && t.strip) {
-        strips = strips.child(strip(s, t, tr));
+    let view = s.mixer_view.clone();
+    let mut strips = row().key("mixer").grow(1.0).min_h(0.0).w_full().scroll_x()
+        .on_scroll_offset(move |at: rune::ScrollPos| view.set((at.offset[0], at.viewport[0])));
+    let n = s.project.tracks.iter().filter(|t| (t.kind.is_lane() && t.strip) || matches!(t.kind, TrackKind::Bus | TrackKind::Master)).count();
+    // The strips in [lo, hi) are built; the others are spacers of their width (the scroll range,
+    // and where each strip is, stay as if all were there).
+    let (off, vw) = s.mixer_view.get();
+    let (lo, hi) = if n <= STRIPS_ALWAYS_BUILT { (0, usize::MAX) } else {
+        let vw = if vw > 0.0 { vw } else { 1600.0 };
+        (((off - vw) / STRIP_W).floor().max(0.0) as usize, ((off + 2.0 * vw) / STRIP_W).ceil() as usize)
+    };
+    // U8: a strip is rebuilt only when its track changed, not on every frame of a clip drag.
+    let memo_strip = |tr: &Track| {
+        let out = tr.output.and_then(|b| s.project.track(b)).map(|b| b.name.clone());
+        let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some());
+        rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, tr))
+    };
+    // Lane strips, a separator (`None`), then buses and the master.
+    let order: Vec<Option<&Track>> = s.project.tracks.iter().filter(|t| t.kind.is_lane() && t.strip).map(Some)
+        .chain(std::iter::once(None))
+        .chain(s.project.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Bus | TrackKind::Master)).map(Some))
+        .collect();
+    let (mut index, mut skipped) = (0usize, 0usize);
+    for item in order {
+        let Some(tr) = item else {
+            if skipped > 0 {
+                strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
+                skipped = 0;
+            }
+            strips = strips.child(el().w(10.0).h_full().border_sides([0.0, 1.0, 0.0, 0.0], t.line));
+            continue;
+        };
+        let i = index;
+        index += 1;
+        if i < lo || i >= hi {
+            skipped += 1;
+            continue;
+        }
+        if skipped > 0 {
+            strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
+            skipped = 0;
+        }
+        strips = strips.child(memo_strip(tr));
     }
-    strips = strips.child(el().w(10.0).h_full().border_sides([0.0, 1.0, 0.0, 0.0], t.line));
-    for tr in s.project.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Bus | TrackKind::Master)) {
-        strips = strips.child(strip(s, t, tr));
+    if skipped > 0 {
+        strips = strips.child(el().w(skipped as f32 * STRIP_W).h_full());
     }
     strips
 }
