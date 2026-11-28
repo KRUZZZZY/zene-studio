@@ -43,6 +43,7 @@ pub struct Theme {
     pub mute: Color,
     pub solo: Color,
     pub meter: Color,
+    #[allow(dead_code)] // the meters' hot zone colour; no meter draws one yet
     pub meter_hot: Color,
     pub scrim: Color,
     /// Embroidery-thread track palette.

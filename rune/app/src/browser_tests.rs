@@ -19,7 +19,6 @@ mod unix {
     use crate::command::Command;
     use crate::library::LibKind;
     use crate::model::*;
-    use crate::state::*;
 
     fn items(r: &Rig) -> Vec<String> {
         r.rt.state.engine.library().unwrap().items.iter().map(|i| i.name.clone()).collect()

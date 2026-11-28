@@ -38,7 +38,7 @@ pub fn synth_peaks(flavor: Flavor, beats: usize, seed: u32) -> Peaks {
     let mut out = vec![0.0f32; n];
     let ppb = PEAKS_PER_BEAT as f32;
     // A hit at `beat` with a decay time in beats.
-    let mut hit = |out: &mut [f32], beat: f32, level: f32, decay: f32| {
+    let hit = |out: &mut [f32], beat: f32, level: f32, decay: f32| {
         let start = (beat * ppb) as usize;
         let len = (decay * ppb * 4.0) as usize;
         for i in 0..len {

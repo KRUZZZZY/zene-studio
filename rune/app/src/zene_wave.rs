@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use zene_link::{Completion, Connection};
 
-pub use crate::model::{Wave, wave_buckets as buckets_for};
+pub use crate::model::Wave;
 
 const MAX_IN_FLIGHT: usize = 4;
 const MAX_FLOATS: usize = 1 << 20;
@@ -136,17 +136,15 @@ impl WaveCache {
         self.version += 1;
     }
 
-    /// Forget a clip's failure (it changed: its source may be readable now).
-    pub fn clear_failure(&mut self, clip: &str) {
-        self.failed.remove(clip);
-    }
     /// Requests in flight or waiting for a retry.
     pub fn in_flight(&self) -> usize {
         self.in_flight.len() + self.retry.len()
     }
+    #[cfg(test)]
     pub fn floats(&self) -> usize {
         self.floats
     }
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -191,9 +189,9 @@ mod tests {
         assert_eq!(w.range(50.0, 150.0), Some((-0.5, 0.5)));
         assert_eq!(w.range(150.0, 250.0), Some((-1.0, 1.0)));
         assert_eq!(w.range(0.0, 40.0), None, "no audio before it");
-        assert_eq!(buckets_for(300.0), 256);
-        assert_eq!(buckets_for(1.0), 8);
-        assert_eq!(buckets_for(1e6), 8192);
+        assert_eq!(crate::model::wave_buckets(300.0), 256);
+        assert_eq!(crate::model::wave_buckets(1.0), 8);
+        assert_eq!(crate::model::wave_buckets(1e6), 8192);
     }
 
     #[test]

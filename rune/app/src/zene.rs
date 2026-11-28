@@ -36,8 +36,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
 use zene_link::session::ReadyKind;
+#[cfg(test)]
 use zene_link::store::model::EProject;
 use zene_link::store::{Change, Phase, ProjectStore};
 use zene_link::{Completion, Connection, ExitCheck, ExitChoice, ExitOutcome, LinkError, Session, Status};
@@ -382,6 +384,7 @@ impl ZeneEngine {
         self.shadow = p;
     }
 
+    #[cfg(test)]
     /// One blocking command (tests and the bench, never a frame): renders, verification reads.
     pub fn raw(&mut self, cmd: &str, args: Value) -> Result<Value, String> {
         let c = self.session.connection().ok_or_else(|| format!("{cmd}: the engine is not connected"))?;
@@ -396,16 +399,20 @@ impl ZeneEngine {
     pub fn engine_track(&self, id: TrackId) -> Option<&str> {
         self.store.resolved(id).or_else(|| self.maps.track(id))
     }
+    #[cfg(test)]
     pub fn engine_channel(&self, id: TrackId) -> Option<&str> {
         self.maps.channel(id)
     }
+    #[cfg(test)]
     pub fn telemetry(&self) -> Telemetry {
         self.tele.lock().unwrap().clone()
     }
+    #[cfg(test)]
     /// Requests the telemetry thread sent so far.
     pub fn telemetry_requests(&self) -> u64 {
         self.tele_requests.load(Ordering::Relaxed)
     }
+    #[cfg(test)]
     /// The current engine's project has been read and handed to the UI.
     pub fn loaded(&self) -> bool {
         !self.awaiting_load && self.reload.is_none()
@@ -431,9 +438,11 @@ impl ZeneEngine {
     }
 }
 
+#[cfg(test)]
 /// What `reconcile` found: one line per field where the engine and the UI model disagree.
 pub type Mismatches = Vec<String>;
 
+#[cfg(test)]
 impl ZeneEngine {
     /// Read the engine afresh (blocking: tests and diagnostics only) and list every field where it
     /// disagrees with `ui`. Positions compare at engine resolution; fields the surface cannot report
@@ -448,6 +457,7 @@ impl ZeneEngine {
     }
 }
 
+#[cfg(test)]
 /// Every difference between the UI's model and `truth` (the engine read afresh, projected).
 pub fn compare(ui: &Project, truth: &Project) -> Mismatches {
     let mut out = Vec::new();

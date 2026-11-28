@@ -2,7 +2,7 @@
 //! preview strip. Items go to the timeline by drag, by double-click, or with Enter.
 
 use rune::shape::LineCap;
-use rune::{Cursor, Drag, El, Phase, ScrollSpec, Shape, Tx, canvas, col, el, icon, row, text_input};
+use rune::{Cursor, Drag, El, Phase, ScrollSpec, Shape, Tx, canvas, col, icon, row, text_input};
 
 use crate::command::Command;
 use crate::demo::{self, ItemKind, LIBRARY, PACKS};
