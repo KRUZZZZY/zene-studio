@@ -182,6 +182,11 @@ EXIT=0
   read-only `gate-baselines/`). The gate's own table, run through its own code with a live base
   listing, is 8/8 PASS at EXIT 0 (`gate-2-live.log`, per-gate logs in `<logs>/feature-check/`).
   Nothing was fabricated into the cache to turn the row green.
+- **Completion check (`submit_check.py`, log `<logs>/submit-1.log`, EXIT 1).** Four rows PASS —
+  commits on the branch, working tree clean, the report, tests added or changed — and the only
+  FAIL is `gates (feature_check.py)`, the environment item above, whose gate table is 8/8 PASS at
+  EXIT 0 when the base listing is read live (`gate-2-live.log`). Every ASK below is answered
+  with this round's exit codes.
 - **Not applicable:** no GUI file, command id or reversibility class changed, so no GUI harness
   evidence or `ControlCommandsSnapshot` update is due; no `src/core/Song*`, `*Record*`, `*Undo*`,
   `*Transport*`, `Take*` or `AudioEngine*` file was touched, so no `state-sequence` artifact is
