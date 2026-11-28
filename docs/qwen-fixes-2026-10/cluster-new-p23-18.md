@@ -30,8 +30,9 @@ no clip or audio attached.
    - `:68` `auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));`
    - `:69` the sample file is set only when the cast succeeds;
    - `:71-75` `if (clip == nullptr || clip->sampleFile().isEmpty()) { removeTrack(track); return QString(); }`.
-   `SampleClip::setSampleFile` returns `void`, so the empty-`sampleFile()` test is the "setSampleFile fails" check the
-   finding asks for: a file no decoder reads leaves the clip on the empty buffer with no file name.
+   `SampleClip::setSampleFile` returns `void` (`include/SampleClip.h:301`), so the empty-`sampleFile()` test is the
+   "setSampleFile fails" check the finding asks for: a file no decoder reads leaves the clip on the empty buffer with no
+   file name.
    `:76` `return trackIdOf(track);` is reached only when the clip exists and names the file.
 
 3. **Both callers are complete.** `:114` (first placement) refuses with `ControlErrorKind::Refused` and rewrites the
@@ -76,7 +77,9 @@ unless the table says otherwise.
 **RED evidence** (`test-2-red.log`): `aTakeThatDoesNotDecodeIsNotPlaced` fails at
 `tests/src/gui/RecordingRecoveryMenuTest.cpp(533)`: `'!placed.ok' returned FALSE` — the command reported success with no
 audio, the finding's exact symptom; `aPlaceThatCannotLandRecordsNoUndoStep` fails at `:566` with undo depth 3 where 2 is
-expected. Totals: 12 passed, 2 failed. With the guard restored the same binary reports 13 passed (`test-3-family-green.log`).
+expected. Totals: 12 passed, 2 failed. With the guard restored the same binary passes inside the family run
+(`test-3-family-green.log`: `RecordingRecoveryMenuTest ....... Passed`, 9/9 family tests passed, ctest EXIT 0) and had
+already passed 1/1 in `test-1-green-baseline.log`.
 
 **Gates.** `feature_check.py` is refused before any gate runs, by the lane guard, at its base-baseline checkout
 (`gates-1.log`):
