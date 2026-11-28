@@ -46,7 +46,11 @@ new file because of the file-length gate; the 4b proof above is for the final te
 AafImportMenuTest shows "Not Run" under `ctest -R AafImport` because its executable is not built in this tree; I did not build it.
 
 ## Self-check
-(Answers are recorded below after the completion check is run.)
+- Fails without / passes with the fix: RED exit 8 (aShiftThatWrapsIsRefusedNotPlaced and aLengthInt64CannotHoldIsRefused FAIL, test-6-mutant.log); GREEN exit 0 (test-7.log); revert/reapply via fix.patch both exit 0.
+- Deterministic: fixed int64 constants (INT64_MIN/MAX, sample rate 1 and 48000) fed to buildAafSession; no timing, sleeps or threads.
+- Cause and completeness: the three unchecked operations (`AafImportBuild.cpp` at(), buildClip end test, `aafTicksFromFrames` llround) are all fixed; markers share `at()`; other `span` users clamp by the clip length or are reached only after the range check.
+- No collateral damage: in-range results are identical (std::round on the same long double); the new refusals only trigger for values beyond MaxSongLength or int64, which were already refused or wrapped. Nothing saved or loaded is touched (builder only). The 19 existing AafImportTest cases pass.
+- Not an ALREADY-FIXED / FALSE-POSITIVE verdict.
 
 Delegation: none. Haiku was unavailable this session and the work was small enough to do directly; I ran the builds and tests myself.
 
