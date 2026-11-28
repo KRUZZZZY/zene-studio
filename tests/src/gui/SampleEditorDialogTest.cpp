@@ -492,6 +492,16 @@ private slots:
 		// allocating billions of frames, so the same in-contract state is reached without the memory.
 		length->setMaximum(std::numeric_limits<int>::max());
 		length->setValue(std::numeric_limits<int>::max());
+		// What the edit left on screen, for a human to see: <ZENE_EVIDENCE_DIR>/sample-editor-length-overflow.png
+		// (the TouchLayoutTest convention). Taken BEFORE the assertions, so the product-reverted build renders the
+		// wrapped range too - the pair of images is the bug itself. Reads state only; no effect on the assertions.
+		const QString evidence = qEnvironmentVariable("ZENE_EVIDENCE_DIR");
+		if (!evidence.isEmpty())
+		{
+			QCoreApplication::processEvents();
+			const QString path = evidence + QStringLiteral("/sample-editor-length-overflow.png");
+			QVERIFY2(m_dialog->grab().save(path, "PNG"), qPrintable(path));
+		}
 		QCOMPARE(m_dialog->view()->from(), 4410);  // 4410 + INT_MAX wrapped: the range started at 0
 		QCOMPARE(m_dialog->view()->to(), Rate);    // clamped to the source's end, not wrapped negative
 		// A length that fits still moves the end, exactly as before.
