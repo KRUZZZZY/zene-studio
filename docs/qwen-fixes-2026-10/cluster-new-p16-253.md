@@ -108,7 +108,7 @@ The same gates run individually in this worktree (`gate-summary.txt`):
 | check-namespace | `tests/scripted/check-namespace` | 0 | `gate-check-namespace.log` |
 | no-tautology | `bash tests/no-tautology-gate.sh` | 0 | `gate-no-tautology.log` |
 | doc-figures | `python3 tests/doc-figures-gate.py` | 0 | `gate-doc-figures.log` |
-| complexity | `bash tests/complexity-gate.sh --check` | 2 | `gate-complexity.log`: `lizard is not installed` (same on the base, so the ratchet listed no new item) |
+| complexity | `bash tests/complexity-gate.sh --check` | 2 | `gate-complexity.log`: `lizard is not installed` - the script exits before measuring any tree, so it lists no new item |
 | file-length | `bash tests/file-length-gate.sh --check` | 0 | `gate-file-length.log` |
 
 Complexity by hand (lizard absent): the three new helpers are CCN 2, 2 and 2; the functions I
