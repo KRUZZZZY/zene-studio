@@ -69,6 +69,7 @@ See `## Self-check` and `## Gates` below. Every number there is copied from the 
 |---|---|---|
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/01-feature_check.log 2>&1` | 1 | `01-feature_check.log` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p11-78 > logs/02-submit_check.log 2>&1` (before the commit) | 1 | `02-submit_check.log` |
+| same submit_check.py, after the commit `> logs/03-submit_check.log` | 1 | `03-submit_check.log`: PASS commits, tree clean, report, tests (claim-only closure); the only FAIL is `gates (feature_check.py)` from the refusal below |
 
 **feature_check.py: BLOCKED, no PASS/FAIL table.** The script crashed before any gate ran. Its own
 baseline step (`base_listings()`) runs `git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree
