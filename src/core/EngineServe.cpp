@@ -258,7 +258,7 @@ bool splitDisplay(const QByteArray& display, QByteArray* host, int* number)
 	*number = rest.toInt(&ok);
 	return ok && *number >= 0;
 }
-#endif
+#endif // LMMS_BUILD_WIN32
 
 //! Plain `--engine`'s application, after `--editors` found no display: the reason goes to stderr and control.ping.
 QCoreApplication* coreWithoutEditors(int& argc, char** argv, const QString& reason)

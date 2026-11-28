@@ -61,6 +61,58 @@ the screen's factor, so a VST3 view is given the scaled size instead (when it ca
 scale at all - `editor_scale` has no effect on a CLAP editor on macOS.
 """
 
+FRONT_END_EDITORS = """## Editors beside a front end's window (Q050-522)
+
+A front end in another process (the Rune UI over a served engine, `ENGINE-SERVE.md`) shows the engine's editor windows
+next to its own. Without a relation the window manager treats the two processes' windows as strangers: the Phase 0 S4
+measurement (`side-projects/zene-rune-prototype/spikes/s4/S4-REPORT.md`) found the editor dropping behind the front end's
+window as soon as that window was clicked, on openbox and on KWin. `plugin.editor_open` therefore takes a placement:
+
+- **`parent`**: a top-level window of the front end, by its native id on the engine's window system. On X11 that is
+  the window id - an integer (`27262983`) or a string: `"0x1a00007"`, decimal, or with the window system named,
+  `"x11:0x1a00007"`. One field for every platform: the id's meaning is the engine's window system, which
+  `plugin.editor_get_state` and the reply report as `window_system` (`x11`, `windows`, `cocoa`); the optional prefix lets a
+  caller state its assumption and be refused (`invalid_args`) when it is wrong; an HWND or a macOS window number is an
+  integer too. The engine creates the editor as a dialog-type window (`Qt::Dialog`), wraps the id with
+  `QWindow::fromWinId` and makes it the editor's transient parent **before** the window is shown - the window manager
+  reads `WM_TRANSIENT_FOR` when it maps the window, and Qt writes it only for a transient window type (S4: with the
+  default type nothing is written). The window manager then keeps the editor above that window; focus still moves both
+  ways. A parent that is not a window on this display (destroyed, made up) is refused `not_found` before anything opens
+  (Qt reads the foreign window's geometry; the X error for a dead id is logged and survived). A parent destroyed while
+  the editor is open changes nothing in the engine. On any window system but X11 a `parent` is refused `requires` today.
+- **`on_top`**: the editor stays above every window (`Qt::WindowStaysOnTopHint`, `_NET_WM_STATE_ABOVE` on X11). The
+  fallback where no parent relation can exist: a native-Wayland front end (it has no X11 id to give), macOS.
+- With either, the reply adds `window` (the editor's native id), `parent`, `on_top` and `window_system`, and an editor
+  already open with a different placement is closed and reopened with the new one. With neither, the call and its reply
+  are exactly what they were.
+
+`plugin.editor_get_state` lists the open editors (`target`, `plugin`, `name` - the window title - `window`, `parent`,
+`on_top`), says whether editors can open here (`editors_available`, with the `reason` when not) and the `window_system`.
+`control.ping` carries the same answer as `editors` / `editors_reason`.
+
+A connection subscribed with `events.subscribe` receives, beside the `project_changed` lines, one line per editor that
+opens or closes:
+
+```json
+{"event":"plugin_editor","kind":"closed","reason":"window","target":"trk-3","plugin":"fx-0","name":"Compressor",
+ "window":44040199,"parent":27262983,"on_top":false,"subscription":"sub-1","session":"...","project_seq":12}
+```
+
+`kind` is `opened` or `closed`; `reason` is `command` (plugin.editor_open / plugin.editor_close, or a reopen with another
+placement), `window` (closed from its own window - the title bar's close) or `host` (the device or project went, the
+engine quit), and `interface` for an editor opened by any other path. These lines take **no** `seq`: the project seq
+still rises by exactly one per project change, so a client that counts changes by seq (the session SDK) is unaffected
+and a client that does not know the event skips it. `project_seq` is the project position the event follows. Delivery
+shares the subscription's bound; an overflow on such a line names the next project change as the first one missed.
+
+| Session | What is proved, by whom |
+| --- | --- |
+| X11, no window manager (headless Xvnc) | `ControlPluginEditorParentX11`: `WM_TRANSIENT_FOR` = the parent and a dialog window type, written by the engine; closed by command and from the window (the `WM_DELETE_WINDOW` a window manager sends) with the closed event; `on_top` writes `_NET_WM_STATE_ABOVE`; a reopen with another placement; dead and malformed parents refused; a parent destroyed while open; the application and `zene --engine --editors`; CLAP and VST3 (the in-tree fixtures) |
+| KWin + Xwayland (headless `kwin_wayland --virtual`) | `ControlPluginEditorParentKWin`: all of the above plus S4's stay-above check (the parent activated, the editor stays stacked above it), focus both ways, the window manager's close, `on_top` above the activated window, and the negative control - without a parent the editor drops below the activated window |
+| openbox | not run: openbox is not installed on the machine this was built on (Phase 0 had it); the Xvnc session covers what the engine writes, KWin covers a window manager's behaviour |
+| Wayland-native front end, Windows, macOS | not done here - see `KNOWN-LIMITATIONS.md` |
+"""
+
 
 def run_section(results):
     run = results["run"]
@@ -161,7 +213,8 @@ def fixtures_section(subjects):
 
 def render(results, subjects):
     parts = [GENERATED, INTRO, run_section(results), "## Matrix\n\n" + matrix_rows(results, subjects["packages"]),
-             failure_section(results), unsupported_section(results), NOT_COVERED, PLATFORM_EDITORS, reproduce_section(),
+             failure_section(results), unsupported_section(results), NOT_COVERED, PLATFORM_EDITORS, FRONT_END_EDITORS,
+             reproduce_section(),
              regression_section(results), fixtures_section(subjects)]
     return "\n".join(part for part in parts if part)
 
