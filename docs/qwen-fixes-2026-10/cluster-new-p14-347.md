@@ -148,9 +148,10 @@ canary is untouched.
    (`test-5-siblings.log`, 4 of 4). No new limit or check exists to reject a legitimate
    caller: the helper only changes values that do not parse, and each such change moves
    the value to the schema's own default (-1 folder / -1 link / 0 fold / visible), which
-   is what an absent attribute already yields. Frame of change for overflow text
-   ("999999999999"): the same `toInt(&ok)` failure branch, i.e. the declared default — not
-   separately cased, and nothing in this build writes such a value.
+   is what an absent attribute already yields. The scope of that change covers overflow
+   text ("999999999999") too: it reaches the same `toInt(&ok)` failure branch and takes the
+   declared default; it is not separately cased, and nothing in this build writes such a
+   value.
 5. **Verdict is FIXED, not ALREADY-FIXED / FALSE-POSITIVE**, so no claim-only proof is
    needed; the REAL verdict rests on `src/core/Track.cpp:1055` (the unchecked read), the
    contract at `:95-100` and `include/Track.h:628-631`, and the write side at `:734-736`.
