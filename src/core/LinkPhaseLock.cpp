@@ -78,9 +78,11 @@ PhaseLockOutput PhaseLock::step(const PhaseLockInput& in)
 	if (in.started || !m_armed)
 	{
 		arm(in);
-		// Armed WITHOUT a start (sync switched on while the song plays): no
-		// count-in - re-lock in place, at most half a quantum away.
-		m_locked = !in.started;
+		// Armed WITHOUT a start (sync switched on while the song plays), and a
+		// start that JOINS a session already playing: no count-in - both re-lock
+		// in place, at most half a quantum away. The Hold is the local start's
+		// alone (include/LinkPhaseLock.h).
+		m_locked = !in.started || in.joinRunning;
 	}
 	const double target = in.linkBeat + m_offset;
 	if (!m_locked)
