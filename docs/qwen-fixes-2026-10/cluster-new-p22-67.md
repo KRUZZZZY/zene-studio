@@ -115,7 +115,9 @@ Each simple gate was then run directly, all from the worktree:
 
 An identical copy of the same script (same file, `FIX-BASE`, and the verified empty base listing) prints the
 whole table — all eight rows PASS, `RESULT: PASS` (`gates-2-copy.log`, EXIT=0). It is a copy only because the
-installed one cannot write its cache directory.
+installed one cannot write its cache directory. Rerun on the committed tree (this report as the only changed
+file): same eight PASS rows, `RESULT: PASS`, EXIT=0 (`gates-3-copy-final.log`); the installed script again
+exits 1 with the same traceback (`gates-4-real-final.log`).
 
 ## Self-check
 
