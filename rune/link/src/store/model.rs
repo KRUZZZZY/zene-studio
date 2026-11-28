@@ -13,8 +13,10 @@ use crate::conn::Connection;
 
 /// The engine's tick resolution: ticks per quarter-note beat.
 pub const ENGINE_TPB: i64 = 48;
-/// `clip.list` page size the store asks for (the engine's default page is smaller).
-pub const CLIP_LIST_LIMIT: i64 = 100_000;
+/// `clip.list` page size the store asks for: the engine's maximum (its default is 500). The
+/// command has no offset, so a track with more clips than this cannot be read completely (an
+/// engine gap; the store counts such reads as truncated).
+pub const CLIP_LIST_LIMIT: i64 = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ETrack {

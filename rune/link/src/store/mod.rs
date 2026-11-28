@@ -157,6 +157,8 @@ pub struct StoreStats {
     pub peak_dirty: usize,
     pub peak_overlays: usize,
     pub backpressure: u64,
+    /// `clip.list` replies as long as the engine's maximum page: there may be more clips.
+    pub truncated_reads: u64,
 }
 
 pub struct ProjectStore {
@@ -503,6 +505,9 @@ impl ProjectStore {
             }),
             Scope::Mixer => parse_channels(v).map(|c| self.base.channels = c),
             Scope::Clips(t) => parse_clips(t, v).map(|clips| {
+                if clips.len() as i64 >= CLIP_LIST_LIMIT {
+                    self.stats.truncated_reads += 1;
+                }
                 let t = t.clone();
                 if self.base.track(&t).is_none() {
                     return; // the track went while the read was in flight

@@ -231,9 +231,9 @@ mod unix {
         assert_eq!(e.session.ping().unwrap().interface, "none", "no Qt interface in the engine");
         let pid = e.session.pid().unwrap();
         let engine_names: Vec<String> = e.session.connection().unwrap().call("track.overview", json!({}), Duration::from_secs(30)).unwrap()["tracks"]
-            .as_array().unwrap().iter().filter(|t| matches!(t["type"].as_str(), Some("instrument" | "sample"))).map(|t| t["name"].as_str().unwrap().to_string()).collect();
+            .as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
         let ui_names: Vec<String> = rt.state.project.lanes().map(|t| t.name.clone()).collect();
-        assert_eq!(ui_names, engine_names, "the UI shows the engine's project");
+        assert_eq!(ui_names, engine_names, "the UI shows the engine's project: every track, of every type (Q050-507)");
         assert!(ui_names.iter().any(|n| n == "Fixture Lead"));
         let lead = rt.state.project.lanes().find(|t| t.name == "Fixture Lead").unwrap().id;
         rt.update(|s, _| {

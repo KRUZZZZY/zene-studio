@@ -34,6 +34,8 @@ mod engine_tests;
 mod link_tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(all(test, unix))]
+mod real_sync_tests;
 
 use std::time::Duration;
 

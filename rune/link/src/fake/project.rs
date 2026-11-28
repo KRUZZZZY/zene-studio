@@ -169,6 +169,10 @@ impl FProject {
             }
             "mixer.strip_get" => json!({"meters": {"rms_left": 0.0, "rms_right": 0.0}}),
             "clip.list" => {
+                // As the engine: 'limit' is 1..10000 (no offset).
+                if args["limit"].as_i64().is_some_and(|l| !(1..=10_000).contains(&l)) {
+                    return Some(Err(("invalid_args", format!("limit: {} is above the maximum 10000", args["limit"]))));
+                }
                 let t = args["track"].as_str().unwrap_or("");
                 if !self.tracks.iter().any(|x| x.id == t) {
                     return Some(Err(not_found("track", t)));

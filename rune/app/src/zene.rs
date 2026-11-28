@@ -244,7 +244,8 @@ impl ZeneEngine {
             in_gesture: false,
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
         };
-        let period = Duration::from_micros(std::env::var("ZENE_TELEMETRY_US").ok().and_then(|v| v.parse().ok()).unwrap_or(8000));
+        let us = |k: &str, d: u64| Duration::from_micros(std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d));
+        let period = Pace { playing: us("ZENE_TELEMETRY_US", 8000), stopped: us("ZENE_TELEMETRY_IDLE_US", 50_000) };
         spawn_telemetry(e.tele_conn.clone(), e.tele.clone(), e.meter_channels.clone(), e.stop.clone(), e.log.clone(), e.tele_requests.clone(), period, telemetry);
         let left = STARTUP_WAIT.saturating_sub(t0.elapsed());
         e.wait_loaded(left);
@@ -511,9 +512,19 @@ fn file_peaks(r: &Value, tempo: f64) -> Option<Peaks> {
     Some(Peaks(out.into()))
 }
 
-/// The telemetry thread: one `source.read` every `period` on the session's current connection.
+/// How often telemetry is read: at display rate while playing, at 20 Hz while stopped (meters fall
+/// to rest and the playhead only moves when someone seeks or presses play, which a 50 ms read still
+/// catches). Measured on the real engine with 7 strips: 8 ms always costs about 1,000 requests and
+/// 450 KB a second on the wire while nothing happens.
+#[derive(Clone, Copy)]
+struct Pace {
+    playing: Duration,
+    stopped: Duration,
+}
+
+/// The telemetry thread: one `source.read` per period on the session's current connection.
 #[allow(clippy::too_many_arguments)]
-fn spawn_telemetry(slot: ConnSlot, tele: Arc<Mutex<Telemetry>>, chans: Arc<Mutex<Vec<String>>>, stop: Arc<AtomicBool>, log: Arc<Mutex<LinkLog>>, count: Arc<AtomicU64>, period: Duration, mut source: Box<dyn TelemetrySource>) {
+fn spawn_telemetry(slot: ConnSlot, tele: Arc<Mutex<Telemetry>>, chans: Arc<Mutex<Vec<String>>>, stop: Arc<AtomicBool>, log: Arc<Mutex<LinkLog>>, count: Arc<AtomicU64>, pace: Pace, mut source: Box<dyn TelemetrySource>) {
     let _ = std::thread::Builder::new().name("zene-telemetry".into()).spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let t0 = Instant::now();
@@ -529,6 +540,7 @@ fn spawn_telemetry(slot: ConnSlot, tele: Arc<Mutex<Telemetry>>, chans: Arc<Mutex
                 continue;
             };
             let cycle = t0.elapsed().as_secs_f32() * 1000.0;
+            let period = if sample.playing { pace.playing } else { pace.stopped };
             {
                 let mut t = tele.lock().unwrap();
                 sample.at = Some(Instant::now());
