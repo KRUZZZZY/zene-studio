@@ -354,6 +354,8 @@ set(LMMS_TESTS
 	# asserted here, and the second one fails on the pre-CODE-8 behaviour
 	# (a hook left behind on a destroyed server, and a re-created registry
 	# running an empty list on exactly the route the socket must be unlinked by).
+	# Q050-518: deferred command replies - invoke() blocks, invokeDeferred() delivers later, mutating/nested finish now.
+	src/core/ControlDeferredTest.cpp
 	src/core/ControlShutdownHookTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).

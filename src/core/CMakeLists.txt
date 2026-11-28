@@ -487,6 +487,7 @@ set(LMMS_SRCS
 	core/ControlCommandsHostNotes.cpp
 	core/ControlCommandsArrangementState.cpp
 	core/ControlCommandsProject.cpp
+	core/ControlRenderJob.cpp
 	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
@@ -894,6 +895,7 @@ set(LMMS_SRCS
 	# file preprocesses to nothing and the listener stays the AF_UNIX socket
 	# ControlServerSocket.cpp binds.
 	core/ControlServerWin32.cpp
+	core/ControlDeferred.cpp
 	core/ControlSession.cpp
 	# The inverse of a STRUCTURAL operation - a deleted track (with its clips), a
 	# reordered track, a removed device (task #664, feature row 75). Its own TU:

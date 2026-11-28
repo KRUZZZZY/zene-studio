@@ -657,9 +657,15 @@ QByteArray ControlServer::win32Dispatch(const QByteArray& line, const std::share
 				QMetaObject::invokeMethod(this, [this, link]() { win32PumpEvents(link); }, Qt::QueuedConnection);
 			};
 			const control::ControlEventHub::ConnectionScope eventScope(connection);
-			pending->response = dispatchLine(pending->request);
-			link->subscribed.store(control::ControlEventHub::instance().isSubscribed(link->key));
-			pending->answeredOk = true;
+			// Q050-518: a deferred command's answer arrives later, on this thread; the worker that
+			// sent the request keeps waiting on `answered` while this thread serves the others.
+			dispatchLineAsync(pending->request, [pending, link](const QByteArray& response) {
+				pending->response = response;
+				link->subscribed.store(control::ControlEventHub::instance().isSubscribed(link->key));
+				pending->answeredOk = true;
+				pending->answered.release();
+			});
+			return;
 		}
 		pending->answered.release();
 	}, Qt::QueuedConnection);
