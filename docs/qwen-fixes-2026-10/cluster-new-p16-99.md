@@ -76,6 +76,9 @@ FIXED: an LCD float's update() cast the model's value to int unchecked, so NaN, 
 | 16 | `cd build/tests && ctest -R '^KnobKeyboardTest$' --output-on-failure` (**GREEN again**) | 0 | `test-7-restored-green.log` |
 | 17 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` (all 8 rows PASS) |
 | 18 | `QT_QPA_PLATFORM=offscreen python3 <logs>/lcd-gui-evidence.py <worktree> build/zene <logs>/gui` (GUI harness: `window.toggle {editor: microtuner}` then `window.screenshot {window: active}`) | 0 | `gui-1-harness.log`; PNGs in `gui/` |
+| 19 | `git add <the six paths above> && git commit` (this fix) | 0 | `commit-2-fix.log` (commit `6229d9cb09`) |
+| 20 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the commit) | 0 | `gate-2-after-commit.log` (all 8 rows PASS) |
+| 21 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-99` | 0 | `submit-1.log` and `submit-2-after-commit.log`: every row PASS, only the five ASK items (answered under Self-check) |
 
 ## Gates (row by row, from `gate-1.log`)
 
@@ -129,7 +132,7 @@ files, `RESULT: PASS`, unpiped `EXIT=0`.
 - **No collateral damage.** The diff is display-only: no serialization, model, undo, command or
   audio-path change, so old projects load and render exactly as before. Every value whose int cast is
   defined renders the same text as before - the "-0" whole part for a negative fraction is kept
-  explicitly (`lcdFloatShowsWholeAndFractionalParts`) and the whole `KnobKeyboardTest` binary (40 cases)
+  explicitly (`lcdFloatShowsWholeAndFractionalParts`) and the whole `KnobKeyboardTest` binary (43 cases, 40 of them older than this change)
   plus the five neighbouring GUI binaries pass (`test-4-family.log`). The only newly rejected input is a
   value whose cast was undefined (NaN, +/-inf, |value| >= 2^31) and a field constructed with more than
   9 fraction digits, whose scale `fastPow10f()` could not return into an int at all.
