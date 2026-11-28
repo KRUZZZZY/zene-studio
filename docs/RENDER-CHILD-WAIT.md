@@ -117,7 +117,62 @@ The control is what says the bound was not weakened into vacuity: a child that
 never finishes still fails, inside the 900 s ctest `TIMEOUT` the transcripts
 carry.
 
-## What is NOT fixed, and is a product defect
+## Fixed for `render.render` (Q050-518, 2026-11-28)
+
+The section below was the design; this is what was built, and what was not.
+
+**Built.** A command can defer its reply (`include/ControlDeferred.h`). `render.render` starts its
+child and returns `control::deferReply(...)`; the child is watched from the event loop
+(`src/core/ControlRenderJob.cpp`), and the reply - the same fields, the same typed refusals - is sent
+when it ends. Meanwhile every OTHER connection is served. The connection that sent the render is still
+one request, one reply, in order: its next line stays in its buffer until the render's reply has gone
+(`ControlServer::Client::awaiting`), and the idle sweep leaves it alone. The render is listed in
+`task.list` / `app.tasks` (kind `render`) with a cancel, which ends the child and answers the render
+with a typed refusal. A client that hangs up mid-render loses only its reply; an instance that quits
+mid-render kills and reaps the child and exits 0. The Windows named-pipe transport takes the same path
+(`win32Dispatch`), compiled only on the hosted runners.
+
+Every caller that is not the control server - Lua, a menu, another command, a unit test - still gets
+the blocking wait and the final result from `ControlRegistry::invoke()`, exactly as before. So does a
+mutating command and a nested call: a mutating command's undo step, transaction record and
+`project_changed` event are written around its handler from its result, so it is finished inside the
+dispatch. Only a top-level read-only command dispatched by the server is ever left pending.
+
+**Measured** (this machine, 40 instrument tracks, 320 clips, 10,240 notes, 4-bar render; a second
+connection polling `transport.get_state` every 5 ms; `tests/control-concurrent-long-commands.py` holds
+the render line in ctest):
+
+| Command on connection A | Longest silence on connection B, before | after |
+|---|---|---|
+| `render.render` (1.2 s) | 1160 ms | 170 ms |
+| `project.save` (0.18 s) | 184 ms | unchanged |
+| `project.open` (0.25 s) | 424 ms | unchanged |
+| `browser.query` (0.05 s) | 61 ms | unchanged |
+
+During the render B received 313 answers with p99 0.6 ms. The 170 ms that remain are the session
+being serialised for the child, on the surface's thread, before the child starts.
+
+**Not built, and why.**
+
+- **`project.save` and the serialise step of a render.** Timed: 125 ms of a 150 ms save is building
+  the document from the live model, which only the model's own thread can do; the file write is 23 ms.
+  Moving the write to a worker would hide a seventh of the stall and split a data-safety path (revision
+  rotation, the `.new`/`.bak` swap) across threads. The real fix is a serialiser that does not rebuild
+  what has not changed, and that is its own unit.
+- **`project.open`.** It replaces the whole model on the model's thread. Parsing could move off it;
+  building cannot.
+- **`render.stems`, `render.sections`, `bounce.in_place`, `freeze.*`, `stem.model_download`.** Still
+  blocking. The render-running ones can adopt `startCliRender` the way `render.render` did, except
+  where they are `mutating` (bounce and freeze land clips): those need the two-phase form this unit did
+  not build (run the child deferred, apply the edit in a second dispatch).
+- **A second render is NOT refused `busy`** as the design below proposed: each render has its own
+  child and its own staged file, so two connections may render at once.
+- **Progress.** The task says running/finished and can be cancelled; it reports no percentage (the
+  child's progress goes to a discarded stdout).
+
+## The design as written on 2026-09-14 (kept for the record)
+
+### What was not fixed then
 
 **The control surface is dead for the whole lifetime of the render child.** An
 agent driving `render.render` (or a bounce/freeze) gets no answer to anything -

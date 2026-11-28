@@ -354,6 +354,12 @@ set(LMMS_TESTS
 	# asserted here, and the second one fails on the pre-CODE-8 behaviour
 	# (a hook left behind on a destroyed server, and a re-created registry
 	# running an empty list on exactly the route the socket must be unlinked by).
+	# Q050-518: deferred command replies - invoke() blocks, invokeDeferred() delivers later, mutating/nested finish now.
+	src/core/ControlDeferredTest.cpp
+	# Q050-519: the sub-tick play-head position stays inside its tick whatever the lock-free inputs are.
+	src/core/ControlTransportFrameTest.cpp
+	# Q050-521: the Rune link gaps' pure rules - solo reported apart from mute, the loop range, clip move compatibility.
+	src/core/ControlRuneLinkRulesTest.cpp
 	src/core/ControlShutdownHookTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).
@@ -839,6 +845,9 @@ set(LMMS_TESTS
 	# (before Engine::init): the restore must not dereference the null journal.
 	src/core/JournallingObjectRestoreTest.cpp
 	src/core/UndoBoundsTest.cpp
+	# Q050-520: control.undo after clip moves that trim, delete or ripple their neighbours restores the
+	# state before the step it names, and consecutive undos and redos name their own commands.
+	src/core/ClipMoveUndoTest.cpp
 	# WF-033: the undo history saved with the project - a real save -> open -> undo
 	# round trip through the control surface, checking every undo against the
 	# document before the edit (ids, automation links, plug-in data, sample refs).
@@ -4154,6 +4163,10 @@ set_tests_properties(AutomationRenderLockTest PROPERTIES
 # UndoBoundsTest constructs a full Engine, drives the control surface and starts
 # a QThread-paced window test, so it needs the same headless Qt platform.
 set_tests_properties(UndoBoundsTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+# ClipMoveUndoTest (Q050-520) builds a full Engine and drives clip.move / control.undo / control.redo.
+set_tests_properties(ClipMoveUndoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 # UndoHistoryPersistenceTest (WF-033) builds a full Engine with a real
@@ -9008,6 +9021,64 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			TIMEOUT 600
 		)
 	endif()
+	# Q050-518 (Rune E2): long commands and other connections. While one connection's render.render
+	# runs, a second connection's telemetry is answered (many answers inside the render, p99 under
+	# 20 ms); the render is a task, cancellable; its reply and its refusals are what they were; one
+	# connection is still one request, one reply, in order; a client leaving or the instance quitting
+	# mid-render is clean. POSIX (unix socket, /proc). RUN_SERIAL: it asserts a latency percentile.
+	if(NOT WIN32)
+		add_test(NAME ControlConcurrentLongCommands
+			COMMAND ${PYTHON3_EXECUTABLE}
+				${CMAKE_CURRENT_SOURCE_DIR}/control-concurrent-long-commands.py
+				$<TARGET_FILE:zene>
+		)
+		set_tests_properties(ControlConcurrentLongCommands PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 900
+			RUN_SERIAL TRUE
+		)
+	endif()
+	# Q050-519 (Rune E3): mixer.meters - every strip's meters and the sub-tick play head in one read.
+	# The strips are mixer.get_state's; a fed channel reads signal and an unfed one silence, as
+	# mixer.strip_get says; `position` is inside its tick and advances between ticks; 200 strips read
+	# at 60 Hz with p95 under 4 ms. RUN_SERIAL: it asserts a latency percentile.
+	add_test(NAME ControlMetersFrame
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-meters-frame.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlMetersFrame PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+		RUN_SERIAL TRUE
+	)
+	# Q050-521 (Rune E5): the control-surface gaps the Rune engine link worked around - transport.loop_get /
+	# loop_set (saved, undoable), clip.move to another track (id and state kept, refusals typed), clip.get_state,
+	# clip.rename, solo reported apart from mute (muted_by_solo / muted_own), and the fractional-tempo finding.
+	# Also run in serve mode by tests/serve-mode-suite.py (ZENE_HARNESS_ENGINE_SERVE=1).
+	add_test(NAME ControlRuneLinkGaps
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-link-gaps.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneLinkGaps PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
+	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
+	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
+	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,
+	# duplicate, undo, redo, a 200-clip ripple) and match clip.list at every checkpoint; the undo of a coalesced run
+	# whose move deleted a neighbour restores the state before the run and names its commands.
+	add_test(NAME ControlChangeReport
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-change-report.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlChangeReport PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-shutdown.py

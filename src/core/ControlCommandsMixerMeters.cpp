@@ -29,6 +29,7 @@
 
 #include "ControlCommandDef.h"
 #include "ControlRoom.h"
+#include "ControlTransportFrame.h"
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "ControlRegistryGroups.h"
@@ -81,6 +82,30 @@ ControlResult sendMeters(const QJsonObject& args)
 		for (const QJsonValue& send : sendsOf(Engine::mixer()->mixerChannel(i))) { all.append(send); }
 	}
 	return ControlResult::success({{QStringLiteral("sends"), all}});
+}
+
+//! Q050-519: one strip's live readings, the ones mixer.strip_get reports under `meters` that change every period.
+QJsonObject meterFrameOf(const MixerChannel* c)
+{
+	return {{QStringLiteral("channel"), channelIdOf(c)},
+		{QStringLiteral("rms_left"), static_cast<double>(c->m_rmsLeft.get())},
+		{QStringLiteral("rms_right"), static_cast<double>(c->m_rmsRight.get())},
+		{QStringLiteral("pre_peak_left"), static_cast<double>(c->m_prePeakLeft.get())},
+		{QStringLiteral("pre_peak_right"), static_cast<double>(c->m_prePeakRight.get())},
+		{QStringLiteral("clipped"), c->m_clipped.load(std::memory_order_relaxed)},
+		{QStringLiteral("gain_reduction_db"), static_cast<double>(c->m_gainReduction.get())}};
+}
+
+//! Q050-519: every strip's meters and the play head in ONE read - what a front end draws each frame. Polling
+//! mixer.strip_get per strip cost one round trip per strip (42 a frame at 41 strips, past a frame at 161).
+ControlResult meterFrame(const QJsonObject&)
+{
+	QJsonArray channels;
+	Mixer* mixer = Engine::mixer();
+	for (int i = 0; i < mixer->numChannels(); ++i) { channels.append(meterFrameOf(mixer->mixerChannel(i))); }
+	return ControlResult::success({{QStringLiteral("channels"), channels},
+		{QStringLiteral("count"), static_cast<int>(channels.size())},
+		{QStringLiteral("transport"), controlTransportFrame()}});
 }
 
 QJsonObject eqSettings(const MixerChannel& channel)
@@ -202,6 +227,12 @@ void registerMixerMeterCommands(ControlRegistry& registry)
 		"in dB (-120 for silence): the sender's level after its inserts times the send amount (and its fader, for a post-fader "
 		"send). A switched-off send or a muted sender reads silence. 'channel' limits it to that channel's sends. Read only."),
 		{{QStringLiteral("channel"), stringProperty()}}, {}, false, sendMeters);
+	defineCommand(registry, QStringLiteral("mixer.meters"), QStringLiteral("Every mixer channel's live meters and the play head in "
+		"one read, for a front end's frame: per channel the RMS after the fader (this period), the held pre-fader peak, the "
+		"latched clip light and the deepest gain reduction (dB), in mixer order (the master first); 'transport' is "
+		"transport.get_state's position with its sub-tick 'position'. The per-strip settings and the VU and loudness "
+		"readings stay in mixer.strip_get. Read only."),
+		{}, {}, false, meterFrame);
 	defineCommand(registry, QStringLiteral("mixer.eq_compare"), QStringLiteral("Compare the strip EQ of channels 'a' and 'b': each one's "
 		"settings, B minus A for each, and both responses in dB at 'points' (2..128, 31 by default) frequencies from 20 Hz to "
 		"20 kHz on a log scale. Read only."),

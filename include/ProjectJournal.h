@@ -280,6 +280,13 @@ public:
 	 *  a redo issues a fresh one and a coalesced step keeps an older one - so the serial difference
 	 *  overstates the distance. 0 when no retained step is at or above @a serial. */
 	int retainedStepsFrom(quint64 serial) const;
+	/*! Q050-520: the serial the newest step had when it was FIRST pushed, 0 when the stack is empty. A redo
+	 *  pushes a step back under a fresh serial (topStepSerial changes, so the coalescing rule and the
+	 *  eviction refusal still see a new entry), but it is the same change: a transaction record names
+	 *  it by this origin, so control.undo after a redo still names the command that made the step. */
+	quint64 topStepOrigin() const;
+	//! Q050-520: whether a retained undo step has origin @a origin (a record's step is still undoable).
+	bool holdsOrigin( quint64 origin ) const;
 
 	// ---- WF-033: the undo history saved with the project ----
 	// (docs/UNDO-HISTORY-PERSISTENCE.md; include/UndoHistory.h is the policy.)
@@ -462,6 +469,10 @@ private:
 		//! is still on the stack" from "a bound evicted it" without holding a
 		//! pointer into the stack.
 		quint64 serial = 0;
+		//! Q050-520: the serial this step had when it was first pushed; 0 means "serial itself". Undo and
+		//! redo carry it with the step (a redo issues a fresh serial), and a merge keeps the earliest.
+		quint64 origin = 0;
+		quint64 originSerial() const { return origin != 0 ? origin : serial; }
 		//! WF-033: the whole project as it was before this step - the state its
 		//! undo returns to - when the policy captured one. Survives undo/redo
 		//! (a step's pre-state does not change by being undone) and merges keep

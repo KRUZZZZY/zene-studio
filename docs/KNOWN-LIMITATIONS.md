@@ -1715,8 +1715,8 @@ are **drivable through the socket, not from the interface**, and this section is
   runs in a child process and blocks the dispatch thread on `waitForFinished(600000)` (worst case
   630 s with the 30 s start bound), so the control surface does not answer — `control.ping`
   included — until the export finishes. This is the **same** defect `docs/RENDER-CHILD-WAIT.md`
-  records for `render.render` and the three bounce/freeze commands, and the deferred-reply fix that
-  document designs is **not built in this release**. `render.stems` does not pretend to a timeout
+  records for the three bounce/freeze commands; the deferred reply that document designs is built for
+  `render.render` (Q050-518: other connections are answered while it runs) and **not for this command**. `render.stems` does not pretend to a timeout
   knob it does not have: the bound is stated in the command's own description and in its A16
   contract row, and the ctest that exercises it (`ControlStemExportVerb`) gives the call its own
   declared per-command budget rather than raising a socket timeout to hide the wait.
@@ -1875,9 +1875,9 @@ feature works with no network at all.
   all four tracks — a job itself is still not a document, and a written stem is an output.
 - **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
   runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
+  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md` records for
+  the bounce/freeze commands; the deferred reply built there for `render.render` (Q050-518) is
+  **not built for this command**. A stem job does not need this verb, because it fetches on its own
   worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
   with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the
@@ -3384,3 +3384,65 @@ A VST3 or CLAP editor gesture is one journal step per parameter, drained from a 
   back. Settings and Help > Check for Updates remain.
 - Answering in Settings or in the question is an undo step like any `app.update_check_set` (it can be undone with Edit > Undo).
 - The feed's version tags must be SemVer (`v1.2.3`, `1.2.3-rc.1`); a release tagged otherwise is passed over.
+
+## The Rune link's control-surface gaps (Q050-521, 2026-11-28)
+
+`transport.loop_get` / `transport.loop_set`, `clip.get_state`, `clip.rename`, `clip.move`'s `track` and the solo
+fields (`muted_by_solo`, `muted_own`) are in (`docs/050-features/Q050-521.md`). What they leave out:
+
+- **Fractional tempo: NOT DONE.** The tempo is an integer wherever it is stored or followed, so a front end cannot
+  set 120.5 BPM by any route, and the surface refuses one (`invalid_args`) rather than round it. Measured cost of
+  doing it, every place it touches:
+  - the model: `Song::m_tempoModel` is an `IntModel` (`include/Song.h:859`, mapped as `int` at `:87`) and
+    `Song::getTempo()` returns `bpm_t` = `std::uint16_t` (`include/Song.h:401`, `include/LmmsTypes.h:45`);
+    `MinTempo`/`DefaultTempo`/`MaxTempo` are `bpm_t` (`include/Song.h:78-80`). A `FloatModel` (or a second,
+    fractional model) is needed, with its step, its knob/spin box and its journal checkpoint;
+  - the readers: 72 `getTempo()` call sites in 48 files (`grep -rn 'getTempo()' src plugins include`), 36 uses of
+    `bpm_t`, and the `tempoChanged(bpm_t)` signal's emit and connect sites. They include
+    `Song::setTempo()` (`src/core/Song.cpp:378`: `NotePlayHandle::resize(bpm_t)` and its `m_origTempo`,
+    `VstSyncController::setTempo`), `Engine::updateFramesPerTick()` (`src/core/Engine.cpp:152`, which divides by the
+    integer tempo - the frames-per-tick scalar itself is already a `float`), tempo-synced knobs
+    (`TempoSyncKnobModel::calculateTempoSyncTime(bpm_t)`), `TimePos::ticksToMilliseconds(…, bpm_t)`, the MIDI
+    exporter and the VST/VST3/CLAP/Carla hosts' transport (those plug-in APIs already take a `double`);
+  - the file format: the song's `bpm` attribute is written and read by `IntModel::saveSettings/loadSettings`
+    (`src/core/Song.cpp:2555`, `:2158`); a fractional tempo needs a new attribute beside it (an older build reading
+    `bpm` must keep working), a `DataFile` upgrade rule, and the tempo automation clip on the model, whose values an
+    `IntModel` quantises to whole BPM;
+  - the tempo map: `TempoMapEvent::tempo` is an `int` (`include/TempoMap.h:90`), saved as the integer `bpm`
+    attribute (`src/core/TempoMap.cpp:352`), `tempoAtTick()` returns an `int`, and the playback follower applies
+    that rounded value (`Song::followTempoMap`, `src/core/Song.cpp:1550`, into
+    `Engine::updateFramesPerTickForTempo(int)`). A ramp's exact tempo exists (`TempoMap::exactTempoAtTick`) but is
+    used only for seconds (`secondsAtTick`), so inside a ramp playback steps at whole BPM. **The tempo map is
+    therefore not a route to a fractional tempo either**; `transport.tempo_map_add` takes an integer `bpm`.
+  - the surface: `transport.set_tempo`'s and `transport.tempo_map_add`'s `bpm` are integer properties; both would
+    gain a number form, with `transport.get_state`'s `tempo` kept an integer for existing clients.
+  Estimate: an L unit on its own (model + format + map + every reader + a render-length test at 120.5 BPM).
+- **`clip.move` to another track** keeps the clip's id, but the clip OBJECT is new (its state restored into a clip
+  the destination built - the song editor's own paste path): a take-group or comp-lane tag is cleared, as a paste
+  clears it, and ripple and following automation are not applied (both are moves along one track). A locked
+  destination track, and a locked clip the overlap mode would trim on it, refuse the move before anything is written.
+- **Solo** is exclusive in this engine (soloing a track un-solos the one before), so "several soloed tracks" means
+  a solo moved from one track to another; `mutedBeforeSolo` is kept across that move. A mute set during a solo on
+  a governed track is replaced by `mutedBeforeSolo` when the solo ends - the engine's behaviour, which
+  `muted_own` reports truthfully.
+- `clip.set_gain` still refuses MIDI clips ("audio clips only in this release").
+## Change reports on structural clip edits (Q050-520, 2026-11-28)
+
+Replies and `project_changed` events of the clip, range and undo/redo commands now carry a `changes` object
+naming every clip created, removed or modified, with the new state of each (`docs/CLIP-CHANGE-REPORT.md`).
+What it does not do:
+
+- **Clips only.** `changes` describes arrangement clips (position, length, start offset, track) and, when the
+  track set changes, track ids. Notes, fades, gains, automation points and plug-in state are not reported; a
+  crossfade overlap that only writes fades names no clip.
+- **Dry runs report nothing.** A `dry_run: true` preview carries no `changes` field: it changed nothing, and the
+  engine does not simulate the overlap/ripple rules to say what it would change.
+- **Large edits in events.** An event is bounded at 16 KiB: past about 360 modified clips the states are dropped
+  (`states_omitted`), past about 1,400 the ids too (`changes_omitted` with counts), and the client rereads. The
+  reply is never trimmed.
+- **Commands outside the declared set** (e.g. `vca.edit_*`, `track.remove`, `project.open`) answer as before;
+  a client still rereads after them.
+- **Redo of `track.add` re-creates the track under a NEW id** (seen while building this; not changed here): the
+  clip steps recorded on the old track then have nothing to apply to, so the redos after it are consumed with no
+  effect (`"redone": true` with empty `changes`, then the redo stack is empty). Reproduction:
+  `track.add`, `clip.add` x2 on it, `control.undo` x3, then `control.redo` x3.

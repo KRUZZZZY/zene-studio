@@ -27,6 +27,8 @@
 #include <QByteArray>
 #include <QHash>
 #include <QObject>
+#include <functional>
+
 #include <QString>
 #include <QVector>
 
@@ -133,6 +135,12 @@ public:
 	//! request). Public so the framing can be unit-tested without a socket.
 	QByteArray dispatchLine(const QByteArray& line);
 
+	//! Q050-518: dispatchLine for a transport that can deliver the answer later. \p done is called
+	//! exactly once with the response line, on this object's thread: before this returns for an
+	//! ordinary request, after the work finishes for a command that defers its reply
+	//! (ControlDeferred.h). While such a reply is pending the event loop serves other connections.
+	void dispatchLineAsync(const QByteArray& line, std::function<void(const QByteArray&)> done);
+
 signals:
 	//! Emitted for every request/response pair, for logging and tests.
 	void exchanged(const QByteArray& request, const QByteArray& response);
@@ -167,6 +175,10 @@ private:
 		//! the socket sends RST, and an RST makes the peer's kernel throw away the
 		//! typed refusal already in its receive buffer.
 		bool draining = false;
+		//! Q050-518: a deferred reply to this connection's last request is outstanding. Its next
+		//! request is not dispatched until that reply has been written (one request, one reply, in
+		//! order), and the idle sweep leaves it alone meanwhile.
+		bool awaiting = false;
 	};
 
 	void onNewConnection();
@@ -184,6 +196,11 @@ private:
 	//! says EOF is already in hand, so the client can be dropped at once.
 	void refuseOverCapLine(int fd, bool closed);
 	void dropClient(int fd);
+	//! Q050-518: the late answer to the request \p fd is awaiting; dropped when that connection is gone.
+	void onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply);
+	//! Split a request line into id, command and args; false with the refusal line when it is malformed.
+	bool parseRequest(const QByteArray& trimmed, int* id, QString* command, QJsonObject* args,
+		QByteArray* refusal) const;
 	//! Q050-334.1 (ControlServerEvents.cpp): write this subscriber's queued events while its socket takes them.
 	void flushClientEvents(int fd, quint64 connection);
 	void postEventFlush(int fd, quint64 connection);

@@ -38,9 +38,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QPointer>
 #include <QSocketNotifier>
 #include <QTimer>
 
+#include "ControlDeferred.h"
 #include "ControlEventHub.h"
 #include "ControlRegistry.h"
 #include "ProvenanceSection.h"
@@ -338,6 +340,8 @@ void ControlServer::retireIdleClients()
 		// Q050-334.1: a subscriber waits quietly for events by design. One stalled on a reply or event tail still
 		// times out, a full period after the sweep last saw its write path idle.
 		if (it->pending.isEmpty() && hub.isSubscribed(it->eventConnection)) { it->deadlineMs = now + ClientIdleTimeoutMs; }
+		// Q050-518: a peer waiting for a deferred reply is not idle - the engine owes it an answer.
+		if (it->awaiting) { it->deadlineMs = now + ClientIdleTimeoutMs; }
 		if (it->deadlineMs <= now) { expired.append(it.key()); }
 	}
 	for (const int fd : expired) { dropClient(fd); }
@@ -385,8 +389,27 @@ void ControlServer::onClientReadable(int fd)
 #endif
 }
 
+void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply)
+{
+	// The fd may have been closed and reused while the work ran; the event key never is.
+	const auto it = m_clients.find(fd);
+	if (it == m_clients.end() || it->eventConnection != eventConnection || !it->awaiting) { return; }
+	it->awaiting = false;
+	it->deadlineMs = monotonicNowMs() + ClientIdleTimeoutMs;
+	if (!reply.isEmpty() && !sendBytes(fd, reply + '\n'))
+	{
+		dropClient(fd);
+		return;
+	}
+	// Whatever the peer sent while it waited is served now, through the ordinary read path.
+	onClientReadable(fd);
+}
+
 bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)
 {
+	// A connection waiting for a deferred reply is not read ahead: its lines stay buffered.
+	const auto self = m_clients.constFind(fd);
+	if (self != m_clients.constEnd() && self->awaiting) { return true; }
 	int newline = buffer.indexOf('\n');
 	while (newline >= 0)
 	{
@@ -411,7 +434,26 @@ bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)
 		connection.owner = this;
 		connection.wake = [this, fd, eventConnection]() { postEventFlush(fd, eventConnection); };
 		const control::ControlEventHub::ConnectionScope eventScope(connection);
-		const QByteArray reply = dispatchLine(line);
+		// Q050-518: a deferred command answers later (ControlDeferred.h). `late` tells the callback
+		// which of the two it is: called before dispatchLineAsync returns, it fills `reply` here;
+		// called after, this frame is gone and the reply goes out through onDeferredReply.
+		const auto late = std::make_shared<bool>(false);
+		QByteArray reply;
+		bool answered = false;
+		dispatchLineAsync(line, [this, fd, eventConnection, late, &reply, &answered](const QByteArray& bytes) {
+			if (*late) { onDeferredReply(fd, eventConnection, bytes); return; }
+			reply = bytes;
+			answered = true;
+		});
+		if (!answered)
+		{
+			// One request, one reply, in order: this connection's next line waits in its buffer
+			// until the reply has gone. Every OTHER connection is served meanwhile - the point.
+			*late = true;
+			const auto waiting = m_clients.find(fd);
+			if (waiting != m_clients.end()) { waiting->awaiting = true; }
+			return true;
+		}
 		if (!reply.isEmpty() && !sendBytes(fd, reply + '\n'))
 		{
 			// A REAL write error (the peer is gone, ECONNRESET): nothing this
@@ -523,48 +565,85 @@ void ControlServer::onClientWritable(int fd)
 #endif
 }
 
-QByteArray ControlServer::dispatchLine(const QByteArray& line)
+bool ControlServer::parseRequest(const QByteArray& trimmed, int* id, QString* command, QJsonObject* args,
+	QByteArray* refusal) const
 {
-	const QByteArray trimmed = line.trimmed();
-	if (trimmed.isEmpty()) { return QByteArray(); }
-	const auto finishExchange = [this, &trimmed](const QByteArray& response)
-	{
-		emit exchanged(trimmed, response);
-		return response;
-	};
-
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(trimmed, &parseError);
 	if (parseError.error != QJsonParseError::NoError || !document.isObject())
 	{
-		return finishExchange(errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("malformed JSON request: %1").arg(parseError.errorString())));
+		*refusal = errorLine(-1, ControlErrorKind::InvalidArgs,
+			QStringLiteral("malformed JSON request: %1").arg(parseError.errorString()));
+		return false;
 	}
 
 	const QJsonObject request = document.object();
-	QByteArray reply;
-	int id = -1;
-	if (!readRequestId(request, &id, &reply)) { return finishExchange(reply); }
-	if (!protoMatches(request, id, &reply)) { return finishExchange(reply); }
+	if (!readRequestId(request, id, refusal)) { return false; }
+	if (!protoMatches(request, *id, refusal)) { return false; }
 
 	const QJsonValue cmdValue = request.value(QStringLiteral("cmd"));
 	if (!cmdValue.isString() || cmdValue.toString().isEmpty())
 	{
-		return finishExchange(errorLine(id, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'cmd' must be a non-empty command id")));
+		*refusal = errorLine(*id, ControlErrorKind::InvalidArgs,
+			QStringLiteral("request 'cmd' must be a non-empty command id"));
+		return false;
+	}
+	*command = cmdValue.toString();
+	return readArgs(request, args, *id, refusal);
+}
+
+QByteArray ControlServer::dispatchLine(const QByteArray& line)
+{
+	const QByteArray trimmed = line.trimmed();
+	if (trimmed.isEmpty()) { return QByteArray(); }
+
+	int id = -1;
+	QString command;
+	QJsonObject args;
+	QByteArray reply;
+	if (parseRequest(trimmed, &id, &command, &args, &reply))
+	{
+		// Every control-socket client is an agent session (SPEC-ARCH-4 1.9): while
+		// this dispatch runs, the provenance it may record says actor="agent" - a
+		// session KIND, never a person - and the default (human) is restored when
+		// the scope ends.
+		const provenance::AgentScope agentSession;
+		reply = responseLine(id, m_registry->invoke(command, args));
+	}
+	emit exchanged(trimmed, reply);
+	return reply;
+}
+
+void ControlServer::dispatchLineAsync(const QByteArray& line, std::function<void(const QByteArray&)> done)
+{
+	const QByteArray trimmed = line.trimmed();
+	if (trimmed.isEmpty())
+	{
+		done(QByteArray());
+		return;
 	}
 
+	int id = -1;
+	QString command;
 	QJsonObject args;
-	if (!readArgs(request, &args, id, &reply)) { return finishExchange(reply); }
+	QByteArray refusal;
+	if (!parseRequest(trimmed, &id, &command, &args, &refusal))
+	{
+		emit exchanged(trimmed, refusal);
+		done(refusal);
+		return;
+	}
 
-	// Every control-socket client is an agent session (SPEC-ARCH-4 1.9): while
-	// this dispatch runs, the provenance it may record says actor="agent" - a
-	// session KIND, never a person - and the default (human) is restored when
-	// the scope ends.
+	// The agent scope covers the handler's own main-thread work, as in dispatchLine. A deferred
+	// command (ControlDeferred.h) is read-only by rule, so what it finishes later records no provenance.
 	const provenance::AgentScope agentSession;
-	const ControlResult result = m_registry->invoke(cmdValue.toString(), args);
-	reply = responseLine(id, result);
-	return finishExchange(reply);
+	const QPointer<ControlServer> self(this);
+	control::invokeDeferred(m_registry, command, args,
+		[self, trimmed, id, done = std::move(done)](const ControlResult& result) {
+			const QByteArray reply = responseLine(id, result);
+			if (self != nullptr) { emit self->exchanged(trimmed, reply); }
+			done(reply);
+		});
 }
 
 } // namespace lmms

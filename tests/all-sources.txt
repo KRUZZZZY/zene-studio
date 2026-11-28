@@ -318,12 +318,14 @@ include/ControlAutomationSupport.h
 include/ControlBounceSupport.h
 include/ControlBrowserSupport.h
 include/ControlChainPresetSupport.h
+include/ControlChangeReport.h
 include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
 include/ControlCompSupport.h
 include/ControlCues.h
+include/ControlDeferred.h
 include/ControlDetectSupport.h
 include/ControlDeviceMoves.h
 include/ControlDevicePlacement.h
@@ -349,10 +351,12 @@ include/ControlRackSupport.h
 include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
+include/ControlRenderJob.h
 include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
 include/ControlRoom.h
+include/ControlRuneLinkRules.h
 include/ControlSampleArray.h
 include/ControlScaleShared.h
 include/ControlServer.h
@@ -364,6 +368,7 @@ include/ControlTrackCreation.h
 include/ControlTrackRole.h
 include/ControlTrackRoleLinks.h
 include/ControlTrackRouting.h
+include/ControlTransportFrame.h
 include/ControlUndoCoalescing.h
 include/ControlVocabulary.h
 include/ControlWarpSupport.h
@@ -1659,6 +1664,7 @@ src/core/ControlAutomationSupport.cpp
 src/core/ControlBounceSupport.cpp
 src/core/ControlBrowserSupport.cpp
 src/core/ControlChainPresetSupport.cpp
+src/core/ControlChangeReport.cpp
 src/core/ControlChordSupport.cpp
 src/core/ControlCommandDef.cpp
 src/core/ControlCommandsAafImport.cpp
@@ -1701,6 +1707,7 @@ src/core/ControlCommandsClipLinkState.cpp
 src/core/ControlCommandsClipMute.cpp
 src/core/ControlCommandsClipProcess.cpp
 src/core/ControlCommandsClipRecord.cpp
+src/core/ControlCommandsClipState.cpp
 src/core/ControlCommandsClipTrim.cpp
 src/core/ControlCommandsClock.cpp
 src/core/ControlCommandsCollab.cpp
@@ -1917,6 +1924,7 @@ src/core/ControlCommandsTrackRouting.cpp
 src/core/ControlCommandsTrackSpacers.cpp
 src/core/ControlCommandsTrackVersions.cpp
 src/core/ControlCommandsTransport.cpp
+src/core/ControlCommandsTransportLoop.cpp
 src/core/ControlCommandsTransportMap.cpp
 src/core/ControlCommandsTuner.cpp
 src/core/ControlCommandsUndo.cpp
@@ -1939,6 +1947,7 @@ src/core/ControlCommandsWasm.cpp
 src/core/ControlCommandsWasmEdit.cpp
 src/core/ControlCommandsWasmRender.cpp
 src/core/ControlCompSupport.cpp
+src/core/ControlDeferred.cpp
 src/core/ControlDetectSupport.cpp
 src/core/ControlDeviceAu.cpp
 src/core/ControlDeviceCatalogue.cpp
@@ -1973,6 +1982,7 @@ src/core/ControlRegistry.cpp
 src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/ControlRenderJob.cpp
 src/core/ControlRenderStaging.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
@@ -2008,6 +2018,7 @@ src/core/ControlReversibilityTablePassive.cpp
 src/core/ControlReversibilityTableRecording.cpp
 src/core/ControlReversibilityTableRevisions.cpp
 src/core/ControlReversibilityTableRouting.cpp
+src/core/ControlReversibilityTableRuneLink.cpp
 src/core/ControlReversibilityTableSafeStart.cpp
 src/core/ControlReversibilityTableSample.cpp
 src/core/ControlReversibilityTableScanAndCrash.cpp
@@ -2916,6 +2927,7 @@ tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipLinkPersistenceTest.cpp
 tests/src/core/ClipLinkTest.cpp
 tests/src/core/ClipLinkTestSupport.h
+tests/src/core/ClipMoveUndoTest.cpp
 tests/src/core/ClipOffsetFadePairTest.cpp
 tests/src/core/ClipOffsetFadeTest.cpp
 tests/src/core/ClipPolarityTest.cpp
@@ -2940,6 +2952,7 @@ tests/src/core/ControlChainPresetTest.cpp
 tests/src/core/ControlChordCommandsTest.cpp
 tests/src/core/ControlChordWriteTest.cpp
 tests/src/core/ControlCrashAcknowledgeTest.cpp
+tests/src/core/ControlDeferredTest.cpp
 tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlDeviceCatalogueTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts2.h
@@ -2971,6 +2984,7 @@ tests/src/core/ControlRenderJobTest.cpp
 tests/src/core/ControlRenderOutputPathTest.cpp
 tests/src/core/ControlResultSchemaTest.cpp
 tests/src/core/ControlRoomTest.cpp
+tests/src/core/ControlRuneLinkRulesTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
@@ -2988,6 +3002,7 @@ tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlTempoMapCommandsTest.cpp
 tests/src/core/ControlTrackRouteNoSongTest.cpp
+tests/src/core/ControlTransportFrameTest.cpp
 tests/src/core/ControlVcaCommandsTest.cpp
 tests/src/core/ControlVcaEditGroupsTest.cpp
 tests/src/core/ControlVcaLockedEditsTest.cpp

@@ -1017,6 +1017,11 @@ LMMS_EXPORT void registerW3EngineCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerClipMuteCommands(ControlRegistry& registry);
 //! events.subscribe / unsubscribe / get_state: ordered, bounded project-change events (Q050-334.1).
 LMMS_EXPORT void registerEventsCommands(ControlRegistry& registry);
+//! Q050-521 (Rune E5): transport.loop_get / loop_set - the arrangement loop (ControlCommandsTransportLoop.cpp).
+LMMS_EXPORT void registerTransportLoopCommands(ControlRegistry& registry);
+//! Q050-521 (Rune E5): clip.get_state / clip.rename, and clip.move's move to another track
+//! (ControlCommandsClipState.cpp).
+LMMS_EXPORT void registerClipStateCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

@@ -4226,6 +4226,16 @@ docs/qwen-fixes-2026-10/cluster-new-p10-333.md
 # cluster new-p12-56 (2026-11): the per-period controller notification is a control-thread timer, not a
 # Qt signal emitted from the render thread - the regression drives the timer by its object name (fork-NEW).
 tests/src/core/ControllerFrameNotificationTest.cpp
+include/EngineServe.h
+src/core/EngineServe.cpp
+tests/control-engine-serve.py
+tests/serve-mode-suite.py
+tests/serve-mode-measure.py
+include/ControlDeferred.h
+include/ControlRenderJob.h
+src/core/ControlDeferred.cpp
+src/core/ControlRenderJob.cpp
+tests/control-concurrent-long-commands.py
 # Q050-525 (2026-11-28): the Rune front end's hosted-CI helpers, the pinned-Rune fetch script and its workflow (fork-NEW).
 rune/ci/check_png.py
 rune/ci/summarize.py
@@ -4237,3 +4247,20 @@ src/core/EngineServe.cpp
 tests/control-engine-serve.py
 tests/serve-mode-suite.py
 tests/serve-mode-measure.py
+include/ControlTransportFrame.h
+tests/control-meters-frame.py
+# Q050-521 (2026-11-28, Rune E5): transport.loop_*, clip.get_state / clip.rename / clip.move to another track, solo
+# reported apart from mute - the rules header, the command and row units, and the socket test (fork-NEW).
+include/ControlRuneLinkRules.h
+src/core/ControlCommandsClipState.cpp
+src/core/ControlCommandsTransportLoop.cpp
+src/core/ControlReversibilityTableRuneLink.cpp
+tests/control-rune-link-gaps.py
+docs/050-features/Q050-521.md
+# Q050-520 (2026-11-28): the clip-move undo regressions (fork-NEW).
+tests/src/core/ClipMoveUndoTest.cpp
+# Q050-520 (2026-11-28): replies and project_changed events name what changed - the change report (fork-NEW).
+include/ControlChangeReport.h
+src/core/ControlChangeReport.cpp
+tests/control-change-report.py
+docs/CLIP-CHANGE-REPORT.md
