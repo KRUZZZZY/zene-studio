@@ -127,7 +127,34 @@ and `needsRefill` are about 3 each. `configure` and `setWhole` are 1. All are at
 
 ## Self-check
 
-(See the section appended after `submit_check.py` ran.)
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-332` (`21-submit-check.log`) exited 1.
+It reported PASS for commits, clean tree, report and tests added, and FAIL for `gates (feature_check.py)`. That FAIL is the
+guard refusing the script's baseline `git checkout --detach` outside this worktree (exit 97, `17-feature-check.log`). Every
+gate the script runs was run directly in the worktree (table above). All pass except complexity, which cannot run because
+`lizard` is not installed; its CCN is counted by hand above. I cannot clear this item from inside the lane. It needs the owner to allow the
+baseline checkout or to provide a cached baseline for base `23cd3568d9`. After the commit, `fork-sources-gate.sh` exited 0 and
+`all-sources-reproduce.sh` exited 0 (`20-gate-*.log`).
+
+- **Fails without the fix, passes with it.** `git apply -R logs/fix.patch` exited 0. Then the RED build exited 0, and
+  `ctest -R '^TakeLaneCompPlaybackTest$'` exited **8** with FAIL at `TakeLaneCompPlaybackTest.cpp(630)`, `span512(257th)=0.0000`
+  (`13-test-proof-red.log`). `git apply logs/fix.patch` exited 0. Then the GREEN build exited 0, and the same ctest exited **0** (`16-test-proof-green.log`).
+- **Deterministic.** The test renders offline through the real `SamplePlayHandle` with the file's `render()` helper. It uses
+  constant-level synthetic takes (0.5 and 0.25), a fixed rate `m_rate`, and a composite injected through `loadSettings()` from
+  an in-memory `QDomDocument`: 513 parts of 2 ticks each. It has no wall clock, sleep, thread or audio device.
+- **At the cause and complete.** The cause is the play handle's fixed storage (`SamplePlayHandle::snapshotComp`). The loader keeps
+  the data by contract (`TakeLaneTest.cpp:303`). Checked siblings:
+  - `applyComp` is the only reader of the span storage (`m_compSpans` and `m_compSpanCount` had no other users, per an fff search).
+  - The audition branch now uses `setWhole`.
+  - `MaxCompSpans` stays equal to `MaxCompositeSpansPerLane`.
+  - The authoring refusals in `TakeLane.cpp` (`withinPlaybackSpanBudget`) and the `comp.*` commands are unchanged. They still refuse to
+    author an over-budget comp, and their tests pass.
+  - Offline renders (`clip.consolidate`, freeze) use the same handle, and `ClipConsolidateTest`, `FrozenTake*` and `FreezeRegionRepairTest` pass.
+  - The slipped-read sibling `CompSlipReaders` has its own, different 32-span cap, listed under Other findings.
+  - All 30 test targets that include `SamplePlayHandle.h`, plus `zene` and `taptempo`, were rebuilt (exit 0).
+- **No collateral damage.** No load path changed: `TakeLanePersistence.cpp` is untouched, and the legacy guard test passes. No limit or
+  check was added. The window only adds storage, and a composite within budget fills it once, with the same span list as before.
+  29 of 30 dependent tests pass. `RecordToolsTest` fails identically without the fix (`14-test-recordtools-base.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED.
 
 Delegation: Sonnet wrote the RED regression test (`everySpanOfALoadedOverBudgetCompositeSounds`) and ran its RED build and test. A second Sonnet
 implemented the fix I designed (`CompSpanWindow` and the SamplePlayHandle changes) and ran the GREEN and family tests. Haiku built the 30
