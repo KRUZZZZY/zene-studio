@@ -167,6 +167,16 @@ Registration: no new product or test file, so no manifest entry is needed; `Filt
   real is `plugins/SfzPlayer/sfizz/src/sfizz/Config.h:15`, `plugins/SfzPlayer/CMakeLists.txt:157-166` and
   `tests/CMakeLists.txt:2501-2505`, with the local `-H` trace in `repro-1-include-trace.log`.
 
+- **The one FAIL row `submit_check.py` reports ("gates (feature_check.py)") is the environment block above, not
+  a gate failure, and it cannot be cleared from inside this lane.** `feature_check.py` aborts before printing
+  any row, at its own baseline-cache write: `OSError: [Errno 30] Read-only file system:
+  '.../gate-baselines/23cd3568d9a36b46186ada831ed4f536e29749f2-complexity.log'` (`logs/gates-1.log`, EXIT=1),
+  and `touch ~/.local/share/zene-bunny-fix/qwen/gate-baselines/.wtest` gives the same errno (`/proc/mounts`:
+  that tree is mounted `ro`). Every gate it wraps was therefore run unmodified, one by one, with explicit exit
+  codes: six SIMPLE gates exit 0, and the two ratchet rows were compared with `feature_check`'s own
+  `key`/`item_file` against the same base commit and come out `PASS` (table in "Gates"). No gate script,
+  limit, baseline, ratchet or list file was edited, and nothing was written to the read-only cache.
+
 No audio-path code, undo step, control command or GUI entry point is touched by this fix.
 
 ## Other findings
