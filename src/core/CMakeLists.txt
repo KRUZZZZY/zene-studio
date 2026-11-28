@@ -1057,6 +1057,7 @@ set(LMMS_SRCS
 	core/ProjectIds.cpp
 	core/OfflineRenderBarrier.cpp
 	core/ProjectRenderer.cpp
+	core/ProjectRevisionUndo.cpp
 	core/ProjectRevisions.cpp
 	core/ProjectVersion.cpp
 	core/RecordOptions.cpp
