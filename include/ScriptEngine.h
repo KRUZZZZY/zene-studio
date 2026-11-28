@@ -332,6 +332,12 @@ public:
 	//! Live bytes the last run's Lua state held when it finished (0 after a
 	//! run that could not open a state).
 	quint64 lastRunMemoryBytes() const { return m_lastRunMemory.load(std::memory_order_relaxed); }
+	//! Lua instructions the last run executed, counted at the instruction
+	//! hook's granularity - what ScriptClock charges against a poll's budget.
+	quint64 lastRunInstructions() const
+	{
+		return m_lastRunInstructions.load(std::memory_order_relaxed);
+	}
 	//! Peak live bytes during the last run - the number that says how close a
 	//! script came to the cap.
 	quint64 lastRunMemoryPeakBytes() const
@@ -487,9 +493,13 @@ private:
 	std::atomic<quint64> m_lastRunMemoryPeak{0};
 	std::atomic<quint64> m_lastRunMemoryRefusals{0};
 
-	//! Publish one run's memory measurements (worker thread -> everyone).
-	void recordRunMemory(quint64 live, quint64 peak, quint64 refusals)
+	std::atomic<quint64> m_lastRunInstructions{0};
+
+	//! Publish one run's measurements (worker thread -> everyone): memory, and
+	//! the instructions it executed (0 when no state could be opened).
+	void recordRunMemory(quint64 live, quint64 peak, quint64 refusals, quint64 instructions = 0)
 	{
+		m_lastRunInstructions.store(instructions, std::memory_order_relaxed);
 		m_lastRunMemory.store(live, std::memory_order_relaxed);
 		m_lastRunMemoryPeak.store(peak, std::memory_order_relaxed);
 		m_lastRunMemoryRefusals.store(refusals, std::memory_order_relaxed);

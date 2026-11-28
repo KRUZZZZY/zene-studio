@@ -164,7 +164,7 @@ public:
 		const quint64 peak = memory.peak;
 		const quint64 refusals = memory.refused;
 		lua_close(L);
-		m_engine->recordRunMemory(live, peak, refusals);
+		m_engine->recordRunMemory(live, peak, refusals, m_state.instructions);
 		return result;
 	}
 

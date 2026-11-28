@@ -137,6 +137,7 @@ struct ScriptSchedule
 	quint64 fires = 0;          //!< dispatches that completed (Ok or an error)
 	quint64 errors = 0;         //!< dispatches that failed
 	quint64 budgetExceeded = 0; //!< failures whose message is the typed budget bound
+	quint64 pollBudgetSkips = 0; //!< fires dropped because the poll's work budget was spent
 	qint64 lastFirePos = -1;    //!< play-head ticks when the slot fired last
 	QString lastError;          //!< the last failure, logs folded in
 	QString lastErrorKind;      //!< "budget" | "script" | ""
@@ -164,6 +165,14 @@ public:
 	static constexpr int SourceByteCap = 65536;
 	//! Bound retained sources and the registry scan performed on each poll.
 	static constexpr int MaxScheduleCount = 64;
+	//! Lua instructions one poll may spend across EVERY hook it fires. Once a
+	//! poll has run this much it dispatches nothing more, so the synchronous
+	//! work of one poll is bounded by this plus the budget of the run that
+	//! crossed it - not by schedules x CrossCap x budget. The first fire of a
+	//! poll always runs (a single schedule may legitimately need more); the
+	//! fires left over are dropped, counted per schedule as poll_budget_skips,
+	//! and every schedule stays armed for the next boundary.
+	static constexpr quint64 PollInstructionBudget = 10000000;
 
 	//! Never destroyed (the MidiClock singleton's argument): command handlers,
 	//! the timer and tests reach it for the process's life.
@@ -216,6 +225,8 @@ private:
 	quint64 m_busySkips = 0;
 	quint64 m_regrids = 0;
 	quint64 m_coalesced = 0;
+	//! Instructions the current poll has run so far (PollInstructionBudget).
+	quint64 m_pollSpent = 0;
 
 	// The last observation, for stateJson (the grid holds the grid side).
 	bool m_playing = false;

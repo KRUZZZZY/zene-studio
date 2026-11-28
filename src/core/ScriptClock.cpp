@@ -382,9 +382,16 @@ void ScriptClock::runEntry(ScriptSchedule& entry, int count, qint64 pos)
 	}
 	for (int fired = 0; fired < count; ++fired)
 	{
+		if (m_pollSpent >= PollInstructionBudget)
+		{
+			entry.pollBudgetSkips += static_cast<quint64>(count - fired);
+			break;
+		}
 		QString error;
 		const ScriptEngine::RunResult result = engine->runString(entry.source, &error,
 			QStringLiteral("=(livecode:%1)").arg(entry.id));
+		// A Busy refusal ran nothing; its lastRunInstructions is another run's.
+		if (result != ScriptEngine::RunResult::Busy) { m_pollSpent += engine->lastRunInstructions(); }
 		const QStringList logs = engine->takeLogMessages();
 		entry.lastFirePos = pos;
 		entry.fires++;
@@ -433,6 +440,7 @@ void ScriptClock::pollOnce()
 	m_ticksPerBeat = ticksPerBeat;
 	m_regrids += static_cast<quint64>(events.regrids);
 	m_coalesced += static_cast<quint64>(events.coalesced);
+	m_pollSpent = 0;
 	if (m_schedules.empty()) { return; }
 
 	if (events.playEdge || events.stopEdge)
@@ -470,6 +478,7 @@ QJsonObject ScriptClock::stateJson() const
 		one.insert(QStringLiteral("fires"), static_cast<qint64>(entry.fires));
 		one.insert(QStringLiteral("errors"), static_cast<qint64>(entry.errors));
 		one.insert(QStringLiteral("budget_exceeded"), static_cast<qint64>(entry.budgetExceeded));
+		one.insert(QStringLiteral("poll_budget_skips"), static_cast<qint64>(entry.pollBudgetSkips));
 		one.insert(QStringLiteral("last_fire_ticks"), entry.lastFirePos);
 		one.insert(QStringLiteral("last_error"), entry.lastError);
 		one.insert(QStringLiteral("last_error_kind"), entry.lastErrorKind);
