@@ -82,3 +82,28 @@ exit codes; I verified each against the logs. I wrote the test and the fix mysel
   which the lane guard blocks.
 - Dual and Width side planes keep the balance pan while their stereo pair uses its own placement (by design of
   those stages; unchanged here).
+
+## Self-check
+
+- **Test fails without the fix, passes with it.** Reverted `src/core/MixerSurroundMix.cpp` (`git apply -R fix.patch`,
+  EXIT=0), rebuilt (EXIT=0), `ctest -R SurroundTest` EXIT=8 with `aSideChannelPanFollowsTheProjectPanLaw` and
+  `aSideChannelPanLawFollowsItsValueBuffer` failing (test-revert.log); reapplied (EXIT=0), rebuilt (EXIT=0),
+  `ctest -R SurroundTest` EXIT=0 (test-reapply.log). Family `SurroundTest|MixerStripTest|MixerToolsTest|MixingRoutingTest`
+  EXIT=0 with the fix (test-green.log).
+- **Deterministic.** No clock, sleep or thread. The test calls `surround::processChannel` directly on channel 3's
+  own planes with injected unit samples; the pan ramp is settled by explicit `AutomatableModel::incrementPeriodCounter()`
+  plus `valueBuffer()` reads (`settlePan`), and the expected values come from `MixerOptions::gains` itself.
+- **Complete at the cause.** `balanceGains` callers: `MixerSurroundMix.cpp` processChannel (both uses, fixed) and
+  `MixerSendPan.cpp:80,83` (a send's own pan, which the stereo path also pans with `balanceGains`, never with the
+  law, so a surround send stays consistent with a stereo send and is not part of this finding). The stereo pair
+  (`MixerStrip.cpp:203-223`) is the reference and is unchanged. Dual/Width keep the balance on the sides because
+  their pair stage never used the law (MixerStrip.cpp:228-254); the test asserts that. Master side planes
+  (`masterOutput`) have no pan, so there is nothing to apply.
+- **No collateral damage.** Default law is Balance: `sideGains` then calls `balanceGains` exactly as before, so old
+  projects and the unchanged Balance path render bit for bit the same (the balance assertions in the new test
+  and the four-test family pass). No save format, limit or check added; no control command added.
+- **Verdict is FIXED**, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
+- **Gates: FAIL, not mine to clear.** `feature_check.py` and the gates row of `submit_check.py` both die in the
+  script's own `git checkout --detach` of its baseline tree, which the lane's git guard refuses (gates.log,
+  submit-1.log). I did not bypass it. Unverified: the CCN/file-length ratchets (checked by hand only: new
+  functions CCN <= 3, no new file).
