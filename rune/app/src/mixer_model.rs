@@ -12,9 +12,8 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
 #[cfg(unix)]
-use serde_json::json;
+use serde_json::{Value, json};
 #[cfg(unix)]
 use zene_link::store::model::EProject;
 #[cfg(unix)]
@@ -166,6 +165,7 @@ impl Catalog {
     }
 }
 
+#[cfg(unix)]
 pub fn parse_catalog(v: &Value) -> Vec<EffectEntry> {
     let mut out: Vec<EffectEntry> = v["devices"]
         .as_array()

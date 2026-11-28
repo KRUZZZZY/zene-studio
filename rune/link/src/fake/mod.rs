@@ -61,6 +61,7 @@ impl FakeConfig {
 pub mod clips;
 #[cfg(unix)]
 pub mod library;
+#[cfg(unix)]
 pub mod mixer;
 #[cfg(unix)]
 pub mod project;
