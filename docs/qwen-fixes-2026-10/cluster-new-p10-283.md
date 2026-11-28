@@ -36,7 +36,12 @@ The `slewdistortion` and `partc_ref_slewdistortion` targets build with the heade
 
 ## Self-check
 
-Answered in the check output; no skip, QEXPECT_FAIL or new function over CCN 10 was added (complexity gate PASS).
+- Fails without the fix, passes with it: RED `ctest -R DeviceDspTest` EXIT=8 (test-1.log, both new tests failed); GREEN EXIT=0 (test-2.log).
+- Deterministic: fixed impulse input and fixed numeric rates and passbands (0, -1, NaN, inf, 22050/19600, 44100/22050, 44100/40000). No clock, sleep, thread or random input.
+- Complete: both `Upsampler` and `Downsampler` get the same change in `setup`, `setSampleRate`, `setPassband` and `reset`. `setStages` already guards the stage count and calls the clamped `reset()`. Other users of the header are `tests/reference/SlewDistortion/SlewDistortion.h` and `AudioResamplerRatioTest`, which use valid rates; the AudioResamplerRatioTest passed (test-2.log). `setPassband` has no other caller.
+- No collateral damage: no save format is involved. Bandwidths already in `[0.001, 0.499]` give identical coefficients. Previously-invalid inputs are now rejected or clamped, and no valid caller is rejected.
+- Verdict is FIXED, so the ALREADY-FIXED / FALSE-POSITIVE item does not apply.
+- No skip, QEXPECT_FAIL or function over CCN 10 was added (complexity gate PASS).
 
 Delegation: Haiku ran the RED build and test and the GREEN build and test, and reported exit codes and failures. I checked its results against `test-1.log` and `test-2.log`.
 
