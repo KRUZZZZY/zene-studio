@@ -54,12 +54,15 @@ before, and a malformed project drives the fallback in the real window (round 2,
 
 ## Round 2: what the send-back named and what changed
 
+The round-2 commit is `484aad55fb` (on top of round 1's `ff7284a3bc`, `6229d9cb09`,
+`d5ffff05c0` and `742e59a489`); the round-1 report's fix is unchanged by it.
+
 | Send-back | Change | Proof |
 | --- | --- | --- |
 | `canShowAsInteger()` excluded `-2147483648.0f`, which is representable | `value >= -limit` (`src/gui/widgets/LcdWidget.cpp:109`); the header comment states the inclusive low end (`include/LcdWidget.h:52-55`) | `lcdFloatShowsTheLowestRepresentableInteger` (`tests/src/gui/KnobKeyboardTest.cpp:720`): `-2^31` -> "-2147483648" whole / "000" fraction; the next float below and `2^31` -> "---"; both entry points |
 | The GUI screenshot showed the ordinary 440.000 value, not the fallback | the harness now saves a project, sets the first keymap's `base_freq` to `nan`, opens it in the binary and screenshots the Microtuner | `gui/microtuner-no-number-base-note-freq.png`: BASE NOTE FREQ paints `---.---`; the same window on the unmodified project paints `440.000` (`gui/microtuner-base-note-freq.png`) |
 | The untracked `Testing/` directory was left in the worktree | nothing to remove now: `git status --porcelain` prints nothing and `Testing/` does not exist in the worktree (round 2, first command) | `git status --porcelain` empty; `ls -d Testing` -> no such file |
-| The proof log directory was read-only during review | round 2's log tree is made world-readable and its directory world-writable (`chmod -R a+rwX`, `chmod 777` on the folder) so independent commands can be saved there | `ls -ld` of the r2 log folder after the chmod |
+| The proof log directory was read-only during review | round 2's log folder and files are made writable for everyone (`chmod 777` the folder, `chmod -R a+rwX` it; files end `-rw-rw-rw-`). If the review sandbox mounts the folder read-only regardless, that is outside this worktree's control - the commands are all in the table below, so nothing depends on writing there | `ls -ld` shows `drwxrwxrwx`; `stat -c '%A'` on the logs and PNGs shows `-rw-rw-rw-` |
 
 The GUI path the fallback is driven through is the finding's own "when": a malformed project.
 `Keymap::loadSettings` reads `base_freq` with `QString::toDouble` and never checks it
@@ -127,6 +130,7 @@ from that folder unless they say `r1`).
 | 26 | `QT_QPA_PLATFORM=offscreen python3 <logs>/lcd-gui-evidence.py <worktree> build/zene <logs>/gui` (saves a project, sets `base_freq="nan"`, `project.open`, `window.toggle {editor: microtuner}`, `window.screenshot {window: active}`, twice) | 0 | `gui-1-harness.log`: 9/9 checks; PNGs in `gui/` |
 | 27 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the commit) | 0 | `gate-1.log` (all 8 rows PASS) |
 | 28 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-99` | 0 | `submit-1.log` (every row PASS) |
+| 29 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the commit, `484aad55fb`) | 0 | `gate-2-after-commit.log` (all 8 rows PASS) |
 
 ## The GUI captures
 
