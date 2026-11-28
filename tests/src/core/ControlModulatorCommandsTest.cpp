@@ -75,6 +75,13 @@ QJsonObject targetArgs(const QString& modulator, const char* parameter, double d
 		{QStringLiteral("depth"), depth}};
 }
 
+//! Cluster new-p16-41: @a args are refused as invalid - the shape a non-finite
+//! value must take, so that it is never stored and never reaches the runtime.
+bool refusedNaN(const QString& id, const QJsonObject& args)
+{
+	return run(id, args).errorKind == ControlErrorKind::InvalidArgs;
+}
+
 const control::ReversibilityEntry* contractRow(const QString& id)
 {
 	return control::ReversibilityTable::instance().lookup(id);
@@ -509,6 +516,53 @@ private slots:
 			targetArgs(QStringLiteral("modulator-0"), "Panning", -1.0)).ok);
 		QCOMPARE(layer().modulator(0)->routes[0].depth, 1.0f);
 		QCOMPARE(layer().modulator(0)->routes[1].depth, -1.0f);
+	}
+
+	//! Cluster new-p16-41: a non-finite rate or phase is refused by the command,
+	//! so no NaN reaches the stored source the audio thread's LFO evaluates.
+	void nonFiniteSourceIsRefused()
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		const ModulatorSource before = layer().modulator(0)->source;
+		QVERIFY(refusedNaN(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("NaN rate")}, {QStringLiteral("rate"), nan}}));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.rate_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("rate"), nan}}));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.rate_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("phase"), nan}}));
+		QCOMPARE(layer().modulatorCount(), 1);
+		QCOMPARE(layer().modulator(0)->source.rateHz, before.rateHz);
+		QCOMPARE(layer().modulator(0)->source.phase, before.phase);
+	}
+
+	//! The depth siblings: a NaN depth is refused before a route is built or a
+	//! bound route is edited, so the stored and published depth stay finite.
+	void nonFiniteDepthIsRefused()
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("Kept")}}).ok);
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.25)).ok);
+		QVERIFY(refusedNaN(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Panning", nan)));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.depth_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), 0}, {QStringLiteral("depth"), nan}}));
+		const ControlResult track = run(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(track.ok, qPrintable(track.errorMessage));
+		QVERIFY(refusedNaN(QStringLiteral("modulator.instrument_target_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), track.result.value(QStringLiteral("track")).toString()},
+				{QStringLiteral("parameter"), QStringLiteral("Unavailable")},
+				{QStringLiteral("depth"), nan}}));
+		QCOMPARE(layer().modulator(0)->routeCount(), 1);
+		QCOMPARE(runtime().entries[0].depth, 0.25f);
 	}
 
 	//! Cluster 4802: replay the reported target_remove inverse against the same
