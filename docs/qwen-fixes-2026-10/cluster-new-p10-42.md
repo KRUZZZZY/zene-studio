@@ -225,6 +225,17 @@ file; file-length reports `PASS (check mode: no regressions; baseline not writte
 6. **Audio thread, undo, commands.** Nothing was added to any thread, no undo step and
    no command changed. The transform's existing single `dataChanged()` and command
    transaction are untouched; `commands_snapshot.json` does not move.
+7. **Completion check rows.** `submit_check.py` reports one FAIL and no others
+   (`submit-1.log`, EXIT 1): `FAIL gates (feature_check.py)`, which is the wrapper abort
+   quoted above (`gates-1.log`/`gates-12.log`, EXIT 1), not a gate result. The gates
+   themselves are in the table: six simple gates PASS, file-length PASS on both sides,
+   complexity unavailable on both sides for the missing `lizard`. Everything else is
+   PASS: commits on the branch, working tree clean, report verdict, claim-only closure.
+   I did not create the missing baseline cache: the base tree's own complexity run also
+   fails on the absent `lizard`, so a cached empty baseline would compare equal to an
+   equally empty worktree run and turn that gate green without it ever executing - a
+   false green for every lane cut from this base. Prior lanes 5082 and 5051 carry the
+   same infrastructure row in their accepted reports (`ACCEPT-NOTE` in `ACCEPTED.tsv`).
 
 ## Other findings
 
