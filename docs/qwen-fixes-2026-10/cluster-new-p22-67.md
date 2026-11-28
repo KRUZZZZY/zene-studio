@@ -119,6 +119,9 @@ installed one cannot write its cache directory. Rerun on the committed tree (thi
 file): same eight PASS rows, `RESULT: PASS`, EXIT=0 (`gates-3-copy-final.log`); the installed script again
 exits 1 with the same traceback (`gates-4-real-final.log`).
 
+`python3 .../submit_check.py <worktree> new-p22-67` (`submit-1.log`) exits 1 with one FAIL, `gates
+(feature_check.py)`; every other row PASSes, including `tests added or changed - claim-only closure`.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted:
@@ -143,6 +146,12 @@ exits 1 with the same traceback (`gates-4-real-final.log`).
 - **ALREADY-FIXED evidence (file:line).** `src/core/ControlCommandsSampleRange.cpp:159-160` (the finite check,
   blamed to `56dde7eea6`) and `tests/src/core/ControlSampleBakeGuardTest.cpp:163-172` (the regression added by
   the same commit, red at `:170` when the guard is removed).
+- **Why the one pre-submit FAIL remains.** `submit-1.log` reports `FAIL gates (feature_check.py)`: that row
+  runs the installed script, which cannot create `gate-baselines/23cd3568d9a3....json` in its read-only tree
+  (`findmnt` `ro`; `touch` exit 1 with `Read-only file system`) and whose cached tree refuses its own
+  `checkout` (exit 97). No gate row fails: the same script with the same base listing prints eight PASS rows
+  and EXIT=0 (`gates-3-copy-final.log`), and each simple gate was run directly with exit 0. I did not edit,
+  re-anchor or bypass the gate.
 
 ## Other findings
 
