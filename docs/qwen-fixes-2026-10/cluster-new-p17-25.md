@@ -197,6 +197,20 @@ GATE_EXIT=0
 RESULT: PASS
 ```
 
+The one row `submit_check.py` still prints FAIL is that same canonical
+`feature_check.py` invocation; it is an environment gap, not a gate result:
+
+- `~/.local/share/zene-bunny-fix` is mounted read-only in this lane
+  (`mount` -> `... on /home/kruzzzzy/.local/share/zene-bunny-fix type btrfs (ro,...)`;
+  `touch gate-baselines/.write-probe` -> `Read-only file system`, EXIT 1), so the missing
+  `gate-baselines/23cd3568d9....json` cannot be seeded.
+- With the cache absent, `base_listings()` runs `git -C .../gate-baselines/tree checkout -q
+  --detach 23cd3568d9...`, which `bunny-guard` refuses by policy, so the script exits 1
+  before its first gate (`gate-1.log`).
+- Nothing in the worktree or the gate logic was changed to get around it: the table above is
+  the eight checks run directly with the script's own commands, and the PASS table is the
+  script's unmodified row logic with only its cache path redirected to a writable directory.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit
@@ -228,6 +242,14 @@ RESULT: PASS
   affected. Only `sample.generate` has `amplitude`/`frequency` in its args schema; the others
   take clip edits or dB values with their own separate checks, and no shared helper changed
   (`parseLevel`/`parseGenerate`/`GenerateSpec` are file-local to `ControlCommandsSample.cpp`).
+- **`submit_check.py`'s remaining FAIL row ("gates (feature_check.py)").** Environment, not a
+  gate: the shared baseline cache for base `23cd3568d9` is missing, the directory is on a
+  read-only mount in this lane, and the script's own `git checkout --detach` is refused by
+  the lane guard (`gate-1.log`, EXIT 1; `gate-4-cache-write.log`, EXIT 1 with
+  `Read-only file system`). Every one of the eight gates was run directly
+  (`gate-3-*.log`) and the script's unmodified row logic prints `RESULT: PASS`
+  (`gate-6-feature-check-writable-cache.log`, EXIT 0). The complexity row is vacuous here
+  because `lizard` is absent (EXIT 2 in both the base tree and the worktree).
 
 ## Other findings
 
