@@ -42,20 +42,21 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 153 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 163 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 153: 31 link unit tests (5 of them the project store's pure tests, 3 the
+On Linux and macOS the count is 163: 31 link unit tests (5 of them the project store's pure tests, 3 the
 `changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 20 deterministic
 project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
-real-engine link tests (`link/tests/real_engine.rs`) and 82 UI tests (6 on the link, `app/src/link_tests.rs`;
+real-engine link tests (`link/tests/real_engine.rs`) and 92 UI tests (6 on the link, `app/src/link_tests.rs`;
 6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
 arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
-waveforms, `app/src/wave_tests.rs`; 1 frame-cost measurement, `app/src/perf_tests.rs`; 5 play-head rules;
-2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 4
-real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs` and the two in `real_arrange_tests.rs`).
-The 12 real-engine tests (the 7 link tests, one in `link_tests.rs` and these 4) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 70 tests.
+waveforms, `app/src/wave_tests.rs`; 8 on the mixer and effects, `app/src/mixer_tests.rs`; 2 frame-cost
+measurements, `app/src/perf_tests.rs`; 5 play-head rules;
+2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
+real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
+`real_mixer_tests.rs`). The 13 real-engine tests (the 7 link tests, one in `link_tests.rs` and these 5) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+unix-socket tests compile to one test each that prints why it was skipped: 72 tests (`MIN_TESTS`).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
 
@@ -324,12 +325,102 @@ reference snapshots made with `--snap --settle-ms 8000` (the browser searching `
 `--commands` with `browser.search bass`; the arrangement of `composed.mmpz` zoomed in, with real
 waveforms and the MIDI clip). A real-device session for "hear it" must be arranged separately and safely.
 
+## Mixer, routing basics and effects (Q050-511)
+
+With an engine the mixer is the engine's: strips are its channels (the Q050-507 rule: a track has a
+strip when it alone feeds a non-master channel; the master, buses and shared channels are strips of
+their own), and every control shows engine state, including another connection's changes, undo and
+redo, and refusals (optimistic, reverted with the engine's reason).
+
+- **Strips** (`app/src/mixer.rs`, the dock's Mixer tab): name, pan, volume fader with its dB value,
+  meter (the engine's post-fader RMS from `mixer.meters`, at display rate from that one read), mute,
+  solo, a clip light `C` (the engine's latched clip and held pre-fader peak; pressing it is
+  `mixer.clear_clips`, meter state with no undo step), the effect count (`2 FX, 1 off`), the output.
+  `Add` makes an empty channel. Past 48 strips only those near view are built (U8), with the new
+  controls (`perf_mixer_frames_with_moving_meters_and_a_fader_drag`).
+- **Gestures**: a fader drag (Shift for fine moves; double-click resets to 0 dB, one undo step), arrows
+  on a focused fader (1 dB) or pan (5%), and typed entry in the inspector (`Type dB`: -60..+6 or `-inf`;
+  `Type pan`: C, 30L, 30R, -100..100; a value out of range is refused with the reason and the text kept,
+  never clamped). Faders and pans STREAM: at most one request in flight per control, a newer value
+  replaces a waiting one (`zene_sync::Sync::streamed`), and the engine merges a same-command
+  same-channel run inside 400 ms into ONE undo step; a fader held still during a drag is sent again
+  every 250 ms so the drag stays one step (`ZeneEngine::keep_run`). Two separate drags less than 400 ms
+  apart are merged by the engine; the UI's history absorbs the earlier step (Q050-509's rule).
+- **Mute and solo** are one command path from the strip, the track header, the inspector and the M/S
+  keys. The engine's track solo is exclusive (soloing one unsolos the others) and mutes the other
+  tracks *by solo*: M shows the track's own mute (`muted_own`), and a track silenced by another's solo
+  shows that apart (`BY SOLO` on its strip, a dimmed name, the mute button's name says whose solo, a
+  line in the inspector), from the engine's `muted_by_solo`. A channel's (bus, master) mute and solo
+  are `mixer.set_many`; the engine's channel solo is exclusive too and rewrites other channels' mutes,
+  shown as the engine reports them.
+- **Channels and routing** (inspector): `Give it its own channel` for a track on the master or a shared
+  channel (`mixer.add_channel` then `track.set_mixer_channel`: two engine undo steps, one Undo); `Feeds`
+  steps the track through every channel, the master included (`track.set_mixer_channel`, one step);
+  `Sends to` lists the channel's sends with amounts (read only); `Remove this channel` on a bus strip
+  (its tracks go to the master). Rename is the inspector's name field (`mixer.rename_channel` for a bus
+  or the master).
+- **Effects** (`app/src/fx_panel.rs`, inspector): the selected strip's device chains from
+  `dsp.get_state`, the track's own effects and its channel's inserts. `Add` opens the engine's effect
+  list (`plugin.list {kind: effect}`; an entry the engine cannot load is listed with its reason and
+  cannot be picked); each device has On/Off (`plugin.bypass`), earlier/later (`plugin.move`), its
+  parameters and remove (`plugin.unload`; Undo puts it back with its settings). Each action is one
+  engine undo step; the chain follows other connections (`plugin.*` events reread that chain) and
+  undo. The parameter list (`fx_panel::params`: values in the engine's range, steppers by the engine's
+  step, `plugin.param_set`, refused outside the range) is the seam Q050-515 replaces; no editor windows
+  are made here.
+- **Accessibility**: the mixer is a region named Mixer (F6 reaches it), each strip a group named
+  "<name> channel strip", a fader says "-6.0 dB", a pan "pan 20% left", M/S/C carry the strip's name
+  and pressed state, the clip light says the held peak; every focusable node has a name (tested).
+
+Not in this unit (contract items left open): a send's level, creating or removing sends and returns
+(`mixer.send_*`, `mixer.create_return`), routing a channel's output to a bus (`mixer.route_to` adds a
+send beside the master rather than replacing it), the channel's strip settings (`mixer.set_strip`:
+trim, width, polarity, meter mode), the solo mode switch (`mixer.solo_mode`), arm/monitor on strips,
+track colour (`track.set_color` takes `#rrggbb`; the UI palette is not mapped), typed parameter entry,
+effect presets and racks, and Shift+arrow fine steps on a focused fader (Rune does not pass Shift to a
+slider's step handler; fine values go by Shift-drag or typed entry).
+
+Measured on the real engine (`real_mixer_tests.rs`, 2026-11-28, Dummy device, debug build, engine
+`0.4.0-alpha.8818+fac498f`): 26 steps compared with the engine read afresh on a second connection, 0
+differences each; own channel = 2 engine undo steps, 0 after one Undo; a 600-frame fader drag sent 397
+`mixer.set_volume` (acks p50 0.51 ms, p95 0.87 ms, max 2.0 ms), ONE engine undo step, final value equal
+to the engine's (-21.1 dB); UI frames p50 7.1 / p95 8.2 ms during the drag and 4.3 / 5.3 ms while
+playing with meters moving; telemetry while playing 81 KB/s in, 6.5 KB/s out, 124 requests/s. Offline
+renders of bars 1-2 with only track A sounding (`$ZENE_ENGINE_EVIDENCE/real-mixer/*.wav`, never called
+audible): -6 dB on the fader measured -6.000 dB in RMS; pan hard left: right channel digital silence
+(left -8.2 dBFS RMS); mute: silent; an inserted Amplifier at 100% changed nothing (0.000 dB), at Volume
+50% -6.021 dB, bypassed 0.000 dB; each undo returned to the previous render's level; A and B routed
+into a new channel and that channel muted: silent; save and reopen: the same render (0.000 dB).
+Tolerance 0.2 dB (the fader and the Amplifier are linear gains on a deterministic offline render; the
+measured error is under 0.001 dB). Headless (`cargo test perf_mixer`, debug, this loaded machine): 201
+strips, 24 faders built, meters p95 3.1 ms, fader drag p95 5.8 ms.
+
+Engine behaviour found here (measured on `e4b9b1a` and `fac498f`): `track.set_mute {muted: true}` on a
+track another's solo silences does not keep the track's own mute (`muted_own` stays false), and
+`{muted: false}` un-mutes it while the solo stays on; undoing an unsolo (`control.undo` after
+`track.set_solo {solo: false}`) restores the solo flag without muting the other tracks again;
+`mixer.get_state` has no `muted_by_solo` for channels (a channel muted by another channel's solo cannot
+be told from one muted by the user); `mixer.route_to` adds a send at unity beside the existing one;
+`plugin.load` takes only the catalogue's `dev-<n>` (a plug-in key is refused). The link rereads the
+track list after every `track.set_mute` event so the UI shows what the engine did.
+
+**Terra human-use review (Q050-511): PENDING TERRA, not run** (skipped by the owner while Terra is
+reworked; it is not passed). What it needs: a perf build of this branch; the fixture `mix.mmpz` the
+real-engine test writes (`$ZENE_ENGINE_EVIDENCE/real-mixer/mix.mmpz`: A, B and C, instrument tracks
+with a note on every beat of bars 1-2, on the master) for balancing two sounding tracks; the launch
+line `zene-rune --engine-bin $B --engine-sandbox --project mix.mmpz --engine-log-dir DIR` (Dummy device:
+a safe real-device session must be arranged separately for "hear it"); the scenario `rune-q050-511` in
+`plans/rune-review-scenarios.json` (balance two tracks, mute/solo, insert and bypass an effect, compare
+renders); and the two reference snapshots made with `--snap --settle-ms 8000` on a four-track fixture
+with channels of their own: playing with an effect chain shown (`--commands` with `select.track` and
+`transport.play`), and a strip silenced by another track's solo.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least 49 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 72 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.
