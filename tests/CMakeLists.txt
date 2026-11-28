@@ -604,6 +604,8 @@ set(LMMS_TESTS
 	# Q050-124: a frozen mixer bus - capture, substitution, commands, undo, save/load, failures, allocation probe.
 	src/core/MixerBusFreezeTest.cpp
 	src/core/AudioBusPlayHandleQueueTest.cpp
+	# cluster new-p17-223: the new-p15-253 construction tests moved out of AudioBusPlayHandleQueueTest.cpp for the 500-line gate.
+	src/core/AudioBusConstructionTest.cpp
 	src/core/AutomationRenderAllocationTest.cpp
 	# new-p16-295: the scratch builds its clip and value lists in O(N log N) relocations, not O(N^2).
 	src/core/AutomationScratchWorkTest.cpp

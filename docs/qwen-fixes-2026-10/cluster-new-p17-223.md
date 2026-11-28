@@ -13,7 +13,7 @@ Before the fix, `AudioEngine::addPlayHandle()` (`src/core/AudioEngine.cpp:1762`)
 - **Realtime drop** (`AudioBusHandle.cpp:338-345`). The caller is under `RealtimeScope`, not in a render stage. The worker deferral buffer is unavailable or full (`AudioEngineWorkerThread::deferPlayHandleEdit`, `src/core/AudioEngineWorkerThread.cpp:90-100`). The bounded `m_playHandleEdits` queue is full. The edit is counted and discarded.
 - **Deferral-storage drop** (`AudioBusHandle::applyPlayHandleEdit`, `AudioBusHandle.cpp:402-419`). The owner stage applies the add directly. The list is at capacity and the fixed deferral storage is full. The edit is counted and discarded.
 
-In both cases the engine still staged the handle and reported success. The render then processed a handle that its bus never lists, so the bus never mixed or released its output. The regression test reproduced this before the fix: `addPlayHandle` returned true and left the handle staged (log `test-1.log` / `test-8.log`, below).
+In both cases the engine still staged the handle and reported success. The render then processed a handle that its bus never lists, so the bus never mixed or released its output. The regression test reproduced this before the fix: `addPlayHandle` returned true and left the handle staged (this session: `L/test-10.log`, below).
 
 ## Fix
 
@@ -44,54 +44,69 @@ Local TSan does not run on this machine. The concurrency argument comes from the
 - No other thread can see a reserved element until it is published.
 
 Callers checked:
-- `AudioBusHandle::addPlayHandle` has one product caller (`AudioEngine.cpp:1776`). The test callers in `tests/src/core/FrozenTakeHandoffTest.cpp:516,535` ignore the result and still compile (`FrozenTakeHandoffTest` built and passed, `test-7.log`).
+- `AudioBusHandle::addPlayHandle` has one product caller (`AudioEngine.cpp:1776`). The test callers in `tests/src/core/FrozenTakeHandoffTest.cpp:516,535` ignore the result and still compile (`FrozenTakeHandoffTest` built and passed, `L/test-12.log`).
 - `applyPlayHandleEdit` callers: owner stage (its result is returned), producer drain (its result is returned), engine-lock removal (discarded), queue drain (discarded), worker drain `AudioEngineWorkerThread.cpp:115` (discarded; see Other findings).
 - `LocklessList::push` keeps its signature and behaviour.
 
 ## Regression test
 
-`tests/src/core/AudioBusPlayHandleQueueTest.cpp:271` `realtimeAddRefusedByFullBusQueueIsNotStaged`:
+`tests/src/core/AudioBusPlayHandleQueueTest.cpp:269` `realtimeAddRefusedByFullBusQueueIsNotStaged`:
 1. It fills a bus's edit queue (`PlayHandle::MaxNumber` edits).
 2. On a plain `std::thread` under `RealtimeScope` (no worker deferral buffer, no render stage), it calls `Engine::audioEngine()->addPlayHandle()` with a counted heap handle on that bus.
 3. It asserts three things: the call returns false, the handle is not in `m_newPlayHandles`, and the engine disposed it exactly once.
 
 It cleans up before asserting, so the run without the fix does not leak or leave a dangling pointer. It is deterministic: the thread is joined, with no sleeps or timing.
 
-## Commands and EXIT codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-223.r2/logs`)
+## Round 3: file-length gate and the moved tests
+
+Once the round-2 fix was in, the file-length gate failed: `NEW: new file over 500 lines: tests/src/core/AudioBusPlayHandleQueueTest.cpp`. The gate counts code lines. The base file was just under 500, and the regression test pushed it to 546 (`logs/filelength-1.log`).
+
+The regression test needs `AudioEngine`'s test-only friend (`include/AudioEngine.h:727`, `friend class ::AudioBusPlayHandleQueueTest`) to inspect `m_newPlayHandles`, so it stays in that file. Instead, two self-contained cluster new-p15-253 tests were moved into a new file, `tests/src/core/AudioBusConstructionTest.cpp`:
+- `realtimeBusConstructionAllocatesNothing`
+- `realtimeStandaloneBusNameIsStaticAcrossConstructions`
+
+They use only public engine and bus API. Their bodies are byte-for-byte the same as before; I checked this by diffing the removed lines against the new file. They keep the same fixture (`Engine::init(true)`, stopped device).
+
+The new file is registered in three places:
+- `tests/CMakeLists.txt:608`
+- `tests/fork-sources.txt`
+- `tests/all-sources.txt`
+
+Both tests still pass (`logs/move-test-1.log`, `logs/test-12.log`). The new test itself was also shortened by three code lines, with no change in behaviour.
+
+## Commands and EXIT codes (this session; logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-223.r3/logs`, L below)
 
 | # | Command | EXIT | Result |
 |---|---|---|---|
-| RED (test only, no fix) | `cmake --build build --target AudioBusPlayHandleQueueTest -j4 > logs/build-1.log` | 0 | built |
-| RED | `cd build/tests && ctest -R AudioBusPlayHandleQueueTest --output-on-failure > logs/test-1.log` | 8 | `FAIL! realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE`; Totals 17 passed, 1 failed |
-| full build | `cmake --build build -j4 > logs/build-2.log` | 97 | refused by the build guard ("build a named target"); named targets used instead |
-| GREEN build | `cmake --build build -j4 --target zene AudioBusPlayHandleQueueTest AudioBusHandleTest FrozenTakeHandoffTest MixerConcurrencyTest AudioEngineTeardownTest AudioEngineNullRenderTest SampleClipWindowTest SamplePatternPassWindowTest > logs/build-5.log` | 0 | built |
-| GREEN | `ctest -R AudioBusPlayHandleQueueTest --output-on-failure > logs/test-6.log` | 0 | 100% tests passed out of 1 |
-| family | `ctest -R "AudioBusPlayHandleQueueTest\|AudioBusHandleTest\|FrozenTakeHandoffTest\|MixerConcurrencyTest\|AudioEngineTeardownTest\|AudioEngineNullRenderTest\|SampleClipWindowTest\|SamplePatternPassWindowTest" --output-on-failure -j4 > logs/test-7.log` | 0 | 100% tests passed out of 8 |
-| 4b revert | `git diff -- include/LocklessList.h include/AudioBusHandle.h src/core/AudioBusHandle.cpp src/core/AudioEngine.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 | |
-| 4b revert build | `cmake --build build -j4 --target zene AudioBusPlayHandleQueueTest > logs/build-6.log` | 0 | |
-| 4b RED | `ctest -R AudioBusPlayHandleQueueTest --output-on-failure > logs/test-8.log` | 8 | 0% passed, 1 failed; `FAIL! ... '!accepted' returned FALSE. (addPlayHandle reported a handle whose bus edit was dropped as accepted)` |
-| 4b re-apply | `git apply logs/fix.patch` | 0 | |
-| 4b re-apply build | `cmake --build build -j4 --target zene AudioBusPlayHandleQueueTest > logs/build-7.log` | 0 | |
-| 4b GREEN | `ctest -R AudioBusPlayHandleQueueTest --output-on-failure > logs/test-9.log` | 0 | 100% tests passed out of 1 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log` | 1 | BLOCKED by the environment, see below |
+| move build | `cmake --build build --target AudioBusConstructionTest AudioBusPlayHandleQueueTest -j4 > L/move-build-2.log 2>&1` | 0 | built |
+| move test | `cd build/tests && ctest -R "AudioBusConstructionTest\|AudioBusPlayHandleQueueTest" --output-on-failure > L/move-test-1.log 2>&1` | 0 | 100% tests passed out of 2 |
+| 4b patch | `git diff HEAD~2 -- include/LocklessList.h include/AudioBusHandle.h src/core/AudioBusHandle.cpp src/core/AudioEngine.cpp > L/fix.patch` | 0 | |
+| 4b revert | `git apply -R L/fix.patch` | 0 | |
+| 4b revert build | `cmake --build build --target zene AudioBusPlayHandleQueueTest -j4 > L/build-10.log 2>&1` | 0 | built |
+| 4b RED | `cd build/tests && ctest -R AudioBusPlayHandleQueueTest --output-on-failure > L/test-10.log 2>&1` | 8 | `FAIL!  : AudioBusPlayHandleQueueTest::realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE. (addPlayHandle reported a handle whose bus edit was dropped as accepted)`; 0% tests passed, 1 tests failed out of 1 |
+| 4b re-apply | `git apply L/fix.patch` (then `git diff --stat HEAD -- include src` printed nothing) | 0 | |
+| GREEN build | `cmake --build build --target zene AudioBusPlayHandleQueueTest AudioBusConstructionTest AudioBusHandleTest FrozenTakeHandoffTest MixerConcurrencyTest AudioEngineTeardownTest AudioEngineNullRenderTest SampleClipWindowTest SamplePatternPassWindowTest -j4 > L/build-11.log 2>&1` | 0 | built |
+| 4b GREEN | `cd build/tests && ctest -R AudioBusPlayHandleQueueTest --output-on-failure > L/test-11.log 2>&1` | 0 | 100% tests passed out of 1 |
+| family | `cd build/tests && ctest -R "AudioBusPlayHandleQueueTest\|AudioBusConstructionTest\|AudioBusHandleTest\|FrozenTakeHandoffTest\|MixerConcurrencyTest\|AudioEngineTeardownTest\|AudioEngineNullRenderTest\|SampleClipWindowTest\|SamplePatternPassWindowTest" --output-on-failure -j4 > L/test-12.log 2>&1` | 0 | 100% tests passed out of 9 |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-3.log 2>&1` | 0 | table below |
 
-**Gates step: BLOCKED (environment).** `feature_check.py` printed no PASS/FAIL table. It crashed before running any gate, because the lane's command guard refused the script's own baseline checkout. Copied from `logs/gates-1.log`:
+Gate table (`L/gates-3.log`):
 
 ```
-bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9a36b46186ada831ed4f536e29749f2' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12).
-  File "/home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py", line 60, in base_listings
-    subprocess.run(["git", "-C", str(tree), "checkout", "-q", "--detach", base], check=True)
-subprocess.CalledProcessError: Command '['git', '-C', '.../gate-baselines/tree', 'checkout', '-q', '--detach', '23cd3568d9...']' returned non-zero exit status
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
 ```
 
-The brief says a refused command means stop that step and report it rather than work around it, so the gates were not run another way. Unverified as a result: the CCN, file-length, registration and RT-safety gate verdicts. What I checked by hand:
-- The changed functions stay small. `AudioEngine::addPlayHandle` gains one `if`. `LocklessList::reserve` and `publish` each have one branch or loop.
-- No new product file was added.
-- The four inherited files are registered.
+Registration: the four changed inherited product files each have a `cluster new-p17-223` entry in `tests/upstream-modifications.txt`. The new test file is in `tests/fork-sources.txt` and `tests/all-sources.txt`. Both gates pass.
 
-Registration: the four changed inherited files each have a `cluster new-p17-223` entry in `tests/upstream-modifications.txt`, and the file ends with a newline. The test file is already registered in `tests/fork-sources.txt` and `tests/CMakeLists.txt:606`.
-
-Delegation: Sonnet wrote the regression test and ran the RED build and test (`build-1.log`, `test-1.log`). Haiku's first run stopped because the build guard refuses full builds. Its second run did the named-target GREEN build, the family run and the full 4b revert/re-apply sequence (`build-5..7`, `test-6..9`). I did the diagnosis, the fix design and its implementation (four small edits), registration, review of each diff and log, the gates, this report, the manifest and the commit. DeepSeek was not used.
+Delegation: Sonnet moved the two new-p15-253 tests into `AudioBusConstructionTest.cpp`, registered the file, and ran its build, test and three gates (`move-*.log`). Haiku ran the step-4b revert, re-apply and family sequence (`build-10/11`, `test-10/11/12`). I did the diagnosis, the fix design, the test compaction, the review of both diffs (I diffed the moved bodies against the removed lines), the gate run, this report, the manifest and the commit. DeepSeek was not used. The round-2 fix and test were written in round 2: Sonnet wrote the test, and I made the product edits.
 
 ## Other findings
 
@@ -99,25 +114,29 @@ Delegation: Sonnet wrote the regression test and ran the RED build and test (`bu
 
 ## Self-check
 
-- **Fails without the fix, passes with it.** These exit codes come from `logs/test-8.log` and `logs/test-9.log` (step 4b):
-  - Fix reverted (`git apply -R logs/fix.patch`, rebuild `zene AudioBusPlayHandleQueueTest`): `ctest -R AudioBusPlayHandleQueueTest` EXIT=8. The failure is `FAIL! realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE`.
-  - Fix re-applied and rebuilt: EXIT=0, 100% of 1 passed.
-
-  The first RED run, before any product edit, also failed: `logs/test-1.log`, EXIT=8.
+- **Fails without the fix, passes with it.** Step 4b ran this session.
+  - With the fix reverted (`git apply -R L/fix.patch`, rebuild `zene AudioBusPlayHandleQueueTest`), `ctest -R AudioBusPlayHandleQueueTest` gave EXIT=8 (`L/test-10.log`). The failure was `FAIL! ... realtimeAddRefusedByFullBusQueueIsNotStaged() '!accepted' returned FALSE`.
+  - With the fix re-applied and rebuilt, it gave EXIT=0, 100% of 1 passed (`L/test-11.log`).
 - **Deterministic.** The test has no sleeps, clocks or racing threads.
-  - It sets up the full-queue state directly through the existing white-box access (`#define private public` for `AudioBusHandle`, and `friend class AudioBusPlayHandleQueueTest` in `AudioEngine`). It pushes `PlayHandle::MaxNumber` edits into `m_playHandleEdits`.
-  - It runs the single `addPlayHandle()` call on a `std::thread` under `RealtimeScope` and joins it before reading any state.
-  - The plain thread has no worker deferral buffer, so `deferPlayHandleEdit` returns false at `AudioEngineWorkerThread.cpp:93`. The queue-full realtime drop at `AudioBusHandle.cpp:338-345` is therefore reached every time.
-- **At the cause and complete.** The drop now reaches the engine before the handle is published. Every caller and sibling was checked (see the "Callers checked" list under Fix):
-  - Both drop sites return false. These are the realtime queue-full drop (`AudioBusHandle.cpp:344`) and the deferral-storage drop (`:416`). The deferral-storage drop reaches `addPlayHandle` through the owner-stage path (`:327-330`) and the producer-drain path.
-  - Every other path returns true. Removals ignore the value explicitly.
-  - `AudioEngine::addPlayHandle` is the only product caller of the bus add. Its existing per-type refusal rule (InputMonitorHandle returns false and its caller keeps ownership; other types are disposed) is applied unchanged to a bus refusal.
-  - `LocklessList::push` keeps its contract for every other list user.
-  - The remaining gap is a drop of an add that was already accepted and is applied later. It is listed under Other findings as a bounded follow-up, as the checkpoint instructed.
+  - It fills the bus edit queue directly: `PlayHandle::MaxNumber` pushes into `m_playHandleEdits`, through `#define private public` on `AudioBusHandle.h`.
+  - It makes the single `addPlayHandle()` call on a `std::thread` under `RealtimeScope`, and joins that thread before reading any state.
+  - That plain thread has no worker deferral buffer, so the realtime queue-full drop (`src/core/AudioBusHandle.cpp:338-344`) is reached every time.
+  - It restores the engine and the bus before asserting.
+- **At the cause and complete.** `AudioEngine::addPlayHandle` (`src/core/AudioEngine.cpp:1772-1782`) gets the bus's answer before it publishes the staging element.
+  - Both drop sites return false: `AudioBusHandle.cpp:344` (realtime) and `:416` (deferral storage). Every other path returns true, and removals discard the value explicitly.
+  - `LocklessList::push` (`include/LocklessList.h:65-74`) keeps its contract. It now calls `reserve()` (`:78`) and then `publish()` (`:98`).
+  - `AudioEngine::addPlayHandle` is the only product caller of the bus add. A bus refusal follows the existing per-type refusal rule.
+  - A queued add can still be dropped later, when it is applied. Per the checkpoint, that is a separate bounded follow-up (see Other findings).
 - **No collateral damage.**
-  - Nothing touches serialization or project loading.
-  - No limit or check was added. The bus refuses only in the two cases where it was already dropping the edit, so callers that used to succeed still succeed (the 8-suite family passes, `logs/test-7.log`, EXIT=0).
-  - Nothing new runs on the audio thread: no allocation, lock, wait or log. Only the lock-free allocator alloc/free and the same CAS are used.
+  - No serialization or load path is touched, and no new limit is added.
+  - The 9-suite family passes (`L/test-12.log`).
+  - The audio thread gains no allocation, lock, wait or log: only the lock-free allocator alloc/free and the same CAS loop.
   - No control command was added.
-- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The RED runs (`test-1.log`, `test-8.log`) show the bug on the unfixed code.
-- **Gates.** `feature_check.py` was run twice (`logs/gates-1.log`, `logs/gates-2.log`, EXIT=1 both times). It cannot run in this lane: the command guard refuses the script's own `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` before any gate executes. This is an environment block, not a gate result. The gate table is therefore unverified this session and must be re-run where that checkout is allowed (the train). It was not worked around.
+  - The two moved tests keep their bodies unchanged and still run.
+- **No test skip.** The new test and the moved tests contain no `QSKIP` or `QEXPECT_FAIL`.
+- **Gates.** `feature_check.py` gave EXIT=0, and all 8 rows PASS (`L/gates-3.log`).
+- **State sequence** (the `AudioEngine*` change), driven by `AudioBusPlayHandleQueueTest::realtimeAddRefusedByFullBusQueueIsNotStaged`, in this order:
+  1. The bus edit queue is full (MaxNumber edits) and the engine staging list is empty.
+  2. A realtime `addPlayHandle` finds the bus refusing the add.
+  3. `addPlayHandle` returns false, nothing is staged, and the handle has been disposed once.
+  4. The queue is drained and the bus list cleared (clean engine).
