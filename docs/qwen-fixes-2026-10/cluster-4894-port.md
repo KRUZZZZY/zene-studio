@@ -171,6 +171,19 @@ Unpiped exit code: `EXIT=0` (`logs/feature-check.log`).
   command's own merge window, like `record.recovery_place`.
 - **ALREADY-FIXED / FALSE-POSITIVE: not the verdict here** — the RED runs above are the product's
   own behaviour at this branch's head (`3f0657056d`) before the fix.
+- **Sibling ask (`browser.*`).** The checker lists them because one of the two command files this
+  fix touches is `src/core/ControlReversibilityTableSnapshot.cpp` — the A16 table — which NAMES
+  every registered command, so its text yields every group. `git show HEAD --
+  src/core/ControlReversibilityTableSnapshot.cpp` shows the only row this fix changed is
+  `record.journal_begin`'s (plus the section preamble above it): no `browser.*` row, and no other
+  group's row, is touched. The `record.*` siblings that are affected or deliberately unaffected are
+  walked in the item above.
+- **Proof manifest:** `~/.config/kads/zene/state/runs/4894-port.r2/logs/proof.json` — one
+  `regression-test` artifact (`undoOfABeginOverARestoredJournalPutsItsContentsBack`, red EXIT=8,
+  green EXIT=0) and one `state-sequence` artifact naming the same test and the five ordered
+  journal states it drives (`in_progress` → `restored` → `in_progress` → `restored` → `in_progress`),
+  required because the change is in `src/core/ControlCommandsRecording.cpp` (`src/core/*Record*`).
+  The pre-submit check passed with no FAIL item: `logs/submit-check-2.log`, `RESULT: PASS - submit`.
 
 ## Other findings (not fixed here)
 
