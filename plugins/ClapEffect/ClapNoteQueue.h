@@ -178,26 +178,35 @@ public:
 
 	//! Main thread only, and only while the audio thread cannot be popping
 	//! (prepare() calls it): forget everything queued.
+	//!
+	//! The PRODUCERS may still be running: live MIDI input reaches push() from
+	//! its own thread without the engine's change lock (InstrumentTrack::
+	//! processInEvent). So this drains as the consumer would, through the same
+	//! per-slot protocol, instead of rewriting the sequences and indices under
+	//! a producer - a push that claimed its slot before such a rewrite
+	//! published it after, a lap out of step with the indices (cluster 1894).
+	//! A push that lands during the drain is kept for the next block, as if it
+	//! had arrived just after prepare(). Bounded even if a producer keeps
+	//! pushing: one pass of the ring, every deferred-release flag, and the
+	//! pop that settles them.
 	void reset()
 	{
-		for (std::size_t i = 0; i < m_cells.size(); ++i)
-		{
-			m_cells[i].sequence.store(static_cast<std::uint32_t>(i),
-				std::memory_order_relaxed);
-		}
-		m_enqueue.store(0, std::memory_order_relaxed);
-		m_dequeue.store(0, std::memory_order_relaxed);
-		for (auto& word : m_deferred) { word.store(0, std::memory_order_relaxed); }
-		m_outstandingReleases.store(0, std::memory_order_relaxed);
-		m_handedOut = 0;
+		NoteEventIn discarded;
+		for (std::size_t i = 0; i < kResetDrainBound && pop(&discarded); ++i) {}
 	}
 
 private:
+	//! Test seam (ClapNoteQueueTest): drives claim() and publish() one at a time, so a reset() can be put
+	//! between a producer's two halves deterministically, without threads.
+	friend struct NoteQueueTestAccess;
+
 	static constexpr std::uint32_t kMask =
 		static_cast<std::uint32_t>(kNoteQueueCapacity) - 1;
 	//! one deferred-release flag per (kind, channel, key): off and choke, 16 x 128
 	static constexpr std::size_t kKeysPerKind = 16 * 128;
 	static constexpr std::size_t kDeferredWords = 2 * kKeysPerKind / 32;
+	//! reset()'s pops: a full ring, then every deferred release, then the settling pop
+	static constexpr std::size_t kResetDrainBound = kNoteQueueCapacity + 2 * kKeysPerKind + 1;
 	static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
 	static auto isRelease(const NoteEventIn& event) -> bool
@@ -252,6 +261,15 @@ private:
 
 	auto enqueue(const NoteEventIn& event) -> bool
 	{
+		std::uint32_t position = 0;
+		if (!claim(&position)) { return false; }
+		publish(position, event);
+		return true;
+	}
+
+	//! Any producer, first half of a push: reserve the next slot. @returns false when the ring is full.
+	auto claim(std::uint32_t* claimed) -> bool
+	{
 		auto position = m_enqueue.load(std::memory_order_relaxed);
 		while (true)
 		{
@@ -264,8 +282,7 @@ private:
 				if (m_enqueue.compare_exchange_weak(position, position + 1,
 						std::memory_order_relaxed))
 				{
-					cell.event = event;
-					cell.sequence.store(position + 1, std::memory_order_release);
+					*claimed = position;
 					return true;
 				}
 			}
@@ -278,6 +295,15 @@ private:
 				position = m_enqueue.load(std::memory_order_relaxed);
 			}
 		}
+	}
+
+	//! The producer that claimed @a position, second half of a push: store the event and hand the
+	//! slot to the consumer.
+	void publish(std::uint32_t position, const NoteEventIn& event)
+	{
+		auto& cell = m_cells[position & kMask];
+		cell.event = event;
+		cell.sequence.store(position + 1, std::memory_order_release);
 	}
 
 	auto dequeue(NoteEventIn* event) -> bool

@@ -32,6 +32,17 @@
 namespace lmms::clap
 {
 
+//! The queue's test seam (ClapNoteQueue.h): a push in its two halves, so the test can put a reset()
+//! between them the way a re-prepare on the main thread meets live MIDI input on its own thread.
+struct NoteQueueTestAccess
+{
+	static auto claim(NoteQueue& queue, std::uint32_t* position) -> bool { return queue.claim(position); }
+	static void publish(NoteQueue& queue, std::uint32_t position, const NoteEventIn& event)
+	{
+		queue.publish(position, event);
+	}
+};
+
 namespace
 {
 constexpr std::uint8_t kNoteOn = 0;
@@ -138,6 +149,7 @@ private slots:
 	void retriggerDuringRecoveryKeepsOrder();
 	void resetForgetsDeferredRelease();
 	void releasesWithRoomAreUnchanged();
+	void resetWithAPushInFlightKeepsTheRing();
 
 private:
 	static void checkReleaseDelivered(std::uint8_t type, std::uint8_t channel, int key);
@@ -233,6 +245,37 @@ void ClapNoteQueueTest::releasesWithRoomAreUnchanged()
 	QCOMPARE(event.type, kNoteOff);
 	QCOMPARE(event.key, std::int16_t{60});
 	QCOMPARE(event.frameOffset, std::int32_t{9});
+	QVERIFY(!queue->pop(&event));
+}
+
+//! Cluster 1894: prepare() resets the queue while live MIDI input may still be pushing from its own
+//! thread (InstrumentTrack::processInEvent hands pressure and CC events to the instrument without the
+//! engine's change lock). A push that claimed its slot before the reset and published it after must
+//! leave the ring consistent: the events still come out in the order they were pushed, and the ring
+//! keeps accepting. The old reset rewrote every slot's sequence and both indices under that producer,
+//! so a later push popped out ahead of the in-flight one and the next push at that slot spun forever.
+void ClapNoteQueueTest::resetWithAPushInFlightKeepsTheRing()
+{
+	auto queue = std::make_unique<NoteQueue>();
+	QVERIFY(queue->push(makeEvent(kNoteOn, 0, 60)));      // queued before the re-prepare: forgotten
+	std::uint32_t position = 0;
+	QVERIFY(NoteQueueTestAccess::claim(*queue, &position)); // live input claims its slot ...
+	queue->reset();                                        // ... prepare() resets on the main thread ...
+	NoteQueueTestAccess::publish(*queue, position, makeEvent(kNoteOn, 0, 61)); // ... and it publishes
+	QVERIFY(queue->push(makeEvent(kNoteOn, 0, 62)));
+
+	std::vector<NoteEventIn> delivered;
+	QVERIFY(drainUntilEmpty(*queue, delivered));
+	QCOMPARE(delivered.size(), std::size_t{2});
+	QCOMPARE(delivered[0].key, std::int16_t{61}); // not lost, and not behind a later push
+	QCOMPARE(delivered[1].key, std::int16_t{62});
+
+	// The ring still takes and hands out events after the in-flight slot.
+	QVERIFY(queue->push(makeEvent(kNoteOff, 0, 61)));
+	NoteEventIn event;
+	QVERIFY(queue->pop(&event));
+	QCOMPARE(event.type, kNoteOff);
+	QCOMPARE(event.key, std::int16_t{61});
 	QVERIFY(!queue->pop(&event));
 }
 
