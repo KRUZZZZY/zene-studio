@@ -374,7 +374,8 @@ mod unix {
     #[test]
     fn a_protocol_mismatch_is_a_status_not_a_crash() {
         let mut r = Rig::with(song(1, 0, 0), FakeConfig { proto: 2, ..Default::default() });
-        r.frames(5);
+        r.until("the refusal", |r| matches!(r.s.status(), Status::Disconnected { .. }));
+        r.frames(3);
         let Status::Disconnected { reason } = r.s.status().clone() else { panic!("{:?}", r.s.status()) };
         assert!(reason.contains("protocol 2"), "{reason}");
         assert_eq!(r.st.phase(), Phase::Empty);

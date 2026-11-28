@@ -291,6 +291,17 @@ impl Change {
         }
     }
 
+    /// Clip facts the engine will never report back (the file an audio clip came from, its mute),
+    /// to keep in the store's base once the engine accepted the edit that set them.
+    pub fn extras(&self, reply: &Value) -> Option<(String, ClipExtra)> {
+        use Change::*;
+        match self {
+            ClipImport { path, muted, .. } => created_id(Some(reply), &["clip", "id"]).map(|id| (id, ClipExtra { source: Some(path.clone()), muted: muted.then_some(true), gain_db: None })),
+            ClipAdd { muted: true, .. } => created_id(Some(reply), &["id", "clip"]).map(|id| (id, ClipExtra { muted: Some(true), ..Default::default() })),
+            _ => None,
+        }
+    }
+
     /// Edits that must follow once the engine has named what this one created (the notes of a
     /// new MIDI clip, the length and mute of a new clip). Takes them out of `self`.
     pub fn follow_ups(&mut self, reply: &Value) -> Vec<Change> {

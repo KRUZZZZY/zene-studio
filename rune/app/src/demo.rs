@@ -267,7 +267,7 @@ pub const T_MASTER: TrackId = 10;
 
 pub fn project() -> Project {
     let track = |id, name: &str, kind, color, volume_db, pan, output, source: &str| Track {
-        id, name: name.into(), kind, color, volume_db, pan, mute: false, solo: false, output, source: source.into(),
+        id, name: name.into(), kind, color, volume_db, pan, mute: false, solo: false, output, source: source.into(), strip: true,
     };
     use TrackKind::*;
     let tracks = vec![

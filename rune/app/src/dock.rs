@@ -125,6 +125,9 @@ fn strip(s: &App, t: &Theme, tr: &Track) -> El {
         TrackKind::Master => "MASTER",
         TrackKind::Audio => "AUDIO",
         TrackKind::Instrument => "INST",
+        TrackKind::Pattern => "PATTERN",
+        TrackKind::Automation => "AUTO",
+        TrackKind::Other => "TRACK",
     };
     let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).w(STRIP_W).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.line)
@@ -152,7 +155,9 @@ fn strip(s: &App, t: &Theme, tr: &Track) -> El {
 
 fn mixer(s: &App, t: &Theme) -> El {
     let mut strips = row().key("mixer").grow(1.0).min_h(0.0).w_full().scroll_x();
-    for tr in s.project.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Audio | TrackKind::Instrument)) {
+    // A strip per mixer channel: a lane track shows one only when it alone feeds a channel
+    // (with an engine, tracks on the master or on a shared channel have no fader of their own).
+    for tr in s.project.tracks.iter().filter(|t| t.kind.is_lane() && t.strip) {
         strips = strips.child(strip(s, t, tr));
     }
     strips = strips.child(el().w(10.0).h_full().border_sides([0.0, 1.0, 0.0, 0.0], t.line));

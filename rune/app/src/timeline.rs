@@ -80,6 +80,7 @@ fn kind_icon(k: TrackKind) -> &'static rune::Icon {
         TrackKind::Instrument => &icons::PIANO,
         TrackKind::Bus => &icons::LAYERS,
         TrackKind::Master => &icons::VOLUME_2,
+        TrackKind::Pattern | TrackKind::Automation | TrackKind::Other => &icons::LAYERS,
     }
 }
 
@@ -103,7 +104,14 @@ fn headers(s: &App, t: &Theme) -> El {
         if let Some(m) = s.meter(id) {
             let meter = el().size(HEADER_METER_W, HEADER_METER_H).radius(2.0).fill(t.control).clip_rounded(2.0)
                 .child(el().absolute(0.0, 0.0).size(HEADER_METER_W, HEADER_METER_H).fill(t.meter).live_rect(&m.header));
-            info = info.child(row().center_y().gap(7.0).child(meter).child(label(format!("{} dB", db_text(tr.volume_db)), T_NUM_SMALL, t.text_faint)));
+            if tr.strip {
+                info = info.child(row().center_y().gap(7.0).child(meter).child(label(format!("{} dB", db_text(tr.volume_db)), T_NUM_SMALL, t.text_faint)));
+            } else if th >= 48.0 {
+                // No mixer channel of its own (it feeds the master or a shared channel): no fader to show.
+                let to = tr.output.and_then(|b| s.project.track(b)).map_or("Master", |b| b.name.as_str());
+                let what = if tr.kind.is_editable_lane() { format!("on {to}") } else { "read-only".to_string() };
+                info = info.child(label(what, T_SMALL, t.text_faint).truncate());
+            }
         }
         let mut h = row().key(format!("track-{id}")).absolute(0.0, y).size(HEADER_W - 1.0, th).center_y().gap(6.0).pr(8.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("row").label(format!("Track {}", tr.name)).cursor(Cursor::Pointer)
@@ -172,11 +180,12 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
     let content = match &c.kind {
         ClipKind::Audio { .. } => canvas(waveform(c, x, w, body_h, pxt, vis, ink)),
         ClipKind::Midi { .. } => canvas(mini_notes(c, w, body_h, pxt, ink)),
+        ClipKind::Other { kind } => text(format!("{kind} clip (not editable here yet)")).font(T_SMALL).color(ink).truncate().w(w.max(0.0)),
     }
     .absolute(0.0, name_h + 1.0).size(w, body_h);
     let mut e = el().key(format!("clip-{id}")).absolute(x, y).size(w, h).radius(4.0).clip_rounded(4.0)
         .fill(t.track_wash(color, if selected { 0.52 } else { 0.34 }))
-        .role("button").label(format!("{} clip {}{}", if c.is_midi() { "MIDI" } else { "Audio" }, c.name, if c.muted { ", muted" } else { "" }))
+        .role("button").label(format!("{} clip {}{}", match &c.kind { ClipKind::Midi { .. } => "MIDI", ClipKind::Audio { .. } => "Audio", ClipKind::Other { .. } => "Read-only" }, c.name, if c.muted { ", muted" } else { "" }))
         .cursor(Cursor::Grab)
         .child(content);
     if name_h > 0.0 {

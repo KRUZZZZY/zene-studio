@@ -70,6 +70,26 @@ pub trait Engine {
     fn take_notices(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// A newer model of the same project from the engine (its changes, a confirmed or refused
+    /// edit), with (local id, engine id) pairs for objects the engine has just named. Not an undo
+    /// step; the selection follows the remaps.
+    fn take_update(&mut self) -> Option<(Project, Vec<(u32, u32)>)> {
+        None
+    }
+    /// One-line results for the status bar (an undo done in the engine, a refused edit).
+    fn take_messages(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Undo and redo belong to the engine's journal (`journal`), not the UI's snapshots.
+    fn owns_history(&self) -> bool {
+        false
+    }
+    /// Ask the engine to undo (`false`) or redo (`true`) its last journal step.
+    fn journal(&mut self, _redo: bool) {}
+    /// The engine is connected and its project is still being read.
+    fn loading(&self) -> bool {
+        false
+    }
     /// What closing the window needs (see `zene_link::Session::exit_check`).
     fn exit_check(&mut self) -> zene_link::ExitCheck {
         zene_link::ExitCheck::NoEngine
@@ -150,6 +170,7 @@ impl Engine for SimEngine {
                                 n.vel as f32 / 127.0 * (0.45 + 0.55 * (-age * 1.6).exp())
                             })
                             .fold(0.0, f32::max),
+                        ClipKind::Other { .. } => 0.0,
                     };
                     level = level.max(src * gain(c.gain_db));
                 }

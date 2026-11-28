@@ -413,6 +413,7 @@ impl App {
                                 notes.iter_mut().for_each(|n| { next += 1; n.id = next; });
                                 p.next_id = next;
                             }
+                            ClipKind::Other { .. } => {}
                         }
                         if let Some(head) = p.clip_mut(id) {
                             head.len = cut;
@@ -694,6 +695,7 @@ impl App {
                     solo: false,
                     output: None,
                     source: if midi { demo::PACKS[it.pack].name.to_string() } else { String::new() },
+                    strip: true,
                 });
                 id
             });

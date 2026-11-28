@@ -20,6 +20,21 @@ pub enum TrackKind {
     Instrument,
     Bus,
     Master,
+    /// Engine track types the UI shows but cannot edit yet (Q050-507: shown honestly, read-only).
+    Pattern,
+    Automation,
+    Other,
+}
+
+impl TrackKind {
+    /// Tracks that own a timeline lane (every kind but the mixer-only strips).
+    pub fn is_lane(self) -> bool {
+        !matches!(self, TrackKind::Bus | TrackKind::Master)
+    }
+    /// Lanes the UI can put clips on and edit.
+    pub fn is_editable_lane(self) -> bool {
+        matches!(self, TrackKind::Audio | TrackKind::Instrument)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +53,9 @@ pub struct Track {
     pub output: Option<TrackId>,
     /// What plays the notes, for instrument tracks (a label only: nothing is hosted).
     pub source: String,
+    /// It has a mixer strip of its own (fader, pan, meter). With an engine, a track has one only
+    /// when it alone feeds a mixer channel; a track on the master or on a shared channel has none.
+    pub strip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +84,8 @@ pub enum ClipKind {
     /// `offset` is how far into the source the clip starts, in ticks.
     Audio { peaks: Peaks, offset: i64 },
     Midi { notes: Vec<Note> },
+    /// A clip of a kind the UI cannot show or edit yet (pattern, automation): drawn as a plain block.
+    Other { kind: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,13 +110,13 @@ impl Clip {
     pub fn notes(&self) -> &[Note] {
         match &self.kind {
             ClipKind::Midi { notes } => notes,
-            ClipKind::Audio { .. } => &[],
+            ClipKind::Audio { .. } | ClipKind::Other { .. } => &[],
         }
     }
     pub fn notes_mut(&mut self) -> Option<&mut Vec<Note>> {
         match &mut self.kind {
             ClipKind::Midi { notes } => Some(notes),
-            ClipKind::Audio { .. } => None,
+            ClipKind::Audio { .. } | ClipKind::Other { .. } => None,
         }
     }
     /// The demo peak (0..1) at `tick` ticks into the clip.
@@ -106,7 +126,7 @@ impl Clip {
                 let i = ((tick + offset).max(0) as usize * PEAKS_PER_BEAT) / TPB as usize;
                 peaks.0.get(i).copied().unwrap_or(0.0)
             }
-            ClipKind::Midi { .. } => 0.0,
+            ClipKind::Midi { .. } | ClipKind::Other { .. } => 0.0,
         }
     }
 }
@@ -141,7 +161,7 @@ impl Project {
     }
     /// Tracks that own a timeline lane, in display order.
     pub fn lanes(&self) -> impl Iterator<Item = &Track> {
-        self.tracks.iter().filter(|t| matches!(t.kind, TrackKind::Audio | TrackKind::Instrument))
+        self.tracks.iter().filter(|t| t.kind.is_lane())
     }
     pub fn lane_index(&self, id: TrackId) -> Option<usize> {
         self.lanes().position(|t| t.id == id)
@@ -216,6 +236,7 @@ fn cut_head(c: &mut Clip, by: i64) {
             notes.retain(|n| n.start >= by);
             notes.iter_mut().for_each(|n| n.start -= by);
         }
+        ClipKind::Other { .. } => {}
     }
 }
 

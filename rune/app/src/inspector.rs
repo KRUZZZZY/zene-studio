@@ -96,15 +96,23 @@ pub fn view(s: &App, t: &Theme) -> El {
                 TrackKind::Instrument => "Instrument track",
                 TrackKind::Bus => "Bus",
                 TrackKind::Master => "Master",
+                TrackKind::Pattern => "Pattern track (shown read-only)",
+                TrackKind::Automation => "Automation track (shown read-only)",
+                TrackKind::Other => "Track of a type this UI cannot edit yet",
             };
             let out = tr.output.and_then(|b| s.project.track(b)).map_or("Master", |b| b.name.as_str());
             p = p.child(head(t, &icons::SLIDERS_VERTICAL, kind, Some(t.track(tr.color)))).child(name_field(s, t));
             if tr.kind == TrackKind::Instrument {
                 p = p.child(field(t, "Sound", format!("{} (label only)", tr.source)));
             }
+            if tr.strip {
+                p = p
+                    .child(hint(stepper(t, "Volume", format!("{} dB", db_text(tr.volume_db)), Command::SetVolume(id, tr.volume_db - 1.0), Command::SetVolume(id, tr.volume_db + 1.0)), s, "Track volume. The same value as the mixer fader"))
+                    .child(hint(stepper(t, "Pan", pan_text(tr.pan), Command::SetPan(id, tr.pan - 0.1), Command::SetPan(id, tr.pan + 0.1)), s, "Stereo position, from 100L to 100R"));
+            } else {
+                p = p.child(field(t, "Mixer", format!("no channel of its own (feeds {out})")));
+            }
             p = p
-                .child(hint(stepper(t, "Volume", format!("{} dB", db_text(tr.volume_db)), Command::SetVolume(id, tr.volume_db - 1.0), Command::SetVolume(id, tr.volume_db + 1.0)), s, "Track volume. The same value as the mixer fader"))
-                .child(hint(stepper(t, "Pan", pan_text(tr.pan), Command::SetPan(id, tr.pan - 0.1), Command::SetPan(id, tr.pan + 0.1)), s, "Stereo position, from 100L to 100R"))
                 .child(row().gap(6.0).child(check(t, "Mute", tr.mute, t.mute, Command::SetMute(id, !tr.mute), "track-mute")).child(check(t, "Solo", tr.solo, t.solo, Command::SetSolo(id, !tr.solo), "track-solo")));
             if tr.kind != TrackKind::Master {
                 p = p.child(row().center_y().gap(4.0).h(22.0).child(label("Output", T_LABEL, t.text_dim).w(62.0)).child(icon(&icons::ARROW_RIGHT, 12.0).color(t.text_faint)).child(label(out, T_LABEL, t.text)));

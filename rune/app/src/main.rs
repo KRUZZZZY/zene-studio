@@ -21,6 +21,10 @@ mod timeline;
 mod ui;
 #[cfg(unix)]
 mod zene;
+#[cfg(unix)]
+mod zene_sync;
+#[cfg(unix)]
+mod zene_view;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +32,8 @@ mod tests;
 mod engine_tests;
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod sync_tests;
 
 use std::time::Duration;
 

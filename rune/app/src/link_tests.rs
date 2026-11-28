@@ -189,6 +189,8 @@ mod unix {
         until(&mut rt, "unsaved", |a| a.engine_modified());
         Proc::new("kill").args(["-9", &pid.to_string()]).status().unwrap();
         until(&mut rt, "ready on a new engine", |a| a.engine.link_status().is_some_and(|s| s.is_ready()) && a.status.contains("lost"));
+        until(&mut rt, "the new engine's project read", |a| a.engine_link().is_some_and(|e| e.loaded()));
+        frames(&mut rt, 2);
         assert!(rt.state.status.contains("song.json") && rt.state.status.contains("Changes made after that save were lost"), "{}", rt.state.status);
         assert_eq!(rt.state.project.tempo, 120.0, "the model is the reopened saved file");
         assert_ne!(link(&mut rt).session.pid(), Some(pid));

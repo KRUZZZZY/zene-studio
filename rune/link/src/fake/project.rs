@@ -193,7 +193,8 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
-        let modifies = cmd != "transport.set_tempo";
+        // As the real engine: the tempo and the session's overlap mode leave `modified` alone.
+        let modifies = !matches!(cmd, "transport.set_tempo" | "arrangement.modes");
         let r = match cmd {
             "track.add" => {
                 let kind = a["type"].as_str().unwrap_or("instrument");

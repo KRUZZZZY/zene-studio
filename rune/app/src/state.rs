@@ -362,10 +362,16 @@ impl App {
         let before = self.project.clone();
         f(&mut self.project);
         if self.project != before {
-            self.undo.push((before, label));
-            self.redo.clear();
+            self.record(before, label);
             self.after_project_change();
         }
+    }
+    /// Record one undo step. With an engine its journal holds the history: only the step's name
+    /// is kept here (for the menu label), not a copy of the project.
+    fn record(&mut self, before: Project, label: &'static str) {
+        let kept = if self.engine.owns_history() { history_marker() } else { before };
+        self.undo.push((kept, label));
+        self.redo.clear();
     }
     /// A drag starts: remember the project, so the whole drag is one undo step.
     pub fn begin_gesture(&mut self, label: &'static str) {
@@ -376,8 +382,7 @@ impl App {
     pub fn end_gesture(&mut self) {
         if let Some((before, label)) = self.gesture.take() {
             if self.project != before {
-                self.undo.push((before, label));
-                self.redo.clear();
+                self.record(before, label);
             }
             self.after_project_change();
         }
@@ -389,6 +394,16 @@ impl App {
         }
     }
     pub fn undo(&mut self) {
+        if self.engine.owns_history() {
+            // The engine's journal: it undoes its last step (from any client); the model follows.
+            let label = self.undo.pop().map(|(p, l)| {
+                self.redo.push((p, l));
+                l
+            });
+            self.engine.journal(false);
+            self.status = label.map_or("Undo sent to the engine".into(), |l| format!("Undo sent to the engine ({l})"));
+            return;
+        }
         if let Some((p, label)) = self.undo.pop() {
             self.redo.push((std::mem::replace(&mut self.project, p), label));
             self.status = format!("Undid: {label}");
@@ -396,6 +411,15 @@ impl App {
         }
     }
     pub fn redo(&mut self) {
+        if self.engine.owns_history() {
+            let label = self.redo.pop().map(|(p, l)| {
+                self.undo.push((p, l));
+                l
+            });
+            self.engine.journal(true);
+            self.status = label.map_or("Redo sent to the engine".into(), |l| format!("Redo sent to the engine ({l})"));
+            return;
+        }
         if let Some((p, label)) = self.redo.pop() {
             self.undo.push((std::mem::replace(&mut self.project, p), label));
             self.status = format!("Redid: {label}");
@@ -647,6 +671,11 @@ impl Default for App {
     }
 }
 
+/// What an undo step holds when the engine's journal owns the history: nothing to restore.
+fn history_marker() -> Project {
+    Project { name: String::new(), tempo: 0.0, tracks: Vec::new(), clips: Vec::new(), length: 0, next_id: 0 }
+}
+
 /// Fader travel (0 bottom, 1 top) to decibels: +6 at the top, 0 dB near three quarters,
 /// minus infinity at the bottom.
 pub fn fader_to_db(p: f32) -> f32 {
@@ -707,6 +736,46 @@ impl App {
         }
     }
 
+    /// A newer model of the same project from the engine. The selection is UI state (the engine
+    /// has none without its Qt window): it stays on the same objects, by id, following objects the
+    /// engine has just named (`remap`: local id -> engine id), and drops what no longer exists.
+    /// Not an undo step. The name field is refilled only if the selection changed, so text being
+    /// typed is kept.
+    pub fn apply_engine_update(&mut self, p: Project, remap: &[(u32, u32)]) {
+        let m = |id: u32| remap.iter().find(|r| r.0 == id).map_or(id, |r| r.1);
+        self.sel = match std::mem::take(&mut self.sel) {
+            Selection::Track(t) => Selection::Track(m(t)),
+            Selection::Clips(v) => Selection::Clips(v.into_iter().map(m).collect()),
+            Selection::None => Selection::None,
+        };
+        self.name_for = match std::mem::take(&mut self.name_for) {
+            Selection::Track(t) => Selection::Track(m(t)),
+            Selection::Clips(v) => Selection::Clips(v.into_iter().map(m).collect()),
+            Selection::None => Selection::None,
+        };
+        self.pr_clip = self.pr_clip.map(m);
+        for n in self.sel_notes.iter_mut() {
+            *n = m(*n);
+        }
+        self.project = p;
+        let p = &self.project;
+        self.sel = match std::mem::take(&mut self.sel) {
+            Selection::Clips(v) => {
+                let v: Vec<ClipId> = v.into_iter().filter(|id| p.clip(*id).is_some()).collect();
+                if v.is_empty() { Selection::None } else { Selection::Clips(v) }
+            }
+            Selection::Track(t) if p.track(t).is_none() => Selection::None,
+            other => other,
+        };
+        if self.pr_clip.is_some_and(|id| p.clip(id).is_none_or(|c| !c.is_midi())) {
+            self.pr_clip = None;
+        }
+        let notes = self.pr_clip.and_then(|id| p.clip(id)).map(|c| c.notes());
+        self.sel_notes.retain(|n| notes.is_some_and(|ns| ns.iter().any(|x| x.id == *n)));
+        self.ensure_meters();
+        self.sync_name_edit(false);
+    }
+
     /// Once per frame: a new model from the engine, notices, and status changes worth announcing.
     /// Returns whether the view must be rebuilt.
     pub fn follow_link(&mut self) -> bool {
@@ -722,6 +791,14 @@ impl App {
             self.zoom_fit();
             changed = true;
         }
+        if let Some((p, remap)) = self.engine.take_update() {
+            self.apply_engine_update(p, &remap);
+            changed = true;
+        }
+        for m in self.engine.take_messages() {
+            self.status = m;
+            changed = true;
+        }
         for n in self.engine.take_notices() {
             self.link_notice = Some(n);
         }
@@ -732,6 +809,7 @@ impl App {
                     // Ready again after a crash: keep saying what was lost.
                     (Some(n), true) => format!("{n} The engine is ready again."),
                     (Some(n), false) => format!("{n} {}", s.sentence()),
+                    (None, true) if self.engine.loading() => "Engine ready; reading its project...".to_string(),
                     (None, _) => s.sentence(),
                 };
                 if s.is_ready() {

@@ -33,6 +33,9 @@
 //! (`send` answers `Backpressure` past `max_edits_in_flight`: the caller keeps the edit and offers
 //! it again next frame), events are processed as they come and kept nowhere.
 
+/// Edit round trips kept for `take_acks` before the oldest are dropped.
+const MAX_ACKS_KEPT: usize = 4096;
+
 pub mod change;
 pub mod events;
 pub mod model;
@@ -186,6 +189,8 @@ pub struct ProjectStore {
     resync_times: Vec<Duration>,
     /// The session generation this store last followed (`drive`).
     generation: u64,
+    /// Round trip of each answered edit, newest last (bounded), for the caller's measurements.
+    acks: VecDeque<(&'static str, Duration)>,
     pub stats: StoreStats,
 }
 
@@ -223,6 +228,7 @@ impl ProjectStore {
             first_ready: None,
             resync_times: Vec::new(),
             generation: 0,
+            acks: VecDeque::new(),
             stats: StoreStats::default(),
         }
     }
@@ -338,6 +344,10 @@ impl ProjectStore {
     pub fn time_to_first_model(&self) -> Option<Duration> {
         self.first_ready
     }
+    /// Round trips of edits answered since the last call: (command, time from send to reply).
+    pub fn take_acks(&mut self) -> Vec<(&'static str, Duration)> {
+        self.acks.drain(..).collect()
+    }
     /// How long each full resync took.
     pub fn resync_times(&self) -> &[Duration] {
         &self.resync_times
@@ -447,6 +457,11 @@ impl ProjectStore {
             return true;
         }
         if let Some(i) = self.overlays.iter().position(|o| o.id == c.id) {
+            let (cmd, _) = self.overlays[i].change.command();
+            if self.acks.len() >= MAX_ACKS_KEPT {
+                self.acks.pop_front();
+            }
+            self.acks.push_back((cmd, c.elapsed));
             self.on_reply(i, &c.result, next_id);
             return true;
         }
@@ -529,6 +544,11 @@ impl ProjectStore {
                 for (local, eid) in created {
                     self.resolved.insert(local, eid.clone());
                     self.remaps.push((local, eid));
+                }
+                if let Some((id, x)) = self.overlays[i].change.extras(v) {
+                    let e = self.base.extras.entry(id).or_default();
+                    e.source = x.source.or(e.source.take());
+                    e.muted = x.muted.or(e.muted);
                 }
                 let follow = self.overlays[i].change.follow_ups(v);
                 self.follow_ups.extend(follow);
