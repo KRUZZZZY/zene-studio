@@ -31,11 +31,13 @@
 
 #include <QtTest>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include "ControlStemSupport.h"
@@ -61,6 +63,52 @@ SampleBuffer twoFrames()
 	return SampleBuffer(data.data(), data.size(), 44100);
 }
 
+//! A set of four stems that all hold \a frames frames.
+StemSet fourStems(int frames)
+{
+	StemSet set;
+	const std::vector<SampleFrame> data(static_cast<size_t>(frames), SampleFrame(0.5f, -0.5f));
+	for (auto& stem : set)
+	{
+		stem = std::make_shared<const SampleBuffer>(data.data(), data.size(), 44100);
+	}
+	return set;
+}
+
+QString stemPath(const QTemporaryDir& dir, const char* name)
+{
+	return dir.filePath(QString::fromLatin1(name) + QStringLiteral(".wav"));
+}
+
+QByteArray readAll(const QString& path)
+{
+	QFile file(path);
+	return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+//! Writes the three earlier-generation stems that precede vocals.
+void writeOldGeneration(const QTemporaryDir& dir, const QByteArray& previous)
+{
+	for (const char* name : { "drums", "bass", "other" })
+	{
+		QFile file(stemPath(dir, name));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QCOMPARE(file.write(previous), qint64(previous.size()));
+	}
+}
+
+//! The three earlier files hold exactly \a previous, and nothing else is in \a dir.
+void verifyOldGenerationKept(const QTemporaryDir& dir, const QByteArray& previous, const QStringList& others)
+{
+	for (const char* name : { "drums", "bass", "other" })
+	{
+		QCOMPARE(readAll(stemPath(dir, name)), previous);
+	}
+	QStringList expected = QStringList{ "bass.wav", "drums.wav", "other.wav" } + others;
+	expected.sort();
+	QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name), expected);
+}
+
 } // namespace
 
 class ControlStemWavTest : public QObject
@@ -77,6 +125,13 @@ private slots:
 	void aByteRatePastThirtyTwoBitsIsRefusedBeforeAnyWrite();
 	//! The largest rate whose byte rate still fits 32 bits is written, with that byte rate.
 	void theLargestRepresentableRateIsWritten();
+	//! A complete set is written as four files and nothing else.
+	void aStemSetWritesFourFilesAndNoStagingFile();
+	//! The fourth stem cannot be written (a directory holds its name): the three files of the
+	//! earlier generation are untouched, not replaced by the new ones.
+	void aFailedFourthStemLeavesTheEarlierGenerationWhole();
+	//! The third stem is missing: nothing is replaced.
+	void aMissingThirdStemLeavesTheEarlierGenerationWhole();
 };
 
 void ControlStemWavTest::aValidRateWritesTheReferenceHeader()
@@ -164,6 +219,46 @@ void ControlStemWavTest::theLargestRepresentableRateIsWritten()
 	const QByteArray bytes = file.readAll();
 	QCOMPARE(fieldAt(bytes, 24), quint32(rate));
 	QCOMPARE(fieldAt(bytes, 28), quint32(4294967288u));
+}
+
+void ControlStemWavTest::aStemSetWritesFourFilesAndNoStagingFile()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	QString error;
+	QVERIFY2(control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error), qPrintable(error));
+	QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name),
+		(QStringList{ "bass.wav", "drums.wav", "other.wav", "vocals.wav" }));
+	QCOMPARE(readAll(stemPath(dir, "vocals")).size(), qsizetype(44 + 2 * 8));
+}
+
+void ControlStemWavTest::aFailedFourthStemLeavesTheEarlierGenerationWhole()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeOldGeneration(dir, previous);
+	QVERIFY(QDir().mkdir(stemPath(dir, "vocals")));
+
+	QString error;
+	QVERIFY(!control::stemWriteStemSet(fourStems(2), 44100, dir.path(), &error));
+	QVERIFY(!error.isEmpty());
+	verifyOldGenerationKept(dir, previous, { "vocals.wav" });
+}
+
+void ControlStemWavTest::aMissingThirdStemLeavesTheEarlierGenerationWhole()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QByteArray previous("the stem from before");
+	writeOldGeneration(dir, previous);
+
+	StemSet set = fourStems(2);
+	set[static_cast<size_t>(Stem::Other)].reset();
+	QString error;
+	QVERIFY(!control::stemWriteStemSet(set, 44100, dir.path(), &error));
+	QVERIFY(!error.isEmpty());
+	verifyOldGenerationKept(dir, previous, {});
 }
 
 QTEST_GUILESS_MAIN(ControlStemWavTest)

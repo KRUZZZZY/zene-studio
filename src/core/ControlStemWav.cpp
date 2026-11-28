@@ -40,6 +40,7 @@
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
 
 #include "SampleBuffer.h"
@@ -145,25 +146,130 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 }
 
 
-/*! The sequential writer this set-writer started as: each stem replaces its file
- *  as soon as it is written. */
-bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
+namespace
+{
+
+const char* const kStagingSuffix = ".staging";
+const char* const kPreviousSuffix = ".previous";
+
+QString setFilePath(const QString& directory, int i)
+{
+	return QDir(directory).filePath(QString::fromLatin1(stemName(static_cast<Stem>(i))) + QStringLiteral(".wav"));
+}
+
+//! Removes the files \a paths each name with \a suffix appended (missing ones are fine).
+void removeWithSuffix(const QStringList& paths, const char* suffix)
+{
+	for (const QString& path : paths)
+	{
+		QFile::remove(path + QLatin1String(suffix));
+	}
+}
+
+//! Refuses, before anything is touched, a set that cannot be published whole.
+bool checkSetPublishable(const StemSet& stems, const QStringList& finals, QString* error)
 {
 	for (int i = 0; i < NumStems; ++i)
 	{
-		const auto& stem = stems[static_cast<size_t>(i)];
-		const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
-		if (stem == nullptr)
+		const QString& path = finals.at(i);
+		if (stems[static_cast<size_t>(i)] == nullptr)
 		{
-			*error = QStringLiteral("no '%1' stem to write").arg(name);
+			*error = QStringLiteral("no '%1' stem to write")
+				.arg(QString::fromLatin1(stemName(static_cast<Stem>(i))));
 			return false;
 		}
-		const QString path = QDir(directory).filePath(name + QStringLiteral(".wav"));
-		if (!stemWriteWavFile(path, *stem, sampleRate, error))
+		if (QFileInfo(path).isDir())
 		{
+			*error = QStringLiteral("cannot write %1: a directory is in the way").arg(path);
+			return false;
+		}
+		// A leftover from an interrupted earlier run must not be mistaken for this run's backup.
+		QFile::remove(path + QLatin1String(kPreviousSuffix));
+	}
+	return true;
+}
+
+//! Writes every stem next to its final name; on any failure no staging file is left.
+bool stageSet(const StemSet& stems, const QStringList& finals, int sampleRate, QString* error)
+{
+	for (int i = 0; i < NumStems; ++i)
+	{
+		const QString staging = finals.at(i) + QLatin1String(kStagingSuffix);
+		if (!stemWriteWavFile(staging, *stems[static_cast<size_t>(i)], sampleRate, error))
+		{
+			removeWithSuffix(finals, kStagingSuffix);
 			return false;
 		}
 	}
+	return true;
+}
+
+//! Puts \a path back as it was before its publish: the backup returns when there is one, and a
+//! file this publish created (\a published, no backup) goes away.
+void restoreOne(const QString& path, bool published)
+{
+	const QString previous = path + QLatin1String(kPreviousSuffix);
+	if (QFileInfo::exists(previous))
+	{
+		QFile::remove(path);
+		QFile::rename(previous, path);
+	}
+	else if (published)
+	{
+		QFile::remove(path);
+	}
+}
+
+//! Undoes the publish of the first \a failed stems and of the one that failed half way.
+void rollBackPublished(const QStringList& finals, int failed)
+{
+	for (int i = 0; i <= failed; ++i)
+	{
+		restoreOne(finals.at(i), i < failed);
+	}
+}
+
+//! Moves stem \a i's staged file over its final name, keeping what was there as a backup.
+bool publishOne(const QString& path, QString* error)
+{
+	if (QFileInfo::exists(path) && !QFile::rename(path, path + QLatin1String(kPreviousSuffix)))
+	{
+		*error = QStringLiteral("cannot replace %1").arg(path);
+		return false;
+	}
+	if (!QFile::rename(path + QLatin1String(kStagingSuffix), path))
+	{
+		*error = QStringLiteral("cannot publish %1").arg(path);
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
+bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
+{
+	QStringList finals;
+	for (int i = 0; i < NumStems; ++i)
+	{
+		finals << setFilePath(directory, i);
+	}
+	if (!checkSetPublishable(stems, finals, error) || !stageSet(stems, finals, sampleRate, error))
+	{
+		return false;
+	}
+	// Every stem is complete on disk under its staging name: only renames are left, and a
+	// failed one puts the earlier generation back.
+	for (int i = 0; i < NumStems; ++i)
+	{
+		if (!publishOne(finals.at(i), error))
+		{
+			rollBackPublished(finals, i);
+			removeWithSuffix(finals, kStagingSuffix);
+			return false;
+		}
+	}
+	removeWithSuffix(finals, kPreviousSuffix);
 	return true;
 }
 
