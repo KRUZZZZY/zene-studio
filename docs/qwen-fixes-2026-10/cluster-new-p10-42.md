@@ -27,7 +27,7 @@ reported `1e300` shows clamping and whole-transform refusal, not overflow.
   `transformInputsAreFinite()` before it touches the map (`:346`), computes every
   destination through `transformedTick()` (`:357`), and refuses the whole transform
   when two destinations collide or one lands on an unmoved point (`:359`,
-  `destinationsAreDistinct()` at `:301-312`). Nothing is written before those checks.
+  `destinationsAreDistinct()` at `:301-314`). Nothing is written before those checks.
 - `src/core/ControlCommandsAutomationLanes.cpp:178-181` — the only command path into
   the function. It subtracts the clip origin and passes `time_scale` straight to
   `transformRange()`; it performs no tick arithmetic of its own, so the clip-level guard
@@ -235,7 +235,8 @@ file; file-length reports `PASS (check mode: no regressions; baseline not writte
    fails on the absent `lizard`, so a cached empty baseline would compare equal to an
    equally empty worktree run and turn that gate green without it ever executing - a
    false green for every lane cut from this base. Prior lanes 5082 and 5051 carry the
-   same infrastructure row in their accepted reports (`ACCEPT-NOTE` in `ACCEPTED.tsv`).
+   same kind of infrastructure gate-row failure in their accepted reports (`ACCEPT-NOTE`
+   in `ACCEPTED.tsv`, and `cluster-5082.md`/`cluster-5051.md`).
 
 ## Other findings
 
