@@ -187,15 +187,27 @@ fn headers(s: &App, t: &Theme) -> El {
                 info = info.child(label(what, T_SMALL, t.text_faint).truncate());
             }
         }
+        let kind = match tr.kind { TrackKind::Audio => "audio", TrackKind::Instrument => "instrument", TrackKind::Pattern => "pattern, read-only", TrackKind::Automation => "automation, read-only", _ => "read-only" };
+        let n_clips = s.project.clips.iter().filter(|c| c.track == id).count();
+        let state = format!("{}{}", if tr.mute { ", muted" } else { "" }, if tr.solo { ", soloed" } else { "" });
         let mut h = row().key(format!("track-{id}")).absolute(0.0, y).size(HEADER_W - 1.0, th).center_y().gap(6.0).pr(8.0)
-            .border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("row").label(format!("Track {}", tr.name)).cursor(Cursor::Pointer)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("row").label(format!("Track {}, {kind}, {n_clips} clip{}{state}", tr.name, if n_clips == 1 { "" } else { "s" })).cursor(Cursor::Pointer)
+            .focusable(true).focus_selected(selected).focus_ring(2.0, -2.0, t.accent)
+            .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| {
+                // S5 defect 2: a track row takes focus and is selected from the keyboard.
+                if ev.key == rune::Key::Enter {
+                    s.run(Command::SelectTrack(id));
+                    return true;
+                }
+                false
+            })
             .child(el().w(if selected { 6.0 } else { 4.0 }).h_full().fill(t.track(tr.color)))
             .child(info.pl(4.0))
             .child(on_cmd(letter_toggle(t, "M", tr.mute, t.mute, if tr.mute { "Unmute track" } else { "Mute track" }).label(format!("Mute {}", tr.name)).description("").key(format!("mute-{id}")), Command::SetMute(id, !tr.mute)))
             .child(on_cmd(letter_toggle(t, "S", tr.solo, t.solo, if tr.solo { "Unsolo track" } else { "Solo track" }).label(format!("Solo {}", tr.name)).description("").key(format!("solo-{id}")), Command::SetSolo(id, !tr.solo)));
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
-        e = e.child(hint(h, s, "Click to select the track. M mutes, S solos; the bar is a simulated level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id))));
+        e = e.child(hint(h, s, "Click (or focus it and press Enter) to select the track. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id))));
     }
     e
 }
@@ -257,9 +269,21 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
         ClipKind::Other { kind } => text(format!("{kind} clip (not editable here yet)")).font(T_SMALL).color(ink).truncate().w(w.max(0.0)),
     }
     .absolute(0.0, name_h + 1.0).size(w, body_h);
+    let kind = match &c.kind { ClipKind::Midi { .. } => "MIDI", ClipKind::Audio { .. } => "Audio", ClipKind::Other { .. } => "Read-only" };
+    let track_name = s.project.track(c.track).map_or("", |t| t.name.as_str());
+    // S5 defect 3: a clip is a named, focusable object with its kind, track, start, length and
+    // state; Enter selects it (Shift+Enter adds it), and the Edit menu's keys act on the selection.
+    let name = format!("{kind} clip {}, on {track_name}, bar {} beat {}, {}{}{}", if c.name.is_empty() { "untitled" } else { &c.name }, c.start / BAR + 1, (c.start % BAR) / TPB + 1, length_text(c.len), if c.muted { ", muted" } else { "" }, if selected { ", selected" } else { "" });
     let mut e = el().key(format!("clip-{id}")).absolute(x, y).size(w, h).radius(4.0).clip_rounded(4.0)
         .fill(t.track_wash(color, if selected { 0.52 } else { 0.34 }))
-        .role("button").label(format!("{} clip {}{}", match &c.kind { ClipKind::Midi { .. } => "MIDI", ClipKind::Audio { .. } => "Audio", ClipKind::Other { .. } => "Read-only" }, c.name, if c.muted { ", muted" } else { "" }))
+        .role("listitem").label(name).focusable(true).focus_selected(selected).focus_ring(2.0, 1.0, t.accent)
+        .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| {
+            if ev.key == rune::Key::Enter {
+                s.run(Command::SelectClip(id, ev.mods.shift));
+                return true;
+            }
+            false
+        })
         .cursor(Cursor::Grab)
         .child(content);
     if name_h > 0.0 {
@@ -359,6 +383,11 @@ fn lane_area(s: &App, t: &Theme) -> El {
         tick += sub;
     }
     e = e.child(canvas(grid).absolute(0.0, 0.0).size(w, h));
+    // Clips by lane, once per view (U8: not a scan of every clip for every lane).
+    let mut by_track: std::collections::HashMap<TrackId, Vec<&Clip>> = std::collections::HashMap::new();
+    for c in &s.project.clips {
+        by_track.entry(c.track).or_default().push(c);
+    }
     for (i, tr) in s.project.lanes().enumerate() {
         let y = i as f32 * th - s.scroll_y;
         if y + th < 0.0 || y > h {
@@ -369,7 +398,7 @@ fn lane_area(s: &App, t: &Theme) -> El {
             e = e.child(el().absolute(0.0, y).size(w, th - 1.0).fill(t.text.alpha(0.035)));
         }
         let audible = s.project.audible(tr);
-        for c in s.project.clips.iter().filter(|c| c.track == tr.id) {
+        for c in by_track.get(&tr.id).into_iter().flatten() {
             let x = s.tick_to_x(c.start as f64);
             let cw = (c.len as f64 * s.px_per_tick()) as f32;
             if x + cw < 0.0 || x > w {

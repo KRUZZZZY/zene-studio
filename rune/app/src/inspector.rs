@@ -61,18 +61,30 @@ pub fn view(s: &App, t: &Theme) -> El {
             let Some(c) = s.project.clip(v[0]) else { return p };
             let tr = s.project.track(c.track);
             let id = c.id;
+            // The steppers land on the grid exactly as a keyboard nudge does (`App::grid_step`); the
+            // typed start is taken as typed (a typed value is never snapped behind the user's back).
+            let (prev, next) = (s.grid_step(c.start, -1), s.grid_step(c.start, 1));
+            let (shorter, longer) = ((s.grid_step(c.end(), -1) - c.start).max(grid), s.grid_step(c.end(), 1) - c.start);
+            let lane_b = |ic: &'static rune::Icon, what: &str, k: &str, dir: i32| on_cmd(icon_button(t, ic, what).key(k).w(TARGET).h(TARGET), Command::MoveClipLane(dir));
             p = p.child(head(t, if c.is_midi() { &icons::PIANO } else { &icons::AUDIO_LINES }, if c.is_midi() { "MIDI clip" } else { "Audio clip" }, tr.map(|x| t.track(x.color))))
                 .child(name_field(s, t))
-                .child(field(t, "Track", tr.map_or("", |x| x.name.as_str())))
-                .child(hint(stepper(t, "Start", bar_beat(c.start), Command::MoveClip { id, start: (c.start - grid).max(0), track: c.track }, Command::MoveClip { id, start: c.start + grid, track: c.track }), s, "Where the clip starts. The buttons move it one grid step"))
-                .child(hint(stepper(t, "Length", length_text(c.len), Command::ResizeClip { id, len: (c.len - grid).max(grid) }, Command::ResizeClip { id, len: c.len + grid }), s, "How long the clip is. The buttons change it one grid step"))
+                .child(hint(row().center_y().gap(4.0).h(TARGET + 2.0)
+                    .child(label("Track", T_LABEL, t.text_dim).w(62.0))
+                    .child(label(tr.map_or("", |x| x.name.as_str()), T_LABEL, t.text).truncate().grow(1.0).min_w(0.0))
+                    .child(lane_b(&icons::ARROW_UP, "Move to the track above of the same type (Shift+Up)", "clip-lane-up", -1))
+                    .child(lane_b(&icons::ARROW_DOWN, "Move to the track below of the same type (Shift+Down)", "clip-lane-down", 1)), s, "The track the clip is on. The arrows move it to the nearest track of its type"))
+                .child(hint(row().center_y().gap(4.0).h(TARGET + 2.0)
+                    .child(label("Start at", T_LABEL, t.text_dim).w(62.0))
+                    .child(entry(t, "clip-start", "Clip start, bar.beat.tick", 110.0, &s.clip_start_edit, |s| &mut s.clip_start_edit, submit_clip_start)), s, "Type where the clip starts (bar, bar.beat or bar.beat.tick) and press Enter"))
+                .child(hint(stepper(t, "Start", bar_beat(c.start), Command::MoveClip { id, start: prev, track: c.track }, Command::MoveClip { id, start: next, track: c.track }), s, "Where the clip starts. The buttons move it to the previous or next grid line, as Left and Right do"))
+                .child(hint(stepper(t, "Length", length_text(c.len), Command::ResizeClip { id, len: shorter }, Command::ResizeClip { id, len: longer }), s, "How long the clip is. The buttons move its end to the previous or next grid line"))
                 .child(hint(stepper(t, "Gain", format!("{} dB", db_text(c.gain_db)), Command::SetClipGain(id, c.gain_db - 1.0), Command::SetClipGain(id, c.gain_db + 1.0)), s, "Clip gain, applied before the track fader. The overview and the simulated meter follow it"))
                 .child(row().child(check(t, "Muted", c.muted, t.mute, Command::ToggleClipMute, "clip-mute")));
             if c.is_midi() {
                 p = p.child(field(t, "Notes", format!("{}", c.notes().len())))
                     .child(on_cmd(button(t).key("open-piano-roll").border(1.0, t.line).child(icon(&icons::PIANO, 13.0).color(t.text)).child(label("Edit notes in Piano Roll", T_LABEL, t.text)), Command::OpenPianoRoll(id)));
             } else {
-                p = p.child(field(t, "Source", "Synthesised demo overview"));
+                p = p.child(field(t, "Source", s.engine.clip_source(id).unwrap_or_else(|| if s.engine.link_status().is_some() { "Held in the project (no file)".into() } else { "Synthesised demo overview".into() })));
             }
             p = p.child(note_section(s, t));
             p = p.child(el().grow(1.0)).child(row().gap(6.0)
@@ -80,9 +92,15 @@ pub fn view(s: &App, t: &Theme) -> El {
                 .child(on_cmd(button(t).grow(1.0).child(icon(&icons::TRASH, 13.0).color(t.text)).child(label("Delete", T_LABEL, t.text)), Command::DeleteSelection)));
         }
         Selection::Clips(v) => {
-            let muted = v.iter().filter_map(|id| s.project.clip(*id)).all(|c| c.muted);
+            let clips: Vec<&Clip> = v.iter().filter_map(|id| s.project.clip(*id)).collect();
+            let muted = clips.iter().all(|c| c.muted);
+            let mixed = !muted && clips.iter().any(|c| c.muted);
+            let kinds = (clips.iter().filter(|c| c.is_midi()).count(), clips.iter().filter(|c| !c.is_midi()).count());
+            let what = match kinds { (0, n) => format!("{n} audio clips"), (n, 0) => format!("{n} MIDI clips"), (m, a) => format!("{m} MIDI and {a} audio clips") };
             p = p.child(head(t, &icons::LAYERS, &format!("{} clips selected", v.len()), None))
-                .child(label("Drag any of them to move all. Arrow keys nudge by one grid step.", T_LABEL, t.text_dim).wrap())
+                .child(field(t, "Kinds", what))
+                .child(field(t, "Muted", if mixed { "mixed".to_string() } else if muted { "all".into() } else { "none".into() }))
+                .child(label("Drag any of them to move all (each keeps its offset). Arrow keys nudge by one grid step. One Undo undoes the whole move.", T_LABEL, t.text_dim).wrap())
                 .child(row().child(check(t, "Muted", muted, t.mute, Command::ToggleClipMute, "clip-mute")))
                 .child(row().gap(6.0)
                     .child(on_cmd(button(t).grow(1.0).child(label("Duplicate", T_LABEL, t.text)), Command::DuplicateSelection))
@@ -178,6 +196,20 @@ fn submit_loop(s: &mut App, text: String, start: bool) -> bool {
                 return false;
             }
             s.run(Command::SetLoop { start: a, end: b });
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
+}
+
+fn submit_clip_start(s: &mut App, text: String) -> bool {
+    let Some(c) = s.sel.clips().first().and_then(|id| s.project.clip(*id)).cloned() else { return false };
+    match parse_position(&text) {
+        Ok(t) => {
+            s.run(Command::MoveClip { id: c.id, start: t, track: c.track });
             true
         }
         Err(e) => {

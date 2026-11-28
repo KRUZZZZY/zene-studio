@@ -13,8 +13,12 @@
 //!   the project; if that takes longer the window opens with a loading status and the model
 //!   arrives later (`take_reload`). The close question's fresh read (`zene_link::session`) is the
 //!   one other bounded wait, on the exit path.
-//! - **Undo and redo** go to the engine's journal (`control.undo`, `control.redo`); the store
-//!   rereads what they changed. The UI's snapshot undo is for the demo only.
+//! - **Undo and redo** go to the engine's journal (`control.undo`, `control.redo`) through
+//!   `zene_history`: a UI step remembers the engine requests it sent, and its undo unwinds exactly
+//!   those; the store applies their `changes` reports. The UI's snapshot undo is for the demo only.
+//! - **Structural edits are the engine's** (Q050-509): the engine applies its overlap mode as the
+//!   user set it and reports what changed; split, duplicate and file import are its own commands
+//!   (`engine::Intent`). No mode is changed behind the user's back.
 //! - **Telemetry** (transport position, playing flag, meters) is read on its own thread through
 //!   one seam, [`TelemetrySource`] (`zene_telemetry`): `mixer.meters`, one request for every strip
 //!   and the sub-tick play head, or per-strip polling on an engine without it.
@@ -35,16 +39,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use zene_link::session::ReadyKind;
 use zene_link::store::model::EProject;
-use zene_link::store::{Phase, ProjectStore};
+use zene_link::store::{Change, Phase, ProjectStore};
 use zene_link::{Completion, Connection, ExitCheck, ExitChoice, ExitOutcome, LinkError, Session, Status};
 
-use crate::demo;
-use crate::engine::{Engine, EngineCommand, EngineSnapshot, meter_scale};
+use crate::engine::{Engine, EngineCommand, EngineSnapshot, Intent, meter_scale};
 use crate::model::*;
 pub use crate::zene_view::{LOCAL_BASE, TICK_SCALE};
 use crate::zene_telemetry::{self as tele, ConnSlot, Pace, TeleShared};
 pub use crate::zene_telemetry::{AutoSource, Telemetry, TelemetrySource};
 use crate::zene_transport::{Kind, TransportLink};
+use crate::zene_history::History;
 use crate::zene_view::{self, ViewMaps, to_engine, ui_id};
 
 /// How long start-up waits for the engine and its first snapshot before the window opens anyway.
@@ -109,22 +113,13 @@ pub struct ZeneEngine {
     stop: Arc<AtomicBool>,
     pub log: Arc<Mutex<LinkLog>>,
     snap: EngineSnapshot,
-    /// Real audio files standing behind the demo browser's audio items, in item order.
-    pub library_audio: Vec<String>,
-    library_req: Option<u64>,
-    /// The file behind an audio clip the UI made, by UI clip id (until the engine names the clip).
-    clip_paths: HashMap<ClipId, String>,
     /// Real overviews by engine clip id, and the requests for them.
     peaks: HashMap<String, Peaks>,
     peaks_version: u64,
     peak_reqs: HashMap<u64, String>,
     peak_tried: HashSet<String>,
-    /// Undo (false) and redo (true) requests, sent after the edits made before them.
-    journal: Vec<bool>,
-    journal_reqs: HashMap<u64, bool>,
-    /// The engine's overlap mode before this link set it to `free`, put back on drop.
-    overlap_before: Option<String>,
-    overlap_req: Option<u64>,
+    /// The UI's history steps over the engine's journal.
+    pub history: History,
     /// Requests the UI thread sent outside the store this frame.
     own_requests: u32,
     last_advance: Option<f64>,
@@ -133,6 +128,8 @@ pub struct ZeneEngine {
     /// The telemetry source in use, as last announced in the status.
     source_seen: &'static str,
     in_gesture: bool,
+    /// UI steps an undo also unwound, for the App to drop from its undo stack.
+    absorbed: Vec<u64>,
     /// Send clip geometry on every frame of a drag (`ZENE_STREAM_CLIPS=1`) instead of at its end.
     /// S2: the engine applies its overlap rule to every intermediate position, so it is off.
     stream_clips: bool,
@@ -185,22 +182,17 @@ impl ZeneEngine {
             stop: Arc::new(AtomicBool::new(false)),
             log: Arc::new(Mutex::new(LinkLog::default())),
             snap: EngineSnapshot::default(),
-            library_audio: Vec::new(),
-            library_req: None,
-            clip_paths: HashMap::new(),
             peaks: HashMap::new(),
             peaks_version: 0,
             peak_reqs: HashMap::new(),
             peak_tried: HashSet::new(),
-            journal: Vec::new(),
-            journal_reqs: HashMap::new(),
-            overlap_before: None,
-            overlap_req: None,
+            history: History::default(),
             own_requests: 0,
             last_advance: None,
             transport: TransportLink::new(Pace::from_env().playing),
             source_seen: "",
             in_gesture: false,
+            absorbed: Vec::new(),
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
         };
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -243,7 +235,7 @@ impl ZeneEngine {
             if self.session.ready_kind() != ReadyKind::Reconnected {
                 // A new engine process (or the first): its project replaces the UI's.
                 self.awaiting_load = true;
-                self.clip_paths.clear();
+                self.history = History::default();
                 self.peaks.clear();
                 self.peak_tried.clear();
             }
@@ -254,6 +246,19 @@ impl ZeneEngine {
         for c in other {
             self.on_completion(c);
         }
+        for (id, ok) in self.store.take_outcomes() {
+            self.history.outcome(id, ok);
+        }
+        for (parent, id, c) in self.store.take_followed() {
+            self.history.followed(parent, id, c);
+        }
+        for (id, r) in self.store.take_journal_results() {
+            self.history.on_result(id, &r);
+        }
+        for t in self.history.take_absorbed() {
+            self.absorbed.push(t);
+        }
+        self.messages.extend(self.history.take_messages());
         {
             let now = Instant::now();
             let mut log = self.log.lock().unwrap();
@@ -269,27 +274,9 @@ impl ZeneEngine {
         self.messages.extend(self.transport.take_messages());
         let mut deferred = 0;
         if ui_live && !self.awaiting_load && self.store.phase() == Phase::Ready {
-            if *ui != self.shadow {
-                let mut gaps = Vec::new();
-                let hold = self.in_gesture && !self.stream_clips;
-                let mut s = crate::zene_sync::Sync { store: &mut self.store, conn: &conn, maps: &self.maps, clip_paths: &self.clip_paths, library: &self.library_audio, gaps: &mut gaps, sent: 0, deferred: 0 };
-                let next = s.run(&self.shadow, ui, hold);
-                deferred = s.deferred;
-                self.shadow = next;
-                let mut log = self.log.lock().unwrap();
-                for g in gaps {
-                    if !log.gaps.contains(&g) {
-                        log.gaps.push(g);
-                    }
-                }
-            }
-            for redo in std::mem::take(&mut self.journal) {
-                let cmd = if redo { "control.redo" } else { "control.undo" };
-                if let Ok(id) = conn.send(cmd, json!({})) {
-                    self.journal_reqs.insert(id, redo);
-                    self.own_requests += 1;
-                }
-            }
+            let hold = self.in_gesture && !self.stream_clips;
+            deferred = self.sync_now(&conn, ui, hold);
+            self.history.pump(&mut self.store, &conn);
         }
         self.store.pump(&conn);
         self.request_peaks(&conn);
@@ -298,46 +285,54 @@ impl ZeneEngine {
         keep(&mut self.log.lock().unwrap().frame_requests, sent);
     }
 
+    /// Send what the UI changed since the engine's last projection (`hold`: clip geometry waits for
+    /// the gesture's end). Returns how many edits had to wait.
+    fn sync_now(&mut self, conn: &Connection, ui: &Project, hold: bool) -> usize {
+        if *ui == self.shadow {
+            return 0;
+        }
+        let mut gaps = Vec::new();
+        let mut sent = Vec::new();
+        let mut s = crate::zene_sync::Sync { store: &mut self.store, conn, maps: &self.maps, gaps: &mut gaps, sent_log: &mut sent, sent: 0, deferred: 0 };
+        let next = s.run(&self.shadow, ui, hold);
+        let deferred = s.deferred;
+        self.shadow = next;
+        for (id, c) in sent {
+            self.history.sent(id, c);
+        }
+        let mut log = self.log.lock().unwrap();
+        for g in gaps {
+            if !log.gaps.contains(&g) {
+                log.gaps.push(g);
+            }
+        }
+        deferred
+    }
+
+    /// Send one structural edit of an intent (logged for the UI's history step).
+    fn send_change(&mut self, conn: &Connection, c: Change) -> Result<(), String> {
+        match self.store.send(conn, c.clone()) {
+            Ok(id) => {
+                self.history.sent(id, c);
+                Ok(())
+            }
+            Err(e) => Err(format!("not sent: {e}")),
+        }
+    }
+
     fn store_requests(&self) -> u64 {
         let s = &self.store.stats;
         s.reads_sent + s.probes_sent + s.edits_sent
     }
 
-    /// After every new Ready: the overlap mode (read, then `free`: the UI applies its own overlap
-    /// rule and sends each trim as a command, so the engine must not trim a second time; a session
-    /// setting, not saved, no `project_changed`), and the library's audio files for the demo browser.
-    fn on_new_connection(&mut self, conn: &Connection) {
-        if !self.stream_clips {
-            if let Ok(id) = conn.send("arrangement.modes", json!({})) {
-                self.overlap_req = Some(id);
-            }
-            let _ = conn.send("arrangement.modes", json!({"overlap": "free"}));
-            self.own_requests += 2;
-        }
-        if self.library_audio.is_empty() {
-            self.library_req = conn.send("browser.query", json!({"kind": "audio", "root": "factory-samples", "limit": 64})).ok();
-            self.own_requests += 1;
-        }
-    }
+    /// After every new Ready: nothing is changed in the engine's settings (its overlap mode stays as
+    /// the user set it).
+    fn on_new_connection(&mut self, _conn: &Connection) {}
 
-    /// A reply that is not the store's: overlap mode, library, peaks, undo/redo, transport.
+    /// A reply that is not the store's: peaks, transport.
     fn on_completion(&mut self, c: Completion) {
         if self.transport.on_completion(&c) {
             self.own_requests += 1;
-            return;
-        }
-        if Some(c.id) == self.overlap_req {
-            self.overlap_req = None;
-            if self.overlap_before.is_none() {
-                self.overlap_before = c.result.as_ref().ok().and_then(|m| m["overlap"].as_str().map(String::from));
-            }
-            return;
-        }
-        if Some(c.id) == self.library_req {
-            self.library_req = None;
-            if let Ok(q) = &c.result {
-                self.library_audio = q["items"].as_array().into_iter().flatten().filter_map(|i| i["path"].as_str().map(String::from)).collect();
-            }
             return;
         }
         if let Some(eid) = self.peak_reqs.remove(&c.id) {
@@ -345,18 +340,6 @@ impl ZeneEngine {
                 self.peaks.insert(eid, p);
                 self.peaks_version += 1;
             }
-            return;
-        }
-        if let Some(redo) = self.journal_reqs.remove(&c.id) {
-            let what = if redo { "Redo" } else { "Undo" };
-            self.messages.push(match &c.result {
-                Ok(v) if v["undone"] == true || v["redone"] == true => match v["undone_command"].as_str() {
-                    Some(cmd) => format!("{what} in the engine: {cmd}"),
-                    None => format!("{what} in the engine done"),
-                },
-                Ok(_) => format!("Nothing to {} in the engine", what.to_lowercase()),
-                Err(e) => format!("{what} failed: {e}"),
-            });
             return;
         }
         if let Err(e) = c.result {
@@ -398,11 +381,6 @@ impl ZeneEngine {
         let (p, maps) = zene_view::project(&self.store.view(), &self.peaks, next_id);
         self.maps = maps;
         let remaps: Vec<(u32, u32)> = self.store.take_remaps().into_iter().map(|(l, e)| (l, ui_id(&e))).collect();
-        for (l, e) in &remaps {
-            if let Some(path) = self.clip_paths.remove(l) {
-                self.clip_paths.insert(*e, path);
-            }
-        }
         let mut chans: Vec<String> = self.store.base().channels.iter().map(|c| c.id.clone()).collect();
         chans.sort();
         *self.meter_channels.lock().unwrap() = chans;
@@ -446,7 +424,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0
+        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -561,10 +539,6 @@ pub fn compare(ui: &Project, truth: &Project) -> Mismatches {
 impl Drop for ZeneEngine {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let (Some(c), Some(mode)) = (self.session.connection().cloned(), self.overlap_before.take()) {
-            // Exit path: put the engine's overlap mode back (bounded wait).
-            c.call("arrangement.modes", json!({"overlap": mode}), Duration::from_secs(2)).ok();
-        }
         // `session` drops after this: an engine this UI started is stopped only if nothing is
         // unsaved (zene_link::session, rule 4); an attached engine is never stopped.
     }
@@ -682,8 +656,32 @@ impl Engine for ZeneEngine {
         true
     }
 
-    fn journal(&mut self, redo: bool) {
-        self.journal.push(redo);
+    fn mark(&mut self, ui: &Project) -> u64 {
+        if let Some(conn) = self.session.connection().cloned().filter(|_| !self.awaiting_load && self.store.phase() == Phase::Ready) {
+            self.sync_now(&conn, ui, false);
+        }
+        self.history.mark()
+    }
+
+    fn journal(&mut self, token: u64, redo: bool, label: &str) {
+        self.history.request(token, redo, label);
+    }
+
+    fn take_absorbed(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.absorbed)
+    }
+
+    fn owns_overlap(&self) -> bool {
+        true
+    }
+
+    fn clip_source(&self, clip: ClipId) -> Option<String> {
+        let eid = self.engine_clip(clip)?;
+        self.store.base().clip_states.get(eid).and_then(|s| s.path.clone())
+    }
+
+    fn intent(&mut self, ui: &Project, intent: &Intent) -> Option<Result<(), String>> {
+        Some(self.carry_out(ui, intent))
     }
 
     fn loading(&self) -> bool {
@@ -725,8 +723,52 @@ fn telemetry_sentence(source: &str) -> String {
     }
 }
 
-/// The demo browser's audio item named `name`, as one of the engine library's real files.
-pub fn library_file(library: &[String], name: &str) -> Option<String> {
-    let i = demo::LIBRARY.iter().filter(|it| it.kind != demo::ItemKind::Midi).position(|it| it.name == name)?;
-    if library.is_empty() { None } else { Some(library[i % library.len()].clone()) }
+impl ZeneEngine {
+    /// An intent as engine edits, sent now after whatever the UI changed before it (so the engine
+    /// sees them in the order the user made them).
+    fn carry_out(&mut self, ui: &Project, intent: &Intent) -> Result<(), String> {
+        let conn = self.session.connection().cloned().ok_or("the engine is not connected")?;
+        if self.awaiting_load || self.store.phase() != Phase::Ready {
+            return Err("the engine's project is still being read".into());
+        }
+        self.sync_now(&conn, ui, false);
+        let clip = |me: &Self, id: ClipId| -> Result<(String, String), String> {
+            let c = ui.clip(id).ok_or(format!("clip {id} is gone"))?;
+            let eid = me.engine_clip(id).filter(|e| !e.starts_with('~')).ok_or(format!("\"{}\" is not named by the engine yet; try again in a moment", c.name))?.to_string();
+            let tid = me.engine_track(c.track).filter(|e| !e.starts_with('~')).ok_or("its track is not named by the engine yet")?.to_string();
+            Ok((eid, tid))
+        };
+        match intent {
+            Intent::Split { parts, at } => {
+                for (id, local) in parts {
+                    let (eid, track) = clip(self, *id)?;
+                    self.send_change(&conn, Change::ClipSplit { local: *local, clip: eid, track, at: to_engine(*at) })?;
+                }
+            }
+            Intent::Duplicate { parts } => {
+                for (id, local, start) in parts {
+                    let (eid, track) = clip(self, *id)?;
+                    self.send_change(&conn, Change::ClipDuplicate { local: *local, clip: eid, track, start: to_engine(*start).max(0) })?;
+                }
+            }
+            Intent::AddContent { item, track, tick, local } => {
+                let track = match track {
+                    Some(t) => Some(self.engine_track(*t).filter(|e| !e.starts_with('~')).ok_or("that track is not named by the engine yet")?.to_string()),
+                    None => None,
+                };
+                let lane = track.as_deref().and_then(|t| self.store.base().track(t)).map(|t| zene_view::track_kind(&t.kind));
+                item.accepts(lane)?;
+                let c = match (item.kind, &item.path, &item.plugin) {
+                    (crate::library::LibKind::Instrument, _, Some(p)) => Change::TrackAdd { local: *local, kind: "instrument".into(), name: item.name.clone(), instrument: Some(p.clone()) },
+                    (crate::library::LibKind::Preset, Some(path), _) => Change::PresetLoad { local: *local, path: path.clone(), name: item.name.clone() },
+                    (crate::library::LibKind::Audio | crate::library::LibKind::Midi, Some(path), _) => {
+                        Change::ClipImport { local: *local, track, start: to_engine(*tick).max(0), path: path.clone(), kind: if item.kind == crate::library::LibKind::Audio { "audio".into() } else { "midi".into() } }
+                    }
+                    _ => return Err(format!("{} has nothing the engine can load", item.name)),
+                };
+                self.send_change(&conn, c)?;
+            }
+        }
+        Ok(())
+    }
 }

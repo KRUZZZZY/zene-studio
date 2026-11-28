@@ -14,6 +14,7 @@ mod dock;
 mod engine;
 mod icons;
 mod inspector;
+mod library;
 mod model;
 // The play head is driven by the engine link (unix sockets only until Q050-524).
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -24,6 +25,8 @@ mod timeline;
 mod ui;
 #[cfg(unix)]
 mod zene;
+#[cfg(unix)]
+mod zene_history;
 #[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
@@ -41,6 +44,8 @@ mod engine_tests;
 mod link_tests;
 #[cfg(test)]
 mod sync_tests;
+#[cfg(test)]
+mod arrange_tests;
 #[cfg(test)]
 mod transport_tests;
 #[cfg(all(test, unix))]
@@ -191,6 +196,14 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if s.quit_requested {
         tx.quit();
     }
+    // The title says what is behind the window: the demo's simulation, or a real engine and its state.
+    let title = window_title(s);
+    TITLE.with(|t| {
+        if *t.borrow() != title {
+            tx.set_title(title.clone());
+            *t.borrow_mut() = title;
+        }
+    });
     let playing = s.playing();
     changed |= playing != s.was_playing;
     for (id, peaks) in s.engine.take_model_patch() {
@@ -235,7 +248,17 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// The window's title for the app's mode: never "simulated playback" with an engine attached.
+pub fn window_title(s: &App) -> String {
+    match s.engine.link_status() {
+        None => "Zene Studio (Rune prototype, demo project, simulated playback, no audio)".to_string(),
+        Some(st) if st.is_ready() => format!("{} - Zene Studio (Rune prototype, engine connected)", s.project.name),
+        Some(st) => format!("Zene Studio (Rune prototype, engine: {})", st.label()),
+    }
+}
+
 thread_local! {
+    static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
 
@@ -320,7 +343,7 @@ fn main() {
         poll: Some(poll),
         on_key: Some(on_key),
         scenes: SCENES,
-        ..AppSpec::new("Zene Studio (Rune prototype, simulated playback)", (1366.0, 768.0), init, ui::view)
+        ..AppSpec::new("Zene Studio (Rune prototype)", (1366.0, 768.0), init, ui::view)
     })
     .keep_running()
     .on_close(on_close);

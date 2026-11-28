@@ -19,6 +19,20 @@ pub enum EngineCommand {
     Metronome(bool),
 }
 
+/// A structural edit the engine carries out itself (Q050-509), so the UI does not imitate it in its
+/// model: the engine's split, duplicate and file import name what they create and apply the overlap
+/// rule; the UI shows the result from the engine's report. `u32`s are local ids the UI allocated
+/// for what is created, so the selection can follow them to the engine's ids.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Intent {
+    /// Split each clip at `at` (UI ticks); the right part is the local id.
+    Split { parts: Vec<(ClipId, u32)>, at: i64 },
+    /// Copy each clip to a start (UI ticks), as the local id.
+    Duplicate { parts: Vec<(ClipId, u32, i64)> },
+    /// Put a library item on a track (`None`: a new track) at `tick` (UI ticks).
+    AddContent { item: crate::library::LibItem, track: Option<TrackId>, tick: i64, local: u32 },
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EngineSnapshot {
     pub playing: bool,
@@ -97,8 +111,30 @@ pub trait Engine {
     fn owns_history(&self) -> bool {
         false
     }
-    /// Ask the engine to undo (`false`) or redo (`true`) its last journal step.
-    fn journal(&mut self, _redo: bool) {}
+    /// Close a UI history step: send what the UI changed in `ui` now, and return a token for the
+    /// engine edits that belong to the step (0 when the engine keeps no journal).
+    fn mark(&mut self, _ui: &Project) -> u64 {
+        0
+    }
+    /// Ask the engine to undo (`false`) or redo (`true`) the UI step `token` (0: whatever its journal holds).
+    fn journal(&mut self, _token: u64, _redo: bool, _label: &str) {}
+    /// UI steps an undo also unwound (the engine had merged them into one journal step).
+    fn take_absorbed(&mut self) -> Vec<u64> {
+        Vec::new()
+    }
+    /// Where an audio clip's sound comes from (its file), as the engine reports it.
+    fn clip_source(&self, _clip: ClipId) -> Option<String> {
+        None
+    }
+    /// The engine applies the arranger's overlap rule itself: the UI must not trim neighbours.
+    fn owns_overlap(&self) -> bool {
+        false
+    }
+    /// Carry out a structural edit in the engine (`None`: this engine has none; the UI edits its
+    /// model). `Err` says why it was refused before anything was sent.
+    fn intent(&mut self, _ui: &Project, _intent: &Intent) -> Option<Result<(), String>> {
+        None
+    }
     /// The engine is connected and its project is still being read.
     fn loading(&self) -> bool {
         false

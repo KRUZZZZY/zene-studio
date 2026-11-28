@@ -142,8 +142,10 @@ pub struct ExitPrompt {
 pub struct App {
     pub project: Project,
     pub engine: Box<dyn Engine>,
-    pub undo: Vec<(Project, &'static str)>,
-    pub redo: Vec<(Project, &'static str)>,
+    /// (the project before the step, its name, the engine's token for it). With an engine the
+    /// project is an empty marker: the engine's journal holds the history.
+    pub undo: Vec<(Project, &'static str, u64)>,
+    pub redo: Vec<(Project, &'static str, u64)>,
     /// The project as it was when the gesture in progress began.
     pub gesture: Option<(Project, &'static str)>,
 
@@ -204,6 +206,8 @@ pub struct App {
     pub tempo_edit: TextEdit,
     pub loop_start_edit: TextEdit,
     pub loop_end_edit: TextEdit,
+    /// Typed entry for a single selected clip's start (inspector).
+    pub clip_start_edit: TextEdit,
     /// Where a ruler drag would seek: drawn at once, sent once at the drag's end.
     pub seek_preview: Option<i64>,
 
@@ -295,6 +299,7 @@ impl App {
             tempo_edit: TextEdit::new(""),
             loop_start_edit: TextEdit::new(""),
             loop_end_edit: TextEdit::new(""),
+            clip_start_edit: TextEdit::new(""),
             seek_preview: None,
             hint: "",
             status: String::new(),
@@ -383,8 +388,19 @@ impl App {
     /// Record one undo step. With an engine its journal holds the history: only the step's name
     /// is kept here (for the menu label), not a copy of the project.
     fn record(&mut self, before: Project, label: &'static str) {
-        let kept = if self.engine.owns_history() { history_marker() } else { before };
-        self.undo.push((kept, label));
+        if self.engine.owns_history() {
+            // Sends the step's edits now and names them, so its undo unwinds exactly those.
+            let token = self.engine.mark(&self.project);
+            self.undo.push((history_marker(), label, token));
+        } else {
+            self.undo.push((before, label, 0));
+        }
+        self.redo.clear();
+    }
+    /// Record a step the engine carried out itself (an `Intent`): nothing to diff, only its name.
+    pub fn record_engine_step(&mut self, label: &'static str) {
+        let token = self.engine.mark(&self.project);
+        self.undo.push((history_marker(), label, token));
         self.redo.clear();
     }
     /// A drag starts: remember the project, so the whole drag is one undo step.
@@ -409,33 +425,35 @@ impl App {
     }
     pub fn undo(&mut self) {
         if self.engine.owns_history() {
-            // The engine's journal: it undoes its last step (from any client); the model follows.
-            let label = self.undo.pop().map(|(p, l)| {
-                self.redo.push((p, l));
-                l
-            });
-            self.engine.journal(false);
-            self.status = label.map_or("Undo sent to the engine".into(), |l| format!("Undo sent to the engine ({l})"));
+            // The engine's journal: the step's own engine edits are unwound; the model follows.
+            let step = self.undo.pop();
+            let (label, token) = step.as_ref().map_or(("", 0), |(_, l, t)| (*l, *t));
+            if let Some(s) = step {
+                self.redo.push(s);
+            }
+            self.engine.journal(token, false, label);
+            self.status = if label.is_empty() { "Undo sent to the engine".into() } else { format!("Undo sent to the engine ({label})") };
             return;
         }
-        if let Some((p, label)) = self.undo.pop() {
-            self.redo.push((std::mem::replace(&mut self.project, p), label));
+        if let Some((p, label, t)) = self.undo.pop() {
+            self.redo.push((std::mem::replace(&mut self.project, p), label, t));
             self.status = format!("Undid: {label}");
             self.after_project_change();
         }
     }
     pub fn redo(&mut self) {
         if self.engine.owns_history() {
-            let label = self.redo.pop().map(|(p, l)| {
-                self.undo.push((p, l));
-                l
-            });
-            self.engine.journal(true);
-            self.status = label.map_or("Redo sent to the engine".into(), |l| format!("Redo sent to the engine ({l})"));
+            let step = self.redo.pop();
+            let (label, token) = step.as_ref().map_or(("", 0), |(_, l, t)| (*l, *t));
+            if let Some(s) = step {
+                self.undo.push(s);
+            }
+            self.engine.journal(token, true, label);
+            self.status = if label.is_empty() { "Redo sent to the engine".into() } else { format!("Redo sent to the engine ({label})") };
             return;
         }
-        if let Some((p, label)) = self.redo.pop() {
-            self.undo.push((std::mem::replace(&mut self.project, p), label));
+        if let Some((p, label, t)) = self.redo.pop() {
+            self.undo.push((std::mem::replace(&mut self.project, p), label, t));
             self.status = format!("Redid: {label}");
             self.after_project_change();
         }
@@ -552,9 +570,10 @@ impl App {
         let len = end - o.start;
         if let Some(c) = self.project.clip_mut(id) { c.len = len; }
     }
-    /// A clip gesture ends: apply the overlap rule, then record the step.
+    /// A clip gesture ends: apply the overlap rule (the demo's; an engine applies its own), then
+    /// record the step.
     pub fn finish_clip_gesture(&mut self) {
-        if self.gesture.as_ref().is_some_and(|(before, _)| *before != self.project) {
+        if !self.engine.owns_overlap() && self.gesture.as_ref().is_some_and(|(before, _)| *before != self.project) {
             let ids = self.sel.clips().to_vec();
             self.project.trim_under(&ids);
         }
@@ -658,13 +677,18 @@ impl App {
     pub fn sync_fields(&mut self) -> bool {
         let rule = self.engine.tempo_rule();
         let lp = self.project.loop_region;
+        let clip_start = match &self.sel {
+            Selection::Clips(v) if v.len() == 1 => self.project.clip(v[0]).map_or(String::new(), |c| bar_beat(c.start)),
+            _ => String::new(),
+        };
         let want = [
             rule.text(self.project.tempo),
             lp.map_or(String::new(), |l| bar_beat(l.start)),
             lp.map_or(String::new(), |l| bar_beat(l.end)),
+            clip_start,
         ];
         let mut changed = false;
-        for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit].into_iter().zip(want) {
+        for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit, &mut self.clip_start_edit].into_iter().zip(want) {
             if !e.focused && e.text != w {
                 *e = TextEdit::new(w);
                 changed = true;
@@ -829,6 +853,12 @@ impl App {
         }
         for n in self.engine.take_notices() {
             self.link_notice = Some(n);
+        }
+        // Steps an undo also unwound (the engine had merged them): not undoable a second time.
+        let absorbed = self.engine.take_absorbed();
+        if !absorbed.is_empty() {
+            self.undo.retain(|s| !absorbed.contains(&s.2));
+            changed = true;
         }
         let st = self.engine.link_status().cloned();
         if st != self.link_seen {

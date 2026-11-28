@@ -183,7 +183,7 @@ mod unix {
         r.settle();
         assert_eq!(r.fe.count("control.redo"), 1);
         assert_eq!(r.rt.state.project.track(lead).unwrap().name, "Lead Renamed");
-        assert!(r.rt.state.undo.iter().all(|(p, _)| p.tracks.is_empty()), "no project copies are kept for an engine's history");
+        assert!(r.rt.state.undo.iter().all(|(p, _, _)| p.tracks.is_empty()), "no project copies are kept for an engine's history");
     }
 
     #[test]

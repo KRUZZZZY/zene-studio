@@ -40,6 +40,8 @@ pub enum Command {
     // clips
     MoveClip { id: ClipId, start: i64, track: TrackId },
     ResizeClip { id: ClipId, len: i64 },
+    /// Move the selected clip to the nearest track of its type above (-1) or below (1).
+    MoveClipLane(i32),
     NudgeSelection(i64),
     DuplicateSelection,
     DeleteSelection,
@@ -111,6 +113,8 @@ pub enum ChordKey {
     Right,
     Escape,
     Enter,
+    Up,
+    Down,
 }
 
 const fn key(c: char) -> Option<Chord> {
@@ -125,6 +129,9 @@ const fn ctrl_shift(c: char) -> Option<Chord> {
 const fn named(k: ChordKey) -> Option<Chord> {
     Some(Chord { primary: false, shift: false, key: k })
 }
+const fn shift_named(k: ChordKey) -> Option<Chord> {
+    Some(Chord { primary: false, shift: true, key: k })
+}
 
 impl Chord {
     pub fn label(&self) -> String {
@@ -138,6 +145,8 @@ impl Chord {
             ChordKey::Right => "Right".into(),
             ChordKey::Escape => "Esc".into(),
             ChordKey::Enter => "Enter".into(),
+            ChordKey::Up => "Up".into(),
+            ChordKey::Down => "Down".into(),
         };
         format!("{}{}{k}", if self.primary { "Ctrl+" } else { "" }, if self.shift { "Shift+" } else { "" })
     }
@@ -152,6 +161,7 @@ impl Chord {
             (Key::Delete | Key::Backspace, ChordKey::Delete) => !m.cmd,
             (Key::Home, ChordKey::Home) | (Key::Left, ChordKey::Left) | (Key::Right, ChordKey::Right) => !m.cmd && !m.shift,
             (Key::Escape, ChordKey::Escape) | (Key::Enter, ChordKey::Enter) => true,
+            (Key::Up, ChordKey::Up) | (Key::Down, ChordKey::Down) => !m.cmd && m.shift == self.shift,
             _ => false,
         }
     }
@@ -193,6 +203,8 @@ pub static ACTIONS: &[Action] = &[
     act("clip.toggle_mute", "Mute Clip", M::Edit, key('0'), "Silence the selected clips without removing them", C::ToggleClipMute),
     act("clip.nudge_left", "Nudge Left", M::Edit, named(ChordKey::Left), "Move the selection one grid step earlier", C::NudgeSelection(-1)),
     act("clip.nudge_right", "Nudge Right", M::Edit, named(ChordKey::Right), "Move the selection one grid step later", C::NudgeSelection(1)),
+    act("clip.move_up", "Move to Track Above", M::Edit, shift_named(ChordKey::Up), "Move the selected clip to the nearest track of its type above (the engine keeps the clip's id and state)", C::MoveClipLane(-1)),
+    act("clip.move_down", "Move to Track Below", M::Edit, shift_named(ChordKey::Down), "Move the selected clip to the nearest track of its type below", C::MoveClipLane(1)),
     div(act("select.all", "Select All", M::Edit, ctrl('a'), "Select every clip, or every note when the piano roll has the selection", C::SelectAll)),
     act("select.none", "Deselect", M::Edit, named(ChordKey::Escape), "Clear the selection", C::Deselect),
     div(act("grid.toggle_snap", "Snap to Grid", M::Edit, key('g'), "Turn grid snapping on or off. Hold Alt while dragging to bypass it once", C::ToggleSnap)),
@@ -381,21 +393,30 @@ impl App {
             }
             C::Deselect => self.clear_selection(),
             C::MoveClip { id, start, track } => {
-                let ok = self.project.clip(id).is_some_and(|c| self.project.accepts(track, c.is_midi()));
-                if ok {
-                    self.edit("Move clip", |p| {
+                let trim = !self.engine.owns_overlap();
+                match self.project.clip(id).map(|c| (c.is_midi(), self.project.accepts(track, c.is_midi()))) {
+                    Some((_, true)) => self.edit("Move clip", |p| {
                         if let Some(c) = p.clip_mut(id) {
                             c.start = start.max(0);
                             c.track = track;
                         }
-                        p.trim_under(&[id]);
-                    });
+                        if trim { p.trim_under(&[id]); }
+                    }),
+                    Some((midi, false)) => {
+                        let to = self.project.track(track).map_or("that track".to_string(), |t| format!("\"{}\"", t.name));
+                        self.status = format!("The clip was not moved: {to} is not {} track (a clip moves only between tracks of its own type)", if midi { "an instrument" } else { "an audio" });
+                    }
+                    None => {}
                 }
             }
-            C::ResizeClip { id, len } => self.edit("Resize clip", |p| {
-                if let Some(c) = p.clip_mut(id) { c.len = len.max(TPB / 4); }
-                p.trim_under(&[id]);
-            }),
+            C::ResizeClip { id, len } => {
+                let trim = !self.engine.owns_overlap();
+                self.edit("Resize clip", |p| {
+                    if let Some(c) = p.clip_mut(id) { c.len = len.max(TPB / 4); }
+                    if trim { p.trim_under(&[id]); }
+                })
+            }
+            C::MoveClipLane(dir) => self.move_selection_lane(dir),
             C::NudgeSelection(steps) => {
                 let d = steps * self.snap.ticks();
                 if self.notes_active() {
@@ -409,13 +430,19 @@ impl App {
                         }
                     });
                 } else {
+                    // One grid rule everywhere: the lead clip lands on the next grid line in that
+                    // direction (as a drag and the inspector's steppers land), the others keep
+                    // their offsets from it.
                     let ids = self.sel.clips().to_vec();
+                    let Some(lead) = ids.first().and_then(|id| self.project.clip(*id)).map(|c| c.start) else { return };
+                    let d = self.grid_step(lead, steps) - lead;
+                    let trim = !self.engine.owns_overlap();
                     self.edit("Nudge clips", |p| {
                         if ids.iter().filter_map(|id| p.clip(*id)).all(|c| c.start + d >= 0) {
                             for id in &ids {
                                 if let Some(c) = p.clip_mut(*id) { c.start += d; }
                             }
-                            p.trim_under(&ids);
+                            if trim { p.trim_under(&ids); }
                         }
                     });
                 }
@@ -438,6 +465,24 @@ impl App {
             }
             C::SplitAtPlayhead => {
                 let (at, ids) = (self.position(), self.sel.clips().to_vec());
+                let cut: Vec<ClipId> = ids.iter().copied().filter(|id| self.project.clip(*id).is_some_and(|c| c.start < at && at < c.end())).collect();
+                if cut.is_empty() {
+                    self.status = if ids.is_empty() { "Select the clips to split first".into() } else { format!("Nothing was split: the playhead ({}) is not inside a selected clip", bar_beat(at)) };
+                    return;
+                }
+                if self.engine.owns_overlap() {
+                    // The engine's own split: it names the right halves; the selection follows them.
+                    let parts: Vec<(ClipId, u32)> = cut.iter().map(|id| (*id, self.project.fresh_id())).collect();
+                    match self.engine.intent(&self.project, &crate::engine::Intent::Split { parts, at }) {
+                        Some(Ok(())) => {
+                            self.record_engine_step("Split clips");
+                            self.status = format!("Split {} clip{} at {}", cut.len(), if cut.len() == 1 { "" } else { "s" }, bar_beat(at));
+                        }
+                        Some(Err(e)) => self.status = format!("Nothing was split: {e}"),
+                        None => {}
+                    }
+                    return;
+                }
                 self.edit("Split clips", |p| {
                     for id in ids {
                         let Some(c) = p.clip(id).filter(|c| c.start < at && at < c.end()).cloned() else { continue };
@@ -491,6 +536,9 @@ impl App {
                     _ => {}
                 }
             }
+            C::AddItem { .. } | C::AddSelectedItem if self.engine.link_status().is_some() && !self.lib_on() => {
+                self.status = "The demo library is not on the engine: its sounds are made up. The engine's library is in the browser".into();
+            }
             C::AddItem { item, track, tick } => self.add_item(item, track, tick),
             C::AddSelectedItem => {
                 let Some(item) = self.browse_sel else { return };
@@ -502,10 +550,11 @@ impl App {
             C::NewMidiClip { track, tick } => {
                 if !self.project.accepts(track, true) { return; }
                 let mut made = None;
+                let trim = !self.engine.owns_overlap();
                 self.edit("New clip", |p| {
                     let id = p.fresh_id();
                     p.clips.push(Clip { id, track, start: tick, len: BAR, name: "New clip".into(), gain_db: 0.0, muted: false, kind: ClipKind::Midi { notes: Vec::new() } });
-                    p.trim_under(&[id]);
+                    if trim { p.trim_under(&[id]); }
                     made = Some(id);
                 });
                 if let Some(id) = made {
@@ -664,6 +713,11 @@ impl App {
         }
     }
 
+    /// The browser shows the engine's library (an engine with `browser.query`), not the demo's.
+    pub fn lib_on(&self) -> bool {
+        false
+    }
+
     /// Whether Delete, Duplicate, Nudge and Select All speak for notes rather than clips.
     pub fn notes_active(&self) -> bool {
         !self.sel_notes.is_empty() && self.show_dock && self.dock_tab == DockTab::PianoRoll && self.pr_clip.is_some()
@@ -695,6 +749,23 @@ impl App {
         }
         let ids = self.sel.clips().to_vec();
         if ids.is_empty() { return; }
+        if self.engine.owns_overlap() {
+            // The engine's own copy (notes, fades, gain and source included); the block keeps its shape.
+            let picked: Vec<Clip> = ids.iter().filter_map(|id| self.project.clip(*id)).cloned().collect();
+            let (lo, hi) = picked.iter().fold((i64::MAX, 0), |(lo, hi), c| (lo.min(c.start), hi.max(c.end())));
+            let parts: Vec<(ClipId, u32, i64)> = picked.iter().map(|c| (c.id, self.project.fresh_id(), c.start + hi - lo)).collect();
+            let made: Vec<ClipId> = parts.iter().map(|p| p.1).collect();
+            match self.engine.intent(&self.project, &crate::engine::Intent::Duplicate { parts }) {
+                Some(Ok(())) => {
+                    self.record_engine_step("Duplicate clips");
+                    self.sel = Selection::Clips(made);
+                    self.sync_name_edit(false);
+                }
+                Some(Err(e)) => self.status = format!("Nothing was duplicated: {e}"),
+                None => {}
+            }
+            return;
+        }
         let mut made = Vec::new();
         self.edit("Duplicate clips", |p| {
             let picked: Vec<Clip> = ids.iter().filter_map(|id| p.clip(*id)).cloned().collect();
@@ -714,6 +785,49 @@ impl App {
             self.sel = Selection::Clips(made);
             self.sync_name_edit(false);
         }
+    }
+
+    /// Where a move of `steps` grid steps from `tick` lands: the next grid line in that direction
+    /// (the grid is the snap value; with snap off, exactly one step of it from where it is). The
+    /// keyboard nudge and the inspector's steppers use it; a drag snaps to the nearest line.
+    pub fn grid_step(&self, tick: i64, steps: i64) -> i64 {
+        let g = self.snap.ticks();
+        if steps == 0 {
+            return tick;
+        }
+        let on = if self.snap_on {
+            if steps > 0 { snap_floor(tick, g) + g * steps } else { snap_floor(tick + g - 1, g) + g * steps }
+        } else {
+            tick + g * steps
+        };
+        on.max(0)
+    }
+
+    /// Move the selected clips to the nearest lane above (`dir < 0`) or below of their own type.
+    fn move_selection_lane(&mut self, dir: i32) {
+        let ids = self.sel.clips().to_vec();
+        let Some(lead) = ids.first().and_then(|id| self.project.clip(*id)).cloned() else {
+            self.status = "Select a clip to move it to another track".into();
+            return;
+        };
+        let lanes: Vec<&Track> = self.project.lanes().collect();
+        let Some(at) = lanes.iter().position(|t| t.id == lead.track) else { return };
+        let want = self.project.track(lead.track).map(|t| t.kind);
+        let mut i = at as i64;
+        let target = loop {
+            i += dir.signum() as i64;
+            let Some(t) = usize::try_from(i).ok().and_then(|i| lanes.get(i)) else { break None };
+            if Some(t.kind) == want { break Some(t.id); }
+        };
+        let Some(to) = target else {
+            self.status = format!("No {} track {} this one", if lead.is_midi() { "instrument" } else { "audio" }, if dir < 0 { "above" } else { "below" });
+            return;
+        };
+        let trim = !self.engine.owns_overlap();
+        self.edit("Move clip to track", |p| {
+            if let Some(c) = p.clip_mut(lead.id) { c.track = to; }
+            if trim { p.trim_under(&[lead.id]); }
+        });
     }
 
     /// Put a browser item on the timeline; with no usable track it gets a new one.
@@ -753,7 +867,7 @@ impl App {
                 ClipKind::Audio { peaks: demo::synth_peaks(it.flavor, it.beats, seed), offset: 0 }
             };
             p.clips.push(Clip { id, track, start: tick.max(0), len: it.beats as i64 * TPB, name: it.name.into(), gain_db: 0.0, muted: false, kind });
-            p.trim_under(&[id]);
+            p.trim_under(&[id]); // the demo's own overlap rule (an engine's AddItem is an Intent)
             p.length = p.length.max(p.clips.iter().map(|c| c.end()).max().unwrap_or(0));
             made = Some(id);
         });

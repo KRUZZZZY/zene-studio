@@ -118,6 +118,8 @@ struct Overlay {
     state: OverlayState,
     reply: Option<Value>,
     echoed: bool,
+    /// Its event came first and its `changes` report was applied from the event.
+    applied_by_event: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -204,7 +206,12 @@ pub struct ProjectStore {
     resync_started: Option<Instant>,
     /// A resync whose children (clips, notes) must all be reread.
     resync_children: bool,
-    follow_ups: VecDeque<Change>,
+    /// (the request that asked for it, the edit).
+    follow_ups: VecDeque<(u64, Change)>,
+    /// Follow-ups sent since the caller last asked: (parent request, request, edit).
+    followed: Vec<(u64, u64, Change)>,
+    /// Replies to undo and redo since the caller last asked: (request, the reply).
+    journal_results: Vec<(u64, Result<Value, String>)>,
     resolved: HashMap<u32, String>,
     remaps: Vec<(u32, String)>,
     notices: Vec<String>,
@@ -257,6 +264,8 @@ impl ProjectStore {
             resync_started: None,
             resync_children: false,
             follow_ups: VecDeque::new(),
+            followed: Vec::new(),
+            journal_results: Vec::new(),
             resolved: HashMap::new(),
             remaps: Vec::new(),
             notices: Vec::new(),
@@ -393,6 +402,14 @@ impl ProjectStore {
     pub fn resync_times(&self) -> &[Duration] {
         &self.resync_times
     }
+    /// Follow-up edits sent since the last call: (the request that asked for it, its request, the edit).
+    pub fn take_followed(&mut self) -> Vec<(u64, u64, Change)> {
+        std::mem::take(&mut self.followed)
+    }
+    /// Replies to undo and redo since the last call: (request id, the reply or the error).
+    pub fn take_journal_results(&mut self) -> Vec<(u64, Result<Value, String>)> {
+        std::mem::take(&mut self.journal_results)
+    }
     /// (request id, accepted) of edits answered since the last call.
     pub fn take_outcomes(&mut self) -> Vec<(u64, bool)> {
         self.outcomes.drain(..).collect()
@@ -409,7 +426,7 @@ impl ProjectStore {
         }
         let (cmd, args) = change.command();
         let id = conn.send(cmd, args)?;
-        self.overlays.push(Overlay { id, change, state: OverlayState::Pending, reply: None, echoed: false });
+        self.overlays.push(Overlay { id, change, state: OverlayState::Pending, reply: None, echoed: false, applied_by_event: false });
         self.stats.edits_sent += 1;
         self.stats.peak_overlays = self.stats.peak_overlays.max(self.overlays.len());
         self.version += 1;
@@ -421,11 +438,14 @@ impl ProjectStore {
     /// Once per frame (and freely in between): follow-up edits, overdue confirmations, then reads
     /// for dirty scopes up to the in-flight cap. Never waits.
     pub fn pump(&mut self, conn: &Connection) {
-        while let Some(c) = self.follow_ups.pop_front() {
+        while let Some((parent, c)) = self.follow_ups.pop_front() {
             match self.send(conn, c.clone()) {
-                Ok(_) => self.stats.follow_ups_sent += 1,
+                Ok(id) => {
+                    self.stats.follow_ups_sent += 1;
+                    self.followed.push((parent, id, c));
+                }
                 Err(_) => {
-                    self.follow_ups.push_front(c);
+                    self.follow_ups.push_front((parent, c));
                     break;
                 }
             }
@@ -622,7 +642,10 @@ impl ProjectStore {
                     self.remaps.push((local, eid));
                 }
                 let follow = self.overlays[i].change.follow_ups(v);
-                self.follow_ups.extend(follow);
+                self.follow_ups.extend(follow.into_iter().map(|c| (id, c)));
+                if matches!(self.overlays[i].change, Change::Undo { .. } | Change::Redo { .. }) {
+                    self.journal_results.push((id, Ok(v.clone())));
+                }
                 if self.overlays[i].change.structural() {
                     if self.structural_reply(i, v) {
                         return;
@@ -647,6 +670,9 @@ impl ProjectStore {
             }
             Err(e) => {
                 let o = self.overlays.remove(i);
+                if matches!(o.change, Change::Undo { .. } | Change::Redo { .. }) {
+                    self.journal_results.push((id, Err(e.to_string())));
+                }
                 for s in o.change.scopes() {
                     self.dirty.insert(s);
                 }
@@ -667,17 +693,20 @@ impl ProjectStore {
             return false;
         }
         let o = self.overlays.remove(i);
-        if o.echoed {
+        if o.applied_by_event {
             // Its event came first and was applied as it stood; nothing newer to add.
             self.stats.overlays_retired_by_echo += 1;
         } else {
             let hints: HashMap<String, (String, String)> = r.created.iter().filter_map(|id| o.change.describe_created(&self.base, id, v).map(|h| (id.clone(), h))).collect();
             let applied = report::apply(&r, &mut self.base, &|id| hints.get(id).cloned(), o.change.cuts_content());
             self.read_after_report(&applied);
-            if self.own_reports.len() >= MAX_OWN_REPORTS {
-                self.own_reports.pop_front();
+            if !o.echoed {
+                // Its event is still to come: remember it, so that event is skipped.
+                if self.own_reports.len() >= MAX_OWN_REPORTS {
+                    self.own_reports.pop_front();
+                }
+                self.own_reports.push_back(o.change.event_key());
             }
-            self.own_reports.push_back(o.change.event_key());
         }
         let new_track = match &o.change {
             Change::ClipImport { track: None, .. } => v["track"].as_str().map(String::from),
@@ -851,9 +880,18 @@ impl ProjectStore {
             Effect::Full(why) => {
                 // The front end's own undo or redo, already applied from its reply: not a resync.
                 let cmd = ev["command"].as_str().unwrap_or("");
-                if matches!(cmd, "control.undo" | "control.redo") && self.take_own_report(cmd, "") {
-                    self.stats.echoes_skipped += 1;
-                    return;
+                if matches!(cmd, "control.undo" | "control.redo") {
+                    if self.take_own_report(cmd, "") {
+                        self.stats.echoes_skipped += 1;
+                        return;
+                    }
+                    // The front end's own undo or redo whose event came before its reply: the reply
+                    // carries the same report and is applied when it comes.
+                    if let Some(o) = self.overlays.iter_mut().find(|o| o.state == OverlayState::Pending && !o.echoed && o.change.command().0 == cmd) {
+                        o.echoed = true;
+                        self.stats.echoes_skipped += 1;
+                        return;
+                    }
                 }
                 self.full_resync(&why)
             }
@@ -885,6 +923,7 @@ impl ProjectStore {
                 // and the reply will not apply it a second time.
                 if let Some(o) = self.overlays.iter_mut().find(|o| o.state == OverlayState::Pending && !o.echoed && o.change.structural() && o.change.event_key().0 == cmd && o.change.event_key().1 == key) {
                     o.echoed = true;
+                    o.applied_by_event = true;
                 }
                 let tracks = report.tracks(&self.base);
                 if !tracks.is_empty() && tracks.iter().all(|t| covered(&Scope::Clips(t.clone()), self)) {

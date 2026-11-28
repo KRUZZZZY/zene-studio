@@ -8,11 +8,15 @@
 //! so the same difference is offered again next frame.
 //!
 //! What the control surface cannot express is recorded as a gap and left to the next projection,
-//! which shows the engine's state (an honest revert): clip rename, track colour, fractional tempo.
-//! One Phase 0 emulation remains: moving a clip to another track is a delete plus a recreate,
-//! because `clip.move` has no `track` argument (queued as Q050-521 / E5).
-
-use std::collections::HashMap;
+//! which shows the engine's state (an honest revert): track colour, fractional tempo.
+//!
+//! Structural clip edits go out once, at the end of a gesture, as the engine's own commands: a
+//! move (`clip.move`, with `track` for another track of the same type: the clip keeps its id), a
+//! resize, a head cut (`clip.trim`), a delete. The engine applies its overlap rule as the user set
+//! it (`arrangement.modes`) and answers what that did to the neighbours; the UI never trims them
+//! itself (Q050-509 removed the Phase 0 emulation that forced the overlap mode to `free` and sent
+//! the UI's own trims). Split, duplicate and file import are the engine's commands too
+//! (`engine::Intent`), sent by `zene` rather than derived from a model difference.
 
 use zene_link::Connection;
 use zene_link::store::{Change, NoteData, NoteEdit, ProjectStore};
@@ -24,11 +28,9 @@ pub struct Sync<'a> {
     pub store: &'a mut ProjectStore,
     pub conn: &'a Connection,
     pub maps: &'a ViewMaps,
-    /// The file behind an audio clip the UI made from the browser (by UI clip id).
-    pub clip_paths: &'a HashMap<ClipId, String>,
-    /// The engine library's audio files behind the demo browser's audio items.
-    pub library: &'a [String],
     pub gaps: &'a mut Vec<String>,
+    /// Every request sent, with its edit (for the UI's history steps).
+    pub sent_log: &'a mut Vec<(u64, Change)>,
     pub sent: usize,
     pub deferred: usize,
 }
@@ -42,9 +44,10 @@ impl Sync<'_> {
 
     /// Send; false if it must wait (backpressure or a broken connection).
     fn send(&mut self, c: Change) -> bool {
-        match self.store.send(self.conn, c) {
-            Ok(_) => {
+        match self.store.send(self.conn, c.clone()) {
+            Ok(id) => {
                 self.sent += 1;
+                self.sent_log.push((id, c));
                 true
             }
             Err(_) => false,
@@ -207,7 +210,7 @@ impl Sync<'_> {
         }
         for c in &ui.clips {
             let ok = match shadow.clip(c.id) {
-                None => self.add_clip(c, None),
+                None => self.add_clip(c),
                 Some(o) if o != c => self.update_clip(o, c, next),
                 Some(_) => true,
             };
@@ -225,8 +228,8 @@ impl Sync<'_> {
         }
     }
 
-    /// A new clip; `path` is the file behind an audio clip when the caller knows it.
-    fn add_clip(&mut self, c: &Clip, path: Option<String>) -> bool {
+    /// A new MIDI clip the UI made (an audio clip only ever comes from a file: `engine::Intent`).
+    fn add_clip(&mut self, c: &Clip) -> bool {
         let Some(track) = self.track_eid(c.track) else { return false };
         let (start, length) = (to_engine(c.start), to_engine(c.len).max(1));
         match &c.kind {
@@ -234,17 +237,12 @@ impl Sync<'_> {
                 let notes = notes.iter().map(|n| (n.id, note_data(n))).collect();
                 self.send(Change::ClipAdd { local: c.id, track, start, length, name: c.name.clone(), notes, muted: c.muted })
             }
-            ClipKind::Audio { .. } => match path.or_else(|| self.clip_paths.get(&c.id).cloned()).or_else(|| crate::zene::library_file(self.library, &c.name)) {
-                Some(path) => {
-                    let _ = length;
-                    self.send(Change::ClipImport { local: c.id, track: Some(track), start, path, kind: "audio".into() })
-                }
-                None => {
-                    // Shown until the next projection takes it away: the engine has no such clip.
-                    self.gap("an audio clip with no known source file could not be created in the engine");
-                    true
-                }
-            },
+            ClipKind::Audio { .. } => {
+                // Shown until the next projection takes it away: the engine has no such clip.
+                let _ = length;
+                self.gap("an audio clip can only be made from a file (the browser); a UI-made audio clip was not sent");
+                true
+            }
             ClipKind::Other { .. } => true,
         }
     }

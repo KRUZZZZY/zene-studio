@@ -79,7 +79,7 @@ impl ViewMaps {
     }
 }
 
-fn track_kind(t: &str) -> TrackKind {
+pub fn track_kind(t: &str) -> TrackKind {
     match t {
         "instrument" => TrackKind::Instrument,
         "sample" => TrackKind::Audio,
