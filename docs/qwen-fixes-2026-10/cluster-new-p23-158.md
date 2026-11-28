@@ -13,28 +13,28 @@ The finding (`src/core/MidiPlayback.cpp:84`) claims two things:
 Both are false on this branch, and the arithmetic is only safe *because* the counter they feed it from
 cannot go down — which is exactly what the code guarantees:
 
-- **The contract says the counter only rises**: `include/Song.h:388-391` — "It only counts up and starts
-  at 0 with the song." The member is `std::atomic<std::uint64_t> m_loopWraps{0};` at
+- **The contract says the counter only rises**: `include/Song.h:386-390` — "It only counts up and starts
+  at 0 with the song." (accessor `:390`). The member is `std::atomic<std::uint64_t> m_loopWraps{0};` at
   `include/Song.h:868`, inside the `private:` section that starts at `include/Song.h:745`, so no other
   class can write it.
 - **The only product writer is an increment**: `src/core/Song.cpp:708`
   `m_loopWraps.fetch_add(1, std::memory_order_release)` inside `Song::enforceLoop`
-  (`src/core/Song.cpp:701-710`). The only other writer in the tree is the test seam
+  (`src/core/Song.cpp:702-711`). The only other writer in the tree is the test seam
   `setLoopWrapsForTest` (`include/Song.h:392`), which no product code calls.
 - **A seek never touches the counter.** `Song::setPlayPos` only sets the timeline tick
-  (`include/Song.h:373-376`); the seek correction at the top of `processNextBuffer`
+  (`include/Song.h:372-379`); the seek correction at the top of `processNextBuffer`
   (`src/core/Song.cpp:568-570`) runs `enforceLoop(loopBegin, loopEnd, /*wrapping=*/false)`, and with
   `wrapping == false` the counter is not touched. That is also the answer to claim 2: a forward seek
   past the loop end (Song play mode) is put back inside the loop *before* the tick that calls
   `tickPlayed` (`src/core/Song.cpp:651`), so `tickPlayed` sees the same counter it saw last tick.
 - **`m_lastWraps` only ever holds a value of that same counter**: assigned in the restart branch
-  (`src/core/MidiPlayback.cpp:78-79`) and at the end of every tick (`src/core/MidiPlayback.cpp:87`).
-  So at the subtraction (`src/core/MidiPlayback.cpp:84`) `loopWraps >= m_lastWraps` always holds and
+  (`src/core/MidiPlayback.cpp:80`) and at the end of every tick (`src/core/MidiPlayback.cpp:87`).
+  So at the subtraction (`src/core/MidiPlayback.cpp:85`) `loopWraps >= m_lastWraps` always holds and
   the unsigned subtraction cannot wrap. The guard the finding proposes (`count only when
   loopWraps >= m_lastWraps`) would be dead code on every reachable path, and it could not change
   claim 2 either, because there the counter genuinely *did* rise.
 - **Exhaustion was already handled**: the counter was widened from `unsigned` to `std::uint64_t` by
-  cluster new-p16-232 (commit `527d072b40`), and `docs/qwen-fixes-2026-10/cluster-new-p16-232.md:11-13`
+  cluster new-p16-232 (commit `527d072b40`), and `docs/qwen-fixes-2026-10/cluster-new-p16-232.md:10-13`
   records that the subtraction was already written for modular arithmetic at the old 2^32 rollover —
   i.e. even a rollover produced the right delta, not an underflow.
 
@@ -47,7 +47,7 @@ it is out of this finding's scope and is not what the finding describes.
 
 ## Evidence the behaviour is already correct (existing tests, run this session)
 
-`NotePlaybackTest` already asserts exactly the paths the finding names, and both passed:
+`NotePlaybackTest` already asserts exactly the paths the finding names, and all passed:
 
 - `tests/src/core/NotePlaybackTestParts1.h:379-404` `aLoopWrapIsAPassAndASeekBackIsNot`: one loop wrap
   makes `pass() == 1`; a seek back to tick 4 with the loop at 0..48 keeps `loopWraps()` and `pass()`
@@ -130,11 +130,11 @@ item. No gate script, limit or baseline was edited.
 4. **No collateral damage.** No product or data file changed in this commit — the commit contains this
    report only — so old projects load and saved data round-trips exactly as before. No limit or check
    was added.
-5. **The code (file:line) or intended contract showing FALSE-POSITIVE.** `include/Song.h:388-391`
+5. **The code (file:line) or intended contract showing FALSE-POSITIVE.** `include/Song.h:386-390`
    (contract: only counts up), `include/Song.h:392` (test-only writer), `include/Song.h:745,868`
    (private member), `src/core/Song.cpp:708` (sole product writer, an increment),
    `src/core/Song.cpp:568-570` (seek correction with `wrapping=false`),
-   `src/core/MidiPlayback.cpp:78-79,84,87` (both assignments of `m_lastWraps` take the same counter).
+   `src/core/MidiPlayback.cpp:80,85,87` (both assignments of `m_lastWraps` take the same counter).
    Live: `test-2.log` lines 35, 37, 38 — the three covering tests PASS.
 
 ## Other findings
@@ -143,3 +143,5 @@ item. No gate script, limit or baseline was edited.
   `warm_feature_baselines.py` is the designated outside-the-jail filler. Left untouched.
 - The complexity gate is unmeasurable on this box (`lizard is not installed`); it reports no listing,
   so it cannot flag anything for this change. Left untouched.
+
+
