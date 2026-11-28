@@ -1,0 +1,702 @@
+//! The engine's project, kept current for a front end without ever blocking it (Q050-507).
+//!
+//! **The engine is the model.** [`ProjectStore`] holds the project in the engine's own terms
+//! (engine ids, 48 ticks a beat, linear gain: [`model`]); a front end converts at its view edge.
+//! Selection is not here: the engine has no selection without its Qt window, so it is UI state.
+//!
+//! **One store, three writers, one ordering rule.**
+//! 1. *Snapshot and rereads.* [`ProjectStore::pump`] sends reads for the dirty parts of the store
+//!    (its [`Scope`]s: project, transport, tracks, mixer, the clips of one track, the notes of one
+//!    clip) without waiting, at most `max_reads_in_flight` at a time; a dirty set coalesces any
+//!    number of reasons to reread one scope into one read. Each batch of reads is preceded by
+//!    `events.get_state`, whose `seq` is a floor of what the reads cover: an event at or below the
+//!    floor of a read that already landed for its scope changes nothing (no stale re-apply, no
+//!    redundant reread).
+//! 2. *Command replies.* An edit ([`Change`]) is sent at once and shown as an overlay over the
+//!    engine's state, keyed by its request id. Its reply confirms it (with the engine's ids and
+//!    normalised values) or reverts it (a refusal: the overlay goes, the scope is reread, a notice
+//!    says why). A confirmed overlay stays until the engine's state is known to include it: its own
+//!    echo event for an absolute set, or a reread of its scope SENT AFTER the reply arrived
+//!    (requests on one connection run in order, so such a read sees the edit). A reread that
+//!    started before an edit can land after it; the overlay is still on top, so it cannot hide the
+//!    edit, and it only retires overlays confirmed before it was sent.
+//! 3. *Events.* `project_changed` events (seq strictly increasing) either set one field whose value
+//!    their arguments state completely, or mark scopes dirty ([`events::classify`]). A duplicate or
+//!    older seq is dropped; a gap, an `events_overflow`, a different engine session, a reconnect or
+//!    a restart means events were missed: full resync.
+//!
+//! A full resync rereads everything (tracks, then each track's clips, then each MIDI clip's notes)
+//! as a batch; [`ProjectStore::settled`] is false until it is done, so a front end can hold its
+//! view for the moment instead of showing a half-read project.
+//!
+//! **Bounded.** Reads in flight are capped, the dirty set holds each scope once, overlays are capped
+//! (`send` answers `Backpressure` past `max_edits_in_flight`: the caller keeps the edit and offers
+//! it again next frame), events are processed as they come and kept nowhere.
+
+pub mod change;
+pub mod events;
+pub mod model;
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::conn::{Completion, Connection};
+use crate::error::LinkError;
+use crate::session::{ReadyKind, Session, Subscription};
+pub use change::{Change, NoteData, NoteEdit};
+use events::{Effect, classify};
+use model::*;
+
+/// A part of the store that one read refreshes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Scope {
+    Project,
+    Transport,
+    Tracks,
+    Mixer,
+    Clips(String),
+    Notes(String),
+}
+
+impl Scope {
+    fn request(&self) -> (&'static str, Value) {
+        match self {
+            Scope::Project => ("project.get_state", json!({})),
+            Scope::Transport => ("transport.get_state", json!({})),
+            Scope::Tracks => ("track.overview", json!({})),
+            Scope::Mixer => ("mixer.get_state", json!({})),
+            Scope::Clips(t) => ("clip.list", json!({"track": t, "limit": CLIP_LIST_LIMIT})),
+            Scope::Notes(c) => ("note.list", json!({"clip": c})),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StoreOptions {
+    /// Reads in flight in steady state.
+    pub max_reads_in_flight: usize,
+    /// ... and while a full resync or the first snapshot is being read.
+    pub max_reads_in_flight_resync: usize,
+    pub max_edits_in_flight: usize,
+    /// A confirmed edit whose echo or covering reread has not come by then gets its scopes reread.
+    pub confirm_timeout: Duration,
+}
+
+impl Default for StoreOptions {
+    fn default() -> Self {
+        StoreOptions { max_reads_in_flight: 8, max_reads_in_flight_resync: 32, max_edits_in_flight: 256, confirm_timeout: Duration::from_secs(2) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum OverlayState {
+    Pending,
+    /// `mark`: the connection's next request id when the reply arrived; reads with an id at least
+    /// this large were sent after it and see the edit.
+    Confirmed { mark: u64, at: Instant },
+}
+
+#[derive(Clone, Debug)]
+struct Overlay {
+    id: u64,
+    change: Change,
+    state: OverlayState,
+    reply: Option<Value>,
+    echoed: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Read {
+    scope: Scope,
+    probe: Option<u64>,
+    /// The `events.get_state` seq answered just before this read ran.
+    floor: Option<i64>,
+    /// Part of a full resync: its children (clips of every track, notes of every clip) follow.
+    resync: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Nothing read yet (no engine, or before the first snapshot started).
+    Empty,
+    /// The first snapshot is being read.
+    Loading,
+    Ready,
+}
+
+/// Counters for the measurements and the tests.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StoreStats {
+    pub reads_sent: u64,
+    pub probes_sent: u64,
+    pub edits_sent: u64,
+    pub follow_ups_sent: u64,
+    pub events_seen: u64,
+    pub events_applied: u64,
+    pub events_dirtied: u64,
+    pub events_duplicate: u64,
+    pub events_covered: u64,
+    pub events_ignored: u64,
+    pub echoes_matched: u64,
+    pub gaps: u64,
+    pub full_resyncs: u64,
+    pub malformed_events: u64,
+    pub malformed_replies: u64,
+    pub read_errors: u64,
+    pub edit_errors: u64,
+    pub overlays_retired_by_read: u64,
+    pub overlays_retired_by_echo: u64,
+    pub confirm_timeouts: u64,
+    pub reads_rechecked: u64,
+    pub peak_reads_in_flight: usize,
+    pub peak_dirty: usize,
+    pub peak_overlays: usize,
+    pub backpressure: u64,
+}
+
+pub struct ProjectStore {
+    opts: StoreOptions,
+    base: EProject,
+    overlays: Vec<Overlay>,
+    dirty: BTreeSet<Scope>,
+    reads: HashMap<u64, Read>,
+    probes: BTreeSet<u64>,
+    /// Per scope: every event at or below this seq is included in what the store holds.
+    covered: HashMap<Scope, i64>,
+    /// Per scope: the newest event applied directly (a read whose floor is below it may predate it).
+    applied: HashMap<Scope, i64>,
+    last_seq: Option<i64>,
+    session: Option<String>,
+    subscription: u64,
+    dropped_seen: u64,
+    phase: Phase,
+    resyncing: bool,
+    resync_started: Option<Instant>,
+    /// A resync whose children (clips, notes) must all be reread.
+    resync_children: bool,
+    follow_ups: VecDeque<Change>,
+    resolved: HashMap<u32, String>,
+    remaps: Vec<(u32, String)>,
+    notices: Vec<String>,
+    version: u64,
+    started: Option<Instant>,
+    first_ready: Option<Duration>,
+    resync_times: Vec<Duration>,
+    /// The session generation this store last followed (`drive`).
+    generation: u64,
+    pub stats: StoreStats,
+}
+
+impl Default for ProjectStore {
+    fn default() -> Self {
+        ProjectStore::new(StoreOptions::default())
+    }
+}
+
+impl ProjectStore {
+    pub fn new(opts: StoreOptions) -> ProjectStore {
+        ProjectStore {
+            opts,
+            base: EProject::default(),
+            overlays: Vec::new(),
+            dirty: BTreeSet::new(),
+            reads: HashMap::new(),
+            probes: BTreeSet::new(),
+            covered: HashMap::new(),
+            applied: HashMap::new(),
+            last_seq: None,
+            session: None,
+            subscription: 0,
+            dropped_seen: 0,
+            phase: Phase::Empty,
+            resyncing: false,
+            resync_started: None,
+            resync_children: false,
+            follow_ups: VecDeque::new(),
+            resolved: HashMap::new(),
+            remaps: Vec::new(),
+            notices: Vec::new(),
+            version: 0,
+            started: None,
+            first_ready: None,
+            resync_times: Vec::new(),
+            generation: 0,
+            stats: StoreStats::default(),
+        }
+    }
+
+    // ---- lifecycle --------------------------------------------------------------------------
+
+    /// Forget everything and read the engine's project afresh (a first Ready, or a new engine
+    /// process after a restart). Ids the front end created are forgotten with it.
+    pub fn start_snapshot(&mut self) {
+        let stats = std::mem::take(&mut self.stats);
+        let times = std::mem::take(&mut self.resync_times);
+        let generation = self.generation;
+        *self = ProjectStore::new(self.opts.clone());
+        self.stats = stats;
+        self.resync_times = times;
+        self.generation = generation;
+        self.phase = Phase::Loading;
+        self.started = Some(Instant::now());
+        self.full_resync("snapshot");
+        self.stats.full_resyncs -= 1; // the first snapshot is not a resync
+    }
+
+    /// The same engine on a new connection: requests in flight on the old one are gone (their
+    /// edits may or may not have run), events may have been missed. Overlays of unanswered edits
+    /// are dropped (the reread shows what the engine did) and everything is reread.
+    pub fn reconnected(&mut self) {
+        let lost = self.overlays.iter().filter(|o| o.state == OverlayState::Pending).count();
+        if lost > 0 {
+            self.notices.push(format!("The connection to the engine dropped with {lost} edit(s) unanswered; the project was read again to show what the engine kept."));
+        }
+        self.overlays.clear();
+        self.reads.clear();
+        self.probes.clear();
+        self.follow_ups.clear();
+        self.covered.clear();
+        self.applied.clear();
+        self.last_seq = None;
+        self.session = None;
+        self.subscription = 0;
+        self.dropped_seen = 0;
+        self.full_resync("reconnect");
+    }
+
+    /// Mark everything for a reread, as one batch.
+    pub fn full_resync(&mut self, why: &str) {
+        self.stats.full_resyncs += 1;
+        let _ = why;
+        for s in [Scope::Project, Scope::Transport, Scope::Tracks, Scope::Mixer] {
+            self.dirty.insert(s);
+        }
+        self.covered.clear();
+        self.resync_children = true;
+        if !self.resyncing {
+            self.resyncing = true;
+            self.resync_started = Some(Instant::now());
+        }
+    }
+
+    // ---- what the front end reads -----------------------------------------------------------
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    /// No full resync or snapshot is being read.
+    pub fn settled(&self) -> bool {
+        !self.resyncing
+    }
+    /// Increases whenever what [`view`](Self::view) returns may have changed.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    /// The engine's project as last read, without edits in flight.
+    pub fn base(&self) -> &EProject {
+        &self.base
+    }
+    /// The engine's project with every edit in flight or awaiting confirmation shown on top.
+    pub fn view(&self) -> EProject {
+        let mut v = self.base.clone();
+        for o in &self.overlays {
+            o.change.apply(&mut v, o.reply.as_ref());
+        }
+        v
+    }
+    /// The engine id of an object this front end created, once the engine named it.
+    pub fn resolved(&self, local: u32) -> Option<&str> {
+        self.resolved.get(&local).map(String::as_str)
+    }
+    /// (local number, engine id) for objects named since the last call.
+    pub fn take_remaps(&mut self) -> Vec<(u32, String)> {
+        std::mem::take(&mut self.remaps)
+    }
+    /// Sentences for the user (a refused edit, edits lost with a connection).
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+    pub fn reads_in_flight(&self) -> usize {
+        self.reads.len()
+    }
+    pub fn dirty_len(&self) -> usize {
+        self.dirty.len()
+    }
+    pub fn overlays_len(&self) -> usize {
+        self.overlays.len()
+    }
+    /// Edits sent and not yet answered.
+    pub fn edits_pending(&self) -> usize {
+        self.overlays.iter().filter(|o| o.state == OverlayState::Pending).count()
+    }
+    pub fn last_seq(&self) -> Option<i64> {
+        self.last_seq
+    }
+    /// From the first snapshot's start until it was all read.
+    pub fn time_to_first_model(&self) -> Option<Duration> {
+        self.first_ready
+    }
+    /// How long each full resync took.
+    pub fn resync_times(&self) -> &[Duration] {
+        &self.resync_times
+    }
+
+    // ---- edits ------------------------------------------------------------------------------
+
+    /// Send an edit now and show it at once. `Backpressure` when too many are unconfirmed: keep
+    /// the edit and offer it again later.
+    pub fn send(&mut self, conn: &Connection, change: Change) -> Result<u64, LinkError> {
+        if self.overlays.len() >= self.opts.max_edits_in_flight {
+            self.stats.backpressure += 1;
+            return Err(LinkError::Backpressure(self.overlays.len()));
+        }
+        let (cmd, args) = change.command();
+        let id = conn.send(cmd, args)?;
+        self.overlays.push(Overlay { id, change, state: OverlayState::Pending, reply: None, echoed: false });
+        self.stats.edits_sent += 1;
+        self.stats.peak_overlays = self.stats.peak_overlays.max(self.overlays.len());
+        self.version += 1;
+        Ok(id)
+    }
+
+    // ---- driving ----------------------------------------------------------------------------
+
+    /// Once per frame (and freely in between): follow-up edits, overdue confirmations, then reads
+    /// for dirty scopes up to the in-flight cap. Never waits.
+    pub fn pump(&mut self, conn: &Connection) {
+        while let Some(c) = self.follow_ups.pop_front() {
+            match self.send(conn, c.clone()) {
+                Ok(_) => self.stats.follow_ups_sent += 1,
+                Err(_) => {
+                    self.follow_ups.push_front(c);
+                    break;
+                }
+            }
+        }
+        let timeout = self.opts.confirm_timeout;
+        for o in self.overlays.iter_mut() {
+            if let OverlayState::Confirmed { at, .. } = &mut o.state {
+                if at.elapsed() >= timeout {
+                    *at = Instant::now();
+                    self.stats.confirm_timeouts += 1;
+                    for s in o.change.scopes() {
+                        self.dirty.insert(s);
+                    }
+                }
+            }
+        }
+        // Overlays with nothing to reread (clip gain, mute: never reported) fold on confirmation.
+        self.stats.peak_dirty = self.stats.peak_dirty.max(self.dirty.len());
+        let cap = if self.resyncing { self.opts.max_reads_in_flight_resync } else { self.opts.max_reads_in_flight };
+        if self.dirty.is_empty() || self.reads.len() >= cap {
+            self.check_settled();
+            return;
+        }
+        let probe = conn.send("events.get_state", json!({})).ok();
+        if let Some(p) = probe {
+            self.probes.insert(p);
+            self.stats.probes_sent += 1;
+        }
+        while self.reads.len() < cap {
+            let Some(scope) = self.dirty.pop_first() else { break };
+            let (cmd, args) = scope.request();
+            match conn.send(cmd, args) {
+                Ok(id) => {
+                    self.reads.insert(id, Read { scope, probe, floor: None, resync: self.resyncing && self.resync_children });
+                    self.stats.reads_sent += 1;
+                }
+                Err(_) => {
+                    self.dirty.insert(scope);
+                    break;
+                }
+            }
+        }
+        self.stats.peak_reads_in_flight = self.stats.peak_reads_in_flight.max(self.reads.len());
+    }
+
+    fn check_settled(&mut self) {
+        if self.resyncing && self.dirty.is_empty() && self.reads.is_empty() {
+            self.resyncing = false;
+            self.resync_children = false;
+            let took = self.resync_started.take().map(|t| t.elapsed()).unwrap_or_default();
+            if self.phase == Phase::Loading {
+                self.phase = Phase::Ready;
+                self.first_ready = self.started.map(|t| t.elapsed());
+            } else {
+                self.resync_times.push(took);
+            }
+            self.version += 1;
+        }
+    }
+
+    /// Offer a completion from the connection's queue; true if it was the store's.
+    /// `next_id` is the connection's [`Connection::next_id`] now.
+    pub fn on_completion(&mut self, c: &Completion, next_id: u64) -> bool {
+        if self.probes.remove(&c.id) {
+            let seq = c.result.as_ref().ok().and_then(|v| v["seq"].as_i64());
+            for r in self.reads.values_mut().filter(|r| r.probe == Some(c.id)) {
+                r.floor = seq;
+            }
+            return true;
+        }
+        if let Some(r) = self.reads.remove(&c.id) {
+            self.on_read(c.id, r, &c.result);
+            self.check_settled();
+            return true;
+        }
+        if let Some(i) = self.overlays.iter().position(|o| o.id == c.id) {
+            self.on_reply(i, &c.result, next_id);
+            return true;
+        }
+        false
+    }
+
+    fn on_read(&mut self, id: u64, r: Read, result: &Result<Value, LinkError>) {
+        let v = match result {
+            Ok(v) => v,
+            Err(LinkError::Disconnected(_)) => return, // the reconnect rereads everything
+            Err(e) => {
+                // A refused read (a track type clip.list does not serve, say): keep what we had.
+                self.stats.read_errors += 1;
+                let _ = e;
+                return;
+            }
+        };
+        // A read that ran before an event this store already applied directly would put older
+        // state back: discard it and read again.
+        if let Some(floor) = r.floor {
+            if self.applied.get(&r.scope).is_some_and(|a| *a > floor) {
+                self.stats.reads_rechecked += 1;
+                self.dirty.insert(r.scope.clone());
+                return;
+            }
+        }
+        let applied = match &r.scope {
+            Scope::Project => {
+                self.base.file = parse_file(v);
+                Ok(())
+            }
+            Scope::Transport => parse_transport(v).map(|t| self.base.transport = t),
+            Scope::Tracks => parse_tracks(v).map(|tracks| {
+                let new = self.base.set_tracks(tracks);
+                let children: Vec<String> = if r.resync { self.base.tracks.iter().map(|t| t.id.clone()).collect() } else { new };
+                for t in children {
+                    self.dirty.insert(Scope::Clips(t));
+                }
+            }),
+            Scope::Mixer => parse_channels(v).map(|c| self.base.channels = c),
+            Scope::Clips(t) => parse_clips(t, v).map(|clips| {
+                let t = t.clone();
+                if self.base.track(&t).is_none() {
+                    return; // the track went while the read was in flight
+                }
+                let new = self.base.set_clips_of(&t, clips);
+                let midi: Vec<String> = self.base.clips_of(&t).filter(|c| c.kind == "midi").filter(|c| r.resync || new.contains(&c.id)).map(|c| c.id.clone()).collect();
+                for c in midi {
+                    self.dirty.insert(Scope::Notes(c));
+                }
+            }),
+            Scope::Notes(c) => parse_notes(v).map(|notes| {
+                if self.base.clip(c).is_some() {
+                    self.base.notes.insert(c.clone(), notes);
+                }
+            }),
+        };
+        if applied.is_err() {
+            self.stats.malformed_replies += 1;
+            return;
+        }
+        if let Some(floor) = r.floor {
+            let e = self.covered.entry(r.scope.clone()).or_insert(floor);
+            *e = (*e).max(floor);
+        }
+        let before = self.overlays.len();
+        self.overlays.retain(|o| match o.state {
+            OverlayState::Confirmed { mark, .. } => !(id >= mark && o.change.scopes().contains(&r.scope)),
+            OverlayState::Pending => true,
+        });
+        self.stats.overlays_retired_by_read += (before - self.overlays.len()) as u64;
+        self.version += 1;
+    }
+
+    fn on_reply(&mut self, i: usize, result: &Result<Value, LinkError>, next_id: u64) {
+        self.version += 1;
+        match result {
+            Ok(v) => {
+                let created = self.overlays[i].change.created(v);
+                for (local, eid) in created {
+                    self.resolved.insert(local, eid.clone());
+                    self.remaps.push((local, eid));
+                }
+                let follow = self.overlays[i].change.follow_ups(v);
+                self.follow_ups.extend(follow);
+                let o = &mut self.overlays[i];
+                o.reply = Some(v.clone());
+                o.state = OverlayState::Confirmed { mark: next_id, at: Instant::now() };
+                if o.change.scopes().is_empty() {
+                    // Never reported back: what the engine accepted is all anyone will know.
+                    let o = self.overlays.remove(i);
+                    o.change.apply(&mut self.base, o.reply.as_ref());
+                } else if o.echoed && o.change.echo().is_some() {
+                    // Its echo already put it into the base; a newer event may have changed the
+                    // field since, so the late reply must not apply it again.
+                    self.overlays.remove(i);
+                    self.stats.overlays_retired_by_echo += 1;
+                }
+            }
+            Err(e) => {
+                let o = self.overlays.remove(i);
+                for s in o.change.scopes() {
+                    self.dirty.insert(s);
+                }
+                if !matches!(e, LinkError::Disconnected(_)) {
+                    self.stats.edit_errors += 1;
+                    let (cmd, _) = o.change.command();
+                    self.notices.push(format!("The engine refused {cmd}: {e}. The change was undone in the view."));
+                }
+            }
+        }
+    }
+
+    /// One frame's intake from `session` (call after `session.tick()`): a new Ready starts a
+    /// snapshot (first start, restart) or a resync (reconnect); then every completion on the
+    /// connection (those that are not the store's go to `other`), the subscription, and the
+    /// events. Returns the events taken, for the caller's own records. Sends nothing: call
+    /// [`pump`](Self::pump) after the caller's own edits went out.
+    pub fn drive(&mut self, session: &mut Session, mut other: impl FnMut(Completion)) -> Vec<Value> {
+        let Some(conn) = session.connection().cloned() else { return Vec::new() };
+        if session.generation() != self.generation {
+            self.generation = session.generation();
+            match session.ready_kind() {
+                ReadyKind::Reconnected => self.reconnected(),
+                ReadyKind::First | ReadyKind::Restarted => self.start_snapshot(),
+            }
+        }
+        for c in conn.drain() {
+            if !self.on_completion(&c, conn.next_id()) {
+                other(c);
+            }
+        }
+        self.observe_session(session.subscription().as_ref(), session.events_dropped());
+        let evs = session.take_events();
+        self.on_events(&evs);
+        evs
+    }
+
+    /// The session's subscription and dropped-event count, once per frame before
+    /// [`on_events`](Self::on_events): a new subscription or lost events mean a full resync.
+    pub fn observe_session(&mut self, sub: Option<&Subscription>, dropped: u64) {
+        if let Some(s) = sub {
+            if s.number != self.subscription {
+                let first = self.subscription == 0;
+                self.subscription = s.number;
+                self.last_seq = s.seq;
+                if self.session.as_deref().is_some_and(|old| old != s.session) || !first {
+                    self.stats.gaps += 1;
+                    self.full_resync("new subscription");
+                }
+                self.session = Some(s.session.clone());
+            }
+        }
+        if dropped > self.dropped_seen {
+            self.dropped_seen = dropped;
+            self.stats.gaps += 1;
+            self.full_resync("events dropped before the store took them");
+        }
+    }
+
+    pub fn on_events(&mut self, evs: &[Value]) {
+        for ev in evs {
+            self.stats.events_seen += 1;
+            match ev["event"].as_str() {
+                Some("events_overflow") => {
+                    self.stats.gaps += 1;
+                    self.full_resync("events_overflow");
+                    continue;
+                }
+                Some("project_changed") => {}
+                _ => {
+                    self.stats.events_ignored += 1;
+                    continue;
+                }
+            }
+            if let Some(sess) = ev["session"].as_str() {
+                if self.session.as_deref().is_some_and(|s| s != sess) {
+                    self.stats.gaps += 1;
+                    self.full_resync("another engine session");
+                }
+                self.session = Some(sess.to_string());
+            }
+            let Some(seq) = ev["seq"].as_i64() else {
+                // Without a seq the store cannot place it: assume anything changed.
+                self.stats.malformed_events += 1;
+                self.full_resync("an event without seq");
+                continue;
+            };
+            if let Some(last) = self.last_seq {
+                if seq <= last {
+                    self.stats.events_duplicate += 1;
+                    continue;
+                }
+                if seq > last + 1 {
+                    self.stats.gaps += 1;
+                    self.full_resync("a gap in event seq");
+                }
+            }
+            self.last_seq = Some(seq);
+            self.apply_event(ev, seq);
+        }
+    }
+
+    fn apply_event(&mut self, ev: &Value, seq: i64) {
+        let covered = |s: &Scope, me: &Self| me.covered.get(s).is_some_and(|c| *c >= seq);
+        match classify(ev, &self.base) {
+            Effect::Ignore => self.stats.events_ignored += 1,
+            Effect::Full(why) => self.full_resync(&why),
+            Effect::Dirty(scopes) => {
+                let mut any = false;
+                for s in scopes {
+                    if covered(&s, self) {
+                        continue;
+                    }
+                    any = true;
+                    self.dirty.insert(s);
+                }
+                if any { self.stats.events_dirtied += 1 } else { self.stats.events_covered += 1 }
+            }
+            Effect::Set(field) => {
+                let scope = field.scope();
+                if covered(&scope, self) {
+                    self.stats.events_covered += 1;
+                    return;
+                }
+                let (cmd, target) = field.echo_key();
+                // The front end's own edit, echoed: the engine's state now includes it.
+                let mine = self.overlays.iter().position(|o| !o.echoed && o.change.echo().is_some_and(|e| e.cmd == cmd && e.target == target));
+                match mine {
+                    Some(i) => {
+                        self.stats.echoes_matched += 1;
+                        if matches!(self.overlays[i].state, OverlayState::Confirmed { .. }) {
+                            let o = self.overlays.remove(i);
+                            o.change.apply(&mut self.base, o.reply.as_ref());
+                            self.stats.overlays_retired_by_echo += 1;
+                        } else {
+                            field.apply(&mut self.base);
+                            self.overlays[i].echoed = true;
+                        }
+                    }
+                    None => field.apply(&mut self.base),
+                }
+                let a = self.applied.entry(scope).or_insert(seq);
+                *a = (*a).max(seq);
+                self.stats.events_applied += 1;
+                self.version += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

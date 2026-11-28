@@ -1,0 +1,314 @@
+//! The engine's project as the engine describes it: engine ids (`trk-9`, `ch-1`, `clip-14`,
+//! `note-16`), engine ticks (48 per beat) and linear gain. A front end converts at its view edge.
+//!
+//! Replies are read defensively: a missing field reads as a default, a reply of the wrong shape
+//! is an `Err` the store counts as malformed (and keeps what it had).
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::conn::Connection;
+
+/// The engine's tick resolution: ticks per quarter-note beat.
+pub const ENGINE_TPB: i64 = 48;
+/// `clip.list` page size the store asks for (the engine's default page is smaller).
+pub const CLIP_LIST_LIMIT: i64 = 100_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ETrack {
+    pub id: String,
+    pub name: String,
+    /// The engine's `type`: `instrument`, `sample`, `pattern`, `automation`, or another it adds later.
+    pub kind: String,
+    /// The mixer channel it feeds; `None` for types without one (pattern, automation).
+    pub channel: Option<String>,
+    pub muted: bool,
+    pub soloed: bool,
+    pub instrument: String,
+    pub index: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EChannel {
+    pub id: String,
+    pub name: String,
+    pub index: i64,
+    pub is_master: bool,
+    pub is_bus: bool,
+    /// Linear gain, 0..2.
+    pub volume: f64,
+    /// -1..1.
+    pub pan: f64,
+    pub muted: bool,
+    pub soloed: bool,
+    /// Send targets (channel ids), in the engine's order.
+    pub sends: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EClip {
+    pub id: String,
+    pub track: String,
+    /// Engine ticks.
+    pub start: i64,
+    pub length: i64,
+    /// `midi`, `audio`, or another kind the engine reports.
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ENote {
+    pub id: String,
+    /// Engine ticks from the clip's start.
+    pub position: i64,
+    pub length: i64,
+    pub key: i64,
+    /// 0..200, 100 the default.
+    pub velocity: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ETransport {
+    pub tempo: f64,
+    pub playing: bool,
+    pub position: i64,
+}
+
+/// Clip fields the engine accepts but never reports back (`clip.list` has no gain, mute or source;
+/// there is no `clip.get_state`): what this front end last set or what a creating reply said. Kept
+/// apart so a reread never resets them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipExtra {
+    pub gain_db: Option<f64>,
+    pub muted: Option<bool>,
+    /// The file an audio clip was imported from (through this front end).
+    pub source: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EProject {
+    pub file: Option<String>,
+    pub transport: ETransport,
+    /// In the engine's order.
+    pub tracks: Vec<ETrack>,
+    /// In the engine's order.
+    pub channels: Vec<EChannel>,
+    /// Ordered by track id, start, then id.
+    pub clips: Vec<EClip>,
+    /// Per clip id, ordered by position, key, then id.
+    pub notes: HashMap<String, Vec<ENote>>,
+    pub extras: HashMap<String, ClipExtra>,
+}
+
+impl EProject {
+    pub fn track(&self, id: &str) -> Option<&ETrack> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+    pub fn track_mut(&mut self, id: &str) -> Option<&mut ETrack> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+    pub fn channel(&self, id: &str) -> Option<&EChannel> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+    pub fn channel_mut(&mut self, id: &str) -> Option<&mut EChannel> {
+        self.channels.iter_mut().find(|c| c.id == id)
+    }
+    pub fn clip(&self, id: &str) -> Option<&EClip> {
+        self.clips.iter().find(|c| c.id == id)
+    }
+    pub fn clip_mut(&mut self, id: &str) -> Option<&mut EClip> {
+        self.clips.iter_mut().find(|c| c.id == id)
+    }
+    pub fn notes_of(&self, clip: &str) -> &[ENote] {
+        self.notes.get(clip).map_or(&[], |v| v.as_slice())
+    }
+    pub fn note_count(&self) -> usize {
+        self.notes.values().map(Vec::len).sum()
+    }
+    pub fn clips_of<'a>(&'a self, track: &'a str) -> impl Iterator<Item = &'a EClip> + 'a {
+        self.clips.iter().filter(move |c| c.track == track)
+    }
+
+    /// Replace every clip of `track` with `clips`; notes of clips that are gone are dropped.
+    /// Returns the ids that are new.
+    pub fn set_clips_of(&mut self, track: &str, clips: Vec<EClip>) -> Vec<String> {
+        let old: Vec<String> = self.clips_of(track).map(|c| c.id.clone()).collect();
+        let new_ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
+        for gone in old.iter().filter(|id| !new_ids.contains(id)) {
+            self.notes.remove(gone);
+        }
+        self.clips.retain(|c| c.track != track);
+        self.clips.extend(clips);
+        self.sort_clips();
+        new_ids.into_iter().filter(|id| !old.contains(id)).collect()
+    }
+
+    /// Replace the track list; clips (and their notes) of tracks that are gone are dropped.
+    /// Returns the ids that are new.
+    pub fn set_tracks(&mut self, tracks: Vec<ETrack>) -> Vec<String> {
+        let old: Vec<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
+        let keep: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        let gone: Vec<String> = self.clips.iter().filter(|c| !keep.contains(&c.track)).map(|c| c.id.clone()).collect();
+        for id in &gone {
+            self.notes.remove(id);
+        }
+        self.clips.retain(|c| keep.contains(&c.track));
+        self.tracks = tracks;
+        keep.into_iter().filter(|id| !old.contains(id)).collect()
+    }
+
+    pub fn upsert_clip(&mut self, clip: EClip) {
+        match self.clip_mut(&clip.id) {
+            Some(c) => *c = clip,
+            None => self.clips.push(clip),
+        }
+        self.sort_clips();
+    }
+
+    pub fn remove_clip(&mut self, id: &str) {
+        self.clips.retain(|c| c.id != id);
+        self.notes.remove(id);
+    }
+
+    pub fn sort_clips(&mut self) {
+        self.clips.sort_by(|a, b| (&a.track, a.start, id_order(&a.id)).cmp(&(&b.track, b.start, id_order(&b.id))));
+    }
+
+    pub fn sort_notes(notes: &mut [ENote]) {
+        notes.sort_by(|a, b| (a.position, a.key, id_order(&a.id)).cmp(&(b.position, b.key, id_order(&b.id))));
+    }
+
+    /// Read the whole project with blocking calls (tests, `reconcile`, diagnostics; never the UI frame).
+    pub fn read_blocking(conn: &Connection, timeout: Duration) -> Result<EProject, String> {
+        let call = |cmd: &str, args: Value| conn.call(cmd, args, timeout).map_err(|e| format!("{cmd}: {e}"));
+        let mut p = EProject { file: parse_file(&call("project.get_state", json!({}))?), ..Default::default() };
+        p.transport = parse_transport(&call("transport.get_state", json!({}))?)?;
+        p.tracks = parse_tracks(&call("track.overview", json!({}))?)?;
+        p.channels = parse_channels(&call("mixer.get_state", json!({}))?)?;
+        for t in p.tracks.clone() {
+            let clips = parse_clips(&t.id, &call("clip.list", json!({"track": t.id, "limit": CLIP_LIST_LIMIT}))?)?;
+            for c in clips.iter().filter(|c| c.kind == "midi") {
+                let notes = parse_notes(&call("note.list", json!({"clip": c.id}))?)?;
+                p.notes.insert(c.id.clone(), notes);
+            }
+            p.set_clips_of(&t.id, clips);
+        }
+        Ok(p)
+    }
+}
+
+/// Order ids by their number where they have one (`clip-9` before `clip-10`), then by text.
+pub fn id_order(id: &str) -> (u64, &str) {
+    (id_number(id).map_or(u64::MAX, u64::from), id)
+}
+
+/// The number at the end of an engine id (`trk-9` -> 9); `None` if it has none.
+pub fn id_number(id: &str) -> Option<u32> {
+    id.rsplit('-').next().and_then(|n| n.parse().ok())
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or("").to_string()
+}
+
+fn array<'a>(v: &'a Value, key: &str, what: &str) -> Result<&'a Vec<Value>, String> {
+    v[key].as_array().ok_or_else(|| format!("{what}: the reply has no '{key}' list: {}", crate::proto::clip(&v.to_string())))
+}
+
+pub fn parse_file(v: &Value) -> Option<String> {
+    v["file"].as_str().filter(|f| !f.is_empty()).map(String::from)
+}
+
+pub fn parse_transport(v: &Value) -> Result<ETransport, String> {
+    if !v.is_object() {
+        return Err(format!("transport.get_state: not an object: {v}"));
+    }
+    Ok(ETransport { tempo: v["tempo"].as_f64().unwrap_or(120.0), playing: v["playing"].as_bool().unwrap_or(false), position: v["position_ticks"].as_i64().unwrap_or(0) })
+}
+
+pub fn parse_tracks(v: &Value) -> Result<Vec<ETrack>, String> {
+    let mut out = Vec::new();
+    for (i, t) in array(v, "tracks", "track.overview")?.iter().enumerate() {
+        let id = s(t, "id");
+        if id.is_empty() {
+            return Err(format!("track.overview: a track without an id: {t}"));
+        }
+        out.push(ETrack {
+            id,
+            name: s(t, "name"),
+            kind: s(t, "type"),
+            channel: t["channel"].as_str().filter(|c| !c.is_empty()).map(String::from),
+            muted: t["muted"].as_bool().unwrap_or(false),
+            soloed: t["soloed"].as_bool().unwrap_or(false),
+            instrument: s(t, "instrument"),
+            index: t["index"].as_i64().unwrap_or(i as i64),
+        });
+    }
+    out.sort_by_key(|t| t.index);
+    Ok(out)
+}
+
+pub fn parse_channels(v: &Value) -> Result<Vec<EChannel>, String> {
+    let mut out = Vec::new();
+    for (i, c) in array(v, "channels", "mixer.get_state")?.iter().enumerate() {
+        let id = s(c, "id");
+        if id.is_empty() {
+            return Err(format!("mixer.get_state: a channel without an id: {c}"));
+        }
+        out.push(EChannel {
+            id,
+            name: s(c, "name"),
+            index: c["index"].as_i64().unwrap_or(i as i64),
+            is_master: c["is_master"].as_bool().unwrap_or(false),
+            is_bus: c["is_bus"].as_bool().unwrap_or(false),
+            volume: c["volume"].as_f64().unwrap_or(1.0),
+            pan: c["pan"].as_f64().unwrap_or(0.0),
+            muted: c["muted"].as_bool().unwrap_or(false),
+            soloed: c["soloed"].as_bool().unwrap_or(false),
+            sends: c["sends"].as_array().into_iter().flatten().filter_map(|s| s["to"].as_str().map(String::from)).collect(),
+        });
+    }
+    out.sort_by_key(|c| c.index);
+    Ok(out)
+}
+
+pub fn parse_clips(track: &str, v: &Value) -> Result<Vec<EClip>, String> {
+    let mut out = Vec::new();
+    for c in array(v, "clips", "clip.list")? {
+        let id = c["clip"].as_str().or(c["id"].as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            return Err(format!("clip.list: a clip without an id: {c}"));
+        }
+        out.push(EClip {
+            id,
+            track: c["track"].as_str().unwrap_or(track).to_string(),
+            start: c["start"].as_i64().or(c["position"].as_i64()).unwrap_or(0),
+            length: c["length"].as_i64().unwrap_or(0),
+            kind: s(c, "kind"),
+            name: s(c, "name"),
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_notes(v: &Value) -> Result<Vec<ENote>, String> {
+    let mut out = Vec::new();
+    for n in array(v, "notes", "note.list")? {
+        let id = n["note"].as_str().or(n["id"].as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            return Err(format!("note.list: a note without an id: {n}"));
+        }
+        out.push(ENote {
+            id,
+            position: n["position"].as_i64().unwrap_or(0),
+            length: n["length"].as_i64().unwrap_or(1),
+            key: n["key"].as_i64().unwrap_or(60),
+            velocity: n["velocity"].as_i64().unwrap_or(100),
+        });
+    }
+    EProject::sort_notes(&mut out);
+    Ok(out)
+}

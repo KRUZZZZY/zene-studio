@@ -1,0 +1,420 @@
+//! Deterministic project-store tests (Q050-507 acceptance 2-4): the store against the in-process
+//! fake engine, driven frame by frame as the UI drives it. Linux and macOS; on Windows the file
+//! compiles to one test that says why it did not run (unix-socket transport only until Q050-524).
+//!
+//! Each case names the rule it holds the store to: initial snapshot, incremental changes from
+//! another connection, a reply replacing an optimistic overlay (and a refusal reverting it), a late
+//! reply, a late event, a stale reread, duplicate and stale events, reconnect, events overflow,
+//! malformed lines, protocol mismatch and a bounded backlog under a flood.
+
+#[cfg(not(unix))]
+#[test]
+fn store_tests_skipped_on_this_platform() {
+    eprintln!("SKIPPED: the store tests need the unix-socket transport; the Windows named-pipe transport is Q050-524");
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    use serde_json::json;
+    use zene_link::fake::project::FProject;
+    use zene_link::fake::{FakeConfig, FakeEngine};
+    use zene_link::store::model::EProject;
+    use zene_link::store::{Change, NoteData, Phase, ProjectStore};
+    use zene_link::{Session, SessionOptions, Status};
+
+    const T: Duration = Duration::from_secs(10);
+    static N: AtomicU32 = AtomicU32::new(0);
+
+    fn dir() -> PathBuf {
+        let d = PathBuf::from(format!("/tmp/zs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn opts(d: &Path) -> SessionOptions {
+        SessionOptions { log_dir: Some(d.join("logs")), state_poll: Duration::from_secs(60), reconnect_backoff: Duration::from_millis(20), ..Default::default() }
+    }
+
+    /// A project of `tracks` instrument tracks, each with `clips` MIDI clips of `notes` notes.
+    fn song(tracks: usize, clips: usize, notes: usize) -> FProject {
+        let names: Vec<String> = (0..tracks).map(|i| format!("Track {i}")).collect();
+        let mut p = FProject::with_tracks(&names, 120);
+        for t in p.tracks.clone() {
+            for c in 0..clips {
+                let r = p.edit("clip.add", &json!({"track": t.id, "position": c as i64 * 192, "length": 192, "name": format!("{} c{c}", t.name)})).unwrap().unwrap();
+                let list: Vec<_> = (0..notes).map(|n| json!({"key": 48 + (n % 24) as i64, "position": (n * 12 % 192) as i64, "length": 12, "velocity": 100})).collect();
+                p.edit("note.add_many", &json!({"clip": r["id"], "notes": list})).unwrap();
+            }
+        }
+        p.modified = false;
+        p
+    }
+
+    struct Rig {
+        fe: FakeEngine,
+        s: Session,
+        st: ProjectStore,
+        frames: u64,
+        _d: PathBuf,
+    }
+
+    impl Rig {
+        fn new(p: FProject) -> Rig {
+            Rig::with(p, FakeConfig::default())
+        }
+        fn with(p: FProject, cfg: FakeConfig) -> Rig {
+            let d = dir();
+            let fe = FakeEngine::start_with(&d.join("e.sock"), cfg, p).unwrap();
+            let s = Session::attach(&fe.socket, opts(&d));
+            Rig { fe, s, st: ProjectStore::default(), frames: 0, _d: d }
+        }
+        /// One UI frame: tick the session, take completions and events, send reads.
+        fn frame(&mut self) {
+            self.s.tick();
+            self.st.drive(&mut self.s, |c| panic!("a completion that is not the store's: {c:?}"));
+            if let Some(c) = self.s.connection().cloned() {
+                self.st.pump(&c);
+            }
+            self.frames += 1;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        fn frames(&mut self, n: usize) {
+            for _ in 0..n {
+                self.frame();
+            }
+        }
+        /// Frames until the store is loaded, settled and idle, and agrees with the fake.
+        fn settle(&mut self) {
+            let t0 = Instant::now();
+            loop {
+                self.frame();
+                let idle = self.st.phase() == Phase::Ready && self.st.settled() && self.st.reads_in_flight() == 0 && self.st.dirty_len() == 0 && self.st.overlays_len() == 0;
+                if idle && same(&self.st.view(), &self.fe.project()).is_empty() {
+                    return;
+                }
+                assert!(t0.elapsed() < T, "not settled: phase {:?} settled {} reads {} dirty {} overlays {}; differences {:?}; status {:?}", self.st.phase(), self.st.settled(), self.st.reads_in_flight(), self.st.dirty_len(), self.st.overlays_len(), same(&self.st.view(), &self.fe.project()), self.s.status());
+            }
+        }
+        fn until(&mut self, what: &str, f: impl Fn(&Rig) -> bool) {
+            let t0 = Instant::now();
+            while !f(self) {
+                assert!(t0.elapsed() < T, "timed out waiting for {what}; stats {:#?}", self.st.stats);
+                self.frame();
+            }
+        }
+        fn conn(&self) -> zene_link::Connection {
+            self.s.connection().unwrap().clone()
+        }
+        fn send(&mut self, c: Change) -> u64 {
+            let conn = self.conn();
+            self.st.send(&conn, c).unwrap()
+        }
+        fn volume(&self, ch: &str) -> f64 {
+            self.st.view().channel(ch).unwrap().volume
+        }
+    }
+
+    /// Every difference between what the store shows and the fake's project, entity by entity.
+    fn same(v: &EProject, f: &FProject) -> Vec<String> {
+        let mut out = Vec::new();
+        if v.transport.tempo != f.tempo as f64 {
+            out.push(format!("tempo {} vs {}", v.transport.tempo, f.tempo));
+        }
+        let vt: Vec<(&str, &str, bool, bool, Option<&str>)> = v.tracks.iter().map(|t| (t.id.as_str(), t.name.as_str(), t.muted, t.soloed, t.channel.as_deref())).collect();
+        let ft: Vec<(&str, &str, bool, bool, Option<&str>)> = f.tracks.iter().map(|t| (t.id.as_str(), t.name.as_str(), t.muted, t.soloed, t.channel.as_deref())).collect();
+        if vt != ft {
+            out.push(format!("tracks {vt:?} vs {ft:?}"));
+        }
+        let vc: Vec<(&str, &str, String, String)> = v.channels.iter().map(|c| (c.id.as_str(), c.name.as_str(), format!("{:.4}", c.volume), format!("{:.4}", c.pan))).collect();
+        let fc: Vec<(&str, &str, String, String)> = f.channels.iter().map(|c| (c.id.as_str(), c.name.as_str(), format!("{:.4}", c.volume), format!("{:.4}", c.pan))).collect();
+        if vc != fc {
+            out.push(format!("channels {vc:?} vs {fc:?}"));
+        }
+        let mut fclips: Vec<(&str, &str, i64, i64)> = f.clips.iter().map(|c| (c.id.as_str(), c.track.as_str(), c.start, c.length)).collect();
+        let mut vclips: Vec<(&str, &str, i64, i64)> = v.clips.iter().map(|c| (c.id.as_str(), c.track.as_str(), c.start, c.length)).collect();
+        fclips.sort();
+        vclips.sort();
+        if vclips != fclips {
+            out.push(format!("clips {vclips:?} vs {fclips:?}"));
+        }
+        for c in &f.clips {
+            let mut fnotes: Vec<(&str, i64, i64, i64, i64)> = f.notes.iter().filter(|n| n.clip == c.id).map(|n| (n.id.as_str(), n.position, n.length, n.key, n.velocity)).collect();
+            let mut vnotes: Vec<(&str, i64, i64, i64, i64)> = v.notes_of(&c.id).iter().map(|n| (n.id.as_str(), n.position, n.length, n.key, n.velocity)).collect();
+            fnotes.sort();
+            vnotes.sort();
+            if fnotes != vnotes {
+                out.push(format!("notes of {}: {} vs {}", c.id, vnotes.len(), fnotes.len()));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_initial_snapshot_is_the_engines_project() {
+        let mut r = Rig::new(song(4, 3, 10));
+        assert_eq!(r.st.phase(), Phase::Empty, "nothing is read before the first frame");
+        r.settle();
+        let v = r.st.view();
+        assert_eq!((v.tracks.len(), v.clips.len(), v.note_count()), (4, 12, 120));
+        assert!(r.st.time_to_first_model().is_some());
+        assert_eq!(r.st.stats.full_resyncs, 0);
+        // The snapshot is bounded: one read per scope (4 + 4 tracks + 12 clips), probes aside.
+        assert_eq!(r.st.stats.reads_sent, 20, "{:#?}", r.st.stats);
+        assert!(r.st.stats.peak_reads_in_flight <= 32);
+    }
+
+    #[test]
+    fn changes_from_another_connection_arrive_within_two_frames() {
+        let mut r = Rig::new(song(2, 1, 4));
+        r.settle();
+        let reads = r.st.stats.reads_sent;
+        // Absolute sets: applied from the event itself, no reread.
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "Renamed elsewhere"})).unwrap();
+        r.fe.apply("mixer.set_volume", json!({"channel": "ch-2", "volume": 0.25})).unwrap();
+        r.fe.apply("transport.set_tempo", json!({"bpm": 97})).unwrap();
+        r.frames(2);
+        let v = r.st.view();
+        assert_eq!(v.track("trk-1").unwrap().name, "Renamed elsewhere");
+        assert_eq!(v.channel("ch-2").unwrap().volume, 0.25);
+        assert_eq!(v.transport.tempo, 97.0);
+        assert_eq!(r.st.stats.reads_sent, reads, "absolute sets need no reread");
+        // Structural: the scope is reread (one read, then visible).
+        let clip = r.fe.apply("clip.add", json!({"track": "trk-2", "position": 384, "length": 96, "name": "elsewhere"})).unwrap()["id"].as_str().unwrap().to_string();
+        r.fe.apply("note.add", json!({"clip": clip, "key": 70, "position": 0, "length": 12})).unwrap();
+        r.frames(3);
+        assert!(r.st.view().clip(&clip).is_some(), "{:#?}", r.st.stats);
+        r.settle();
+        assert_eq!(r.st.view().notes_of(&clip).len(), 1);
+    }
+
+    #[test]
+    fn a_reply_replaces_the_overlay_and_a_refusal_reverts_it() {
+        let mut r = Rig::new(song(2, 1, 2));
+        r.settle();
+        r.send(Change::ChannelVolume { channel: "ch-1".into(), volume: 0.5 });
+        assert_eq!(r.volume("ch-1"), 0.5, "shown at once, before any reply");
+        assert_eq!(r.st.base().channel("ch-1").unwrap().volume, 1.0);
+        r.settle();
+        assert_eq!(r.st.base().channel("ch-1").unwrap().volume, 0.5, "confirmed into the engine's state");
+        assert!(r.st.stats.overlays_retired_by_echo >= 1);
+        // The engine normalises: the reply's value wins over what was asked.
+        r.send(Change::ChannelVolume { channel: "ch-1".into(), volume: 3.0 });
+        r.settle();
+        assert_eq!(r.volume("ch-1"), 2.0);
+        // A refusal: the overlay goes, the view shows the engine again, a notice says why.
+        r.send(Change::TrackName { track: "trk-404".into(), name: "ghost".into() });
+        r.send(Change::TrackName { track: "trk-1".into(), name: "kept".into() });
+        r.settle();
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "kept");
+        let n = r.st.take_notices();
+        assert!(n.iter().any(|n| n.contains("track.rename") && n.contains("trk-404")), "{n:?}");
+        assert_eq!(r.st.stats.edit_errors, 1);
+        // Creation: the clip shows under a local id, then under the engine's, and its notes follow.
+        let notes: Vec<(u32, NoteData)> = (0..3).map(|i| (900 + i, NoteData { position: i as i64 * 12, length: 12, key: 60 + i as i64, velocity: 90 })).collect();
+        r.send(Change::ClipAdd { local: 77, track: "trk-2".into(), start: 960, length: 192, name: "new".into(), notes, muted: false });
+        assert!(r.st.view().clip("~77").is_some());
+        r.settle();
+        let id = r.st.resolved(77).expect("named").to_string();
+        assert!(r.st.view().clip(&id).is_some() && r.st.view().clip("~77").is_none());
+        assert_eq!(r.st.view().notes_of(&id).len(), 3);
+        let remaps = r.st.take_remaps();
+        assert!(remaps.contains(&(77, id.clone())) && remaps.iter().filter(|(l, _)| (900..903).contains(l)).count() == 3, "{remaps:?}");
+    }
+
+    #[test]
+    fn a_late_reply_does_not_put_back_what_a_newer_change_replaced() {
+        let mut r = Rig::new(song(1, 0, 0));
+        r.settle();
+        r.fe.hold_replies(Some("track.rename"));
+        r.send(Change::TrackName { track: "trk-1".into(), name: "Mine".into() });
+        r.frames(3);
+        // Another client renames it after the engine ran mine; my reply is still held back.
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "Theirs"})).unwrap();
+        r.frames(3);
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "Mine", "my edit is pending: it shows until answered");
+        r.fe.release_replies();
+        r.settle();
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "Theirs", "the engine ran theirs last");
+    }
+
+    #[test]
+    fn late_events_never_show_stale_values() {
+        let mut r = Rig::new(song(1, 0, 0));
+        r.settle();
+        // Two edits whose echoes arrive after both replies.
+        r.fe.hold_events(true);
+        r.send(Change::ChannelVolume { channel: "ch-1".into(), volume: 0.3 });
+        r.send(Change::ChannelVolume { channel: "ch-1".into(), volume: 0.6 });
+        r.frames(3);
+        assert_eq!(r.volume("ch-1"), 0.6);
+        r.fe.flush_events_n(1);
+        r.frames(2);
+        assert_eq!(r.volume("ch-1"), 0.6, "the first echo retires the first edit only");
+        r.fe.hold_events(false);
+        r.settle();
+        assert_eq!(r.st.stats.echoes_matched, 2);
+        // An event older than a reread that already covered it is not applied again.
+        r.fe.hold_events(true);
+        r.fe.apply("mixer.set_volume", json!({"channel": "ch-1", "volume": 0.2})).unwrap();
+        r.fe.apply("mixer.set_volume", json!({"channel": "ch-1", "volume": 0.9})).unwrap();
+        r.st.full_resync("test");
+        r.until("the reread", |r| r.st.settled() && r.st.reads_in_flight() == 0 && r.st.dirty_len() == 0);
+        assert_eq!(r.volume("ch-1"), 0.9);
+        r.fe.flush_events_n(1);
+        r.frames(2);
+        assert_eq!(r.volume("ch-1"), 0.9, "the 0.2 event was covered by the reread");
+        r.fe.hold_events(false);
+        r.until("both held events", |r| r.st.stats.events_seen >= 4);
+        assert_eq!(r.volume("ch-1"), 0.9);
+        assert!(r.st.stats.events_covered >= 2, "{:#?}", r.st.stats);
+    }
+
+    #[test]
+    fn a_reread_started_before_an_edit_does_not_overwrite_it() {
+        let mut r = Rig::new(song(1, 0, 0));
+        r.settle();
+        r.fe.hold_replies(Some("mixer.get_state"));
+        r.st.full_resync("test");
+        r.frames(2); // the mixer read is out, its reply held (it shows volume 1.0)
+        r.send(Change::ChannelVolume { channel: "ch-1".into(), volume: 0.4 });
+        r.frames(3); // reply and echo: the edit is in the engine's state
+        assert_eq!(r.volume("ch-1"), 0.4);
+        r.fe.release_replies();
+        for _ in 0..5 {
+            r.frame();
+            assert_eq!(r.volume("ch-1"), 0.4, "the stale read must never show");
+        }
+        r.settle();
+        assert!(r.st.stats.reads_rechecked >= 1, "{:#?}", r.st.stats);
+    }
+
+    #[test]
+    fn duplicate_stale_and_foreign_session_events() {
+        let mut r = Rig::new(song(1, 0, 0));
+        r.settle();
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "A"})).unwrap();
+        r.frames(2);
+        let seq = r.fe.seq();
+        let session = r.fe.project(); // keep borrowck simple
+        let _ = session;
+        let dup = json!({"event": "project_changed", "command": "track.rename", "args": {"track": "trk-1", "name": "STALE"}, "kind": "edit", "seq": seq, "session": format!("fake-session-{}", std::process::id()), "source": "command"});
+        r.fe.inject(&dup.to_string());
+        let older = json!({"event": "project_changed", "command": "track.rename", "args": {"track": "trk-1", "name": "OLDER"}, "kind": "edit", "seq": seq - 1, "session": format!("fake-session-{}", std::process::id()), "source": "command"});
+        r.fe.inject(&older.to_string());
+        r.frames(3);
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "A");
+        assert!(r.st.stats.events_duplicate >= 2);
+        // Another engine session: everything is reread.
+        let resyncs = r.st.stats.full_resyncs;
+        r.fe.new_session("another-instance");
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "B"})).unwrap();
+        r.settle();
+        assert_eq!(r.st.stats.full_resyncs, resyncs + 1);
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "B");
+    }
+
+    #[test]
+    fn a_reconnect_rereads_and_converges() {
+        let mut r = Rig::new(song(2, 2, 3));
+        r.settle();
+        r.fe.hold_replies(Some("track.rename"));
+        r.send(Change::TrackName { track: "trk-1".into(), name: "in flight".into() });
+        r.frames(2);
+        r.fe.drop_connections();
+        r.fe.release_replies();
+        // While we are away another client edits.
+        r.fe.apply("clip.delete", json!({"clip": r.fe.project().clips[0].id.clone()})).unwrap();
+        r.fe.apply("track.rename", json!({"track": "trk-2", "name": "while away"})).unwrap();
+        r.until("reconnected", |r| r.s.generation() >= 2 && r.s.status().is_ready());
+        r.settle();
+        assert_eq!(r.st.view().track("trk-2").unwrap().name, "while away");
+        let n = r.st.take_notices();
+        assert!(n.iter().any(|n| n.contains("unanswered")), "{n:?}");
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, r.fe.project().tracks[0].name, "whatever the engine kept");
+    }
+
+    #[test]
+    fn events_overflow_resubscribes_and_rereads() {
+        let mut r = Rig::new(song(2, 1, 1));
+        r.settle();
+        r.fe.overflow();
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "missed"})).unwrap(); // no subscriber gets this
+        r.until("the new subscription", |r| r.s.subscriptions() == 2);
+        r.settle();
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "missed");
+        assert!(r.st.stats.full_resyncs >= 1);
+        assert_eq!(r.fe.count("events.subscribe"), 2);
+        // Events flow again on the new subscription.
+        r.fe.apply("track.rename", json!({"track": "trk-2", "name": "after"})).unwrap();
+        r.frames(2);
+        assert_eq!(r.st.view().track("trk-2").unwrap().name, "after");
+    }
+
+    #[test]
+    fn malformed_lines_are_counted_and_never_panic() {
+        let mut r = Rig::new(song(1, 1, 1));
+        r.settle();
+        for bad in ["not json at all", "[1,2,3]", r#"{"id":"seven","ok":true}"#, r#"{"id":5}"#, r#"{"event":"project_changed","command":"track.rename","args":{}}"#, r#"{"event":"project_changed","command":"track.rename","args":{"track":7},"seq":"x"}"#] {
+            r.fe.inject(bad);
+        }
+        r.frames(3);
+        r.fe.apply("track.rename", json!({"track": "trk-1", "name": "still fine"})).unwrap();
+        r.settle();
+        let c = r.conn().counters();
+        assert!(c.malformed >= 3, "{c:?}");
+        assert!(r.st.stats.malformed_events >= 2, "{:#?}", r.st.stats);
+        assert_eq!(r.st.view().track("trk-1").unwrap().name, "still fine");
+    }
+
+    #[test]
+    fn a_protocol_mismatch_is_a_status_not_a_crash() {
+        let mut r = Rig::with(song(1, 0, 0), FakeConfig { proto: 2, ..Default::default() });
+        r.frames(5);
+        let Status::Disconnected { reason } = r.s.status().clone() else { panic!("{:?}", r.s.status()) };
+        assert!(reason.contains("protocol 2"), "{reason}");
+        assert_eq!(r.st.phase(), Phase::Empty);
+        assert!(r.st.view().tracks.is_empty());
+    }
+
+    #[test]
+    fn a_flood_of_events_is_one_bounded_resync() {
+        let mut r = Rig::new(song(8, 2, 4));
+        r.settle();
+        let reads = r.st.stats.reads_sent;
+        // 20,000 edits from another client while this one is not reading: more than every bound.
+        let clip = r.fe.project().clips[0].id.clone();
+        for i in 0..20_000 {
+            if i % 2 == 0 {
+                r.fe.apply("track.rename", json!({"track": "trk-1", "name": format!("n{i}")})).unwrap();
+            } else {
+                r.fe.apply("clip.move", json!({"clip": clip, "position": i % 1000})).unwrap();
+            }
+        }
+        let t0 = Instant::now();
+        r.settle();
+        let c = r.conn();
+        assert!(c.dropped_events() > 0, "the connection's bound dropped the oldest");
+        assert!(r.st.stats.gaps >= 1 && r.st.stats.full_resyncs >= 1);
+        let spent = r.st.stats.reads_sent - reads;
+        assert!(spent < 200, "one resync, not a reread per event: {spent} reads");
+        assert!(r.st.stats.peak_reads_in_flight <= 32 && r.st.stats.peak_dirty <= 64, "{:#?}", r.st.stats);
+        eprintln!("flood: settled in {:?}, {spent} reads, {} frames", t0.elapsed(), r.frames);
+        // Streamed edits across frames coalesce: at most one clips read per frame for that track.
+        let before = r.st.stats.reads_sent;
+        let frames0 = r.frames;
+        for i in 0..200 {
+            r.fe.apply("clip.move", json!({"clip": clip, "position": i})).unwrap();
+            if i % 10 == 0 {
+                r.frame();
+            }
+        }
+        r.settle();
+        let per_frame = (r.st.stats.reads_sent - before) as f64 / (r.frames - frames0) as f64;
+        assert!(per_frame <= 1.0, "{per_frame} reads per frame");
+    }
+}

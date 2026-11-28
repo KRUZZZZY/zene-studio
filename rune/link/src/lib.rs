@@ -32,12 +32,13 @@ pub mod process;
 pub mod proto;
 pub mod runtime;
 pub mod session;
+pub mod store;
 pub mod status;
 pub mod transport;
 
-pub use conn::{Completion, ConnOptions, Connection};
+pub use conn::{Completion, ConnOptions, Connection, Counters};
 pub use error::LinkError;
 pub use plog::ProtocolLog;
 pub use process::{EngineSpec, ExitInfo};
-pub use session::{ExitCheck, ExitChoice, ExitOutcome, ProjectInfo, Session, SessionOptions};
+pub use session::{ExitCheck, ExitChoice, ExitOutcome, ProjectInfo, Session, SessionOptions, Subscription};
 pub use status::Status;

@@ -133,6 +133,17 @@ pub enum ExitOutcome {
     LeftRunning { pid: u32 },
 }
 
+/// An event subscription, as the engine's `events.subscribe` reply described it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subscription {
+    /// 1 for the first subscription of this session, then counting up.
+    pub number: u64,
+    /// The engine's event sequence number when it began: every later event has a larger one.
+    pub seq: Option<i64>,
+    /// The engine instance's session id; events carry it, and a different one means another instance.
+    pub session: String,
+}
+
 /// How the latest `Ready` came about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyKind {
@@ -186,7 +197,13 @@ pub struct Session {
     last_seq: Option<i64>,
     /// The engine's event sequence number when the subscription began (from its reply).
     sub_seq: Arc<Mutex<Option<i64>>>,
+    /// The current subscription as its reply described it: (seq at subscribe, engine session id).
+    subscription: Arc<Mutex<Option<Subscription>>>,
+    /// Subscriptions made on this session so far (a new one follows every Ready and every overflow).
+    subscriptions: u64,
     events: VecDeque<Value>,
+    /// Events this session had to drop because the front end did not take them (bounded queue).
+    events_dropped: u64,
     notices: Vec<String>,
     stopping: bool,
 }
@@ -259,7 +276,10 @@ impl Session {
             poll_pending: false,
             last_seq: None,
             sub_seq: Arc::new(Mutex::new(None)),
+            subscription: Arc::new(Mutex::new(None)),
+            subscriptions: 0,
             events: VecDeque::new(),
+            events_dropped: 0,
             notices: Vec::new(),
             stopping: false,
         }
@@ -324,6 +344,19 @@ impl Session {
     /// Events from the engine since the last call, for the front end's model (Q050-507).
     pub fn take_events(&mut self) -> Vec<Value> {
         self.events.drain(..).collect()
+    }
+    /// The current event subscription, once its reply arrived.
+    pub fn subscription(&self) -> Option<Subscription> {
+        self.subscription.lock().unwrap().clone()
+    }
+    /// How many subscriptions were made (each Ready and each `events_overflow` makes a new one).
+    pub fn subscriptions(&self) -> u64 {
+        self.subscriptions
+    }
+    /// Events lost before the front end took them: on the connection (its bounded queue) plus in
+    /// this session's own bounded queue. Any growth means the front end must reread.
+    pub fn events_dropped(&self) -> u64 {
+        self.events_dropped + self.conn.as_ref().map_or(0, |c| c.dropped_events())
     }
 
     // ---- driving ------------------------------------------------------------------------------
@@ -501,23 +534,38 @@ impl Session {
         };
         self.restarting = false;
         self.ever_ready_this_process = true;
-        self.last_seq = None;
-        *self.sub_seq.lock().unwrap() = None;
-        if let Some(c) = &self.conn {
-            if self.opts.subscribe_events {
-                let log = self.log.clone();
-                let sub_seq = self.sub_seq.clone();
-                let _ = c.send_with("events.subscribe", json!({"queue_limit": 4096}), move |r| match r {
-                    Ok(v) => *sub_seq.lock().unwrap() = v["seq"].as_i64(),
-                    Err(e) => log.note(format!("events.subscribe refused: {e} (unsaved-change tracking falls back to the engine's modified flag)")),
-                });
-            }
-        }
+        self.subscribe();
         self.request_state();
         self.phase = Phase::Ready { last_poll: Instant::now() };
         let version = self.ping.as_ref().map(|p| p.version.clone()).unwrap_or_default();
         let pid = if self.is_supervised() { self.pid() } else { None };
         self.set_status(Status::Ready { pid, version });
+    }
+
+    /// Subscribe this connection to `project_changed` events (on every Ready and after an overflow
+    /// ended the previous subscription). The front end rereads after it, so no change falls between.
+    fn subscribe(&mut self) {
+        self.last_seq = None;
+        *self.sub_seq.lock().unwrap() = None;
+        *self.subscription.lock().unwrap() = None;
+        let Some(c) = &self.conn else { return };
+        if !self.opts.subscribe_events {
+            return;
+        }
+        let log = self.log.clone();
+        let sub_seq = self.sub_seq.clone();
+        let sub = self.subscription.clone();
+        let n = self.subscriptions + 1;
+        let sent = c.send_with("events.subscribe", json!({"queue_limit": 4096}), move |r| match r {
+            Ok(v) => {
+                *sub_seq.lock().unwrap() = v["seq"].as_i64();
+                *sub.lock().unwrap() = Some(Subscription { number: n, seq: v["seq"].as_i64(), session: v["session"].as_str().unwrap_or("").to_string() });
+            }
+            Err(e) => log.note(format!("events.subscribe refused: {e} (unsaved-change tracking falls back to the engine's modified flag)")),
+        });
+        if sent.is_ok() {
+            self.subscriptions = n;
+        }
     }
 
     fn step_ready(&mut self, last_poll: Instant) {
@@ -560,7 +608,14 @@ impl Session {
             self.last_seq = *self.sub_seq.lock().unwrap();
         }
         let mut info = self.project.lock().unwrap();
+        let mut overflowed = false;
         for ev in &evs {
+            if ev["event"] == "events_overflow" {
+                // The engine ended the subscription: anything could have changed since first_missed_seq.
+                info.changed_since_save = true;
+                overflowed = true;
+                continue;
+            }
             if ev["event"] != "project_changed" {
                 continue;
             }
@@ -586,8 +641,13 @@ impl Session {
         for ev in evs {
             if self.events.len() >= MAX_EVENTS_KEPT {
                 self.events.pop_front();
+                self.events_dropped += 1;
             }
             self.events.push_back(ev);
+        }
+        if overflowed {
+            self.log.note("events_overflow: the engine ended the subscription; subscribing again (the front end rereads)");
+            self.subscribe();
         }
     }
 

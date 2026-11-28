@@ -82,6 +82,23 @@ struct State {
     closed: Option<String>,
     last_write: Instant,
     last_read: Instant,
+    counters: Counters,
+}
+
+/// What crossed the wire on one connection (Q050-507 measurements and the malformed-line rule:
+/// a line that is not the protocol is counted and logged, never a panic).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub lines_out: u64,
+    pub bytes_out: u64,
+    pub lines_in: u64,
+    pub bytes_in: u64,
+    pub replies: u64,
+    pub events: u64,
+    /// Lines that were not JSON objects of the protocol's shape.
+    pub malformed: u64,
+    /// Replies naming no request of ours (`id:-1`, or an id nothing waits for).
+    pub orphans: u64,
 }
 
 struct Inner {
@@ -122,7 +139,7 @@ impl Connection {
         let inner = Arc::new(Inner {
             writer: Mutex::new(stream),
             shutter,
-            state: Mutex::new(State { next: 0, pending: HashMap::new(), completions: VecDeque::new(), events: VecDeque::new(), dropped_events: 0, closed: None, last_write: now, last_read: now }),
+            state: Mutex::new(State { next: 0, pending: HashMap::new(), completions: VecDeque::new(), events: VecDeque::new(), dropped_events: 0, closed: None, last_write: now, last_read: now, counters: Counters::default() }),
             wake: Condvar::new(),
             opts,
         });
@@ -178,6 +195,11 @@ impl Connection {
             id
         };
         let line = proto::encode(id, cmd, &args);
+        {
+            let mut st = self.inner.state.lock().unwrap();
+            st.counters.lines_out += 1;
+            st.counters.bytes_out += line.len() as u64;
+        }
         self.inner.opts.log.push(Dir::Out, String::from_utf8_lossy(&line[..line.len() - 1]).into_owned());
         let res = {
             let mut w = self.inner.writer.lock().unwrap();
@@ -219,6 +241,17 @@ impl Connection {
 
     pub fn dropped_events(&self) -> u64 {
         self.inner.state.lock().unwrap().dropped_events
+    }
+
+    /// Lines and bytes each way, replies, events, malformed lines and orphan replies so far.
+    pub fn counters(&self) -> Counters {
+        self.inner.state.lock().unwrap().counters
+    }
+
+    /// The id the next request will get (every request sent after this call has an id at least
+    /// this large; ids only grow on one connection).
+    pub fn next_id(&self) -> u64 {
+        self.inner.state.lock().unwrap().next + 1
     }
 
     /// How long since anything arrived from the engine.
@@ -286,11 +319,25 @@ fn read_loop(inner: Arc<Inner>, stream: Box<dyn Stream>) {
             Ok(_) => {}
             Err(e) => break format!("reading failed: {e}"),
         }
-        inner.state.lock().unwrap().last_read = Instant::now();
+        {
+            let mut st = inner.state.lock().unwrap();
+            st.last_read = Instant::now();
+            st.counters.lines_in += 1;
+            st.counters.bytes_in += line.len() as u64;
+        }
         inner.opts.log.push(Dir::In, line.trim_end().to_string());
         match proto::decode(&line) {
             Incoming::Reply { id, result } => {
-                let Some(p) = inner.state.lock().unwrap().pending.remove(&id) else {
+                let p = {
+                    let mut st = inner.state.lock().unwrap();
+                    st.counters.replies += 1;
+                    let p = st.pending.remove(&id);
+                    if p.is_none() {
+                        st.counters.orphans += 1;
+                    }
+                    p
+                };
+                let Some(p) = p else {
                     inner.opts.log.note(format!("reply to id {id}, which nothing is waiting for (timed out or unknown)"));
                     continue;
                 };
@@ -299,6 +346,7 @@ fn read_loop(inner: Arc<Inner>, stream: Box<dyn Stream>) {
             }
             Incoming::Event(v) => {
                 let mut st = inner.state.lock().unwrap();
+                st.counters.events += 1;
                 if st.events.len() >= inner.opts.max_events {
                     st.events.pop_front();
                     st.dropped_events += 1;
@@ -307,8 +355,14 @@ fn read_loop(inner: Arc<Inner>, stream: Box<dyn Stream>) {
                 drop(st);
                 inner.wake.notify_all();
             }
-            Incoming::Orphan { id, error } => inner.opts.log.note(format!("reply with id {id} names no request: {error:?}")),
-            Incoming::Malformed(m) => inner.opts.log.note(format!("not protocol: {m}")),
+            Incoming::Orphan { id, error } => {
+                inner.state.lock().unwrap().counters.orphans += 1;
+                inner.opts.log.note(format!("reply with id {id} names no request: {error:?}"));
+            }
+            Incoming::Malformed(m) => {
+                inner.state.lock().unwrap().counters.malformed += 1;
+                inner.opts.log.note(format!("not protocol: {m}"));
+            }
         }
     };
     close_with(&inner, why);

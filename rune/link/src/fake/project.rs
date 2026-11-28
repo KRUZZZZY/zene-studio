@@ -1,0 +1,363 @@
+//! The fake engine's project: tracks, mixer channels, clips, notes, tempo and an undo journal,
+//! with the commands the store and the UI use, answered in the real engine's shapes (measured on
+//! the engine 2026-11-28; see `store/model.rs`). Ids come from one counter like the engine's
+//! (`trk-1`, `clip-7`, `note-12`); channels count on their own (`ch-0` is the master).
+//!
+//! Where the link depends on an engine quirk, the fake copies it: `transport.set_tempo` does not
+//! set `modified`; `transport.set_tempo` takes whole BPM. It is a fixture, not a model of the
+//! engine: the real-engine tests are the evidence.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FTrack {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub channel: Option<String>,
+    pub muted: bool,
+    pub soloed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FChannel {
+    pub id: String,
+    pub name: String,
+    pub master: bool,
+    pub volume: f64,
+    pub pan: f64,
+    pub muted: bool,
+    pub soloed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FClip {
+    pub id: String,
+    pub track: String,
+    pub start: i64,
+    pub length: i64,
+    pub name: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FNote {
+    pub id: String,
+    pub clip: String,
+    pub position: i64,
+    pub length: i64,
+    pub key: i64,
+    pub velocity: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FProject {
+    pub file: Option<PathBuf>,
+    pub modified: bool,
+    pub tempo: i64,
+    pub tracks: Vec<FTrack>,
+    pub channels: Vec<FChannel>,
+    pub clips: Vec<FClip>,
+    pub notes: Vec<FNote>,
+    pub playing: bool,
+    pub position: i64,
+    next: u64,
+    next_ch: u64,
+}
+
+pub type Reply = Result<Value, (&'static str, String)>;
+
+fn arg_str<'a>(a: &'a Value, k: &str) -> Result<&'a str, (&'static str, String)> {
+    a[k].as_str().ok_or(("invalid_args", format!("'{k}' is required")))
+}
+
+fn not_found(what: &str, id: &str) -> (&'static str, String) {
+    ("not_found", format!("no {what} '{id}'"))
+}
+
+impl FProject {
+    /// A project of instrument tracks, each on a mixer channel of its own, and the master.
+    pub fn with_tracks(names: &[String], tempo: i64) -> FProject {
+        let mut p = FProject { tempo, next: 1, next_ch: 1, ..Default::default() };
+        p.channels.push(FChannel { id: "ch-0".into(), name: "Master".into(), master: true, volume: 1.0, pan: 0.0, muted: false, soloed: false });
+        for n in names {
+            p.add_track("instrument", n);
+        }
+        p
+    }
+
+    fn id(&mut self, prefix: &str) -> String {
+        let n = self.next;
+        self.next += 1;
+        format!("{prefix}-{n}")
+    }
+
+    fn add_channel(&mut self, name: &str) -> String {
+        let id = format!("ch-{}", self.next_ch);
+        self.next_ch += 1;
+        self.channels.push(FChannel { id: id.clone(), name: name.into(), master: false, volume: 1.0, pan: 0.0, muted: false, soloed: false });
+        id
+    }
+
+    fn add_track(&mut self, kind: &str, name: &str) -> String {
+        let id = self.id("trk");
+        let channel = matches!(kind, "instrument" | "sample").then(|| self.add_channel(name));
+        self.tracks.push(FTrack { id: id.clone(), name: name.into(), kind: kind.into(), channel, muted: false, soloed: false });
+        id
+    }
+
+    pub fn track_names(&self) -> Vec<String> {
+        self.tracks.iter().map(|t| t.name.clone()).collect()
+    }
+
+    pub fn load(path: &Path) -> std::io::Result<FProject> {
+        let v = super::load_project(path)?;
+        let names: Vec<String> = v["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+        let mut p = FProject::with_tracks(&names, v["tempo"].as_i64().unwrap_or(120));
+        p.file = Some(path.to_path_buf());
+        Ok(p)
+    }
+
+    pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
+        std::fs::write(path, json!({"tracks": self.track_names(), "tempo": self.tempo}).to_string())?;
+        self.file = Some(path.to_path_buf());
+        self.modified = false;
+        Ok(())
+    }
+
+    fn track_json(&self, t: &FTrack, i: usize) -> Value {
+        json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed,
+               "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()})
+    }
+
+    fn clip_json(c: &FClip) -> Value {
+        json!({"clip": c.id, "kind": c.kind, "length": c.length, "name": c.name, "start": c.start, "track": c.track})
+    }
+
+    fn note_json(n: &FNote) -> Value {
+        json!({"note": n.note_id(), "key": n.key, "position": n.position, "length": n.length, "velocity": n.velocity})
+    }
+
+    fn track_mut(&mut self, id: &str) -> Result<&mut FTrack, (&'static str, String)> {
+        self.tracks.iter_mut().find(|t| t.id == id).ok_or_else(|| not_found("track", id))
+    }
+    fn channel_mut(&mut self, id: &str) -> Result<&mut FChannel, (&'static str, String)> {
+        self.channels.iter_mut().find(|c| c.id == id).ok_or_else(|| not_found("channel", id))
+    }
+    fn clip_mut(&mut self, id: &str) -> Result<&mut FClip, (&'static str, String)> {
+        self.clips.iter_mut().find(|c| c.id == id).ok_or_else(|| not_found("clip", id))
+    }
+
+    fn new_note(&mut self, clip: &str, n: &Value) -> FNote {
+        FNote { id: self.id("note"), clip: clip.into(), position: n["position"].as_i64().unwrap_or(0), length: n["length"].as_i64().unwrap_or(12).max(1), key: n["key"].as_i64().unwrap_or(60), velocity: n["velocity"].as_i64().unwrap_or(100) }
+    }
+
+    /// Answer a read-only command, or `None` if `cmd` is not one.
+    pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        Some(Ok(match cmd {
+            "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len(), "playing": self.playing}),
+            "transport.get_state" => json!({"playing": self.playing, "position_ticks": self.position, "tempo": self.tempo, "paused": false}),
+            "track.overview" | "track.list" => json!({"count": self.tracks.len(), "tracks": self.tracks.iter().enumerate().map(|(i, t)| self.track_json(t, i)).collect::<Vec<_>>()}),
+            "mixer.get_state" => {
+                let ch: Vec<Value> = self.channels.iter().enumerate().map(|(i, c)| {
+                    let sends = if c.master { json!([]) } else { json!([{"to": "ch-0", "amount": 1.0}]) };
+                    json!({"id": c.id, "index": i, "name": c.name, "is_master": c.master, "is_bus": false, "volume": c.volume, "pan": c.pan, "muted": c.muted, "soloed": c.soloed, "sends": sends})
+                }).collect();
+                json!({"channels": ch, "count": ch.len()})
+            }
+            "mixer.strip_get" => json!({"meters": {"rms_left": 0.0, "rms_right": 0.0}}),
+            "clip.list" => {
+                let t = args["track"].as_str().unwrap_or("");
+                if !self.tracks.iter().any(|x| x.id == t) {
+                    return Some(Err(not_found("track", t)));
+                }
+                let clips: Vec<Value> = self.clips.iter().filter(|c| c.track == t).map(FProject::clip_json).collect();
+                json!({"count": clips.len(), "clips": clips})
+            }
+            "note.list" => {
+                let c = args["clip"].as_str().unwrap_or("");
+                if !self.clips.iter().any(|x| x.id == c) {
+                    return Some(Err(not_found("clip", c)));
+                }
+                let mut notes: Vec<&FNote> = self.notes.iter().filter(|n| n.clip == c).collect();
+                notes.sort_by_key(|n| (n.position, n.key));
+                json!({"clip": c, "count": notes.len(), "notes": notes.into_iter().map(FProject::note_json).collect::<Vec<_>>()})
+            }
+            "arrangement.modes" if args.get("overlap").is_none() => json!({"overlap": "trim"}),
+            "browser.query" => json!({"items": []}),
+            _ => return None,
+        }))
+    }
+
+    /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
+    pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        let modifies = cmd != "transport.set_tempo";
+        let r = match cmd {
+            "track.add" => {
+                let kind = a["type"].as_str().unwrap_or("instrument");
+                let id = self.add_track(kind, a["name"].as_str().unwrap_or("Track"));
+                let t = self.tracks.last().unwrap();
+                json!({"id": id, "track": id, "channel": t.channel.clone().unwrap_or_default(), "name": t.name, "type": t.kind})
+            }
+            "track.remove" => {
+                let t = arg_str(a, "track")?.to_string();
+                self.track_mut(&t)?;
+                self.tracks.retain(|x| x.id != t);
+                let gone: Vec<String> = self.clips.iter().filter(|c| c.track == t).map(|c| c.id.clone()).collect();
+                self.clips.retain(|c| c.track != t);
+                self.notes.retain(|n| !gone.contains(&n.clip));
+                json!({"removed": t})
+            }
+            "track.rename" => {
+                let name = arg_str(a, "name")?.to_string();
+                self.track_mut(arg_str(a, "track")?)?.name = name.clone();
+                json!({"track": a["track"], "name": name})
+            }
+            "track.set_mute" => {
+                let m = a["muted"].as_bool().unwrap_or(false);
+                self.track_mut(arg_str(a, "track")?)?.muted = m;
+                json!({"track": a["track"], "muted": m})
+            }
+            "track.set_solo" => {
+                let s = a["solo"].as_bool().unwrap_or(false);
+                self.track_mut(arg_str(a, "track")?)?.soloed = s;
+                json!({"track": a["track"], "soloed": s})
+            }
+            "mixer.add_channel" => json!({"channel": self.add_channel("Channel"), "index": self.channels.len() - 1}),
+            "mixer.rename_channel" => {
+                let name = arg_str(a, "name")?.to_string();
+                self.channel_mut(arg_str(a, "channel")?)?.name = name.clone();
+                json!({"channel": a["channel"], "name": name})
+            }
+            "mixer.set_volume" => {
+                let v = a["volume"].as_f64().ok_or(("invalid_args", "'volume' is required".to_string()))?.clamp(0.0, 2.0);
+                self.channel_mut(arg_str(a, "channel")?)?.volume = v;
+                json!({"channel": a["channel"], "volume": v})
+            }
+            "mixer.set_pan" => {
+                let v = a["pan"].as_f64().ok_or(("invalid_args", "'pan' is required".to_string()))?.clamp(-1.0, 1.0);
+                self.channel_mut(arg_str(a, "channel")?)?.pan = v;
+                json!({"channel": a["channel"], "pan": v})
+            }
+            "mixer.set_many" => {
+                for ch in a["channels"].as_array().into_iter().flatten().filter_map(|c| c.as_str()) {
+                    let c = self.channel_mut(ch)?;
+                    if let Some(m) = a["muted"].as_bool() { c.muted = m; }
+                    if let Some(s) = a["soloed"].as_bool() { c.soloed = s; }
+                }
+                json!({"ok": true})
+            }
+            "transport.set_tempo" => {
+                // As the real engine: the tempo changes, `modified` stays as it was. Whole BPM only.
+                let bpm = a["bpm"].as_i64().ok_or(("invalid_args", "'bpm' must be an integer".to_string()))?;
+                self.tempo = bpm.clamp(10, 999);
+                json!({"tempo": self.tempo})
+            }
+            "clip.add" => {
+                let t = arg_str(a, "track")?.to_string();
+                if !self.tracks.iter().any(|x| x.id == t) {
+                    return Err(not_found("track", &t));
+                }
+                let id = self.id("clip");
+                let c = FClip { id: id.clone(), track: t, start: a["position"].as_i64().unwrap_or(0), length: a["length"].as_i64().unwrap_or(192).max(1), name: a["name"].as_str().unwrap_or("").into(), kind: "midi".into() };
+                let mut r = FProject::clip_json(&c);
+                r["id"] = json!(id);
+                r["position"] = json!(c.start);
+                r["gain_db"] = json!(0);
+                r["muted"] = json!(false);
+                self.clips.push(c);
+                r
+            }
+            "clip.move" => {
+                let p = a["position"].as_i64().unwrap_or(0).max(0);
+                self.clip_mut(arg_str(a, "clip")?)?.start = p;
+                json!({"clip": a["clip"], "position": p})
+            }
+            "clip.resize" => {
+                let l = a["length"].as_i64().unwrap_or(1).max(1);
+                self.clip_mut(arg_str(a, "clip")?)?.length = l;
+                json!({"clip": a["clip"], "length": l})
+            }
+            "clip.trim" => {
+                let s = a["start"].as_i64().unwrap_or(0);
+                let c = self.clip_mut(arg_str(a, "clip")?)?;
+                let end = c.start + c.length;
+                c.start = s.min(end - 1);
+                c.length = end - c.start;
+                json!({"clip": a["clip"], "start": c.start, "length": c.length})
+            }
+            "clip.delete" => {
+                let c = arg_str(a, "clip")?.to_string();
+                self.clip_mut(&c)?;
+                self.clips.retain(|x| x.id != c);
+                self.notes.retain(|n| n.clip != c);
+                json!({"deleted": c})
+            }
+            "clip.set_mute" | "clip.set_gain" => {
+                self.clip_mut(arg_str(a, "clip")?)?;
+                json!({"clip": a["clip"]})
+            }
+            "note.add" => {
+                let c = arg_str(a, "clip")?.to_string();
+                self.clip_mut(&c)?;
+                let n = self.new_note(&c, a);
+                let id = n.note_id();
+                self.notes.push(n);
+                json!({"clip": c, "id": id, "note": id})
+            }
+            "note.add_many" => {
+                let c = arg_str(a, "clip")?.to_string();
+                self.clip_mut(&c)?;
+                let mut ids = Vec::new();
+                for n in a["notes"].as_array().into_iter().flatten() {
+                    let n = self.new_note(&c, n);
+                    ids.push(n.note_id());
+                    self.notes.push(n);
+                }
+                json!({"clip": c, "added": ids.len(), "notes": ids})
+            }
+            "note.edit" => {
+                let c = arg_str(a, "clip")?.to_string();
+                let mut edited = Vec::new();
+                for e in a["edits"].as_array().into_iter().flatten() {
+                    let id = e["note"].as_str().unwrap_or("");
+                    let n = self.notes.iter_mut().find(|n| n.clip == c && n.id == id).ok_or_else(|| not_found("note", id))?;
+                    if let Some(v) = e["position"].as_i64() { n.position = v; }
+                    if let Some(v) = e["length"].as_i64() { n.length = v.max(1); }
+                    if let Some(v) = e["key"].as_i64() { n.key = v; }
+                    if let Some(v) = e["velocity"].as_i64() { n.velocity = v; }
+                    edited.push(id.to_string());
+                }
+                json!({"clip": c, "edited": edited.len(), "notes": edited})
+            }
+            "note.remove" | "note.remove_many" => {
+                let c = arg_str(a, "clip")?.to_string();
+                let ids: Vec<String> = match a["note"].as_str() {
+                    Some(n) => vec![n.to_string()],
+                    None => a["notes"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect(),
+                };
+                self.notes.retain(|n| !(n.clip == c && ids.contains(&n.id)));
+                json!({"clip": c, "removed": ids.len()})
+            }
+            "arrangement.modes" => json!({"overlap": a["overlap"]}),
+            _ => return Ok(None),
+        };
+        if modifies {
+            self.modified = true;
+        }
+        Ok(Some(r))
+    }
+}
+
+impl FNote {
+    pub fn note_id(&self) -> String {
+        self.id.clone()
+    }
+}
+
+/// Commands that change the project and so are journalled and announced.
+pub fn is_edit(cmd: &str) -> bool {
+    !matches!(cmd, "arrangement.modes")
+}
