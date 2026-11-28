@@ -133,7 +133,8 @@ all because `lizard` is absent from this box.
    return an empty id" cleanup for both a missing clip and an unnamed clip, `:76` is reachable only with a loaded file,
    and commit `1794ab5d15` that introduced it is an ancestor of HEAD (`git merge-base --is-ancestor` EXIT 0). The
    pre-fix body in the same file's history is the finding verbatim.
-6. **Gates.** Six of the eight gates pass directly; `feature_check.py` cannot run because the lane guard refuses the
+6. **Gates.** Seven of the eight gates pass directly (the six simple gates and the file-length ratchet, exit 0);
+   `feature_check.py` cannot run because the lane guard refuses the
    base-baseline checkout in `qwen/gate-baselines/tree` (`gates-1.log`), and the complexity gate cannot run because
    `lizard` is not installed on this box. Both are environment limits, reported here rather than worked around; the
    `submit_check.py` row `gates (feature_check.py)` therefore stays FAIL.
