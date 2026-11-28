@@ -152,6 +152,45 @@ wrote to its own private /tmp do not exist on the host, so I re-ran all eight my
 I wrote the diagnosis, the fix and the regression test myself (about 60 lines across one header and one
 test file, with the files already open). Briefing Sonnet would have cost about as much as writing them.
 
+## Self-check
+
+- **The test fails with the product change reverted and passes with it.** Yes. `git apply -R logs/fix.patch`
+  gave EXIT=0, the rebuild EXIT=0, and `./ClapNoteQueueTest resetWithAPushInFlightKeepsTheRing` EXIT=1
+  (`Actual (delivered[0].key): 62, Expected 61`, logs/09-test-reverted.log). `git apply logs/fix.patch` gave
+  EXIT=0, the rebuild EXIT=0, and the same test EXIT=0 (`Totals: 3 passed, 0 failed`,
+  logs/11-test-reapplied.log). `fix.patch` holds only the `reset()` change and the `prepare()` comment; the
+  seam and the test were staged beforehand, so the reverted build still compiles the test.
+- **The test is deterministic.** It has no threads, sleeps or timing. The seam is
+  `friend struct NoteQueueTestAccess` (`ClapNoteQueue.h`), defined in the test. It calls the private
+  `claim()` and `publish()` halves of a push one at a time, so `reset()` runs between them at the exact
+  point the concurrent case would hit, every run.
+- **The fix is at the cause and complete.** The cause is `reset()` writing producer-owned state (cell
+  sequences and `m_enqueue`). The fix is in `reset()` itself, so every caller is covered:
+  - Its only caller is `HostedPlugin::prepare()` (`ClapHostLifecycle.cpp:86`; an fff search for
+    `noteQueue.reset` finds only that line).
+  - `prepare()` runs from the `ClapInstrument` and `ClapEffect` constructors (before a play handle exists)
+    and from `ClapInstrument::reprepare()` and `ClapEffect::reprepare()`, both under `requestChangeInModel()`.
+    So the remaining "consumer excluded" precondition holds at every call site.
+  - Producers: every `push()` goes through `HostedPlugin::pushNote` (`ClapHostNotes.cpp:126-145`; its callers
+    are setNoteOn/Off/Choke/Expression/ParamMod). Their behaviour is unchanged.
+  - Sibling: the VST3 ring (`plugins/Vst3Effect/Vst3Host.cpp:574-577`) already quiesces its producers
+    before `midiQueue.reset()`, so nothing changes there.
+  - The rest of the Clap test family passes: `ctest -R Clap`, 9/9, EXIT=0 (logs/07-ctest-clap-green.log).
+- **No collateral damage.** The note queue is runtime-only and never saved, so project loading cannot change.
+  The visible effect of `reset()` is the same as before: everything queued before it is gone (including
+  deferred releases; the existing `resetForgetsDeferredRelease` still passes), and pushes are accepted
+  afterwards. The one new behaviour is that an event pushed during the reset is delivered instead of
+  corrupting the ring.
+  - The new bound (`kResetDrainBound`) limits only the main-thread drain loop and rejects nothing. If a
+    producer outran it, the leftover events would simply be delivered.
+  - Nothing new runs on the audio thread: `push()` and `pop()` are unchanged in behaviour, and the
+    `claim()`/`publish()` split is the same instructions inlined.
+- **ALREADY-FIXED or FALSE-POSITIVE.** Not applicable. The verdict is FIXED (REAL; evidence in "Decision" above).
+- **Gates (the feature_check.py row).** FAIL, and this lane cannot fix it. The script's own baseline
+  `git checkout` is refused by the bunny-guard (logs/12 and 13, exit status 97). Every gate it wraps was run
+  on its own: six simple gates EXIT=0, file-length EXIT=0, and complexity EXIT=2 only because lizard is not
+  installed (logs/20). The hand count above gives every new function a CCN of 5 or less.
+
 ## Other findings
 
 - `feature_check.py` cannot complete in this lane. Its baseline step runs
