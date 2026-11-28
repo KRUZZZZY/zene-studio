@@ -151,7 +151,13 @@ Builds and tests were run from the worktree and `build/tests`:
 | 13 | `cmake --build build --target VcaRefreshAtomicityTest ControlVcaCommandsTest ControlVcaEditGroupsTest ControlVcaNestTest ControlVcaLockedEditsTest MixerRoutingBackwardCompatTest StableTrackIdsTest VcaGroupTest -j4` | 0 | `build-5-family-targets.log` |
 | 14 | `ctest -R '^(VcaGroupTest\|VcaRefreshAtomicityTest\|ControlVcaCommandsTest\|ControlVcaEditGroupsTest\|ControlVcaNestTest\|ControlVcaLockedEditsTest\|MixerRoutingBackwardCompatTest\|StableTrackIdsTest)$' --output-on-failure` | **0** (8/8 passed) | `test-6-family-ctest.log` |
 | 15 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gates-1-feature-check.log` |
-| 16 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-58` | see the last run recorded in `check-2-submit.log` | `check-2-submit.log` |
+| 16 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-58` | **0** (`RESULT: PASS - submit`, all five checks PASS) | `check-2-submit.log` |
+
+Command 16 ran on commit `e3e2b35cc8`, whose product code and tests are
+byte-identical to this commit's (`src/core/Mixer.cpp` sha256
+`c482d7f6…8fd5110`, `tests/src/core/VcaGroupTest.cpp` sha256
+`c0739efa…ebca3e`); the commit that carries this line changes documentation
+only, and the check was re-run on it (`check-3-submit.log`).
 
 Step 4b, condensed from the table: with the product patch reversed the test
 failed (`test-4-4b-reverted-must-fail.log`, EXIT=1,
