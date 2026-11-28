@@ -250,13 +250,22 @@ RESULT: PASS
   is why the gain stayed finite, not why the handler was correct.
 
 ? Sibling commands in the command files you changed - confirm each is consistent with your fix (or say why it is not affected).
+  The check lists the `browser.*` group because `browser.preview_output` is registered in the changed
+  file. None of them (`browser.browse`, `browser.categories`, `browser.category.clear`,
+  `browser.category.set`, `browser.collection_remove`, `browser.collection_run`,
+  `browser.collection_save`, `browser.collections`, `browser.history`, `browser.history_go`,
+  `browser.index_query`, `browser.index_status`, `browser.load`, `browser.peaks`,
+  `browser.peaks_start`) parses `trim_db` or `dim_db`, calls `controlroom::setState`, or shares code with
+  `monitor.control_room`: they are separate files in the browser command group, and the only browser
+  command in the changed file, `browser.preview_output`, takes a channel id and writes a preference, no
+  number.
   Within `src/core/ControlCommandsMixerMeters.cpp`: `monitor.control_room` is the fixed one;
   `mixer.send_meters` and `mixer.eq_compare` are read-only reporters with no dB write (`send_meters` only
-  formats levels); `browser.preview_output` resolves a channel id and writes a preference, no number;
-  `mixer.crossfader` clamps `position` the same NaN-through way (`:143`), which is a real but separate
-  exposure listed under "Other findings" - it is not part of this finding, and changing another command's
-  contract here would need its own regression and undo review. The `mixer.*` group's dB writers live
-  elsewhere and use the shared idiom: `mixer.set_strip` refuses non-finite values
+  formats levels); `browser.preview_output` as above; `mixer.crossfader` clamps `position` the same
+  NaN-through way (`:143`), which is a real but separate exposure listed under "Other findings" - it is
+  not part of this finding, and changing another command's contract here would need its own regression
+  and undo review. The `mixer.*` group's dB writers live elsewhere and use the shared idiom:
+  `mixer.set_strip` refuses non-finite values
   (`src/core/ControlCommandsMixerStrip.cpp:237-248`, `:293-297`).
 
 ## Other findings
