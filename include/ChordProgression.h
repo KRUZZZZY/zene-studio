@@ -181,8 +181,8 @@ LMMS_EXPORT bool generateNotes(const Request& request, std::vector<NoteSpec>* ou
  *  octave, and the lowest tone is then the third or the fifth. The default -1
  *  means "the lowest tone", which is where a root-position chord's root sits -
  *  and that is exactly what the chord track's write verb hands in, its keys
- *  being built from the event's own root. A voicing that pushed the root past
- *  the MIDI range has no root left to hold, and it says so with -1. */
+ *  being built from the event's own root. If an inversion would push the root
+ *  past the MIDI range, the progression holds its original key instead. */
 LMMS_EXPORT void layOutChord(const std::vector<int>& keys, tick_t pos, tick_t room,
 	Pattern pattern, int velocity, std::vector<NoteSpec>* out, int rootKey = -1);
 

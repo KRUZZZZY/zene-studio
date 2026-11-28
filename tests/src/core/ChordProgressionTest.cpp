@@ -491,6 +491,28 @@ private slots:
 		QVERIFY2(inverted > 0, "no seed drew an inversion, so a held keys[0] was never the bug");
 	}
 
+	void anInversionAtTheTopOfTheKeyboardStillHoldsTheRoot()
+	{
+		Request request;
+		request.octave = 9;
+		request.steps = 1;
+		request.stepTicks = 96;
+		request.pattern = Pattern::Broken;
+		request.variation = 1.0f;
+		request.seed = 0;
+		std::vector<ChordStep> chords;
+		std::vector<NoteSpec> notes;
+		QString error;
+		QVERIFY2(chordsFor(request, &chords, &error), qPrintable(error));
+		QCOMPARE(chords.front().rootKey, 120);
+		QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(notes.size()), 3);
+		QCOMPARE(notes.front().key, 120);
+		QVERIFY(notes.front().length > notes.back().length);
+		QCOMPARE(notes[1].key, 124);
+		QCOMPARE(notes[2].key, 127);
+	}
+
 	//! layOutChord is the ONE definition both generators use, so it is asserted
 	//! on its own: no note ever runs past the room it is given.
 	void layOutChordRespectsItsRoom()

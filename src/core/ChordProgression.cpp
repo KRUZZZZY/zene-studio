@@ -127,8 +127,8 @@ void drawVariation(const Request& request, const ChordStep& step, int* inversion
 //! MIDI range is dropped rather than piled onto the top key. \a root is the
 //! chord's root in root position and \a rootKey receives the key it sounds at in
 //! the voicing returned - the inversion lifts the root with the tones below it,
-//! so it is either where it started or an octave above - or -1 when the voicing
-//! dropped it.
+//! so it is either where it started or an octave above. If the voicing dropped
+//! it, the original root remains available to hold.
 std::vector<int> voicedKeys(const std::vector<int>& keys, int root, int inversion, int* rootKey)
 {
 	std::vector<int> voices = keys;
@@ -149,7 +149,7 @@ std::vector<int> voicedKeys(const std::vector<int>& keys, int root, int inversio
 		{
 			*rootKey = root + 12;
 		}
-		else { *rootKey = -1; }
+		else { *rootKey = root; }
 	}
 	return voices;
 }
@@ -196,7 +196,8 @@ void layOutArpeggio(const std::vector<int>& keys, tick_t pos, tick_t span, bool 
 void layOutBroken(const std::vector<int>& keys, int held, tick_t pos, tick_t span, int velocity,
 	std::vector<NoteSpec>* out)
 {
-	const tick_t slot = std::max<tick_t>(1, span / static_cast<tick_t>(keys.size()));
+	const bool heldInKeys = std::find(keys.begin(), keys.end(), held) != keys.end();
+	const tick_t slot = std::max<tick_t>(1, span / static_cast<tick_t>(keys.size() + !heldInKeys));
 	appendNote(out, held, pos, span, pos, span, velocity);
 	// ONE occurrence of the held tone is skipped - the one it already sounds in -
 	// so a chord that happens to spell the same key twice keeps both its slots,
