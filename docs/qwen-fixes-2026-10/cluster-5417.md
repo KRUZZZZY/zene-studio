@@ -31,3 +31,21 @@ I did not run it against the old code (it predates this branch's history), so "f
 No product code changed.
 
 Delegation: Haiku ran the build and the ctest runs (one start); I checked the verbose log for the test's PASS line myself.
+
+## Gates
+
+`python3 .../feature_check.py <worktree> > logs/gates-1.log 2>&1` EXIT=1. It did not produce a table: the script's baseline step runs
+`git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...`, and bunny-guard refused it ("not allowed in a Bunny lane").
+This is a tooling refusal, not a gate failure. I did not work around it. No product file changed, so no complexity, length or registration item can be new.
+
+## Self-check
+
+- Regression test fails with the product change reverted and passes with it: not run. There is no product change to revert; the fix predates this branch's work (a91d7317ce, an ancestor of HEAD). The existing test passes with the code as it stands (ctest EXIT=0, `logs/test-1.log`). Its fixture asserts that one-rate arithmetic differs by more than 1000 frames (`FreezeRegionRepairTest.cpp:317`), so the constant-rate form would fail the check at `:349`. That is reasoning, not a run.
+- Deterministic: yes. The test uses fixed ticks (24, 48, 96, 120), a fixed tempo event and an explicit `renderNextPeriod()`. One `QTest::qWait(130)` at `:338` is in the test's playback helper; it is existing code that I did not touch and did not judge.
+- Cause and siblings: `playFrozenTake` maps both `sourceIn` (`Track.cpp:1605`) and `sourceOut` (`:1613`) through `frozenTakeSourceFrame`. The render side uses the same `BounceInPlace::framesBetweenTicks` (`BounceInPlace.cpp:389-391`). Callers of `playFrozenTake` are `InstrumentTrack.cpp:945` and `SampleTrack.cpp:160`; both go through the one function.
+- Collateral damage: none, since I changed no code.
+- Verdict evidence: `src/core/Track.cpp:1605`, `src/core/Track.cpp:1544-1549`, `src/core/BounceInPlace.cpp:331-340`.
+
+## Other findings
+
+None.
