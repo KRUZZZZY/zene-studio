@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T19:47:42Z",
+  "captured_at": "2026-11-28T22:29:12Z",
   "commands": [
     {
       "args_schema": {
@@ -9194,6 +9194,12 @@
           "audio": {
             "type": "object"
           },
+          "editors": {
+            "type": "boolean"
+          },
+          "editors_reason": {
+            "type": "string"
+          },
           "engine_ready": {
             "type": "boolean"
           },
@@ -11251,7 +11257,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Subscribe THIS connection to the instance's ordered project-change events. After the reply, every project change from any client, a script or the interface arrives on this connection as an unsolicited line {\"event\":\"project_changed\",\"subscription\",\"session\",\"seq\",\"source\":\"command\"|\"journal\",\"kind\":\"edit\"|\"undo\"|\"redo\"|\"project_replaced\",\"command\",\"args\"} with no 'id', seq strictly increasing. 'seq' in this reply is the current position: compare it with the last seq you saw (and 'session' with the last session) to learn whether you missed anything while away; events are not replayed, so after any gap reread the project, after subscribing so no change falls between. Delivery is bounded by 'queue_limit' events (default 256, at most 4096) and 1 MiB per subscriber: a client that falls behind gets what was queued, then one {\"event\":\"events_overflow\",...} line naming first_missed_seq, and the subscription ends - subscribe again, then reread the project. A connection holds one subscription; a second is refused 'busy'. A subscribed idle connection is not retired by the idle timeout. Runtime state only: never saved in a project. Over the MCP bridge the lines are skipped, because a bridge call has no way to receive them.",
+      "description": "Subscribe THIS connection to the instance's ordered project-change events. After the reply, every project change from any client, a script or the interface arrives on this connection as an unsolicited line {\"event\":\"project_changed\",\"subscription\",\"session\",\"seq\",\"source\":\"command\"|\"journal\",\"kind\":\"edit\"|\"undo\"|\"redo\"|\"project_replaced\",\"command\",\"args\"} with no 'id', seq strictly increasing. 'seq' in this reply is the current position: compare it with the last seq you saw (and 'session' with the last session) to learn whether you missed anything while away; events are not replayed, so after any gap reread the project, after subscribing so no change falls between. Delivery is bounded by 'queue_limit' events (default 256, at most 4096) and 1 MiB per subscriber: a client that falls behind gets what was queued, then one {\"event\":\"events_overflow\",...} line naming first_missed_seq, and the subscription ends - subscribe again, then reread the project. Q050-522: interface events arrive on the same connection in order - {\"event\":\"plugin_editor\",\"kind\":\"opened\"|\"closed\",\"reason\",\"target\",\"plugin\",\"window\",...} when a plug-in editor window opens or closes - with NO 'seq' (their 'project_seq' is the project position they follow), so project seqs stay consecutive; a client that does not know an event name skips the line. A connection holds one subscription; a second is refused 'busy'. A subscribed idle connection is not retired by the idle timeout. Runtime state only: never saved in a project. Over the MCP bridge the lines are skipped, because a bridge call has no way to receive them.",
       "group": "events",
       "id": "events.subscribe",
       "mutating": false,
@@ -21995,7 +22001,83 @@
     {
       "args_schema": {
         "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Read-only (Q050-522): every plug-in editor window open in this process - 'editors', each {target, plugin, name (the window title), window (its native id), parent (the window it is transient for, or null), on_top} in the order they opened - with 'window_system' (x11, windows, cocoa; the Qt platform when editors cannot embed there; none in a process with no GUI application) and 'editors_available', false with the 'reason' when plugin.editor_open cannot open a window here (a headless instance, zene --engine without --editors or without a display, native Wayland). An editor the user closed from its own window is gone from the list at once, and a subscribed connection gets a plugin_editor event for it (reason 'window'). Answers on a headless instance too. Interface state: nothing is saved.",
+      "group": "plugin",
+      "id": "plugin.editor_get_state",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
         "properties": {
+          "editors": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "chain": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "on_top": {
+                  "type": "boolean"
+                },
+                "parent": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "plugin": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "window": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "editors_available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "window_system": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "on_top": {
+            "type": "boolean"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ]
+          },
           "plugin": {
             "type": "string"
           },
@@ -22009,7 +22091,7 @@
         ],
         "type": "object"
       },
-      "description": "Open a device's OWN editor - the plug-in's interface, not the host's generic knob view (which stays) - in a window of its own. 'target' is the track or channel (trk-<n>/ch-<n>) and 'plugin' the device on it (fx-<n>, or 'inst' for a track's instrument), as plugin.param_set names them. VST3 and CLAP plug-ins whose editor embeds in this platform's window (X11, a Windows HWND, a macOS NSView) open; a plug-in with no editor, one that cannot embed on this platform (the refusal names the platform and the window API), or one that can only float, refuses with the reason. On Linux editors embed only in X11 windows: on a Wayland desktop Zene runs through XWayland, and natively on Wayland (QT_QPA_PLATFORM=wayland, no XWayland) every editor refuses ('requires') with the reason. An editor already open is brought forward. Needs a display; interface state, not project state: nothing is saved or journalled.",
+      "description": "Open a device's OWN editor - the plug-in's interface, not the host's generic knob view (which stays) - in a window of its own. 'target' is the track or channel (trk-<n>/ch-<n>) and 'plugin' the device on it (fx-<n>, or 'inst' for a track's instrument), as plugin.param_set names them. VST3 and CLAP plug-ins whose editor embeds in this platform's window (X11, a Windows HWND, a macOS NSView) open; a plug-in with no editor, one that cannot embed on this platform (the refusal names the platform and the window API), or one that can only float, refuses with the reason. On Linux editors embed only in X11 windows: on a Wayland desktop Zene runs through XWayland, and natively on Wayland (QT_QPA_PLATFORM=wayland, no XWayland) every editor refuses ('requires') with the reason. An editor already open is brought forward. Optional placement (Q050-522), for a front end in another process: 'parent' is a top-level window of that process by its native id on this engine's window system - on X11 the window id, as an integer or a string (\"0x1a00007\", decimal, or with the window system named: \"x11:0x1a00007\") - and the editor becomes a dialog-type window transient for it before it is shown, so the window manager keeps it above that window (focus still moves both ways); a parent that is not a window on this display is refused 'not_found', a window system with no such relation (anything but X11 today) 'requires'. 'on_top' keeps the editor above every window instead, the fallback where no parent can be given (a native-Wayland front end, macOS). With either, the reply adds 'window' (the editor's native id), 'parent', 'on_top' and 'window_system', and an editor already open with another placement is closed and reopened with this one. Without them the call is what it always was. Events: a subscribed connection receives {\"event\":\"plugin_editor\",\"kind\":\"opened\"|\"closed\",\"reason\",...} (events.subscribe). Needs a display (serve mode: zene --engine --editors); interface state, not project state: nothing is saved or journalled.",
       "group": "plugin",
       "id": "plugin.editor_open",
       "mutating": false,
@@ -22022,13 +22104,31 @@
           "name": {
             "type": "string"
           },
+          "on_top": {
+            "type": "boolean"
+          },
           "open": {
             "type": "boolean"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "plugin": {
             "type": "string"
           },
           "target": {
+            "type": "string"
+          },
+          "window": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "window_system": {
             "type": "string"
           }
         },
@@ -42893,23 +42993,23 @@
       }
     }
   ],
-  "count": 947,
+  "count": 948,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/build/zene",
-    "binary_bytes": 37172360,
-    "binary_sha256": "a185bb66185bea4806aae55dba2f80000c314f4ce8d295e553e694c5dd0ca7a6",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/tools/zene-pa-agentctl",
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
+    "binary_bytes": 37238504,
+    "binary_sha256": "aa3f09ca4acf8a7b9dbef197531d645f6bb61bdaa3d7c9c5bb670df45a801156",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-7li_630j/zene.sock",
-    "version": "0.4.0-alpha.8807+4d3fec5"
+    "source_socket": "/tmp/zctl-run-lpd88hxp/zene.sock",
+    "version": "0.4.0-alpha.8818+fac498f"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 947,
-    "ids_sha256": "661e83546112d4aa8e22b5428cce322b5bdfd187f2719325d22e0b9d8f16c717"
+    "id_count": 948,
+    "ids_sha256": "508dfb35064332bd7f201bed8ab3b66cf39607e1d0e584baa7c96c0182821429"
   }
 }
