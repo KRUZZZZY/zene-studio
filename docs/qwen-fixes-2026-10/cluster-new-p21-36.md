@@ -110,7 +110,7 @@ no 4b reverse/forward applies.
 | normal | full recall then `control.undo` restores mute and the send level (`ProjectStateTest.cpp:122-127`) | PASS (`logs/test-2-slot.log`, EXIT 0) |
 | failure | unknown snapshot -> NotFound, unknown part -> InvalidArgs (`:129-132`) | PASS (same run) |
 | exhaustion | the 64-snapshot store cap (`src/core/MixerSnapshots.cpp:206`, `include/MixerSnapshots.h:76`) is not on the undo path and is unchanged | not touched |
-| reconfiguration | partial recall (`parts:["volume"]`, `:114-120`) then undo: the undo applies the all-parts capture, whose untouched parts hold the very values still live, so nothing else changes | reasoned from `capture`/`apply` symmetry (`MixerSnapshots.cpp:66-81`, `:219-240`); the mutation run exercises an all-parts write |
+| reconfiguration | partial recall (`parts:["volume"]`, `:114-120`) then undo: the undo applies the all-parts capture, whose untouched parts hold the very values still live, so nothing else changes | reasoned from `capture`/`apply` symmetry (`MixerSnapshots.cpp:66-81`, `:219-240`); the unmodified-tree run (`logs/test-2-slot.log`) exercises the all-parts undo write |
 | audio thread | undo runs on the control thread; `applySends` takes `Engine::audioEngine()->requestChangesGuard()` (`src/core/MixerSnapshots.cpp:96`); nothing added here allocates, locks, waits or logs | no code added |
 | platform | C++20 empty-list aggregate initialisation with default member initializers, standard on GCC/Clang/MSVC; no platform-specific code | compile proof above ran with the project's GCC flags |
 
@@ -177,6 +177,8 @@ wrapper from printing its table.
   `preFader` is a plain field with no model (`src/core/MixerSnapshots.cpp:92-95`, written at `:105`), while the other
   parts are journalled models restored by the same step's checkpoints. `ProjectStateTest` asserts that a RECALL
   restores the tap (`tests/src/core/ProjectStateTest.cpp:427-439`) but no test asserts that an UNDO of a recall
-  restores it. It does (the all-true `Parts{}` writes it), and no fix is needed here; a future test could pin it.
+  restores it. It does by code - `applySends` writes the captured tap (`src/core/MixerSnapshots.cpp:105`) and
+  the step's actions run after its object restore (`src/core/ProjectJournal.cpp:156-168`) - so no fix is needed
+  here; a future test could pin the behaviour.
 - `docs/qwen-fixes-2026-10/cluster-new-p21-35.md` is a near-identical finding against the same line and reaches
   the same FALSE-POSITIVE verdict. This report is independent: its evidence, commands and logs are its own.
