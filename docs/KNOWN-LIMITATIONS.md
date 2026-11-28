@@ -267,6 +267,27 @@ library to work.
   button in `src/gui/Lv2ViewBase.cpp` sits behind `if (false)`), so there is no UI to send `ui:scaleFactor` to, and no
   LV2 UI fixture exists. Proved offscreen against the in-tree VST3 fixture only; no third-party editor has
   been zoomed on a real display.
+- *(Added 2026-11-28, Q050-522.)* **Editors parented to a front end's window: X11 only.** `plugin.editor_open`'s
+  `parent` makes the editor a transient of another process's window on X11 (and so on XWayland, where both windows are
+  X11 clients), proved on a headless Xvnc and under a headless KWin with Xwayland against the in-tree CLAP and VST3
+  fixtures (`ControlPluginEditorParentX11`, `ControlPluginEditorParentKWin`). Not done: **openbox** (not installed on
+  the build machine; Phase 0 measured it with an outside helper); a **native-Wayland front end** (it has no X11 window id,
+  and no toolkit here speaks xdg-foreign across to an XWayland client - `on_top` is the fallback, above every
+  application, not just the front end); **Windows** (a `parent` is refused `requires`; Qt's transient parent should map to
+  an owned HWND, `SetWindowLongPtr(GWLP_HWNDPARENT)`, which also attaches the two processes' input queues - to be measured
+  on Windows, Q050-524); **macOS** (there is no cross-process child window: `-[NSWindow addChildWindow:ordered:]` takes
+  windows of the same process only, so the engine cannot parent its editor to the front end's window; `on_top` raises
+  the window level above every application, and ordering the editor above the front end on each activation is a
+  possible later design). Also unverified: HiDPI and fractional scaling of a parented editor, a real GPU, a person's
+  clicks (activation was the window manager's EWMH request), GNOME/mutter, Qt 5 (the foreign window's existence check
+  reads the geometry Qt 6 reflects from the X server; Qt 5's xcb plug-in is expected to do the same, unbuilt here), and
+  third-party plug-ins on this build (the in-tree fixtures' editors are minimal test views).
+- *(Added 2026-11-28, Q050-522.)* **Plug-in editors in serve mode need `--editors` and an X display.** `zene --engine
+  --editors` constructs a QApplication with no window but the editors where an X server answers on `DISPLAY`; anywhere
+  else (no display, offscreen, native Wayland, `-platform` given) it starts core-only and says why on stderr and in
+  `control.ping`. The editor window carries the plug-in's own view only - not the application's host header (bypass,
+  A/B, presets), which the front end replaces. Windows and macOS take the QApplication unconditionally with `--editors`
+  (unverified, Q050-524).
 - *(Added 2026-10-27, Q050-502.)* **Plug-in editors on a Wayland desktop run through XWayland.** Both formats' editors
   embed only in X11 windows (VST3 `kPlatformTypeX11EmbedWindowID`, CLAP `CLAP_WINDOW_API_X11`). On Qt's native
   `wayland` platform a widget's window id is not an X11 window: measured in a nested KWin session, a heap pointer that

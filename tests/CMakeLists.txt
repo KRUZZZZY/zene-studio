@@ -9021,6 +9021,52 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			TIMEOUT 600
 		)
 	endif()
+	# Q050-522 (Rune E6): where plug-in editors can open, with no display at all - control.ping's editors field,
+	# plugin.editor_get_state on a headless instance, `--engine --editors` falling back to core-only (offscreen, and
+	# with no DISPLAY) and saying why, `--editors` without `--engine` refused.
+	if(NOT WIN32)
+		add_test(NAME ControlPluginEditorState
+			COMMAND ${PYTHON3_EXECUTABLE}
+				${CMAKE_CURRENT_SOURCE_DIR}/control-plugin-editor-state.py
+				$<TARGET_FILE:zene>
+		)
+		set_tests_properties(ControlPluginEditorState PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 600
+		)
+	endif()
+	# Q050-522 (Rune E6): the Phase 0 S4 acceptance, automated - plug-in editors parented to a window of another
+	# process (the test's own), made by the engine itself (Qt::Dialog + fromWinId + setTransientParent), on a PRIVATE
+	# X display the script starts and stops itself and refuses any other: Xvnc with no window manager (what the engine
+	# writes, both close paths, on_top, dead parents, the closed event, editor state) and headless KWin + Xwayland
+	# (stay-above with the parent active, focus both ways, the negative control without a parent). The application
+	# and `zene --engine --editors`, the in-tree CLAP and VST3 fixtures. SKIP (77) where Xvnc, kwin_wayland or
+	# python-xlib is missing - never a pass without running. RUN_SERIAL: stacking and focus settle in real time.
+	if(NOT WIN32 AND NOT APPLE AND TARGET clap-test-gain AND TARGET vst3-test-instrument AND TARGET clapeffect
+		AND TARGET vst3instrument)
+		get_filename_component(Q050_522_VST3_FIXTURE_DIR "${LMMS_VST3_TEST_BUNDLE_DIR}" DIRECTORY)
+		foreach(session_name xvnc kwin)
+			if(session_name STREQUAL "xvnc")
+				set(session_test ControlPluginEditorParentX11)
+			else()
+				set(session_test ControlPluginEditorParentKWin)
+			endif()
+			add_test(NAME ${session_test}
+				COMMAND ${PYTHON3_EXECUTABLE}
+					${CMAKE_CURRENT_SOURCE_DIR}/control-plugin-editor-parent.py
+					$<TARGET_FILE:zene>
+					$<TARGET_FILE_DIR:clap-test-gain>
+					${Q050_522_VST3_FIXTURE_DIR}
+					--session ${session_name}
+			)
+			set_tests_properties(${session_test} PROPERTIES
+				ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+				TIMEOUT 1200
+				SKIP_RETURN_CODE 77
+				RUN_SERIAL TRUE
+			)
+		endforeach()
+	endif()
 	# Q050-518 (Rune E2): long commands and other connections. While one connection's render.render
 	# runs, a second connection's telemetry is answered (many answers inside the render, p99 under
 	# 20 ms); the render is a task, cancellable; its reply and its refusals are what they were; one
