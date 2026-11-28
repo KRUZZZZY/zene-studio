@@ -198,7 +198,9 @@ code of `feature_check.py`, and the script cannot finish in this lane:
   /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout ...' is not allowed in a Bunny lane
   (AGENTS.md rules 1, 2, 11, 12)` (`gate-1-feature-check.log`);
 - the cache entry that would short-circuit that step cannot be supplied either: writing it fails with
-  `read-only file system` (same log, EXIT=1).
+  `read-only file system` (same log, EXIT=1), and `touch .write-probe` in that directory answers
+  `touch: cannot touch '.write-probe': Read-only file system` because the whole
+  `/home/kruzzzzy/.local/share/zene-bunny-fix` tree is bind-mounted `ro` for this session.
 
 I did not work around it: the three ways out would be editing the gate script, writing into its shared cache, or
 pointing its base at another commit, and each of those changes a gate rather than a product behaviour. What was
