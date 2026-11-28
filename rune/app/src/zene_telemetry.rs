@@ -32,6 +32,9 @@ pub struct Telemetry {
     pub tempo: f64,
     /// Channel id -> post-fader RMS (max of left and right), linear.
     pub levels: Vec<(String, f32)>,
+    /// Channel id -> held pre-fader peak (max of left and right, linear, since the last clear) and
+    /// the latched clip light (Q050-511).
+    pub held: Vec<(String, f32, bool)>,
     /// When the read that produced this sample was sent, and when its answer arrived.
     pub sent_at: Option<Instant>,
     pub at: Option<Instant>,
@@ -61,6 +64,18 @@ fn transport_fields(tr: &Value, t: &mut Telemetry) {
     t.tempo = tr["tempo"].as_f64().unwrap_or(120.0);
 }
 
+/// Every channel's held pre-fader peak and clip light from a `mixer.meters` channel list.
+fn held(list: &Value) -> Vec<(String, f32, bool)> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let p = c["pre_peak_left"].as_f64().unwrap_or(0.0).max(c["pre_peak_right"].as_f64().unwrap_or(0.0));
+            Some((c["channel"].as_str()?.to_string(), p as f32, c["clipped"].as_bool().unwrap_or(false)))
+        })
+        .collect()
+}
+
 /// `mixer.meters`: one round trip for every channel and the transport.
 pub struct MeterRead;
 
@@ -79,6 +94,7 @@ impl TelemetrySource for MeterRead {
                 Some((id.to_string(), l as f32))
             })
             .collect();
+        t.held = held(&v["channels"]);
         Ok(t)
     }
     fn requests_per_read(&self, _channels: usize) -> usize {
@@ -103,6 +119,8 @@ impl TelemetrySource for PerStripPoll {
                 let m = &m["meters"];
                 let l = m["rms_left"].as_f64().unwrap_or(0.0).max(m["rms_right"].as_f64().unwrap_or(0.0));
                 t.levels.push((ch.clone(), l as f32));
+                let p = m["pre_peak_left"].as_f64().unwrap_or(0.0).max(m["pre_peak_right"].as_f64().unwrap_or(0.0));
+                t.held.push((ch.clone(), p as f32, m["clipped"].as_bool().unwrap_or(false)));
             }
         }
         Ok(t)

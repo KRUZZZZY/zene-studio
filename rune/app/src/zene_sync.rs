@@ -33,6 +33,9 @@ pub struct Sync<'a> {
     pub sent_log: &'a mut Vec<(u64, Change)>,
     pub sent: usize,
     pub deferred: usize,
+    /// A gesture streams faders and pans: at most one request in flight per control; a newer value
+    /// waits (the shadow keeps the old one, so the newest is offered next frame) instead of queuing.
+    pub coalesce: bool,
 }
 
 impl Sync<'_> {
@@ -124,11 +127,14 @@ impl Sync<'_> {
                 }
                 None => {}
                 Some(o) if o != t => {
+                    let t = &self.streamed(o, t);
                     if !self.track_fields(o, t) {
                         if let Some(x) = next.track_mut(t.id) {
                             *x = o.clone();
                         }
                         self.deferred += 1;
+                    } else if let Some(x) = next.track_mut(t.id) {
+                        *x = t.clone();
                     }
                 }
                 Some(_) => {}
@@ -145,6 +151,22 @@ impl Sync<'_> {
                 self.deferred += 1;
             }
         }
+    }
+
+    /// `t` with a streamed volume or pan held back while that control's previous request is still
+    /// unanswered (S2: faders stream; one request in flight per control, the newest value wins).
+    fn streamed(&mut self, o: &Track, t: &Track) -> Track {
+        let mut t = t.clone();
+        let Some(ch) = self.maps.channel(t.id).filter(|_| self.coalesce) else { return t };
+        if o.volume_db != t.volume_db && self.store.pending(|c| matches!(c, Change::ChannelVolume { channel, .. } if channel == ch)) {
+            t.volume_db = o.volume_db;
+            self.deferred += 1;
+        }
+        if o.pan != t.pan && self.store.pending(|c| matches!(c, Change::ChannelPan { channel, .. } if channel == ch)) {
+            t.pan = o.pan;
+            self.deferred += 1;
+        }
+        t
     }
 
     /// The changed fields of one track or strip; false if it must wait.

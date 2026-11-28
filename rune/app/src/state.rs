@@ -219,6 +219,12 @@ pub struct App {
     pub clip_start_edit: TextEdit,
     /// Where a ruler drag would seek: drawn at once, sent once at the drag's end.
     pub seek_preview: Option<i64>,
+    /// Typed entry for the selected strip's volume (dB) and pan (Q050-511).
+    pub vol_edit: TextEdit,
+    pub pan_edit: TextEdit,
+    /// The chain (engine target) whose effect picker is open, and the device whose parameters show.
+    pub fx_picker: Option<String>,
+    pub fx_open: Option<(String, String)>,
 
     pub hint: &'static str,
     pub status: String,
@@ -316,6 +322,10 @@ impl App {
             loop_end_edit: TextEdit::new(""),
             clip_start_edit: TextEdit::new(""),
             seek_preview: None,
+            vol_edit: TextEdit::new(""),
+            pan_edit: TextEdit::new(""),
+            fx_picker: None,
+            fx_open: None,
             hint: "",
             status: String::new(),
             exit_prompt: None,
@@ -712,14 +722,20 @@ impl App {
             Selection::Clips(v) if v.len() == 1 => self.project.clip(v[0]).map_or(String::new(), |c| bar_beat(c.start)),
             _ => String::new(),
         };
+        let strip = match &self.sel {
+            Selection::Track(id) => self.project.track(*id).filter(|t| t.strip),
+            _ => None,
+        };
         let want = [
             rule.text(self.project.tempo),
             lp.map_or(String::new(), |l| bar_beat(l.start)),
             lp.map_or(String::new(), |l| bar_beat(l.end)),
             clip_start,
+            strip.map_or(String::new(), |t| crate::mixer::volume_entry_text(t.volume_db)),
+            strip.map_or(String::new(), |t| pan_text(t.pan)),
         ];
         let mut changed = false;
-        for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit, &mut self.clip_start_edit].into_iter().zip(want) {
+        for (e, w) in [&mut self.tempo_edit, &mut self.loop_start_edit, &mut self.loop_end_edit, &mut self.clip_start_edit, &mut self.vol_edit, &mut self.pan_edit].into_iter().zip(want) {
             if !e.focused && e.text != w {
                 *e = TextEdit::new(w);
                 changed = true;

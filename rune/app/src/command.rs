@@ -78,6 +78,28 @@ pub enum Command {
     ToggleMute,
     ToggleSolo,
     SetTrackColor(TrackId, usize),
+    // the engine's mixer and devices (Q050-511); targets and devices are engine ids from the
+    // engine's mixer facts (`Engine::mixer_view`), never built by the UI
+    /// Give a track on the master (or a shared channel) a mixer channel of its own.
+    OwnChannel(TrackId),
+    AddChannel,
+    /// Remove the channel a bus strip controls (its tracks go to the master).
+    RemoveChannel(TrackId),
+    /// The track feeds this channel (an engine id; the master included).
+    RouteTrack { track: TrackId, channel: String },
+    /// The previous (-1) or next (1) channel in the mixer's list.
+    RouteTrackStep(TrackId, i32),
+    /// Clear every channel's clip light and held peak (meter state: no undo step).
+    ClearClips,
+    InsertEffect { target: String, device: String },
+    RemoveEffect { target: String, plugin: String },
+    BypassEffect { target: String, plugin: String, bypass: bool },
+    MoveEffect { target: String, plugin: String, position: usize },
+    SetParam { target: String, plugin: String, index: i64, value: f64 },
+    /// Open the effect picker for a chain (`None` closes it).
+    EffectPicker(Option<String>),
+    /// Show (or hide, `None`) one device's parameters: (target, device).
+    ShowDevice(Option<(String, String)>),
     // notes
     OpenPianoRoll(ClipId),
     AddNote { clip: ClipId, start: i64, len: i64, pitch: u8, vel: u8 },
@@ -252,6 +274,8 @@ pub static ACTIONS: &[Action] = &[
     act("transport.tempo_down", "Tempo -1", M::Transport, None, "Lower the tempo by 1 bpm", C::NudgeTempo(-1.0)),
     div(act("track.toggle_mute", "Mute Track", M::Transport, key('m'), "Mute or unmute the selected track", C::ToggleMute)),
     act("track.toggle_solo", "Solo Track", M::Transport, key('s'), "Solo or unsolo the selected track", C::ToggleSolo),
+    div(act("mixer.add_channel", "Add Mixer Channel", M::Transport, None, "Add an empty mixer channel (a bus to route tracks into). One undo step", C::AddChannel)),
+    act("mixer.clear_clips", "Clear Clip Lights", M::Transport, None, "Clear every channel's clip light and held peak. Meter state, not an edit: nothing to undo", C::ClearClips),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
@@ -289,6 +313,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
     let n = |i: usize| -> Result<i64, String> {
         args.get(i).ok_or(format!("{id}: missing argument {}", i + 1))?.parse::<i64>().map_err(|e| format!("{id}: {e}"))
     };
+    let s = |i: usize| -> Result<String, String> { args.get(i).map(|a| a.to_string()).ok_or(format!("{id}: missing argument {}", i + 1)) };
     let f = |i: usize| -> Result<f32, String> {
         args.get(i).ok_or(format!("{id}: missing argument {}", i + 1))?.parse::<f32>().map_err(|e| format!("{id}: {e}"))
     };
@@ -321,6 +346,14 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "note.velocity_set" => C::SetVelocity { clip: n(0)? as u32, note: n(1)? as u32, vel: n(2)? as u8 },
         "window.note_editor_set" => C::OpenPianoRoll(n(0)? as u32),
         "browser.search" => C::LibSearch(rest.trim().to_string()),
+        "mixer.own_channel" => C::OwnChannel(n(0)? as u32),
+        "mixer.remove_channel" => C::RemoveChannel(n(0)? as u32),
+        "track.set_mixer_channel" => C::RouteTrack { track: n(0)? as u32, channel: args.get(1).ok_or(format!("{id}: missing argument 2"))?.to_string() },
+        "plugin.load" => C::InsertEffect { target: s(0)?, device: s(1)? },
+        "plugin.unload" => C::RemoveEffect { target: s(0)?, plugin: s(1)? },
+        "plugin.bypass" => C::BypassEffect { target: s(0)?, plugin: s(1)?, bypass: n(2)? != 0 },
+        "plugin.move" => C::MoveEffect { target: s(0)?, plugin: s(1)?, position: n(2)?.max(0) as usize },
+        "plugin.param_set" => C::SetParam { target: s(0)?, plugin: s(1)?, index: n(2)?, value: f(3)? as f64 },
         "browser.kind" => C::LibKind(match rest.trim() {
             "instruments" => Some(crate::library::LibKind::Instrument),
             "audio" => Some(crate::library::LibKind::Audio),
@@ -669,6 +702,9 @@ impl App {
             C::SetTrackColor(id, color) => self.edit("Change track colour", |p| {
                 if let Some(t) = p.track_mut(id) { t.color = color; }
             }),
+            C::OwnChannel(_) | C::AddChannel | C::RemoveChannel(_) | C::RouteTrack { .. } | C::RouteTrackStep(..) | C::ClearClips
+            | C::InsertEffect { .. } | C::RemoveEffect { .. } | C::BypassEffect { .. } | C::MoveEffect { .. } | C::SetParam { .. }
+            | C::EffectPicker(_) | C::ShowDevice(_) => self.run_mixer(command),
             C::OpenPianoRoll(id) => {
                 let Some(c) = self.project.clip(id).filter(|c| c.is_midi()) else {
                     self.status = "The piano roll edits MIDI clips. Audio clips have no notes".into();

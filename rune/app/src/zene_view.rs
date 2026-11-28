@@ -127,7 +127,8 @@ pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
             color: id as usize % 8,
             volume_db: ch.map_or(0.0, |c| gain_to_db(c.volume)),
             pan: ch.map_or(0.0, |c| c.pan as f32),
-            mute: t.muted,
+            // The track's own mute: one silenced by another's solo shows that apart (Q050-511).
+            mute: t.own_mute(),
             solo: t.soloed,
             output,
             source: t.instrument.clone(),
