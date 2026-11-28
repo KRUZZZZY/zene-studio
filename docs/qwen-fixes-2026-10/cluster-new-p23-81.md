@@ -15,3 +15,8 @@ Only code reading with the fff tools (grep `getInstrumentTrackWindow`; read rang
 - Verdict backed by file:line evidence above (no product code changed, so no gates apply to a fix).
 
 Delegation: none. The job was a read-only verdict on two short functions, so writing a request would have cost more than doing it. No build or test run was needed.
+- Regression test fails without / passes with the fix: not applicable, no fix and no test (FALSE-POSITIVE). No exit codes exist to report.
+- Deterministic test: not applicable, no test was added.
+- Fix complete across callers and siblings: no fix. The other callers (`InstrumentTrackView.cpp:307`, `:333`, `InstrumentTrackWindow.cpp:675-710`) rely on the same never-null contract.
+- No collateral damage: no product code changed, so saved data and behaviour are untouched.
+- Code showing the false positive: `src/gui/tracks/InstrumentTrackView.cpp:266-274` (lazy creation, never returns null); the view null-check is at `src/gui/shell/DeviceCard.cpp:401-402`.
