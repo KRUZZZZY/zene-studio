@@ -30,6 +30,7 @@
 #ifdef LMMS_HAVE_PORTAUDIO
 
 #include "AudioEngine.h"
+#include "AudioInputPath.h"
 #include "AudioPortAudio.h"
 #include "CrashReporter.h"
 
@@ -93,6 +94,30 @@ int maxChannels(const PaDeviceInfo* info, Direction direction)
 	return 0;
 }
 
+//! Tells AudioInputPath the capture state this backend ended up with, so that
+//! recordableChannelCount() follows the device PortAudio granted (as JACK and ALSA do).
+void publishCapture(const QString& device, int grantedChannels, double rate)
+{
+	if (grantedChannels > 0)
+	{
+		auto plan = lmms::AudioInputPath::configuredPlan();
+		plan.device = device;
+		lmms::AudioInputPath::publishOpen(plan, grantedChannels, static_cast<int>(rate), QStringLiteral("float"));
+		return;
+	}
+
+	const auto reason = device.isEmpty()
+		? QStringLiteral("no PortAudio input device is configured")
+		: QStringLiteral("PortAudio input device '%1' was not found").arg(device);
+	lmms::AudioInputPath::publishUnavailable(device, reason);
+}
+
+//! The capture could not be opened because PortAudio refused: its own text is the reason.
+void publishCaptureRefused(const QString& device, PaError error)
+{
+	lmms::AudioInputPath::publishUnavailable(device, QString::fromUtf8(Pa_GetErrorText(error)));
+}
+
 } // namespace
 
 namespace lmms {
@@ -103,6 +128,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (numDevices < 0)
 	{
 		std::cerr << "Pa_GetDeviceCount() failed: " << Pa_GetErrorText(numDevices) << '\n';
+		publishCaptureRefused(QString{}, numDevices);
 		successful = false;
 		return;
 	}
@@ -156,6 +182,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (err != paFormatIsSupported)
 	{
 		std::cerr << "Pa_IsFormatSupported() failed: " << Pa_GetErrorText(err) << '\n';
+		publishCaptureRefused(inputDeviceName, err);
 		successful = false;
 		return;
 	}
@@ -166,6 +193,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (err != paNoError)
 	{
 		std::cerr << "Pa_OpenStream() failed: " << Pa_GetErrorText(err) << '\n';
+		publishCaptureRefused(inputDeviceName, err);
 		successful = false;
 		return;
 	}
@@ -178,6 +206,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	m_inputChannels = inputParametersPtr != nullptr ? inputDeviceChannels : 0;
 	m_supportsCapture = m_inputChannels > 0;
 	if (m_supportsCapture) { prepareCapture(static_cast<f_cnt_t>(std::max<unsigned long>(framesPerBuffer, 1))); }
+	publishCapture(inputDeviceName, m_inputChannels, sampleRate);
 }
 
 f_cnt_t AudioPortAudio::inputLatencyFrames() const
@@ -196,6 +225,9 @@ AudioPortAudio::~AudioPortAudio()
 {
 	stopProcessing();
 	Pa_CloseStream(m_paStream);
+	// Only a capture that was published as open is closed here: a device that never opened
+	// keeps the reason it was refused for.
+	if (m_supportsCapture) { AudioInputPath::publishClosed(QStringLiteral("closed")); }
 }
 
 void AudioPortAudio::startProcessingImpl()
