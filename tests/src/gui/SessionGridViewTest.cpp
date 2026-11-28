@@ -266,6 +266,67 @@ private slots:
 		QCOMPARE(released.count(), 2);
 	}
 
+	/*! Cluster new-p15-201, round 2: the cell Enter pressed is the one let go, wherever the focus is by the
+	 *  time the key comes up. A release sent to whatever cell has the focus would leave the launched one
+	 *  playing for good; losing the focus, and a rebuild that replaces every button, take the key-up away
+	 *  the same way, so each of those lets go of the held cell as well - once. */
+	void enterReleasesTheHeldCellWhereverTheFocusWent()
+	{
+		// Puts the cell, the mode and the grid back even when an assertion leaves the test early.
+		struct HeldRestorer
+		{
+			~HeldRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+				run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		SessionGridView view;
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.refresh();
+		QToolButton* gate = view.cellButton(0, 0);
+		QToolButton* next = view.cellButton(1, 0);
+		QVERIFY(gate != nullptr && next != nullptr);
+		QSignalSpy gateReleased(gate, &QToolButton::released);
+		QSignalSpy nextReleased(next, &QToolButton::released);
+		QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+
+		// Held on (0,0), then Right moves the focus to (1,0): the cell that lets go is the one that launched.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QCOMPARE(gateReleased.count(), 0);
+		QTest::keyClick(gate, Qt::Key_Right);
+		QTRY_VERIFY(next->hasFocus());
+		QVERIFY2(gateReleased.count() == 1, "the cell Enter pressed was not let go when the focus moved");
+		QCOMPARE(nextReleased.count(), 0);  // the newly focused cell was never held
+		QApplication::sendEvent(next, &release);  // the real key-up lands on the cell that has the focus now
+		QCOMPARE(gateReleased.count(), 1);  // and is not a second release of the launched cell
+		QCOMPARE(nextReleased.count(), 0);  // nor a release of a cell that never launched
+
+		// Focus lost to a control outside the grid: the key-up can no longer arrive, so the held cell lets go.
+		next->setFocus();
+		QApplication::sendEvent(next, &press);
+		QCOMPARE(nextReleased.count(), 0);
+		view.sceneButton(0)->setFocus();
+		QTRY_VERIFY(view.sceneButton(0)->hasFocus());
+		QVERIFY2(nextReleased.count() == 1, "the held cell was not let go when the focus left the grid");
+
+		// A rebuild replaces every button: the held cell lets go there too, and the clip really stops.
+		gate->setFocus();
+		QApplication::sendEvent(gate, &press);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
+		view.refresh();  // the grid is another size: rebuild
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+	}
+
 	void theGridLaunchesAndStopsWhatTheSocketReports()
 	{
 		SessionGridView view;

@@ -1,146 +1,185 @@
 FIXED
 
-# Cluster new-p15-201: Enter immediately released Gate and Repeat clips
+# Cluster new-p15-201: Enter immediately released Gate and Repeat clips (round 2)
+
+Round 1 fixed the reported bug (one Enter synthesized a whole click, so a Gate/Repeat cell was let go in
+its launch's event). Round 2 answers the two review points on top of that commit:
+
+1. **not-fixed - a held cell was not the one released after a focus change.** Round 1 released "the button
+   that received the key-up", so `Right` during a hold left the launched cell playing. Now the grid
+   remembers *which* cell Enter pressed (`src/gui/SessionGridView.h:188-192`) and lets go of that cell
+   wherever the focus is (`src/gui/SessionGridKeys.cpp:86-102`). A focus-out (`:48-56`) and a rebuild
+   (`src/gui/SessionGridView.cpp:166`) let it go as well, because in both the key-up can no longer arrive.
+2. **test-proves-nothing - the capture did not exercise Enter.** It now does:
+   `tests/src/gui/SessionGridEnterHoldTest.cpp:121` drives the real application (`GuiTestApplication`,
+   the shell a person uses) with real `QKeyEvent`s on the real cell button and captures both states through
+   the `window.screenshot` command - no `session.launch_slot` from the driver. The log records the painted
+   state each capture shows: `held cell: Track 1, scene 1: kick, playing`, then
+   `released cell: Track 1, scene 1: kick`.
 
 ## What was wrong (evidence)
 
-- `src/gui/SessionGridView.cpp:206` connects a cell's `pressed` to `launchCell` (`session.launch_slot`), and
-  `src/gui/SessionGridView.cpp:207-211` connects its `released` to `session.release_slot` plus a redraw. A cell's
-  hold is therefore a press signal followed, later, by a release signal - what the mouse delivers.
-- Before this fix `SessionGridView::eventFilter` handled Enter with
-  `if (!keyEvent->isAutoRepeat()) { button->click(); }` (the line the patrol cites at :501). `QAbstractButton::click()`
-  emits `pressed` and `released` in the same call, so one Enter key-down produced `session.launch_slot` immediately
-  followed by `session.release_slot`: the cell could never be held.
-- The command contract says what that costs: `src/core/ControlCommandsSessionPerform.cpp:286-287` registers
-  `session.release_slot` as "Let go of a cell: the release half of a press, which stops a Gate cell and ends a Repeat
-  cell's retriggering", and `src/core/SessionScheduler.cpp:113-118` (press: `state.held = true`) with
-  `src/core/SessionScheduler.cpp:134-160` (release from `LaunchPending` cancels the launch, from `Playing` stops it)
-  show a Gate/Repeat launch that never gets its audio period. Verdict: REAL.
+- `src/gui/SessionGridView.cpp:206` connects a cell's `pressed` to `launchCell` (`session.launch_slot`) and
+  `:207-211` connects its `released` to `session.release_slot` plus a redraw: a hold is a press followed,
+  later, by a release.
+- The pre-fix handler called `button->click()` on Enter (the patrol's line), which emits `pressed` and
+  `released` together, so `session.launch_slot` was immediately followed by `session.release_slot`.
+  `src/core/ControlCommandsSessionPerform.cpp:286-287` registers `session.release_slot` as "the release half
+  of a press, which stops a Gate cell and ends a Repeat cell's retriggering", and
+  `src/core/SessionScheduler.cpp:113-118` / `:134-160` show the held launch that never gets an audio period.
+  Verdict: REAL.
+- The review's second defect, reproduced in this session before any fix: with round 1 in place, pressing
+  Enter on gate cell (0,0), moving the focus with `Right`, then releasing Enter emitted `released` on the
+  newly focused cell and none on (0,0) - the launched cell stayed playing. The new case failed with
+  `'gateReleased.count() == 1' returned FALSE` (`tests/src/gui/SessionGridViewTest.cpp:307`, log `004`).
 
 ## The fix
 
-- `src/gui/SessionGridView.cpp:505-524` (new `SessionGridView::enterKey`) and `include/SessionGridView.h:137-140`
-  (its declaration): Return/Enter is now the two halves of one press, as Space already is for a `QAbstractButton`.
-  Key-down emits the cell's own `pressed`; key-up emits its `released`; auto-repeat of either half is swallowed, so
-  one hold is one press. A cell's press/release therefore run the same connections the mouse runs, and a Gate or
-  Repeat cell plays for the whole hold. Scene and stop buttons - whose whole action is a click, not a press and a
-  release - keep `button->click()` on the key-down (`src/gui/SessionGridView.cpp:517-521`).
-- `eventFilter` (`src/gui/SessionGridView.cpp:492-502`) delegates Enter/Return to that helper before its KeyPress-only
-  path, so a key-up no longer falls through to `neighbour()` (focus movement stays one step per press) and other keys
-  are untouched. The helper's CCN is 8 and `eventFilter`'s is 9 (was 10), both under the gate's 10.
+- `src/gui/SessionGridKeys.cpp:48-67` (`keyboardButton`): Return/Enter is the two halves of one press, as
+  Space already is for a `QAbstractButton`. Key-down records the cell and presses it; key-up lets go of
+  *that* cell; auto-repeat of either half is swallowed. A `FocusOut` lets the held cell go and is passed on
+  (the button still hears its own focus-out). Scene and stop buttons - whose whole action is a click - keep
+  `button->click()` on the key-down.
+- `src/gui/SessionGridKeys.cpp:70-84` (`pressKey`): a press whose key-up was lost lets the stale hold go
+  first, straight through the command and with no redraw (a refresh there could rebuild the grid and
+  invalidate the iterator mid-press), then records the new cell.
+- `src/gui/SessionGridKeys.cpp:86-102` (`releaseHeldCell`): clears the record *before* acting, so no path
+  can release twice; emits the held cell's own `released` signal, which is the same connection the mouse
+  runs (its handler sends the command and redraws). The command is used directly only when there is no
+  button left to hear it, and a rebuild passes `throughButton=false` precisely so the button on its way out
+  cannot refresh from inside the rebuild it is part of.
+- `src/gui/SessionGridView.cpp:166` (`rebuild`): lets the held cell go at the top, before any button is
+  replaced, so a grid resize or a size change cannot strand a held clip. `:492-502` (`eventFilter`) hands
+  focus and key events to the helper; its path for other keys is unchanged.
+- `include/SessionGridView.h:137-146` declares the three helpers and `:188-192` the held-cell address.
+- `src/gui/SessionGridKeys.cpp` is a new file because Gate 7's per-file length ratchet went red with the
+  round-2 code in place (`NEW: new file over 500 lines: src/gui/SessionGridView.cpp (526)`, log `022`);
+  splitting is the remedy the codebase already uses (`SessionGridSelect.cpp`, `SessionGridDrop.cpp`,
+  `SessionGridCells.cpp`). The file holds only this round's functions; no existing code moved. Registered in
+  `src/gui/CMakeLists.txt`, `tests/fork-sources.txt`, `tests/all-sources.txt` and the divergence ledger.
 
-## Regression test
+## Regression tests
 
-`tests/src/gui/SessionGridViewTest.cpp:216` `enterHoldsACellUntilTheKeyComesUp` (16 lines of assertions, three
-helpers from the file's own namespace). It sets cell (0,0) to `mode: gate`, `quantisation: none`, constructs the real
-`SessionGridView` (the test binary runs the real engine: `Engine::init(true)` starts the Dummy device), and then:
+- `tests/src/gui/SessionGridViewTest.cpp:273` `enterReleasesTheHeldCellWhereverTheFocusWent` - the focused
+  regression for the review's sequence, on a standalone grid, deterministic:
+  * Enter down on gate cell (0,0) → `released == 0`;
+  * `Right` moves the focus to (1,0) → **`gateReleased == 1`** (the cell Enter pressed lets go), and (1,0)
+    got no release; the real key-up then lands on (1,0) and releases nothing more;
+  * focus to a scene button (leaves the grid) while (1,0) is held → `nextReleased == 1`;
+  * Enter down on (0,0) again, then `session.set_grid` 2 x 3 and `refresh()` (a rebuild) → the engine's
+    column goes idle (`QTRY playingScene(0) == -1`), so the held clip really stops.
+- `tests/src/gui/SessionGridViewTest.cpp:216` `enterHoldsACellUntilTheKeyComesUp` (round 1, unchanged) -
+  the hold itself: press, auto-repeat swallowed, release, engine held then idle, and the mouse's own halves.
+- `tests/src/gui/SessionGridEnterHoldTest.cpp:121` `enterHoldsAndReleasesTheCellItPressed` - the real
+  application: a real Enter key press holds the real cell (`pressed == 1`, `released == 0`, engine playing,
+  painted name ends ", playing"), the capture is taken, the key-up releases it (`released == 1`, engine
+  idle, painted name without "playing"), the second capture is taken.
 
-1. sends a real `QKeyEvent` KeyPress/Return to the real cell button and asserts, synchronously, `pressed == 1` and
-   `released == 0` - the failure the patrol describes;
-2. sends the auto-repeat KeyPress and asserts neither count moved;
-3. polls the engine's published column (`session.get_state`'s `columns`, the same reading `theGridLaunchesAndStops…`
-   uses) until track 0 reports scene 0 `playing` - the held clip really plays;
-4. sends the KeyRelease and the auto-repeat KeyRelease, asserts `released == 1` (not two) and that the column goes idle;
-5. drives the mouse's press and release on the same cell and asserts its own two halves still count 1 each.
-
-Test matrix (what was confirmed to exist, and what the test covers):
+Test matrix:
 
 | Path | Covered by |
 |---|---|
-| normal path (gate cell held, then let go) | steps 1-4 above; `playingScene(0)` is 0 while held, -1 after |
-| failure path (release without a press) | `SessionScheduler.cpp:371-374`: "a release or stop is a no-op … in particular a Gate release never seen by a press"; the key-up path therefore cannot corrupt another cell's hold |
-| exhaustion (command queue full) | unchanged: `session.launch_slot`/`release_slot` still answer `Refused` "the session command queue is full" (`ControlCommandsSessionPerform.cpp:69-72`); this fix adds no queue traffic |
-| reconfiguration (grid rebuild) | `rebuild()` re-creates every button through `makeButton()`, which installs this filter; the helper resolves a cell by identity in `m_cells`, so a rebuilt grid works the same |
-| audio thread | no change: the filter is GUI-thread code that only emits widget signals whose handlers invoke the existing lock-free command queue |
-| supported platforms | Qt 5/Qt 6: only `QKeyEvent::isAutoRepeat`, `Qt::Key_Return/Enter` and a signal emission are used; no Qt-6-only API |
+| normal hold and release | `enterHoldsACellUntilTheKeyComesUp`; `enterHoldsAndReleasesTheCellItPressed` |
+| focus change during a hold (the review's sequence) | `enterReleasesTheHeldCellWhereverTheFocusWent`, first block |
+| focus leaves the grid / loss of focus | same case, second block (focus to a scene button) |
+| reconfiguration: grid rebuild | same case, third block (`set_grid` 2 x 3, then `refresh()` → rebuild) |
+| release without a press | `src/core/SessionScheduler.cpp:371-374` ("a Gate release never seen by a press" is a no-op); the key-up on the newly focused cell asserts it releases nothing |
+| exhaustion | unchanged: `session.launch_slot`/`release_slot` still answer `Refused` "the session command queue is full"; this fix adds no queue traffic |
+| audio thread | no change: GUI-thread event handling that emits widget signals whose handlers invoke the existing lock-free command queue |
+| supported platforms | Qt 5/Qt 6: `QKeyEvent::isAutoRepeat`, `Qt::Key_Return/Enter`, `QEvent::FocusOut`, a signal emission; no Qt-6-only API |
 
 ## Commands and exit codes
 
 Every command below was run in this session; the log named is in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-201.r1/logs/` and ends with the recorded `EXIT=` line. CTest
-commands ran from `build/tests`.
-
-| Step | Command | EXIT | Log |
-|---|---|---:|---|
-| RED build (test in, product unfixed) | `cmake --build build --target zene SessionGridViewTest -j4` | 0 | `015-build-red.log` |
-| RED run | `ctest -R '^SessionGridViewTest$' --output-on-failure` | 8 | `016-test-red.log`: `enterHoldsACellUntilTheKeyComesUp` FAILS at `released.count() == 0`; the other 16 cases pass |
-| GREEN build | `cmake --build build --target zene SessionGridViewTest -j4` | 0 | `017-build-green.log` |
-| GREEN run | `ctest -R '^SessionGridViewTest$' --output-on-failure` | 0 | `018-test-green.log` (1/1 target) |
-| the new case alone | `./SessionGridViewTest enterHoldsACellUntilTheKeyComesUp` | 0 | `019-test-case-green.log`: `PASS`, totals 3 passed / 0 failed |
-| family build (every target that includes the changed header) | `cmake --build build --target zene SessionGridViewTest SessionGridRecordTest SessionLibrarySaveTest SessionCellPlaybackMenuTest SessionSubSceneGridTest AccessibilityWalkTest TouchWorkspaceTest -j4` | 0 | `020-build-family.log` |
-| family run | `ctest -R '^(SessionGridViewTest\|SessionGridRecordTest\|SessionLibrarySaveTest\|SessionCellPlaybackMenuTest\|SessionSubSceneGridTest\|AccessibilityWalkTest\|TouchWorkspaceTest)$' --output-on-failure` | 0 | `021-test-family.log`: 7/7 targets passed |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `028-feature-check.log`: all eight rows PASS (`complexity` and `file-length`: "no new item in your files") |
-
-## Reversal proof (4b)
-
-The product diff (header + source, not the test) was saved and reversed, the target rebuilt, and the same test run:
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-201.r2/logs/` and ends with the recorded `EXIT=` line.
+CTest commands ran from `build/tests`.
 
 | Step | Command | EXIT | Log / result |
 |---|---|---:|---|
-| save and reverse | `git diff -- src/gui/SessionGridView.cpp include/SessionGridView.h > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | `022-reverse-apply.log`; `git status` then showed only the test modified |
-| rebuild without the fix | `cmake --build build --target zene SessionGridViewTest -j4` | 0 | `023-build-red4b.log` |
-| run without the fix | `ctest -R '^SessionGridViewTest$' --output-on-failure` | 8 | `024-test-red4b.log`: 16 passed, 1 failed - `enterHoldsACellUntilTheKeyComesUp` again at `released.count() == 0` |
-| restore | `git apply .../logs/fix.patch` | 0 | `025-reapply.log` |
-| rebuild with the fix | `cmake --build build --target zene SessionGridViewTest -j4` | 0 | `026-build-green4b.log` |
-| run with the fix | `ctest -R '^SessionGridViewTest$' --output-on-failure` | 0 | `027-test-green4b.log` (1/1 target) |
+| RED build, first attempt | `cmake --build build --target zene SessionGridViewTest -j4` | 2 | `001-build-red.log`: the test itself did not compile yet - `SessionGridViewTest.cpp:303:47: error: invalid conversion from 'const QEvent*' to 'QEvent*'` (a cast in the new test); fixed in the test, not the product |
+| RED build, second attempt | `cmake --build build --target zene SessionGridViewTest -j4` | 0 | `003-build-red.log` |
+| RED run | `ctest -R '^SessionGridViewTest$' --output-on-failure` | **8** | `004-test-red.log`: `enterReleasesTheHeldCellWhereverTheFocusWent` FAILS at `SessionGridViewTest.cpp:307`; 17 other cases pass |
+| GREEN build | `cmake --build build --target zene SessionGridViewTest SessionGridEnterHoldTest -j4` | 0 | `008-build-green.log` |
+| GREEN run | `ctest -R '^(SessionGridViewTest\|SessionGridEnterHoldTest)$' --output-on-failure` | 0 | `009-test-green.log`: 2/2 targets, 620 and 621 Passed |
+| reversal 4b: reverse the product patch | `git diff HEAD -- src/gui/SessionGridView.cpp src/gui/SessionGridKeys.cpp include/SessionGridView.h src/gui/CMakeLists.txt > .../logs/fix.patch && git apply -R .../logs/fix.patch` | 0 | `027-reverse-apply.log`; `git status` shows the worktree hunks reversed |
+| rebuild without the fix | `cmake --build build --target zene SessionGridViewTest SessionGridEnterHoldTest -j4` | 0 | `028-build-red4b.log` |
+| run without the fix | `ctest -R '^(SessionGridViewTest\|SessionGridEnterHoldTest)$' --output-on-failure` | **8** | `029-test-red4b.log`: the same case, same assertion, `Loc 307`; 621 (hold/release, fixed in round 1 and still committed) passes |
+| restore | `git apply .../logs/fix.patch` | 0 | `030-reapply.log`; `git status` shows the tree restored |
+| rebuild with the fix | `cmake --build build --target zene SessionGridViewTest SessionGridEnterHoldTest -j4` | 0 | `031-build-green4b.log` |
+| run with the fix | `ctest -R '^(SessionGridViewTest\|SessionGridEnterHoldTest)$' --output-on-failure` | 0 | `032-test-green4b.log`: both targets Passed |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `026-feature-check.log`: all eight rows PASS (`complexity`, `file-length`: "no new item in your files") |
 
 ## GUI evidence (this change is under `src/gui`)
 
-The changed entry point is a widget keyboard handler; the control socket has no verb that injects a keystroke (the
-whole `window.*` group was listed: `get_state`, `screenshot`, `focus_panel`, … and no key/click command), so the
-keystroke is driven by the Qt test above, against the real `QToolButton` in `SessionGridViewTest`, and the harness
-below shows the state that press produces in the real binary.
+The control surface has no verb that injects a keystroke, so the Enter interaction is driven inside the
+real application by the new test, and the images come from the same `window.screenshot` command an agent
+would use. Both states are asserted in words from the painted widget before each capture.
 
 | Step | Command | EXIT | Log |
 |---|---|---:|---|
-| GUI harness over the real binary and `window.screenshot` | `QT_QPA_PLATFORM=offscreen python3 .../logs/gui-launcher-shot.py build/zene .../logs/cluster-new-p15-201-launcher.png` | 0 | `032-gui-screenshot.log`: every reply ok, `session.get_state` reports `columns: [{track 0, scene 0, phase "playing"}]` while held, screenshot 1600x1000 |
-| the session.* GUI harness that already covers these ids | `QT_QPA_PLATFORM=offscreen python3 tests/control-session-lifecycle-transcript.py build/zene` | 0 | `033-gui-harness-session.log`: "PASS: session.* slot lifecycle control-surface transcript (every check held)" |
+| GUI harness: real shell, real Enter, both captures | `cd build/tests && QT_QPA_PLATFORM=offscreen ZENE_CLUSTER_SHOT_DIR=.../logs ./SessionGridEnterHoldTest` | 0 | `025-gui-capture.log`: `held cell: Track 1, scene 1: kick, playing`, `capture ...hold.png: ok=true bytes=129570`, `released cell: Track 1, scene 1: kick`, `capture ...release.png: ok=true bytes=133741`, `Totals: 3 passed, 0 failed` |
 
-Screenshot: `logs/cluster-new-p15-201-launcher.png`, 140392 bytes, 1600x1000,
-sha256 `c85ce26f1f5808332b720743118eb4582473ffc2a352a7815b81925251536e15`. It shows the Clip Launcher with "2 tracks,
-2 scenes", the gate cell "kick" playing (its filled play mark) and no release having run.
+- `logs/cluster-new-p15-201-hold.png`: 1600x1000, 129570 bytes, sha256
+  `e97cd9ce2449e4a1c12c1c1c4a1fa348e5f2da7d651c9bef8e963c83b932864c` - Enter down: the launcher's "Scene 1"
+  row mark is the playing mark, the kick cell carries its filled play mark and the checked state.
+- `logs/cluster-new-p15-201-release.png`: 1600x1000, 133741 bytes, sha256
+  `1a6100b0f044168fce0e68af4ad55b8412c73b4ee62828095a474ad5b5cdf460` - Enter up: the same row is back to the
+  stopped mark and the cell's playing state is gone.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reversal proof
-  above: `git apply -R` exited 0, rebuild exited 0, `ctest` exited **8** (`024-test-red4b.log`, failing on
-  `released.count() == 0`); restored with `git apply` (exit 0), rebuild (exit 0), `ctest` exited **0**
-  (`027-test-green4b.log`). The RED run before any fix is independent evidence: `016-test-red.log`, exit 8.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** The assertion that separates the bug from the
-  fix is synchronous: `QApplication::sendEvent` delivers the key event, and `QSignalSpy` counts on the button itself
-  (`pressed`/`released`) immediately afterwards - either the press and release were one click or they were not. The
-  two `QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), …)` steps are bounded polls of the real engine's published column
-  (`session.get_state`'s `columns`, the reading the existing cases in this file already poll); they are a
-  synchronisation wait, not a sleep, and they are the only way a GUI test can see the Dummy device's audio period.
-  No timestamp is injected because the widget contract under test (which signals fire, and when) needs none.
-- **The fix is at the cause and complete.** The cause is that Enter synthesized a whole click; the fix replays the
-  two halves on the same button whose `pressed`/`released` connections the mouse already uses, so there is one code
-  path, not two. Checked siblings/callers: the cell's release lambda (`src/gui/SessionGridView.cpp:207-211`) is
-  unchanged and still runs `session.release_slot` + redraw; the scene and stop buttons (which connect `clicked`, not
-  the halves) still get one `click()` on the key-down; the arrow-key path still moves focus once per press (its
-  KeyRelease now falls through to the base filter, as before); `SessionGridView::eventFilter` is the only caller of
-  the new helper. The command family is untouched - no command, id, schema or reversibility class changed - so the
-  `ControlCommandsSnapshot` canary is not moved.
-- **No collateral damage.** No project file, save/load path, schema or command changed; the launcher's persisted data
-  is untouched, so old projects load exactly as before (the seven-target family above, including `SessionLibrarySaveTest`,
-  passes unchanged). No limit or check was added, so nothing that legitimately exceeds one is rejected. Nothing new runs on the
-  audio thread: the change is GUI-thread signal emission into the existing lock-free command queue (no allocation,
-  lock, wait, I/O or logging added on the audio path). Undo is not touched: launching and releasing are not project
-  edits (`session.release_slot` is registered `mutating: false`), so no undo step is added or split.
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** The
+  focused case `enterReleasesTheHeldCellWhereverTheFocusWent` failed before any fix (`004-test-red.log`,
+  exit **8**), failed again with the product hunks reversed (`029-test-red4b.log`, exit **8**, same
+  assertion, `Loc 307`), and passed restored (`032-test-green4b.log`, exit **0**). The reversal patch and
+  both `git apply` calls exited 0. Note stated plainly: the reversal covers the round-2 product change
+  only - the round-1 fix is already committed on this branch, which is why the hold/release GUI test
+  (621) passes in the reversed run while the review's focus sequence (620) fails.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** Every assertion that separates the
+  defect from the fix is synchronous: `QApplication::sendEvent`/`QTest::keyClick` deliver the key or focus
+  event, and the `QSignalSpy` counts on the real buttons are read immediately afterwards - the released
+  cell is either the pressed one or it is not. The remaining steps are bounded polls of the real engine's
+  published column (`QTRY_COMPARE_WITH_TIMEOUT(playingScene(...), ..., 3000)`, the file's established
+  synchronisation hook; the engine renders on the Dummy device's own thread, so a GUI test cannot read its
+  period synchronously) and `QTRY_VERIFY(next->hasFocus())` for the focus handover. No sleep, no fixed
+  delay, no timestamps are injected because none is needed for the widget contract under test.
+- **The fix is at the cause and complete.** Cause: the release was addressed to whoever had the focus
+  instead of to the cell that was pressed. The pressed cell is now recorded once (`pressKey`), cleared
+  before any release action (`releaseHeldCell`), and released through its own `released` signal - the same
+  connection the mouse runs - so there is one path, not two. Siblings and callers checked: the mouse's
+  press/release lambdas (`SessionGridView.cpp:206-211`) are unchanged and still run their own halves; the
+  scene/stop/Stop All buttons (which connect `clicked`) still act once on the key-down; the arrow-key focus
+  path still moves once per press (key-up of an arrow falls through to the base filter); `rebuild()` is the
+  only place buttons die, and it lets the held cell go first; the auto-repeat swallow from round 1 is kept
+  and covered. No command, id, schema or reversibility class changed, so the `ControlCommandsSnapshot`
+  canary is not moved.
+- **No collateral damage.** No project file, save/load path, schema or command changed; the launcher's
+  persisted data is untouched, and the seven-target family that includes the changed header passed in round
+  1 and the two launcher targets pass now. No limit or check was added, so nothing that legitimately
+  exceeds one is rejected. Nothing new runs on the audio thread: the change is GUI-thread signal emission
+  into the existing lock-free command queue (no allocation, lock, wait, I/O or logging on the audio path).
+  Undo is untouched: launching and releasing are not project edits (`session.release_slot` is registered
+  `mutating: false`), so no undo step is added, split or coalesced. Gate 7's file-length ratchet forced the
+  keyboard half into `src/gui/SessionGridKeys.cpp`; that is a move of this round's own code, registered in
+  both scope manifests and the divergence ledger, and the gates are green (`026`).
 - **Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.** The historical line is now
-  `src/gui/SessionGridView.cpp:510-523`; the code that showed the defect was the pre-fix `button->click()` on Enter,
-  which the RED runs above execute.
+  `src/gui/SessionGridKeys.cpp:48-67`; the code that showed both defects is exercised by the RED runs above.
 
 ## Other findings
 
-- None fixed here. The earlier branch fix `docs/qwen-fixes-2026-10/cluster-new-p12-179.md` added the auto-repeat
-  suppression to the same handler; it is preserved (the new case asserts an auto-repeat press and release change
-  nothing) and was not the defect this cluster reports.
+- None fixed here. The reviewer noted an untracked `Testing/` directory that predates the review; it is not
+  part of this change and was left untouched (`git status` lists only this cluster's files).
 
 ## Files committed
 
 - `include/SessionGridView.h`
 - `src/gui/SessionGridView.cpp`
+- `src/gui/SessionGridKeys.cpp` (new: this round's keyboard half, split for Gate 7)
+- `src/gui/CMakeLists.txt`
 - `tests/src/gui/SessionGridViewTest.cpp`
-- `tests/upstream-modifications.txt` (the modified inherited test's reason gains the cluster)
+- `tests/src/gui/SessionGridEnterHoldTest.cpp` (new: the real-application Enter capture)
+- `tests/CMakeLists.txt`
+- `tests/fork-sources.txt`
+- `tests/all-sources.txt`
+- `tests/upstream-modifications.txt`
 - `docs/qwen-fixes-2026-10/cluster-new-p15-201.md`

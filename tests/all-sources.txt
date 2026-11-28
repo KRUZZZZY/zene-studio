@@ -2584,6 +2584,7 @@ src/gui/SendButtonIndicator.cpp
 src/gui/SessionAnnouncements.cpp
 src/gui/SessionGridCells.cpp
 src/gui/SessionGridDrop.cpp
+src/gui/SessionGridKeys.cpp
 src/gui/SessionGridMenus.cpp
 src/gui/SessionGridSelect.cpp
 src/gui/SessionGridView.cpp
@@ -3582,6 +3583,7 @@ tests/src/gui/SampleEditorDocsTest.cpp
 tests/src/gui/SamplerTakeGuiTest.cpp
 tests/src/gui/ScriptBudgetActionTest.cpp
 tests/src/gui/SessionCellPlaybackMenuTest.cpp
+tests/src/gui/SessionGridEnterHoldTest.cpp
 tests/src/gui/SessionGridRecordTest.cpp
 tests/src/gui/SessionGridViewTest.cpp
 tests/src/gui/SessionLibrarySaveTest.cpp
