@@ -68,3 +68,31 @@ TSan (not available locally); Qt 5 / MSVC builds; gate table above.
 ## Delegation
 Haiku ran every build, ctest and the 4b revert/reapply sequence (three runs); I read its logs'
 summaries and the diff myself. DeepSeek not used (nothing mechanical left).
+
+## Self-check
+
+- Red/green: with the product change reverted the test FAILS (ctest EXIT=8, test-8.log, `client-exited` vs
+  `in-process` at line 231); with it applied it PASSES (ctest -R OutOfProcessHost EXIT=0, test-9.log; earlier
+  test-6.log / test-7.log also EXIT=0).
+- Deterministic: no sleeps, timers or process kills. Client deaths are injected by calling
+  `HostTracker::noteStarted/noteExited` directly with fixed pids; the device is a real Zyn instrument set to
+  in-process (no child process exists), and `HostTracker::resetAll()` brackets the case.
+- Cause and completeness: `hostedDeviceState` is the only resolver (grep: callers are `hostedDeviceJson`,
+  `ControlCommandsOutOfProcessSupport.cpp:252`, and `oop.restart`, `ControlCommandsOutOfProcessEdit.cpp:238,269`).
+  Only the plugin's positive `in-process` answer moved ahead of history; empty / separate / exited answers
+  keep the old order.
+- Collateral: no saved data, schema, state name or command touched; nothing persisted. `refused`,
+  `refused_reason` and `record` in `hostedDeviceJson` still derive from the tracker, so history stays visible.
+- Siblings: `oop.get_state` is the changed read (now `in-process` for such a device, history in `record` /
+  `refused`). `oop.restart` checks the crash-loop refusal from the tracker before it reads state, so refusal
+  is unchanged; its `state_before` for an in-process device now says `in-process`, and the plugin refuses the
+  reload as before. `oop.set_mode` reads the plugin's own report (`ControlCommandsOutOfProcessEdit.cpp:73-78`)
+  and checks the tracker directly, not `hostedDeviceState`: unaffected. `oop.list_families` and
+  `oop.reset_crashes` never call `hostedDeviceState`: unaffected.
+- Gates: FAIL in the completion check because feature_check.py cannot run in this lane (its own
+  `git checkout --detach` is refused by bunny-guard; see above). Not something I can fix without working
+  around the guard.
+
+## Other findings
+- `tests/src/core/OutOfProcessHostClientLoopTest.cpp` is the only test that loads a real Zyn client; the
+  gate script's baseline checkout being refused by the lane guard affects every job, not just this one.
