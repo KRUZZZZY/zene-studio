@@ -902,6 +902,8 @@ set(LMMS_SRCS
 	# ControlServerSocket.cpp binds.
 	core/ControlServerWin32.cpp
 	core/ControlDeferred.cpp
+	# Q050-520: the `changes` object of structural clip edits' replies and events (before/after photographs).
+	core/ControlChangeReport.cpp
 	core/ControlSession.cpp
 	# The inverse of a STRUCTURAL operation - a deleted track (with its clips), a
 	# reordered track, a removed device (task #664, feature row 75). Its own TU:

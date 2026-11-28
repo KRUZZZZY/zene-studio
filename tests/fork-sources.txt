@@ -4252,3 +4252,10 @@ src/core/ControlCommandsTransportLoop.cpp
 src/core/ControlReversibilityTableRuneLink.cpp
 tests/control-rune-link-gaps.py
 docs/050-features/Q050-521.md
+# Q050-520 (2026-11-28): the clip-move undo regressions (fork-NEW).
+tests/src/core/ClipMoveUndoTest.cpp
+# Q050-520 (2026-11-28): replies and project_changed events name what changed - the change report (fork-NEW).
+include/ControlChangeReport.h
+src/core/ControlChangeReport.cpp
+tests/control-change-report.py
+docs/CLIP-CHANGE-REPORT.md

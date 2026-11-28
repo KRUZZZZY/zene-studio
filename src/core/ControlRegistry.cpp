@@ -27,6 +27,7 @@
 #include "UnattendedRun.h"
 
 #include "CollabCommandTap.h"
+#include "ControlChangeReport.h"
 #include "ControlReversibility.h"
 #include "EditLocks.h"
 #include "ControlEventHub.h"
@@ -152,7 +153,9 @@ void ControlRegistry::registerCommand(const ControlCommand& command)
 	{
 		qFatal("ControlRegistry: duplicate or empty command id '%s'", command.id.toUtf8().constData());
 	}
-	m_commands.insert(command.id, command);
+	ControlCommand declared = command;
+	control::changes::declareOn(&declared);  // Q050-520: `changes` in the result schema of the reporting commands
+	m_commands.insert(command.id, declared);
 }
 
 bool ControlRegistry::hasCommand(const QString& id) const
@@ -459,6 +462,8 @@ ControlResult ControlRegistry::runHandler(
 	const int foldedBefore = m_foldedNestedRecords;
 	m_mutatingDepth += static_cast<int>(mutating);
 	m_wrapperDepth += static_cast<int>(!mutating);
+	// Q050-520: the arrangement's clips before the handler, when this call reports what it changed (UI thread).
+	control::changes::Recorder changeRecorder(commandId, enclosedByMutating);
 	ControlResult result;
 	{
 		/*! Restores the three running-handler counts on EVERY exit. A handler that
@@ -532,10 +537,14 @@ ControlResult ControlRegistry::runHandler(
 	const bool changed = countsAsChangedResult(result, commandId, step) && !dryRunPreview
 		&& !changedNothing(journal != nullptr, step, commandId, result);
 	recordCall(commandId, args, &result, coalesced, step, mutating, changed, enclosedByMutating, enclosedByWrapper, foldedBefore);
+	// After the record (the record and the document's provenance keep the handler's own report) and before the
+	// reply is held to its schema, which declares the field.
+	changeRecorder.attach(&result);
 	control::detail::finishUnlessPending(replyPending, commandId, m_commands.value(commandId).resultSchema, &result);
 	notifyObserver(commandId, args, mutating, changed);
 	collab::CommandTap::observed(commandId, args, mutating, changed, m_depth);  // F6: what a host streams to its peers
-	control::ControlEventHub::commandFinished(commandId, args, mutating, changed, enclosedByMutating, m_depth);  // Q050-334.1
+	control::ControlEventHub::commandFinished(commandId, args, mutating, changed, enclosedByMutating, m_depth,
+		changeRecorder.changes());  // Q050-334.1; Q050-520 the same `changes` as the reply
 	return result;
 }
 

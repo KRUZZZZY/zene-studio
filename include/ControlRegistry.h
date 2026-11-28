@@ -275,6 +275,10 @@ public:
 	 * refuse, typed" - never "silently undo an older one".
 	 */
 	const Transaction* lastTransaction() const;
+	/*! Q050-520: the newest record whose journal step is \a step (a step's ORIGIN serial,
+	 *  ProjectJournal::topStepOrigin), or nullptr. control.undo names the step it unwinds by it when the
+	 *  newest record's own step was already undone, instead of calling a recorded edit "unrecorded". */
+	const Transaction* transactionForStep(quint64 step) const;
 	//! Retained records evicted by the two-sided cap since the last clear.
 	int evictedCount() const { return m_evicted; }
 	//! Serialised bytes the retained records currently occupy.

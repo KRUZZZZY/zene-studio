@@ -85,7 +85,8 @@ private:
 class LMMS_EXPORT ControlEventHub
 {
 public:
-	//! Largest serialised event; past it the event goes out without its 'args' ('args_omitted':true).
+	//! Largest serialised event; past it the event goes out without its 'args' ('args_omitted':true), then without
+	//! its change report's clip states, then with the report's counts only (control::changes::fitEvent).
 	static constexpr int MaxEventLineBytes = 16 * 1024;
 
 	//! The connection a request is being served for: who a subscription belongs to, and how to ask its transport
@@ -125,8 +126,9 @@ public:
 	static quint64 nextConnectionKey();
 
 	//! Registry side: one finished call, of any depth. Does nothing until a control server has created the hub.
+	//! \p report is the call's change report (Q050-520, ControlChangeReport.h), empty when it reports none.
 	static void commandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
-		bool enclosedByMutating, int depthAfter);
+		bool enclosedByMutating, int depthAfter, const QJsonObject& report = QJsonObject());
 
 	//! Journal side: a step was pushed, undone or redone, or the project was replaced. Outside a registered command
 	//! this is the only sign of a GUI edit. Any thread: off the UI thread it is posted there first.
@@ -165,9 +167,10 @@ private:
 
 	ControlEventHub();
 	//! The next seq, delivered to every subscriber as one project_changed line.
-	void publish(const QString& source, const QString& kind, const QString& command, const QJsonObject& args);
+	void publish(const QString& source, const QString& kind, const QString& command, const QJsonObject& args,
+		const QJsonObject& report = QJsonObject());
 	void onCommandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
-		bool enclosedByMutating, int depthAfter);
+		bool enclosedByMutating, int depthAfter, const QJsonObject& report);
 
 	static ControlEventHub* s_instance;
 	QString m_session;

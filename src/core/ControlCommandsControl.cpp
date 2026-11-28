@@ -414,11 +414,26 @@ bool undoesLoadedHistory(const ControlRegistry::Transaction& top)
 	return loaded != 0 && top.step == loaded && journal != nullptr && journal->canUndo();
 }
 
-//! The journal's newest edit belongs to a control transaction only when its serial matches that record.
+//! The journal's newest edit belongs to a control transaction only when its step matches that record. Matched by
+//! the step's ORIGIN serial (Q050-520): a redo pushes the same change back under a fresh serial.
 bool unrecordedJournalTop(const ControlRegistry::Transaction& record, const ProjectJournal* journal)
 {
 	return record.step != 0 && journal != nullptr && journal->canUndo()
-		&& journal->topStepSerial() != record.step;
+		&& journal->topStepOrigin() != record.step;
+}
+
+/*! Q050-520: the journal's newest step when it is NOT the newest record's. When that record's own step is still
+ *  retained, something unrecorded was pushed above it (an editor gesture) and the step is an "unrecorded edit", as
+ *  documented on control.undo. When the record's step has already been undone, the newest step is an EARLIER
+ *  command's - a second control.undo in a row - and it is named by that command's record: it used to be called an
+ *  "unrecorded edit" although clip.add and track.add are registered commands. */
+ControlResult undoForeignTopStep(const ControlRegistry& registry, const ControlRegistry::Transaction& record,
+	ProjectJournal* journal)
+{
+	const ControlRegistry::Transaction* owner = journal->holdsOrigin(record.step) ? nullptr
+		: registry.transactionForStep(journal->topStepOrigin());
+	if (owner != nullptr) { return undoThroughJournal(owner->command, owner->commands); }
+	return undoThroughJournal(QStringLiteral("unrecorded edit"), 1, journal->topStepSerial(), true);
 }
 
 //! The answer when the newest record cannot be undone: the steps a project.open loaded (above), else the typed
@@ -432,7 +447,8 @@ std::optional<ControlResult> answerIrreversibleTop(const ControlRegistry::Transa
 }
 
 //! Undo a record through the journal, identifying an intervening edit by its own step serial.
-ControlResult undoRecordedJournalStep(const ControlRegistry::Transaction& record, ProjectJournal* journal)
+ControlResult undoRecordedJournalStep(const ControlRegistry& registry, const ControlRegistry::Transaction& record,
+	ProjectJournal* journal)
 {
 	// An asynchronous command may leave its journal step after it answered.
 	const bool stepLater = record.inverse.value(QStringLiteral("applies")).toString() == QLatin1String("journal_later");
@@ -440,10 +456,7 @@ ControlResult undoRecordedJournalStep(const ControlRegistry::Transaction& record
 	{
 		return ControlResult::failure(ControlErrorKind::Irreversible, unjournalledMessage(record));
 	}
-	if (unrecordedJournalTop(record, journal))
-	{
-		return undoThroughJournal(QStringLiteral("unrecorded edit"), 1, journal->topStepSerial(), true);
-	}
+	if (unrecordedJournalTop(record, journal)) { return undoForeignTopStep(registry, record, journal); }
 	return undoThroughJournal(record.command, record.commands);
 }
 
@@ -479,7 +492,10 @@ ControlResult undoLastCommand(ControlRegistry& registry)
 	// an editor gesture became the newest edit: Q050-214) is not evicted, and the
 	// journal's own top is what the caller gets back.
 	ProjectJournal* journal = Engine::projectJournal();
-	if (top->step != 0 && journal != nullptr && top->step <= journal->newestEvictedSerial())
+	// A step a redo pushed back keeps its ORIGIN serial (Q050-520), so a later eviction of older serials does not
+	// make it look evicted while it is still retained.
+	if (top->step != 0 && journal != nullptr && top->step <= journal->newestEvictedSerial()
+		&& !journal->holdsOrigin(top->step))
 	{
 		return ControlResult::failure(ControlErrorKind::Irreversible,
 			QStringLiteral("cannot undo '%1': the undo step this record describes was EVICTED by the "
@@ -511,7 +527,7 @@ ControlResult undoLastCommand(ControlRegistry& registry)
 	// and nothing written about the cause. Copying costs a handful of refcounts.
 	const ControlRegistry::Transaction record = *top;
 	if (std::optional<ControlResult> applied = undoByCommand(registry, record)) { return *applied; }
-	return undoRecordedJournalStep(record, journal);
+	return undoRecordedJournalStep(registry, record, journal);
 }
 
 void registerUndoCommand(ControlRegistry& registry)

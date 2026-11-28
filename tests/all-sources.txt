@@ -318,6 +318,7 @@ include/ControlAutomationSupport.h
 include/ControlBounceSupport.h
 include/ControlBrowserSupport.h
 include/ControlChainPresetSupport.h
+include/ControlChangeReport.h
 include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
@@ -1663,6 +1664,7 @@ src/core/ControlAutomationSupport.cpp
 src/core/ControlBounceSupport.cpp
 src/core/ControlBrowserSupport.cpp
 src/core/ControlChainPresetSupport.cpp
+src/core/ControlChangeReport.cpp
 src/core/ControlChordSupport.cpp
 src/core/ControlCommandDef.cpp
 src/core/ControlCommandsAafImport.cpp
@@ -2925,6 +2927,7 @@ tests/src/core/ClipJoinRippleTest.cpp
 tests/src/core/ClipLinkPersistenceTest.cpp
 tests/src/core/ClipLinkTest.cpp
 tests/src/core/ClipLinkTestSupport.h
+tests/src/core/ClipMoveUndoTest.cpp
 tests/src/core/ClipOffsetFadePairTest.cpp
 tests/src/core/ClipOffsetFadeTest.cpp
 tests/src/core/ClipPolarityTest.cpp

@@ -114,7 +114,14 @@ bool ProjectJournal::restoreStep( CheckPoint & step, CheckPoint * redo )
 		restoredAny = true;
 	}
 	if( !restoredAny ) { return false; }
-	for( SavedObject & saved : step.objects ) { restoreState( saved ); }
+	// Q050-520: restore NEWEST capture first. A merged step (a command's own checkpoints, or a coalesced
+	// run) can hold an object's capture AND a later capture of the object that contains it - a dragged
+	// clip from the first move, the track from a later move whose overlap rule trimmed a neighbour - and
+	// reloading the track re-creates the clip at its LATER position. Restoring in reverse push order is
+	// exactly undoing the merged steps one by one: the container comes back first, then the earlier
+	// capture of the clip puts it where the run started. (Push order left the clip at its third
+	// position and brought the neighbour back - the defect ClipMoveUndoTest reproduces.)
+	for( int i = step.objects.size() - 1; i >= 0; --i ) { restoreState( step.objects[i] ); }
 	return true;
 }
 
@@ -149,6 +156,7 @@ void ProjectJournal::undo()
 		redo.snapshot = c.snapshot;
 		redo.snapshotBytes = c.snapshotBytes;
 		redo.loaded = c.loaded;
+		redo.origin = c.originSerial();  // Q050-520: the same change, whichever stack it is on
 
 		// Objects first: an action may FREE one of them (deleting a MixerChannel
 		// frees its models, deleting a Track frees its clips), and a restore
@@ -189,6 +197,7 @@ void ProjectJournal::redo()
 		undoState.snapshot = c.snapshot;
 		undoState.snapshotBytes = c.snapshotBytes;
 		undoState.loaded = c.loaded;
+		undoState.origin = c.origin;  // Q050-520: set by undo(); the fresh serial below does not change it
 
 		bool did = restoreStep( c, &undoState );
 		// Redo replays the recorded operations in push order - the order the command ran them, so a
@@ -409,6 +418,7 @@ void ProjectJournal::mergeCheckpointsFrom( int depth )
 	// step is smaller than the sum of what it replaces) plus the documents the
 	// surviving operations still hold.
 	merged.serial = m_undoCheckPoints.at( depth ).serial;
+	merged.origin = m_undoCheckPoints.at( depth ).origin;
 	// WF-033: the earliest step's pre-state is the state before the command.
 	merged.snapshot = m_undoCheckPoints.at( depth ).snapshot;
 	merged.snapshotBytes = m_undoCheckPoints.at( depth ).snapshotBytes;

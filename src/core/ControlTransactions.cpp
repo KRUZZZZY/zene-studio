@@ -129,6 +129,17 @@ const ControlRegistry::Transaction* ControlRegistry::lastTransaction() const
 }
 
 
+const ControlRegistry::Transaction* ControlRegistry::transactionForStep(quint64 step) const
+{
+	if (step == 0) { return nullptr; }
+	for (auto it = m_transactions.crbegin(); it != m_transactions.crend(); ++it)
+	{
+		if (it->step == step) { return &*it; }
+	}
+	return nullptr;
+}
+
+
 QJsonArray ControlRegistry::transactions() const
 {
 	QJsonArray out;

@@ -6257,3 +6257,8 @@ tests/CMakeLists.txt	Q050-521 (2026-11-28): registers src/core/ControlRuneLinkRu
 docs/KNOWN-LIMITATIONS.md	Q050-521 (2026-11-28): appends the section on what the Rune link gap commands leave out, with the measured cost of a fractional tempo (not done).
 README.md	Q050-521 (2026-11-28): the command-count canary 939 -> 943 ids (transport.loop_get/loop_set, clip.get_state, clip.rename).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Q050-521 (2026-11-28): the A16 histogram block re-taken (+2 true_inverse, +2 not_mutating rows) with its one-line note.
+src/core/ProjectJournal.cpp	Q050-520 (2026-11-28): restoreStep() restores a step's objects newest capture first, so a merged step holding a clip's capture and a LATER capture of the track containing it (a coalesced clip.move run whose move trimmed a neighbour) undoes to the state before the run; undo/redo carry the step's origin serial and a merge keeps the earliest. Proof ClipMoveUndoTest.
+include/ProjectJournal.h	Q050-520 (2026-11-28): additive - CheckPoint::origin (the serial a step had when first pushed, carried through undo/redo), topStepOrigin() and holdsOrigin(), so control.undo names a redone step by its record.
+src/core/CMakeLists.txt	Q050-520 (2026-11-28): registers core/ControlChangeReport.cpp.
+tests/CMakeLists.txt	Q050-520 (2026-11-28): registers src/core/ClipMoveUndoTest.cpp (the clip-move undo regressions).
+tests/CMakeLists.txt	Q050-520 (2026-11-28): registers the ControlChangeReport socket test (reply/event change reports).

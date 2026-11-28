@@ -845,6 +845,9 @@ set(LMMS_TESTS
 	# (before Engine::init): the restore must not dereference the null journal.
 	src/core/JournallingObjectRestoreTest.cpp
 	src/core/UndoBoundsTest.cpp
+	# Q050-520: control.undo after clip moves that trim, delete or ripple their neighbours restores the
+	# state before the step it names, and consecutive undos and redos name their own commands.
+	src/core/ClipMoveUndoTest.cpp
 	# WF-033: the undo history saved with the project - a real save -> open -> undo
 	# round trip through the control surface, checking every undo against the
 	# document before the edit (ids, automation links, plug-in data, sample refs).
@@ -4160,6 +4163,10 @@ set_tests_properties(AutomationRenderLockTest PROPERTIES
 # UndoBoundsTest constructs a full Engine, drives the control surface and starts
 # a QThread-paced window test, so it needs the same headless Qt platform.
 set_tests_properties(UndoBoundsTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 300)
+# ClipMoveUndoTest (Q050-520) builds a full Engine and drives clip.move / control.undo / control.redo.
+set_tests_properties(ClipMoveUndoTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 	TIMEOUT 300)
 # UndoHistoryPersistenceTest (WF-033) builds a full Engine with a real
@@ -9054,6 +9061,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			$<TARGET_FILE:zene>
 	)
 	set_tests_properties(ControlRuneLinkGaps PROPERTIES
+	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
+	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
+	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,
+	# duplicate, undo, redo, a 200-clip ripple) and match clip.list at every checkpoint; the undo of a coalesced run
+	# whose move deleted a neighbour restores the state before the run and names its commands.
+	add_test(NAME ControlChangeReport
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-change-report.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlChangeReport PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
 	)

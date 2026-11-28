@@ -212,6 +212,60 @@ the eviction rule and the window are untouched. A step whose objects are GENUINE
 skipped rather than refused: that remains `ProjectJournal::undo()`'s documented historical
 behaviour and is not what this fix addresses.
 
+## A merged step restores newest capture first; consecutive undos name their own commands (Q050-520, 2026-11-28)
+
+**What was wrong, measured on `5c654efceb`.** One instrument track, `clip-10` at 0 and `clip-11` at 768 (both 192
+long), overlap mode `trim` (the default), the window at its default 400 ms:
+
+```
+clip.move clip-10 -> 96, 192, 480   (clip-11 untouched; each move takes a Clip checkpoint)
+clip.move clip-10 -> 768            (lands on clip-11: a Track checkpoint, and trim DELETES clip-11)
+clip.move clip-10 -> 800, 1200
+control.undo -> clip.move, undone_commands 6      state: clip-10 at 480 (not 0), clip-11 back at 768
+control.undo -> "unrecorded edit", step_serial 3  state: clip-10 at 0, clip-11 gone (that was clip.add's step)
+control.undo -> "unrecorded edit", step_serial 2  ...
+```
+
+`control.transactions` showed the six moves really were ONE step (`clip.move`, `step 4`, `commands 6`) and the
+record said so truthfully. Two separate defects:
+
+1. **The restore order of a merged step.** The coalesced step held `clip-10`'s capture from the first move (at 0)
+   and the TRACK's capture from the fourth move (`clip-10` at 480, `clip-11` at 768): different journal objects,
+   so the merge's "earliest capture of each object wins" kept both. `ProjectJournal::restoreStep` restored them in
+   push order - the clip to 0, then the track, whose reload re-creates every clip from its saved XML and put
+   `clip-10` back at 480. **The rule now:** a step's objects are restored newest capture first. That is exactly
+   undoing the merged steps one by one (the container comes back as it was before the later steps, then the
+   earlier capture of the clip puts it where the run started), and it holds for every merge - a command's own
+   checkpoints (`mergeCheckpointsSince`), a coalesced run, the canvas drag (`afterUserMove`). Nothing about WHICH
+   captures a merge keeps changed. Root cause `src/core/ProjectJournal.cpp` (`restoreStep`, the restore loop).
+2. **The label of a second undo.** Records are never popped: after `control.undo` took back the move, the newest
+   record was still the move's, whose step was now on the redo stack, so the next undo found the journal's top
+   (`clip.add`'s step, serial 3) not matching it and called it an "unrecorded edit". The label is documented for
+   an edit nobody recorded - an editor gesture made after the record's own step was undone (the command
+   description of `control.undo`; `UndoHonestyStateTest::anUnrecordedTopStepIsReportedWithoutRenamingTheCommandRecord`)
+   - and that case is kept. **The rule now:** when the newest record's own step is no longer retained (it was
+   undone), the journal's top step is named by the newest record whose step it is (`ControlRegistry::transactionForStep`)
+   with that record's command count; only a step with no record, or one pushed above a still-retained record step,
+   is an "unrecorded edit".
+
+**Redo keeps the step's name.** A redo pushes the step back under a FRESH serial (so the coalescing rule and the
+eviction refusal still see a new stack entry - unchanged), but it is the same change: each step now also carries
+its ORIGIN serial (`CheckPoint::origin`, the serial it had when first pushed; undo and redo carry it, a merge keeps
+the earliest), records are matched by it (`ProjectJournal::topStepOrigin`, `holdsOrigin`), and the eviction
+refusal does not fire for a record whose step is still retained under a newer serial.
+
+**What "correct" means here, so it can be checked:** after any sequence of `clip.move` calls - streamed into one
+step or not, with or without overlap and ripple side effects - one `control.undo` restores exactly the state before
+the step it reports, `undone_commands` is the number of commands that step covered, a step made by a registered
+command is named by that command, and `control.redo` replays it. Proof: `tests/src/core/ClipMoveUndoTest.cpp`
+(the reproduction; consecutive undos; redo round trip; window 0 walking back every position; trim+ripple,
+free+ripple, crossfade, free) and `tests/control-change-report.py` (the same sequence over the socket, in both
+launch modes).
+
+**Not changed, said so nobody reads more into it:** `clip.resize` and `clip.trim` do not apply the overlap rule
+(they never did - only `clip.move` and the canvas drop do), so there is no "resize over a neighbour" side effect
+to undo; the coalescing rule, window, caps and eviction rule are untouched.
+
 ## Where a reader finds each decision
 
 | decision | written down in |
