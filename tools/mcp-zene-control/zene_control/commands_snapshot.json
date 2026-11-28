@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T16:30:38Z",
+  "captured_at": "2026-11-28T18:01:41Z",
   "commands": [
     {
       "args_schema": {
@@ -5323,6 +5323,148 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "clip": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clip"
+        ],
+        "type": "object"
+      },
+      "description": "One clip, with what clip.list leaves out: its track and track type, position, length, offset (clip.slip's), name, muted, `kind` (clip.list's: midi, audio, other), gain_db, inverted, the fades (fade_in / fade_out in ticks, with their shapes - clip.set_fade's names), transpose (clip.set_transpose's), the gain envelope's point count, note_count (a MIDI clip; null otherwise) and, for an audio clip, its source: path (absolute; empty for audio held in the project), sample_rate, frames, start_frame, reversed (null for a clip with no audio). The loop analysis of an imported file is clip.source_get_state's. Writes nothing.",
+      "group": "clip",
+      "id": "clip.get_state",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_resize": {
+            "type": "boolean"
+          },
+          "channels": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "clip": {
+            "type": "string"
+          },
+          "fade_in": {
+            "type": "number"
+          },
+          "fade_in_shape": {
+            "type": "string"
+          },
+          "fade_out": {
+            "type": "number"
+          },
+          "fade_out_shape": {
+            "type": "string"
+          },
+          "frames": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "gain_db": {
+            "type": "number"
+          },
+          "gain_envelope_points": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "index_in_track": {
+            "type": "integer"
+          },
+          "inverted": {
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "midi",
+              "audio",
+              "other"
+            ],
+            "type": "string"
+          },
+          "layout": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "length": {
+            "type": "integer"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note_count": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "reversed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sample_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "start_frame": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "track": {
+            "type": "string"
+          },
+          "track_type": {
+            "type": "string"
+          },
+          "transpose": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
           "loop_mode": {
             "enum": [
               "follow_project",
@@ -5685,6 +5827,9 @@
             "maximum": 1919808,
             "minimum": 0,
             "type": "integer"
+          },
+          "track": {
+            "type": "string"
           }
         },
         "required": [
@@ -5693,7 +5838,7 @@
         ],
         "type": "object"
       },
-      "description": "Move a clip to an absolute tick position. The arranger's modes apply (arrangement.modes): overlap trims or crossfades what it lands on, ripple moves the clips after its old end by the same distance, following automation lanes carry their points. One undo step through the ProjectJournal (Clip checkpoint, or the track's when the move touches other clips).",
+      "description": "Move a clip to an absolute tick position. The arranger's modes apply (arrangement.modes): overlap trims or crossfades what it lands on, ripple moves the clips after its old end by the same distance, following automation lanes carry their points. One undo step through the ProjectJournal (Clip checkpoint, or the track's when the move touches other clips). Q050-521: with 'track' (another track of the SAME type) the clip moves there and keeps its id and all its state (fades, gain, envelope, warp markers, notes, source); the overlap mode applies where it lands, ripple and following automation do not; a track of another type is refused before anything is written; the reply adds track, from_track and previous_clip (the id before the move - the same id). One undo step restores both tracks (composite checkpoint).",
       "group": "clip",
       "id": "clip.move",
       "mutating": true,
@@ -5704,6 +5849,9 @@
           "clip": {
             "type": "string"
           },
+          "from_track": {
+            "type": "string"
+          },
           "overlap_skipped": {
             "type": "string"
           },
@@ -5711,6 +5859,12 @@
             "maximum": 1919808,
             "minimum": 0,
             "type": "integer"
+          },
+          "previous_clip": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
           }
         },
         "required": [],
@@ -5837,6 +5991,42 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clip",
+          "name"
+        ],
+        "type": "object"
+      },
+      "description": "Set a clip's name (an empty name clears it, as the song editor's own rename does). clip.list, clip.get_state and arrangement.get_state report it as `name`. Reversible through the ProjectJournal (Clip checkpoint).",
+      "group": "clip",
+      "id": "clip.rename",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },
@@ -33219,6 +33409,12 @@
           "muted": {
             "type": "boolean"
           },
+          "muted_by_solo": {
+            "type": "boolean"
+          },
+          "muted_own": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -33903,6 +34099,12 @@
           "muted": {
             "type": "boolean"
           },
+          "muted_by_solo": {
+            "type": "boolean"
+          },
+          "muted_own": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -34235,6 +34437,12 @@
             "type": "integer"
           },
           "muted": {
+            "type": "boolean"
+          },
+          "muted_by_solo": {
+            "type": "boolean"
+          },
+          "muted_own": {
             "type": "boolean"
           },
           "name": {
@@ -34857,6 +35065,12 @@
           "muted": {
             "type": "boolean"
           },
+          "muted_by_solo": {
+            "type": "boolean"
+          },
+          "muted_own": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -35450,6 +35664,78 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "The arrangement loop - the song timeline's loop points and whether looping is on: `start_ticks`, `end_ticks` (the loop is [start, end)) and `enabled`. The loop the Song Editor's ruler draws and the transport plays round; saved with the project. Writes nothing.",
+      "group": "transport",
+      "id": "transport.loop_get",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "end_ticks": {
+            "type": "integer"
+          },
+          "start_ticks": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "end_ticks": {
+            "maximum": 1919808,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "start_ticks": {
+            "maximum": 1919808,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Set the arrangement loop: any of `start_ticks`, `end_ticks` and `enabled` (what is left out keeps its value). The range is validated before anything is written: `end_ticks` <= `start_ticks`, a negative start or an end past the timeline is refused invalid_args, never swapped. Saved with the project (lp0pos/lp1pos/lpstate on the <timeline> element), in the application and in serve mode. One control.undo restores the previous loop (Timeline checkpoint).",
+      "group": "transport",
+      "id": "transport.loop_set",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "end_ticks": {
+            "type": "integer"
+          },
+          "start_ticks": {
+            "type": "integer"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },
@@ -40578,23 +40864,23 @@
       }
     }
   ],
-  "count": 939,
+  "count": 943,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 36865232,
-    "binary_sha256": "7ae5e446a25a7af5b8244fc96c801e97d28437be1c2e3fbeede796f51365623c",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/build/zene",
+    "binary_bytes": 36927280,
+    "binary_sha256": "baaa7d9fd0b204ce0a18db0b18d1e477e7d0d20a656c5783ea74ae7c509723ba",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-521/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-43xf8lcm/zene.sock",
-    "version": "0.4.0-alpha.8791+d8ef0f1"
+    "source_socket": "/tmp/zctl-run-565y9wub/zene.sock",
+    "version": "0.4.0-alpha.8797+5c654ef"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 939,
-    "ids_sha256": "68cf5843be367f2f0719e7a19d506f950af2998de1474bafb388d479f2e3a155"
+    "id_count": 943,
+    "ids_sha256": "831a2d811f6a7c978dd5bad2fb4af4027f78e1db9408e7cebf2432cac3c75149"
   }
 }
