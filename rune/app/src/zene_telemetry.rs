@@ -122,7 +122,8 @@ impl TelemetrySource for PerStripPoll {
 }
 
 /// Whether a refusal means "this engine has no such command" (rather than a passing failure,
-/// which must not switch the source for good).
+/// which must not switch the source for good). The engine answers an unknown command with
+/// `not_found`, "no command 'mixer.meters'" (measured 2026-11-28).
 pub fn is_unknown_command(e: &LinkError) -> bool {
     match e {
         LinkError::Remote { kind, message, .. } => kind == "not_found" && message.contains("mixer.meters") || kind == "unknown_command" || message.to_lowercase().contains("unknown command"),

@@ -75,7 +75,7 @@ pub fn handle<S>(no_meters: bool, clock: &Mutex<Clock>, state: &Mutex<S>, projec
             v["master_volume"] = json!(100);
             v
         }
-        "mixer.meters" if no_meters => return Some(Err(("not_found", "unknown command 'mixer.meters'".into()))),
+        "mixer.meters" if no_meters => return Some(Err(("not_found", "no command 'mixer.meters'".into()))),
         "mixer.meters" => {
             let on = if c.playing { p.sounding_channels(c.position(p)) } else { Vec::new() };
             let level = |ch: &str, master: bool| if (master && !on.is_empty()) || on.iter().any(|x| x == ch) { 0.25 } else { 0.0 };

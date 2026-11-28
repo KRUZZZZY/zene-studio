@@ -43,6 +43,8 @@ mod sync_tests;
 mod transport_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
+#[cfg(all(test, unix))]
+mod real_transport_tests;
 
 use std::time::Duration;
 
@@ -67,13 +69,12 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 ///
 /// Whatever happens, the window opens; the engine chip and the status line say what happened.
 #[cfg(unix)]
-fn engine_app(args: &[String]) -> Option<App> {
-    use engine::Engine;
+fn engine_session(args: &[String]) -> Option<zene_link::Session> {
     use zene_link::{EngineSpec, SessionOptions};
     let socket = arg(args, "--engine");
     let bin = arg(args, "--engine-bin");
-    let engine = if let Some(path) = socket.clone().or_else(|| bin.is_none().then(|| std::env::var("ZENE_CONTROL_SOCKET").ok()).flatten()) {
-        zene::ZeneEngine::start(zene_link::Session::attach(&path, SessionOptions::default()))
+    Some(if let Some(path) = socket.clone().or_else(|| bin.is_none().then(|| std::env::var("ZENE_CONTROL_SOCKET").ok()).flatten()) {
+        zene_link::Session::attach(&path, SessionOptions::default())
     } else {
         let bin = bin.or_else(|| std::env::var("ZENE_ENGINE_BIN").ok())?;
         let mut spec = EngineSpec { project: arg(args, "--project").map(Into::into), config: arg(args, "--engine-config").map(Into::into), ..EngineSpec::new(bin) };
@@ -89,9 +90,14 @@ fn engine_app(args: &[String]) -> Option<App> {
                 Err(e) => eprintln!("zene-rune: --engine-sandbox {}: {e}", root.display()),
             }
         }
-        zene::ZeneEngine::start(zene_link::Session::supervise(spec, SessionOptions { log_dir, ..Default::default() }))
-    };
-    let mut engine = engine;
+        zene_link::Session::supervise(spec, SessionOptions { log_dir, ..Default::default() })
+    })
+}
+
+#[cfg(unix)]
+fn engine_app(args: &[String]) -> Option<App> {
+    use engine::Engine;
+    let mut engine = zene::ZeneEngine::start(engine_session(args)?);
     let model = engine.take_reload().unwrap_or_else(zene::empty_project);
     let sentence = engine.session.status().sentence();
     let notices = engine.take_notices();
@@ -100,6 +106,50 @@ fn engine_app(args: &[String]) -> Option<App> {
     app.link_seen = app.engine.link_status().cloned();
     app.status = notices.last().cloned().unwrap_or(sentence);
     Some(app)
+}
+
+/// `--render-check OUT.wav [--render-range START:END | --render-range loop]` with `--engine-bin` or
+/// `--engine`: no window. Asks the engine for an OFFLINE render (`render.render`) of the range (engine
+/// ticks; `loop` is the arrangement loop; default the whole project), measures the WAV (peak, RMS,
+/// duration, non-silent 100 ms windows) and prints it as JSON. This is the developer's evidence that
+/// what the transport plays is not silence; it never plays anything and is never an audible check.
+/// Exit 0 when rendered and measured, 1 otherwise.
+#[cfg(unix)]
+fn render_check_cli(args: &[String]) -> Option<i32> {
+    let out = arg(args, "--render-check")?;
+    let mut s = engine_session(args).or_else(|| {
+        eprintln!("zene-rune: --render-check needs --engine SOCKET or --engine-bin PATH");
+        None
+    })?;
+    if let Err(st) = s.wait_ready(zene::STARTUP_WAIT) {
+        eprintln!("zene-rune: --render-check: {}", st.sentence());
+        return Some(1);
+    }
+    let range = match arg(args, "--render-range").as_deref() {
+        None => None,
+        Some("loop") => s.connection().and_then(|c| c.call("transport.loop_get", serde_json::json!({}), std::time::Duration::from_secs(10)).ok()).and_then(|v| v["start_ticks"].as_i64().zip(v["end_ticks"].as_i64())),
+        Some(r) => r.split_once(':').and_then(|(a, b)| a.parse().ok().zip(b.parse().ok())),
+    };
+    let code = match zene_link::render::render_check(&s.socket_path(), std::path::Path::new(&out), range, std::time::Duration::from_secs(600)) {
+        Ok(rc) => {
+            println!("{}", serde_json::to_string_pretty(&rc.to_json()).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("zene-rune: --render-check: {e}");
+            1
+        }
+    };
+    let _ = s.stop_if_clean();
+    Some(code)
+}
+
+#[cfg(not(unix))]
+fn render_check_cli(args: &[String]) -> Option<i32> {
+    arg(args, "--render-check").map(|_| {
+        eprintln!("zene-rune: --render-check needs the unix-socket engine link; Windows is Q050-524");
+        1
+    })
 }
 
 #[cfg(not(unix))]
@@ -258,6 +308,10 @@ fn on_close(s: &mut App, tx: &mut Tx) {
 }
 
 fn main() {
+    let raw: Vec<String> = std::env::args().collect();
+    if let Some(code) = render_check_cli(&raw) {
+        std::process::exit(code);
+    }
     let app = rune::App::new(AppSpec::<App> {
         min_size: Some((1100.0, 640.0)),
         setup: Some(setup),
