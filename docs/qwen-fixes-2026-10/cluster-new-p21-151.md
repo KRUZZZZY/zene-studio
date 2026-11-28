@@ -121,7 +121,8 @@ shown `EnvelopeGraph` and checks the resulting amount, which is the same signal
 ## Gates
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` →
-`gate-1-feature-check.log`, **EXIT 0**:
+`gate-1-feature-check.log` (before this report existed) and `gate-2-feature-check.log` (final tree,
+this report included), both **EXIT 0**:
 
 ```
   PASS  fork-sources            exit 0
