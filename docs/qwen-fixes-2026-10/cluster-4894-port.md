@@ -102,6 +102,7 @@ side file must be written.
 | 17 | `cmake --build build --target zene JournalBeginGuardTest -j4` | `build-6-restored.log` | 0 |
 | 18 | `ctest -R JournalBeginGuardTest --output-on-failure` (must PASS) | `test-9-green-restored.log` | 0 |
 | 19 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check.log` | 0 |
+| 20 | the same gates again at the committed head (5 changed files, the report included) | `feature-check-final.log` | 0 |
 
 Step 4b is rows 11-18: revert (`12`, `EXIT=0`), rebuild (`13`, `EXIT=0`), the test FAILS (`14`,
 `EXIT=8`), re-apply (`16`, `EXIT=0`), rebuild (`17`, `EXIT=0`), the test PASSES (`18`, `EXIT=0`).
