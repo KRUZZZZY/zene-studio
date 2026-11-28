@@ -167,6 +167,11 @@ $ cd build/tests && ctest -R '^(... the 9 above ...)$' --output-on-failure
                                                                   CTEST_EXIT=0, 100% tests passed out of 9 (test-1.log)
 ```
 
+Re-run at the committed tree (so the record shows the tree the last commit holds, not only the
+working tree of the red/green cycle): `cmake --build build --target <the same 14 targets> -- -j4`
+-> `BUILD_AT_HEAD_EXIT=0` (`build-10-at-head.log`, nothing left to recompile), `ctest -R '<the 9>'`
+-> `CTEST_AT_HEAD_EXIT=0`, 9/9 (`test-6-at-head.log`).
+
 Two build caveats, both stale-build-tree effects and neither about the port:
 `build-1.log` (`EXIT=2`) and the first restored build (`build-8-restored.log`, `EXIT=2`) failed with
 `make: *** No rule to make target 'zene-vst3-client'` because the configure step had just regenerated the
