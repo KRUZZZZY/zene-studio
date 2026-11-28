@@ -2,8 +2,8 @@ ALREADY-FIXED
 
 # Cluster new-p21-209-port: trackLevelBar dereferences the mixer and channel strip without null checks
 
-**Verdict: ALREADY-FIXED on `bugs/qwen-new-p21-209-port-port` (HEAD `3f0657056d`).** No product change was needed and
-none was made; this report is the only file in the commit. The body the finding describes was real, and the branch no
+**Verdict: ALREADY-FIXED on `bugs/qwen-new-p21-209-port-port` (product code at `3f0657056d`, unchanged by this
+report).** No product change was needed and none was made; this report is the only file in its commit. The body the finding describes was real, and the branch no
 longer reads the mixer or a channel strip in that function at all: it reads the track's own `AudioBusHandle` behind a
 null check.
 
