@@ -27,6 +27,7 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <cstring>
+#include <limits>
 
 #include "UnattendedRun.h"
 #include "GuiApplication.h"
@@ -35,16 +36,19 @@
 
 namespace lmms {
 
-SampleBuffer::SampleBuffer(const SampleFrame* data, size_t numFrames, int sampleRate)
+SampleBuffer::SampleBuffer(const SampleFrame* data, size_t numFrames, int sampleRate, int channels)
 	: m_data(data, data + numFrames)
 	, m_sampleRate(sampleRate)
+	, m_channels(channels)
 {
 }
 
-SampleBuffer::SampleBuffer(std::vector<SampleFrame> data, int sampleRate, const QString& audioFile)
+SampleBuffer::SampleBuffer(std::vector<SampleFrame> data, int sampleRate, const QString& audioFile,
+	int channels)
 	: m_data(std::move(data))
 	, m_audioFile(audioFile)
 	, m_sampleRate(sampleRate)
+	, m_channels(channels)
 {
 }
 
@@ -54,19 +58,52 @@ void swap(SampleBuffer& first, SampleBuffer& second) noexcept
 	swap(first.m_data, second.m_data);
 	swap(first.m_audioFile, second.m_audioFile);
 	swap(first.m_sampleRate, second.m_sampleRate);
+	swap(first.m_channels, second.m_channels);
+}
+
+auto SampleBuffer::base64SourceBytes(size_t numFrames) -> std::optional<qsizetype>
+{
+	// The Base64 text is 4/3 of the bytes and has to fit the container that holds it, and the byte
+	// count has to fit what QByteArray::fromRawData() takes. Qt 5 counts a QByteArray in int, on
+	// 64-bit too, so there the source is capped at INT_MAX / 4 * 3 bytes (the text then still fits an
+	// int); a larger count would be narrowed to a wrong, possibly zero, length and the saved project
+	// would lose the audio. Qt 6 counts in qsizetype and the text goes into a QString at 2 bytes a
+	// character, so the source may use at most 3/16 of what qsizetype can count.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	constexpr auto maxBytes = static_cast<size_t>(std::numeric_limits<qsizetype>::max() / 16 * 3);
+#else
+	constexpr auto maxBytes = static_cast<size_t>(std::numeric_limits<int>::max() / 4) * 3;
+#endif
+	if (numFrames > maxBytes / sizeof(SampleFrame)) { return std::nullopt; }
+	return static_cast<qsizetype>(numFrames * sizeof(SampleFrame));
 }
 
 QString SampleBuffer::toBase64() const
 {
 	// TODO: Replace with non-Qt equivalent
-	const auto data = reinterpret_cast<const char*>(m_data.data());
-	const auto size = static_cast<int>(m_data.size() * sizeof(SampleFrame));
-	const auto byteArray = QByteArray{data, size};
+	const auto size = base64SourceBytes(m_data.size());
+	if (!size)
+	{
+		qWarning() << QObject::tr("Sample is too large to embed as Base64, it was not saved");
+		return QString();
+	}
+	// fromRawData: no copy of the (possibly gigabytes of) frames, the array only views them.
+	const auto byteArray = QByteArray::fromRawData(reinterpret_cast<const char*>(m_data.data()), *size);
 	return byteArray.toBase64();
+}
+
+auto SampleBuffer::engineSampleRate() -> sample_rate_t
+{
+	const AudioEngine* const engine = Engine::audioEngine();
+	return engine != nullptr ? engine->outputSampleRate() : static_cast<sample_rate_t>(SUPPORTED_SAMPLERATES.front());
 }
 
 auto SampleBuffer::emptyBuffer() -> std::shared_ptr<const SampleBuffer>
 {
+	// The shared buffer takes its rate from the first caller. One from before Engine::init() (a
+	// metronome sample that did not decode at command registration) gets a buffer of its own, so the
+	// shared one still carries the engine's rate, as it always has.
+	if (Engine::audioEngine() == nullptr) { return std::make_shared<const SampleBuffer>(); }
 	static auto s_buffer = std::make_shared<const SampleBuffer>();
 	return s_buffer;
 }
@@ -105,9 +142,24 @@ std::shared_ptr<const SampleBuffer> SampleBuffer::fromFile(const QString& filePa
 	return std::make_shared<SampleBuffer>(std::move(data), sampleRate, storedPath);
 }
 
-std::shared_ptr<const SampleBuffer> SampleBuffer::fromBase64(const QString& str, int sampleRate)
+std::shared_ptr<const SampleBuffer> SampleBuffer::fromBase64(const QString& str, int sampleRate,
+	int channels)
 {
 	if (str.isEmpty()) { return SampleBuffer::emptyBuffer(); }
+
+	// A rate that is not positive - "0", a negative one, or text a caller read
+	// back as 0 - would build a buffer whose frames-per-tick is 0, and the clip
+	// mapping divides by that rate (Engine::framesPerTick). An unusable rate
+	// loads the way an absent one loads: the engine's own output rate - the
+	// rule SampleClip::loadSettings applies to a project's stated sample_rate -
+	// so the frames survive and the buffer always carries a rate the mapping can
+	// divide by.
+	if (sampleRate <= 0)
+	{
+		qWarning() << QObject::tr(
+			"Base64 sample carries an invalid sample rate, loading it at the engine's output rate");
+		sampleRate = engineSampleRate();
+	}
 
 	const auto bytes = QByteArray::fromBase64(str.toUtf8());
 
@@ -130,7 +182,7 @@ std::shared_ptr<const SampleBuffer> SampleBuffer::fromBase64(const QString& str,
 
 	auto data = std::vector<SampleFrame>(bytes.size() / sizeof(SampleFrame));
 	std::memcpy(reinterpret_cast<char*>(data.data()), bytes, bytes.size());
-	return std::make_shared<SampleBuffer>(std::move(data), sampleRate);
+	return std::make_shared<SampleBuffer>(std::move(data), sampleRate, QString(), channels);
 }
 
 } // namespace lmms

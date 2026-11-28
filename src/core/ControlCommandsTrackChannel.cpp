@@ -32,6 +32,7 @@
 #include "Engine.h"
 #include "Mixer.h"
 #include "Track.h"
+#include "TrackFolder.h"
 
 namespace lmms
 {
@@ -55,15 +56,51 @@ ControlResult setMixerChannel(const QJsonObject& args)
 	}
 	MixerChannel* channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), &error);
 	if (channel == nullptr) { return error; }
+	// BUG 4536: routing mode OWNS the channel of every child it sums - childLinked() points each
+	// child at the folder's channel and the folder goes on reporting routing after that. Moving a
+	// routed child to any OTHER channel used to be applied silently, which left the folder
+	// advertising a channel it no longer summed anything into while the child's audio took a path
+	// nobody had asked the folder about. Refused rather than applied: the reply names the channel
+	// the track really plays into, which is also why this is one honest step (a refusal changes
+	// nothing and records nothing). Naming the folder's own channel stays allowed - it is a no-op
+	// for a child already routed and the way a child left off it gets back.
+	// BUG 4535: the owner is the nearest routing folder ABOVE the track, not only its direct parent -
+	// a track inside a group folder nested in a routing one is summed through the outer folder.
+	TrackFolder* const owner = track->parentFolder() != nullptr ? track->parentFolder()->routingOwner() : nullptr;
+	const int folderChannel = owner != nullptr ? owner->mixerChannel() : -1;
+	if (folderChannel > 0 && folderChannel < static_cast<int>(Engine::mixer()->numChannels())
+		&& channel->index() != folderChannel)
+	{
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 is summed through folder %2's mixer channel (%3): routing mode owns the "
+				"channel of every child it sums, so pointing the track elsewhere would leave the folder "
+				"reporting routing while none of this track's audio passed through it. Turn the folder's "
+				"routing off first (track.set_routing with routing false), then set the channel")
+				.arg(trackId).arg(trackIdOf(owner))
+				.arg(channelIdOf(Engine::mixer()->mixerChannel(folderChannel))));
+	}
 	const int previous = model->value();
+	const QString channelNameBefore = channel->m_name;
 	// The track's channel is an IntModel - a JournallingObject - so the checkpoint is an exact
 	// inverse of the one value this changes, as track.set_mute's is.
 	model->addJournalCheckPoint();
+	// The range is the channel count when the track was built, and only an open mixer window widens it after that:
+	// a channel added since would be clamped away while this reply named it.
+	model->setRange(0, static_cast<float>(Engine::mixer()->numChannels() - 1));
 	model->setValue(static_cast<float>(channel->index()));
 
 	const QString previousId = channelIdOf(Engine::mixer()->mixerChannel(previous));
 	QJsonObject result{{QStringLiteral("track"), trackId}, {QStringLiteral("channel"), channelIdOf(channel)},
 		{QStringLiteral("index"), channel->index()}, {QStringLiteral("previous"), previousId}};
+	// Q050-212: routing back to the channel made for this track gave it the track's name (Track::
+	// reconcileLinkedChannelName), which routing away again would not take back: only the recorded step does.
+	if (channel->m_name != channelNameBefore)
+	{
+		result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("track"), trackId},
+			{QStringLiteral("channel"), previousId}}, QStringLiteral("control.undo"), {}, true,
+			QStringLiteral("action checkpoint: the recorded undo step puts the route and the channel's name back")));
+		return ControlResult::success(result);
+	}
 	result.insert(QStringLiteral("__transaction"),
 		transactionPayload(QJsonObject{{QStringLiteral("track"), trackId}, {QStringLiteral("channel"), previousId}},
 			QStringLiteral("track.set_mixer_channel"),

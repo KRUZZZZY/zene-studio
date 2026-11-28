@@ -61,9 +61,11 @@ public:
 	//! compiled and instantiated on the worker thread; this blocks until it is
 	//! ready (or failed). Returns false and sets \p error on failure. All or
 	//! nothing since 0.5.0 E22: a module that cannot be hosted leaves the one
-	//! running (and its saved path) untouched. An empty path unloads. Usable on
-	//! an instance in any chain - this is what the dialog's chooser and the
-	//! wasm.device_load command (through the device's settings) both call.
+	//! running (and its saved path) untouched. An empty path unloads the
+	//! running module and is a completed operation: it returns true and clears
+	//! \p error. Usable on an instance in any chain - this is what the dialog's
+	//! chooser and the wasm.device_load command (through the device's settings)
+	//! both call.
 	bool loadModule(const QString& path, QString* error = nullptr);
 
 	bool isModuleLoaded() const { return m_loaded; }
@@ -77,6 +79,9 @@ public:
 	void setModuleParam(std::uint32_t index, float value) { m_worker.setParam(index, value); }
 
 	//! Frames of latency the loaded module reports (0 when it reports none).
+	//! A replacement that is still loading has no module yet: the effect keeps
+	//! compensating the latency the replaced module declared (see
+	//! latencyFrames()), which this accessor does not report.
 	int moduleLatency() const { return m_worker.declaredLatency(); }
 
 	//! Total frames this effect adds to the signal path: the module's declared
@@ -94,7 +99,10 @@ protected:
 private:
 	//! Control thread: stop the worker, start it on \p path and record the path
 	//! when it is hosted; \p error receives the worker's reason otherwise.
-	bool startWorker(const QString& path, QString* error);
+	//! \p preservedLatency is the latency the module being replaced declared:
+	//! it is kept while the replacement loads, so the compensation does not
+	//! vanish in the middle of a reload.
+	bool startWorker(const QString& path, QString* error, int preservedLatency);
 	//! Control thread: the worker stopped under the engine's model-change guard.
 	void stopWorker();
 	//! Control thread: the owning chain's latency cache refreshed (PDC).
@@ -109,10 +117,25 @@ private:
 	void pullDelayed(SampleFrame* buf, std::uint32_t frames, std::uint64_t delay);
 	//! Read offset for the compensated dry signal (see the definition).
 	std::uint64_t dryReadOffset(std::uint32_t moduleLatency, std::uint32_t frames) const;
+	//! Audio thread: the worker handoff of one call - take the result the
+	//! pipeline owes this call (dropping one that arrives late, so the
+	//! effect's actual latency stays the fixed figure latencyFrames()
+	//! reports, with the dry signal holding the position), then submit the
+	//! next block only when the previous one's result was taken.
+	void advancePipeline(SampleFrame* buf, std::uint32_t frameCount,
+		std::uint32_t moduleLatency, float sampleRate);
 
 	WasmEffectControls* m_controls = nullptr;
 	wasm::WasmWorker m_worker;
 	bool m_loaded = false;
+
+	//! The latency the module being replaced declared, kept until the
+	//! replacement resolves. The worker forgets the declared latency when it
+	//! is stopped, so without this the effect would report no latency - and
+	//! pass the audio through - while the new module compiles, while the
+	//! chain's PDC cache still held the old figure. Control thread writes,
+	//! audio thread reads.
+	std::atomic<int> m_preservedLatency{0};
 
 	//! Largest module latency the dry path compensates for.
 	static constexpr std::uint32_t maxCompensatedLatency = wasm::WasmWorker::maxBlockFrames;
@@ -128,9 +151,27 @@ private:
 	//! signal after collect() has overwritten the host buffer. Sized in the
 	//! constructor; audio thread only.
 	std::vector<SampleFrame> m_dryScratch;
+	//! Landing buffer for results that arrive too late to be played: they are
+	//! popped into it and dropped, without touching the host buffer. Sized in
+	//! the constructor; audio thread only.
+	std::vector<SampleFrame> m_discardScratch;
 	//! Absolute write position, primed to the capacity so the zero-filled
 	//! history can be read back without underflow before any audio arrives.
 	std::uint64_t m_delayWrite = delayLineCapacity;
+
+	//! Pipeline bookkeeping, audio thread only. The block submitted in call N
+	//! is due in call N+1 - the one-block pipeline delay latencyFrames()
+	//! reports - so at most one block is ever in flight, and a result that
+	//! missed its call is dropped, never inserted at a later one.
+	//! Epoch of the worker's queues this bookkeeping belongs to: a mismatch
+	//! means the worker was stopped (a reload, an unload) and a block still
+	//! counted as in flight is gone.
+	std::uint64_t m_pipelineEpoch = 0;
+	//! Whether a submitted block's result has not been taken yet.
+	bool m_pipelineInFlight = false;
+	//! Calls started since the in-flight block was submitted; 1 = due now,
+	//! 2 or more = late (the call it was due in has passed).
+	std::uint64_t m_pipelineAge = 0;
 };
 
 } // namespace lmms

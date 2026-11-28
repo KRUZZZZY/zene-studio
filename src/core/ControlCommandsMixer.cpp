@@ -26,10 +26,15 @@
 
 #include "ControlRegistry.h"
 
+#include "ControlMixerSupport.h"
 #include "ControlReversibility.h"
+#include "AudioEngine.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "MixerSurround.h"
+#include "MultiTrackRecorder.h"
+#include "RecorderTaps.h"
 
 namespace lmms
 {
@@ -74,6 +79,19 @@ MixerChannel* resolveChannel(const QString& id, ControlResult* error)
 	return channel;
 }
 
+//! The record routes (by number) whose tap is mixer channel @a channelId.
+QJsonArray recordRoutesTapping(int channelId)
+{
+	QJsonArray routes;
+	const int count = Engine::audioEngine()->recorder().trackCount();
+	for (int route = 0; route < count; ++route)
+	{
+		const recordertaps::Tap tap = recordertaps::get(route);
+		if (tap.source == recordertaps::Source::Channel && tap.channelId == channelId) { routes.append(route); }
+	}
+	return routes;
+}
+
 QJsonObject channelState(MixerChannel* channel)
 {
 	QJsonObject entry;
@@ -95,9 +113,22 @@ QJsonObject channelState(MixerChannel* channel)
 		send.insert(QStringLiteral("to"), control::channelIdOf(route->receiver()));
 		send.insert(QStringLiteral("amount"), static_cast<double>(route->amount()->value()));
 		send.insert(QStringLiteral("pre_fader"), route->preFader());
+		control::addRouteChannels(&send, *route);  // Q050-155.2: only when a side is not stereo
 		sends.append(send);
 	}
 	entry.insert(QStringLiteral("sends"), sends);
+	// A non-stereo channel also reads back its layout: stereo projects keep the shape mixer.get_state has
+	// always had, and a channel set to mono or discrete-N says how many channels it has and how they are
+	// addressed. A discrete layout has no speaker roles; its channels are the indices 1..N.
+	const surround::Format format = channel->m_surround.format();
+	if (channel->m_surround.isSurround())
+	{
+		entry.insert(QStringLiteral("format"), surround::formatName(format));
+		entry.insert(QStringLiteral("channels"), surround::channelCount(format));
+		entry.insert(QStringLiteral("speakers"), QJsonArray::fromStringList(surround::speakerNames(format)));
+		entry.insert(QStringLiteral("channel_roles"), QJsonArray::fromStringList(surround::channelLabels(format)));
+		entry.insert(QStringLiteral("discrete"), surround::isDiscrete(format));
+	}
 	return entry;
 }
 
@@ -308,6 +339,7 @@ void registerMixerCommands(ControlRegistry& registry)
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("removed"), stringProperty()},
 			{QStringLiteral("count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+			{QStringLiteral("record_routes_reset"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},
 		});
 		cmd.mutating = true;
 		cmd.handler = [](const QJsonObject& args) {
@@ -328,11 +360,14 @@ void registerMixerCommands(ControlRegistry& registry)
 			// pointer is gone, and the id is what the caller was told
 			// (SPEC-stable-ids.md slice 2 - it survives the delete).
 			const QString removedId = control::channelIdOf(channel);
+			// Before the delete too: the routes tapping this channel go back to the input with it.
+			const QJsonArray resetRoutes = recordRoutesTapping(channel->id());
 			mixer->deleteChannel(index);
 
 			QJsonObject result;
 			result.insert(QStringLiteral("removed"), removedId);
 			result.insert(QStringLiteral("count"), static_cast<int>(mixer->numChannels()));
+			if (!resetRoutes.isEmpty()) { result.insert(QStringLiteral("record_routes_reset"), resetRoutes); }
 			QJsonObject transaction;
 			transaction.insert(QStringLiteral("before"), beforeState);
 			transaction.insert(QStringLiteral("inverse"),

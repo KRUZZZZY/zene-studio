@@ -34,6 +34,13 @@
 
 #include <QDomElement>
 
+#include "ExportRenderSettings.h"
+
+#include <algorithm>
+#include <initializer_list>
+#include <memory>
+#include <new>
+
 
 namespace lmms
 {
@@ -65,6 +72,14 @@ Plugin::Descriptor PLUGIN_EXPORT audiofileprocessor_plugin_descriptor =
 
 
 
+// Cluster new-p15-260-port: note jobs of one instrument render on the engine's worker pool. The continuation they
+// share is one word, so the frame and the direction always come from the same publication, and it must be lock-free:
+// a lock or allocation here would stall the render path.
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "note jobs share the stutter continuation lock-free");
+static_assert(std::atomic<f_cnt_t>::is_always_lock_free, "the playhead the render path publishes stays lock-free");
+
+
+
 
 AudioFileProcessor::AudioFileProcessor( InstrumentTrack * _instrument_track ) :
 	Instrument( _instrument_track, &audiofileprocessor_plugin_descriptor ),
@@ -76,8 +91,14 @@ AudioFileProcessor::AudioFileProcessor( InstrumentTrack * _instrument_track ) :
 	m_loopModel( 0, 0, 2, this, tr( "Loop mode" ) ),
 	m_stutterModel( false, this, tr( "Stutter" ) ),
 	m_interpolationModel( this, tr( "Interpolation mode" ) ),
-	m_nextPlayStartPoint( 0 ),
-	m_nextPlayBackwards( false )
+	// The release default is the 3 ms the sampler always applied; attack 0 changes nothing.
+	m_attackModel( 0.f, 0.f, 2000.f, 0.1f, this, tr( "Attack" ) ),
+	m_releaseModel( 3.f, 0.f, 5000.f, 0.1f, this, tr( "Release" ) ),
+	m_voiceLimitModel( SamplerVoicePool::MaxVoices, 1, SamplerVoicePool::MaxVoices, this, tr( "Voice limit" ) ),
+	// Built for the converter Sample::play asks for, so a note start never re-creates a converter state.
+	m_voices( std::make_unique<SamplerVoicePool>(
+		AudioResampler::modeForSrcQuality( ExportRenderSettings::srcQuality() ) ) ),
+	m_stutterContinuation( 0 )
 {
 	connect( &m_reverseModel, SIGNAL( dataChanged() ),
 				this, SLOT( reverseModelChanged() ), Qt::DirectConnection );
@@ -98,7 +119,42 @@ AudioFileProcessor::AudioFileProcessor( InstrumentTrack * _instrument_track ) :
 	m_interpolationModel.addItem( tr( "Sinc" ) );
 	m_interpolationModel.setValue( 1 );
 
+	// The three envelope / voice models are automatable: an automation tick changes them on the render thread, where no
+	// signal may be emitted. They hold the change signal back there; the window's poll timer (pollPlayhead) emits it so the
+	// knobs follow the automation. Nothing the render path reads depends on the signal - it reads the values.
+	for (AutomatableModel* model : std::initializer_list<AutomatableModel*>{&m_attackModel, &m_releaseModel, &m_voiceLimitModel})
+	{
+		model->setDeferChangeSignalOnRenderThread();
+	}
+
 	pointChanged();
+}
+
+
+
+
+int AudioFileProcessor::activeVoices() const
+{
+	return m_voices->activeVoices();
+}
+
+
+
+
+void AudioFileProcessor::applyAttack(SampleFrame* dst, f_cnt_t frames, f_cnt_t firstFrame) const
+{
+	const float attackMs = m_attackModel.value();
+	if (attackMs <= 0.f) { return; }
+
+	const f_cnt_t attackFrames = std::max<f_cnt_t>(1, static_cast<f_cnt_t>(std::ceil(attackMs * getSampleRate() / 1000.f)));
+	if (firstFrame >= attackFrames) { return; }
+
+	const f_cnt_t last = std::min(frames, attackFrames - firstFrame);
+	for (f_cnt_t f = 0; f < last; ++f)
+	{
+		const float gain = static_cast<float>(firstFrame + f) / static_cast<float>(attackFrames);
+		for (ch_cnt_t ch = 0; ch < DEFAULT_CHANNELS; ++ch) { dst[f][ch] *= gain; }
+	}
 }
 
 
@@ -114,78 +170,172 @@ void AudioFileProcessor::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame
 	// played.
 	if( m_stutterModel.value() == true && nph->frequency() < 20.0 )
 	{
-		m_nextPlayStartPoint = m_sample.startFrame();
-		m_nextPlayBackwards = false;
+		publishStutterContinuation( StutterStart{ static_cast<f_cnt_t>(m_sample.startFrame()), false } );
 		return;
 	}
 
-	if( !nph->m_pluginData )
+	SamplerVoicePool* const pool = m_voices.get();
+
+	auto* handle = static_cast<NoteVoice*>(nph->m_pluginData);
+	if( !handle )
 	{
-		if (m_stutterModel.value() == true && m_nextPlayStartPoint >= static_cast<std::size_t>(m_sample.endFrame()))
-		{
-			// Restart playing the note if in stutter mode, not in loop mode,
-			// and we're at the end of the sample.
-			m_nextPlayStartPoint = m_sample.startFrame();
-			m_nextPlayBackwards = false;
-		}
-		// set interpolation mode for libsamplerate
-		auto interpolationMode = AudioResampler::Mode::Linear;
-		switch( m_interpolationModel.value() )
-		{
-			case 0:
-				interpolationMode = AudioResampler::Mode::ZOH;
-				break;
-			case 1:
-				interpolationMode = AudioResampler::Mode::Linear;
-				break;
-			case 2:
-				interpolationMode = AudioResampler::Mode::SincMedium;
-				break;
-		}
+		// First period of this note: take a voice (a free one, or the reuse policy's) - no allocation.
+		handle = std::construct_at(static_cast<NoteVoice*>(nph->pluginDataStorage()));
+		nph->m_pluginData = handle;
+		handle->claim = pool->acquire(m_voiceLimitModel.value());
 
-		nph->m_pluginData = new Sample::PlaybackState(interpolationMode);
-		static_cast<Sample::PlaybackState*>(nph->m_pluginData)->setFrameIndex(m_nextPlayStartPoint);
-		static_cast<Sample::PlaybackState*>(nph->m_pluginData)->setBackwards(m_nextPlayBackwards);
-
-// debug code
-/*		qDebug( "frames %d", m_sample->frames() );
-		qDebug( "startframe %d", m_sample->startFrame() );
-		qDebug( "nextPlayStartPoint %d", m_nextPlayStartPoint );*/
+		// Restart the continuation at the sample start when stutter mode is on and it reached the end. The pair is
+		// read as ONE value, so the frame tested here is the frame (and the direction) this note starts from, even
+		// while another note job of this instrument publishes its own position in between.
+		const StutterStart start = stutterStartForNote(m_stutterModel.value() == true);
+		noteStartHook();
+		if (handle->claim.valid())
+		{
+			// Capture the source once, on the note's first period. A file replacement later must not
+			// switch this note to the new buffer or free the old one while the note renders it.
+			handle->sample = m_sample;
+			handle->loopMode = m_loopModel.value();
+			auto& state = pool->voice(handle->claim.index).state;
+			state.setFrameIndex(start.frame);
+			state.setBackwards(start.backwards);
+		}
 	}
+
+	// The note's voice is gone: the reuse policy took it (and the fade-out finished), or every voice was taken when the
+	// note started. Either way the note is silent from here.
+	if (!pool->owns(handle->claim))
+	{
+		zeroSampleFrames(out.data(), frames + offset);
+		publishPlayhead( 0 );
+		return;
+	}
+
+	auto& voice = pool->voice(handle->claim.index);
+	if (nph->isReleased()) { pool->markReleased(handle->claim); }
+
+	// While the instrument still publishes the buffer this note started on, follow its knobs and
+	// automation live; once the file is replaced, finish on the captured snapshot.
+	const bool live = handle->sample.buffer() == m_sample.buffer();
+	if (live) { handle->sample = m_sample; handle->loopMode = m_loopModel.value(); }
 
 	if( ! nph->isFinished() )
 	{
-		if (m_sample.play(out.data() + offset,
-						static_cast<Sample::PlaybackState*>(nph->m_pluginData),
-						frames, static_cast<Sample::Loop>(m_loopModel.value()),
+		if (handle->sample.play(out.data() + offset, &voice.state,
+						frames, static_cast<Sample::Loop>(handle->loopMode),
 						DefaultBaseFreq / nph->frequency()))
 		{
+			applyAttack(out.data() + offset, frames, nph->totalFramesPlayed());
 			applyRelease(out.data(), nph);
-			emit isPlaying(static_cast<Sample::PlaybackState*>(nph->m_pluginData)->frameIndex());
+			publishPlayhead(voice.state.frameIndex());
 		}
 		else
 		{
 			zeroSampleFrames(out.data(), frames + offset);
-			emit isPlaying( 0 );
+			publishPlayhead( 0 );
 		}
 	}
 	else
 	{
-		emit isPlaying( 0 );
+		publishPlayhead( 0 );
 	}
+
+	if (pool->isStolen(handle->claim))
+	{
+		// The reuse policy chose this note's voice: fade the note out over a few milliseconds, then hand the voice on.
+		const f_cnt_t fadeFrames = std::max<f_cnt_t>(1,
+			static_cast<f_cnt_t>(std::ceil(SamplerVoicePool::StealFadeMs * getSampleRate() / 1000.f)));
+		f_cnt_t done = voice.stealFramesDone;
+		SampleFrame* dst = out.data() + offset;
+		for (f_cnt_t f = 0; f < frames; ++f, ++done)
+		{
+			const float gain = done >= fadeFrames ? 0.f : 1.f - static_cast<float>(done) / static_cast<float>(fadeFrames);
+			for (ch_cnt_t ch = 0; ch < DEFAULT_CHANNELS; ++ch) { dst[f][ch] *= gain; }
+		}
+		voice.stealFramesDone = done;
+		if (done >= fadeFrames)
+		{
+			pool->free(handle->claim);
+			return;
+		}
+	}
+
 	if( m_stutterModel.value() == true )
 	{
-		m_nextPlayStartPoint = static_cast<Sample::PlaybackState*>(nph->m_pluginData)->frameIndex();
-		m_nextPlayBackwards = static_cast<Sample::PlaybackState*>(nph->m_pluginData)->backwards();
+		publishStutterContinuation( StutterStart{ static_cast<f_cnt_t>(voice.state.frameIndex()),
+			voice.state.backwards() } );
 	}
 }
 
 
 
 
+void AudioFileProcessor::flushDeferredSignals()
+{
+	m_attackModel.flushDeferredChange();
+	m_releaseModel.flushDeferredChange();
+	m_voiceLimitModel.flushDeferredChange();
+}
+
+
+
+
+void AudioFileProcessor::publishPlayhead( f_cnt_t _current_frame ) noexcept
+{
+	m_playheadFrame.store( _current_frame, std::memory_order_relaxed );
+}
+
+void AudioFileProcessor::pollPlayhead()
+{
+	flushDeferredSignals();
+	const f_cnt_t current = m_playheadFrame.load( std::memory_order_relaxed );
+	if( current == m_playheadShown ) { return; }
+	m_playheadShown = current;
+	emit isPlaying( current );
+}
+
+
 void AudioFileProcessor::deleteNotePluginData( NotePlayHandle * _n )
 {
-	delete static_cast<Sample::PlaybackState*>(_n->m_pluginData);
+	auto* handle = static_cast<NoteVoice*>(_n->m_pluginData);
+	m_voices->free(handle->claim);
+	std::destroy_at(handle);
+}
+
+
+void AudioFileProcessor::noteStartHook() const
+{
+#ifdef LMMS_TESTING
+	if( m_noteStartHook )
+	{
+		m_noteStartHook();
+	}
+#endif
+}
+
+
+#ifdef LMMS_TESTING
+auto AudioFileProcessor::testVoiceState(const NotePlayHandle* nph) const noexcept -> StutterStart
+{
+	const auto* handle = static_cast<const NoteVoice*>(nph->m_pluginData);
+	if (handle == nullptr || !handle->claim.valid()) { return {}; }
+	const auto& state = m_voices->voice(handle->claim.index).state;
+	return StutterStart{static_cast<f_cnt_t>(state.frameIndex()), state.backwards()};
+}
+#endif
+
+auto AudioFileProcessor::prepareConverterMode(AudioResampler::Mode mode) noexcept -> bool
+{
+	return m_voices->prepareConverterMode(mode);
+}
+
+void AudioFileProcessor::adoptPreparedConverterMode() noexcept
+{
+	m_voices->adoptPreparedConverterMode();
+}
+
+void AudioFileProcessor::discardPreparedConverterMode() noexcept
+{
+	m_voices->discardPreparedConverterMode();
 }
 
 
@@ -206,6 +356,9 @@ void AudioFileProcessor::saveSettings(QDomDocument& doc, QDomElement& elem)
 	m_loopPointModel.saveSettings(doc, elem, "lframe");
 	m_stutterModel.saveSettings(doc, elem, "stutter");
 	m_interpolationModel.saveSettings(doc, elem, "interp");
+	m_attackModel.saveSettings(doc, elem, "atk");
+	m_releaseModel.saveSettings(doc, elem, "rel");
+	m_voiceLimitModel.saveSettings(doc, elem, "voices");
 }
 
 
@@ -223,7 +376,7 @@ void AudioFileProcessor::loadSettings(const QDomElement& elem)
 	}
 	else if (auto sampleData = elem.attribute("sampledata"); !sampleData.isEmpty())
 	{
-		m_sample = Sample(SampleBuffer::fromBase64(sampleData));
+		replaceSample(Sample(SampleBuffer::fromBase64(sampleData)));
 	}
 
 	m_loopModel.loadSettings(elem, "looped");
@@ -252,6 +405,12 @@ void AudioFileProcessor::loadSettings(const QDomElement& elem)
 	{
 		m_interpolationModel.setValue(1.0f); // linear by default
 	}
+
+	// Projects from before Q050-103 carry none of these: a missing one loads its default (attack 0, release 3 ms,
+	// the full voice limit), which renders the sampler exactly as those projects always did.
+	m_attackModel.loadSettings(elem, "atk");
+	m_releaseModel.loadSettings(elem, "rel");
+	m_voiceLimitModel.loadSettings(elem, "voices");
 
 	pointChanged();
 	emit sampleUpdated();
@@ -286,11 +445,15 @@ auto AudioFileProcessor::beatLen(NotePlayHandle* note) const -> f_cnt_t
 	const auto freqFactor = baseFreq / note->frequency()
 		* Engine::audioEngine()->outputSampleRate()
 		/ Engine::audioEngine()->baseSampleRate();
-	const auto sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate()) / m_sample.sampleRate();
+	// A live MIDI note may be built off the render thread while the control thread replaces the
+	// buffer; read the mirrored rate instead of the buffer (cluster new-p9-552).
+	const auto sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
+		/ m_sampleRate.load(std::memory_order_relaxed);
 
-	const auto startFrame = m_nextPlayStartPoint >= static_cast<std::size_t>(m_sample.endFrame())
+	const f_cnt_t resumeFrame = stutterContinuation().frame;
+	const auto startFrame = resumeFrame >= static_cast<std::size_t>(m_sample.endFrame())
 		? m_sample.startFrame()
-		: m_nextPlayStartPoint;
+		: resumeFrame;
 	const auto duration = m_sample.endFrame() - startFrame;
 
 	return static_cast<f_cnt_t>(std::floor(duration * freqFactor * sampleRateRatio));
@@ -301,8 +464,16 @@ auto AudioFileProcessor::beatLen(NotePlayHandle* note) const -> f_cnt_t
 
 gui::PluginView* AudioFileProcessor::instantiateView( QWidget * _parent )
 {
+#ifdef LMMS_TESTING
+	// Test seam (cluster new-p15-260-port): a test target compiles this translation unit without the plugin's view,
+	// because no test opens the sampler window. The shipping build is untouched.
+	Q_UNUSED( _parent );
+	return nullptr;
+#else
 	return new gui::AudioFileProcessorView( this, _parent );
+#endif
 }
+
 
 void AudioFileProcessor::setAudioFile(const QString& _audio_file, bool _rename)
 {
@@ -317,11 +488,38 @@ void AudioFileProcessor::setAudioFile(const QString& _audio_file, bool _rename)
 	}
 	// else we don't touch the track-name, because the user named it self
 
-	m_sample = Sample(SampleBuffer::fromFile(_audio_file));
-	loopPointChanged();
-	ampModelChanged();
-	reverseModelChanged();
+	auto next = Sample(SampleBuffer::fromFile(_audio_file));
+	{
+		// The sample, its point frames and the reset cursor reach a starting note together. The guard
+		// is recursive and is dropped before the final signal, so no GUI handler runs under the lock.
+		auto* const engine = Engine::audioEngine();
+		const auto guard = engine ? engine->requestChangesGuard() : AudioEngine::RequestChangesGuard{};
+		replaceSample(std::move(next));
+		loopPointChanged();
+		ampModelChanged();
+		reverseModelChanged();
+	}
 	emit sampleUpdated();
+}
+
+
+
+
+void AudioFileProcessor::replaceSample(Sample next)
+{
+	// The model lock serialises this swap with every render period and with another control thread
+	// publishing a sample (it is recursive, so a caller that already holds it is unaffected). A
+	// sounding note keeps the buffer it captured; the old one is freed here, never on the audio
+	// thread, once no note holds it anymore.
+	AudioEngine* const engine = Engine::audioEngine();
+	const auto guard = engine ? engine->requestChangesGuard() : AudioEngine::RequestChangesGuard{};
+	const auto previous = m_sample.buffer();
+	if (previous != SampleBuffer::emptyBuffer()) { m_retiredSamples.push_back(previous); }
+	m_sample = std::move(next);
+	m_sampleRate.store(static_cast<int>(m_sample.sampleRate()));
+	m_retiredSamples.erase(std::remove_if(m_retiredSamples.begin(), m_retiredSamples.end(),
+		[](const std::shared_ptr<const SampleBuffer>& buffer) { return buffer.use_count() == 1; }),
+		m_retiredSamples.end());
 }
 
 
@@ -330,8 +528,7 @@ void AudioFileProcessor::setAudioFile(const QString& _audio_file, bool _rename)
 void AudioFileProcessor::reverseModelChanged()
 {
 	m_sample.setReversed(m_reverseModel.value());
-	m_nextPlayStartPoint = m_sample.startFrame();
-	m_nextPlayBackwards = false;
+	publishStutterContinuation( StutterStart{ static_cast<f_cnt_t>(m_sample.startFrame()), false } );
 	emit sampleUpdated();
 }
 
@@ -347,8 +544,7 @@ void AudioFileProcessor::ampModelChanged()
 
 void AudioFileProcessor::stutterModelChanged()
 {
-	m_nextPlayStartPoint = m_sample.startFrame();
-	m_nextPlayBackwards = false;
+	publishStutterContinuation( StutterStart{ static_cast<f_cnt_t>(m_sample.startFrame()), false } );
 }
 
 
@@ -420,8 +616,7 @@ void AudioFileProcessor::pointChanged()
 	const auto f_end = static_cast<f_cnt_t>(m_endPointModel.value() * m_sample.sampleSize());
 	const auto f_loop = static_cast<f_cnt_t>(m_loopPointModel.value() * m_sample.sampleSize());
 
-	m_nextPlayStartPoint = f_start;
-	m_nextPlayBackwards = false;
+	publishStutterContinuation( StutterStart{ f_start, false } );
 
 	m_sample.setAllPointFrames(f_start, f_end, f_loop, f_end);
 	emit dataChanged();

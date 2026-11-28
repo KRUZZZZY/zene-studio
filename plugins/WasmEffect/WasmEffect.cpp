@@ -66,7 +66,8 @@ WasmEffect::WasmEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 	Effect(&wasm_effect_plugin_descriptor, parent, key),
 	m_controls(new WasmEffectControls(this)),
 	m_delayLine(delayLineCapacity),
-	m_dryScratch(wasm::WasmWorker::maxBlockFrames)
+	m_dryScratch(wasm::WasmWorker::maxBlockFrames),
+	m_discardScratch(wasm::WasmWorker::maxBlockFrames)
 {
 }
 
@@ -92,9 +93,14 @@ bool WasmEffect::loadModule(const QString& path, QString* error)
 	{
 		stopWorker();
 		m_loaded = false;
+		m_preservedLatency.store(0, std::memory_order_relaxed);
 		m_controls->setModulePath(QString());
 		refreshChainLatency();
-		return false;
+		// An unload is a completed operation, not a failed load: the state the
+		// caller asked for is in force. Reporting false here made the controls
+		// layer set "Failed to load " after the module had already stopped.
+		if (error != nullptr) { error->clear(); }
+		return true;
 	}
 
 	// 0.5.0 E22: all or nothing. The module is compiled and instantiated on this thread first, with
@@ -106,14 +112,19 @@ bool WasmEffect::loadModule(const QString& path, QString* error)
 		return failLoad(error, why);
 	}
 	const QString previous = m_loaded ? modulePath() : QString();
-	if (startWorker(path, &why))
+	// The latency the running module declares. It is kept for the whole
+	// operation: while the replacement loads, and while the old module is put
+	// back, the effect has to keep compensating what it compensated before, or
+	// the chain's PDC alignment jumps for as long as the load takes.
+	const int runningLatency = m_worker.declaredLatency();
+	if (startWorker(path, &why, runningLatency))
 	{
 		if (error != nullptr) { error->clear(); }
 		return true;
 	}
 	// The module is sound but the worker could not host it (the pool is full, or the load timed
 	// out): put back the module that was running rather than leave a device with nothing loaded.
-	if (!previous.isEmpty()) { startWorker(previous, nullptr); }
+	if (!previous.isEmpty()) { startWorker(previous, nullptr, runningLatency); }
 	return failLoad(error, why);
 }
 
@@ -123,13 +134,22 @@ bool WasmEffect::failLoad(QString* error, const QString& why)
 	return false;
 }
 
-bool WasmEffect::startWorker(const QString& path, QString* error)
+bool WasmEffect::startWorker(const QString& path, QString* error, int preservedLatency)
 {
+	// The worker forgets the declared latency when it is stopped, so the
+	// latency of the module this one replaces is kept here until the load
+	// resolved.
+	m_preservedLatency.store(preservedLatency, std::memory_order_relaxed);
 	stopWorker();
 	std::string err;
 	m_loaded = m_worker.start(path.toStdString(), err);
 	if (m_loaded) { m_controls->setModulePath(path); }
 	else if (error != nullptr) { *error = QString::fromStdString(err); }
+	// The module that runs now declares its own latency, so the preserved one
+	// is only needed while a replacement is in flight. A load that failed
+	// keeps it: the old module is put back, and the effect has to keep
+	// compensating its latency until that is done.
+	if (m_loaded) { m_preservedLatency.store(0, std::memory_order_relaxed); }
 	refreshChainLatency();
 	return m_loaded;
 }
@@ -163,7 +183,17 @@ int WasmEffect::compensatedModuleLatency() const
 {
 	// One bound for the report and the dry path (round 6): the report used the module's raw value, which
 	// could pass what the dry path delays by, and overflow an int once the block was added to INT_MAX.
-	return std::clamp(m_worker.declaredLatency(), 0, static_cast<int>(maxCompensatedLatency));
+	//
+	// The module's declared latency while a module runs. A replacement that is
+	// still loading has none yet, so the latency the module it replaces
+	// declared is kept: the report and the dry path must not lose the
+	// compensation while the new module compiles - the chain's PDC cache is
+	// only refreshed once the load resolved.
+	const int declared = m_worker.declaredLatency();
+	const int frames = declared > 0
+		? declared
+		: m_preservedLatency.load(std::memory_order_relaxed);
+	return std::clamp(frames, 0, static_cast<int>(maxCompensatedLatency));
 }
 
 int WasmEffect::latencyFrames() const
@@ -193,6 +223,22 @@ Effect::ProcessStatus WasmEffect::processImpl(SampleFrame* buf, const f_cnt_t fr
 		return ProcessStatus::Continue;
 	}
 	const auto frameCount = static_cast<std::uint32_t>(frames);
+
+	// Pipeline bookkeeping, audio thread only: the block submitted in call N
+	// is due in call N+1, which is the fixed one-block pipeline delay
+	// latencyFrames() reports. The worker's queues were drained if it was
+	// stopped since the last call (a reload, an unload): a block still
+	// counted as in flight can then never come back, and waiting for it
+	// would stall the pipeline forever.
+	const std::uint64_t epoch = m_worker.queueEpoch();
+	if (epoch != m_pipelineEpoch)
+	{
+		m_pipelineEpoch = epoch;
+		m_pipelineInFlight = false;
+	}
+	// The in-flight block is one call older, whether or not the worker is
+	// ready this call: the call it is due in passes with the period.
+	if (m_pipelineInFlight) { ++m_pipelineAge; }
 
 	// The module's declared latency, clamped to what the dry path compensates.
 	// A reload keeps the last value and a trap keeps it too, so the dry path
@@ -226,8 +272,8 @@ Effect::ProcessStatus WasmEffect::processImpl(SampleFrame* buf, const f_cnt_t fr
 		sampleRate = static_cast<float>(Engine::audioEngine()->outputSampleRate());
 	}
 
-	// Keep the dry block: collect() replaces buf with the module's output for
-	// the *previous* block and submit() must be handed the dry signal.
+	// Keep the dry block: the handoff below replaces buf with the module's
+	// output for a *previous* block and submit() must be handed the dry signal.
 	std::memcpy(m_dryScratch.data(), buf, frameCount * sizeof(SampleFrame));
 	if (moduleLatency > 0)
 	{
@@ -236,9 +282,43 @@ Effect::ProcessStatus WasmEffect::processImpl(SampleFrame* buf, const f_cnt_t fr
 		pushDry(m_dryScratch.data(), frameCount);
 	}
 
-	// Collect before submitting so the result popped can never be the block
-	// about to be handed over: the pipeline is deterministically one block.
-	const bool haveOutput = m_worker.collect(buf, frameCount);
+	// The worker handoff: what this call is owed, and the next block when the
+	// pipeline has room for it (see advancePipeline).
+	advancePipeline(buf, frameCount, moduleLatency, sampleRate);
+	return ProcessStatus::Continue;
+}
+
+void WasmEffect::advancePipeline(SampleFrame* buf, std::uint32_t frameCount,
+	std::uint32_t moduleLatency, float sampleRate)
+{
+	// Take the result the pipeline owes this call. The block submitted in the
+	// previous call is due now; one older than that is late - a module that
+	// could not keep up - and is dropped rather than inserted at a call it does
+	// not belong to, so the effect's actual latency stays the fixed figure
+	// latencyFrames() reports while the dry signal holds the position.
+	bool haveOutput = false;
+	bool pipelineFree = true;
+	if (m_pipelineInFlight)
+	{
+		if (m_pipelineAge <= 1)
+		{
+			haveOutput = m_worker.collect(buf, frameCount);
+			pipelineFree = haveOutput;
+		}
+		else
+		{
+			pipelineFree = m_worker.collect(m_discardScratch.data(), frameCount);
+		}
+		m_pipelineInFlight = !pipelineFree;
+	}
+	else
+	{
+		// Nothing in flight: a queued result here is a leftover of an episode
+		// that interrupted the pipeline (a quarantine, a re-instantiation) and
+		// belongs to no call this effect still owes. Drop it and start clean.
+		m_worker.collect(m_discardScratch.data(), frameCount);
+	}
+
 	if (!haveOutput && moduleLatency > 0)
 	{
 		// The module owes us the previous block; deliver the same position from
@@ -246,11 +326,19 @@ Effect::ProcessStatus WasmEffect::processImpl(SampleFrame* buf, const f_cnt_t fr
 		pullDelayed(buf, frameCount, dryReadOffset(moduleLatency, frameCount));
 	}
 
+	// Keep at most the expected block in flight: submit only when the previous
+	// block's result was taken above. Submitting every call let a slow module
+	// queue a backlog whose results came back several calls late - inserted at
+	// calls they did not belong to, shifting the effect's actual latency and
+	// replaying audio the dry fallback had already delivered.
 	// submit() notices a sample-rate change and asks the worker thread to
 	// re-instantiate the module; nothing but atomics happens on the audio
 	// thread (docs/specs/SPEC-wasm-sandbox.md section 4).
-	m_worker.submit(m_dryScratch.data(), frameCount, sampleRate);
-	return ProcessStatus::Continue;
+	if (pipelineFree && m_worker.submit(m_dryScratch.data(), frameCount, sampleRate))
+	{
+		m_pipelineInFlight = true;
+		m_pipelineAge = 0;
+	}
 }
 
 std::uint64_t WasmEffect::dryReadOffset(std::uint32_t moduleLatency,

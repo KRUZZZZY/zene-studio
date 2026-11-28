@@ -41,9 +41,9 @@ namespace lmms::gui
  *  the map's events as transport.tempo_map_get reports them - bar, position (in the time format, bars|beats
  *  by default, its picker running transport.time_format - theme 7), tempo, time signature -
  *  with its Active switch (transport.tempo_map_set_active), "Add at playhead" (tempo_map_add, at
- *  the song's position, the song's tempo and signature, which the row can then be edited from),
- *  Remove (tempo_map_remove) and Clear (tempo_map_clear). An inactive or empty map leaves the
- *  project on its single tempo, as it always was. */
+ *  the song's position, with the tempo and the time signature the MAP has in force there, which
+ *  the row can then be edited from), Remove (tempo_map_remove) and Clear (tempo_map_clear). An
+ *  inactive or empty map leaves the project on its single tempo, as it always was. */
 class LMMS_EXPORT TempoMapPanel : public QDialog
 {
 	Q_OBJECT
@@ -52,7 +52,8 @@ public:
 
 	void refresh();
 	int rowCount() const;
-	//! Adds an event at @a tick with @a bpm (0: the song's tempo); for the button and the tests.
+	//! Adds an event at @a tick with @a bpm (0: the tempo the map has in force there, else the
+	//! song's); for the button and the tests. The event carries the metre in force at @a tick.
 	bool addEvent(int tick, int bpm);
 	bool removeRow(int row);
 	//! ED-050: switch the tempo event at @a row between holding and ramping to the next one.
@@ -62,6 +63,14 @@ public:
 	//! the Export MIDI... / Import MIDI... buttons and the tests. The message is a refusal's, or empty.
 	QString exportTo(const QString& path);
 	QString importFrom(const QString& path);
+
+#ifdef LMMS_TESTING
+	//! TEST SEAM (cluster new-p12-260): the bar steps one refresh's bar walk took, so a test can
+	//! require a row to be reached without visiting every bar on the way. A metre of 1/32 makes a bar
+	//! six ticks and a project event may sit at any tick, so one step per bar is hundreds of millions
+	//! of steps for a row near the end of such a map.
+	static qint64 barWalkStepsForTest();
+#endif
 
 private:
 	QCheckBox* m_active = nullptr;

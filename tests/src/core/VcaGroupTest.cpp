@@ -699,6 +699,84 @@ private slots:
 		evidence(QStringLiteral("solo_member soloed=4 group_audible=2,4,6 non_member_silent=1"));
 	}
 
+	//! A member's solo follows the group's solo link and suspension: with the link
+	//! off, or the group suspended, soloing one member mutes its siblings.
+	void soloingAMemberRespectsTheGroupsSoloLinkAndSuspension()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, kMembers);
+		QVERIFY(group != nullptr);
+		mixer->toggledSolo(); // normalise the mixer's single-solo latch
+
+		// Start unmuted, with an audible reference render, so a later "muted"
+		// assertion cannot pass vacuously.
+		for (int ch = 1; ch < kChannels; ++ch)
+		{
+			QVERIFY2(mixer->mixerChannel(ch)->m_muteModel.value() == false,
+				qPrintable(QStringLiteral("channel %1 starts muted").arg(ch)));
+		}
+		QVERIFY2(peakOf(renderFeed(mixer, kMembers, kPeriods)) > 1.0e-6f,
+			"the reference render is silent");
+
+		// Phase A: the solo link is off, so soloing member 4 must not solo its siblings.
+		group->setLinks(true, true, false);
+		QVERIFY(!group->linksSolo());
+		mixer->mixerChannel(4)->m_soloModel.setValue(true);
+		QVERIFY2(mixer->mixerChannel(4)->m_muteModel.value() == false,
+			"the soloed member is muted");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value() == true,
+			"member 2 is audible although the group's solo link is off");
+		QVERIFY2(mixer->mixerChannel(6)->m_muteModel.value() == true,
+			"member 6 is audible although the group's solo link is off");
+		QVERIFY2(mixer->mixerChannel(1)->m_muteModel.value() == true,
+			"a non-member is audible");
+		QCOMPARE(renderFeed(mixer, kMembers, kPeriods), renderFeed(mixer, {4}, kPeriods));
+		mixer->mixerChannel(4)->m_soloModel.setValue(false);
+		for (int ch = 1; ch < kChannels; ++ch)
+		{
+			QVERIFY2(mixer->mixerChannel(ch)->m_muteModel.value() == false,
+				qPrintable(QStringLiteral("channel %1 stayed muted after the solo cleared").arg(ch)));
+		}
+
+		// Phase B: the link is on but the group is suspended, which also turns its solo link off.
+		group->setLinks(true, true, true);
+		group->setSuspended(true);
+		QVERIFY(group->isSuspended());
+		mixer->mixerChannel(4)->m_soloModel.setValue(true);
+		QVERIFY2(mixer->mixerChannel(4)->m_muteModel.value() == false,
+			"the soloed member is muted while the group is suspended");
+		QVERIFY2(mixer->mixerChannel(2)->m_muteModel.value() == true,
+			"member 2 is audible while the group is suspended");
+		QVERIFY2(mixer->mixerChannel(6)->m_muteModel.value() == true,
+			"member 6 is audible while the group is suspended");
+		QVERIFY2(mixer->mixerChannel(1)->m_muteModel.value() == true,
+			"a non-member is audible while the group is suspended");
+		QCOMPARE(renderFeed(mixer, kMembers, kPeriods), renderFeed(mixer, {4}, kPeriods));
+		mixer->mixerChannel(4)->m_soloModel.setValue(false);
+		for (int ch = 1; ch < kChannels; ++ch)
+		{
+			QVERIFY2(mixer->mixerChannel(ch)->m_muteModel.value() == false,
+				qPrintable(QStringLiteral("channel %1 stayed muted after the suspended solo cleared").arg(ch)));
+		}
+
+		// Control: unsuspended with the link on, soloing member 4 must solo the whole group.
+		group->setSuspended(false);
+		QVERIFY(!group->isSuspended());
+		mixer->mixerChannel(4)->m_soloModel.setValue(true);
+		for (int member : kMembers)
+		{
+			QVERIFY2(mixer->mixerChannel(member)->m_muteModel.value() == false,
+				qPrintable(QStringLiteral("member %1 is not audible once the group is unsuspended").arg(member)));
+		}
+		mixer->mixerChannel(4)->m_soloModel.setValue(false);
+		for (int ch = 1; ch < kChannels; ++ch)
+		{
+			QVERIFY2(mixer->mixerChannel(ch)->m_muteModel.value() == false,
+				qPrintable(QStringLiteral("channel %1 stayed muted after the control solo cleared").arg(ch)));
+		}
+	}
+
 	//! S2/S3: soloing the group makes exactly its members audible.
 	void soloingTheGroupMakesExactlyItsMembersAudible()
 	{
@@ -845,6 +923,71 @@ private slots:
 		evidence(QStringLiteral(
 			"save_load groups=2 members=2,4,6,7 vca=0.6 mute_roundtrip=1 state_identical=1"
 			" audio_identical=1 sha256=%1").arg(sha256Hex(beforeSave)));
+	}
+
+	//! A non-finite persisted VCA fader must not reach its gain or a member channel.
+	void nonFiniteVcaGainDoesNotReachMemberChannel()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* group = makeGroup(mixer, {2});
+		QVERIFY(group != nullptr);
+		group->vcaModel()->setValue(0.75f);
+		const int groupId = group->id();
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		QDomElement savedGroup = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!savedGroup.isNull());
+		savedGroup.setAttribute(QStringLiteral("vca"), QStringLiteral("nan"));
+
+		mixer->loadSettings(root);
+		VcaGroup* loaded = mixer->vcaGroup(groupId);
+		QVERIFY(loaded != nullptr);
+		QVERIFY(std::isfinite(loaded->vcaModel()->value()));
+		QCOMPARE(loaded->vcaModel()->value(), 1.0f);
+		QVERIFY(std::isfinite(loaded->gain()));
+		QCOMPARE(loaded->gain(), 1.0f);
+		QVERIFY(std::isfinite(mixer->mixerChannel(2)->vcaGain()));
+		QCOMPARE(mixer->mixerChannel(2)->vcaGain(), 1.0f);
+	}
+
+	//! A duplicate serialized id must not discard the later group's contents.
+	void duplicateGroupIdsPreserveLaterGroup()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* first = makeGroup(mixer, {2}, QStringLiteral("First"));
+		VcaGroup* duplicate = makeGroup(mixer, {7}, QStringLiteral("Duplicate"));
+		QVERIFY(first != nullptr);
+		QVERIFY(duplicate != nullptr);
+		QVERIFY(duplicate->addEditTrack(4821));
+		duplicate->vcaModel()->setValue(0.375f);
+		duplicate->muteModel()->setValue(true);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+		const QDomElement firstDom = root.firstChildElement(QStringLiteral("vcagroup"));
+		QVERIFY(!firstDom.isNull());
+		QDomElement duplicateDom = firstDom.nextSiblingElement(QStringLiteral("vcagroup"));
+		QVERIFY(!duplicateDom.isNull());
+		duplicateDom.setAttribute(QStringLiteral("id"), firstDom.attribute(QStringLiteral("id")));
+
+		mixer->loadSettings(root);
+		QCOMPARE(mixer->vcaGroups().size(), static_cast<std::size_t>(2));
+		VcaGroup* loaded = mixer->vcaGroup(1);
+		QVERIFY(loaded != nullptr);
+		QCOMPARE(loaded->name(), QStringLiteral("Duplicate"));
+		QVERIFY(bitEqual(loaded->vcaModel()->value(), 0.375f));
+		QVERIFY(loaded->muteModel()->value());
+		QCOMPARE(loaded->members().size(), static_cast<std::size_t>(1));
+		QCOMPARE(loaded->members().front(), static_cast<mix_ch_t>(7));
+		QCOMPARE(loaded->editTracks().size(), static_cast<std::size_t>(1));
+		QCOMPARE(loaded->editTracks().front(), 4821);
 	}
 
 	//! A pre-#622 project has no <vcagroup>; it must load to no groups, publish

@@ -65,6 +65,10 @@ using link::LinkSessionReport;
 namespace
 {
 
+// An announcement older than the peer timeout cannot represent a live peer.
+// Reject it before it refreshes peer liveness or contributes transit phase.
+constexpr quint64 MaxTransitAgeUs = static_cast<quint64>(link::PeerTimeoutMs) * 1000;
+
 QString revisionOwnerFor(const LinkPeerPacket& packet)
 {
 	return packet.revisionOwner.isEmpty() ? packet.id : packet.revisionOwner;
@@ -192,14 +196,16 @@ void LinkSyncEngine::setEnabled(bool enabled)
 	// Joining is itself a declaration: this instance brings the tempo its own
 	// engine is playing, and the session converges from there (file header,
 	// point 4). A peer that declared first is adopted on the first announcement
-	// this instance reads.
+	// this instance reads. A re-enable preserves the current beat: the anchor
+	// is left alone and declareTempo() rebases it to now, so the beat carries
+	// across the rejoin. Only a first join (m_tempo == 0, m_anchorUs == 0)
+	// begins at beat 0.
 	Song* song = Engine::getSong();
 	const double base = song != nullptr ? static_cast<double>(song->getTempo())
 		: (m_tempo > 0.0 ? m_tempo : 120.0);
-	m_anchorUs = monotonicMicros();
-	m_anchorBeat = 0.0;
+	const quint64 now = monotonicMicros();
 	m_appliedTempo = -1.0;   // force the declaration to write through
-	declareTempo(base, m_anchorUs);
+	declareTempo(base, now);
 	m_timer->start();
 }
 
@@ -310,10 +316,12 @@ void LinkSyncEngine::applyTempoToEngine(double bpm)
 
 void LinkSyncEngine::observePacket(const LinkPeerPacket& packet, quint64 receivedUs)
 {
-	if (!m_enabled || packet.id == m_peerId)
+	const bool timestampIsPlausible = packet.sentUs <= receivedUs
+		&& receivedUs - packet.sentUs <= MaxTransitAgeUs;
+	if (!m_enabled || packet.id == m_peerId || !timestampIsPlausible)
 	{
-		// Disabled: nothing is joined, so nothing is heard. Own id: the
-		// multicast group loops our own announcement back to us.
+		// Disabled: nothing is joined. Own id: the multicast group loops our
+		// announcement back. Implausible timestamps cannot affect the session.
 		return;
 	}
 	rememberPeer(packet, receivedUs);

@@ -39,6 +39,7 @@
 #include "Hardware.h"
 #include "Instrument.h"
 #include "InstrumentView.h"
+#include "Lb302FilterMailbox.h"
 #include "NotePlayHandle.h"
 
 namespace lmms
@@ -159,10 +160,26 @@ public slots:
 
 	void db24Toggled();
 
+	//! @brief The number of notes the enqueue failsafe has dropped since the last report.
+	//!
+	//! The counter is written on the audio thread (a lock-free increment) and
+	//! read on the control thread, so reading it never blocks and never
+	//! allocates.
+	quint64 droppedNoteCount() const;
+
+	//! @brief Reports the notes the enqueue failsafe dropped since the last report.
+	//!
+	//! This runs on the control thread (the timer that calls it lives in the
+	//! instrument's own thread), because the audio thread may not log: the
+	//! report is where the diagnostic the failsafe used to print belongs.
+	void reportDroppedNotes();
+
 private:
 	void processNote(NotePlayHandle* nph);
 	void process(SampleFrame* outbuf, const f_cnt_t size);
 	void recalcFilter();
+	void publishFilterSettings();
+	void applyPublishedFilterSettings();
 
 	enum class VcoShape { Sawtooth, Triangle, Square, RoundSquare, Moog, Sine, Exponential, WhiteNoise,
 		BLSawtooth, BLSquare, BLTriangle, BLMoog };
@@ -204,12 +221,18 @@ private:
 	// User settings
 	Lb302FilterKnobState m_fs = {};
 
+	//! @brief The latest control-side filter settings, handed to the audio thread.
+	Lb302FilterMailbox m_filterMailbox;
+
+	//! @brief The 24 dB/oct switch the audio thread last adopted (audio thread only).
+	bool m_db24Active = false;
+
 	std::array<std::unique_ptr<Lb302Filter>, 2> m_vcfs; //!< Filters (just keep both loaded and switch)
 
 	//! @brief Helper to get current vcf
 	//! @see m_vcfs
-	//! @see db24Toggle
-	Lb302Filter& vcf() { return *m_vcfs[m_db24Toggle.value()]; }
+	//! @see m_db24Active
+	Lb302Filter& vcf() { return *m_vcfs[m_db24Active ? 1 : 0]; }
 
 	f_cnt_t m_vcfEnvPos = s_envInc; //!< Update counter. Updates when >= @ref s_envInc
 	f_cnt_t m_releaseFrame = 0;
@@ -252,7 +275,7 @@ private:
 	//! @brief Bitmask used to wrap arbitrary indicies within the bounds of @ref m_notes.
 	//!
 	//! @see m_notesReadSeq
-	//! @see m_notesWriteCommitted
+	//! @see m_notesReadySeq
 	//! @see m_notesWriteClaimed
 	static constexpr std::size_t s_notesBufMask = s_maxPendingNotes - 1;
 
@@ -263,9 +286,15 @@ private:
 	//!
 	//! @see s_maxPendingNotes
 	//! @see m_notesReadSeq
-	//! @see m_notesWriteCommitted
+	//! @see m_notesReadySeq
 	//! @see m_notesWriteClaimed
 	std::array<NotePlayHandle*, s_maxPendingNotes> m_notes {};
+
+	//! @brief Published sequence number for each slot, stored after its note pointer.
+	//!
+	//! A slot at index i is ready when its sequence number is i + 1. A zero-initialized
+	//! sequence cannot make a slot from a prior ringbuffer cycle appear ready.
+	std::array<std::atomic_size_t, s_maxPendingNotes> m_notesReadySeq {};
 
 	//! @brief Sequence number indicating complete dequeue operations.
 	//!
@@ -280,20 +309,6 @@ private:
 	//! @see play
 	alignas(hardware_destructive_interference_size) std::atomic_size_t m_notesReadSeq {0};
 
-	//! @brief Sequence number indicating complete enqueue operations.
-	//!
-	//! As note enqueue operations complete, this sequence number is
-	//! incremented. It can be used as an index into @ref m_notes if
-	//! bitwise-AND'd with @ref s_notesBufMask.
-	//!
-	//! The difference between this sequence number and @ref m_notesReadSeq
-	//! is the number of currently enqueued notes ready to be dequeued, and can
-	//! never exceed @ref s_maxPendingNotes. It should always be less than or
-	//! equal to @ref m_notesWriteClaimed.
-	//!
-	//! @see playNote
-	alignas(hardware_destructive_interference_size) std::atomic_size_t m_notesWriteCommitted {0};
-
 	//! @brief Sequence number indicating in-progress enqueue operations.
 	//!
 	//! As note enqueue operations begin, this sequence number is incremented.
@@ -306,6 +321,15 @@ private:
 	//!
 	//! @see playNote
 	alignas(hardware_destructive_interference_size) std::atomic_size_t m_notesWriteClaimed {0};
+
+	//! @brief The number of notes the enqueue failsafe has dropped.
+	//!
+	//! The enqueue failsafe runs on the audio thread, which may not log: it
+	//! counts the dropped note here instead, and the control thread reports
+	//! the count (see @ref reportDroppedNotes).
+	//!
+	//! @see playNoteImpl
+	alignas(hardware_destructive_interference_size) std::atomic_size_t m_droppedNoteCount {0};
 };
 
 

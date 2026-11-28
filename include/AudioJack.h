@@ -66,8 +66,15 @@ public:
 	//! R2.2: JACK's own latency ranges for the first capture and playback port (the max).
 	f_cnt_t inputLatencyFrames() const override;
 	f_cnt_t outputLatencyFrames() const override;
+	//! Cluster 4599: the block one capture push carries is the SERVER's buffer size
+	//! (jack_get_buffer_size), not the engine's configured buffer that the base class reports.
+	f_cnt_t captureBlockFrames() const override;
 	//! 0.5.0 F1 (MX-040): JACK opens as many output ports as the interface's I/O setup asks for.
 	bool supportsMultichannelOutput() const override { return true; }
+	//! Q050-074.2: the server's rate and period (jack_get_buffer_size) and the first ports' latency
+	//! ranges; JACK does not report how many periods it queues, so the buffer is unavailable. Xruns are
+	//! the server's xrun notifications (xrunCallback).
+	DeviceTiming deviceTiming() const override;
 
 	// this is to allow the jack midi connection to use the same jack client connection
 	// the jack callback is handled here, we call the midi client so that it can read
@@ -107,12 +114,16 @@ private slots:
 
 private:
 	friend class AudioJackPortRestartTest;
+	friend class AudioDeviceDiagnosticsTest;
 
 	static void clearPortState(std::vector<jack_port_t*>& outputPorts,
 		std::vector<jack_port_t*>& inputPorts,
 		std::vector<jack_default_audio_sample_t*>& tempOutputBuffers);
 	bool initJackClient();
 	void resizeInputBuffer(jack_nframes_t nframes);
+	//! Cluster 4599: the server renegotiated the period, so the engine's cached round trip is stale.
+	//! Posts the refresh to the control thread - never called from the process callback.
+	void queueRecordingLatencyRefresh();
 
 	void startProcessingImpl() override;
 	void stopProcessingImpl() override;
@@ -129,6 +140,8 @@ private:
 
 	static int staticProcessCallback(jack_nframes_t nframes, void* udata);
 	static void shutdownCallback(void* _udata);
+	//! Q050-074.2: JACK's xrun notification - one relaxed add, on whichever thread JACK calls it.
+	static int xrunCallback(void* udata);
 
 	jack_client_t* m_client;
 

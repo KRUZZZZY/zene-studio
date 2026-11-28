@@ -25,8 +25,10 @@
 #include "SlicerT.h"
 
 #include <QDomElement>
+#include <algorithm>
 #include <cmath>
 #include <fftw3.h>
+#include <numbers>
 
 #include "AudioEngine.h"
 #include "Engine.h"
@@ -54,6 +56,58 @@ Plugin::Descriptor PLUGIN_EXPORT slicert_plugin_descriptor = {
 };
 } // end extern
 
+namespace {
+
+//! A 32-bit integer hash (the "lowbias32" mix) mapped to -1..1.
+float unitHash(std::uint32_t x) noexcept
+{
+	x ^= x >> 16;
+	x *= 0x7feb352dU;
+	x ^= x >> 15;
+	x *= 0x846ca68bU;
+	x ^= x >> 16;
+	return static_cast<float>(x) * (2.0f / 4294967295.0f) - 1.0f;
+}
+
+//! One channel of a two-pole state-variable filter (trapezoidal integration, Q = 0.707), low-pass or high-pass.
+float svfTick(std::array<float, 2>& state, float x, float a1, float a2, float a3, float k, bool lowpass) noexcept
+{
+	const float v3 = x - state[1];
+	const float v1 = a1 * state[0] + a2 * v3;
+	const float v2 = state[1] + a2 * state[0] + a3 * v3;
+	state[0] = 2.0f * v1 - state[0];
+	state[1] = 2.0f * v2 - state[1];
+	return lowpass ? v2 : x - k * v1 - v2;
+}
+
+int sliceControlIndex(const QString& name) noexcept
+{
+	for (std::size_t i = 0; i < slicer::SliceControlCount; ++i)
+	{
+		if (name == QLatin1String(slicer::SliceControlSpecs[i].name)) { return static_cast<int>(i); }
+	}
+	return -1;
+}
+
+QString sliceAttributeName(std::size_t control, std::size_t slice)
+{
+	static const char* const prefixes[slicer::SliceControlCount] = {"sliceGain_", "slicePan_", "sliceFilter_",
+		"sliceRandom_"};
+	return QString::fromLatin1(prefixes[control]) + QString::number(slice);
+}
+
+//! The slice of \a points that contains \a point (both fractions of the sample), or -1.
+int sliceContainingPoint(const std::vector<float>& points, float point) noexcept
+{
+	for (std::size_t i = 0; i + 1 < points.size(); ++i)
+	{
+		if (point >= points[i] && point < points[i + 1]) { return static_cast<int>(i); }
+	}
+	return -1;
+}
+
+} // namespace
+
 // ################################# SlicerT ####################################
 
 SlicerT::SlicerT(InstrumentTrack* instrumentTrack)
@@ -74,6 +128,40 @@ SlicerT::SlicerT(InstrumentTrack* instrumentTrack)
 	m_sliceSnap.addItem("1/16");
 	m_sliceSnap.addItem("1/32");
 	m_sliceSnap.setValue(0);
+	resetSliceControls();
+	// The render path's own view starts empty (an empty sample); every change of the sample or of the
+	// slice map publishes a new one: updateFile, updateSlices, loadSettings, the waveform's slice edits
+	// and SlicerTView::clearSlices.
+	publishPlaybackSnapshot();
+}
+
+void SlicerT::applyConverterMode(AudioResampler::Mode mode)
+{
+	for (PlaybackSlot& slot : m_playbackSlots) { slot.state.setConverterMode(mode); }
+}
+
+auto SlicerT::prepareConverterMode(AudioResampler::Mode mode) noexcept -> bool
+{
+	for (std::size_t slot = 0; slot < m_playbackSlots.size(); ++slot)
+	{
+		if (m_playbackSlots[slot].state.prepareConverterMode(mode)) { continue; }
+		for (std::size_t done = 0; done < slot; ++done)
+		{
+			m_playbackSlots[done].state.discardPreparedConverterMode();
+		}
+		return false;
+	}
+	return true;
+}
+
+void SlicerT::adoptPreparedConverterMode() noexcept
+{
+	for (PlaybackSlot& slot : m_playbackSlots) { slot.state.adoptPreparedConverterMode(); }
+}
+
+void SlicerT::discardPreparedConverterMode() noexcept
+{
+	for (PlaybackSlot& slot : m_playbackSlots) { slot.state.discardPreparedConverterMode(); }
 }
 
 SlicerT::PlaybackSlot* SlicerT::acquirePlaybackSlot(int startFrame) noexcept
@@ -85,6 +173,12 @@ SlicerT::PlaybackSlot* SlicerT::acquirePlaybackSlot(int startFrame) noexcept
 			std::memory_order_relaxed))
 		{
 			slot.state.setFrameIndex(startFrame);
+			// This trigger's own random draws (-1..1): a hash of a running trigger count, so repeated
+			// triggers differ, any thread can take one without a lock, and nothing allocates.
+			const std::uint32_t trigger = m_triggerCounter.fetch_add(1, std::memory_order_relaxed);
+			slot.voice = SliceVoice{};
+			slot.voice.randomGain = unitHash(trigger * 2);
+			slot.voice.randomPan = unitHash(trigger * 2 + 1);
 			return &slot;
 		}
 	}
@@ -93,9 +187,29 @@ SlicerT::PlaybackSlot* SlicerT::acquirePlaybackSlot(int startFrame) noexcept
 
 void SlicerT::playNoteImpl(NotePlayHandle* handle, std::span<SampleFrame> out)
 {
-	if (m_originalSample.sampleSize() <= 1) { return; }
-
 	int noteIndex = handle->key() - m_parentTrack->baseNote();
+
+	if (handle->m_pluginData == &m_noPlaybackSlotTag)
+	{
+		publishPlayhead(-1, 0, 0);
+		return;
+	}
+
+	// The publication this note renders: its own, pinned on the note's first period, or on that first
+	// period the one current now. renderNextPeriod() holds the engine's change lock for the whole
+	// period and publishPlaybackSnapshot() takes the same lock, so this read cannot see a control
+	// thread half way through publishing a replacement.
+	auto* playbackSlot = static_cast<PlaybackSlot*>(handle->m_pluginData);
+	const PlaybackSnapshot* const snapshot
+		= playbackSlot != nullptr ? playbackSlot->snapshot.get() : m_playbackSnapshot.get();
+	if (snapshot == nullptr || snapshot->sample.sampleSize() <= 1)
+	{
+		publishPlayhead(-1, 0, 0);
+		return;
+	}
+	const Sample& sample = snapshot->sample;
+	const std::vector<float>& slicePoints = snapshot->slicePoints;
+
 	const f_cnt_t frames = handle->framesLeftForCurrentPeriod();
 	const f_cnt_t offset = handle->noteOffset();
 	const int bpm = Engine::getSong()->getTempo();
@@ -106,16 +220,18 @@ void SlicerT::playNoteImpl(NotePlayHandle* handle, std::span<SampleFrame> out)
 	speedRatio *= pitchRatio;
 
 	float sliceStart, sliceEnd;
+	bool sliceNote = false; // the base note plays the whole sample: no per-slice controls
 	if (noteIndex == 0) // full sample at base note
 	{
 		sliceStart = 0;
 		sliceEnd = 1;
 	}
-	else if (noteIndex > 0 && static_cast<std::size_t>(noteIndex) < m_slicePoints.size())
+	else if (noteIndex > 0 && static_cast<std::size_t>(noteIndex) < slicePoints.size())
 	{
 		noteIndex -= 1;
-		sliceStart = m_slicePoints[noteIndex];
-		sliceEnd = m_slicePoints[noteIndex + 1];
+		sliceNote = true;
+		sliceStart = slicePoints[noteIndex];
+		sliceEnd = slicePoints[noteIndex + 1];
 	}
 	else
 	{
@@ -123,31 +239,28 @@ void SlicerT::playNoteImpl(NotePlayHandle* handle, std::span<SampleFrame> out)
 		return;
 	}
 
-	const auto startFrame = static_cast<int>(sliceStart * m_originalSample.sampleSize());
-	if (handle->m_pluginData == &m_noPlaybackSlotTag)
+	const auto startFrame = static_cast<int>(sliceStart * sample.sampleSize());
+	if (playbackSlot == nullptr)
 	{
-		publishPlayhead(-1, 0, 0);
-		return;
-	}
-	if (handle->m_pluginData == nullptr)
-	{
-		auto* slot = acquirePlaybackSlot(startFrame);
-		if (slot == nullptr)
+		playbackSlot = acquirePlaybackSlot(startFrame);
+		if (playbackSlot == nullptr)
 		{
 			handle->m_pluginData = &m_noPlaybackSlotTag;
 			Engine::audioEngine()->recordSlicerTStateOverflow();
 			publishPlayhead(-1, 0, 0);
 			return;
 		}
-		handle->m_pluginData = slot;
+		// Pin it: a replacement published from now on is for later notes, not for this one.
+		playbackSlot->snapshot = m_playbackSnapshot;
+		handle->m_pluginData = playbackSlot;
 	}
 
-	auto* playbackState = &static_cast<PlaybackSlot*>(handle->m_pluginData)->state;
-	const auto endFrame = sliceEnd * m_originalSample.sampleSize();
+	auto* playbackState = &playbackSlot->state;
+	const auto endFrame = sliceEnd * sample.sampleSize();
 	const auto framesLeft = endFrame - playbackState->frameIndex();
 
 	if (framesLeft > 0
-		&& m_originalSample.play(out.data() + offset, playbackState, frames, Sample::Loop::Off, speedRatio))
+		&& sample.play(out.data() + offset, playbackState, frames, Sample::Loop::Off, speedRatio))
 	{
 		// exponential fade out, applyRelease() not used since it extends the note length
 		// At least one frame: a FadeOut of 0 divided 0 by 0 on the slice's last frame, a NaN in the output.
@@ -163,7 +276,18 @@ void SlicerT::playNoteImpl(NotePlayHandle* handle, std::span<SampleFrame> out)
 			out[i + offset][1] *= fadeValue;
 		}
 
-		const auto currentNote = static_cast<float>(playbackState->frameIndex()) / m_originalSample.sampleSize();
+		// The per-slice controls stay LIVE but must belong to the interval this note renders: a merge or
+		// a split shifts the control banks with the map (sliceMerged/sliceSplit), so the controls are
+		// those of the live slice that contains the note's own start - not those of whichever slice now
+		// sits at the index the map had for it. The live map is the current publication, which the
+		// render period's own lock keeps from being replaced under this read.
+		const int controlSlice = sliceNote ? liveSliceFor(sliceStart) : -1;
+		if (controlSlice >= 0 && static_cast<std::size_t>(controlSlice) < slicer::MaxSlices)
+		{
+			applySliceControls(playbackSlot->voice, controlSlice, out.data() + offset, frames);
+		}
+
+		const auto currentNote = static_cast<float>(playbackState->frameIndex()) / sample.sampleSize();
 		publishPlayhead(currentNote, sliceStart, sliceEnd);
 	}
 	else { publishPlayhead(-1, 0, 0); }
@@ -180,10 +304,168 @@ void SlicerT::deleteNotePluginData(NotePlayHandle* handle)
 	{
 		auto* slot = static_cast<PlaybackSlot*>(handle->m_pluginData);
 		slot->state.reset();
+		// The note's publication goes with it. The plugin still holds the same object - as the current
+		// publication or in m_retiredSnapshots, which drops a retired one only while no note pins it -
+		// so this release is never the last one and the buffer is not freed here, on the audio thread.
+		slot->snapshot.reset();
 		slot->inUse.store(false, std::memory_order_release);
 		handle->m_pluginData = nullptr;
 	}
 	publishPlayhead(-1, 0, 0);
+}
+
+// Control thread: publish the current sample and slice map as one immutable object for the notes that
+// start from now (see PlaybackSnapshot). The engine's change guard excludes the whole render period, so
+// a note that pins a publication on the render thread cannot read this assignment half done. The
+// replaced publication is retained while a sounding note still pins it and destroyed here, on this
+// thread, once no note holds it - never on the audio thread.
+void SlicerT::publishPlaybackSnapshot()
+{
+	auto next = std::make_shared<PlaybackSnapshot>();
+	next->sample = m_originalSample;
+	next->slicePoints = m_slicePoints;
+
+	AudioEngine* const engine = Engine::audioEngine();
+	const auto guard = engine ? engine->requestChangesGuard() : AudioEngine::RequestChangesGuard{};
+
+	m_retiredSnapshots.push_back(std::move(m_playbackSnapshot));
+	m_playbackSnapshot = std::move(next);
+	m_retiredSnapshots.erase(std::remove_if(m_retiredSnapshots.begin(), m_retiredSnapshots.end(),
+		[](const std::shared_ptr<const PlaybackSnapshot>& retired) {
+			return retired == nullptr || retired.use_count() == 1;
+		}),
+		m_retiredSnapshots.end());
+}
+
+int SlicerT::liveSliceFor(float point) const noexcept
+{
+	const PlaybackSnapshot* const live = m_playbackSnapshot.get();
+	return live != nullptr ? sliceContainingPoint(live->slicePoints, point) : -1;
+}
+
+void SlicerT::applySliceControls(SliceVoice& voice, int slice, SampleFrame* block, f_cnt_t frames) noexcept
+{
+	using namespace slicer;
+	const SliceBank& bank = m_sliceControls[static_cast<std::size_t>(slice)];
+	const float gainDb = bank[GainControl].load(std::memory_order_relaxed);
+	const float pan = bank[PanControl].load(std::memory_order_relaxed);
+	const float filter = bank[FilterControl].load(std::memory_order_relaxed);
+	const float random = bank[RandomControl].load(std::memory_order_relaxed);
+	if (gainDb == 0.f && pan == 0.f && filter == 0.f && random == 0.f) { return; }
+
+	if (filter != 0.f)
+	{
+		const float sampleRate = static_cast<float>(Engine::audioEngine()->outputSampleRate());
+		const bool lowpass = filter < 0.f;
+		const float amount = std::abs(filter);
+		const float cutoff = lowpass
+			? LowpassCeilingHz * std::pow(LowpassFloorHz / LowpassCeilingHz, amount)
+			: HighpassFloorHz * std::pow(HighpassCeilingHz / HighpassFloorHz, amount);
+		const float g = std::tan(std::numbers::pi_v<float> * std::min(cutoff, sampleRate * 0.45f) / sampleRate);
+		const float k = 1.41421356f; // 1 / Q, Q = 0.707
+		const float a1 = 1.0f / (1.0f + g * (g + k));
+		const float a2 = g * a1;
+		const float a3 = g * a2;
+		for (f_cnt_t i = 0; i < frames; ++i)
+		{
+			block[i][0] = svfTick(voice.filterState[0], block[i][0], a1, a2, a3, k, lowpass);
+			block[i][1] = svfTick(voice.filterState[1], block[i][1], a1, a2, a3, k, lowpass);
+		}
+	}
+
+	const float gain = std::pow(10.0f, (gainDb + voice.randomGain * random * RandomGainDb) / 20.0f);
+	const float balance = std::clamp(pan + voice.randomPan * random * RandomPan, -1.0f, 1.0f);
+	const float left = gain * (balance > 0.f ? 1.0f - balance : 1.0f);
+	const float right = gain * (balance < 0.f ? 1.0f + balance : 1.0f);
+	if (left == 1.0f && right == 1.0f) { return; }
+	for (f_cnt_t i = 0; i < frames; ++i)
+	{
+		block[i][0] *= left;
+		block[i][1] *= right;
+	}
+}
+
+void SlicerT::resetSliceControls() noexcept
+{
+	for (SliceBank& bank : m_sliceControls)
+	{
+		for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+		{
+			bank[c].store(static_cast<float>(slicer::SliceControlSpecs[c].neutral), std::memory_order_relaxed);
+		}
+	}
+}
+
+// slice point pointIndex (1..n-2) was deleted: slices pointIndex-1 and pointIndex are one slice now, which
+// keeps the earlier one's controls.
+void SlicerT::sliceMerged(int pointIndex) noexcept
+{
+	const auto first = static_cast<std::size_t>(std::max(pointIndex, 1));
+	for (std::size_t i = first; i + 1 < slicer::MaxSlices; ++i)
+	{
+		for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+		{
+			m_sliceControls[i][c].store(m_sliceControls[i + 1][c].load(std::memory_order_relaxed),
+				std::memory_order_relaxed);
+		}
+	}
+	for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+	{
+		m_sliceControls[slicer::MaxSlices - 1][c].store(
+			static_cast<float>(slicer::SliceControlSpecs[c].neutral), std::memory_order_relaxed);
+	}
+}
+
+// a slice point was inserted at pointIndex: slice pointIndex-1 is split in two, and both halves keep its controls.
+void SlicerT::sliceSplit(int pointIndex) noexcept
+{
+	const auto first = static_cast<std::size_t>(std::max(pointIndex, 1));
+	for (std::size_t i = slicer::MaxSlices - 1; i >= first; --i)
+	{
+		for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+		{
+			m_sliceControls[i][c].store(m_sliceControls[i - 1][c].load(std::memory_order_relaxed),
+				std::memory_order_relaxed);
+		}
+	}
+}
+
+int SlicerT::sliceCount() const
+{
+	if (m_slicePoints.size() < 2) { return 0; }
+	return static_cast<int>(std::min(m_slicePoints.size() - 1, slicer::MaxSlices));
+}
+
+double SlicerT::slicePoint(int index) const
+{
+	if (index < 0 || static_cast<std::size_t>(index) >= m_slicePoints.size()) { return -1.0; }
+	return static_cast<double>(m_slicePoints[static_cast<std::size_t>(index)]);
+}
+
+double SlicerT::sliceControl(int slice, const QString& name) const
+{
+	const int control = sliceControlIndex(name);
+	if (control < 0 || slice < 0 || slice >= sliceCount()) { return std::nan(""); }
+	return static_cast<double>(
+		m_sliceControls[static_cast<std::size_t>(slice)][static_cast<std::size_t>(control)].load(
+			std::memory_order_relaxed));
+}
+
+bool SlicerT::setSliceControl(int slice, const QString& name, double value)
+{
+	const int control = sliceControlIndex(name);
+	if (control < 0 || slice < 0 || slice >= sliceCount()) { return false; }
+	const auto& spec = slicer::SliceControlSpecs[static_cast<std::size_t>(control)];
+	// Compared as it is stored, a float: the range's own ends are accepted.
+	const auto stored = static_cast<float>(value);
+	if (!std::isfinite(value) || stored < static_cast<float>(spec.lowest) || stored > static_cast<float>(spec.highest))
+	{
+		return false;
+	}
+	m_sliceControls[static_cast<std::size_t>(slice)][static_cast<std::size_t>(control)].store(
+		stored, std::memory_order_relaxed);
+	emit dataChanged();
+	return true;
 }
 
 void SlicerT::publishPlayhead(float current, float start, float end) noexcept
@@ -212,6 +494,7 @@ void SlicerT::findSlices()
 {
 	if (m_originalSample.sampleSize() <= 1) { return; }
 	m_slicePoints = {};
+	resetSliceControls(); // the slices are new: so are their controls
 
 	const int windowSize = 512;
 	const float minBeatLength = 0.05f; // in seconds, ~ 1/4 length at 220 bpm
@@ -374,6 +657,7 @@ void SlicerT::updateFile(QString file)
 
 	findBPM();
 	findSlices();
+	publishPlaybackSnapshot();
 
 	emit dataChanged();
 }
@@ -386,6 +670,7 @@ void SlicerT::loadFile(const QString& file)
 void SlicerT::updateSlices()
 {
 	findSlices();
+	publishPlaybackSnapshot();
 }
 
 void SlicerT::saveSettings(QDomDocument& document, QDomElement& element)
@@ -401,6 +686,20 @@ void SlicerT::saveSettings(QDomDocument& document, QDomElement& element)
 	for (auto i = std::size_t{0}; i < m_slicePoints.size(); i++)
 	{
 		element.setAttribute(QString("slice_%1").arg(i), m_slicePoints[i]);
+	}
+
+	// Q050-263: only controls that are not neutral are written, so a project that never touched them saves
+	// exactly what it always did, and a project without them loads with every slice neutral.
+	for (std::size_t slice = 0; slice < slicer::MaxSlices; ++slice)
+	{
+		for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+		{
+			const float value = m_sliceControls[slice][c].load(std::memory_order_relaxed);
+			if (value != static_cast<float>(slicer::SliceControlSpecs[c].neutral))
+			{
+				element.setAttribute(sliceAttributeName(c, slice), value);
+			}
+		}
 	}
 
 	m_fadeOutFrames.saveSettings(document, element, "fadeOut");
@@ -440,11 +739,30 @@ void SlicerT::loadSettings(const QDomElement& element)
 		}
 	}
 
+	// Q050-263: every slice starts neutral, so state without the attributes (an old project, or an undo to
+	// before they were set) leaves nothing behind.
+	resetSliceControls();
+	for (std::size_t slice = 0; slice < slicer::MaxSlices; ++slice)
+	{
+		for (std::size_t c = 0; c < slicer::SliceControlCount; ++c)
+		{
+			const QString name = sliceAttributeName(c, slice);
+			if (!element.hasAttribute(name)) { continue; }
+			const auto& spec = slicer::SliceControlSpecs[c];
+			const float value = element.attribute(name).toFloat();
+			if (!std::isfinite(value)) { continue; }
+			m_sliceControls[slice][c].store(
+				std::clamp(value, static_cast<float>(spec.lowest), static_cast<float>(spec.highest)),
+				std::memory_order_relaxed);
+		}
+	}
+
 	m_fadeOutFrames.loadSettings(element, "fadeOut");
 	m_noteThreshold.loadSettings(element, "threshold");
 	m_originalBPM.loadSettings(element, "origBPM");
 	m_enableSync.loadSettings(element, "syncEnable");
 
+	publishPlaybackSnapshot();
 	emit dataChanged();
 }
 

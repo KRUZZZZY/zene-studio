@@ -33,6 +33,7 @@
 #include "CompSlip.h"
 #include "AudioEngine.h"
 #include "AudioBusHandle.h"
+#include "AudioStretcher.h"
 #include "Engine.h"
 #include "PatternTrack.h"
 #include "SampleClip.h"
@@ -41,10 +42,50 @@
 namespace lmms
 {
 
+//! The WSOLA grain and search reach a pitch-keeping mode renders with
+//! (Q050-036). `PreservePitch` is the default pair the row-30 lane measured
+//! (1024 / 128); `Tones` doubles the alignment reach, so periods down to
+//! ~172 Hz are aligned instead of dropped to plain overlap-add - the tonal
+//! material the mode is named for; `Texture` halves the grain, which blurs
+//! the phase relationships between grains sooner - the phasier render that
+//! suits polyphonic and ambient material. Both are fixed parameters of the
+//! same allocation-free engine; the mode name is what the user selects, the
+//! parameters are what it means.
+AudioStretcher::Parameters wsolaParametersFor(WarpStretchMode mode)
+{
+	switch (mode)
+	{
+	case WarpStretchMode::Tones: return { 1024, 256 };
+	case WarpStretchMode::Texture: return { 512, 128 };
+	default: return {};
+	}
+}
+
 SamplePlayHandle::SamplePlayHandle(Sample* sample, bool ownAudioBusHandle)
 	: PlayHandle(Type::SamplePlayHandle)
 	, m_sample(sample)
 	, m_ownAudioBusHandle(ownAudioBusHandle)
+{
+	initializeSampleState();
+}
+
+
+
+
+SamplePlayHandle::SamplePlayHandle(Sample* sample, bool ownAudioBusHandle,
+	AudioResampler::RealtimeVoiceTag realtimeVoice)
+	: PlayHandle(Type::SamplePlayHandle)
+	, m_state(realtimeVoice)
+	, m_sample(sample)
+	, m_ownAudioBusHandle(ownAudioBusHandle)
+{
+	initializeSampleState();
+}
+
+
+
+
+void SamplePlayHandle::initializeSampleState()
 {
 	// The window this handle renders, taken once here. For the preview and
 	// metronome paths (SamplePlayHandle.cpp:106-108) that is the sample's own
@@ -53,9 +94,9 @@ SamplePlayHandle::SamplePlayHandle(Sample* sample, bool ownAudioBusHandle)
 	m_window = { static_cast<f_cnt_t>(m_sample->startFrame()),
 		static_cast<f_cnt_t>(m_sample->endFrame()) };
 	m_state.setFrameIndex(m_sample->startFrame());
-	if (ownAudioBusHandle)
+	if (m_ownAudioBusHandle)
 	{
-		setAudioBusHandle(new AudioBusHandle("SamplePlayHandle", false));
+		setAudioBusHandle(new AudioBusHandle(QStringLiteral("SamplePlayHandle"), false));
 	}
 }
 
@@ -81,23 +122,25 @@ SamplePlayHandle::SamplePlayHandle( SampleClip* clip ) :
 namespace
 {
 
-//! Whether a clip's audio goes through the pitch-keeping stretcher: a preserve-pitch or Rubber Band
-//! clip whose rate varies, or (ED-038) a transposed Rubber Band clip even at a linear rate - the
-//! pitch scale is the change it renders.
+//! Whether a clip's audio goes through the pitch-keeping stretcher: any
+//! pitch-preserving-mode clip whose rate varies, or (ED-038) a transposed
+//! Rubber Band-backed clip even at a linear rate - the pitch scale is the
+//! change it renders.
 bool rendersThroughStretcher(WarpStretchMode mode, bool rendersLinearly, int transpose)
 {
-	const bool keepsPitch = mode == WarpStretchMode::PreservePitch || mode == WarpStretchMode::RubberBand;
-	return (keepsPitch && !rendersLinearly) || (transpose != 0 && mode == WarpStretchMode::RubberBand);
+	// Q050-162: Repeat and Gate keep the pitch without a stretcher (snapshotTransientRepeat).
+	return (warpModeKeepsPitch(mode) && !warpModeRepeatsTransients(mode) && !rendersLinearly)
+		|| (transpose != 0 && warpModeUsesRubberBand(mode));
 }
 
 } // namespace
 
 SamplePlayHandle::SamplePlayHandle( SampleClip* clip, const SampleWindow& window ) :
-	SamplePlayHandle(&clip->sample(), false)
+	SamplePlayHandle(&clip->sample(), false, AudioResampler::RealtimeVoiceTag{})
 {
 	m_track = clip->getTrack();
 	setAudioBusHandle(((SampleTrack *)clip->getTrack())->audioBusHandle());
-	if (clip->takeGroupId() > 0 && m_track != nullptr)
+	if (clip->hasTakeGroup() && m_track != nullptr)
 	{
 		m_takeGroupId = clip->takeGroupId();
 		m_takeLaneIndex = clip->laneIndex();
@@ -139,16 +182,19 @@ SamplePlayHandle::SamplePlayHandle( SampleClip* clip, const SampleWindow& window
 	const WarpStretchMode stretchMode = clip->warpStretchMode();
 	m_preservePitch = rendersThroughStretcher(stretchMode, m_rendersLinearly, clip->clipEdits().transpose);
 
-	/*! Owner decision 12: a RubberBand clip claims one of its pool's voices -
-	 *  a lock-free compare-and-swap, the voice already built and reset off this
+	/*! Owner decision 12: a Rubber Band-backed clip (Beats or Complex,
+	 *  Q050-036) claims one of its pool's voices - a
+	 *  lock-free compare-and-swap, the voice already built and reset off this
 	 *  thread. The pitch scale corrects the source rate to the output rate (the
 	 *  stretcher keeps a period in SAMPLES, so without it a 44.1 kHz source on a
 	 *  48 kHz engine would come out sharp). No voice - a build without the
 	 *  library, or both voices still in use or dirty - is the WSOLA render,
 	 *  which is the documented fallback and the pool counts it. */
-	if (m_preservePitch && stretchMode == WarpStretchMode::RubberBand && clip->rubberBandPool() != nullptr)
+	// One read of the mode, then that mode's pool: a live switch between the two reads cannot mix them.
+	RubberBandPool* const pool = warpModeUsesRubberBand(stretchMode) ? clip->rubberBandPool(stretchMode) : nullptr;
+	if (m_preservePitch && pool != nullptr)
 	{
-		m_rubberBand = clip->rubberBandPool()->claim();
+		m_rubberBand = pool->claim();
 		if (m_rubberBand != nullptr)
 		{
 			// ED-038: the clip's transpose is a pitch scale on top of the rate correction; Rubber
@@ -161,9 +207,16 @@ SamplePlayHandle::SamplePlayHandle( SampleClip* clip, const SampleWindow& window
 	}
 	if (m_preservePitch && m_rubberBand == nullptr)
 	{
-		m_stretcher.prepare();
+		// Q050-036: the mode's own WSOLA parameters - which for Tones and
+		// Texture is not a fallback but the render itself. Prepared once here
+		// (a table fill, no allocation) and the analysis cursor starts at the
+		// head of the window, in window-relative frames.
+		m_stretcher.prepare(wsolaParametersFor(stretchMode));
 		m_stretcher.seek(0.0);
 	}
+
+	// Q050-162: a warped Repeat / Gate clip fills its slots from its transients.
+	if (warpModeRepeatsTransients(stretchMode) && !m_rendersLinearly) { snapshotTransientRepeat(clip, stretchMode); }
 
 	// The clip's fades and its gain (the fade/crossfade/clip-gain wave), taken
 	// here for exactly the reason the window and the warp are: a live handle
@@ -238,7 +291,11 @@ void SamplePlayHandle::snapshotClipEdits(const SampleClip* clip, const SampleWin
 	m_autoFaded = autoFade > 0;
 	m_speedInFrames = std::min(framesFor(m_edits.speedInTicks), m_clipFrames);  // ED-152 / ED-179
 	m_speedOutFrames = std::min(framesFor(m_edits.speedOutTicks), m_clipFrames);
-	m_speeds = m_edits.hasSpeed() && !m_preservePitch;
+	// ED-152 / ED-179 apply in BOTH render modes: the speed curve is part of the
+	// rate the source is consumed at, and `renderPreservingPitch` divides it into
+	// the stretcher's rate exactly as `play()` divides it into the resampler's
+	// ratio (new-p12-224: it used to be dropped here for a preserving clip).
+	m_speeds = m_edits.hasSpeed();
 
 	// Where this pass starts inside the clip's span. For a linear clip the source
 	// frame offset scales by the output/source rate, which is exactly
@@ -325,6 +382,25 @@ void SamplePlayHandle::snapshotComp(const SampleClip* clip)
 			static_cast<f_cnt_t>(std::llround((from - start) * fpt)),
 			static_cast<f_cnt_t>(std::llround((to - start) * fpt))};
 	}
+	// Fold contiguous spans of THIS lane for the gate. The model keeps a same-lane pair
+	// apart when their slips differ (a seam in what the take reads), but the take itself
+	// is one continuous run there: ramping at their shared tick would fade the take out
+	// and back in although its lane never changed. Genuine lane switches stay holes between
+	// runs and keep their ramps at the run's edges. In place in the fixed array: bounded,
+	// allocation-free, lock-free.
+	int kept = 0;
+	for (int i = 0; i < m_compSpanCount; ++i)
+	{
+		if (kept > 0 && m_compSpans[static_cast<std::size_t>(kept - 1)].second
+			== m_compSpans[static_cast<std::size_t>(i)].first)
+		{
+			m_compSpans[static_cast<std::size_t>(kept - 1)].second
+				= m_compSpans[static_cast<std::size_t>(i)].second;
+			continue;
+		}
+		m_compSpans[static_cast<std::size_t>(kept++)] = m_compSpans[static_cast<std::size_t>(i)];
+	}
+	m_compSpanCount = kept;
 }
 
 void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames) const
@@ -338,8 +414,9 @@ void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames) const
 		{
 			const auto [from, to] = m_compSpans[static_cast<std::size_t>(i)];
 			if (at < from || at >= to) { continue; }
-			// A linear ramp over CompRampFrames at each edge: the lane switch is a
-			// crossfade of two clips, each fading at its own span's edge.
+			// A linear ramp over CompRampFrames at each edge of a contiguous run of this
+			// lane: a run's edges are lane switches or the comp's ends, so the crossfade is
+			// between two clips (or into silence) there, never inside one lane's own read.
 			const f_cnt_t edge = std::min(at - from, to - 1 - at);
 			gain = std::max(gain, std::min(1.0f, static_cast<float>(edge + 1) / CompRampFrames));
 		}
@@ -351,7 +428,7 @@ void SamplePlayHandle::applyComp(SampleFrame* buffer, f_cnt_t frames) const
 
 void SamplePlayHandle::applyActiveTakeGate(SampleFrame* buffer, f_cnt_t frames) const
 {
-	if (m_takeGroupId == 0 || m_comped || m_activeTakeLane == nullptr || m_playAllTakes == nullptr
+	if (m_takeGroupId < 0 || m_comped || m_activeTakeLane == nullptr || m_playAllTakes == nullptr
 		|| m_playAllTakes->load(std::memory_order_relaxed))
 	{
 		return;
@@ -379,6 +456,10 @@ void SamplePlayHandle::applyClipEdits(SampleFrame* buffer, f_cnt_t frames) const
 	const float from = envelopeGainAt(m_edits, base / perTick);
 	const float to = envelopeGainAt(m_edits, (base + frames) / perTick);
 	const float step = frames > 0 ? (to - from) / static_cast<float>(frames) : 0.f;
+	// Q050-125: the clip's polarity is one signed multiplier on the same stage as its gain - never a
+	// change to the source buffer (which the browser preview and the metronome share), and a constant
+	// read off the snapshot, so nothing is fetched per frame.
+	const float sign = m_edits.polaritySign();
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
 		float envelope = clipFadeGainAt(base + f, m_clipFrames, m_fadeInFrames, m_fadeOutFrames,
@@ -389,7 +470,7 @@ void SamplePlayHandle::applyClipEdits(SampleFrame* buffer, f_cnt_t frames) const
 			envelope *= clipFadeGainAt(base + f, m_clipFrames, m_edgeFadeFrames, m_edgeFadeFrames,
 				m_edits.fadeInShape, m_edits.fadeOutShape);
 		}
-		const float gain = m_edits.gain * envelope * (from + step * static_cast<float>(f));
+		const float gain = sign * m_edits.gain * envelope * (from + step * static_cast<float>(f));
 		buffer[f][0] *= gain;
 		buffer[f][1] *= gain;
 	}
@@ -404,7 +485,13 @@ SamplePlayHandle::~SamplePlayHandle()
 	if (m_rubberBand != nullptr) { m_rubberBand->release(); }
 	if(m_ownAudioBusHandle)
 	{
-		delete audioBusHandle();
+		// Cluster new-p15-253 / new-p12-313: the engine frees the bus once the render
+		// path may no longer read it. On a render worker the engine keeps the bus alive
+		// until the control thread has removed it from the bus list, so the handle is
+		// taken out of that list first - the bus never mixes a freed handle.
+		AudioBusHandle* const bus = audioBusHandle();
+		bus->removePlayHandle(this);
+		Engine::audioEngine()->destroyAudioBusHandle(bus);
 		delete m_sample;
 	}
 }
@@ -453,6 +540,31 @@ void SamplePlayHandle::resetPooledVoice() noexcept
 }
 
 
+auto SamplePlayHandle::prepareConverterMode(AudioResampler::Mode mode) noexcept -> bool
+{
+	if (!m_state.prepareConverterMode(mode)) { return false; }
+	if (m_compSlip != nullptr && !m_compSlip->prepareConverterMode(mode))
+	{
+		m_state.discardPreparedConverterMode();
+		m_compSlip->discardPreparedConverterMode();
+		return false;
+	}
+	return true;
+}
+
+void SamplePlayHandle::adoptPreparedConverterMode() noexcept
+{
+	m_state.adoptPreparedConverterMode();
+	if (m_compSlip) { m_compSlip->adoptPreparedConverterMode(); }
+}
+
+void SamplePlayHandle::discardPreparedConverterMode() noexcept
+{
+	m_state.discardPreparedConverterMode();
+	if (m_compSlip) { m_compSlip->discardPreparedConverterMode(); }
+}
+
+
 
 
 void SamplePlayHandle::play( std::span<SampleFrame> buffer )
@@ -484,6 +596,28 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		frames -= offset();
 	}
 
+	/* cluster new-p12-222: this period may be longer than the frames the snapshotted
+	 * window has left, and none of the renderers below is told the window:
+	 * `Sample::play` (src/core/Sample.cpp:100) is given the buffer, the cursor and a
+	 * ratio. For a LOOPING clip that is audible - `snapshotAudioLoop` sets the loop
+	 * copy's end frame to the whole buffer and `Loop::On`
+	 * (src/core/ClipAudioLoop.cpp:204-209), so `Sample::render` WRAPS the cursor
+	 * instead of returning short (src/core/Sample.cpp:220-226) and the frames past
+	 * the window are source audio. A non-looping clip hides the same overrun only
+	 * because `render` stops at the clip's end frame and `Sample::play` zero-fills
+	 * the rest. Tell the truth here instead: render the window's remainder, silence
+	 * the rest of the period, and advance by what was rendered so `framesDone()`
+	 * never passes `totalFrames()`. Integer arithmetic and a fill of frames the
+	 * period already owned - no allocation, no lock (I8).
+	 */
+	const f_cnt_t remaining = totalFrames() > framesDone() ? totalFrames() - framesDone() : 0;
+	const f_cnt_t renderFrames = std::min<f_cnt_t>(frames, remaining);
+	if( renderFrames < frames )
+	{
+		zeroSampleFrames(workingBuffer + renderFrames, frames - renderFrames);
+	}
+	frames = renderFrames;
+
 	if( !( m_track && m_track->isMuted() && !m_ignoresTrackMute )
 				&& !(m_patternTrack && m_patternTrack->isMuted()))
 	{
@@ -501,7 +635,11 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		// Row 30: a clip whose stretch mode is PreservePitch does NOT come
 		// through here - its rate change is rendered by the stretcher, which
 		// is the only difference between the two modes.
-		if (m_preservePitch)
+		if (m_repeatsTransients)
+		{
+			renderTransientRepeat(workingBuffer, frames);
+		}
+		else if (m_preservePitch)
 		{
 			renderPreservingPitch(workingBuffer, frames);
 		}
@@ -540,6 +678,16 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		{
 			applyComp(workingBuffer, frames);
 		}
+		// Q050-111: the clip's own effects, on this clip's audio alone - the track sums its clips after this.
+		if (m_effectsClip != nullptr) { m_effectsClip->processClipEffects(buffer); }
+	}
+	else
+	{
+		/* cluster new-p12-223: the track is muted, so nothing sounds - but the
+		 * clip's timeline moves on (`m_frame += frames` below) and the source has
+		 * to move with it, or unmuting inside the clip replays audio that has
+		 * already sounded and the tail runs out early. */
+		advanceSourceSilently(frames);
 	}
 
 	m_frame += frames;
@@ -623,15 +771,18 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 	/*! source frames consumed per output frame.
 	 *
 	 *  `warpRatio()` is `natural / rate` (the converter ratio, output frames
-	 *  per input frame), so its reciprocal is the speed the mapping asks for
-	 *  in source frames per output frame. The sample's own rate ratio and its
-	 *  tuning divide into it exactly as they multiply into the resampler's
-	 *  ratio - the two modes therefore consume the source identically and the
-	 *  difference between them is only the waveform. */
+	 *  per input frame), and the clip's own speed curve (ED-152 / ED-179)
+	 *  divides into it exactly as `play()` divides it into the resample path's
+	 *  ratio (`warpRatio() / speedHere()`), so its reciprocal is the speed the
+	 *  mapping AND the clip's speed edits ask for in source frames per output
+	 *  frame. The sample's own rate ratio and its tuning divide into it exactly
+	 *  as they multiply into the resampler's ratio - the two modes therefore
+	 *  consume the source identically and the difference between them is only
+	 *  the waveform. */
 	const double sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
 		/ static_cast<double>(m_sample->sampleRate());
 	const double freqRatio = static_cast<double>(m_sample->frequency()) / DefaultBaseFreq;
-	const double converterRatio = static_cast<double>(warpRatio());
+	const double converterRatio = static_cast<double>(warpRatio()) / static_cast<double>(speedHere());
 	const double speed = converterRatio > 0.0
 		? 1.0 / (converterRatio * sampleRateRatio * freqRatio)
 		: 1.0;
@@ -640,6 +791,14 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 	const f_cnt_t written = m_rubberBand != nullptr
 		? m_rubberBand->render(window, windowFrames, dst, frames, speed)
 		: m_stretcher.process(window, windowFrames, dst, frames, speed);
+	// The clip's own gain, as Sample::render applies it on the resample path. The
+	// stretcher input stays raw, so this one multiply serves WSOLA and Rubber Band
+	// alike; only the rendered frames are scaled, the zero-filled tail is untouched.
+	const float gain = m_sample->amplification();
+	if (gain != 1.0f)
+	{
+		for (f_cnt_t i = 0; i < written; ++i) { dst[i] *= gain; }
+	}
 	if (written < frames) { zeroSampleFrames(dst + written, frames - written); }
 
 	// The analysis cursor IS the source position this period reached; the next
@@ -651,6 +810,63 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 }
 
 
+
+
+/*! cluster new-p12-223: the audible branch's source reads, with the audio thrown away.
+ *
+ *  A muted track makes `play()` skip its whole render, but the handle's own
+ *  `m_frame` - the clip's timeline position - advances anyway (src/core/SamplePlayHandle.cpp,
+ *  the `m_frame += frames` at the end of play()). The playback state therefore has to
+ *  consume the same period the audible branch would have consumed, or the two drift apart
+ *  for as long as the mute lasts: unmuting inside the clip then replays audio that has
+ *  already sounded, and the tail is cut short.
+ *
+ *  The same three render modes as the audible branch, the same ratio, the same comp-slip
+ *  readers - into the handle's own scratch. The fades, the take gate, the comp and the
+ *  clip's effects are deliberately absent: a muted clip does not sound at all, so only the
+ *  read position has to keep step.
+ */
+void SamplePlayHandle::advanceSourceSilently(f_cnt_t frames)
+{
+	// Q050-162: the transient repeaters keep their own source cursor (src/core/TransientRepeat.cpp:361).
+	if (m_repeatsTransients)
+	{
+		for (f_cnt_t done = 0; done < frames;)
+		{
+			const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
+			renderTransientRepeat(m_silentScratch.data(), count);
+			done += count;
+		}
+		return;
+	}
+	// One ratio for the period, exactly as the audible branch takes one per `Sample::play` call.
+	const double ratio = warpRatio() / speedHere();
+	for (f_cnt_t done = 0; done < frames;)
+	{
+		const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
+		SampleFrame* const chunk = m_silentScratch.data();
+		if (m_preservePitch)
+		{
+			renderPreservingPitch(chunk, count);
+		}
+		else
+		{
+			// The return value only decides whether the block ended early; the frames are
+			// discarded either way, so it just has to leave the state where the read after
+			// it starts.
+			if (!m_sample->play(chunk, &m_state, count, m_loopMode, ratio))
+			{
+				zeroSampleFrames(chunk, count);
+			}
+			// 0.5.0 E2: the slipped spans' readers keep step with the handle's own read.
+			if (m_compSlip != nullptr)
+			{
+				m_compSlip->render(*m_sample, chunk, count, m_envelopeStart + m_frame + done, ratio);
+			}
+		}
+		done += count;
+	}
+}
 
 
 bool SamplePlayHandle::isFinished() const

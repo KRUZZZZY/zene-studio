@@ -31,6 +31,8 @@
 #include <QMessageBox>
 #include <QVarLengthArray>
 
+#include <thread>
+
 #include "LadspaEffect.h"
 #include "DataFile.h"
 #include "AudioEngine.h"
@@ -49,6 +51,32 @@
 
 namespace lmms
 {
+
+
+namespace
+{
+
+//! The port loop maps an audio port onto a mixer channel only when its name
+//! marks the direction ("...IN..." / "...OUT..."). The layout check below and
+//! the port classification use these predicates, so the two cannot drift apart.
+bool isChannelInputPort( Ladspa2LMMS * manager, const ladspa_key_t & key,
+							int port )
+{
+	return manager->isPortAudio( key, port ) &&
+		manager->isPortInput( key, port ) &&
+		manager->getPortName( key, port ).toUpper().contains( "IN" );
+}
+
+
+bool isChannelOutputPort( Ladspa2LMMS * manager, const ladspa_key_t & key,
+							int port )
+{
+	return manager->isPortAudio( key, port ) &&
+		manager->isPortOutput( key, port ) &&
+		manager->getPortName( key, port ).toUpper().contains( "OUT" );
+}
+
+} // namespace
 
 
 extern "C"
@@ -117,10 +145,19 @@ void LadspaEffect::changeSampleRate()
 	LadspaControls * controls = m_controls;
 	m_controls = nullptr;
 
-	m_pluginMutex.lock();
+	// The audio callback never waits on a lock. Announce the reconfiguration,
+	// then wait here (the GUI thread) until every in-flight process block has
+	// returned before the handles and port buffers are destroyed. A callback
+	// that starts after the announcement sees m_reconfiguring and processes no
+	// audio, so no block can observe a half re-instantiated plugin.
+	m_reconfiguring.store( true, std::memory_order_seq_cst );
+	while( m_processorsInFlight.load( std::memory_order_seq_cst ) != 0 )
+	{
+		std::this_thread::yield();
+	}
 	pluginDestruction();
 	pluginInstantiation();
-	m_pluginMutex.unlock();
+	m_reconfiguring.store( false, std::memory_order_seq_cst );
 
 	if( m_controls == nullptr )
 	{
@@ -250,7 +287,20 @@ ProcessStatus LadspaEffect::processImpl(InterleavedBufferView<float, 2> inOut)
 
 auto LadspaEffect::processLock() -> bool
 {
-	return m_pluginMutex.tryLock(Engine::getSong()->isExporting() ? -1 : 0);
+	// Realtime: no mutex and no wait. Claim an in-flight slot, then re-check
+	// the announcement so a reconfiguration that started between the first
+	// load and the claim still makes this block skip the plugin state.
+	if( m_reconfiguring.load( std::memory_order_seq_cst ) )
+	{
+		return false;
+	}
+	m_processorsInFlight.fetch_add( 1, std::memory_order_seq_cst );
+	if( m_reconfiguring.load( std::memory_order_seq_cst ) )
+	{
+		m_processorsInFlight.fetch_sub( 1, std::memory_order_seq_cst );
+		return false;
+	}
+	return true;
 }
 
 
@@ -258,7 +308,7 @@ auto LadspaEffect::processLock() -> bool
 
 void LadspaEffect::processUnlock()
 {
-	m_pluginMutex.unlock();
+	m_processorsInFlight.fetch_sub( 1, std::memory_order_seq_cst );
 }
 
 
@@ -280,8 +330,57 @@ void LadspaEffect::pluginInstantiation()
 {
 	Ladspa2LMMS * manager = Engine::getLADSPAManager();
 
-	// Calculate how many processing units are needed.
-	int effect_channels = manager->getDescription( m_key )->inputChannels;
+	// Calculate how many processing units are needed. A Source descriptor has
+	// no audio inputs, so it cannot be split across the effect's channels;
+	// reject it here, before the division, instead of loading it and later
+	// dividing by zero (a saved sub-plugin key can name one).
+	const LadspaManagerDescription * description = manager->getDescription( m_key );
+	if( description == nullptr )
+	{
+		setOkay( false );
+		return;
+	}
+	const int effect_channels = description->inputChannels;
+	if( effect_channels == 0 )
+	{
+		const QString reason = QStringLiteral( "LADSPA plugin %1 has no audio "
+				"inputs and cannot be used as an effect" ).arg( m_key.second );
+		if( lmms::isUnattendedRun() )
+		{
+			qWarning() << reason;
+		}
+		else
+		{
+			QMessageBox::warning( 0, "Effect", reason,
+				QMessageBox::Ok, QMessageBox::NoButton );
+		}
+		setOkay( false );
+		return;
+	}
+	// The processor count splits the effect's channels across the plugin's audio
+	// inputs. A plugin with more inputs than the bus is wide leaves that count at
+	// zero, and an effect with no processor loads, accepts its key and processes
+	// nothing. Reject the layout here, before the division and before any port
+	// buffer exists.
+	if( effect_channels > static_cast<int>( DEFAULT_CHANNELS ) )
+	{
+		const QString reason = QStringLiteral( "LADSPA plugin %1 has %2 audio "
+				"inputs and cannot be split across the %3-channel effect bus" )
+			.arg( m_key.second )
+			.arg( effect_channels )
+			.arg( static_cast<int>( DEFAULT_CHANNELS ) );
+		if( lmms::isUnattendedRun() )
+		{
+			qWarning() << reason;
+		}
+		else
+		{
+			QMessageBox::warning( 0, "Effect", reason,
+				QMessageBox::Ok, QMessageBox::NoButton );
+		}
+		setOkay( false );
+		return;
+	}
 	m_processors = DEFAULT_CHANNELS / effect_channels;
 
 	// get inPlaceBroken property
@@ -289,6 +388,49 @@ void LadspaEffect::pluginInstantiation()
 
 	// Categorize the ports, and create the buffers.
 	m_portCount = manager->getPortCount( m_key );
+
+	// The processors share the effect's two-channel view: every processor reads
+	// its ChannelIn ports and writes its ChannelOut ports to the next mixer
+	// channel. A layout whose mapped ports do not fit that view would read or
+	// write past it, so refuse it here, before any port buffer exists (the
+	// in-place sharing below also indexes a two-entry array by output channel).
+	int mappedInputs = 0;
+	int mappedOutputs = 0;
+	for( int port = 0; port < m_portCount; ++port )
+	{
+		if( isChannelInputPort( manager, m_key, port ) )
+		{
+			++mappedInputs;
+		}
+		else if( isChannelOutputPort( manager, m_key, port ) )
+		{
+			++mappedOutputs;
+		}
+	}
+	const int processors = static_cast<int>( m_processors );
+	if( processors * mappedInputs > DEFAULT_CHANNELS ||
+		processors * mappedOutputs > DEFAULT_CHANNELS )
+	{
+		const QString reason = QStringLiteral( "LADSPA plugin %1 maps %2 input "
+				"and %3 output channels per processor; %4 processors do not fit "
+				"the %5-channel effect bus" )
+			.arg( m_key.second )
+			.arg( mappedInputs )
+			.arg( mappedOutputs )
+			.arg( processors )
+			.arg( static_cast<int>( DEFAULT_CHANNELS ) );
+		if( lmms::isUnattendedRun() )
+		{
+			qWarning() << reason;
+		}
+		else
+		{
+			QMessageBox::warning( 0, "Effect", reason,
+				QMessageBox::Ok, QMessageBox::NoButton );
+		}
+		setOkay( false );
+		return;
+	}
 
 	int inputch = 0;
 	int outputch = 0;
@@ -309,32 +451,30 @@ void LadspaEffect::pluginInstantiation()
 			p->buffer = nullptr;
 
 			// Determine the port's category.
-			if( manager->isPortAudio( m_key, port ) )
+			if( isChannelInputPort( manager, m_key, port ) )
 			{
-				if( p->name.toUpper().contains( "IN" ) &&
-					manager->isPortInput( m_key, port ) )
+				p->rate = BufferRate::ChannelIn;
+				p->buffer = new LADSPA_Data[Engine::audioEngine()->framesPerPeriod()];
+				inbuf[ inputch ] = p->buffer;
+				inputch++;
+			}
+			else if( isChannelOutputPort( manager, m_key, port ) )
+			{
+				p->rate = BufferRate::ChannelOut;
+				if( ! m_inPlaceBroken && inbuf[ outputch ] )
 				{
-					p->rate = BufferRate::ChannelIn;
+					p->buffer = inbuf[ outputch ];
+					outputch++;
+				}
+				else
+				{
 					p->buffer = new LADSPA_Data[Engine::audioEngine()->framesPerPeriod()];
-					inbuf[ inputch ] = p->buffer;
-					inputch++;
+					m_inPlaceBroken = true;
 				}
-				else if( p->name.toUpper().contains( "OUT" ) &&
-					manager->isPortOutput( m_key, port ) )
-				{
-					p->rate = BufferRate::ChannelOut;
-					if( ! m_inPlaceBroken && inbuf[ outputch ] )
-					{
-						p->buffer = inbuf[ outputch ];
-						outputch++;
-					}
-					else
-					{
-						p->buffer = new LADSPA_Data[Engine::audioEngine()->framesPerPeriod()];
-						m_inPlaceBroken = true;
-					}
-				}
-				else if( manager->isPortInput( m_key, port ) )
+			}
+			else if( manager->isPortAudio( m_key, port ) )
+			{
+				if( manager->isPortInput( m_key, port ) )
 				{
 					p->rate = BufferRate::AudioRateInput;
 					p->buffer = new LADSPA_Data[Engine::audioEngine()->framesPerPeriod()];

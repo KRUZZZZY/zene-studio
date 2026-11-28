@@ -34,6 +34,7 @@
 #include <numbers>
 
 #include <QDebug>
+#include <QTimer>
 
 #include "AutomatableButton.h"
 #include "BandLimitedWave.h"
@@ -237,11 +238,18 @@ Lb302Synth::Lb302Synth(InstrumentTrack* instrumentTrack)
 	connect(&m_db24Toggle, &BoolModel::dataChanged, this, &Lb302Synth::db24Toggled);
 	connect(&m_distKnob, &FloatModel::dataChanged, this, &Lb302Synth::filterChanged);
 
-	// db24Toggled() would be called here, but all it does is call
-	// recalcFilter(), which is already done in filterChanged(), so there's no
-	// need to explicitly call recalcFilter() again.
+	// filterChanged() publishes the whole snapshot, including the 24 dB
+	// switch, so there is no need to call db24Toggled() here as well.
 	filterChanged();
 	decayChanged();
+
+	// The note-enqueue failsafe runs on the audio thread and may not log, so
+	// it counts the notes it drops. This timer lives in the instrument's own
+	// (control) thread and reports the count from there.
+	auto* dropReporter = new QTimer(this);
+	dropReporter->setInterval(1000);
+	connect(dropReporter, &QTimer::timeout, this, &Lb302Synth::reportDroppedNotes);
+	dropReporter->start();
 
 	Engine::audioEngine()->addPlayHandle(new InstrumentPlayHandle(this, instrumentTrack));
 }
@@ -278,35 +286,55 @@ void Lb302Synth::loadSettings(const QDomElement& el)
 	m_deadToggle.loadSettings(el, "dead");
 	m_db24Toggle.loadSettings(el, "db24");
 
-	// db24Toggled() would be called here, but all it does is call
-	// recalcFilter(), which is already done in filterChanged(), so there's no
-	// need to explicitly call recalcFilter() again.
+	// filterChanged() publishes the whole snapshot, including the 24 dB
+	// switch, so there is no need to call db24Toggled() here as well.
 	filterChanged();
 	decayChanged();
 }
 
 
-void Lb302Synth::filterChanged()
-{
-	m_fs.cutoff = m_vcfCutKnob.value();
-	m_fs.reso   = m_vcfResKnob.value();
-	m_fs.envmod = m_vcfModKnob.value();
-	m_fs.dist   = m_distKnob.value() * s_distRatio;
-	recalcFilter();
-}
+void Lb302Synth::filterChanged() { publishFilterSettings(); }
 
 
-void Lb302Synth::decayChanged()
-{
-	float d = (2.3f * m_vcfDecKnob.value() + 0.2f) * Engine::audioEngine()->outputSampleRate();
-	m_fs.envdecay = std::pow(0.1f, 1.0f / d * s_envInc);
-}
+void Lb302Synth::decayChanged() { publishFilterSettings(); }
 
 
-void Lb302Synth::db24Toggled() { recalcFilter(); }
+void Lb302Synth::db24Toggled() { publishFilterSettings(); }
 
 
 QString Lb302Synth::nodeName() const { return lb302_plugin_descriptor.name; }
+
+
+void Lb302Synth::publishFilterSettings()
+{
+	m_filterMailbox.publish([this]
+	{
+		const float d = (2.3f * m_vcfDecKnob.value() + 0.2f) * Engine::audioEngine()->outputSampleRate();
+		return Lb302FilterSettings{
+			m_vcfCutKnob.value(),
+			m_vcfResKnob.value(),
+			m_vcfModKnob.value(),
+			std::pow(0.1f, 1.0f / d * s_envInc),
+			m_distKnob.value() * s_distRatio,
+			m_db24Toggle.value(),
+		};
+	});
+}
+
+
+void Lb302Synth::applyPublishedFilterSettings()
+{
+	Lb302FilterSettings settings;
+	if (!m_filterMailbox.take(settings)) { return; }
+
+	m_fs.cutoff = settings.cutoff;
+	m_fs.reso   = settings.reso;
+	m_fs.envmod = settings.envmod;
+	m_fs.envdecay = settings.envdecay;
+	m_fs.dist   = settings.dist;
+	m_db24Active = settings.db24;
+	recalcFilter();
+}
 
 
 void Lb302Synth::recalcFilter()
@@ -318,6 +346,8 @@ void Lb302Synth::recalcFilter()
 
 void Lb302Synth::process(SampleFrame* outbuf, const f_cnt_t size)
 {
+	applyPublishedFilterSettings();
+
 	if (m_releaseFrame == 0 || !m_playingNote) { m_vcaMode = VcaMode::Decay; }
 
 	if (m_playingNote)
@@ -509,7 +539,10 @@ void Lb302Synth::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame>)
 	{
 		if (!tries--)
 		{
-			qDebug() << "Lb302: Note dropped due to catastrophically poor performance! This should never happen!";
+			// The note path runs on the audio thread, which may not log:
+			// logging allocates and takes a lock. The drop is counted in a
+			// lock-free counter that the control thread reports instead.
+			m_droppedNoteCount.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
 		const auto occupied = static_cast<std::ptrdiff_t>(writeClaimedExpected)
@@ -533,12 +566,25 @@ void Lb302Synth::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame>)
 	}
 
 	m_notes[index & s_notesBufMask] = nph;
+	m_notesReadySeq[index & s_notesBufMask].store(nextIndex, std::memory_order_release);
+}
 
-	std::size_t writeCommittedExpected = index;
-	while (!m_notesWriteCommitted.compare_exchange_strong(writeCommittedExpected, nextIndex, std::memory_order_release))
+
+quint64 Lb302Synth::droppedNoteCount() const
+{
+	return m_droppedNoteCount.load(std::memory_order_relaxed);
+}
+
+
+void Lb302Synth::reportDroppedNotes()
+{
+	// The report is the control thread's job: the render thread may not log.
+	if (Engine::audioEngine() != nullptr && Engine::audioEngine()->isRenderThread()) { return; }
+
+	const auto dropped = m_droppedNoteCount.exchange(0, std::memory_order_relaxed);
+	if (dropped > 0)
 	{
-		writeCommittedExpected = index; // Reset this as the CAS will have changed it
-		busyWaitHint();
+		qWarning() << "Lb302:" << dropped << "notes dropped by the note enqueue failsafe";
 	}
 }
 
@@ -575,22 +621,28 @@ void Lb302Synth::processNote(NotePlayHandle* nph)
 void Lb302Synth::playImpl(std::span<SampleFrame> out)
 {
 	const auto readIdx = m_notesReadSeq.load(std::memory_order_relaxed);
-	const auto writeCommitted = m_notesWriteCommitted.load(std::memory_order_acquire);
+	const auto writeClaimed = m_notesWriteClaimed.load(std::memory_order_relaxed);
+	auto writeReady = readIdx;
+	while (writeReady < writeClaimed
+		&& m_notesReadySeq[writeReady & s_notesBufMask].load(std::memory_order_acquire) == writeReady + 1)
+	{
+		++writeReady;
+	}
 	// Process notes, but process new notes last
-	for (auto i = readIdx; i < writeCommitted; ++i)
+	for (auto i = readIdx; i < writeReady; ++i)
 	{
 		const auto& nph = m_notes[i & s_notesBufMask];
 		if (nph->totalFramesPlayed() == 0) { continue; }
 		processNote(nph);
 	}
-	for (auto i = readIdx; i < writeCommitted; ++i)
+	for (auto i = readIdx; i < writeReady; ++i)
 	{
 		const auto& nph = m_notes[i & s_notesBufMask];
 		if (nph->totalFramesPlayed() != 0) { continue; }
 		processNote(nph);
 	}
 	// Mark the processed notes as having been read so that playNote() calls can overwrite them
-	m_notesReadSeq.fetch_add(writeCommitted - readIdx, std::memory_order_release);
+	m_notesReadSeq.fetch_add(writeReady - readIdx, std::memory_order_release);
 
 	process(out.data(), out.size());
 }

@@ -31,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "CrashReporter.h"
 #include "lmmsconfig.h"
 
 #ifdef LMMS_HAVE_RUBBERBAND
@@ -53,6 +54,34 @@ namespace
 //! Set by release() on any thread, taken by the recycler: "some voice is dirty".
 std::atomic<bool> s_dirtyPending{false};
 
+/*! The band a time ratio is trusted in, measured on the R3 real-time engine fed
+ *  in MaxBlock blocks (RubberBandVoice::render). It renders cleanly while the
+ *  ratio stays below about sourceRate/86: above that it logs "ideal inhop <
+ *  minimum" from the audio thread, and from 1e5 it grows its own output buffer,
+ *  which is an allocation. On the fast side it renders cleanly while the ratio
+ *  stays above about the reciprocal of sourceRate/21, and below that it grows
+ *  the same buffer. Both bounds here sit a factor of 1.5 to 4 inside those
+ *  measured limits at every rate from 8 kHz to 192 kHz, and they cover the
+ *  slowest rate the clip path can ask for (clipSpeedAt never goes below 1/32). */
+constexpr double SlowRatioSpan = 128.0; //!< time ratio at most sourceRate / this
+constexpr double FastRatioSpan = 64.0;  //!< time ratio at least this / sourceRate
+
+//! The slowest and fastest rate (source frames per output frame) a voice built
+//! at \a sourceRate is rendered at. 1.0 is always inside, so the fallback rate
+//! and every ordinary speed pass through untouched. Only render()'s
+//! Rubber Band branch calls these, so a build without the library leaves them
+//! unused - [[maybe_unused]] keeps such a -Werror build compiling (the CI's
+//! linux-arm64 job: WANT_RUBBERBAND=OFF, USE_WERROR=ON).
+[[maybe_unused]] double slowestSpeed(int sourceRate)
+{
+	return std::min(1.0, SlowRatioSpan / static_cast<double>(std::max(sourceRate, 1)));
+}
+
+[[maybe_unused]] double fastestSpeed(int sourceRate)
+{
+	return std::max(1.0, static_cast<double>(std::max(sourceRate, 1)) / FastRatioSpan);
+}
+
 } // namespace
 
 /*! The one thread that resets released voices, so the audio thread never pays
@@ -73,7 +102,16 @@ public:
 	{
 		std::lock_guard lock(m_mutex);
 		m_pools.push_back(pool);
-		if (!m_thread.joinable()) { m_thread = std::thread([this] { run(); }); }
+		if (!m_thread.joinable())
+		{
+			// sigaltstack() is per-thread: resetting a voice can overflow the
+			// recycler's ordinary stack, so register before run() can do it.
+			m_thread = std::thread([this]
+			{
+				crashreporter::installAlternateStackForCurrentThread();
+				run();
+			});
+		}
 	}
 
 	void remove(RubberBandPool* pool)
@@ -123,18 +161,28 @@ private:
 
 
 
-RubberBandVoice::RubberBandVoice(int sourceRate)
+RubberBandVoice::RubberBandVoice(int sourceRate, WarpStretchMode mode)
 {
+	m_sourceRate = std::max(sourceRate, 1);
 #ifdef LMMS_HAVE_RUBBERBAND
 	using RB = RubberBand::RubberBandStretcher;
 	// R3 ("finer") in real-time mode: the engine whose steady state was measured
 	// allocation-free. Channels together keeps the stereo image; the rate given
 	// is the source's, which only tunes the engine's frequency bands.
-	m_stretcher = std::make_unique<RB>(static_cast<size_t>(std::max(sourceRate, 1)), 2,
-		RB::OptionProcessRealTime | RB::OptionEngineFiner | RB::OptionChannelsTogether);
+	//
+	// Q050-036: the two personalities the R3 engine actually has (its
+	// transients/phase/long-window options are R2-only and render identically
+	// here, measured): Beats restricts the engine to its single SHORT window -
+	// the crispest timing, at some spectral cost - and Complex is the full
+	// multi-resolution scheme, the settings the mode has always rendered. The
+	// option is fixed here rather than set later: Rubber Band's window option
+	// may reallocate when changed, and begin() runs on the audio thread.
+	int options = RB::OptionProcessRealTime | RB::OptionEngineFiner | RB::OptionChannelsTogether;
+	if (mode == WarpStretchMode::Beats) { options |= RB::OptionWindowShort; }
+	m_stretcher = std::make_unique<RB>(static_cast<size_t>(m_sourceRate), 2, options);
 	m_stretcher->setMaxProcessSize(MaxBlock);
 #else
-	(void) sourceRate;
+	(void) sourceRate; (void) mode;
 #endif
 }
 
@@ -203,7 +251,16 @@ f_cnt_t RubberBandVoice::render(const SampleFrame* src, f_cnt_t srcFrames, Sampl
 {
 #ifdef LMMS_HAVE_RUBBERBAND
 	if (!m_stretcher) { return 0; }
-	const double validSpeed = std::isfinite(speed) && speed > 0.0 ? speed : 1.0;
+	/* An out-of-band rate is clamped into the band above, and the SAME rate
+	 *  advances sourcePosition() below: the ratio the engine is given and the
+	 *  cursor the caller reads have to describe one timeline. Unclamped, a tiny
+	 *  positive rate is a time ratio of 1e300 - or infinity once the reciprocal
+	 *  overflows - and Rubber Band drops the stretch and renders the source at
+	 *  full speed while the cursor barely moves, and a huge one collapses the
+	 *  ratio until the render stalls short of the block. Non-finite and
+	 *  non-positive rates keep their 1.0 fallback. */
+	const double validSpeed = std::isfinite(speed) && speed > 0.0
+		? std::clamp(speed, slowestSpeed(m_sourceRate), fastestSpeed(m_sourceRate)) : 1.0;
 	const double timeRatio = 1.0 / validSpeed;
 	if (!m_started) { start(timeRatio); }
 	else if (timeRatio != m_timeRatio)
@@ -278,10 +335,10 @@ bool RubberBandPool::available()
 #endif
 }
 
-RubberBandPool::RubberBandPool(int sourceRate)
+RubberBandPool::RubberBandPool(int sourceRate, WarpStretchMode mode)
 {
 	if (!available()) { return; }
-	for (auto& voice : m_voices) { voice = std::make_unique<RubberBandVoice>(sourceRate); }
+	for (auto& voice : m_voices) { voice = std::make_unique<RubberBandVoice>(sourceRate, mode); }
 	RubberBandRecycler::instance().add(this);
 }
 

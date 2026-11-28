@@ -35,6 +35,8 @@
 #include <QtEndian>
 
 #include "ControlExportPresetSupport.h"
+#include "ControlHardwareIoSupport.h"
+#include "ControlRenderStaging.h"
 #include "ControlRegistry.h"
 
 #include "ControlReversibility.h"
@@ -371,7 +373,19 @@ bool runCliRender(const QString& projectPath, const QString& out, const QString&
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd, int* exitCode,
 	QString* diagnostics, OutputSettings::ChannelMode channels = OutputSettings::ChannelMode::Stereo)
 {
-	QStringList arguments = controlRenderCliArguments(projectPath, out, formatName, settings, rangeBegin, rangeEnd);
+	// The child writes a file of this render's own (stagedRenderPath) beside the file
+	// `out` resolves to, and the finished one is published there: a render that does
+	// not finish normally leaves the caller's file exactly as it was (cluster 5735).
+	QString target;
+	if (!resolveRenderTarget(out, &target))
+	{
+		*exitCode = -1;
+		*diagnostics = QStringLiteral("%1 is a chain of more than %2 symbolic links")
+			.arg(out).arg(MaxRenderSymlinkHops);
+		return false;
+	}
+	const QString staged = stagedRenderPath(target, formatName);
+	QStringList arguments = controlRenderCliArguments(projectPath, staged, formatName, settings, rangeBegin, rangeEnd);
 	// 0.5.0 F7: only a surround render passes --channels, so a stereo child's command line is unchanged.
 	if (channels == OutputSettings::ChannelMode::Surround)
 	{
@@ -399,11 +413,12 @@ bool runCliRender(const QString& projectPath, const QString& out, const QString&
 		renderer.setStandardErrorFile(QProcess::nullDevice());
 	}
 	renderer.start(QCoreApplication::applicationFilePath(), arguments);
-	const bool finished = renderer.waitForStarted(30000) && renderer.waitForFinished(600000);
-	if (!finished) { renderer.kill(); }
-	*exitCode = finished ? renderer.exitCode() : -1;
+	const bool finished = renderer.waitForStarted(30000) && renderer.waitForFinished(renderTimeoutMs());
 	*diagnostics = finished ? lastWordsOf(errorLog.fileName()) : QString();
-	return finished;
+	// The child names the file it was given; the caller can only act on the path it asked
+	// for, so a quoted "Could not open file <staged> for writing" names `out` instead.
+	diagnostics->replace(staged, out);
+	return finishCliRender(renderer, finished, staged, target, out, exitCode, diagnostics);
 }
 
 ControlResult renderSession(const QJsonObject& args)
@@ -491,6 +506,8 @@ ControlResult renderSession(const QJsonObject& args)
 		result.insert(QStringLiteral("range"), QJsonValue());
 	}
 	result.insert(QStringLiteral("sha256"), sha256OfFile(out));
+	// Q050-089.2: the child renders offline, with no device - the hardware inserts that are on were bypassed.
+	result.insert(QStringLiteral("hardware_inserts"), offlineHardwareInsertsJson());
 	return ControlResult::success(result);
 }
 
@@ -510,7 +527,10 @@ void registerRenderRender(ControlRegistry& registry)
 		"folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the "
 		"surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused "
 		"on a stereo master, for a format other than wav, and with the loudness report on; the reply's "
-		"`channels` and `channel_layout` say what the file holds. Runs in a CHILD process, so the declared bound "
+		"`channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware "
+		"inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware "
+		"'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. "
+		"Runs in a CHILD process, so the declared bound "
 		"applies: this surface does not answer - not even control.ping - until it finishes "
 		"(docs/KNOWN-LIMITATIONS.md).");
 	cmd.argsSchema = objectSchema(
@@ -538,6 +558,7 @@ void registerRenderRender(ControlRegistry& registry)
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), integerProperty()},
 		{QStringLiteral("channel_layout"), stringProperty()},
+		{QStringLiteral("hardware_inserts"), objectProperty()},
 	});
 	cmd.handler = [](const QJsonObject& args) { return renderSession(args); };
 	registry.registerCommand(cmd);
@@ -579,6 +600,7 @@ QStringList controlRenderableFormats()
 void registerProjectCommands(ControlRegistry& registry)
 {
 	registerRenderRender(registry);
+	registerRenderRealtimeCommand(registry);  // Q050-089.2
 	registerProjectFilesCommands(registry);
 }
 

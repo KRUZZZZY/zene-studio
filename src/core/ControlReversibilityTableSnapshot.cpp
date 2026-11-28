@@ -211,6 +211,28 @@ const ReversibilityRow kSnapshotRows[] = {
 		"path and tag (`applies: command`), dispatched by control.undo; the "
 		"the tag set the edit started from is in the transaction's before-state",
 		""),
+	// 0.5.0 L11 (WF-007): the category facet's two verbs, beside the tag edits.
+	// The same store document, the same absence of a JournallingObject, and the
+	// inverse is the recorded COMMAND with the value the edit started from (the
+	// wasm.load pattern: set restores the previous category, or clears when
+	// there was none).
+	R("browser.category.set", RC::Snapshot, true,
+		"the category table lives in the tag store, a user-config file, not a "
+		"JournallingObject: there is no object checkpoint that holds a path's "
+		"category, and the project journal is deliberately not used for state "
+		"outside the project",
+		"the recorded inverse is the COMMAND that puts the previous category "
+		"back - browser.category.set with it, or browser.category.clear when "
+		"there was none (`applies: command`), dispatched by control.undo "
+		"through the registry; before.category holds it, bounded by the tag "
+		"label cap",
+		""),
+	R("browser.category.clear", RC::Snapshot, true,
+		"the same store and the same absence of a checkpoint",
+		"the recorded inverse is the COMMAND browser.category.set with the "
+		"category the file carried (`applies: command`), dispatched by "
+		"control.undo; before.category holds it",
+		""),
 #ifdef LMMS_HAVE_WASM
 	// =====================================================================
 	// The wasm.* group (item #614) - the WASM DSP sandbox's agent surface. A
@@ -268,10 +290,14 @@ const ReversibilityRow kSnapshotRows[] = {
 		"project state, no object in the project holds it and the ProjectJournal "
 		"cannot restore it",
 		"the recorded inverse is the paired COMMAND (`applies: command`): "
-		"record.recovery_discard when this call created the journal, or "
-		"record.journal_begin with the journal that was already there. before "
-		"records which of the two, so control.undo takes the write back either "
-		"way",
+		"record.recovery_discard, which removes the journal this call created. A "
+		"journal that is already there and still protects an interrupted capture "
+		"is REFUSED rather than replaced (writing a fresh one at frames_on_disk 0 "
+		"dropped the offer to zero recoverable frames); retiring it with "
+		"record.journal_finish or record.recovery_discard first is what a new "
+		"capture of the same take costs. The one side file it still writes over "
+		"is the `restored` tombstone record.recovery_restore/place leave behind, "
+		"because this command IS that undo's inverse",
 		""),
 	R("record.journal_update", RC::Snapshot, true,
 		"the frame count is one number in the same side file; the project journal "
@@ -319,7 +345,9 @@ const ReversibilityRow kSnapshotRows[] = {
 		"stops the follower's poll. The tempo a following slave wrote is NOT part "
 		"of the inverse; what it was before the command is in the transaction's "
 		"before-state (`tempo`), because a follower cannot un-follow the music "
-		"that already played",
+		"that already played. A SOURCE SWITCH also forgets the measurement rather "
+		"than moving it with the source (Q050-026), so an undone switch restores "
+		"the port and waits for that port's own clock again",
 		"the tempo itself: transport.set_tempo with the value the transaction's "
 		"before-state reports (`tempo`), AFTER the follow flag is off, or the "
 		"slave immediately overwrites it from the next measurement "

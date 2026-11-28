@@ -26,8 +26,10 @@
 
 #include <QDataStream>
 #include <QDir>
+#include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
+#include <QMetaObject>
 
 #include <algorithm>
 #include <atomic>
@@ -60,9 +62,12 @@ private slots:
 	void initTestCase();
 	void cleanupTestCase();
 	void testProcessesAudioThroughAudioBus();
+	void testASidechainChannelIsNotMixedIntoTheSecondOutput();
 	void testWrapperProcessingIsQuiescedDuringReprepare();
 	void testStateRoundTripThroughMmp();
 	void testParameterFallbackWithoutStateChunks();
+	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	void testLatencyChangeFromThePlugInThreadIsDeferredToTheControlThread();
 	void testRendersBeforeAfterWav();
 
 private:
@@ -201,6 +206,88 @@ void Vst3EffectIntegrationTest::testProcessesAudioThroughAudioBus()
 	}
 	qInfo("effect chain: input 0.5/-0.25, gain 0.5 -> measured out[0]=%.9f out[1]=%.9f",
 		storage[0][0], storage[0][1]);
+}
+
+/*! Cluster new-p8-263: the layout the finding reports, driven through the hosted VST3 path - a mono main
+ *  input bus, a side-chain bus starting at flattened channel 1, and two outputs. The two input channels
+ *  carry different samples and the mix is half dry, so the second output's value says whether the key
+ *  channel reached the dry side of the mix. Channel 1 is past the main input bus, so the mix must leave it
+ *  fully wet: the plug-in's own output and nothing else. A dry contribution from channel 1 would show up as
+ *  0.5 * key + 0.5 * wet, which the assertion below separates by 0.0625.
+ *
+ *  The SDK's test effect ("AGain Sample Accurate") declares one stereo port pair and no auxiliary input,
+ *  so the layout is reported through Vst3Effect::setBusLayoutForTest(); the plug-in call, the key remap in
+ *  processImpl() and the wet/dry mix are the effect's own code. */
+void Vst3EffectIntegrationTest::testASidechainChannelIsNotMixedIntoTheSecondOutput()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+
+	auto* controls = dynamic_cast<Vst3EffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* gain = controls->modelForParam(1); // id 1 is "Gain": the plug-in's output is gain * input
+	QVERIFY(gain != nullptr);
+	gain->setValue(0.5f);
+
+	// A half-dry mix, set through the effect's own saved attribute so both halves of the mix are nonzero.
+	QDomDocument settingsDoc;
+	auto settings = settingsDoc.createElement(QStringLiteral("effect"));
+	effect->saveGenericSettings(settingsDoc, settings);
+	settings.setAttribute(QStringLiteral("wet"), QStringLiteral("0.5"));
+	effect->loadSettings(settings);
+	QVERIFY2(std::abs(effect->wetLevel() - 0.5f) < 1e-6f,
+		qPrintable(QStringLiteral("wet level %1").arg(effect->wetLevel())));
+	QVERIFY2(std::abs(effect->dryLevel() - 0.5f) < 1e-6f,
+		qPrintable(QStringLiteral("dry level %1").arg(effect->dryLevel())));
+
+	// The reported layout: inputs = 1 main channel + 1 key channel, the key bus at flattened channel 1.
+	vst3::BusLayout layout;
+	layout.inputBusChannels = {1, 1};
+	layout.outputBusChannels = {2};
+	layout.inputs = 2;
+	layout.outputs = 2;
+	layout.hasSideChain = true;
+	layout.sideChainChannel = 1;
+	effect->setBusLayoutForTest(layout);
+
+	constexpr float mainSample = 0.5f;  // channel 0, the main input bus
+	constexpr float keySample = -0.25f; // channel 1, the side-chain: never an output's dry source
+	SampleFrame storage[fpp];
+	for (f_cnt_t f = 0; f < fpp; ++f)
+	{
+		storage[f][0] = mainSample;
+		storage[f][1] = keySample;
+	}
+	SampleFrame* busData[1] = {storage};
+	AudioBus bus{busData, 1, fpp};
+	QVERIFY(chain.processAudioBuffer(bus));
+
+	// Known results: the plug-in's output is 0.5 * input on each channel. Output 0 is inside the main bus,
+	// so it gets dry * main + wet * 0.5 * main. Output 1 is past the main bus and stays fully wet.
+	constexpr float plugInGain = 0.5f;
+	const auto wet0 = plugInGain * mainSample;
+	const auto wet1 = plugInGain * keySample;
+	const auto expected0 = 0.5f * mainSample + 0.5f * wet0; // 0.375
+	const auto withKeyAsDry1 = 0.5f * keySample + 0.5f * wet1; // -0.1875, what the bug would give
+	for (f_cnt_t f = 0; f < fpp; ++f)
+	{
+		QVERIFY2(std::abs(storage[f][0] - expected0) < 1e-6f,
+			qPrintable(QStringLiteral("frame %1: main output %2, expected %3")
+				.arg(f).arg(storage[f][0]).arg(expected0)));
+		QVERIFY2(std::abs(storage[f][1] - wet1) < 1e-6f,
+			qPrintable(QStringLiteral("frame %1: output 1 is %2, expected the wet value %3 - the "
+				"side-chain channel was mixed into it as dry audio (that would give %4)")
+				.arg(f).arg(storage[f][1]).arg(wet1).arg(withKeyAsDry1)));
+	}
+	qInfo("sidechain layout: main %.6f key %.6f, gain %.3f, wet 0.5 dry 0.5 -> out[0]=%.9f out[1]=%.9f "
+		"(a key-as-dry mix would give out[1]=%.9f)",
+		mainSample, keySample, plugInGain, storage[0][0], storage[0][1], withKeyAsDry1);
 }
 
 void Vst3EffectIntegrationTest::testWrapperProcessingIsQuiescedDuringReprepare()
@@ -447,8 +534,95 @@ void Vst3EffectIntegrationTest::testRendersBeforeAfterWav()
 		qPrintable(QStringLiteral("dry %1 wet %2").arg(dryRms).arg(wetRms)));
 }
 
+/*! stress-4 (b), the effect side of Vst3InstrumentIntegrationTest's case: a SUCCESSFUL chunk load that does not
+ *  bring a writable parameter back must not lose it. Gain is set and the effect saved before any block carried it
+ *  to the processor - an effect on a silent track is exactly that - so the component state holds the default and
+ *  the host's saved <parameters> hold 0.3. Loading it back leaves Gain at 0.3, and the next block applies it. */
+void Vst3EffectIntegrationTest::testAValueTheChunksDoNotCarryIsRestoredFromTheHost()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	auto* controls = dynamic_cast<Vst3EffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* gain = controls->modelForParam(1);
+	QVERIFY(gain != nullptr);
+	gain->setValue(0.3f);
+
+	QDomDocument doc;
+	QDomElement element = doc.createElement("effect");
+	effect->saveSettings(doc, element);
+	const auto stateElement = element.firstChildElement(QStringLiteral("vst3"));
+	QVERIFY2(!stateElement.firstChildElement(QStringLiteral("componentstate")).isNull(),
+		"the effect wrote no state chunk: this case is about a SUCCESSFUL chunk load");
+
+	gain->setValue(0.9f);
+	effect->loadSettings(element);
+	QVERIFY2(std::abs(gain->value() - 0.3f) < 1e-6f, qPrintable(QStringLiteral("restored %1").arg(gain->value())));
+
+	SampleFrame storage[fpp];
+	for (f_cnt_t frame = 0; frame < fpp; ++frame)
+	{
+		storage[frame][0] = 0.5f;
+		storage[frame][1] = 0.5f;
+	}
+	SampleFrame* busData[1] = {storage};
+	AudioBus bus{busData, 1, fpp};
+	QVERIFY(chain.processAudioBuffer(bus));
+	QVERIFY2(std::abs(storage[0][0] - 0.15f) < 1e-6f, qPrintable(QStringLiteral("processed %1").arg(storage[0][0])));
+}
+
+/*! cluster new-p14-363: kLatencyChanged may reach the host on the plug-in's own thread - the audio
+ *  thread is one of them - and the callback must not re-align the effect chain there. EffectChain::
+ *  refreshLatency() walks the chain and may log (qWarning locks and allocates), which the audio thread
+ *  may not do; Vst3Instrument's callback only raises a flag for its poll for the same reason. The
+ *  callback raises the flag, and the control thread's poll re-reads the latency and lets the chain
+ *  re-align. The fixture has no latency of its own, so the value the plug-in reports is injected
+ *  (HostedPlugin::setReportedLatencyForTest) and the report is raised the way the plug-in raises it. */
+void Vst3EffectIntegrationTest::testLatencyChangeFromThePlugInThreadIsDeferredToTheControlThread()
+{
+	constexpr f_cnt_t fpp = 48;
+	constexpr std::uint32_t reported = 320;  // frames the plug-in reports after the change
+	BufferManager::init(fpp);
+
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+	auto* controls = dynamic_cast<Vst3EffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* plugin = effect->plugin();
+
+	chain.refreshLatency();
+	QCOMPARE(effect->latencyFrames(), 0);
+	QCOMPARE(chain.latencyFrames(), 0);
+
+	// The plug-in's latency changed, and it says so from its own thread.
+	plugin->setReportedLatencyForTest(reported);
+	std::thread plugInThread{[plugin] { plugin->raiseLatencyChangedForTest(); }};
+	plugInThread.join();
+
+	// Nothing the plug-in thread may not do happened on it: the effect and its chain are where they
+	// were. A refresh here would be the chain walk (and its logging) on the audio thread.
+	QVERIFY2(effect->latencyFrames() == 0,
+		qPrintable(QStringLiteral("the callback read the plug-in's latency on its own thread: %1")
+			.arg(effect->latencyFrames())));
+	QVERIFY2(chain.latencyFrames() == 0,
+		qPrintable(QStringLiteral("the callback re-aligned the chain on its own thread: %1")
+			.arg(chain.latencyFrames())));
+
+	// The control thread's poll carries the report through: the cached latency and the chain follow.
+	QVERIFY(QMetaObject::invokeMethod(controls, "poll", Qt::DirectConnection));
+	QCOMPARE(effect->latencyFrames(), static_cast<int>(reported));
+	QCOMPARE(chain.latencyFrames(), static_cast<int>(reported));
+}
+
 } // namespace lmms
 
 QTEST_GUILESS_MAIN(lmms::Vst3EffectIntegrationTest)
-
 #include "Vst3EffectIntegrationTest.moc"

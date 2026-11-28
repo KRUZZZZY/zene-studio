@@ -27,6 +27,7 @@
 #include <cmath>
 #include <vector>
 
+#include "MidiClock.h"
 #include "SampleBuffer.h"
 #include "SampleRecordAccumulator.h"
 
@@ -49,7 +50,8 @@ SessionAudioRecorder::SessionAudioRecorder() = default;
 
 SessionAudioRecorder::~SessionAudioRecorder() = default;
 
-bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_rate_t sampleRate, f_cnt_t latencyFrames)
+bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_rate_t sampleRate, f_cnt_t latencyFrames,
+	bool syncClock)
 {
 	if (state() != State::Idle) { return false; }
 	// The ring and its drain thread are made here, on the control thread: the audio thread only writes.
@@ -59,6 +61,8 @@ bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_
 	m_lengthTicks = std::max<tick_t>(0, lengthTicks);
 	m_sampleRate = sampleRate;
 	m_latency = latencyFrames;
+	m_syncClock = syncClock;
+	if (syncClock) { MidiClock::instance()->captureArm(); }  // control thread: starts the sender that delivers the span's messages
 	m_recorded.store(0, std::memory_order_relaxed);
 	m_targetReading.store(0, std::memory_order_relaxed);
 	m_startTick.store(-1, std::memory_order_relaxed);
@@ -68,25 +72,41 @@ bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_
 
 void SessionAudioRecorder::cancel()
 {
+	// A take dropped mid-span ends the external device's run too (the caller holds the engine: no period renders).
+	if (m_syncClock) { MidiClock::instance()->captureAbort(); }
+	m_syncClock = false;
 	setState(State::Idle);
 	m_accum.reset();  // joins the drain thread; the caller made sure no period renders
+	m_finished.reset();
 	m_track.store(-1, std::memory_order_relaxed);
 	m_scene.store(-1, std::memory_order_relaxed);
+}
+
+std::shared_ptr<const SampleBuffer> SessionAudioRecorder::finishedTake()
+{
+	if (state() != State::Done || m_accum == nullptr) { return nullptr; }
+	if (m_finished == nullptr)
+	{
+		// Done is terminal for the audio thread, so the accumulator is the control thread's again.
+		std::shared_ptr<const SampleBuffer> buffer = m_accum->finish();
+		if (buffer != nullptr && m_target > 0 && buffer->size() > m_target)
+		{
+			// The span is counted in whole ticks, so a stop can name a line a fraction of a tick before the
+			// frames already taken: the take is cut to the span, never longer.
+			buffer = std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(buffer->data(),
+				buffer->data() + m_target), static_cast<int>(buffer->sampleRate()));
+		}
+		m_finished = buffer;
+	}
+	return m_finished;
 }
 
 std::shared_ptr<const SampleBuffer> SessionAudioRecorder::takeFinished()
 {
 	if (state() != State::Done || m_accum == nullptr) { return nullptr; }
-	// Done is terminal for the audio thread, so the accumulator is the control thread's again.
-	std::shared_ptr<const SampleBuffer> buffer = m_accum->finish();
+	const std::shared_ptr<const SampleBuffer> buffer = finishedTake();
+	m_finished.reset();
 	m_accum.reset();
-	if (buffer != nullptr && m_target > 0 && buffer->size() > m_target)
-	{
-		// The span is counted in whole ticks, so a stop can name a line a fraction of a tick before the
-		// frames already taken: the take is cut to the span, never longer.
-		buffer = std::make_shared<const SampleBuffer>(std::vector<SampleFrame>(buffer->data(),
-			buffer->data() + m_target), static_cast<int>(buffer->sampleRate()));
-	}
 	m_track.store(-1, std::memory_order_relaxed);
 	m_scene.store(-1, std::memory_order_relaxed);
 	setState(State::Idle);
@@ -114,6 +134,7 @@ tick_t SessionAudioRecorder::slotStarted(int track, int scene, tick_t startedTic
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	m_startTick.store(startedTick, std::memory_order_relaxed);
 	setState(State::Recording);
+	if (m_syncClock) { MidiClock::instance()->captureStarted(startedTick, m_lengthTicks); }
 	return m_lengthTicks;
 }
 
@@ -126,6 +147,7 @@ void SessionAudioRecorder::slotStopped(int track, int scene, tick_t stopTick) no
 	}
 	// The span the cell played, in frames; a stop before a fixed length ends the take there.
 	const std::uint64_t span = framesOfTicks(stopTick - m_startTick.load(std::memory_order_relaxed), m_framesPerTick);
+	if (m_syncClock) { MidiClock::instance()->captureStopped(stopTick); }
 	m_target = m_target == 0 ? span : std::min(m_target, span);
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	setState(m_taken >= m_target ? State::Done : State::Finishing);

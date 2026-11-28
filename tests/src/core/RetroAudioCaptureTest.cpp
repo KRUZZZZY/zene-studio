@@ -49,6 +49,7 @@
 #include <vector>
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 
@@ -102,13 +103,13 @@ private slots:
 		QVERIFY(!capture.isArmed());
 
 		const auto frames = makeFrames(4096);
-		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 		QCOMPARE(capture.ring().bufferedCount(), std::size_t{0});
 		QCOMPARE(capture.ring().overwrittenCount(), std::uint64_t{0});
 
 		QVERIFY(capture.arm(true));
 		QVERIFY(capture.isArmed());
-		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 		QCOMPARE(capture.ring().bufferedCount(), std::size_t{4096});
 
 		// Disarming stops recording, and what was already retained stays: the
@@ -116,7 +117,7 @@ private slots:
 		// there to be written.
 		QVERIFY(!capture.arm(false));
 		QVERIFY(!capture.isArmed());
-		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 		QCOMPARE(capture.ring().bufferedCount(), std::size_t{4096});
 	}
 
@@ -159,7 +160,7 @@ private slots:
 		lmms::test::tlCountAllocations = true;
 		for (int period = 0; period < 16; ++period)
 		{
-			capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+			capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 		}
 		const auto allocations = lmms::test::tlAllocationCount;
 		lmms::test::tlCountAllocations = false;
@@ -174,7 +175,7 @@ private slots:
 		RetroAudioCapture capture;
 		capture.arm(true);
 		const auto frames = makeFrames(1000, 100);
-		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 
 		const RetroAudioCapture::Window window = capture.takeWindow();
 		QCOMPARE(window.frames.size(), std::size_t{1000});
@@ -208,9 +209,9 @@ private slots:
 		const auto chunk = makeFrames(1024, 100);
 		while (capture.ring().bufferedCount() < capacity)
 		{
-			capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()));
+			capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), SampleRate);
 		}
-		capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()));
+		capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), SampleRate);
 		const std::uint64_t atSnapshot = capture.ring().overwrittenCount();
 		QVERIFY(atSnapshot > 0);
 
@@ -220,7 +221,7 @@ private slots:
 
 		// ...and the producer keeps overwriting after the copy, as it does while
 		// the take file is being written.
-		capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()));
+		capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), SampleRate);
 		QVERIFY(capture.ring().overwrittenCount() > atSnapshot);
 		// A window already taken still reports the count it was copied with.
 		QCOMPARE(static_cast<std::uint64_t>(window.overwritten), atSnapshot);
@@ -232,7 +233,7 @@ private slots:
 		RetroAudioCapture capture;
 		capture.arm(true);
 		const auto frames = makeFrames(700);
-		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+		capture.push(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()), SampleRate);
 		const RetroAudioCapture::Window window = capture.takeWindow();
 
 		QTemporaryDir dir;
@@ -385,6 +386,262 @@ private slots:
 		QVERIFY(!error.isEmpty());
 		QCOMPARE(written, std::uint64_t{0});
 		QVERIFY(!QFileInfo::exists(path));
+	}
+
+	//! A flush/close failure after libsndfile accepted every frame (full disk, failing
+	//! device) must be reported and must leave the previous take in place.
+	void aFailedFlushOrCloseIsReportedAndKeepsTheOldTake()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("take.wav"));
+		const QByteArray previous("previous take");
+		{
+			QFile old(path);
+			QVERIFY(old.open(QIODevice::WriteOnly));
+			QCOMPARE(old.write(previous), static_cast<qint64>(previous.size()));
+			old.close();
+		}
+
+		const std::vector<SampleFrame> frames(64, SampleFrame(0.25f, -0.25f));
+
+		lmms::retroaudiotesting::failNextTakeFinish();
+		std::uint64_t written = 777;
+		QString error;
+		const bool ok = lmms::writeRetroAudioTake(path, frames, SampleRate, &written, &error);
+		QVERIFY2(!ok, "a failed flush/close must make the take fail");
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(written, std::uint64_t{0});
+
+		QFile after(path);
+		QVERIFY(after.open(QIODevice::ReadOnly));
+		QCOMPARE(after.readAll(), previous);
+		after.close();
+
+		std::uint64_t written2 = 0;
+		QString error2;
+		const bool ok2 = lmms::writeRetroAudioTake(path, frames, SampleRate, &written2, &error2);
+		QVERIFY2(ok2, qPrintable(error2));
+		QCOMPARE(written2, std::uint64_t{64});
+	}
+
+	//! Luna cluster 5276: the final move is the only step that may replace the
+	//! destination. A move that fails must report the failure and leave the take
+	//! already there byte for byte: the writer may not remove the destination
+	//! before it knows the move succeeded. The one-shot hook refuses the move
+	//! after the complete WAV has been staged, the fault a filesystem that will
+	//! not replace the destination gives; it is portable (no permissions) and
+	//! deterministic (no timing).
+	void aFailedTakeMoveKeepsTheExistingTake()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("take.wav"));
+
+		// An existing COMPLETE take at the destination, written by the real
+		// writer: the reused take path is what the finding is about.
+		const std::vector<SampleFrame> firstFrames(32, SampleFrame(0.5f, -0.5f));
+		std::uint64_t firstWritten = 0;
+		QString firstError;
+		QVERIFY2(lmms::writeRetroAudioTake(path, firstFrames, SampleRate, &firstWritten, &firstError),
+			qPrintable(firstError));
+		QCOMPARE(firstWritten, std::uint64_t{32});
+		QFile old(path);
+		QVERIFY(old.open(QIODevice::ReadOnly));
+		const QByteArray previous = old.readAll();
+		old.close();
+		QVERIFY(!previous.isEmpty());
+
+		// The next take is written and staged completely; its move is refused.
+		const std::vector<SampleFrame> frames(64, SampleFrame(0.25f, -0.25f));
+		lmms::retroaudiotesting::failNextTakeMove();
+		std::uint64_t written = 777;
+		QString error;
+		const bool ok = lmms::writeRetroAudioTake(path, frames, SampleRate, &written, &error);
+		QVERIFY2(!ok, "a refused move must make the take fail");
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(written, std::uint64_t{0});
+
+		// The take that was there is intact, and no staging sibling survives.
+		QFile after(path);
+		QVERIFY(after.open(QIODevice::ReadOnly));
+		QCOMPARE(after.readAll(), previous);
+		after.close();
+		QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot),
+			QStringList{QStringLiteral("take.wav")});
+
+		// The refusal was one shot: the next take lands normally.
+		std::uint64_t written2 = 0;
+		QString error2;
+		QVERIFY2(lmms::writeRetroAudioTake(path, frames, SampleRate, &written2, &error2),
+			qPrintable(error2));
+		QCOMPARE(written2, std::uint64_t{64});
+	}
+
+	//! Luna cluster new-p12-200, BUG 5: a take must not label frames recorded at
+	//! several sample rates with a single rate. While armed, if the engine's
+	//! rate changes the stale (pre-change) frames must be dropped so the window
+	//! stays rate-homogeneous and the take is labelled with the one rate its
+	//! frames were actually captured at.
+	void aTakeLabelsOneSampleRateEvenAfterAnEngineRateChange()
+	{
+		constexpr int FirstRate = 48000;
+		constexpr int SecondRate = 96000;
+
+		RetroAudioCapture capture;
+		capture.arm(true);
+
+		// The engine records at 48 kHz for a while...
+		const auto firstFrames = makeFrames(700);
+		capture.push(firstFrames.data(), static_cast<lmms::f_cnt_t>(firstFrames.size()), FirstRate);
+
+		// ...then the engine's sample rate changes while the capture is STILL
+		// armed, and more audio arrives.
+		const auto secondFrames = makeFrames(200, 700);
+		capture.push(secondFrames.data(), static_cast<lmms::f_cnt_t>(secondFrames.size()), SecondRate);
+
+		const RetroAudioCapture::Window window = capture.takeWindow();
+		// The window is rate-homogeneous: only the 96 kHz frames remain, and the
+		// window reports that single rate - not 0, and not the old 48 kHz.
+		QCOMPARE(window.sampleRate, SecondRate);
+		QCOMPARE(window.frames.size(), std::size_t{200});
+		for (std::size_t i = 0; i < window.frames.size(); ++i)
+		{
+			QCOMPARE(window.frames[i].left(), secondFrames[i].left());
+			QCOMPARE(window.frames[i].right(), secondFrames[i].right());
+		}
+
+		// The take written from this window is labelled with the one rate the
+		// window's frames were recorded at.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("retro-rate.wav"));
+		std::uint64_t written = 0;
+		QString error;
+		QVERIFY2(lmms::writeRetroAudioTake(path, window.frames, window.sampleRate,
+			&written, &error), qPrintable(error));
+		QCOMPARE(written, std::uint64_t{200});
+
+		SF_INFO info{};
+		SNDFILE* file = sf_open(path.toUtf8().constData(), SFM_READ, &info);
+		QVERIFY(file != nullptr);
+		QCOMPARE(info.samplerate, static_cast<int>(SecondRate));
+		sf_close(file);
+	}
+
+	//! Luna cluster new-p12-200 (rework): a rate transition overlapping an
+	//! unacknowledged (timed-out) snapshot must not erase or relabel its window.
+	void aRateTransitionDuringAnInFlightSnapshotKeepsTheWindow()
+	{
+		constexpr int OldRate = 48000;
+		constexpr int NewRate = 96000;
+		RetroAudioCapture capture;
+		capture.arm(true);
+		const auto oldFrames = makeFrames(300);
+		capture.push(oldFrames.data(), static_cast<lmms::f_cnt_t>(oldFrames.size()), OldRate);
+
+		// Nothing acknowledges this snapshot: takeWindow()'s quiesce wait times out.
+		capture.ring().beginSnapshot();
+		const auto newFrames = makeFrames(100, 300);
+		capture.push(newFrames.data(), static_cast<lmms::f_cnt_t>(newFrames.size()), NewRate);
+
+		const RetroAudioCapture::Window window = capture.takeWindow();
+		QVERIFY(!window.quiesced);
+		QCOMPARE(window.sampleRate, OldRate);
+		QCOMPARE(window.frames.size(), std::size_t{300});
+		capture.push(newFrames.data(), static_cast<lmms::f_cnt_t>(newFrames.size()), NewRate);
+		const RetroAudioCapture::Window next = capture.takeWindow();
+		QCOMPARE(next.sampleRate, NewRate);
+		QCOMPARE(next.frames.size(), std::size_t{100});
+	}
+
+	//! Luna cluster new-p12-200 (rework): the producer drops the stale window
+	//! through the ring's publication protocol, not the consumer-only reset().
+	void aRateTransitionKeepsTheCumulativeCounters()
+	{
+		RetroAudioCapture capture;
+		capture.arm(true);
+		const auto chunk = makeFrames(1024);
+		// Overfill the ring in one push so the overwrite counter is non-zero.
+		const auto fill = makeFrames(capture.ring().capacity() + chunk.size());
+		capture.push(fill.data(), static_cast<lmms::f_cnt_t>(fill.size()), SampleRate);
+		const std::uint64_t lost = capture.ring().overwrittenCount();
+		QVERIFY(lost > 0);
+
+		capture.push(chunk.data(), static_cast<lmms::f_cnt_t>(chunk.size()), 96000);
+		const RetroAudioCapture::Window window = capture.takeWindow();
+		QCOMPARE(window.sampleRate, 96000);
+		QCOMPARE(window.frames.size(), std::size_t{1024});
+		QCOMPARE(static_cast<std::uint64_t>(window.overwritten), lost);
+	}
+
+	//! Luna cluster new-p12-200 (r3): a period that observes a pending snapshot
+	//! must not be admitted to the old-rate ring even if the snapshot releases
+	//! before ring admission. Pauses the producer after the pending check,
+	//! releases the snapshot, then resumes; a subsequent take must hold only
+	//! the old-rate frames.
+	void aDeferredTransitionPeriodIsNotAdmittedAfterTheSnapshotReleases()
+	{
+		constexpr int OldRate = 48000;
+		constexpr int NewRate = 96000;
+
+		RetroAudioCapture capture;
+		capture.arm(true);
+		const auto oldFrames = makeFrames(300);
+		capture.push(oldFrames.data(), static_cast<lmms::f_cnt_t>(oldFrames.size()), OldRate);
+
+		struct State
+		{
+			std::atomic<bool> paused{false};
+			std::atomic<bool> release{false};
+		} state;
+
+		RetroAudioCapture::setPushPauseTestHook([](void* ctx)
+		{
+			auto* s = static_cast<State*>(ctx);
+			s->paused.store(true, std::memory_order_release);
+			while (!s->release.load(std::memory_order_acquire))
+			{
+				std::this_thread::yield();
+			}
+		}, &state);
+
+		capture.ring().beginSnapshot();
+		const auto newFrames = makeFrames(100, 300);
+
+		std::thread producer([&]()
+		{
+			capture.push(newFrames.data(), static_cast<lmms::f_cnt_t>(newFrames.size()), NewRate);
+		});
+
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!state.paused.load(std::memory_order_acquire)
+			&& std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::yield();
+		}
+
+		// Release the snapshot, signal the producer to resume, and join it on
+		// EVERY path - including a timed-out pause wait - so the test can never
+		// leak a spinning producer thread or leave the ring mid-snapshot (Luna
+		// r3 rework). The hook is cleared here too, before any assertion.
+		capture.ring().endSnapshot();
+		state.release.store(true, std::memory_order_release);
+		producer.join();
+		RetroAudioCapture::setPushPauseTestHook(nullptr, nullptr);
+
+		// NOW assert the pause was reached; the producer and snapshot are
+		// already clean, so a failure here can only terminate the test cleanly.
+		QVERIFY(state.paused.load(std::memory_order_acquire));
+
+		const RetroAudioCapture::Window window = capture.takeWindow();
+		QCOMPARE(window.sampleRate, OldRate);
+		QCOMPARE(window.frames.size(), std::size_t{300});
+		for (std::size_t i = 0; i < window.frames.size(); ++i)
+		{
+			QCOMPARE(window.frames[i].left(), oldFrames[i].left());
+			QCOMPARE(window.frames[i].right(), oldFrames[i].right());
+		}
 	}
 
 private:

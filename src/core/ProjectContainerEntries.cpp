@@ -67,6 +67,14 @@ void setError( QString* error, const QString& message )
 	if( error ) { *error = message; }
 }
 
+/*! True for the four bytes XML 1.0 counts as whitespace: space, tab, CR, LF.
+ *  Byte-level on purpose - no locale, no QChar classification - so any other
+ *  byte is never read as whitespace. */
+bool isXmlWhitespaceByte( char byte )
+{
+	return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+}
+
 /*! Parse \a bytes as a project document and locate \a contentElementName as a
  *  child of the ROOT - `<song>` under `<lmms-project>` - which is what
  *  documentIndex() and reduceDocumentSections() both assume the sections live
@@ -234,6 +242,26 @@ qint64 findStartTagEnd( const QByteArray& bytes, qint64 tagStart )
 }
 
 
+/*! The byte position of the UTF-16 unit offset \a characterOffset in UTF-8
+ *  \a bytes. QXmlStreamReader::characterOffset() counts UTF-16 units, not bytes
+ *  (this Qt has no byteOffset()): lead bytes begin characters, and a four-byte
+ *  sequence (lead >= 0xF0) is a surrogate pair, two units. */
+qint64 bytePositionOfCharacter( const QByteArray& bytes, qint64 characterOffset )
+{
+	qint64 units = 0;
+	qint64 pos = 0;
+	while( pos < bytes.size() && units < characterOffset )
+	{
+		const auto lead = static_cast<unsigned char>( bytes.at( pos ) );
+		if( ( lead & 0xC0 ) != 0x80 ) { units += lead >= 0xF0 ? 2 : 1; }
+		++pos;
+	}
+	// Continuation bytes of the last counted character belong to it.
+	while( pos < bytes.size()
+		&& ( static_cast<unsigned char>( bytes.at( pos ) ) & 0xC0 ) == 0x80 ) { ++pos; }
+	return pos;
+}
+
 /*! Walk \a xml - already open over \a bytes - to the start tag of the FIRST
  *  element named \a contentElementName, and answer the offset just past that
  *  tag, or -1 with \a error set. Matching the first element of that name, at
@@ -268,7 +296,7 @@ bool walkToContentStart( QXmlStreamReader& xml, const QByteArray& bytes,
 		if( token != QXmlStreamReader::StartElement ) { continue; }
 		if( xml.qualifiedName().toString() != contentElementName ) { continue; }
 
-		const qint64 afterTag = xml.characterOffset();
+		const qint64 afterTag = bytePositionOfCharacter( bytes, xml.characterOffset() );
 		const qint64 tagStart = bytes.lastIndexOf( '<', afterTag - 1 );
 		const qint64 tagEnd = findStartTagEnd( bytes, tagStart );
 		if( tagEnd <= 0 || bytes.at( tagEnd - 1 ) == '/' )
@@ -362,7 +390,12 @@ bool locateContentInterior( const QByteArray& bytes, const QString& contentEleme
  *  each section's LEADING whitespace. The reassembler then concatenates the
  *  entries in index order before the close tag, and `section + trailing
  *  whitespace` in sequence is exactly the interior the document had: no
- *  separator is invented, and none can be doubled. */
+ *  separator is invented, and none can be doubled.
+ *
+ *  The extension is only valid over whitespace: every byte between a section's
+ *  end and the next '<' must be XML whitespace, and any other text there is
+ *  refused. Otherwise that text would be filed inside a section's entry, where
+ *  the post-cut skeleton proof (locateContentInterior) cannot see it. */
 bool cutEntries( const QByteArray& document, const SectionRanges& found,
 	const QVector<QString>& entryNames,
 	std::vector<std::pair<QString, QByteArray>>* derived, QString* error )
@@ -384,6 +417,18 @@ bool cutEntries( const QByteArray& document, const SectionRanges& found,
 				"no '<' follows it, so its bytes cannot be cut without guessing" )
 				.arg( i + 1 ) );
 			return false;
+		}
+		// The gap is cut into section i's entry, so it may hold only whitespace.
+		// Any other byte here is text the post-cut interior check cannot see.
+		for( qint64 at = range.first + range.second; at < nextTag; ++at )
+		{
+			if( !isXmlWhitespaceByte( document.at( at ) ) )
+			{
+				setError( error, QStringLiteral( "section %1 of the index is followed by "
+					"text that is not whitespace, so cutting it would file that text inside "
+					"the section" ).arg( i + 1 ) );
+				return false;
+			}
 		}
 		cut.append( qMakePair( range.first, nextTag - range.first ) );
 	}
@@ -617,10 +662,10 @@ bool writeDocumentContainer( const QString& path, const QByteArray& document,
 
 
 bool readDocumentContainer( const QString& path, const QString& contentElementName,
-	QByteArray* document, QString* error )
+	QByteArray* document, QString* error, bool* unreadable )
 {
 	std::vector<std::pair<QString, QByteArray>> entries;
-	if( !readContainer( path, QStringList(), &entries, error ) ) { return false; }
+	if( !readContainer( path, QStringList(), &entries, error, unreadable ) ) { return false; }
 	return reassembleContainerDocument( entries, contentElementName, document, error );
 }
 

@@ -60,6 +60,7 @@
 #include "ControlReversibility.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteConditions.h"
 
 namespace lmms
 {
@@ -76,14 +77,18 @@ const QString kSlideCheckpoint = QStringLiteral("ProjectJournal (MidiClip checkp
 	"UNCONDITIONALLY - an absent attribute means 0, a regular note - so a checkpoint taken before "
 	"a FIRST slide edit restores it exactly)");
 
-/*! The end of a slide edit: the clip says it changed, and a member of a link
- *  group gets the new content - the same content channel note.add, note.move and
- *  note.expression_set mirror. Its own function so neither verb carries the
- *  branch (per-method CCN target 10, tests/complexity-gate.sh). */
+/*! The end of a slide edit: the clip says it changed, a member of a link group
+ *  gets the new content - the same content channel note.add, note.move and
+ *  note.expression_set mirror - and the project is marked edited, because a slide
+ *  flag is note state the clip serializes. Only a call that changed a flag reaches
+ *  here, so the mark is unconditional (Luna cluster new-p17-14). Its own function
+ *  so neither verb carries the branch (per-method CCN target 10,
+ *  tests/complexity-gate.sh). */
 void publishSlideEdit(MidiClip* clip)
 {
 	clip->dataChanged();
 	if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+	markProjectEdited();
 }
 
 ControlResult slideSet(const QJsonObject& args)
@@ -104,9 +109,17 @@ ControlResult slideSet(const QJsonObject& args)
 	const bool slide = args.value(QStringLiteral("slide")).toBool();
 
 	const bool previous = note->slide();
-	clip->addJournalCheckPoint();
-	note->setSlide(slide);
-	publishSlideEdit(clip);
+	// A slide flag the note ALREADY carries changes nothing: the flag is set to
+	// the value it has, so the edit takes no undo step (control::checkpointNoteEdit)
+	// and the project stays clean - a step that undoes nothing would shadow the
+	// edit under it.
+	const bool changes = previous != slide;
+	control::checkpointNoteEdit(clip, changes);
+	if (changes)
+	{
+		note->setSlide(slide);
+		publishSlideEdit(clip);
+	}
 
 	QJsonObject result = noteState(note, index);
 	result.insert(QStringLiteral("clip"), clipId(ref.id));
@@ -115,6 +128,9 @@ ControlResult slideSet(const QJsonObject& args)
 	// position is what the next edit's re-sort invalidates.
 	result.insert(QStringLiteral("note"), noteIdOf(note));
 	result.insert(QStringLiteral("slide"), note->slide());
+
+	// No step, no inverse: a no-op edit has nothing to record.
+	if (!changes) { return ControlResult::success(result); }
 
 	QJsonObject before;
 	before.insert(QStringLiteral("clip"), clipId(ref.id));
@@ -240,6 +256,8 @@ void registerNoteSlideCommands(ControlRegistry& registry)
 			{QStringLiteral("velocity"), numberProperty()},
 			{QStringLiteral("midi_velocity"), integerProperty(0, 127)},
 			{QStringLiteral("pan"), numberProperty()},
+			{QStringLiteral("recur_length"), integerProperty(0, NoteConditions::MaxRecurLength)},
+			{QStringLiteral("recur_mask"), integerProperty(0, 65535)},
 		});
 		cmd.mutating = true;
 		cmd.handler = [](const QJsonObject& args) { return slideSet(args); };

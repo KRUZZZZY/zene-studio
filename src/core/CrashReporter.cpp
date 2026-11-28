@@ -95,10 +95,9 @@ alignas(16) char s_projectPath[2][kMaxProjectPathBytes] = {"(none)", "(none)"};
 std::atomic<int> s_projectSlot{0};
 
 // A crash from an exhausted stack cannot run a handler on that stack, so the
-// handlers are installed with SA_ONSTACK and this dedicated stack.  It is
-// per-thread (POSIX sigaltstack is a thread attribute): the thread that calls
-// install() gets it.  See the "not proven" list in docs/CRASH-REPORTER.md.
-alignas(16) char s_altStack[32 * 1024];
+// handlers are installed with SA_ONSTACK and each thread that may need crash
+// handling registers its own stack. sigaltstack() is a per-thread attribute.
+alignas(16) thread_local char s_altStack[32 * 1024];
 
 bool s_installed = false;
 constexpr int kCrashSignalCount = 5;
@@ -134,6 +133,12 @@ void zeneCrashSignalHandler(int signum, siginfo_t* info, void* context)
 			break;
 	}
 	ci.programCounter = programCounterFrom(context);
+	// Raw frames, captured HERE rather than in the writer: the walk starts from
+	// the signal context and the crashing thread's own stack, and the writer is
+	// also the tests' entry point, which has neither. Bounded to kMaxCrashFrames.
+	// The walk reads saved frame pointers only: no unwinder, therefore no loader
+	// object lookup, no unwind-table query and no allocation in the handler.
+	ci.frameCount = captureFrames(context, ci.frames, kMaxCrashFrames);
 	ci.threadId = currentThreadId();
 	ci.processId = static_cast<unsigned long long>(::getpid());
 	ci.unixTime = static_cast<unsigned long long>(::time(nullptr));
@@ -264,22 +269,39 @@ bool setReportDirectory(const std::string& workingDirectory)
 	return true;
 }
 
-bool install(const std::string& workingDirectory)
+bool installAlternateStackForCurrentThread()
 {
-	if (!setReportDirectory(workingDirectory)) { return false; }
+	// Raise the raw frame walk's stack ceiling to this call's frame. Taking a
+	// local's address allocates nothing and takes no lock, so the audio-thread
+	// callers (renderNextPeriod, JACK's callback) stay real-time safe. The first
+	// call is the shallowest, and only a higher marker replaces it.
+	noteThreadStackMarker();
 
-	if (s_installed) { return true; }
+	static thread_local bool registered = false;
+	if (registered) { return true; }
 
-	// The handler's own stack, so an exhausted stack is still reportable.
 	stack_t ss;
 	std::memset(&ss, 0, sizeof(ss));
 	ss.ss_sp = s_altStack;
 	ss.ss_size = sizeof(s_altStack);
-	ss.ss_flags = 0;
-	if (::sigaltstack(&ss, nullptr) != 0)
-	{
-		// Non-fatal: without it a stack-overflow crash is not reportable.
-	}
+	if (::sigaltstack(&ss, nullptr) != 0) { return false; }
+	registered = true;
+	return true;
+}
+
+bool install(const std::string& workingDirectory)
+{
+	if (!setReportDirectory(workingDirectory)) { return false; }
+	// Exact stack bounds for the raw frame walk. install() runs on the main or
+	// control thread, never the audio callback, so the allocation inside
+	// pthread_getattr_np is outside the real-time path. The render/JACK paths
+	// only ever call the marker half above.
+	recordThreadStackBounds();
+	// Repeated installs may come from a different thread; each caller needs its
+	// own alternate stack even when the process-wide handlers are already armed.
+	installAlternateStackForCurrentThread();
+
+	if (s_installed) { return true; }
 
 	struct sigaction sa;
 	std::memset(&sa, 0, sizeof(sa));
@@ -512,6 +534,7 @@ bool writeReportIfIdle(const CrashInfo& info)
 		pos = appendCapped(buf, cap, pos, s_projectPath[s_projectSlot.load(std::memory_order_acquire)],
 			kMaxProjectPathBytes);
 		pos = appendStr(buf, cap, pos, "\n");
+		pos = appendFrames(buf, cap, pos, info.frames, info.frameCount);
 
 		wrote = writeReportFile(fd, subFd, buf, pos);
 	}

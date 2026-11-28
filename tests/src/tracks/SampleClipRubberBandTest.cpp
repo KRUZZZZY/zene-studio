@@ -206,7 +206,7 @@ private slots:
 		applyTwoTimesWarp(*clip, m_rate);
 		clip->setWarpStretchMode(WarpStretchMode::PreservePitch);
 		const std::vector<SampleFrame> wsola = renderClip(clip);
-		clip->setWarpStretchMode(WarpStretchMode::RubberBand);
+		clip->setWarpStretchMode(WarpStretchMode::Complex);
 		QVERIFY(clip->rubberBandPool() != nullptr);
 		const std::vector<SampleFrame> rubberBand = renderClip(clip);
 
@@ -238,7 +238,7 @@ private slots:
 		const int sourceRate = m_rate / 2;
 		auto* clip = makeClip(track, sourceRate);
 		applyTwoTimesWarp(*clip, sourceRate);
-		clip->setWarpStretchMode(WarpStretchMode::RubberBand);
+		clip->setWarpStretchMode(WarpStretchMode::Complex);
 		const std::vector<SampleFrame> rendered = renderClip(clip);
 		const double low = amplitudeAt(rendered, kLowTone, m_rate);
 		const double octaveDown = amplitudeAt(rendered, kLowTone / 2.0, m_rate);
@@ -266,13 +266,99 @@ private slots:
 		QCOMPARE(voice.sourcePosition(), static_cast<double>(produced));
 	}
 
+	/*! A rate outside the band the stretcher can render must be clamped, not
+	 *  handed to it. At the small end the time ratio goes to 1e300, or to
+	 *  infinity once 1/x overflows: Rubber Band then drops the stretch and
+	 *  renders the source at FULL SPEED while the caller's cursor still advances
+	 *  at the rate it asked for. At the large end the ratio collapses and the
+	 *  render stalls short of the block, which the caller zero-fills.
+	 *
+	 *  The source ENDS after 10 ms, so "how much source the audio consumed" is
+	 *  observable without new API on the voice: a slow render keeps sounding
+	 *  when a full-speed one has already run out. The audio is the witness, and
+	 *  the cursor has to agree with it. */
+	void anOutOfBandSpeedCannotSilenceOrStallTheStretch()
+	{
+		const auto sourceFrames = static_cast<f_cnt_t>(m_rate / 100);
+		std::vector<SampleFrame> source(static_cast<std::size_t>(sourceFrames));
+		for (std::size_t i = 0; i < source.size(); ++i)
+		{
+			const auto value = static_cast<sample_t>(0.5 * std::sin(kTwoPi * kLowTone * i / m_rate));
+			source[i] = SampleFrame(value, value);
+		}
+		std::vector<SampleFrame> output(4096);
+		struct Run
+		{
+			f_cnt_t produced = 0;
+			double position = 0.0;
+			double tail = 0.0; //!< RMS of the block's second half
+		};
+		auto renderAt = [&](double speed) {
+			std::fill(output.begin(), output.end(), SampleFrame(0.0f, 0.0f));
+			RubberBandVoice voice(m_rate);
+			voice.begin(1.0);
+			Run run;
+			run.produced = voice.render(source.data(), sourceFrames, output.data(),
+				static_cast<f_cnt_t>(output.size()), speed);
+			run.position = voice.sourcePosition();
+			double energy = 0.0;
+			const std::size_t half = output.size() / 2;
+			for (std::size_t i = half; i < output.size(); ++i) { energy += output[i][0] * output[i][0]; }
+			run.tail = std::sqrt(energy / static_cast<double>(output.size() - half));
+			evidence("out-of-band speed: produced / position / tail", static_cast<double>(run.produced),
+				run.position, run.tail);
+			return run;
+		};
+
+		// The oracle: at natural speed the source runs out inside the block.
+		const Run natural = renderAt(1.0);
+		QCOMPARE(natural.produced, static_cast<f_cnt_t>(output.size()));
+		QVERIFY2(natural.tail < 1e-3, "the fixture's source does not end where this test expects");
+
+		// The slowest rate the clip path can ask for (clipSpeedAt never goes
+		// below 1/32) is inside the band: honoured exactly, still sounding.
+		const Run floorSpeed = renderAt(1.0 / 32.0);
+		QCOMPARE(floorSpeed.produced, static_cast<f_cnt_t>(output.size()));
+		QCOMPARE(floorSpeed.position, static_cast<double>(output.size()) / 32.0);
+		QVERIFY2(floorSpeed.tail > 0.05, "a legitimately slow rate was clamped silent");
+
+		// Small end, the reciprocal overflows: an infinite time ratio ...
+		const Run denormal = renderAt(std::numeric_limits<double>::denorm_min());
+		QCOMPARE(denormal.produced, static_cast<f_cnt_t>(output.size()));
+		QVERIFY(std::isfinite(denormal.position));
+		QVERIFY2(denormal.position < static_cast<double>(sourceFrames),
+			"the cursor claims the whole source was consumed");
+		QVERIFY2(denormal.tail > 0.05, qPrintable(QStringLiteral(
+			"a speed of 5e-324 rendered the source at full speed (tail RMS %1) while sourcePosition() said %2")
+			.arg(denormal.tail).arg(denormal.position)));
+
+		// ... and an enormous one that still passes std::isfinite: the same story.
+		const Run enormous = renderAt(1e-300);
+		QCOMPARE(enormous.produced, static_cast<f_cnt_t>(output.size()));
+		QVERIFY2(enormous.tail > 0.05, qPrintable(QStringLiteral(
+			"a speed of 1e-300 rendered the source at full speed (tail RMS %1) while sourcePosition() said %2")
+			.arg(enormous.tail).arg(enormous.position)));
+		// One band, not a per-call improvisation: both land at the same rate.
+		QCOMPARE(enormous.position, denormal.position);
+
+		// Large end: the ratio collapses and the render stalls short of the block.
+		for (const double speed : { 1e300, 1e5 })
+		{
+			const Run fast = renderAt(speed);
+			QVERIFY(std::isfinite(fast.position));
+			QVERIFY2(fast.produced == static_cast<f_cnt_t>(output.size()), qPrintable(QStringLiteral(
+				"a speed of %1 stalled the render at %2 of %3 frames")
+				.arg(speed).arg(static_cast<double>(fast.produced)).arg(static_cast<double>(output.size()))));
+		}
+	}
+
 	void theAudioThreadHalfAllocatesNothing()
 	{
 #ifdef ZENE_MALLOC_PROBE
 		SampleTrack track(Engine::getSong());
 		auto* clip = makeClip(track, m_rate);
 		applyTwoTimesWarp(*clip, m_rate);
-		clip->setWarpStretchMode(WarpStretchMode::RubberBand);
+		clip->setWarpStretchMode(WarpStretchMode::Complex);
 		RubberBandPool::recycleNow();
 
 		// The claim and the begin, directly: the handle constructor does other
@@ -315,7 +401,7 @@ private slots:
 		SampleTrack track(Engine::getSong());
 		auto* clip = makeClip(track, m_rate);
 		applyTwoTimesWarp(*clip, m_rate);
-		clip->setWarpStretchMode(WarpStretchMode::RubberBand);
+		clip->setWarpStretchMode(WarpStretchMode::Complex);
 		RubberBandPool* pool = clip->rubberBandPool();
 		RubberBandPool::recycleNow();
 		QCOMPARE(pool->readyVoices(), RubberBandPool::VoiceCount);
@@ -344,7 +430,7 @@ private slots:
 		SampleTrack track(Engine::getSong());
 		auto* clip = makeClip(track, m_rate);
 		applyTwoTimesWarp(*clip, m_rate);
-		clip->setWarpStretchMode(WarpStretchMode::RubberBand);
+		clip->setWarpStretchMode(WarpStretchMode::Complex);
 		QDomDocument document;
 		QDomElement parent = document.createElement("track");
 		const QDomElement saved = clip->saveState(document, parent);
@@ -353,7 +439,7 @@ private slots:
 		SampleTrack reloadedTrack(Engine::getSong());
 		auto* reloaded = makeClip(reloadedTrack, m_rate);
 		reloaded->restoreState(saved);
-		QCOMPARE(static_cast<int>(reloaded->warpStretchMode()), static_cast<int>(WarpStretchMode::RubberBand));
+		QCOMPARE(static_cast<int>(reloaded->warpStretchMode()), static_cast<int>(WarpStretchMode::Complex));
 		// The restore built the voices, off the audio thread, before any handle.
 		QCOMPARE(reloaded->rubberBandPool() != nullptr, RubberBandPool::available());
 
@@ -374,7 +460,7 @@ private slots:
 				{QStringLiteral("position"), 0}});
 		QVERIFY(clipAdded.ok);
 		const QString clip = clipAdded.result.value(QStringLiteral("clip")).toString();
-		const QJsonObject args{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("rubberband")}};
+		const QJsonObject args{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("complex")}};
 
 		QVERIFY2(!run(QStringLiteral("warp.stretch"), args).ok, "a linear clip was accepted");
 		QVERIFY(run(QStringLiteral("warp.set"),
@@ -384,13 +470,19 @@ private slots:
 					QJsonObject{{QStringLiteral("source_frame"), 44100}, {QStringLiteral("offset_ticks"), 48}}}}}).ok);
 		const ControlResult stretched = run(QStringLiteral("warp.stretch"), args);
 		QVERIFY2(stretched.ok, qPrintable(stretched.errorMessage));
-		QCOMPARE(stretched.result.value(QStringLiteral("stretch")).toString(), QStringLiteral("rubberband"));
+		QCOMPARE(stretched.result.value(QStringLiteral("stretch")).toString(), QStringLiteral("complex"));
 		QCOMPARE(stretched.result.value(QStringLiteral("stretch_algorithm")).toString(), QStringLiteral("rubberband"));
-		QCOMPARE(stretched.result.value(QStringLiteral("previous_mode")).toString(), QStringLiteral("resample"));
+		QCOMPARE(stretched.result.value(QStringLiteral("previous_mode")).toString(), QStringLiteral("re_pitch"));
 
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(run(QStringLiteral("warp.list"), {{QStringLiteral("clip"), clip}})
-			.result.value(QStringLiteral("stretch")).toString(), QStringLiteral("resample"));
+			.result.value(QStringLiteral("stretch")).toString(), QStringLiteral("re_pitch"));
+
+		// The legacy name still selects the mode; the state reports it canonically.
+		const ControlResult alias = run(QStringLiteral("warp.stretch"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("rubberband")}});
+		QVERIFY2(alias.ok, qPrintable(alias.errorMessage));
+		QCOMPARE(alias.result.value(QStringLiteral("stretch")).toString(), QStringLiteral("complex"));
 	}
 
 private:

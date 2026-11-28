@@ -318,6 +318,34 @@ private slots:
 		QCOMPARE(engineTempo(), 134);
 	}
 
+	//! A positive, integral timestamp can still be stale enough to invent an
+	//! enormous transit interval. It must be dropped before peer storage/adoption.
+	void tooOldIntegralTimestampIsIgnoredBeforeRememberingPeer()
+	{
+		setEnabledForTest(false);
+		setEnabledForTest(true);
+		const QJsonObject before = state();
+		const quint32 revision = revisionOf(before);
+		const double tempo = before.value(QStringLiteral("session_tempo")).toDouble();
+		const int engineBpm = engineTempo();
+
+		// Inject an explicit receive clock so the age is unambiguously past the
+		// transit limit regardless of how long this process has been up.
+		const quint64 receivedUs = 10000000;
+		const quint64 sentUs = receivedUs
+			- (static_cast<quint64>(link::PeerTimeoutMs) * 1000 + 1);
+		link::LinkPeerPacket stale = packetFrom(QStringLiteral("peer-old-clock"),
+			revision + 1, 240.0);
+		stale.sentUs = sentUs;
+		observe(stale, receivedUs);
+
+		const QJsonObject after = state();
+		QVERIFY(!sessionHasPeer(after, stale.id));
+		QCOMPARE(revisionOf(after), revision);
+		QCOMPARE(after.value(QStringLiteral("session_tempo")).toDouble(), tempo);
+		QCOMPARE(engineTempo(), engineBpm);
+	}
+
 	/*! THE PHASE CLAIM, computed independently. A peer announces beat 0 at a
 	 *  send time one second in the past at 150 BPM, so the beat it is playing at
 	 *  the moment this instance reads the datagram is 1.0 * 150 / 60 = 2.5 beats
@@ -348,6 +376,42 @@ private slots:
 		// different quantity - and the error between them is reported, wrapped.
 		const double error = report.value(QStringLiteral("phase_error_beats")).toDouble();
 		QVERIFY(error > -2.0 && error <= 2.0);
+	}
+
+	/*! Re-enabling must not restart the beat. A peer announces beat 8.0 one
+	 *  millisecond ago, so the shared beat reads ~8 once adopted; a disable and
+	 *  re-enable through the registry must leave it there, not fall back to 0.
+	 *  No sleeps: the stamp is taken from the same monotonic clock as the read.
+	 */
+	void reEnablingKeepsTheSharedBeat()
+	{
+		setEnabledForTest(false);
+		setEnabledForTest(true);
+		const quint32 mine = revisionOf(state());
+
+		link::LinkPeerPacket packet = packetFrom(QStringLiteral("peer-beat"), mine + 1, 120.0);
+		packet.beat = 8.0;
+		packet.sentUs = LinkSyncEngine::monotonicMicros() - 1000;  // one millisecond ago
+		observe(packet);
+
+		const QJsonObject before = state();
+		const double beforeBeat = before.value(QStringLiteral("beat")).toDouble();
+		QVERIFY2(beforeBeat > 7.0,
+			qPrintable(QStringLiteral("beat before re-enable is %1, expected ~8").arg(beforeBeat)));
+
+		const ControlResult off = run(QStringLiteral("link.set_enabled"),
+			{{QStringLiteral("enabled"), false}});
+		QVERIFY2(off.ok, qPrintable(off.errorMessage));
+		const ControlResult on = run(QStringLiteral("link.set_enabled"),
+			{{QStringLiteral("enabled"), true}});
+		QVERIFY2(on.ok, qPrintable(on.errorMessage));
+
+		const QJsonObject after = state();
+		const double afterBeat = after.value(QStringLiteral("beat")).toDouble();
+		QVERIFY2(afterBeat > beforeBeat - 0.5,
+			qPrintable(QStringLiteral("beat before re-enable was %1, after re-enable is %2")
+				.arg(beforeBeat).arg(afterBeat)));
+		QVERIFY(revisionOf(after) > revisionOf(before));
 	}
 
 	void exactHalfQuantumErrorsUseThePositiveBoundary()
@@ -395,6 +459,11 @@ private slots:
 		QVERIFY(!LinkSyncEngine::decodePacket(QByteArray("not json at all"), &decoded));
 		QVERIFY(!LinkSyncEngine::decodePacket(QByteArray(), &decoded));
 		QVERIFY(!LinkSyncEngine::decodePacket(ours, nullptr));
+		QJsonObject fractionalTimestamp = QJsonDocument::fromJson(ours).object();
+		fractionalTimestamp.insert(QStringLiteral("sent_us"), 0.5);
+		QVERIFY2(!LinkSyncEngine::decodePacket(
+			QJsonDocument(fractionalTimestamp).toJson(QJsonDocument::Compact), &decoded),
+			"a fractional send timestamp was truncated before transit arithmetic");
 		QJsonObject outsideSignedClock = QJsonDocument::fromJson(ours).object();
 		outsideSignedClock.insert(QStringLiteral("sent_us"), 9223372036854775808.0);
 		QVERIFY2(!LinkSyncEngine::decodePacket(

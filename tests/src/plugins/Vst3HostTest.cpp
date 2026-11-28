@@ -37,10 +37,13 @@
 
 #include "../core/AllocationProbe.h"
 #include "Midi.h"
+#include "PluginWindowSystem.h"
 #include "Vst3ComponentHandler.h"
+#include "Vst3EditorSession.h"
 #include "Vst3Host.h"
 #include "Vst3MidiEvent.h"
 #include "Vst3MidiMapping.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
@@ -117,6 +120,69 @@ public:
 	Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString) override { return nullptr; }
 };
 
+//! A second controller assignment for the same parameter, as IMidiMapping permits.
+class AliasedMappingController : public MappingController
+{
+public:
+	Steinberg::tresult PLUGIN_API getMidiControllerAssignment(Steinberg::int32 busIndex,
+		Steinberg::int16 channel, Steinberg::Vst::CtrlNumber number, Steinberg::Vst::ParamID& id) override
+	{
+		if (channel == 3 && number == 75)
+		{
+			id = 74;
+			return Steinberg::kResultTrue;
+		}
+		return MappingController::getMidiControllerAssignment(busIndex, channel, number, id);
+	}
+};
+
+//! A stand-in editor view that keeps the frame the host gives it, so a case can question that frame
+//! the way a faulty editor would. The case owns it, not the session: its reference count is fixed.
+class FrameProbeView : public Steinberg::IPlugView
+{
+public:
+	Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override
+	{
+		if (Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::IPlugView::iid)
+			|| Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::FUnknown::iid))
+		{
+			*obj = static_cast<Steinberg::IPlugView*>(this);
+			return Steinberg::kResultOk;
+		}
+		*obj = nullptr;
+		return Steinberg::kNoInterface;
+	}
+	Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+	Steinberg::uint32 PLUGIN_API release() override { return 1; }
+	Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString) override { return Steinberg::kResultTrue; }
+	Steinberg::tresult PLUGIN_API attached(void*, Steinberg::FIDString) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API removed() override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API onWheel(float) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onKeyDown(Steinberg::char16, Steinberg::int16, Steinberg::int16) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onKeyUp(Steinberg::char16, Steinberg::int16, Steinberg::int16) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API getSize(Steinberg::ViewRect*) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onSize(Steinberg::ViewRect*) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API onFocus(Steinberg::TBool) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API setFrame(Steinberg::IPlugFrame* frame) override { m_frame = frame; return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API canResize() override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect*) override { return Steinberg::kResultFalse; }
+
+	//! The frame the last setFrame() gave this view; the session clears it when the editor closes.
+	Steinberg::IPlugFrame* frame() const { return m_frame; }
+
+private:
+	Steinberg::IPlugFrame* m_frame = nullptr;
+};
+
+//! A controller whose editor is the probe view: the session asks the controller for it.
+class FrameProbeController : public MappingController
+{
+public:
+	Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString) override { return &m_view; }
+
+	FrameProbeView m_view;
+};
+
 //! The queue @a changes holds for parameter @a id, or nullptr.
 auto queueFor(Steinberg::Vst::IParameterChanges& changes, Steinberg::Vst::ParamID id) -> Steinberg::Vst::IParamValueQueue*
 {
@@ -158,14 +224,22 @@ private slots:
 	void testAudioGain();
 	void testAudioSilenceWhenGainIsZero();
 	void testChannelPartition();
+	void testNullChannelPointersReadSilenceAndWriteScratch();
 	void testMidiControllersReachMappedParameters();
 	void testMappedControllersKeepTheirFrame();
 	void testParameterChangesAreSlicedPerChunk();
 	void testAFullParameterQueueKeepsTheNewestValue();
+	void testAliasedControllersKeepNewestDeferredPoint();
+	void testRebuildingControllerMapClearsDeferredPoints();
+	void testPrepareRejectsInvalidRequests();
 	void testComponentHandlerAnswersInterfaceQueries();
+	void testEditorFrameRefusesANullOutPointer();
 	void testNonFiniteParameterValuesAreRefused();
 	void testReprepareGateQuiescesAllActiveAudioCalls();
 	void testDroppedOutputCounterUsesAtomicAccess();
+	void testDroppedMidiCounterUsesAtomicAccess();
+	void testRetriggerGetsANewNoteId();
+	void testEditorRefusalWithoutAnErrorStringDoesNotCrash();
 
 private:
 	void process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,
@@ -322,6 +396,78 @@ void Vst3HostTest::testChannelPartition()
 	QVERIFY(std::abs(rms(outputs[1]) - 0.25) < 1e-6);
 }
 
+/*! luna patrol BUG 7 (cluster new-p16-262): a caller may hand the host a null channel array, or a
+ *  null entry beside a valid channel, with a positive channel count. The bus mapping must treat a
+ *  channel it was not given as absent - null inputs read the host's silence buffer, null outputs
+ *  write the host's scratch buffer - and never dereference null. The fixture is re-prepared here
+ *  so the check starts from a known layout; an ordinary stereo call is the positive control, so a
+ *  mapping that refused every request would fail it. */
+void Vst3HostTest::testNullChannelPointersReadSilenceAndWriteScratch()
+{
+	QString error;
+	QVERIFY2(m_plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY(m_plugin.isPrepared());
+	m_plugin.setParamNormalized(GainParamId, 1.0f);
+
+	const auto& layout = m_plugin.busLayout();
+	QCOMPARE(layout.inputs, 2);
+	QCOMPARE(layout.outputs, 2);
+
+	std::vector<std::vector<float>> inputs(layout.inputs, std::vector<float>(TestFrames, 0.5f));
+	std::vector<std::vector<float>> outputs(layout.outputs, std::vector<float>(TestFrames, 0.0f));
+	std::vector<const float*> inputPointers{inputs[0].data(), inputs[1].data()};
+	std::vector<float*> outputPointers{outputs[0].data(), outputs[1].data()};
+
+	// positive control: the ordinary stereo call passes audio through at gain 1.
+	m_plugin.process(inputPointers.data(), outputPointers.data(), 2, 2, TestFrames);
+	QVERIFY2(std::abs(rms(outputs[0]) - 0.5) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
+	QVERIFY2(std::abs(rms(outputs[1]) - 0.5) < 1e-6, qPrintable(QString::number(rms(outputs[1]))));
+
+	// 1. a null input array with a positive count: every channel reads silence.
+	std::fill(outputs[0].begin(), outputs[0].end(), 0.0f);
+	std::fill(outputs[1].begin(), outputs[1].end(), 0.0f);
+	m_plugin.process(nullptr, outputPointers.data(), 2, 2, TestFrames);
+	QCOMPARE(rms(outputs[0]), 0.0);
+	QCOMPARE(rms(outputs[1]), 0.0);
+
+	// 2. one null input entry beside a valid channel: that channel is silent, the other is not.
+	std::fill(outputs[0].begin(), outputs[0].end(), 0.0f);
+	std::fill(outputs[1].begin(), outputs[1].end(), 0.0f);
+	inputPointers[1] = nullptr;
+	m_plugin.process(inputPointers.data(), outputPointers.data(), 2, 2, TestFrames);
+	inputPointers[1] = inputs[1].data();
+	QVERIFY2(std::abs(rms(outputs[0]) - 0.5) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
+	QCOMPARE(rms(outputs[1]), 0.0);
+
+	// 3. a null output array: the plug-in renders into the host's scratch buffer, so the request
+	//    completes, the caller's buffers are left untouched, and the next call still works.
+	std::fill(outputs[0].begin(), outputs[0].end(), 0.0f);
+	std::fill(outputs[1].begin(), outputs[1].end(), 0.0f);
+	m_plugin.process(inputPointers.data(), nullptr, 2, 2, TestFrames);
+	QCOMPARE(rms(outputs[0]), 0.0);
+	QCOMPARE(rms(outputs[1]), 0.0);
+	m_plugin.process(inputPointers.data(), outputPointers.data(), 2, 2, TestFrames);
+	QVERIFY2(std::abs(rms(outputs[0]) - 0.5) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
+
+	// 4. one null output entry: the channel that was provided still receives its audio.
+	std::fill(outputs[0].begin(), outputs[0].end(), 0.0f);
+	outputPointers[1] = nullptr;
+	m_plugin.process(inputPointers.data(), outputPointers.data(), 2, 2, TestFrames);
+	outputPointers[1] = outputs[1].data();
+	QVERIFY2(std::abs(rms(outputs[0]) - 0.5) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
+
+	// 5. a request longer than the prepared block, with a null output entry: the chunked path
+	//    points into the same fallbacks and the provided channel is rendered whole.
+	constexpr int LongFrames = TestBlockSize + 128;
+	std::vector<std::vector<float>> longInputs(layout.inputs, std::vector<float>(LongFrames, 0.5f));
+	std::vector<std::vector<float>> longOutputs(layout.outputs, std::vector<float>(LongFrames, 0.0f));
+	std::vector<const float*> longInputPointers{longInputs[0].data(), longInputs[1].data()};
+	std::vector<float*> longOutputPointers{longOutputs[0].data(), nullptr};
+	m_plugin.process(longInputPointers.data(), longOutputPointers.data(), 2, 2, LongFrames);
+	QVERIFY2(std::abs(rms(longOutputs[0]) - 0.5) < 1e-6, qPrintable(QString::number(rms(longOutputs[0]))));
+	QCOMPARE(rms(longOutputs[1]), 0.0);
+}
+
 void Vst3HostTest::process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,
 	std::vector<std::vector<float>>& outputs, int frames)
 {
@@ -425,18 +571,88 @@ void Vst3HostTest::testParameterChangesAreSlicedPerChunk()
 }
 
 /*! 0.5.0 W4: a burst of controller points never grows a parameter's queue past the points the SDK
- *  reserves (no allocation on the audio thread); the newest value is kept, on the last kept point. */
+ *  reserves (no allocation on the audio thread), and the newest value takes effect at its OWN frame:
+ *  the first points keep theirs, the later ones are coalesced and the newest is written last. */
 void Vst3HostTest::testAFullParameterQueueKeepsTheNewestValue()
 {
-	Steinberg::Vst::ParameterChanges changes(1);
-	Steinberg::int32 index = 0;
-	auto* queue = changes.addParameterData(7, index);
-	for (int i = 0; i < kMaxPointsPerParameter + 3; ++i) { addBoundedPoint(queue, i * 10, i / 10.0); }
-	QCOMPARE(queue->getPointCount(), kMaxPointsPerParameter);
-	QCOMPARE(pointOf(queue, 0), std::make_pair(Steinberg::int32{0}, 0.0));
-	const auto last = pointOf(queue, kMaxPointsPerParameter - 1);
-	QCOMPARE(last.first, Steinberg::int32{(kMaxPointsPerParameter - 1) * 10});
-	QCOMPARE(last.second, (kMaxPointsPerParameter + 2) / 10.0);
+	MappingController controller;
+	MidiControllerMap map;
+	map.build(&controller, 0);
+	constexpr int Frames = 1024;
+	constexpr int Events = kMaxPointsPerParameter + 2;
+	auto queue = std::make_unique<MidiQueue>();
+	for (int i = 0; i < Events; ++i)
+	{
+		const bool newest = i == Events - 1;
+		QVERIFY(queue->push({static_cast<std::uint8_t>(MidiControlChange), 3, 74,
+			static_cast<std::uint8_t>(newest ? 127 : 0), 100 * (i + 1)}));
+	}
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+	Steinberg::Vst::ParameterChanges changes(4);
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, events, 0, Frames, &map, &changes), Events);
+	auto* timbre = queueFor(changes, 74);
+	QVERIFY(timbre != nullptr);
+	QCOMPARE(timbre->getPointCount(), kMaxPointsPerParameter);
+	QCOMPARE(pointOf(timbre, 0), std::make_pair(Steinberg::int32{100}, 0.0));
+	QCOMPARE(pointOf(timbre, kMaxPointsPerParameter - 1), std::make_pair(Steinberg::int32{100 * Events}, 1.0));
+}
+
+void Vst3HostTest::testAliasedControllersKeepNewestDeferredPoint()
+{
+	AliasedMappingController controller;
+	MidiControllerMap map;
+	map.build(&controller, 0);
+	constexpr int Frames = 1024;
+	auto queue = std::make_unique<MidiQueue>();
+	for (int i = 0; i < kMaxPointsPerParameter - 1; ++i)
+	{
+		QVERIFY(queue->push({static_cast<std::uint8_t>(MidiControlChange), 3, 74, 0, 100 * (i + 1)}));
+	}
+	QVERIFY(queue->push({static_cast<std::uint8_t>(MidiControlChange), 3, 74, 0, 500}));
+	QVERIFY(queue->push({static_cast<std::uint8_t>(MidiControlChange), 3, 75, 127, 600}));
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+	Steinberg::Vst::ParameterChanges changes(4);
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, events, 0, Frames, &map, &changes), kMaxPointsPerParameter + 1);
+	auto* timbre = queueFor(changes, 74);
+	QVERIFY(timbre != nullptr);
+	QCOMPARE(timbre->getPointCount(), kMaxPointsPerParameter);
+	QCOMPARE(pointOf(timbre, kMaxPointsPerParameter - 1), std::make_pair(Steinberg::int32{600}, 1.0));
+}
+
+void Vst3HostTest::testRebuildingControllerMapClearsDeferredPoints()
+{
+	MappingController controller;
+	MidiControllerMap map;
+	map.build(&controller, 0);
+	Steinberg::Vst::ParameterChanges changes(4);
+	const MidiEventIn timbre{static_cast<std::uint8_t>(MidiControlChange), 3, 74, 0, 0};
+	for (int i = 0; i < kMaxPointsPerParameter; ++i) { QVERIFY(map.apply(timbre, &changes, 100 * (i + 1))); }
+	auto* queue = queueFor(changes, 74);
+	QVERIFY(queue != nullptr);
+	QVERIFY(queue->getPointCount() > 0);
+
+	map.build(&controller, 0);
+	MidiQueue emptyQueue;
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+	Steinberg::Vst::ParameterChanges nextChanges(4);
+	QCOMPARE(drainMidiIntoEventList(emptyQueue, scratch, events, 0, 1024, &map, &nextChanges), 0);
+	QCOMPARE(nextChanges.getParameterCount(), 0);
+}
+
+void Vst3HostTest::testPrepareRejectsInvalidRequests()
+{
+	QString error;
+	QVERIFY2(!m_plugin.prepare(TestSampleRate, 1'048'577, &error), qPrintable(error));
+	QVERIFY(!m_plugin.isPrepared());
+	QVERIFY(!error.isEmpty());
+
+	QVERIFY(!m_plugin.prepare(std::numeric_limits<double>::quiet_NaN(), TestBlockSize, &error));
+	QVERIFY(!m_plugin.isPrepared());
+	QVERIFY(!m_plugin.prepare(std::numeric_limits<double>::infinity(), TestBlockSize, &error));
+	QVERIFY(!m_plugin.isPrepared());
 }
 
 /*! 0.5.0 W5: a plug-in that queries the handler it was given for its own interfaces gets them.
@@ -472,6 +688,37 @@ void Vst3HostTest::testComponentHandlerAnswersInterfaceQueries()
 
 	// the reference count the successful queries took is still owned here
 	handler->release();
+}
+
+/*! BUG 6 (new-p12-290): a faulty editor that asks the host's frame for an interface through a null
+ *  out-pointer is refused with kInvalidArgument, as the component handler refuses it. The frame's
+ *  queryInterface() stored through the null pointer and crashed the host. The frame is reached the
+ *  way an editor reaches it: the session hands it to the view, and the view keeps it. */
+void Vst3HostTest::testEditorFrameRefusesANullOutPointer()
+{
+	FrameProbeController controller;
+	Vst3EditorSession session(&controller);
+	session.setWindowSystem(PluginWindowSystem::X11);
+	QString error;
+	QVERIFY2(session.open(reinterpret_cast<void*>(1), &error), qPrintable(error));
+	auto* frame = controller.m_view.frame();
+	QVERIFY(frame != nullptr);
+
+	QCOMPARE(frame->queryInterface(Steinberg::IPlugFrame::iid, nullptr), Steinberg::kInvalidArgument);
+	QCOMPARE(frame->queryInterface(Steinberg::FUnknown::iid, nullptr), Steinberg::kInvalidArgument);
+
+	// a valid query still answers with the frame, and the reference it takes is the caller's to release
+	void* queried = nullptr;
+	QCOMPARE(frame->queryInterface(Steinberg::IPlugFrame::iid, &queried), Steinberg::kResultOk);
+	QCOMPARE(queried, static_cast<void*>(frame));
+	frame->release();
+
+	// an interface the frame does not implement still reports kNoInterface and leaves no pointer behind
+	queried = reinterpret_cast<void*>(0x1);
+	QCOMPARE(frame->queryInterface(Steinberg::IPlugView::iid, &queried), Steinberg::kNoInterface);
+	QVERIFY(queried == nullptr);
+
+	session.close();
 }
 
 /*! Luna cluster 3625: a plug-in or a caller that reports a value with no
@@ -571,6 +818,176 @@ void Vst3HostTest::testDroppedOutputCounterUsesAtomicAccess()
 	QVERIFY(host.contains("d.droppedOutput.store(0, std::memory_order_relaxed);"));
 	QVERIFY(host.contains("droppedOutput.fetch_add(1, std::memory_order_relaxed);"));
 	QVERIFY(reports.contains("m_impl->droppedOutput.load(std::memory_order_relaxed)"));
+}
+
+void Vst3HostTest::testDroppedMidiCounterUsesAtomicAccess()
+{
+	const auto sourceRoot = QDir{QCoreApplication::applicationDirPath()};
+	const auto readSource = [&sourceRoot](const QString& relativePath) -> QByteArray
+	{
+		QFile file{sourceRoot.absoluteFilePath(relativePath)};
+		if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) { return {}; }
+		return file.readAll();
+	};
+	const auto internals = readSource(QStringLiteral("../../plugins/Vst3Effect/Vst3HostInternals.h"));
+	const auto host = readSource(QStringLiteral("../../plugins/Vst3Effect/Vst3Host.cpp"));
+	const auto parameters = readSource(QStringLiteral("../../plugins/Vst3Effect/Vst3HostParameters.cpp"));
+	QVERIFY(!internals.isEmpty());
+	QVERIFY(!host.isEmpty());
+	QVERIFY(!parameters.isEmpty());
+	// Several MIDI producers increment this while diagnostics reads it, so the counter itself must
+	// be atomic; a plain integer is a C++ data race even when no test can schedule it.
+	QVERIFY(internals.contains("std::atomic<std::uint64_t> droppedMidi{0};"));
+	QVERIFY(parameters.contains("++d.droppedMidi"));
+	QVERIFY(host.contains("d.droppedMidi = 0;"));
+	QVERIFY(parameters.contains("return m_impl->droppedMidi;"));
+}
+
+/*! 0.5.0 MX-120 round 2 (Luna DISPUTE, new-p9-509): a retrigger of a key whose first voice is still in its
+ *  release tail starts a NEW VST3 note id. The first note-off and the expression sent in its tail name the
+ *  first note; the retrigger's note-on and the expression after it name the new one, so the two voices never
+ *  share an id. */
+void Vst3HostTest::testRetriggerGetsANewNoteId()
+{
+	constexpr int Frames = 1024;
+	const auto noteAt = [](int type, int frame, int velocity) {
+		return MidiEventIn{static_cast<std::uint8_t>(type), 3, 60, static_cast<std::uint8_t>(velocity), frame, true};
+	};
+	const auto expressionAt = [](int frame, double value) {
+		return MidiEventIn{kNoteExpressionMidiType, 3, 60, 0, frame, true, 7, value};
+	};
+	auto queue = std::make_unique<MidiQueue>();
+	QVERIFY(queue->push(noteAt(MidiNoteOn, 0, 100)));          // voice A starts
+	QVERIFY(queue->push(noteAt(MidiNoteOff, 100, 0)));         // voice A is released; its tail still answers to its id
+	QVERIFY(queue->push(expressionAt(150, 0.25)));             // in the tail: names voice A
+	QVERIFY(queue->push(noteAt(MidiNoteOn, 200, 100)));        // the retrigger: voice B while A is still releasing
+	QVERIFY(queue->push(expressionAt(300, 0.75)));             // after the retrigger: names voice B
+	std::vector<MidiEventIn> scratch(kMaxMidiEventsPerBlock);
+	Steinberg::Vst::EventList events{kMaxMidiEventsPerBlock};
+	QCOMPARE(drainMidiIntoEventList(*queue, scratch, events, 0, Frames), 5);
+	QCOMPARE(events.getEventCount(), 5);
+
+	Steinberg::Vst::Event firstOn{};
+	Steinberg::Vst::Event release{};
+	Steinberg::Vst::Event tail{};
+	Steinberg::Vst::Event retrigger{};
+	Steinberg::Vst::Event after{};
+	QCOMPARE(events.getEvent(0, firstOn), Steinberg::kResultOk);
+	QCOMPARE(events.getEvent(1, release), Steinberg::kResultOk);
+	QCOMPARE(events.getEvent(2, tail), Steinberg::kResultOk);
+	QCOMPARE(events.getEvent(3, retrigger), Steinberg::kResultOk);
+	QCOMPARE(events.getEvent(4, after), Steinberg::kResultOk);
+	QCOMPARE(firstOn.type, Steinberg::Vst::Event::kNoteOnEvent);
+	QCOMPARE(release.type, Steinberg::Vst::Event::kNoteOffEvent);
+	QCOMPARE(tail.type, Steinberg::Vst::Event::kNoteExpressionValueEvent);
+	QCOMPARE(retrigger.type, Steinberg::Vst::Event::kNoteOnEvent);
+	QCOMPARE(after.type, Steinberg::Vst::Event::kNoteExpressionValueEvent);
+
+	const auto voiceA = firstOn.noteOn.noteId;
+	const auto voiceB = retrigger.noteOn.noteId;
+	QVERIFY2(voiceA >= 0 && voiceB >= 0, "a plug-in with note expressions must get a note id on every note");
+	QVERIFY2(voiceA != voiceB, "the retrigger reused the released voice's note id");
+	QCOMPARE(release.noteOff.noteId, voiceA);
+	QCOMPARE(tail.noteExpressionValue.noteId, voiceA);
+	QCOMPARE(after.noteExpressionValue.noteId, voiceB);
+}
+
+/*! An editor view whose platform support and attach can each be refused, for the editor's refusal paths. */
+class RefusingPlugView : public Steinberg::IPlugView
+{
+public:
+	RefusingPlugView(bool embeds, bool attaches) : m_embeds(embeds), m_attaches(attaches) {}
+
+	Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID, void**) override { return Steinberg::kNoInterface; }
+	Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+	Steinberg::uint32 PLUGIN_API release() override { return 1; }
+	Steinberg::tresult PLUGIN_API isPlatformTypeSupported(Steinberg::FIDString) override
+	{
+		return m_embeds ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+	}
+	Steinberg::tresult PLUGIN_API attached(void*, Steinberg::FIDString) override
+	{
+		return m_attaches ? Steinberg::kResultOk : Steinberg::kResultFalse;
+	}
+	Steinberg::tresult PLUGIN_API removed() override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API onWheel(float) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onKeyDown(Steinberg::char16, Steinberg::int16, Steinberg::int16) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onKeyUp(Steinberg::char16, Steinberg::int16, Steinberg::int16) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API getSize(Steinberg::ViewRect*) override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API onSize(Steinberg::ViewRect*) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API onFocus(Steinberg::TBool) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API setFrame(Steinberg::IPlugFrame*) override { return Steinberg::kResultOk; }
+	Steinberg::tresult PLUGIN_API canResize() override { return Steinberg::kResultFalse; }
+	Steinberg::tresult PLUGIN_API checkSizeConstraint(Steinberg::ViewRect*) override { return Steinberg::kResultOk; }
+
+private:
+	bool m_embeds;
+	bool m_attaches;
+};
+
+//! An edit controller whose editor is the view it was given (nullptr: no editor view at all).
+class ViewingController : public MappingController
+{
+public:
+	explicit ViewingController(Steinberg::IPlugView* view) : m_view(view) {}
+	Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString) override { return m_view; }
+
+private:
+	Steinberg::IPlugView* m_view;
+};
+
+/*! The editor's refusals name their reason through an optional error string, and the string may be null:
+ *  every failure path (no edit controller, no window to embed in, no editor view, a view that cannot embed,
+ *  an attach that is refused) must refuse cleanly without writing through a null pointer, and a caller that
+ *  asks for the reason gets it. The failure paths wrote through the pointer unconditionally, so a null error
+ *  crashed the host. */
+void Vst3HostTest::testEditorRefusalWithoutAnErrorStringDoesNotCrash()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+
+	HostedPlugin unloaded;
+	QVERIFY(!unloaded.openEditor(standInWindow, nullptr));
+	QVERIFY(!unloaded.editorOpen());
+	QString error;
+	QVERIFY(!unloaded.openEditor(standInWindow, &error));
+	QVERIFY(!unloaded.editorOpen());
+	QCOMPARE(error, QStringLiteral("the plug-in has no edit controller"));
+
+	// Each refusal, first with no error string (must not crash), then with one (must name the reason).
+	const auto refuse = [&](Vst3EditorSession& session, const char* reason)
+	{
+		QVERIFY(!session.open(standInWindow, nullptr));
+		QVERIFY(!session.isOpen());
+		QString named;
+		QVERIFY(!session.open(standInWindow, &named));
+		QVERIFY(!session.isOpen());
+		QVERIFY2(named.contains(QLatin1String(reason)), qPrintable(named));
+	};
+
+	Vst3EditorSession noController(nullptr);
+	noController.setWindowSystem(PluginWindowSystem::X11);
+	refuse(noController, "no edit controller");
+
+	MappingController noView;
+	Vst3EditorSession noWindow(&noView);
+	noWindow.setWindowSystem(PluginWindowSystem::None);
+	refuse(noWindow, "no native window a plug-in editor can embed in");
+
+	Vst3EditorSession createViewEmpty(&noView);
+	createViewEmpty.setWindowSystem(PluginWindowSystem::X11);
+	refuse(createViewEmpty, "offers no editor view");
+
+	RefusingPlugView cannotEmbed(false, true);
+	ViewingController embedsNot(&cannotEmbed);
+	Vst3EditorSession embedRefused(&embedsNot);
+	embedRefused.setWindowSystem(PluginWindowSystem::X11);
+	refuse(embedRefused, "cannot embed on");
+
+	RefusingPlugView attachRefused(true, false);
+	ViewingController attachRefusedController(&attachRefused);
+	Vst3EditorSession attachFails(&attachRefusedController);
+	attachFails.setWindowSystem(PluginWindowSystem::X11);
+	refuse(attachFails, "refused to attach");
 }
 
 } // namespace lmms::vst3

@@ -35,6 +35,7 @@
 #include "TimePos.h"
 #include "TrackContainer.h"
 #include "TrackContainerView.h"
+#include "TrackLabelButton.h"
 #include "TrackView.h"
 
 namespace lmms
@@ -93,6 +94,29 @@ std::vector<TrackFolder::ChannelBinding> parseBindings( const QString & text )
 	return bindings;
 }
 
+/*! Appends what an ancestor routing folder routes for \a track: the track itself,
+ *  or - for a folder - its members, recursively. A routing folder contributes
+ *  nothing (it owns its subtree), and a folder with no members is read no further:
+ *  that is also what a folder in its own destructor looks like (~TrackFolder has
+ *  already unparented them), so its half-destroyed state is never read.
+ *  Terminates because canHold() refuses a cycle.
+ */
+void appendRouted( Track * track, std::vector<Track*> & out )
+{
+	if( track->type() != Track::Type::Folder ) { out.push_back( track ); return; }
+	auto * folder = static_cast<TrackFolder *>( track );
+	const std::vector<Track*> members = folder->children();
+	if( members.empty() || folder->isRouting() ) { return; }
+	for( Track * member : members ) { appendRouted( member, out ); }
+}
+
+std::vector<Track*> routedFor( Track * subject )
+{
+	std::vector<Track*> out;
+	appendRouted( subject, out );
+	return out;
+}
+
 } // namespace
 
 TrackFolder::TrackFolder( TrackContainer * tc ) :
@@ -136,12 +160,12 @@ TrackFolder::~TrackFolder()
 	// Mixer::deleteChannel() indexes its channel vector unchecked. A channel
 	// that is not there is not ours to delete, and there is nothing to
 	// renumber around.
-	if( m_mixerChannel >= 0 && Engine::mixer() != nullptr && Engine::getSong() != nullptr
+	if( m_mixerChannel > 0 && Engine::mixer() != nullptr && Engine::getSong() != nullptr
 		&& m_mixerChannel < static_cast<int>( Engine::mixer()->numChannels() ) )
 	{
 		Engine::mixer()->deleteChannel( static_cast<int>( m_mixerChannel ) );
-		m_mixerChannel = -1;
 	}
+	m_mixerChannel = -1;
 }
 
 /*! A folder makes no sound of its own.
@@ -160,6 +184,8 @@ bool TrackFolder::play( const TimePos &, const f_cnt_t, const f_cnt_t, int )
 
 /*! The folder's row: an ordinary `gui::TrackView`, with (0.5.0 ED-035) a
  *  FolderSummaryLane over its content: the children's clips as summary clips.
+ *  The row carries the ordinary track header label, so the folder's own name is
+ *  shown like every other row's.
  *
  *  0.3.0 drew NO folder affordance on it - no chevron, no pin, no child
  *  indent, no colour header - and collapses nothing in the list. That absence is
@@ -171,6 +197,10 @@ bool TrackFolder::play( const TimePos &, const f_cnt_t, const f_cnt_t, int )
 gui::TrackView * TrackFolder::createView( gui::TrackContainerView * view )
 {
 	auto* trackView = new gui::TrackView( this, view );
+	// The header label every track row has: the folder's name (its type has no glyph of its own).
+	auto* label = new gui::TrackLabelButton( trackView, trackView->getTrackSettingsWidget() );
+	label->move( 3, 1 );
+	label->show();
 	// 0.5.0 ED-035: the row draws the children's clips as summary clips, each edited as one.
 	new gui::FolderSummaryLane( this, trackView );
 	return trackView;
@@ -234,11 +264,21 @@ bool TrackFolder::canHold( const Track * child, QString * reason ) const
 	return true;
 }
 
+TrackFolder * TrackFolder::routingOwner() const
+{
+	for( const TrackFolder * walker = this; walker != nullptr; walker = walker->parentFolder() )
+	{
+		if( walker->isRouting() ) { return const_cast<TrackFolder *>( walker ); }
+	}
+	return nullptr;
+}
+
 void TrackFolder::childLinked( Track * child )
 {
 	emit stateChanged();
-	if( m_mode != Mode::Routing ) { return; }
-	routeChild( child );
+	// The owner is this folder when it routes, else the routing folder above it:
+	// a track that joins a group folder nested in a routing one is summed too.
+	if( TrackFolder * owner = routingOwner() ) { owner->routeSubtree( child ); }
 }
 
 void TrackFolder::childUnlinked( Track * child )
@@ -249,8 +289,24 @@ void TrackFolder::childUnlinked( Track * child )
 	// back to, and it stays in the list so a child that rejoins can be routed
 	// again without inventing a channel for it.
 	emit stateChanged();
-	if( m_mode != Mode::Routing ) { return; }
-	unrouteChild( child );
+	if( TrackFolder * owner = routingOwner() ) { owner->unrouteSubtree( child ); }
+}
+
+std::vector<Track*> TrackFolder::routedMembers() const
+{
+	std::vector<Track*> members;
+	for( Track * child : children() ) { appendRouted( child, members ); }
+	return members;
+}
+
+void TrackFolder::routeSubtree( Track * subject )
+{
+	for( Track * member : routedFor( subject ) ) { routeChild( member ); }
+}
+
+void TrackFolder::unrouteSubtree( Track * subject )
+{
+	for( Track * member : routedFor( subject ) ) { unrouteChild( member ); }
 }
 
 /*! Puts \a child back on its own recorded channel, if it is currently on the
@@ -371,7 +427,7 @@ bool TrackFolder::enableRouting( QString * error )
 		}
 	}
 	m_mode = Mode::Routing;
-	for( Track * child : children() ) { routeChild( child ); }
+	for( Track * child : routedMembers() ) { routeChild( child ); }
 	Engine::getSong()->setModified();
 	return true;
 }
@@ -390,19 +446,20 @@ bool TrackFolder::enableRouting( QString * error )
  */
 bool TrackFolder::releaseRouting()
 {
-	for( Track * child : children() ) { unrouteChild( child ); }
+	for( Track * child : routedMembers() ) { unrouteChild( child ); }
 	m_savedChildChannels.clear();
-	if( m_mixerChannel >= 0 )
+	if( m_mixerChannel > 0 && Engine::mixer() != nullptr
+		&& m_mixerChannel < static_cast<int>( Engine::mixer()->numChannels() ) )
 	{
 		Engine::mixer()->deleteChannel( static_cast<int>( m_mixerChannel ) );
-		m_mixerChannel = -1;
 	}
+	m_mixerChannel = -1;
 	// The children are off the folder's channel and that channel no longer exists,
 	// so the RANGE routeChild() widened to hold it goes back to the channels the
 	// mixer really has - the same thing MixerView::updateMaxChannelSelector does
 	// for every track when the channel list changes. Left widened, a child could
 	// still select the deleted index and would feed a channel that is not there.
-	for( Track * child : children() ) { shrinkChildRange( child ); }
+	for( Track * child : routedMembers() ) { shrinkChildRange( child ); }
 	if( m_mode != Mode::Group )
 	{
 		m_mode = Mode::Group;
@@ -448,7 +505,7 @@ void TrackFolder::channelDeleted( int deletedIndex )
 		// to the channel they were on before routing - the same place
 		// releaseRouting() puts them, and the reason this runs BEFORE the track
 		// walk, which would otherwise put them on master.
-		for( Track * child : children() ) { unrouteChild( child ); }
+		for( Track * child : routedMembers() ) { unrouteChild( child ); }
 		m_savedChildChannels.clear();
 		m_mixerChannel = -1;
 		if( m_mode != Mode::Group )
@@ -505,7 +562,7 @@ bool TrackFolder::ensureRoutingChannel( QString * error )
 	// The children that ARE back (the restore walk rebuilds them one track at a
 	// time) go to the new channel; the ones that arrive later are routed by
 	// childLinked(), which is the same route this is.
-	for( Track * child : children() ) { routeChild( child ); }
+	for( Track * child : routedMembers() ) { routeChild( child ); }
 	return true;
 }
 

@@ -36,11 +36,13 @@
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextStream>
 
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlVocabulary.h"
 #include "DataFile.h"
 #include "AutomatableModel.h"
 #include "Engine.h"
@@ -543,6 +545,33 @@ private slots:
 			"a prevch pair that is not two numbers is discarded, not adopted as 0:<n>");
 	}
 
+	//! A loaded `mixch="0"` is malformed: releasing or deleting that folder must not delete the mixer master.
+	void aMalformedFolderChannelCannotDeleteTheMaster()
+	{
+		Mixer* mixer = Engine::mixer();
+		mixer->clear();
+		QCOMPARE(mixer->numChannels(), mix_ch_t{1});
+
+		QDomDocument settings;
+		QVERIFY(settings.setContent(QStringLiteral("<trackfolder mode=\"routing\" mixch=\"0\"/>")));
+		const QString name = QStringLiteral("a-master-index");
+		TrackFolder* released = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		released->loadTrackSpecificSettings(settings.documentElement());
+		QString error;
+		QVERIFY2(released->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		const bool masterSurvivedRelease = mixer->numChannels() == 1;
+		if (!masterSurvivedRelease) { mixer->createChannel(); }
+
+		TrackFolder* deleted = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		deleted->loadTrackSpecificSettings(settings.documentElement());
+		removeAll(name);
+		const bool masterSurvivedDelete = mixer->numChannels() == 1;
+		if (!masterSurvivedDelete) { mixer->createChannel(); }
+
+		QVERIFY2(masterSurvivedRelease, "leaving routing with a saved master index deleted mixer channel 0");
+		QVERIFY2(masterSurvivedDelete, "deleting a folder with a saved master index deleted mixer channel 0");
+	}
+
 	//! A child that LEAVES a routing folder keeps its binding, so it can be routed
 	//! again without inventing a channel for it. But the channel it is given while it
 	//! is OUTSIDE the folder is the one a later release has to restore: routeChild()
@@ -587,6 +616,32 @@ private slots:
 		removeAll(name);
 	}
 
+	//! A finding read -1 as a valid prior channel, the same value savedChannelFor()
+	//! returns for "no binding". A child's channel model has a minimum of 0 and fits
+	//! every value into its range, so no live child can sit on -1: a recorded binding
+	//! is never the sentinel. This pins that contract. A -1 can still arrive from a
+	//! hand-edited `prevch`, which this test does not cover.
+	void aChildsMixerChannelCannotHoldMinusOneSoTheSentinelIsNeverALiveBinding()
+	{
+		const QString name = QStringLiteral("l-minus-one");
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		IntModel* model = child->mixerChannelModel();
+		QVERIFY(model != nullptr);
+		QCOMPARE(model->minValue(), 0.0f);
+		model->setValue(-1.0f);
+		QCOMPARE(static_cast<int>(model->value()), 0);
+
+		child->setParentFolder(folder);
+		QString error;
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		QCOMPARE(folder->savedChannelFor(child->id()), 0);
+
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(model->value()), 0);
+		removeAll(name);
+	}
+
 	//! Releasing routing has to give the child back its channel RANGE as well as
 	//! its value: routeChild() widens the model so it can hold the folder's
 	//! channel, and unrouteChild() only put the value back. The deleted channel's
@@ -620,6 +675,189 @@ private slots:
 		QVERIFY2(model->value() < static_cast<int>(Engine::mixer()->numChannels()),
 			"a child must not be able to select a channel that has been deleted");
 		removeAll(name);
+	}
+
+	//! BUG 4535: routing visited only the DIRECT children. A child folder has no
+	//! mixer channel of its own to point anywhere, so the track inside it was never
+	//! reached and kept playing through its own channel. The scenario is the one in
+	//! the finding: instrument in folder A, A in folder B, routing on B.
+	void routingAFolderRoutesTheTracksOfItsNestedFolders()
+	{
+		const QString name = QStringLiteral("n-nested");
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* deep = addTrack(Track::Type::Instrument, name);
+		Track* direct = addTrack(Track::Type::Instrument, name);
+		deep->setParentFolder(inner);
+		inner->setParentFolder(outer);
+		direct->setParentFolder(outer);
+		IntModel* deepModel = deep->mixerChannelModel();
+		IntModel* directModel = direct->mixerChannelModel();
+		QVERIFY(deepModel != nullptr && directModel != nullptr);
+		const int deepBefore = deepModel->value();
+
+		QString error;
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int channel = static_cast<int>(outer->mixerChannel());
+		QVERIFY(channel > 0);
+		QCOMPARE(directModel->value(), channel);
+		QCOMPARE(deepModel->value(), channel);
+		QCOMPARE(outer->savedChannelFor(deep->id()), deepBefore);
+
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		QCOMPARE(deepModel->value(), deepBefore);
+		QCOMPARE(deepModel->maxValue(), static_cast<float>(Engine::mixer()->numChannels() - 1));
+		removeAll(name);
+	}
+
+	//! The invariant also holds for membership changes AFTER routing is on: a track
+	//! that joins a group folder nested in a routing folder is routed, one that
+	//! leaves goes back, and a whole folder moved in (or out) takes its tracks along.
+	void tracksMovingIntoOrOutOfANestedFolderFollowTheOuterRouting()
+	{
+		const QString name = QStringLiteral("n-nested-move");
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* seed = addTrack(Track::Type::Instrument, name);
+		Track* joiner = addTrack(Track::Type::Instrument, name);
+		Track* moved = addTrack(Track::Type::Instrument, name);
+		seed->setParentFolder(outer);
+		inner->setParentFolder(outer);
+		moved->setParentFolder(inner);
+		IntModel* joinerModel = joiner->mixerChannelModel();
+		IntModel* movedModel = moved->mixerChannelModel();
+		QVERIFY(joinerModel != nullptr && movedModel != nullptr);
+		const int joinerBefore = joinerModel->value();
+		const int movedBefore = movedModel->value();
+
+		QString error;
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int channel = static_cast<int>(outer->mixerChannel());
+
+		joiner->setParentFolder(inner);   // joins a group folder INSIDE the routing one
+		QCOMPARE(joinerModel->value(), channel);
+		joiner->setParentFolder(nullptr);
+		QCOMPARE(joinerModel->value(), joinerBefore);
+
+		inner->setParentFolder(nullptr);  // the folder leaves, its track goes with it
+		QCOMPARE(movedModel->value(), movedBefore);
+		inner->setParentFolder(outer);    // and comes back
+		QCOMPARE(movedModel->value(), channel);
+
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		QCOMPARE(movedModel->value(), movedBefore);
+		removeAll(name);
+	}
+
+	//! A nested folder that is itself routing owns its own children: the outer one
+	//! must not take them off the channel the inner folder summed them into.
+	void aNestedRoutingFolderKeepsItsOwnChildren()
+	{
+		const QString name = QStringLiteral("n-nested-routing");
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* innerChild = addTrack(Track::Type::Instrument, name);
+		Track* outerChild = addTrack(Track::Type::Instrument, name);
+		innerChild->setParentFolder(inner);
+		QString error;
+		QVERIFY2(inner->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int innerChannel = static_cast<int>(inner->mixerChannel());
+		inner->setParentFolder(outer);
+		outerChild->setParentFolder(outer);
+
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		QCOMPARE(outerChild->mixerChannelModel()->value(), static_cast<int>(outer->mixerChannel()));
+		QCOMPARE(innerChild->mixerChannelModel()->value(), innerChannel);
+
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		QCOMPARE(innerChild->mixerChannelModel()->value(), innerChannel);
+		removeAll(name);
+	}
+
+	//! BUG 4535, sibling of 4536: a nested track is summed through the OUTER folder's
+	//! channel, so the reassignment guard has to look past the direct parent too.
+	void reassigningANestedRoutedTracksMixerChannelIsRefused()
+	{
+		const QString name = QStringLiteral("n-nested-reassign");
+		Mixer* mixer = Engine::mixer();
+		const int other = mixer->createChannel();
+		QVERIFY(other > 0);
+		const QString otherId = control::channelIdOf(mixer->mixerChannel(other));
+		TrackFolder* outer = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		TrackFolder* inner = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* deep = addTrack(Track::Type::Instrument, name);
+		deep->setParentFolder(inner);
+		inner->setParentFolder(outer);
+		QString error;
+		QVERIFY2(outer->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int channel = static_cast<int>(outer->mixerChannel());
+		QCOMPARE(deep->mixerChannelModel()->value(), channel);
+
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(deep)},
+				{QStringLiteral("channel"), otherId}});
+		QVERIFY2(!refused.ok, "a track summed through a routing ancestor was moved off its channel");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(deep->mixerChannelModel()->value(), channel);
+		removeAll(name);
+	}
+
+	//! BUG 4536: routing mode OWNS every child's mixer channel (the invariant
+	//! childLinked() establishes when a child joins). A direct reassignment - what
+	//! the Inspector's mixer channel menu and a script both are - moved the child
+	//! off the folder's channel while the folder still reported routing enabled,
+	//! so its audio stopped passing through the folder and nothing said so. The
+	//! reassignment is refused, typed, and changes NOTHING; the very same call is
+	//! accepted once the folder is out of routing mode, so the refusal is about
+	//! the routing and not about the command.
+	void reassigningARoutedChildsMixerChannelIsRefused()
+	{
+		const QString name = QStringLiteral("q-reassign");
+		Mixer* mixer = Engine::mixer();
+		// A channel of its own to name, made BEFORE the folder takes one: the
+		// folder's is then the higher index, and releasing routing deletes only it.
+		const int other = mixer->createChannel();
+		QVERIFY(other > 0);
+		const QString otherId = control::channelIdOf(mixer->mixerChannel(other));
+
+		TrackFolder* folder = static_cast<TrackFolder*>(addTrack(Track::Type::Folder, name));
+		Track* child = addTrack(Track::Type::Instrument, name);
+		child->setParentFolder(folder);
+		QString error;
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Routing, &error), qPrintable(error));
+		const int folderChannel = static_cast<int>(folder->mixerChannel());
+		QVERIFY(folderChannel > other);
+		QCOMPARE(child->mixerChannelModel()->value(), folderChannel);
+
+		const QJsonObject stepBefore = lastInverse();
+		const ControlResult refused = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("channel"), otherId}});
+		QVERIFY2(!refused.ok, qPrintable(QStringLiteral(
+			"the child of a routing folder stands on ch-%1 while the folder reports routing: its "
+			"audio leaves the folder's sum and the folder keeps advertising a channel it no longer "
+			"sums into (refusal expected, got channel %2)")
+			.arg(child->mixerChannelModel()->value()).arg(other)));
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		// The refusal changed nothing: the invariant still holds and no undo step was taken.
+		QCOMPARE(child->mixerChannelModel()->value(), folderChannel);
+		QVERIFY(folder->isRouting());
+		QCOMPARE(folder->mixerChannel(), folderChannel);
+		QVERIFY2(lastInverse() == stepBefore, "a refused reassignment cost an undo step");
+
+		// Out of routing mode the same call goes through and the child really moves.
+		QVERIFY2(folder->setMode(TrackFolder::Mode::Group, &error), qPrintable(error));
+		const ControlResult allowed = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.set_mixer_channel"),
+			QJsonObject{{QStringLiteral("track"), control::trackIdOf(child)},
+				{QStringLiteral("channel"), otherId}});
+		QVERIFY2(allowed.ok, qPrintable(allowed.errorMessage));
+		QCOMPARE(child->mixerChannelModel()->value(), other);
+
+		removeAll(name);
+		mixer->deleteChannel(other);
 	}
 
 	//! A routing folder's mixer channel is NAMED after it, and the name is shown on
@@ -886,6 +1124,51 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (k) A move that changes a track's folder changes the project: the membership is
+	//! saved in the file, so the project is marked modified and closing it prompts to
+	//! save. A move onto the folder the track is already in changes nothing and must
+	//! leave a clean project clean. The undo that takes the move back also dirties it.
+	void reparentingMarksTheProjectModified()
+	{
+		const QString name = QStringLiteral("k-dirty");
+		const QString folderId = control::trackIdOf(addTrack(Track::Type::Folder, name));
+		const QString trackId = control::trackIdOf(addTrack(Track::Type::Instrument, name));
+		ControlRegistry* registry = ControlRegistry::instance();
+		Song* song = Engine::getSong();
+
+		// into a folder, from a clean project
+		song->noteProjectSaved(song->projectFileName());
+		const ControlResult into = registry->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), trackId}, {QStringLiteral("folder"), folderId}});
+		QVERIFY2(into.ok, qPrintable(into.errorMessage));
+		QVERIFY2(song->isModified(), "moving a track into a folder left the project clean");
+
+		// out of the folder, from a clean project
+		song->noteProjectSaved(song->projectFileName());
+		const ControlResult out = registry->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), trackId}, {QStringLiteral("folder"), QString()}});
+		QVERIFY2(out.ok, qPrintable(out.errorMessage));
+		QVERIFY2(song->isModified(), "moving a track out of a folder left the project clean");
+
+		// already at the root: nothing changed, so the project stays clean
+		song->noteProjectSaved(song->projectFileName());
+		const ControlResult noop = registry->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), trackId}, {QStringLiteral("folder"), QString()}});
+		QVERIFY2(noop.ok, qPrintable(noop.errorMessage));
+		QVERIFY2(!song->isModified(), "a no-op folder move dirtied a clean project");
+
+		// the undo of the move dirties the project too
+		song->noteProjectSaved(song->projectFileName());
+		const ControlResult moveBack = registry->invoke(QStringLiteral("track.set_folder"),
+			QJsonObject{{QStringLiteral("track"), trackId}, {QStringLiteral("folder"), folderId}});
+		QVERIFY2(moveBack.ok, qPrintable(moveBack.errorMessage));
+		song->noteProjectSaved(song->projectFileName());
+		const ControlResult undone = registry->invoke(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(QStringLiteral("control.undo failed: ") + undone.errorMessage));
+		QVERIFY2(song->isModified(), "undoing a folder move left the project clean");
+		removeAll(name);
+	}
+
 	//! A visibility set is a SET: naming the same track twice must still leave it a set of ONE
 	//! member. The stored definition and the `track_count` the save reply reports both count
 	//! MEMBERS, so the duplicate has to go before either is taken.
@@ -914,6 +1197,32 @@ private slots:
 		removeAll(name);
 	}
 
+	//! A visibility-set save needs an array of track-id strings. Missing or
+	//! wrongly typed input must be refused instead of silently creating an empty set.
+	void visibilitySetSaveRefusesMalformedTrackLists()
+	{
+		const QJsonArray malformedValues{
+			QJsonObject{{QStringLiteral("id"), QStringLiteral("track")}},
+			7,
+			QStringLiteral("trk-1"),
+			QJsonArray{7},
+		};
+		Song* song = Engine::getSong();
+		for (int index = 0; index <= malformedValues.size(); ++index)
+		{
+			const QString setName = QStringLiteral("Malformed-%1").arg(index);
+			QJsonObject args{{QStringLiteral("name"), setName}};
+			if (index < malformedValues.size())
+			{
+				args.insert(QStringLiteral("tracks"), malformedValues.at(index));
+			}
+			const ControlResult result = ControlRegistry::instance()->invoke(
+				QStringLiteral("track.visibility_set_save"), args);
+			QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY(song->findVisibilitySet(setName) == nullptr);
+		}
+	}
+
 	//! The inverse control.transactions REPORTS is a promise a client may replay,
 	//! so it has to name a command that really puts the state back. Removing a set
 	//! cannot name itself: the set is already gone, so that replay restores nothing
@@ -937,6 +1246,67 @@ private slots:
 		replayInverse(lastInverse());
 		QCOMPARE(visibilityState(tracks), before);
 		removeAll(name);
+	}
+
+	//! A set can outlive one of its tracks. Its reported inverse must still be
+	//! replayable when a later save replaces the definition or removes the set.
+	void staleTrackIdsUseUndoForReplaceAndRemoveInverse()
+	{
+		const QString trackName = QStringLiteral("l-stale-inverse");
+		Track* deleted = addTrack(Track::Type::Instrument, trackName);
+		Track* remaining = addTrack(Track::Type::Instrument, trackName);
+		const int deletedId = deleted->id();
+		const QString deletedTrackId = control::trackIdOf(deleted);
+		const QString remainingTrackId = control::trackIdOf(remaining);
+		const QString setName = QStringLiteral("StaleMembers");
+		Song* song = Engine::getSong();
+
+		const ControlResult saved = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{deletedTrackId, remainingTrackId}}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		const ControlResult removedTrack = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.remove"), QJsonObject{{QStringLiteral("track"), deletedTrackId}});
+		QVERIFY2(removedTrack.ok, qPrintable(removedTrack.errorMessage));
+		QVERIFY(song->findTrackById(deletedId) == nullptr);
+
+		const ControlResult replaced = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{remainingTrackId}}});
+		QVERIFY2(replaced.ok, qPrintable(replaced.errorMessage));
+		QJsonObject inverse = lastInverse();
+		QString inverseOp = inverse.value(QStringLiteral("op")).toString();
+		ControlResult replayed = ControlRegistry::instance()->invoke(inverseOp,
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("replacement inverse '%1' failed: %2")
+			.arg(inverseOp, replayed.errorMessage)));
+		QCOMPARE(inverseOp, QStringLiteral("control.undo"));
+		const TrackContainer::VisibilitySet* restored = song->findVisibilitySet(setName);
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->trackIds.size(), std::size_t(2));
+		QCOMPARE(restored->trackIds[0], deletedId);
+		QCOMPARE(restored->trackIds[1], remaining->id());
+
+		const ControlResult removedSet = ControlRegistry::instance()->invoke(
+			QStringLiteral("track.visibility_set_remove"), QJsonObject{{QStringLiteral("name"), setName}});
+		QVERIFY2(removedSet.ok, qPrintable(removedSet.errorMessage));
+		inverse = lastInverse();
+		inverseOp = inverse.value(QStringLiteral("op")).toString();
+		replayed = ControlRegistry::instance()->invoke(inverseOp,
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replayed.ok, qPrintable(QStringLiteral("removal inverse '%1' failed: %2")
+			.arg(inverseOp, replayed.errorMessage)));
+		QCOMPARE(inverseOp, QStringLiteral("control.undo"));
+		restored = song->findVisibilitySet(setName);
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->trackIds.size(), std::size_t(2));
+		QCOMPARE(restored->trackIds[0], deletedId);
+		QCOMPARE(restored->trackIds[1], remaining->id());
+
+		song->removeVisibilitySet(setName);
+		removeAll(trackName);
 	}
 
 	//! The same promise for a save: the save that CREATED a set is undone by
@@ -1018,6 +1388,44 @@ private slots:
 			qPrintable(QStringLiteral("track.visibility_show_all failed")));
 		replayInverse(lastInverse());
 		QCOMPARE(visibilityState(tracks), before);
+		removeAll(name);
+	}
+
+	//! Redo runs TrackContainer::showAllTracks(), whose signal must refresh the
+	//! view just as the initial call and undo do.
+	void showAllRedoEmitsVisibilityChanged()
+	{
+		const QString name = QStringLiteral("m-showall-redo-signal");
+		Track* visible = addTrack(Track::Type::Instrument, name);
+		Track* hidden = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QSignalSpy visibilitySpy(song, &TrackContainer::visibilityChanged);
+		const QString setName = QStringLiteral("RedoSignal");
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(visible)}}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}).ok,
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY(visible->isVisible());
+		QVERIFY(!hidden->isVisible());
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("track.visibility_show_all")).ok,
+			qPrintable(QStringLiteral("track.visibility_show_all failed")));
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok,
+			qPrintable(QStringLiteral("undo failed")));
+		QVERIFY(visible->isVisible());
+		QVERIFY(!hidden->isVisible());
+		QCOMPARE(song->activeVisibilitySet(), setName);
+
+		visibilitySpy.clear();
+		QVERIFY2(ControlRegistry::instance()->invoke(QStringLiteral("control.redo")).ok,
+			qPrintable(QStringLiteral("redo failed")));
+		QCOMPARE(visibilitySpy.count(), 1);
+		QVERIFY(visible->isVisible());
+		QVERIFY(hidden->isVisible());
+		QVERIFY(song->activeVisibilitySet().isEmpty());
+		song->removeVisibilitySet(setName);
 		removeAll(name);
 	}
 

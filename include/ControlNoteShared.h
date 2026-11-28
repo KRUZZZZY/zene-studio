@@ -89,6 +89,46 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 //! same string a caller passed in.
 QString scopeName(NoteScope scope);
 
+/*! The undo checkpoint of a note edit - taken ONLY when the edit changes
+ *  something.
+ *
+ *  THE RULE, in one definition so the note.* and scale.* editors cannot drift
+ *  apart: an edit that changes NOTHING takes no undo step. A step that undoes
+ *  nothing sits ON TOP of the real edit behind it, so the next control.undo
+ *  spends itself on it and the edit the caller meant to reverse stays applied -
+ *  and the project is marked modified although no note state changed.
+ *
+ *  The commands that already followed this rule asked the question BEFORE the
+ *  edit and took the checkpoint only when the answer was yes: note.transpose,
+ *  note.velocity_offset, note.velocity_scale and note.slide_clear (Luna
+ *  cluster 3904). The ones that took the checkpoint first and asked nothing
+ *  (note.scale, note.transform_where, note.slide_set, scale.snap_notes - Luna
+ *  clusters new-p14-41 and new-p14-72) left a step behind a no-op.
+ *
+ *  @a changes is the caller's answer to "does this edit change anything?", and
+ *  it has to be known BEFORE the edit runs: the checkpoint captures the state
+ *  the edit is about to replace, so it is taken first.
+ */
+void checkpointNoteEdit(MidiClip* clip, bool changes);
+
+/*! The dirty half of a note edit: the project is marked MODIFIED, so closing it,
+ *  replacing it or quitting asks before the edit is lost.
+ *
+ *  THE OTHER HALF OF THE SAME RULE, and the reason it lives here too: every verb
+ *  that changes note state has to say so. note.add, note.remove, note.edit,
+ *  note.slide_set, note.slide_clear, note.transpose, note.velocity_offset and
+ *  note.velocity_scale checkpointed the clip and emitted dataChanged() - so the
+ *  editors repainted - but never called Song::setModified(), and only the shared
+ *  notes::finish() path did; a project edited through one of them and then closed
+ *  or replaced was announced clean and the edit was lost without a prompt (Luna
+ *  cluster new-p17-14).
+ *
+ *  @a changed is the caller's answer to "does this edit change anything?", the same
+ *  answer it hands checkpointNoteEdit: an edit that changed NOTHING leaves the flag
+ *  alone, because it leaves no undo step either (Luna cluster new-p14-41).
+ */
+void markProjectEdited(bool changed = true);
+
 } // namespace control
 
 } // namespace lmms

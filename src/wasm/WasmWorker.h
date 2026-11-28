@@ -24,6 +24,7 @@
 #define LMMS_WASM_WORKER_H
 
 #include "WasmAbi.h"
+#include "WasmLogBuffer.h"
 #include "WasmSandbox.h"
 #include "WasmSpscRingBuffer.h"
 
@@ -105,6 +106,14 @@ public:
 	//! Copy the oldest processed block into \p interleaved. Returns false when
 	//! no processed block is waiting (caller should pass audio through dry).
 	bool collect(SampleFrame* interleaved, std::uint32_t frames);
+	//! Identity of the worker's current queue contents: stop() drains both
+	//! queues and bumps this, so the audio thread can tell that a block it
+	//! still counts as in flight is gone and must not be waited for. One
+	//! atomic load; the queues are empty from that stop on.
+	std::uint64_t queueEpoch() const
+	{
+		return m_queueEpoch.load(std::memory_order_acquire);
+	}
 
 	// ---- control thread API ----
 	void setParam(std::uint32_t index, float value);
@@ -120,6 +129,22 @@ public:
 
 	//! Control/test helper: block until every submitted block has been processed.
 	bool waitForIdle(int timeoutMs);
+
+#ifdef LMMS_TESTING
+	//! Test seam: called on the pool lane right before the module is compiled,
+	//! so a test can hold the load and observe the Loading state instead of
+	//! racing it.
+	using ModuleLoadTestHook = void (*)(void*);
+	static void setModuleLoadTestHook(ModuleLoadTestHook hook, void* context);
+	static void notifyModuleLoadForTest();
+	//! Test seam: called on the pool lane for every queued block, right
+	//! before the module processes it. A test can hold one block - imitating
+	//! a module that takes longer than one audio period, deterministically,
+	//! without racing the lane - and let it go once the effect has moved on.
+	using ProcessBlockTestHook = void (*)(void*);
+	static void setProcessBlockTestHook(ProcessBlockTestHook hook, void* context);
+	static void notifyProcessBlockForTest();
+#endif
 
 private:
 	//! The pool's lanes drive claimForLane()/drainOnLane()/releaseLane(); they
@@ -188,6 +213,10 @@ private:
 
 	void processSlot(Slot& slot, float sampleRate);
 	void passthrough(Slot& slot);
+	//! Lane: move the sandbox's latest log into the worker-owned snapshot.
+	//! takeLog() only ever reads that snapshot, so it never dereferences a
+	//! sandbox the lane may be replacing or destroying.
+	void transferLogFromLane();
 	//! Lane: load the module named by m_modulePath (the first load and every
 	//! re-instantiation go through here).
 	bool loadModuleOnLane();
@@ -217,6 +246,9 @@ private:
 	std::atomic<std::uint64_t> m_reinstantiated{0};
 
 	std::unique_ptr<WasmSandbox> m_sandbox;
+	//! Lane-written, control-thread-read log snapshot; survives stop() so the
+	//! last message of a module is still readable after the sandbox is gone.
+	WasmLogBuffer m_logs;
 	std::array<Slot, slotCount> m_slots{};
 	SpscRingBuffer<std::uint32_t, commandQueueCapacity> m_commands;
 	SpscRingBuffer<std::uint32_t, resultQueueCapacity> m_results;
@@ -229,6 +261,10 @@ private:
 	std::atomic<std::uint64_t> m_dropped{0};
 	std::atomic<std::uint64_t> m_trapped{0};
 	std::atomic<std::uint64_t> m_collected{0};
+	//! Bumped by stop(), which drains both queues and frees every slot: a
+	//! block submitted before the bump can never come back through collect().
+	//! The audio thread reads it to drop bookkeeping about such a block.
+	std::atomic<std::uint64_t> m_queueEpoch{0};
 };
 
 } // namespace lmms::wasm

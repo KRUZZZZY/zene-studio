@@ -34,7 +34,9 @@
 #include <QDebug>
 
 #include "Engine.h"
+#include "HostedTrackChannels.h"
 #include "LmmsCommonMacros.h"
+#include "PluginInstantiationFailure.h"
 #include "Song.h"
 #include "Vst3EffectControls.h"
 #include "Vst3SubPluginFeatures.h"
@@ -77,6 +79,8 @@ PLUGIN_EXPORT Plugin* lmms_plugin_main(Model* parent, void* data)
 	{
 		// A throw must not cross the extern "C" boundary.
 		qCritical() << "VST3 effect could not be created:" << error.what();
+		pluginload::noteInstantiationFailure(QStringLiteral("the VST3 effect could not be created: %1")
+			.arg(QString::fromUtf8(error.what())));
 		return nullptr;
 	}
 }
@@ -94,6 +98,7 @@ Vst3Effect::Vst3Effect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 	if (!m_plugin.load(modulePath, classId, &error))
 	{
 		qWarning() << "VST3: could not load" << modulePath << classId << ":" << error;
+		pluginload::noteInstantiationFailure(error);
 	}
 	else
 	{
@@ -102,16 +107,21 @@ Vst3Effect::Vst3Effect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 		// counts means the common case never needs a re-configuration.
 		const auto mainInputs = std::max<ch_cnt_t>(1, static_cast<ch_cnt_t>(layout.inputs));
 		const auto mainOutputs = std::max<ch_cnt_t>(1, static_cast<ch_cnt_t>(layout.outputs));
-		audioPorts().setAllChannelCounts(
-			std::max<ch_cnt_t>(ch_cnt_t{2}, std::max(mainInputs, mainOutputs)),
-			mainInputs, mainOutputs);
+		audioPorts().setAllChannelCounts(hostedTrackChannels(mainInputs, mainOutputs), mainInputs, mainOutputs);
 
 		if (auto* engine = Engine::audioEngine())
 		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error);
+			// A refused preparation is reported, not left as a silent effect (cluster stress-2).
+			if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+			{
+				qWarning() << "VST3:" << modulePath << classId << "could not be prepared:" << error;
+			}
 		}
 		cacheLatency();
-		m_plugin.setLatencyChangedCallback([this] { cacheLatency(); });
+		// The report may come from any thread (the plug-in's processing thread included), so the
+		// callback only raises a flag: cacheLatency() reads the plug-in and walks the chain, which may
+		// log, and neither is real-time safe. Vst3EffectControls::poll() applies it on the GUI thread.
+		m_plugin.setLatencyChangedCallback([this] { m_latencyChanged.store(true, std::memory_order_relaxed); });
 	}
 
 	// The controls must exist even for a failed load: the effect chain and the
@@ -119,7 +129,18 @@ Vst3Effect::Vst3Effect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 	m_controls = std::make_unique<Vst3EffectControls>(this);
 }
 
-Vst3Effect::~Vst3Effect() = default;
+Vst3Effect::~Vst3Effect()
+{
+	// The flag the callback raises goes before the object it is raised on, exactly as Vst3Instrument's
+	// destructor does: a plug-in torn down after this may still report kLatencyChanged.
+	m_plugin.setLatencyChangedCallback(nullptr);
+}
+
+void Vst3Effect::refreshLatencyIfChanged()
+{
+	if (!m_latencyChanged.exchange(false, std::memory_order_relaxed)) { return; }
+	cacheLatency();
+}
 
 bool Vst3Effect::openNativeEditor(QString* error)
 {
@@ -174,21 +195,12 @@ void Vst3Effect::cacheLatency()
 namespace
 {
 
-//! The channels the wet/dry mix covers: every channel of the main input port (a side-chain port's channels
-//! follow it, from sideChainChannel, and are not dry signal for the outputs), never fewer than the stereo pair
-//! it always covered (round 6: channels past the second stayed fully wet).
-auto dryChannels(ch_cnt_t inputs, ch_cnt_t outputs, int sideChainChannel) -> ch_cnt_t
-{
-	const auto main = sideChainChannel < 0 ? inputs : static_cast<ch_cnt_t>(std::max(2, sideChainChannel));
-	return std::min({inputs, outputs, main});
-}
-
 //! A plug-in that cannot run hands the chain its dry signal and silence past it, not whatever the output
 //! buffer last held (round 6: a failed or unprepared plug-in replayed its last block, or muted the channel).
 void passThrough(PlanarBufferView<const float, DynamicChannelCount> in,
 	PlanarBufferView<float, DynamicChannelCount> out, int sideChainChannel)
 {
-	const auto dry = dryChannels(in.channels(), out.channels(), sideChainChannel);
+	const auto dry = dryMixChannels(in.channels(), out.channels(), sideChainChannel);
 	const auto frames = std::min(in.frames(), out.frames());
 	for (ch_cnt_t c = 0; c < out.channels(); ++c)
 	{
@@ -204,7 +216,7 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 {
 	if (!m_processGate.tryEnterAudioProcess())
 	{
-		passThrough(in, out, m_plugin.busLayout().sideChainChannel);
+		passThrough(in, out, busLayout().sideChainChannel);
 		return lmms::ProcessStatus::Continue;
 	}
 
@@ -213,7 +225,7 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 		// Either the plug-in failed to load or the sample rate changed. Do the
 		// actual re-configuration on the GUI thread, this path only records it.
 		m_needsReprepare.store(true, std::memory_order_relaxed);
-		passThrough(in, out, m_plugin.busLayout().sideChainChannel);
+		passThrough(in, out, busLayout().sideChainChannel);
 		m_processGate.leaveAudioProcess();
 		return lmms::ProcessStatus::Continue;
 	}
@@ -228,7 +240,7 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 	// E9: the plug-in's sidechain bus hears the mixer's sidechain send, when this channel has one.
 	std::array<const float*, MaxHostedInputChannels> inputs{};
 	const float* const* fed = sidechainInputs(in.data(), static_cast<int>(in.channels()), sidechainBuffer(),
-		m_plugin.busLayout().sideChainChannel, inputs);
+		busLayout().sideChainChannel, inputs);
 	m_plugin.process(fed, out.data(),
 		static_cast<int>(in.channels()), static_cast<int>(out.channels()), frames);
 
@@ -236,7 +248,7 @@ auto Vst3Effect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 	// The plug-in wrote wet output into `out`, `in` still holds the dry signal.
 	const auto wet = wetLevel();
 	const auto dry = dryLevel();
-	const auto mixChannels = dryChannels(in.channels(), out.channels(), m_plugin.busLayout().sideChainChannel);
+	const auto mixChannels = dryMixChannels(in.channels(), out.channels(), busLayout().sideChainChannel);
 	for (ch_cnt_t c = 0; c < mixChannels; ++c)
 	{
 		auto* outChannel = out.bufferPtr(c);

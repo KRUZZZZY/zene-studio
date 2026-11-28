@@ -26,7 +26,9 @@
 
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "MidiClip.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -52,7 +54,7 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 		notes.assign(clip.notes().begin(), clip.notes().end());
 		return notes;
 	}
-	for (int index : selectedNoteIndices(clipIdString))
+	for (int index : selectedNoteIndices(clipIdString, clip))
 	{
 		if (index >= 0 && index < static_cast<int>(clip.notes().size()))
 		{
@@ -65,6 +67,23 @@ NoteVector scopeNotes(const MidiClip& clip, NoteScope scope, const QString& clip
 QString scopeName(NoteScope scope)
 {
 	return scope == NoteScope::Clip ? QStringLiteral("clip") : QStringLiteral("selection");
+}
+
+void checkpointNoteEdit(MidiClip* clip, bool changes)
+{
+	// One undo step for a real change, and NO step for a no-op: a step that
+	// undoes nothing would sit on top of the edit behind it and spend the next
+	// undo (the rule in ControlNoteShared.h).
+	if (clip != nullptr && changes) { clip->addJournalCheckPoint(); }
+}
+
+void markProjectEdited(bool changed)
+{
+	// The undo step and the dirty flag answer the same question, so they are decided
+	// in the same place: a note edit that moved something is unsaved work the user has
+	// to be asked about before the project goes away (rule in ControlNoteShared.h).
+	if (!changed) { return; }
+	if (Song* song = Engine::getSong()) { song->setModified(); }
 }
 
 } // namespace control

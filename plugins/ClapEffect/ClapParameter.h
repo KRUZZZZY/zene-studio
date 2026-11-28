@@ -29,10 +29,13 @@
 #include <functional>
 #include <vector>
 
+#include <QDomDocument>
+#include <QDomElement>
 #include <QString>
 
 #include "AutomatableModel.h"
 #include "ClapParamDescriptor.h"
+#include "PluginGestureHistory.h"
 
 namespace lmms
 {
@@ -71,9 +74,16 @@ public:
 
 	QString displayValue(const float value) const override;
 
+	//! GUI thread, each poll: what the plug-in reported, one undo step per gesture (Q050-214).
+	void pullFromPlugin(const PluginParamGesture::Edits& edits, float tolerance)
+	{
+		m_gestureHistory.pull(*this, edits, tolerance);
+	}
+
 private:
 	ClapParamDescriptor m_descriptor;
 	DisplayFormatter m_formatter;
+	PluginGestureHistory m_gestureHistory;
 };
 
 /**
@@ -83,10 +93,12 @@ private:
  * sync() builds them, and after the plug-in rescanned its parameters (HostedPlugin::paramsRevision
  * moved) brings them in step: a parameter that is still there keeps its model, with its name, range
  * and flags refreshed, so automation, controllers, macros and modulators stay connected to it; a new
- * parameter gets a model; a removed one's model is deleted, under the engine's change guard, since the
- * audio thread may be automating it. A model's value is the parameter's plain value: a change is
- * written to the host's lock-free snapshot, except the host's own (pullValues). GUI thread, except the
- * write of a changed value, which runs on the thread that changed the model.
+ * parameter gets a model; a removed one's model is deleted. The whole update - the range refresh, the
+ * publication of the new list and the deletion - is ONE engine-change-guarded operation: the audio
+ * thread may be automating a kept model, and a reader of models() may walk a removed model otherwise.
+ * A model's value is the parameter's plain value: a change is written to the host's lock-free
+ * snapshot, except the host's own (pullValues). GUI thread, except the write of a changed value, which
+ * runs on the thread that changed the model.
  */
 class ClapParamModelList
 {
@@ -101,11 +113,19 @@ public:
 	//! The plug-in's values into the models, not echoed back: each further from the model's than
 	//! @a tolerance of its range (0: every value that differs).
 	void pullValues(float tolerance);
+	//! stress-4 (b): the host's value of every writable parameter, as `<parameters>` under @a element - saved
+	//! beside the plug-in's own state, which does not always carry what the host set.
+	void saveValues(QDomDocument& doc, QDomElement& element) const;
+	//! After the plug-in restored its state: each writable parameter saved by saveValues() whose value the
+	//! plug-in did not bring back is set to the saved one (sent to the plug-in on its next block). A
+	//! read-only or unknown one, or one the plug-in already restored, is left alone. True when it set any.
+	auto restoreValues(const QDomElement& element) -> bool;
 
 private:
 	auto create(const ClapParamDescriptor& descriptor) -> ClapParamModel*;
-	//! Deletes the models not in @a kept.
-	void removeAllBut(const std::vector<ClapParamModel*>& kept);
+	//! Deletes the models of @a models that @a kept does not hold. sync() calls this with the engine's change
+	//! guard held, so a model the render thread may be automating is not destroyed under it.
+	void removeAllBut(const std::vector<ClapParamModel*>& models, const std::vector<ClapParamModel*>& kept);
 
 	clap::HostedPlugin* m_plugin;
 	Model* m_parent;

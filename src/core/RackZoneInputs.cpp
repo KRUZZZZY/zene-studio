@@ -25,6 +25,7 @@
 #include "RackZoneInputs.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "SampleBuffer.h"
 
@@ -111,8 +112,16 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 	for (RackZoneVoice& voice : m_voices)
 	{
 		if (voice.owner.load(std::memory_order_acquire) != note.id) { continue; }
-		// A pooled play handle reused for a new note has played fewer frames than its voice last saw.
-		if (note.framesPlayed < voice.lastFramesPlayed) { voice.restart(); }
+		// The handle pointer alone cannot tell a continuing note from a pooled handle reused for a new note:
+		// the reused handle keeps the same pointer, and tempo resize rescales and truncates its frame count,
+		// so a continuing note can report a smaller frame count next period. The generation the handle carries
+		// on construction and on every reuse is the stable identity: a changed generation is a new note and
+		// restarts the voice; an unchanged one resumes where the voice left off.
+		if (note.generation != voice.lastGeneration)
+		{
+			voice.restart();
+			voice.lastGeneration = note.generation;
+		}
 		return &voice;
 	}
 	for (RackZoneVoice& voice : m_voices)
@@ -121,6 +130,7 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 		if (voice.owner.compare_exchange_strong(expected, note.id, std::memory_order_acq_rel))
 		{
 			voice.restart();
+			voice.lastGeneration = note.generation;
 			return &voice;
 		}
 	}
@@ -130,12 +140,18 @@ auto RackZoneInputs::voiceFor(const RackZoneNote& note) -> RackZoneVoice*
 auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool
 {
 	if (!active() || note.id == nullptr || sample.empty()) { return false; }
+	// A voice advances by the note's pitch over the sample's own rate, so only a finite positive step can play:
+	// zero - pitch 0, the frequency of a key an active session tuning table or the microtuner does not map, or
+	// a sample that reports no rate - would hold one source frame for the whole note and never end, and a
+	// negative or non-finite one makes the frame index the voice converts from its position undefined. Such a
+	// note is silence: it is not voiced, so it holds no voice of the pool either.
+	const double step = note.pitch * static_cast<double>(sample.sampleRate()) / static_cast<double>(m_outputRate);
+	if (!std::isfinite(step) || step <= 0.0) { return false; }
 	RackZoneVoice* voice = voiceFor(note);
 	if (voice == nullptr) { return false; }
 	voice->touched.store(m_period.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	voice->lastFramesPlayed = note.framesPlayed;
 	const f_cnt_t start = std::clamp<f_cnt_t>(note.startOffset, 0, m_frames);
-	const double step = note.pitch * static_cast<double>(sample.sampleRate()) / static_cast<double>(m_outputRate);
 	voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released);
 	return true;
 }

@@ -83,7 +83,10 @@ plus the four licence files. Not taken: LinkAudio, Link's tests and examples,
 `asio/ssl`, `asio/experimental`, `asio/ts`. **Every file is byte-identical to
 upstream**: `MANIFEST.tsv` records each file's git blob sha, which equals the
 blob `git ls-tree` reports at the pinned commit (the verify loop is in
-`README.lmms`). Local modifications: none.
+`README.lmms`). The deliberate local modifications are listed there and in
+`tests/upstream-modifications.txt` (the ESP32 port's error handling, and the asio
+`Context`'s stop from its own worker, new-p10-26); every other file is
+byte-identical.
 
 **The name.** In the interface the feature is called **Ableton Link**, in full,
 with its Enabled/Disabled state, as Ableton's Link guidelines (the PDF in the
@@ -280,6 +283,11 @@ true in general across machines, which is precisely the class of thing Link's ow
 protocol spends its handshake on. `link.get_state` carries the assumption in
 `interop.clock` so no reader has to find it here.
 
+On receipt, the sender timestamp must be no later than the receiver's monotone
+clock and no more than `PeerTimeoutMs` (1,500 ms) old. Older announcements are
+discarded before they refresh peer liveness or affect the adopted phase; this
+prevents an integral but stale timestamp from counting most of local uptime as
+network transit.
 
 ## 5. What is NOT here (each is a limitation, not an omission)
 
@@ -305,7 +313,7 @@ protocol spends its handshake on. `link.get_state` carries the assumption in
 7. **Not built for a MinGW cross build** (§1) - that build gets the fallback.
    The Linux build is the one verified here; the Windows (MSVC, MSYS2 clang) and
    macOS builds compile the same vendored sources but were not built in this lane.
-8. **No LinkAudio** (Link 4's audio sharing) - not vendored.
+8. **No Ableton LinkAudio** (Link 4's audio sharing) - not vendored. Zene-to-Zene audio is a separate stream of our own, `link.audio_*`, which is not transport sync: docs/LINK-AUDIO.md.
 9. **Start/stop is not shared during an export render** (an offline render is
    not a transport start).
 

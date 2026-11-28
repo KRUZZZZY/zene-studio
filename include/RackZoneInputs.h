@@ -27,6 +27,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -47,6 +48,7 @@ struct RackZoneNote
 	int key = 0;                //!< the engine key the note plays
 	int velocity = 0;           //!< the note's volume, 0..200 (the zones' velocity space)
 	f_cnt_t framesPlayed = 0;   //!< frames the note has played, this period's included
+	std::uint64_t generation = 0;  //!< the note instance's generation (NotePlayHandle::generation)
 	f_cnt_t startOffset = 0;    //!< frames of this period before the note starts (its first period only)
 	double pitch = 1.0;         //!< the note's frequency over DefaultBaseFreq (the track's base note sounds 1.0)
 	float gain = 1.0f;          //!< the velocity as a level (volume / DefaultVolume)
@@ -64,12 +66,15 @@ struct RackZoneVoice
 	std::atomic<const void*> owner{nullptr};  //!< the note playing it; nullptr when free
 	std::atomic<unsigned> touched{0};         //!< the inputs' period it last played in
 	double position = 0.0;                    //!< the source frame it reads next
-	f_cnt_t lastFramesPlayed = 0;             //!< its note's frame count last period (a reused handle restarts)
+	std::uint64_t lastGeneration = 0;         //!< the generation the voice last voiced (a new one restarts it)
+	f_cnt_t lastFramesPlayed = 0;             //!< kept so the prior framesPlayed heuristic still compiles if reverted
 	float fade = 1.0f;
 	bool ended = false;
 
 	void restart();
 	//! Adds @a frames of @a sample into @a dst at @a step source frames per frame and @a gain; false once ended.
+	//! @a step is a finite positive number of the sample's own frames per output frame (playVoice voices no
+	//! note whose step is anything else, and a zero step would hold one source frame for the whole note).
 	bool render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t frames, double step, float gain, bool released);
 };
 
@@ -116,7 +121,9 @@ public:
 	auto routes(int chain) const -> bool;
 	//! Adds @a block (frames() frames) to @a chain's input.
 	void deliver(int chain, const SampleFrame* block);
-	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it.
+	//! Adds @a note's voice of @a sample to @a dst (frames() frames); false when no voice is free for it, or
+	//! when the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
+	//! its voice is silence: it is not voiced and holds no voice).
 	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool;
 
 	// --- audio: the worker that renders the rack ---

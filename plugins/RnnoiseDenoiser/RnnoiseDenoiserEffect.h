@@ -31,6 +31,10 @@
 // Forward declaration of RNNoise's opaque state type (global C typedef)
 struct DenoiseState;
 
+#ifdef LMMS_TESTING
+class RnnoiseDenoiserEffectTest;
+#endif
+
 namespace lmms
 {
 
@@ -48,23 +52,23 @@ public:
 		return &m_controls;
 	}
 
-	//! A sample's denoised value comes out once its 480-sample frame is complete: 479 frames later. The
-	//! dry path is delayed to match, so the chain can compensate the whole effect (round 6).
-	int latencyFrames() const override
-	{
-		return RNNOISE_FRAME_SIZE - 1;
-	}
+	//! RNNoise is active only when the engine processes audio at its required 48 kHz rate.
+	int latencyFrames() const override;
 
 private:
 	RnnoiseDenoiserControls m_controls;
 
-	// Opaque RNNoise denoise state pointer
+	// Opaque RNNoise denoise state pointer for the left channel
 	struct DenoiseState* m_rnnoiseState;
 
-	// RNNoise processes exactly 480-sample frames (10 ms at 48 kHz)
+	// Opaque RNNoise denoise state pointer for the right channel
+	struct DenoiseState* m_rnnoiseStateRight;
+
+	// RNNoise expects exactly 480 samples for each 10 ms frame at 48 kHz.
+	static constexpr int RNNOISE_SAMPLE_RATE = 48000;
 	static constexpr int RNNOISE_FRAME_SIZE = 480;
 
-	// Input accumulation buffer (mono)
+	// Left input accumulation buffer
 	float m_inputBuf[RNNOISE_FRAME_SIZE] = {};
 	int m_inputCount;
 
@@ -72,13 +76,21 @@ private:
 	// the denoised sample of the same position, so wet and dry stay aligned
 	SampleFrame m_dryBuf[RNNOISE_FRAME_SIZE] = {};
 
-	// Output buffer for the last processed frame
+	// Left output buffer for the last processed frame
 	float m_outputBuf[RNNOISE_FRAME_SIZE] = {};
 	int m_outputPos;
 	bool m_hasOutput;
 
+	// Right input and output buffers
+	float m_inputBufRight[RNNOISE_FRAME_SIZE] = {};
+	float m_outputBufRight[RNNOISE_FRAME_SIZE] = {};
+
 	friend class RnnoiseDenoiserControls;
 	friend class gui::RnnoiseDenoiserControlDialog;
+#ifdef LMMS_TESTING
+	// The missing-state regression discards the RNNoise state to reach the path where rnnoise_create() failed.
+	friend class ::RnnoiseDenoiserEffectTest;
+#endif
 };
 
 } // namespace lmms
