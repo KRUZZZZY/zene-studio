@@ -6250,3 +6250,5 @@ plugins/MidiImport/MidiImport.cpp	Q050-517 (2026-11-28): readSMF builds its QPro
 .github/workflows/build.yml	Q050-517 (2026-11-28): the linux-x86_64 job gains one step after ctest, "Serve-mode control suite" (python3 tests/serve-mode-suite.py build): the control-socket suite rerun against zene --engine. No existing step changes.
 src/core/CMakeLists.txt	Q050-518 (2026-11-28): registers core/ControlDeferred.cpp and core/ControlRenderJob.cpp.
 tests/CMakeLists.txt	Q050-518 (2026-11-28): registers src/core/ControlDeferredTest.cpp and the ControlConcurrentLongCommands socket test (POSIX, RUN_SERIAL).
+tests/CMakeLists.txt	Q050-519 (2026-11-28): registers src/core/ControlTransportFrameTest.cpp and the ControlMetersFrame socket test (RUN_SERIAL).
+README.md	Q050-519 (2026-11-28): the canary figure, 939 -> 940 ids (mixer.meters).

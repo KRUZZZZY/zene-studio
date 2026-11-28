@@ -366,6 +366,7 @@ include/ControlTrackCreation.h
 include/ControlTrackRole.h
 include/ControlTrackRoleLinks.h
 include/ControlTrackRouting.h
+include/ControlTransportFrame.h
 include/ControlUndoCoalescing.h
 include/ControlVocabulary.h
 include/ControlWarpSupport.h
@@ -2993,6 +2994,7 @@ tests/src/core/ControlSuccessPathsTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlTempoMapCommandsTest.cpp
 tests/src/core/ControlTrackRouteNoSongTest.cpp
+tests/src/core/ControlTransportFrameTest.cpp
 tests/src/core/ControlVcaCommandsTest.cpp
 tests/src/core/ControlVcaEditGroupsTest.cpp
 tests/src/core/ControlVcaLockedEditsTest.cpp

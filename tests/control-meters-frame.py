@@ -66,10 +66,11 @@ def check_every_strip(context):
     frame = session.result("mixer.meters")
     listed = [c.get("channel") for c in frame.get("channels") or []]
     problems = []
-    if listed != channel_ids(session) or frame.get("count") != len(listed) or len(listed) < 3:
+    expected = channel_ids(session)
+    if (listed, frame.get("count")) != (expected, len(expected)) or len(listed) < 3:
         problems.append("mixer.meters lists %r (count %r); mixer.get_state lists %r"
-                        % (listed, frame.get("count"), channel_ids(session)))
-    incomplete = [c.get("channel") for c in frame.get("channels") or [] if any(key not in c for key in READINGS)]
+                        % (listed, frame.get("count"), expected))
+    incomplete = [c.get("channel") for c in frame.get("channels") or [] if not all(key in c for key in READINGS)]
     if incomplete:
         problems.append("channels without every reading: %r" % incomplete)
     return problems
@@ -130,15 +131,21 @@ def check_sub_tick(context):
         session.result("transport.stop")
     stopped = [session.result("mixer.meters")["transport"] for _ in range(5)]
     problems = position_problems(playing + stopped + [state])
-    positions = [frame["position"] for frame in playing]
+    problems += advance_problems([frame["position"] for frame in playing])
+    if len({frame["position"] for frame in stopped}) != 1 or any(frame["playing"] for frame in stopped):
+        problems.append("the play head moved after transport.stop: %r" % stopped)
+    return problems
+
+
+def advance_problems(positions):
+    """While playing: never backwards, at least a tick of travel, and values between ticks."""
+    problems = []
     if any(later < earlier for earlier, later in zip(positions, positions[1:])):
         problems.append("the play head went backwards while playing: %r" % positions[:12])
     if positions[-1] - positions[0] < 1.0:
         problems.append("the play head did not advance while playing: %r .. %r" % (positions[0], positions[-1]))
     if not any(position != int(position) for position in positions):
         problems.append("no read fell between two ticks: `position` only ever equals position_ticks")
-    if len({frame["position"] for frame in stopped}) != 1 or any(frame["playing"] for frame in stopped):
-        problems.append("the play head moved after transport.stop: %r" % stopped)
     return problems
 
 

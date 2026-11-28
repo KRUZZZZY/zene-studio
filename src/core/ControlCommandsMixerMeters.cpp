@@ -101,7 +101,7 @@ QJsonObject meterFrameOf(const MixerChannel* c)
 ControlResult meterFrame(const QJsonObject&)
 {
 	QJsonArray channels;
-	const Mixer* mixer = Engine::mixer();
+	Mixer* mixer = Engine::mixer();
 	for (int i = 0; i < mixer->numChannels(); ++i) { channels.append(meterFrameOf(mixer->mixerChannel(i))); }
 	return ControlResult::success({{QStringLiteral("channels"), channels},
 		{QStringLiteral("count"), static_cast<int>(channels.size())},

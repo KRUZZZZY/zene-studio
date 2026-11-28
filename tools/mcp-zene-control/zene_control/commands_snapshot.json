@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T16:30:38Z",
+  "captured_at": "2026-11-28T17:44:51Z",
   "commands": [
     {
       "args_schema": {
@@ -15138,6 +15138,22 @@
       "description": "Which frequency ranges the selected mixer 'channels' (2..16) fight over, from their audio: each channel's long-term spectrum (the unmuted audio clips on the tracks playing into it, through its strip EQ; instrument tracks are listed as unanalysed) in 24 log bands from 40 Hz to 16 kHz. A band counts for a channel within 'threshold_db' (3..40, 12) of its loudest band and above -70 dB. Each run of bands two channels share is a clash: the pair 'a'/'b', the range, and a proposed cut ('cut_db', -1..-6) on 'target' - the lower of the 'priorities' (channel id to front, middle or back; middle unless set), at equal priority the quieter channel there - with the mixer.channel_eq arguments that would make it ('strip_eq'). The same audio, EQ and priorities give the same report. Read only: it changes no EQ and records no undo step. Apply a proposal with mixer.apply_masking_proposal.",
       "group": "mixer",
       "id": "mixer.masking_report",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Every mixer channel's live meters and the play head in one read, for a front end's frame: per channel the RMS after the fader (this period), the held pre-fader peak, the latched clip light and the deepest gain reduction (dB), in mixer order (the master first); 'transport' is transport.get_state's position with its sub-tick 'position'. The per-strip settings and the VU and loudness readings stay in mixer.strip_get. Read only.",
+      "group": "mixer",
+      "id": "mixer.meters",
       "mutating": false,
       "requires": [],
       "result_schema": {
@@ -35415,6 +35431,9 @@
           "playing": {
             "type": "boolean"
           },
+          "position": {
+            "type": "number"
+          },
           "position_ticks": {
             "type": "integer"
           },
@@ -40578,23 +40597,23 @@
       }
     }
   ],
-  "count": 939,
+  "count": 940,
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 36865232,
-    "binary_sha256": "7ae5e446a25a7af5b8244fc96c801e97d28437be1c2e3fbeede796f51365623c",
+    "binary_bytes": 36873704,
+    "binary_sha256": "3fc3bf95ec0506eeb7a53a56b5e7a076f0a250f6eda34d293330c99baa2db292",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-43xf8lcm/zene.sock",
-    "version": "0.4.0-alpha.8791+d8ef0f1"
+    "source_socket": "/tmp/zctl-run-xd0a2aq6/zene.sock",
+    "version": "0.4.0-alpha.8799+7a1b2a6"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 939,
-    "ids_sha256": "68cf5843be367f2f0719e7a19d506f950af2998de1474bafb388d479f2e3a155"
+    "id_count": 940,
+    "ids_sha256": "64b3444dea0f718bd79085e5726554abb1807a643d7ba5999c681e3694d71733"
   }
 }
