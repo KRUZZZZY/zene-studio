@@ -25,7 +25,7 @@ target never exported the Abseil include root:
   white-box sfizz test carries the Abseil root itself: `tests/CMakeLists.txt:2433-2442` (six tests),
   `:2444-2452` (`SfzPlayerTest`, the earlier cluster `ci-d2bfae2f2ab57bfb` fix), `:2608-2610`
   (`SfzSimdHelperAlignmentTest`), `:2611-2618` (`SfzFilterEqDescriptionTest`). `FilterPoolTest` was the one
-  consumer that did not, and `sgrep`-checked: it is the only test source that includes `sfizz/BufferPool.h` or
+  consumer that did not, and a content search confirms: it is the only test source that includes `sfizz/BufferPool.h` or
   `sfizz/Config.h`.
 
 Why only linux-arm64: hosts with a system Abseil picked its headers up through the compiler's default search
@@ -185,6 +185,9 @@ No audio-path code, undo step, control command or GUI entry point is touched by 
   baseline listings into `~/.local/share/zene-bunny-fix/qwen/gate-baselines/`, which is mounted read-only in
   this lane, and its cache refresh needs a `git checkout --detach` that the lane guard refuses. That affects
   every lane, not this fix; the two halves were run unmodified instead (table above).
-- The cached baseline tree `.../qwen/gate-baselines/tree` carries 250 stale working-tree differences, all
-  `docs/` files deleted or edited by earlier runs. Harmless for the C/C++ ratchets, but it means that tree is
-  not reproducible from a clean checkout.
+- The cached baseline tree `.../qwen/gate-baselines/tree` is a dirty checkout: 147 modified and 103 deleted
+  paths (docs/, data/manual/, and also include/, src/, plugins/, tests/), and it is read-only, so it cannot be
+  cleaned up or re-checked-out from this lane. It does not weaken the two ratchet rows above: neither gate
+  reports any item in the branch's changed files, in the worktree or in that tree (0 mentions of
+  `FilterPoolTest` or `SfzPlayer/CMakeLists.txt` in all four ratchet logs), so `no new item in your files`
+  holds without relying on the baseline listing.
