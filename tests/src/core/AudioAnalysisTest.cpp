@@ -245,12 +245,16 @@ private slots:
 	void rejectsShortCosineSumWindows()
 	{
 		constexpr FFTWindow windows[] = {FFTWindow::BlackmanHarris, FFTWindow::Hamming, FFTWindow::Hanning};
-		float sample = 1.0f;
+		float samples[2] = {1.0f, 1.0f};
 		for (const FFTWindow window : windows)
 		{
-			QCOMPARE(precomputeWindow(&sample, 0, window), -1);
-			QCOMPARE(precomputeWindow(&sample, 1, window), -1);
+			QCOMPARE(precomputeWindow(samples, 0, window), -1);
+			QCOMPARE(precomputeWindow(samples, 1, window), -1);
 		}
+		// a two-sample Hann window is {0, 0}, so its sum is rounding noise, not a gain
+		QCOMPARE(precomputeWindow(samples, 2, FFTWindow::Hanning), -1);
+		QVERIFY(std::isfinite(samples[0]) && std::isfinite(samples[1]));
+		QCOMPARE(precomputeWindow(samples, 2, FFTWindow::Hamming), 0);
 	}
 
 	void aNoteStartsNearItsAudioOnset()
