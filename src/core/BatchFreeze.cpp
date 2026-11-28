@@ -97,11 +97,6 @@ QString staleReason(const BatchFreezeJob& job)
 	return QString();
 }
 
-void rollbackOutputs(BatchFreezeJob& job)
-{
-	for (BatchFreezeTarget& target : job.targets) { BounceInPlace::rollbackPreparedOutput(&target.prepared); }
-}
-
 //! Every staged take moved to its output path (a previous file kept aside); on a failure the installed ones go back.
 bool installOutputs(BatchFreezeJob& job, QString* error)
 {
@@ -109,7 +104,7 @@ bool installOutputs(BatchFreezeJob& job, QString* error)
 	{
 		if (!BounceInPlace::installPreparedOutput(&target.prepared, error))
 		{
-			rollbackOutputs(job);
+			BounceInPlace::appendReason(error, BatchFreeze::rollbackOutputs(job));
 			return false;
 		}
 	}
@@ -160,6 +155,18 @@ void recordEdit(const BatchFreezeJob& job, quint64 step)
 }
 
 } // namespace
+
+QString BatchFreeze::rollbackOutputs(BatchFreezeJob& job)
+{
+	QStringList failures;
+	for (BatchFreezeTarget& target : job.targets)
+	{
+		QString reason;
+		BounceInPlace::rollbackPreparedOutput(&target.prepared, &reason);
+		if (!reason.isEmpty()) { failures << QStringLiteral("trk-%1: %2").arg(target.trackId).arg(reason); }
+	}
+	return failures.join(QStringLiteral("; "));
+}
 
 BatchFreeze& BatchFreeze::instance()
 {
@@ -390,7 +397,7 @@ bool BatchFreeze::applyAll(BatchFreezeJob& job, QString* error)
 	{
 		// The one merged step holds every checkpoint taken so far: undoing it thaws them all.
 		if (recorded && journal->canUndo()) { journal->undo(); }
-		rollbackOutputs(job);
+		BounceInPlace::appendReason(error, BatchFreeze::rollbackOutputs(job));
 		return false;
 	}
 	for (BatchFreezeTarget& target : job.targets) { BounceInPlace::commitPreparedOutput(&target.prepared); }

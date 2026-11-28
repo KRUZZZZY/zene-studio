@@ -152,6 +152,9 @@ set(LMMS_TESTS
 	# reachable from a test): a range copied to another file, and the refusal
 	# that keeps a self-trim from truncating the file it is reading.
 	src/core/BounceInPlaceTest.cpp
+	# Cluster new-p14-421: what a bounce's callers report when the previous output cannot be put back -
+	# freeze.tracks collects `trk-<id>: <reason>` per failed target, the queued bounce names the backup.
+	src/core/BounceOutputsTest.cpp
 	# Default bounce paths must keep separate unsaved projects from replacing each other's files.
 	src/core/ControlBounceSupportTest.cpp
 	# The single-track arm (track.set_arm) and its batch sibling: the capture writes a take
