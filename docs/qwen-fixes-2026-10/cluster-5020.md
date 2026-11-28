@@ -257,6 +257,26 @@ box: `lizard` is not installed):
 | file-length | `bash tests/file-length-gate.sh --check` | `gate2-file-length.log` | 0 — "PASS (check mode: no regressions)" |
 | complexity | `bash tests/complexity-gate.sh --check` | `gate2-complexity.log` | 2 — "lizard is not installed — run: pip install lizard" |
 
+Round 2, same two invocations, same result: canonical `logs/gate-9-canonical.log` **EXIT=1** with
+the identical refusal ("bunny-guard: 'git -C .../qwen/gate-baselines/tree checkout -q --detach
+23cd3568d9a36b...' is not allowed", then "CalledProcessError ... returned non-zero exit status
+97"); the writable copy `logs/gate-10-wrapper.log` **EXIT=0**:
+
+```
+feature-check kads-5020 (base 23cd3568d, 10 changed files; ...)
+  PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace
+  PASS  no-tautology / doc-figures
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+and the eight gates run by hand in round 2 (`fork-sources` `gate-11-fork-sources.log` 0,
+`all-sources` `gate-12-all-sources.log` 0, `no-upstream` `gate-13-no-upstream.log` 0, `namespace`
+`gate-14-check-namespace.log` 0, `no-tautology` `gate-15-no-tautology.log` 0, `doc-figures`
+`gate-16-doc-figures.log` 0, `file-length --check` `gate-17-file-length.log` 0, `complexity
+--check` `gate-18-complexity.log` **2** - `lizard is not installed`).
+
 The new function `boundRecord` has 3 branches (CCN 4 by hand count), under the gate's limit of 10,
 and no file of this change is over 500 code lines (`src/core/ControlTransactions.cpp` is 271 lines;
 the new test is 272).
