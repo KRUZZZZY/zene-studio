@@ -137,8 +137,23 @@ void LcdFloatSpinBox::updateSize()
 
 void LcdFloatSpinBox::update()
 {
-	const int digitValue = fastPow10f(m_fractionDisplay.numDigits());
+	// The fraction's scale is 10^digits; fastPow10f() returns a float, so only ten powers of ten
+	// fit the int it needs. A field made with more than that cannot show a number at all.
+	constexpr int maxFractionDigits = 9;
+	const int digits = m_fractionDisplay.numDigits();
 	float value = model()->value();
+	if (!LcdWidget::canShowAsInteger(value) || digits < 0 || digits > maxFractionDigits)
+	{
+		// No int cast is defined for NaN, an infinity or a value past the int range, and a model
+		// can hold all three (fittedValue() clamps with std::clamp, which passes NaN through,
+		// src/core/AutomatableModel.cpp:639). Both halves show the no-number text instead of a
+		// number made of that undefined conversion (cluster new-p16-99).
+		m_wholeDisplay.setValueUnavailable();
+		m_fractionDisplay.setValueUnavailable();
+		QWidget::update();
+		return;
+	}
+	const int digitValue = static_cast<int>(fastPow10f(digits));
 	int fraction = std::abs(std::round((value - static_cast<int>(value)) * digitValue));
 	if (fraction == digitValue)
 	{

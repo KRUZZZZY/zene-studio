@@ -49,6 +49,13 @@ public:
 
 	void setValue(int value);
 	void setValue(float value);
+	//! Whether an int cast of @a value is defined and can be shown: it is finite and inside the int
+	//! range. A model can hold NaN, an infinity or a number past that range - fittedValue() clamps
+	//! with std::clamp, which passes NaN through (src/core/AutomatableModel.cpp:639).
+	static bool canShowAsInteger(float value);
+	//! Paint the no-number text instead of a number: what the field shows for a value it cannot
+	//! show (cluster new-p16-99).
+	void setValueUnavailable();
 	void setLabel(const QString& label);
 
 #ifdef LMMS_TESTING
