@@ -148,9 +148,10 @@ proof.
   a NaN through `readExtraSource`'s `*valid` (`ControlModulationSupport.cpp:302`, `:309`).
 - No collateral damage: no product file changed, so no project, saved data, limit or caller behaves
   differently; the new assertions only re-state refusals that were already there, and both inclusive
-  depth endpoints still bind (existing `targetSetEnforcesDocumentedDepthRange` passes in
-  `test-10-family-final.log`). Nothing runs on the audio thread, no undo step or control command was
-  added or changed, no `src/gui` file was touched.
+  depth endpoints still bind (`targetSetEnforcesDocumentedDepthRange` and `depthAndRateKeepTheirPromises`
+  PASS in `test-11-siblings.log` EXIT=0; the whole 7-binary family EXIT=0 in `test-10-family-final.log`).
+  Nothing runs on the audio thread, no undo step or control command was added or changed, no `src/gui`
+  file was touched.
 - ALREADY-FIXED evidence: `src/core/ControlCommandsModulatorRoutes.cpp:239` and
   `src/core/ControlCommandsModulatorVoices.cpp:216` (`std::isfinite(depth)`, commit 0a0e3a5cfc),
   `src/core/ModulationLayer.cpp:406` and `:417` (NaN-rejecting rate/phase checks, commit 052c8bcc14,
