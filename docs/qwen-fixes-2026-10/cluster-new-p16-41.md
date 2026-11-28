@@ -141,12 +141,9 @@ version (`git rev-parse 3f0657056d:<file>` and `git hash-object <tree copy>` bot
 f815d2410ce200d5a079cc89ed7666789d167f15), which is the only changed file the listing can affect.
 
 ```text
-FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 -c "import sys, pathlib; \
-  sys.path.insert(0, '/home/kruzzzzy/.local/share/zene-bunny-fix/qwen'); import feature_check as fc; \
-  fc.CACHE = pathlib.Path('/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-41.r2/tmp/feature-check-cache/gate-baselines'); \
-  sys.argv = ['feature_check.py', '<worktree>']; sys.exit(fc.main())"      gate-2-redirected-cache.log
+FEATURE_CHECK_LOG_DIR=/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-41.r2/logs/feature-check python3 -c "import sys, pathlib; sys.path.insert(0, '/home/kruzzzzy/.local/share/zene-bunny-fix/qwen'); import feature_check as fc; fc.CACHE = pathlib.Path('/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-41.r2/logs/feature-check-cache/gate-baselines'); sys.argv = ['feature_check.py', '<worktree>']; sys.exit(fc.main())"   gate-3-redirected-cache-logs-folder.log
 
-feature-check kads-new-p16-41 (base 3f0657056, 3 changed files)
+feature-check kads-new-p16-41 (base 3f0657056, 2 changed files)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -159,12 +156,17 @@ RESULT: PASS
 EXIT=0
 ```
 
+The seeded cache file is `logs/feature-check-cache/gate-baselines/3f0657056de962e76055dc1353eeaae9e44bdb69.json`
+with `{"complexity": [], "file-length": []}`, kept in the log folder so the command above replays as it
+stands.
+
 `lizard` is still not installed on this box, so `tests/complexity-gate.sh --check` exits 2 and emits no
 `REGRESSION:` lines anywhere; the complexity row is therefore vacuous. By hand, the four functions I
 added have CCN 1 (`refusedNaN`), 8 (`nonFiniteSourceIsRefused`), 7 (`nonFiniteDepthIsRefused`) and 8
 (`nonFiniteInstrumentDepthIsRefused`) - one branch per `QVERIFY`/`QCOMPARE`/`QVERIFY2`, no other
 conditional - all within CCN <= 10. `tests/file-length-gate.sh --check` runs for real and this test file
-is not over the limit (`gate-2-redirected-cache.log`'s file-length row and the base-tree run above).
+is not over the limit (`gate-3-redirected-cache-logs-folder.log`'s file-length row and the base-tree run
+above).
 
 Registration: no new product file and no inherited file changed - only the existing fork test file
 (`tests/src/core/ControlModulatorCommandsTest.cpp`, already in `tests/fork-sources.txt` and
