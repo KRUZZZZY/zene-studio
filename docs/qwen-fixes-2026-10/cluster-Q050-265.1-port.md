@@ -57,8 +57,9 @@ APPLY_EXIT=0
 * `tests/CMakeLists.txt`, `tests/all-sources.txt`, `data/manual/index.html` - re-applied into the moved
   files; the train's own additions are intact (the manual still carries both sections).
 
-**Proof the port is the accepted tree and nothing else.** The merge result above is a tree object; the
-ported working tree differs from it in exactly the conflicted registration list:
+**Proof the port is the accepted tree and nothing else.** The merge result above is a tree object; at the
+port step - before this report and its record were added - the ported working tree differed from it in
+exactly the conflicted registration list:
 
 ```
 $ git diff 141faa47b713a1c0cb70eb7659956163f91b9090 --stat
