@@ -157,8 +157,12 @@ an int.
   cache, described above; the equivalent run of the same script from a writable
   `ROOT` is `feature-check-1.log`, `EXIT=0`, `RESULT: PASS`. `submit_check.py`'s
   own `gates (feature_check.py)` row runs the shared script and therefore fails
-  with the same guard output, before and after the commit; the row's detail is in
-  `submit-check-1.log` / `submit-check-2.log`. I could not remove that blocker
+  with the same guard output, before and after the commit. The final post-commit
+  run is `submit-check-3.log`: `PASS commits on the branch`, `PASS working tree
+  clean`, `PASS report`, `PASS tests added or changed`, `FAIL gates
+  (feature_check.py)` - `RESULT: FAIL - 1 item(s) to fix before submitting` - and
+  the gate detail is the same `git ... checkout ... --detach ...` line refused with
+  `exit status 97` from `feature-check-shared.log`. I could not remove that blocker
   from inside this lane: the cache directory is mounted read-only for the session
   (`OSError: [Errno 30] Read-only file system`) and `git checkout --detach` in the
   cache worktree is refused by the guard (exit 97).
