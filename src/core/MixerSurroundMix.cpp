@@ -44,7 +44,9 @@
 #include "HardwareOutputBus.h"
 #include "Mixer.h"
 #include "MixerListen.h"
+#include "MixerOptions.h"
 #include "MixerSendPan.h"
+#include "MixerStrip.h"
 #include "MixerSurround.h"
 #include "SampleFrame.h"
 #include "Song.h"
@@ -177,6 +179,21 @@ float balanceFor(Role role, float left, float right)
 	case Role::Rrs: return right;
 	default: return 1.f;
 	}
+}
+
+//! The pan law the side channels take: the project's, for a balance-mode channel (the stereo pair's own
+//! rule, MixerStrip.cpp applyPanMode); Dual and Width place the pair by their own stage, so the sides keep the balance.
+PanLaw sidePanLaw(const MixerChannel& channel)
+{
+	const auto mode = static_cast<mixerstrip::PanMode>(channel.m_panModeModel.value());
+	return mode == mixerstrip::PanMode::Balance ? MixerOptions::instance().panLaw() : PanLaw::Balance;
+}
+
+//! The left and right gains of @a pan for the side channels under @a law (balance: the classic stage).
+void sideGains(PanLaw law, float pan, float* left, float* right)
+{
+	if (law == PanLaw::Balance) { balanceGains(pan, left, right); }
+	else { MixerOptions::gains(law, pan, left, right); }
 }
 
 //! Whether the master's side channels play on the device: not in an export, its main output a pair with
@@ -344,7 +361,8 @@ void processChannel(MixerChannel& channel, f_cnt_t frames)
 	const float pan = channel.m_panModel.value();
 	float left = 1.f;
 	float right = 1.f;
-	if (panBuffer == nullptr) { balanceGains(pan, &left, &right); }
+	const PanLaw law = sidePanLaw(channel);
+	if (panBuffer == nullptr) { sideGains(law, pan, &left, &right); }
 	const f_cnt_t n = std::min(frames, s.frames());
 	for (int c = 2; c < channelCount(s.format()); ++c)
 	{
@@ -354,7 +372,7 @@ void processChannel(MixerChannel& channel, f_cnt_t frames)
 		{
 			for (f_cnt_t f = 0; f < n; ++f)
 			{
-				balanceGains(panBuffer->values()[f], &left, &right);
+				sideGains(law, panBuffer->values()[f], &left, &right);
 				plane[f] *= gain * balanceFor(role, left, right);
 			}
 			continue;
