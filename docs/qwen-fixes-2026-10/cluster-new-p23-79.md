@@ -140,6 +140,24 @@ Result (`feature-check-2-local.log`), `FEATURE_CHECK_LOCAL_EXIT=0`:
 RESULT: PASS
 ```
 
+After the commit (`53566fd20b`) the same lane copy was rerun — `feature-check-3-postcommit.log`,
+`FEATURE_CHECK_POST_EXIT=0`, 4 changed files, the same eight PASS rows and `RESULT: PASS`.
+
+The shared cache path is read-only for this lane, which is why no cache could be written there:
+
+```
+$ findmnt -T /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines
+/home/kruzzzzy/.local/share/zene-bunny-fix btrfs ro,nosuid,nodev,noatime,compress=zstd:1,ssd,discard=async…
+$ touch …/qwen/gate-baselines/probe-write ; echo TOUCH_EXIT=$?
+touch: cannot touch '…/probe-write': Read-only file system
+TOUCH_EXIT=1
+```
+
+`submit_check.py` runs the same shared `feature_check.py`, so its gate row reports
+`FAIL gates (feature_check.py)` for exactly this reason (`submit-check-1.log`); every other row of that check passes.
+I could not repair it from inside the lane without writing to the read-only mount or bypassing the git guard, and I
+did neither.
+
 Two honest caveats on that table: the complexity gate measures nothing on this box (`complexity-gate: lizard is not
 installed`, exit 2, the same at the base), so its row is vacuous on both sides; the file-length gate lists the same
 four pre-existing files as at the base (`src/core/ScriptBindings.cpp`, `src/core/ScriptEngine.cpp`,
@@ -175,6 +193,13 @@ test file is registered in `tests/upstream-modifications.txt` with its reason, i
   nothing about entry size limits, ZIP64 counts or deviation tolerance changed.
 - **No audio-thread, undo or command change.** This is container-reading code with no process/render path, no undo
   transaction and no control command; `ControlCommandsSnapshot` is untouched (no command file changed).
+
+- **The pre-submit check's one FAIL is the lane environment, not this branch.** `submit_check.py` invokes the shared
+  `feature_check.py`, whose base-listing step needs `git checkout --detach` in `qwen/gate-baselines/tree` (refused by
+  the lane guard, exit 97) or a writable `qwen/gate-baselines` (the whole `zene-bunny-fix` subvolume is mounted
+  `ro`, `touch` exit 1). The identical gate logic with a writable cache and the base listing replayed from
+  `git archive` passes all eight rows both before and after the commit (`feature-check-2-local.log`,
+  `feature-check-3-postcommit.log`, both `RESULT: PASS`, exit 0). Every other row of `submit-check-1.log` passes.
 
 ## Other findings (not fixed here)
 
