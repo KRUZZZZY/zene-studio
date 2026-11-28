@@ -269,6 +269,10 @@ mod imp {
         pub fn playing(&self) -> bool {
             self.shared.clock.lock().unwrap().playing
         }
+        /// The track `transport.audition_start` soloed, while an audition runs.
+        pub fn auditioning(&self) -> Option<Option<String>> {
+            self.shared.clock.lock().unwrap().audition.as_ref().map(|a| a.0.clone())
+        }
         pub fn metronome(&self) -> bool {
             self.shared.clock.lock().unwrap().metronome
         }
@@ -347,6 +351,10 @@ mod imp {
         /// a redone `track.add` re-created its track under a new id).
         pub fn redo_does_nothing(&self, on: bool) {
             self.shared.noop_redo.store(on, Ordering::SeqCst);
+        }
+        /// Steps on the fake's undo stack (`control.undo_depth`'s `depth`).
+        pub fn undo_depth(&self) -> usize {
+            self.shared.state.lock().unwrap().undo.len()
         }
         /// Replace the content library.
         pub fn set_library(&self, lib: Vec<super::library::LibEntry>) {
@@ -572,6 +580,12 @@ mod imp {
             _ => {
                 let before = st.project.clone();
                 match st.project.edit(cmd, args)? {
+                    // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
+                    // no undo step and no event.
+                    Some(r) if cmd == "note.edit" && r["edited"] == 0 => {
+                        st.project.modified = before.modified;
+                        Ok(r)
+                    }
                     Some(mut r) => {
                         let changes = photo.as_ref().map(|b| super::clips::report(b, &super::clips::photo(&st.project)));
                         if let Some(c) = &changes {

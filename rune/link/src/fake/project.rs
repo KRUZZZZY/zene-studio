@@ -357,6 +357,7 @@ impl FProject {
             "note.add" => {
                 let c = arg_str(a, "clip")?.to_string();
                 self.clip_mut(&c)?;
+                check_note_fields(a, "")?;
                 let n = self.new_note(&c, a);
                 let id = n.note_id();
                 self.notes.push(n);
@@ -365,6 +366,9 @@ impl FProject {
             "note.add_many" => {
                 let c = arg_str(a, "clip")?.to_string();
                 self.clip_mut(&c)?;
+                for (i, n) in a["notes"].as_array().into_iter().flatten().enumerate() {
+                    check_note_fields(n, &format!("notes[{i}]."))?;
+                }
                 let mut ids = Vec::new();
                 for n in a["notes"].as_array().into_iter().flatten() {
                     let n = self.new_note(&c, n);
@@ -374,9 +378,22 @@ impl FProject {
                 json!({"clip": c, "added": ids.len(), "notes": ids})
             }
             "note.edit" => {
+                // As the engine: the whole batch is checked first (a value out of range refuses it,
+                // never clamped); a batch that changes nothing answers `edited: 0` and is neither
+                // journalled nor announced (the caller sees `edited`).
                 let c = arg_str(a, "clip")?.to_string();
+                self.clip_mut(&c)?;
+                let edits: Vec<Value> = a["edits"].as_array().cloned().unwrap_or_default();
+                for (i, e) in edits.iter().enumerate() {
+                    let id = e["note"].as_str().unwrap_or("");
+                    if !self.notes.iter().any(|n| n.clip == c && n.id == id) {
+                        return Err(not_found("note", id));
+                    }
+                    check_note_fields(e, &format!("edits[{i}]."))?;
+                }
+                let before = self.notes.clone();
                 let mut edited = Vec::new();
-                for e in a["edits"].as_array().into_iter().flatten() {
+                for e in &edits {
                     let id = e["note"].as_str().unwrap_or("");
                     let n = self.notes.iter_mut().find(|n| n.clip == c && n.id == id).ok_or_else(|| not_found("note", id))?;
                     if let Some(v) = e["position"].as_i64() { n.position = v; }
@@ -384,6 +401,9 @@ impl FProject {
                     if let Some(v) = e["key"].as_i64() { n.key = v; }
                     if let Some(v) = e["velocity"].as_i64() { n.velocity = v; }
                     edited.push(id.to_string());
+                }
+                if self.notes == before {
+                    return Ok(Some(json!({"clip": c, "edited": 0, "notes": []})));
                 }
                 json!({"clip": c, "edited": edited.len(), "notes": edited})
             }
@@ -436,6 +456,18 @@ impl FProject {
         }
         Ok(Some(r))
     }
+}
+
+/// The engine's note ranges (`note.edit`'s schema): out of range is refused, never clamped.
+fn check_note_fields(e: &Value, at: &str) -> Result<(), (&'static str, String)> {
+    for (k, lo, hi) in [("key", 0, 127), ("velocity", 0, 200), ("position", 0, 1_919_808), ("length", 1, 1_919_808)] {
+        if let Some(v) = e.get(k).filter(|v| !v.is_null()) {
+            if !v.as_i64().is_some_and(|v| (lo..=hi).contains(&v)) {
+                return Err(("invalid_args", format!("{at}{k} must be a whole number in [{lo}, {hi}]")));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl FNote {

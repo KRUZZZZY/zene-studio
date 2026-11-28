@@ -167,6 +167,11 @@ impl Change {
         }
     }
 
+    /// A note edit: applied from its reply, with no reread (`ProjectStore::note_reply`).
+    pub fn is_note(&self) -> bool {
+        matches!(self, Change::NoteAdd { .. } | Change::NoteEdit { .. } | Change::NoteRemove { .. })
+    }
+
     /// Answered with a `changes` report (Q050-520): applied from the reply, never reread.
     pub fn structural(&self) -> bool {
         use Change::*;

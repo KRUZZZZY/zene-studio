@@ -29,11 +29,13 @@ pub struct Clock {
     anchor: f64,
     since: Instant,
     pub metronome: bool,
+    /// `transport.audition_start` in progress: (the track soloed, the play state to put back).
+    pub audition: Option<(Option<String>, f64, bool)>,
 }
 
 impl Default for Clock {
     fn default() -> Self {
-        Clock { playing: false, start: 0.0, anchor: 0.0, since: Instant::now(), metronome: false }
+        Clock { playing: false, start: 0.0, anchor: 0.0, since: Instant::now(), metronome: false, audition: None }
     }
 }
 
@@ -106,6 +108,32 @@ pub fn handle<S>(no_meters: bool, clock: &Mutex<Clock>, state: &Mutex<S>, projec
             c.start = t as f64;
             c.since = Instant::now();
             json!({"position_ticks": t})
+        }
+        // As the engine: play from a position with every other track silenced; stop puts the
+        // transport and the play position back. Session state, never journalled (nothing is heard
+        // from the fake).
+        "transport.audition_start" => {
+            let Some(t) = args["position"].as_i64().filter(|t| *t >= 0) else {
+                return Some(Err(("invalid_args", "args: missing required property 'position'".into())));
+            };
+            let track = args["track"].as_str().map(String::from);
+            if c.audition.is_none() {
+                c.audition = Some((track.clone(), c.anchor, c.playing));
+            }
+            c.anchor = t as f64;
+            c.start = t as f64;
+            c.since = Instant::now();
+            c.playing = true;
+            json!({"auditioning": true, "position": t, "track": track})
+        }
+        "transport.audition_stop" => {
+            if let Some((_, at, playing)) = c.audition.take() {
+                c.anchor = at;
+                c.start = at;
+                c.since = Instant::now();
+                c.playing = playing;
+            }
+            json!({"auditioning": false})
         }
         "transport.set_metronome" => {
             let Some(on) = args["enabled"].as_bool() else {

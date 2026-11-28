@@ -184,6 +184,10 @@ pub struct StoreStats {
     pub echoes_skipped: u64,
     /// Redos the engine answered `redone` while changing nothing it was expected to change.
     pub empty_redos: u64,
+    /// Own note edits applied from their reply (no `note.list` reread).
+    pub notes_from_reply: u64,
+    /// Own `note.edit`s the engine answered `edited: 0` (nothing changed after rounding: no event, no undo step).
+    pub note_noops: u64,
 }
 
 pub struct ProjectStore {
@@ -669,6 +673,10 @@ impl ProjectStore {
                 if matches!(self.overlays[i].change, Change::Undo { .. } | Change::Redo { .. }) {
                     self.journal_results.push((id, Ok(v.clone())));
                 }
+                if self.overlays[i].change.is_note() {
+                    self.note_reply(i, v);
+                    return;
+                }
                 if self.overlays[i].change.structural() {
                     if self.structural_reply(i, v) {
                         return;
@@ -757,6 +765,35 @@ impl ProjectStore {
             self.stats.structural_from_changes += 1;
         }
         true
+    }
+
+    /// A note edit answered (Q050-510): applied to the base from the reply and retired now, with
+    /// no `note.list` reread. The engine refuses an out-of-range value instead of clamping it and
+    /// keeps note ids through `note.edit` (measured), so the edit as sent is what it applied; the
+    /// reply names the ids `note.add`/`note.add_many` made. A `note.edit` that changed nothing
+    /// (`edited: 0`, a value that rounds to what the note has) records no undo step and sends no
+    /// event, so nothing is waited for. Otherwise its own event is still to come and is skipped
+    /// (unless it came first: it was then recognised and not applied, see `apply_event`).
+    fn note_reply(&mut self, i: usize, v: &Value) {
+        let o = self.overlays.remove(i);
+        let noop = matches!(o.change, Change::NoteEdit { .. }) && v["edited"].as_i64() == Some(0);
+        if noop {
+            self.stats.note_noops += 1;
+            return;
+        }
+        o.change.apply(&mut self.base, Some(v));
+        self.stats.notes_from_reply += 1;
+        if !o.echoed {
+            if self.own_reports.len() >= MAX_OWN_REPORTS {
+                self.own_reports.pop_front();
+            }
+            self.own_reports.push_back(o.change.event_key());
+        }
+    }
+
+    /// An unanswered `note.edit` on `clip` (a streamed drag sends the next only after it).
+    pub fn note_edit_pending(&self, clip: &str) -> bool {
+        self.overlays.iter().any(|o| o.state == OverlayState::Pending && matches!(&o.change, Change::NoteEdit { clip: c, .. } if c == clip))
     }
 
     /// What a report leaves to read: notes of MIDI clips it made or cut, and the facts of clips it
@@ -937,12 +974,21 @@ impl ProjectStore {
                 self.full_resync(&why)
             }
             Effect::Dirty(scopes) => {
-                // A cut report of the front end's own edit: the reply already applied the whole one.
+                // A cut report of the front end's own edit, or its own note edit: the reply already
+                // applied it.
                 let cmd = ev["command"].as_str().unwrap_or("");
                 let key = ev["args"]["clip"].as_str().unwrap_or("");
                 if !key.is_empty() && self.take_own_report(cmd, key) {
                     self.stats.echoes_skipped += 1;
                     return;
+                }
+                // The front end's own note edit whose event came before its reply: the reply applies it.
+                if cmd.starts_with("note.") && !key.is_empty() {
+                    if let Some(o) = self.overlays.iter_mut().find(|o| o.state == OverlayState::Pending && !o.echoed && o.change.is_note() && o.change.event_key() == (cmd_static(cmd), key.to_string())) {
+                        o.echoed = true;
+                        self.stats.echoes_skipped += 1;
+                        return;
+                    }
                 }
                 let mut any = false;
                 for s in scopes {
@@ -1027,6 +1073,18 @@ impl ProjectStore {
             }
             None => false,
         }
+    }
+}
+
+/// The note commands a front end sends, as the static names `Change::event_key` gives.
+fn cmd_static(cmd: &str) -> &'static str {
+    match cmd {
+        "note.add" => "note.add",
+        "note.add_many" => "note.add_many",
+        "note.edit" => "note.edit",
+        "note.remove" => "note.remove",
+        "note.remove_many" => "note.remove_many",
+        _ => "",
     }
 }
 
