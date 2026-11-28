@@ -7,8 +7,8 @@ its launch's event). Round 2 answers the two review points on top of that commit
 
 1. **not-fixed - a held cell was not the one released after a focus change.** Round 1 released "the button
    that received the key-up", so `Right` during a hold left the launched cell playing. Now the grid
-   remembers *which* cell Enter pressed (`src/gui/SessionGridView.h:188-192`) and lets go of that cell
-   wherever the focus is (`src/gui/SessionGridKeys.cpp:86-102`). A focus-out (`:48-56`) and a rebuild
+   remembers *which* cell Enter pressed (`include/SessionGridView.h:188-191`) and lets go of that cell
+   wherever the focus is (`src/gui/SessionGridKeys.cpp:86-102`). A focus-out (`:50-54`) and a rebuild
    (`src/gui/SessionGridView.cpp:166`) let it go as well, because in both the key-up can no longer arrive.
 2. **test-proves-nothing - the capture did not exercise Enter.** It now does:
    `tests/src/gui/SessionGridEnterHoldTest.cpp:121` drives the real application (`GuiTestApplication`,
@@ -19,8 +19,8 @@ its launch's event). Round 2 answers the two review points on top of that commit
 
 ## What was wrong (evidence)
 
-- `src/gui/SessionGridView.cpp:206` connects a cell's `pressed` to `launchCell` (`session.launch_slot`) and
-  `:207-211` connects its `released` to `session.release_slot` plus a redraw: a hold is a press followed,
+- `src/gui/SessionGridView.cpp:210` connects a cell's `pressed` to `launchCell` (`session.launch_slot`) and
+  `:211-215` connects its `released` to `session.release_slot` plus a redraw: a hold is a press followed,
   later, by a release.
 - The pre-fix handler called `button->click()` on Enter (the patrol's line), which emits `pressed` and
   `released` together, so `session.launch_slot` was immediately followed by `session.release_slot`.
@@ -35,12 +35,12 @@ its launch's event). Round 2 answers the two review points on top of that commit
 
 ## The fix
 
-- `src/gui/SessionGridKeys.cpp:48-67` (`keyboardButton`): Return/Enter is the two halves of one press, as
+- `src/gui/SessionGridKeys.cpp:48-65` (`keyboardButton`): Return/Enter is the two halves of one press, as
   Space already is for a `QAbstractButton`. Key-down records the cell and presses it; key-up lets go of
   *that* cell; auto-repeat of either half is swallowed. A `FocusOut` lets the held cell go and is passed on
   (the button still hears its own focus-out). Scene and stop buttons - whose whole action is a click - keep
   `button->click()` on the key-down.
-- `src/gui/SessionGridKeys.cpp:70-84` (`pressKey`): a press whose key-up was lost lets the stale hold go
+- `src/gui/SessionGridKeys.cpp:68-83` (`pressKey`): a press whose key-up was lost lets the stale hold go
   first, straight through the command and with no redraw (a refresh there could rebuild the grid and
   invalidate the iterator mid-press), then records the new cell.
 - `src/gui/SessionGridKeys.cpp:86-102` (`releaseHeldCell`): clears the record *before* acting, so no path
@@ -49,9 +49,9 @@ its launch's event). Round 2 answers the two review points on top of that commit
   button left to hear it, and a rebuild passes `throughButton=false` precisely so the button on its way out
   cannot refresh from inside the rebuild it is part of.
 - `src/gui/SessionGridView.cpp:166` (`rebuild`): lets the held cell go at the top, before any button is
-  replaced, so a grid resize or a size change cannot strand a held clip. `:492-502` (`eventFilter`) hands
+  replaced, so a grid resize or a size change cannot strand a held clip. `:496-506` (`eventFilter`) hands
   focus and key events to the helper; its path for other keys is unchanged.
-- `include/SessionGridView.h:137-146` declares the three helpers and `:188-192` the held-cell address.
+- `include/SessionGridView.h:142-146` declares the three helpers and `:188-191` the held-cell address.
 - `src/gui/SessionGridKeys.cpp` is a new file because Gate 7's per-file length ratchet went red with the
   round-2 code in place (`NEW: new file over 500 lines: src/gui/SessionGridView.cpp (526)`, log `022`);
   splitting is the remedy the codebase already uses (`SessionGridSelect.cpp`, `SessionGridDrop.cpp`,
@@ -163,7 +163,7 @@ would use. Both states are asserted in words from the painted widget before each
   keyboard half into `src/gui/SessionGridKeys.cpp`; that is a move of this round's own code, registered in
   both scope manifests and the divergence ledger, and the gates are green (`026`).
 - **Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.** The historical line is now
-  `src/gui/SessionGridKeys.cpp:48-67`; the code that showed both defects is exercised by the RED runs above.
+  `src/gui/SessionGridKeys.cpp:48-65`; the code that showed both defects is exercised by the RED runs above.
 
 ## Other findings
 
