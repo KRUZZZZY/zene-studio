@@ -187,7 +187,7 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         .child(label(tr.name.clone(), T_LABEL, name_color).truncate().max_w(STRIP_W - 8.0)
             .cursor(Cursor::Pointer).on_press(move |s: &mut App| s.run(Command::SelectTrack(id))))
         .child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")))
-        .child(label(if by_solo { "SOLO-MUTED".to_string() } else { format!("{kind}{fx}") }, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(STRIP_W - 6.0).key(format!("strip-kind-{id}")))
+        .child(label(if by_solo { "BY SOLO".to_string() } else { format!("{kind}{fx}") }, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(STRIP_W - 6.0).key(format!("strip-kind-{id}")))
         .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))
         .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")))
         .child(toggles)
