@@ -49,6 +49,27 @@
 # 2026-11-23 (Q050-367): tests/src/gui/EffectEditorTeardownTest.cpp is fork-NEW - the regression for a device's own
 # editor being closed and detached before the device is removed (the rack's Remove this plugin entry and
 # plugin.unload) or its chain is cleared. Emitted in the sorted source list below; no other entry changed.
+# 2026-11-26 (cluster 102): tests/src/core/BrowserPreviewWindowTest.cpp is fork-NEW - the regression for
+# browser.preview decoding an entire file before limiting it to 30 seconds (it now reads only the window
+# through SampleDecoder::decodeLimited()). Its own binary because LibraryBrowserTest.cpp, which covers the
+# preview playing and stopping, is at the file-length ratchet. Emitted in the sorted source list below.
+# 2026-11-26 (Q050-211): five fork-NEW sources for step input in the note editor - the per-clip step
+# cursor (include/ControlStepInput.h, src/core/ControlStepInput.cpp), the note.step_input command
+# (src/core/ControlCommandsNoteStepInput.cpp), the editor's MIDI/computer-key step entry
+# (src/gui/noteeditor/NoteStepInput.cpp) and its regression test (tests/src/gui/NoteEditorStepInputTest.cpp).
+# Emitted in the sorted source list below; no other entry changed.
+# 2026-11-26 (Q050-211, round 2): three fork-NEW sources for live recording in the note editor - the take
+# state and its one undo step (include/ControlNoteRecord.h, src/core/ControlNoteRecord.cpp) and the
+# note.record_on / note.record_off / note.record_end commands (src/core/ControlCommandsNoteRecord.cpp).
+# Emitted in the sorted source list below; no other entry changed.
+# 2026-11-26 (Q050-211, round 2, gate fix): tests/control_note_editor_entry.py is the step-input and recording half
+# of tests/control-note-editor.py, split out so neither file passes the code-line target (the driver was at 537).
+# Every check moved verbatim; the driver imports the two orchestrators and passes its own new_clip.
+# 2026-11-26 (cluster 3118): include/RestartableThread.h enters the list - the thread owner that joins a
+# body which returned on its own before starting the next one (BUG 15: the Windows acceptor that gave up
+# on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
+# std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
+# is emitted in the sorted source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -113,7 +134,7 @@
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-livecode-commands.py ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-surface-hardening.py ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-shell.py ; \
-#   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-note-editor.py ; \
+#   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-note-editor.py tests/control_note_editor_entry.py ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/ExprSynthAllocationTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/SlicerTWaveformTest.cpp ; \
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/MpeConsumerProbe.h tests/src/plugins/MpeTestConsumer.cpp ; \
@@ -216,7 +237,7 @@
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-livecode-commands.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-surface-hardening.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-shell.py ; \
-# git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-note-editor.py ; \
+# git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-note-editor.py tests/control_note_editor_entry.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/control-tempo-map-persistence.py ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/SlicerTWaveformTest.cpp ; \
 # git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/src/plugins/MpeConsumerProbe.h tests/src/plugins/MpeTestConsumer.cpp ; \
@@ -744,6 +765,13 @@
 #   git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- tests/warp-docs-agree.py ; \
 
 # Train 29: retain independently accepted Linux Qt5 compile/scanner regressions and MinGW no-gestures regression.
+include/ControlNoteRecord.h
+include/ControlStepInput.h
+src/core/ControlCommandsNoteRecord.cpp
+src/core/ControlCommandsNoteStepInput.cpp
+src/core/ControlNoteRecord.cpp
+src/core/ControlStepInput.cpp
+src/gui/noteeditor/NoteStepInput.cpp
 tests/qt5-signal-overload-check.py
 tests/qt5-signal-overload-arm-check.py
 tests/arranger-zoom-no-gestures-check.py
@@ -783,6 +811,7 @@ tests/src/core/DataFileSaveIntegrityTestParts1.h
 tests/src/core/DataFileSaveIntegrityTestParts2.h
 tests/src/core/DeviceDspTestParts1.h
 tests/src/core/DeviceDspTestParts2.h
+tests/src/core/DeviceDspTestParts3.h
 tests/src/core/DeviceToolsTestParts1.h
 tests/src/core/DrumSynthTestParts1.h
 tests/src/core/HardwareIoTestParts1.h
@@ -802,6 +831,7 @@ tests/src/core/RecordToolsTestParts2.h
 tests/src/core/RevisionTimelineTestParts1.h
 tests/src/core/RevisionTimelineTestParts2.h
 tests/src/core/RevisionTimelineTestParts3.h
+tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/UpnpMapperFakeRouterTestParts1.h
 tests/src/core/VideoTrackTestParts1.h
 tests/src/core/VideoTrackTestParts2.h
@@ -816,6 +846,7 @@ include/AbletonLinkBridge.h
 include/AbletonLinkSession.h
 include/Accessibility.h
 # Train 40: retain the independently accepted direct-source plug-in export audit and its report.
+tests/src/gui/NoteEditorStepInputTest.cpp
 tests/src/plugins/PluginExportBranchTest.cpp
 docs/qwen-fixes-2026-10/cluster-ci-64c5b539b5120b17.md
 docs/qwen-fixes-2026-10/sol-train-30-export-integration.md
@@ -1353,6 +1384,7 @@ include/RemoteControls.h
 include/RemotePluginAudioPorts.h
 include/RenderPresetMenu.h
 include/RenderQueue.h
+include/RestartableThread.h
 include/RetroAudioCapture.h
 include/RetroAudioRing.h
 include/RetroMidiCapture.h
@@ -2430,9 +2462,16 @@ include/MidiInputGate.h
 tests/src/core/MidiInputGateTest.cpp
 tests/src/core/MidiAlsaSeqShutdownTest.cpp
 tests/src/core/MidiAlsaRawShutdownTest.cpp
+# WinMM output routing (cluster new-p9-276): the precomputed, allocation-free routing snapshot the
+# playback path reads instead of building a QStringList per event (fork-NEW header).
+include/MidiWinMMOutRouting.h
+# WinMM bounded delivery (cluster new-p9-276): the queue, worker and subscription/device state the
+# playback path and the regression both drive; MidiWinMM is the thin WinMM handle adapter (fork-NEW).
+include/MidiWinMMOutput.h
 # WinMM short-message packing: the pitch-bend regression for the WinMM output path (new-p14-179).
 include/MidiWinMMShortMessage.h
 tests/src/core/MidiWinMMShortMessageTest.cpp
+tests/src/core/MallocWatch.h
 # Train 27 tools-complexity refactor: cause, unchanged enforcement, negative controls and validation.
 docs/qwen-fixes-2026-10/sol-train-27-tools-complexity.md
 docs/050-features/Q050-488.md
@@ -2617,6 +2656,7 @@ tests/control-workflow-bindings.py
 tests/control-workflow-models.py
 tests/control_detect_fixtures.py
 tests/control_instance_diagnosis.py
+tests/control_note_editor_entry.py
 tests/control_pipe_client.py
 tests/control_socket_flows.py
 tests/control_clock_capture_checks.py
@@ -2761,6 +2801,7 @@ tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
+tests/src/core/BrowserPreviewWindowTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/ClipEditsTest.cpp
 tests/src/core/ClipGainEnvelopeTest.cpp
@@ -2804,6 +2845,7 @@ tests/src/core/ControlRegistryDisplayTest.cpp
 tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
+tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -2813,6 +2855,7 @@ tests/src/core/ControlRegistryNestingTest.cpp
 tests/src/core/ControlRegistryObserverTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
+tests/src/core/ControlServerDrainTest.cpp
 tests/src/core/ControlSurfaceReferenceTest.cpp
 tests/src/core/ControlStemExportTest.cpp
 tests/src/core/ControlStemWavTest.cpp
@@ -2934,6 +2977,7 @@ tests/src/core/OutOfProcessHostClientLoopTest.cpp
 tests/src/core/OutOfProcessHostSupport.h
 tests/src/core/OutOfProcessHostTest.cpp
 tests/src/core/PartialLoadTest.cpp
+tests/src/core/PatcherWiringPersistenceTest.cpp
 tests/src/core/PhaseScopeTapTest.cpp
 tests/src/core/PluginHostMetadataTest.cpp
 tests/src/core/PortMappingCodecTest.cpp
@@ -2994,6 +3038,7 @@ tests/src/core/RevisionTimelineTest.cpp
 tests/src/core/RoutingGraphScheduleTest.cpp
 tests/src/core/SampleBufferNoEngineTest.cpp
 tests/src/core/SampleBufferResampleTest.cpp
+tests/src/core/SampleClipRecordTeardownTest.cpp
 tests/src/core/SaSpectrumViewTest.cpp
 tests/src/core/ScaleIntervalOverflowTest.cpp
 tests/src/core/ScriptClockTest.cpp
@@ -3153,6 +3198,7 @@ tests/src/plugins/NeuralAmpProfileArgumentsTest.cpp
 # cluster new-p10-336: regression for RNNoise harness short/failed output writes.
 tests/src/plugins/RnnoiseHarnessOutputTest.cpp
 tests/src/plugins/PatmanLoadTest.cpp
+tests/src/plugins/PatmanTestSupport.h
 tests/src/plugins/PeakControllerEffectZeroFrameTest.cpp
 tests/src/plugins/SidInstrument.cpp
 tests/src/core/SerializingObjectHookTest.cpp
@@ -4160,3 +4206,13 @@ docs/qwen-fixes-2026-10/cluster-new-p9-530-port.md
 # renders only the window - the plain, looping and first-period-offset paths (fork-NEW regression).
 tests/src/tracks/SampleClipWindowRemainderTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p12-222-port.md
+tests/src/plugins/OpulenZLifetimeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-329-port.md
+# cluster new-p14-85 (2026-11): de-esser bypass must clear envelope and gain; regression and verification report.
+tests/src/plugins/DeEsserBypassTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-85.md
+# cluster new-p10-333: the retro audio/MIDI rings and the audio capture machine-check that their producer-path atomics are lock-free, and the report.
+docs/qwen-fixes-2026-10/cluster-new-p10-333.md
+# cluster new-p12-56 (2026-11): the per-period controller notification is a control-thread timer, not a
+# Qt signal emitted from the render thread - the regression drives the timer by its object name (fork-NEW).
+tests/src/core/ControllerFrameNotificationTest.cpp

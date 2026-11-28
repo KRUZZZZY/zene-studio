@@ -155,6 +155,9 @@
 # 2026-10-25 (cluster new-p18-18): re-derived from the recipe above after the train snapshot
 # restored 1148 vendored plugins/SfzPlayer/sfizz paths excluded by that recipe. No path the
 # recipe produces was removed; the generated entry list now matches its declared scope.
+# 2026-11-25 (cluster new-p14-85): tests/src/plugins/DeEsserBypassTest.cpp - the fork-NEW
+# regression for a bypassed de-esser keeping the attenuation the loud signal before it left
+# behind - is a tracked source, so the recipe derives it and the entry list below lists it.
 # Gate 7 repair: measured product translation units and complete test method implementations.
 # Gate 7 repair: final measured test implementation headers.
 include/AafImport.h
@@ -336,6 +339,7 @@ include/ControlMasteringSupport.h
 include/ControlMeterSupport.h
 include/ControlMixerSupport.h
 include/ControlModulationSupport.h
+include/ControlNoteRecord.h
 include/ControlNoteShared.h
 include/ControlProjectAssets.h
 include/ControlProjectMedia.h
@@ -354,6 +358,7 @@ include/ControlScaleShared.h
 include/ControlServer.h
 include/ControlStemSource.h
 include/ControlStemSupport.h
+include/ControlStepInput.h
 include/ControlStructuralSupport.h
 include/ControlTrackCreation.h
 include/ControlTrackRole.h
@@ -610,6 +615,8 @@ include/MidiSurfaceInput.h
 include/MidiTakeCapture.h
 include/MidiTakeRecorder.h
 include/MidiWinMM.h
+include/MidiWinMMOutRouting.h
+include/MidiWinMMOutput.h
 include/MidiWinMMShortMessage.h
 include/MissingDevices.h
 include/MissingDevicesNotice.h
@@ -793,6 +800,7 @@ include/RenderPeriodClock.h
 include/RenderPresetMenu.h
 include/RenderQueue.h
 include/RenderRangeMenu.h
+include/RestartableThread.h
 include/RetroAudioCapture.h
 include/RetroAudioRing.h
 include/RetroMidiCapture.h
@@ -1789,12 +1797,14 @@ src/core/ControlCommandsNoteMoves.cpp
 src/core/ControlCommandsNotePlayback.cpp
 src/core/ControlCommandsNoteProbability.cpp
 src/core/ControlCommandsNoteRandom.cpp
+src/core/ControlCommandsNoteRecord.cpp
 src/core/ControlCommandsNoteSelect.cpp
 src/core/ControlCommandsNoteShape.cpp
 src/core/ControlCommandsNoteShared.h
 src/core/ControlCommandsNoteSlide.cpp
 src/core/ControlCommandsNoteStep.cpp
 src/core/ControlCommandsNoteStepFill.cpp
+src/core/ControlCommandsNoteStepInput.cpp
 src/core/ControlCommandsNoteTools.cpp
 src/core/ControlCommandsNoteTransform.cpp
 src/core/ControlCommandsNotes.cpp
@@ -1948,6 +1958,7 @@ src/core/ControlHardwareIoSupport.cpp
 src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp
+src/core/ControlNoteRecord.cpp
 src/core/ControlNoteShared.cpp
 src/core/ControlProjectAssets.cpp
 src/core/ControlProjectAssetsDocument.cpp
@@ -2028,6 +2039,7 @@ src/core/ControlStemModel.cpp
 src/core/ControlStemSource.cpp
 src/core/ControlStemSupport.cpp
 src/core/ControlStemWav.cpp
+src/core/ControlStepInput.cpp
 src/core/ControlStructuralSupport.cpp
 src/core/ControlTrackCreation.cpp
 src/core/ControlTrackRoleLinks.cpp
@@ -2687,6 +2699,7 @@ src/gui/noteeditor/NoteLaneKeys.cpp
 src/gui/noteeditor/NoteLanePaint.cpp
 src/gui/noteeditor/NoteLanes.cpp
 src/gui/noteeditor/NoteProperties.cpp
+src/gui/noteeditor/NoteStepInput.cpp
 src/gui/noteeditor/StepGridCanvas.cpp
 src/gui/noteeditor/StepGridPanel.cpp
 src/gui/shell/BrowserPanel.cpp
@@ -2883,6 +2896,7 @@ tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
+tests/src/core/BrowserPreviewWindowTest.cpp
 tests/src/core/BrowserTempoKeyTest.cpp
 tests/src/core/BrowserTestSupport.h
 tests/src/core/CapturePublisherTest.cpp
@@ -2959,6 +2973,8 @@ tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlSampleStereoTest.cpp
+tests/src/core/ControlServerDrainTest.cpp
+tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
@@ -2979,6 +2995,7 @@ tests/src/core/ControlVerbInverseTest.cpp
 tests/src/core/ControlWarpCommandsTest.cpp
 tests/src/core/ControlWasmRenderTest.cpp
 tests/src/core/ControllerConversionTest.cpp
+tests/src/core/ControllerFrameNotificationTest.cpp
 tests/src/core/ControllerScriptTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
@@ -2999,6 +3016,7 @@ tests/src/core/DeviceCopyTest.cpp
 tests/src/core/DeviceDspTest.cpp
 tests/src/core/DeviceDspTestParts1.h
 tests/src/core/DeviceDspTestParts2.h
+tests/src/core/DeviceDspTestParts3.h
 tests/src/core/DeviceMovesUndoTest.cpp
 tests/src/core/DeviceOrganiserTest.cpp
 tests/src/core/DeviceToolsChainTest.cpp
@@ -3075,6 +3093,7 @@ tests/src/core/LufsMeterTest.cpp
 tests/src/core/Lv2MidiHandoffTest.cpp
 tests/src/core/Lv2StateTest.cpp
 tests/src/core/MainCliStartupTest.cpp
+tests/src/core/MallocWatch.h
 tests/src/core/MasteringSequenceTest.cpp
 tests/src/core/MasteringTest.cpp
 tests/src/core/MasteringTestSourceMix.cpp
@@ -3167,6 +3186,7 @@ tests/src/core/OutOfProcessHostTest.cpp
 tests/src/core/ParameterControlsTest.cpp
 tests/src/core/PartialLoadTest.cpp
 tests/src/core/PatcherCommandsTest.cpp
+tests/src/core/PatcherWiringPersistenceTest.cpp
 tests/src/core/PdcMixerTest.cpp
 tests/src/core/PeakControllerNullEffectTest.cpp
 tests/src/core/PeakJobsTest.cpp
@@ -3260,10 +3280,12 @@ tests/src/core/SampleAccurateAutomationTest.cpp
 tests/src/core/SampleBufferBase64Test.cpp
 tests/src/core/SampleBufferNoEngineTest.cpp
 tests/src/core/SampleBufferResampleTest.cpp
+tests/src/core/SampleClipRecordTeardownTest.cpp
 tests/src/core/SampleDecoderLimitTest.cpp
 tests/src/core/SampleDecoderOggChannelTest.cpp
 tests/src/core/SampleDecoderOggStateTest.cpp
 tests/src/core/SampleDecoderShortReadTest.cpp
+tests/src/core/SamplePlayHandleRetireTest.cpp
 tests/src/core/SamplerEnvelopeTest.cpp
 tests/src/core/SamplerTakeTest.cpp
 tests/src/core/SamplerTestSupport.h
@@ -3520,6 +3542,7 @@ tests/src/gui/MpeInputActionTest.cpp
 tests/src/gui/NStateButtonActivationTest.cpp
 tests/src/gui/NoteBackgroundAudioTest.cpp
 tests/src/gui/NoteEditorFlTest.cpp
+tests/src/gui/NoteEditorStepInputTest.cpp
 tests/src/gui/NoteEditorTest.cpp
 tests/src/gui/NoteGridTest.cpp
 tests/src/gui/NoteMelodyTest.cpp
@@ -3633,9 +3656,11 @@ tests/src/plugins/ClapTestInstrumentUnitTest.cpp
 tests/src/plugins/CompressorVisualizerTest.cpp
 tests/src/plugins/ConvolutionFftwPlanScopeTest.cpp
 tests/src/plugins/CrossoverEQMuteHistoryTest.cpp
+tests/src/plugins/DeEsserBypassTest.cpp
 tests/src/plugins/DelayControlsTest.cpp
 tests/src/plugins/DelayLfoAutomationTest.cpp
 tests/src/plugins/DispersionNonFiniteTest.cpp
+tests/src/plugins/DynamicsProcessorSampleRateHandoffTest.cpp
 tests/src/plugins/EqFilterTest.cpp
 tests/src/plugins/EqPeakHandoffTest.cpp
 tests/src/plugins/ExprSynthAllocationTest.cpp
@@ -3664,11 +3689,13 @@ tests/src/plugins/NeuralAmpAllocProbeArgumentsTest.cpp
 tests/src/plugins/NeuralAmpHarnessBlockCount.cpp
 tests/src/plugins/NeuralAmpModelLoadTest.cpp
 tests/src/plugins/NeuralAmpProfileArgumentsTest.cpp
+tests/src/plugins/OpulenZLifetimeTest.cpp
 tests/src/plugins/OrganicParamRaceTest.cpp
 tests/src/plugins/OrganicZeroOscTest.cpp
 tests/src/plugins/OscilloscopeControlsPersistenceTest.cpp
 tests/src/plugins/PartialInitFailureLadspa.cpp
 tests/src/plugins/PatmanLoadTest.cpp
+tests/src/plugins/PatmanTestSupport.h
 tests/src/plugins/PeakControllerEffectZeroFrameTest.cpp
 tests/src/plugins/PluginExportBranchTest.cpp
 tests/src/plugins/PluginPortsHarness.h
