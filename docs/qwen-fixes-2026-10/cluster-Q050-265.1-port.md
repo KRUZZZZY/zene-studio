@@ -82,7 +82,7 @@ comments and its test seams are on this line byte-for-byte.
 | exhaustion / late client | the publication clock: a client two periods behind resumes by itself, nothing is published into an occupied slot, overruns are counted | `Vst3IsolationTest::aLateClientResumesWhenItCatchesUp` |
 | export barrier | an export waits for the client between periods instead of writing the silence of an unanswered one | `Vst3IsolationTest::anExportWaitsForTheClientBetweenPeriods` |
 | GUI path | the real Hosting submenu is built for a VST3 instance and its `QAction` is triggered as a user triggers it; `data()` is `oop.set_mode`; `oop.get_state` agrees; Restart gives a new pid; `control.undo_depth` unchanged | `Vst3IsolationMenuTest::theHostingMenuIsolatesTheInstanceAndBringsItBack` |
-| audio thread | `vst3::ClientHost::process()` is the audio-thread half (the class comment states the contract: copies planes, writes the slot header, four relaxed atomics, no allocation, no lock, no wait, no I/O); the two seam-driven tests above call the shipped `process()` with no process at all | `plugins/Vst3Effect/Vst3ClientHost.h:38-58`, `Vst3ClientHost.cpp:514` |
+| audio thread | `vst3::ClientHost::process()` is the audio-thread half (the class comment states the contract: copies planes, writes the slot header, four relaxed atomics, no allocation, no lock, no wait, no I/O); the two seam-driven tests above call the shipped `process()` with no process at all | `plugins/Vst3Effect/Vst3ClientHost.h:52-59`, `Vst3ClientHost.cpp:514` |
 | platform | Linux x86-64 / Qt 6 / `RelWithDebInfo` built and run here; the ported sources keep the accepted branch's `_WIN32`/`__APPLE__` guards; Windows and macOS were **not** built in this lane | - |
 
 ## RED - the tests fail without the product change
@@ -261,15 +261,16 @@ under "Gates" above and at the end of this list.
    is written with the instance, not as a separate edit step.
 4. *Nothing added runs on the audio thread and allocates, frees, locks, waits, does I/O or emits a signal -
    name the functions and say why each is safe.* The flagged lines are all GUI-thread members of
-   `Vst3Effect` (`plugins/Vst3Effect/Vst3Effect.cpp:148-262`): `hostingState()` (a `QString` for the
-   status line), `hostingProcessId()`, `startClient()` (its `qWarning` lines are the "cannot isolate"
-   reports), `setHostingMode()`, `reloadPlugin()` and `hostingReport()`. They are called from the
-   `oop.*` handlers and the device menu, never from `processImpl()`. Between them and the audio thread sits
+   `Vst3Effect` (`plugins/Vst3Effect/Vst3Effect.cpp`): `hostingState()` (`:147`, a `QString` for the status
+   line), `hostingProcessId()` (`:154`), `startClient()` (`:159`, its `qWarning` lines are the "cannot
+   isolate" reports), `restartClient()` (`:203`), `setHostingMode()` (`:213`), `reloadPlugin()` (`:236`) and
+   `hostingReport()` (`:246`). They are called from the `oop.*` handlers and the device menu, never from
+   `processImpl()` (`:371`). Between them and the audio thread sits
    `vst3::AudioProcessGate` (`plugins/Vst3Effect/Vst3Host.h:87-125`): the audio side is
    `tryEnterAudioProcess()`/`leaveAudioProcess()` - two bounded lock-free atomics, the class
    `static_assert`s `is_always_lock_free` - and only the GUI side spins in `beginReconfigure()`. The
    audio-thread half of the feature is `ClientHost::process()` (`Vst3ClientHost.cpp:514`, contract in
-   `Vst3ClientHost.h:38-58`): plane copies, a slot header, four relaxed atomics, no allocation, no lock, no
+   `Vst3ClientHost.h:52-59`): plane copies, a slot header, four relaxed atomics, no allocation, no lock, no
    wait, no I/O, no Qt object, no `QProcess`. This port adds no new code there.
 5. *Old projects still load and render as before; new data round-trips.* `separateprocess` is written only
    when an instance is isolated and its absence selects the in-process branch, so pre-existing projects are
@@ -334,7 +335,7 @@ under "Gates" above and at the end of this list.
   `Vst3ChunkProbeTest` pass unchanged in the family run). No new command id, schema or reversibility class:
   `ControlCommandsSnapshot` and `ReversibilityContractTest` pass (`test-5-final-green.log`).
 * **Realtime.** The audio-thread half is `vst3::ClientHost::process()`
-  (`plugins/Vst3Effect/Vst3ClientHost.cpp:514`, contract at `Vst3ClientHost.h:38-58`): it copies the planes,
+  (`plugins/Vst3Effect/Vst3ClientHost.cpp:514`, contract at `Vst3ClientHost.h:52-59`): it copies the planes,
   writes the slot header and touches four relaxed atomics - no allocation, no free, no lock, no wait, no
   I/O, no Qt object, and no `QProcess` access. This port adds no new code there; it carries the accepted
   branch's, which the two seam tests drive with no process at all. Local TSan does not run on this box, so
