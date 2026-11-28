@@ -2267,6 +2267,7 @@ src/core/ScriptDawBindings.cpp
 src/core/ScriptDawEdit.cpp
 src/core/ScriptDawEffects.cpp
 src/core/ScriptEngine.cpp
+src/core/ScriptEngineAsync.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
 src/core/ScriptPackage.cpp

@@ -207,30 +207,24 @@ QJsonObject scriptRunResultJson(ScriptEngine::RunResult result, const QStringLis
 }
 
 //! Runs the file or inline source \a args names. The budget is per invocation (SPEC / spec section 5) and is
-//! put back afterwards, so an override shapes this run and not the process; \a budget reports the one in force.
+//! passed to the run itself, so an override shapes this run and not the process; \a budget reports the one in force.
 ScriptEngine::RunResult runWithBudget(ScriptEngine* engine, const QJsonObject& args, const QString& path,
 	QString* error, quint64* budget)
 {
 	const bool overridden = args.contains(QStringLiteral("budget"));
-	const quint64 previous = engine->instructionBudget();
-	if (overridden)
-	{
-		engine->setInstructionBudget(
-			static_cast<quint64>(args.value(QStringLiteral("budget")).toDouble()));
-	}
+	const quint64 runBudget = overridden ? static_cast<quint64>(args.value(QStringLiteral("budget")).toDouble()) : 0;
 	ScriptEngine::RunResult result = ScriptEngine::RunResult::ScriptError;
 	if (!path.isEmpty())
 	{
-		result = engine->runFile(path, error);
+		result = engine->runFile(path, error, runBudget);
 	}
 	else
 	{
 		const QString chunk = args.value(QStringLiteral("name")).toString(
 			QStringLiteral("=(control source)"));
-		result = engine->runString(args.value(QStringLiteral("source")).toString(), error, chunk);
+		result = engine->runString(args.value(QStringLiteral("source")).toString(), error, chunk, runBudget);
 	}
-	*budget = engine->instructionBudget();
-	if (overridden) { engine->setInstructionBudget(previous); }
+	*budget = overridden ? runBudget : engine->instructionBudget();
 	return result;
 }
 

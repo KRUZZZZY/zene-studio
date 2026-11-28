@@ -1,183 +1,238 @@
-NEEDS-CONTEXT
+FIXED
 
-# cluster new-p14-288: one transport poll can run too much Lua synchronously (round 2)
+# cluster new-p14-288: a transport poll ran an excessive amount of Lua synchronously (round 3)
 
-new-p14-288: NEEDS-CONTEXT. The multi-schedule part is fixed and the starvation regression from round 1 is
-fixed. Making a single legal high-budget run non-blocking needs an owner decision on the script engine's
-threading contract.
+new-p14-288: FIXED. `pollOnce` no longer runs any Lua. Hook fires run asynchronously on the script worker,
+one at a time, taking schedules in rotation. A fire that arrives while the engine is busy stays owed.
 
-## What the reviewer sent back, and where each point stands
+## Verdict: REAL
 
-| point | status on this branch |
+The bug existed before this branch's changes. `pollOnce` called each matching schedule's script once per
+crossed boundary and waited for it, inside `ScriptEngine::runOnWorker`. That function spins on the calling
+thread until the run ends (`src/core/ScriptEngine.cpp`, the synchronous branch of `runOnWorker`). The
+reviewer's round-2 points were:
+
+| point | how this round answers it |
 |---|---|
-| [regression] A heavy schedule ahead of another one used up the poll budget on every crossing, so the later schedule was starved forever. | **FIXED** in round 2. Unaffordable fires are now owed, not dropped, and the next poll resumes with the next schedule in round-robin order. The regression test is red without the fix and green with it (below). |
-| Coverage for "repeated crossings with multiple schedules" | **Done:** `onePollBoundsHookWorkAcrossSchedules` and `aHeavyScheduleCannotStarveTheOnesAfterIt` in `tests/src/core/ScriptClockPollBudgetTest.cpp`. |
-| [not-fixed] A single first run can use the legal per-script budget (up to 0x7fffffff instructions) while the poll thread waits. | **NEEDS-CONTEXT**, see the next section. No test was added for this, because I have not implemented the behaviour. |
+| [not-fixed] One legal fire with a budget up to `0x7fffffff` (`src/core/ControlCommandsLivecode.cpp:315`) blocks the poll thread. | `pollOnce` never runs Lua. It hands the fire to `ScriptEngine::startRun`, which posts it to the worker and returns at once. Regression test: `aHighBudgetFireDoesNotRunInsideThePoll`, a `while true do end` fire at budget `0x7fffffff`. |
+| [regression] A heavy schedule spent the poll budget, so later schedules were starved forever. | There is no poll budget any more. One fire is in flight at a time, and the cursor moves after **every** start, so a heavy schedule takes exactly one turn. Owed fires are never dropped, only capped. Regression tests: `aHeavyScheduleCannotStarveTheOnesAfterIt` and `onePollRunsNoLuaAndDeliversEveryCrossing`. |
 
-## Why a single high-budget run can't be made non-blocking within a bug fix
+## The fix: the owner's diagnostic checkpoint, implemented as prescribed
 
-1. **Every Lua run blocks the apply (UI) thread until it ends.** This is how the engine is built, not
-   something ScriptClock added. `ScriptEngine::runOnWorker` (`src/core/ScriptEngine.cpp:400-431`) posts the
-   run to the worker thread. The caller then loops in a pump until `finished` is set, serving only the
-   worker's `flushCommandsForRead()` requests. `script.run`, the explicit command, takes the same path with
-   the same budget range. A scheduled fire with budget B therefore blocks exactly as long as `script.run`
-   with budget B. `src/core/ScriptClock.cpp:5-10` records that hook fires deliberately reuse this route.
-2. **The blocking is what keeps worker-side reads safe.** Script bindings read engine QObjects directly on
-   the worker thread. Examples are `LuaBoolModel::value()` reading `m_model->value()`
-   (`src/core/ScriptBindings.cpp:554-562`) and the track name read at `:596-599`. Both rely on the apply
-   thread being parked in that pump: the only engine mutation possible during a run is one the worker asked
-   for. If the poll returned to the event loop while a hook ran, UI edits (track delete, project replace,
-   renames) would race those reads. `QPointer` does not make cross-thread deletion safe. This is a data race
-   by design, not a bounded-latency trade-off.
-3. **The budget limit is a published contract.** `livecode.schedule` accepts `budget` up to `0x7fffffff`
-   (`src/core/ControlCommandsLivecode.cpp:315,322`; the read-back schema at `:412` says the same), which is
-   the same upper limit `script.run` accepts (`src/core/ControlCommandsScript.cpp:459`). Clamping a fire below that, or lowering the schema maximum, would turn legal schedules into
-   errors or refusals. Lowering the maximum would also move the commands snapshot canary. The brief forbids
-   both: "a limit or check you add must not reject other callers that legitimately exceed it".
+### ScriptEngine (new TU `src/core/ScriptEngineAsync.cpp`)
 
-Ways to fix this, each a design decision for the owner:
+**New API.**
+- `startRun(source, chunk, budget, done)` (`:54`) claims `m_running` (and returns false if another run holds
+  it, which means Busy). It clears the error and logs as a synchronous run does, then posts the run to a
+  context QObject that lives in the worker thread, and returns at once. A budget of 0 means the engine's own
+  budget, read at start.
+- `cancelAsyncRun` (`:134`) and `waitForAsyncRun` (`:143`) cancel a run and wait for it to end.
+  `waitForAsyncRun` delivers only this engine's queued calls while it waits, through
+  `sendPostedEvents(this, MetaCall)`.
 
-- **(a) Cooperative slicing.** Run hook chunks as coroutines under `lua_resume`, and yield from the count
-  hook every N instructions. Keep the `lua_State` across polls. Each poll resumes its owed runs for at most N
-  instructions while the apply thread is parked. This needs answers to several questions:
-  - It means persistent states beside the engine's one-state-per-run rule (`ScriptEngine.cpp:96-115`).
-  - `ScriptBindings::beginRun()` and `ScriptDawBindings::beginRun()` keep per-run static state.
-  - `m_running` would be held across polls, so `script.run` would answer Busy for the whole sliced run.
-  - A script would see UI edits between slices.
-  - `ScriptEngine.cpp` is grandfathered at its current length (`tests/file-length-baseline.tsv`: 662), so
-    the code has to live in a new file.
-- **(b) A thread-safe read model for the bindings.** Snapshots or locks would let a run proceed while the UI
-  thread is live, and hooks could then be truly asynchronous. This changes the whole scripting thread model
-  (spec sections 4 and 10, which the `runOnWorker` comments cite).
-- **(c) A separate, lower budget limit for scheduled hooks than for `script.run`.** This is a contract change
-  for existing schedules and moves the commands snapshot.
+**Applies while an async run is in progress.**
+- When the worker's `flushCommandsForRead` needs pending commands applied, `requestApply` (`:153`) posts a
+  queued call to the engine's own thread. That call applies the commands and releases `m_applyDone`.
+- `awaitApply` (`:172`) waits for that release, and returns early if the run is cancelled. This keeps a
+  shutting-down control thread from deadlocking the worker.
 
-I cannot choose between these without the owner. Guessing one would change a threading or API contract under
-the label of a bug fix.
+**End of run.** `finishAsyncRun` (`:109`), running on the engine thread, does the same work a synchronous run
+does at its end:
+- `processCommands` (when auto-apply is on);
+- store the last error;
+- `reportRunResult`;
+- collect the logs;
+- clear `m_running`;
+- call `done` with the result, error, logs and instruction count.
 
-## Fixed on this branch: the multi-schedule part (rounds 1 and 2)
+It also drains a stale `m_applyDone` release that a cancelled run may leave behind.
 
-Line numbers are for this round's code.
+**Shutdown.** `shutdownAsync` (`:190`) runs from `~ScriptEngine`. It cancels the run and waits for the worker
+to leave it, then `deleteLater`s the context object. Qt destroys such an object when its thread finishes;
+see QObject::deleteLater in the Qt 6.8 docs.
 
-- **Round 1.** `ScriptEngine` publishes each run's executed instruction count, set inside `recordRunMemory`
-  and read through `lastRunInstructions()` (`include/ScriptEngine.h`). `ScriptClock::runEntry`
-  (`src/core/ScriptClock.cpp:372`) charges that count to `m_pollSpent`, and a poll stops starting new runs
-  at `PollInstructionBudget` (10M). One poll costs at most 10M plus the budget of the run that crossed the
-  limit. Before round 1 it was 64 × 4 × budget.
-- **Round 2: fairness (the starvation regression).**
-  - `queueHook` (`:414`) adds crossed boundaries to a per-schedule `pending` count, capped at
-    `MaxPendingFires` = `CrossCap`. Only the excess beyond the cap counts as `poll_budget_skips`.
-  - `dispatchOrder` (`:425`) lists transport schedules, then bar, then beat, in registry order within each.
-    This is the same order the old `fireHook` calls produced.
-  - `drainPending` (`:440`) runs owed fires starting from `m_cursor`. When the budget runs out, the next poll
-    resumes at the schedule after the last one served, so every schedule is reached within N polls.
-  - `pollOnce` (`:469`) queues, then drains.
-  - The first fire of every poll still runs with its full budget.
-  - With no budget pressure, all owed fires run in the same poll and in the old order, so behaviour is
-    unchanged.
-- **Read-back.** Each schedule entry in `livecode.get_state` gains `pending_fires` (and keeps
-  `poll_budget_skips`). The aggregate `counters` keys are unchanged; `tests/control-livecode-commands.py:206`
-  pins them, and ControlLivecodeCommands passes. No command or command description changed.
-- **Test split.** `tests/src/core/ScriptClockTest.cpp` had reached 528 code lines and failed the file-length
-  gate. I restored it to its base content (`git diff 23cd3568d9 -- tests/src/core/ScriptClockTest.cpp` is
-  empty). Both poll-budget tests moved to the new `tests/src/core/ScriptClockPollBudgetTest.cpp`, which is
-  registered in `tests/CMakeLists.txt`, `tests/fork-sources.txt` and `tests/all-sources.txt`.
-- **Round-1 test assertions.** `onePollBoundsHookWorkAcrossSchedules` asserted round 1's drop contract, which
-  the reviewer rejected. It now asserts the owed contract at the same strength: `pending > 0`,
-  `runs + pending + skips + busy == 16`, and also `skips == 0`. All other assertions are unchanged.
+**ScriptEngine.cpp edits.** The file is grandfathered at 662 code lines and is now at 661.
+- `:232` The instruction hook raises "script run cancelled" when `runCancelled()` is true. That holds only
+  while an async run is executing, so a cancel can never leak into a later synchronous run.
+- `:125` The worker's `run` takes the budget as an argument. A budget of 0 means the engine's budget.
+- `runFile`, `runString` and `runOnWorker` pass the budget through.
+- `:375` `runInWorker` is the bridge to the worker. It is defined here because `ScriptWorker` is a complete
+  type only in this file.
+- `:755-756` `requestApply` and `awaitApply` replace the raw semaphore calls.
+- `:324` `shutdownAsync()` is called in the destructor.
 
-## Commands and EXIT codes (round 2; logs in `~/.config/kads/zene/state/runs/new-p14-288.r2/logs/`)
+**script.run.** `ControlCommandsScript.cpp` `runWithBudget` passes its `budget` argument to the run, as the
+checkpoint asks. It no longer sets and restores the global budget. The budget it reports back is unchanged:
+the override if one was given, otherwise the engine's.
+
+### ScriptClock (`src/core/ScriptClock.cpp`, `include/ScriptClock.h`)
+
+- **`pollOnce` (`:470`)** advances the grid and queues the owed fires with `queueHook` (`:373`). Each
+  schedule owes at most `MaxPendingFires` = `CrossCap`, and the excess is counted as `poll_budget_skips`.
+  `pollOnce` then calls `startNextFire`. It never runs Lua.
+- **`startNextFire` (`:399`)** returns if a fire is already in flight. Otherwise it walks the dispatch order
+  (transport, then bar, then beat) starting at `m_cursor`. It starts the first schedule that is owed a fire
+  and moves the cursor past it.
+- **`startFire` (`:419`)** handles a Busy refusal from `startRun` by counting it in `busy_skips`; the fire
+  stays owed.
+- **`onFireDone` (`:436`)** finds the schedule **by id**, since it may have been removed or edited meanwhile.
+  It records `fires`, `errors`, `last_error` and `budget_exceeded` exactly as before (the error kind is
+  classified before the logs are folded in). Then it starts the next owed fire.
+- **`removeSchedule` (`:323`)** cancels that schedule's fire if it is in flight.
+- **`shutdown` (`:459`)** stops the timer and clears what is owed. If a fire is in flight, it cancels it and
+  waits. `src/core/Engine.cpp:102` calls it first in `Engine::destroy()`, so a hook can never outlive the
+  project it reads. `shutdown` reaches `ScriptEngine::instance()` only when a fire is in flight, so it never
+  constructs the engine at exit.
+- **Removed:** `PollInstructionBudget`, `m_pollSpent`, `drainPending`, `runEntry`, and the per-fire budget
+  set-and-restore.
+- **Read-back:** `stateJson` adds the top-level fields `in_flight` and `in_flight_id`. They are declared in
+  `livecode.get_state`'s result schema (`ControlCommandsLivecode.cpp:380-381`), because the schema rejected
+  undeclared keys. The aggregate `counters` keys and every command description are unchanged.
+
+### Tests
+
+**`tests/src/core/ScriptClockPollBudgetTest.cpp`** (registered in round 2):
+- `aHighBudgetFireDoesNotRunInsideThePoll`: a single `0x7fffffff`-budget `while true do end` fire. Right
+  after `pollOnce` the fire must be in flight with `fires == 0`. Removing the schedule must cancel it: the
+  engine's `lastError` contains "cancelled", and the engine accepts a new run afterwards.
+- `onePollRunsNoLuaAndDeliversEveryCrossing`: 4 schedules and one poll that crosses `CrossCap` bars. No Lua
+  may run inside the poll (`fires == 0` when it returns). Afterwards all 16 fires must be delivered, with no
+  errors, no skips and nothing still owed.
+- `aHeavyScheduleCannotStarveTheOnesAfterIt`: an 11M-instruction schedule ahead of a light one, over three
+  crossings. Both must get all 3 fires.
+
+**`tests/src/core/ScriptClockTest.cpp`**, kept valid without weakening:
+- `hookRuns` now also counts owed fires (`pending_fires`) and a fire in flight. A spurious asynchronous fire
+  is therefore caught the moment the poll returns, which makes the "nothing fires" tests stricter.
+- `aLogLineCannotMasqueradeAsABudgetFailure` waits with `QTRY_COMPARE_WITH_TIMEOUT` for its one fire to
+  complete before running its unchanged assertions.
+
+**Determinism.** The tests use no sleeps and no wall clock.
+- A fire's outcome reaches the clock only through a queued call on the test's own thread. So right after
+  `pollOnce` returns, "in flight, nothing recorded" holds whatever the worker's speed.
+- The waits (`QTest::qWaitFor` / `QTRY_*`) wait on a condition, with a timeout only as the failure bound.
+- Play-head positions are set with `Song::setPlayPos`.
+- The song is stopped before waiting, so the clock's own timer polls see no new bar crossings.
+- Each run of `ScriptClockPollBudgetTest` and of the whole family passed three times in a row (logs 11-13).
+
+## Commands and EXIT codes (logs in `~/.config/kads/zene/state/runs/new-p14-288.r3/logs/`)
 
 | step | command | EXIT |
 |---|---|---|
-| RED build | `cmake --build build --target ScriptClockTest -j4 > 01-build-red.log` (new starvation test, round-1 product code) | 0 |
-| RED run | `ctest -R ScriptClockTest --output-on-failure > 02-test-red.log` | 8 — `FAIL! aHeavyScheduleCannotStarveTheOnesAfterIt() 'lightFires >= Bars - 1' returned FALSE`; Totals 21 passed, 1 failed |
-| GREEN build | `cmake --build build --target zene ScriptClockTest ScriptEngineTest LivecodePanelTest -j4 > 03-build-green.log` | 0 |
-| GREEN family | `ctest -R "ScriptClock\|ScriptEngine\|Livecode" --output-on-failure > 04-test-green.log` | 0 (5/5) |
-| file-length (before split) | `bash tests/file-length-gate.sh --check > 17-file-length.log` | 1 — `REGRESSION: new file over 500 lines: tests/src/core/ScriptClockTest.cpp (528)` → fixed by the split |
-| split build | `cmake --build build --target ScriptClockTest ScriptClockPollBudgetTest -j4 > 19-build-split.log` | 0 (the first attempt returned 2 because the target did not exist until regeneration; the rerun returned 0) |
-| 4b save + revert | `git diff -- include/ScriptClock.h src/core/ScriptClock.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b reverted build | `cmake --build build --target ScriptClockPollBudgetTest -j4 > 26-build-reverted.log` | 0 |
-| 4b reverted run | `ctest -R ScriptClockPollBudgetTest --output-on-failure > 27-test-reverted.log` | 8 — `onePollBoundsHookWorkAcrossSchedules() 'pending > 0' returned FALSE` (`ScriptClockPollBudgetTest.cpp(173)`) and `aHeavyScheduleCannotStarveTheOnesAfterIt() 'lightFires >= Bars - 1' returned FALSE` (`(249)`); Totals 2 passed, 2 failed |
+| RED build (tests only, round-2 product code) | `cmake --build build --target ScriptClockTest ScriptClockPollBudgetTest -j4 > 01-build-red.log` | 0 |
+| RED run | `ctest -R "ScriptClock" --output-on-failure > 02-test-red.log` | 8 — `aHighBudgetFireDoesNotRunInsideThePoll() 'busy' returned FALSE` (`ScriptClockPollBudgetTest.cpp(184)`); `onePollRunsNoLuaAndDeliversEveryCrossing()` firesNow actual 3, expected 0 (`(224)`); Totals 3 passed, 2 failed |
+| GREEN build | `cmake --build build --target zene ScriptClockTest ScriptClockPollBudgetTest ScriptEngineTest LivecodePanelTest ScriptBindingsTest ScriptImportTest ScriptStabilisationTest tripleoscillator -j4 > 10-build-green.log` | 0 |
+| GREEN family ×3 | `ctest -R "ScriptClock\|ScriptEngine\|Livecode\|ScriptBindings\|ScriptStabilisation\|ScriptImport\|ControlScript" --output-on-failure > 11-test-green.log` (and 12-, 13- reruns) | 0, 0, 0 — 9/9 each: ScriptBindingsTest, ScriptEngineTest, ScriptImportTest, ScriptClockTest, ScriptClockPollBudgetTest, ScriptStabilisationTest, LivecodePanelTest, ControlLivecodeCommands, ScriptClockQt5JsonIntegerPortCheck |
+| 4b save + revert | `git diff -- include/ScriptEngine.h include/ScriptClock.h src/core/ScriptEngine.cpp src/core/ScriptEngineAsync.cpp src/core/ScriptClock.cpp src/core/ControlCommandsScript.cpp src/core/ControlCommandsLivecode.cpp src/core/Engine.cpp src/core/CMakeLists.txt > logs/fix.patch && git apply -R logs/fix.patch` (the new file was `git add -N`, so the patch carries it) | 0 |
+| 4b reverted build | `cmake --build build --target ScriptClockTest ScriptClockPollBudgetTest -j4 > 14-build-reverted.log` | 0 |
+| 4b reverted run | `ctest -R "ScriptClock" --output-on-failure > 15-test-reverted.log` | 8 — the same two FAIL! lines as the RED run (`(184)`, `(224)`); Totals 3 passed, 2 failed |
 | 4b re-apply | `git apply logs/fix.patch` | 0 |
-| 4b re-applied build | `cmake --build build --target zene ScriptClockTest ScriptClockPollBudgetTest ScriptEngineTest LivecodePanelTest -j4 > 28-build-reapplied.log` | 0 |
-| 4b re-applied run | `ctest -R ScriptClockPollBudgetTest --output-on-failure > 29-test-reapplied.log` | 0 |
-| family | `ctest -R "ScriptClock\|ScriptEngine\|Livecode" --output-on-failure > 30-test-family.log` | 0 — ScriptEngineTest, ScriptClockTest, ScriptClockPollBudgetTest, LivecodePanelTest, ControlLivecodeCommands, ScriptClockQt5JsonIntegerPortCheck all passed |
+| 4b re-applied build | `cmake --build build --target zene ScriptClockTest ScriptClockPollBudgetTest -j4 > 16-build-reapplied.log` | 0 |
+| 4b re-applied run | `ctest -R "ScriptClock" --output-on-failure > 17-test-reapplied.log` | 0 |
+
+`aHeavyScheduleCannotStarveTheOnesAfterIt` also passes on the round-2 code. Round 2's synchronous drain ran
+under the clock timer while the test waited. It is red against round 1's code (shown in round 2) and pins
+the rotation here.
 
 ## Gates
 
-The gate wrapper `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` returned EXIT 1
-without printing a table (`39-feature-check.log`). The log reads: `bunny-guard: 'git -C …/gate-baselines/tree
-checkout -q --detach 23cd3568d9…' is not allowed in a Bunny lane`. The wrapper cannot run in this lane, and I
-did not work around the guard. I ran each gate the wrapper wraps directly:
+`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 18-feature-check.log` returned
+**EXIT 0**:
 
-| gate | command | EXIT |
-|---|---|---|
-| fork-sources | `bash tests/fork-sources-gate.sh > 31-fork-sources.log` | 0 |
-| all-sources-reproduce | `bash tests/all-sources-reproduce.sh > 32-all-sources.log` | 0 |
-| no-upstream-regression | `bash tests/no-upstream-regression-gate.sh > 33-no-upstream.log` | 0 |
-| check-namespace | `tests/scripted/check-namespace > 34-namespace.log` | 0 |
-| no-tautology | `bash tests/no-tautology-gate.sh > 35-no-tautology.log` | 0 |
-| doc-figures | `python3 tests/doc-figures-gate.py > 36-doc-figures.log` | 0 |
-| complexity | `bash tests/complexity-gate.sh --check > 37-complexity.log` | 2 — "lizard is not installed". **Not run.** |
-| file-length | `bash tests/file-length-gate.sh --check > 38-file-length.log` | 0 (no ScriptClock file listed) |
+```
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
 
-Complexity counted by hand, not verified by the gate:
+**The complexity row is vacuous.** `bash tests/complexity-gate.sh --check` returns EXIT 2 with "lizard is not
+installed" (`25-complexity.log`), so the gate listed no items. I counted by hand; this is not gate-verified.
+The highest new or changed function is `startNextFire` at CCN 6. The others:
 
-| function | decision points | CCN |
-|---|---|---|
-| `runEntry` | for, `&&`, two `budget > 0`, `!= Busy`, `== Ok`, `== Busy`, kind | 9 |
-| `drainPending` | — | 6 |
-| `dispatchOrder` | — | 4 |
-| `queueHook` | — | 3 |
+| function | CCN |
+|---|---|
+| `startRun` | 5 |
+| `onFireDone` | 5 |
+| `awaitApply` | 4 |
+| `ScriptClock::shutdown` | 4 |
+| `requestApply` | 3 |
+| `finishAsyncRun` | 3 |
+| `shutdownAsync` | 3 |
+| `startFire` | 2 |
+| `cancelAsyncRun` | 2 |
+| `waitForAsyncRun` | 2 |
+| test functions and helpers (asserts sit in macros; branching is in the helpers) | ≤ 3 |
 
-All are ≤ 10.
+File-length: `src/core/ScriptEngine.cpp` is at 661 code lines against its grandfathered 662
+(`26-file-length.log`). The new file `ScriptEngineAsync.cpp` has 139 code lines.
+
+**Registration:**
+- `src/core/ScriptEngineAsync.cpp` is listed in `src/core/CMakeLists.txt`, `tests/fork-sources.txt` and
+  `tests/all-sources.txt`.
+- The inherited files `src/core/CMakeLists.txt` and `src/core/Engine.cpp` have reason lines in
+  `tests/upstream-modifications.txt`.
+- `docs/KNOWN-LIMITATIONS.md` describes the new contract.
 
 ## Self-check
 
-- **Does the regression test fail with the product change reverted and pass with it?** Yes, for the part
-  fixed here. Reverted run: `27-test-reverted.log`, EXIT 8, with both tests failing as quoted above.
-  Re-applied run: `29-test-reapplied.log`, EXIT 0. The single high-budget run has no regression test,
-  because it is not fixed (NEEDS-CONTEXT above).
-- **Is the test deterministic?** Yes. It uses no sleeps, no wall clock and no QTimer. It moves the play head
-  with `Song::setPlayPos` by exact `ticksPerBar` steps and calls `ScriptClock::pollOnce()` itself. Each
-  fire's work is a fixed Lua loop (`for i = 1, 11000000 do end` / `4000000`), and its instruction count is
-  exact. The worker thread is joined inside `runOnWorker` before each `runString` returns.
+- **Does the regression test fail with the product change reverted and pass with it?** Yes.
+  `15-test-reverted.log` is EXIT 8, and `17-test-reapplied.log` is EXIT 0. The commands are in the table
+  above.
+- **Is the test deterministic?** Yes; see "Determinism" above. The seam is the queued completion: a fire's
+  result is recorded only when the test's thread processes events. Values are injected with
+  `Song::setPlayPos` and fixed Lua loops. The waits are condition waits.
 - **Is the fix at the cause and complete?**
-  - `runEntry` is private and reached only from `drainPending`, which is reached only from `pollOnce`.
-  - The removed `fireHook` had no other callers.
-  - A live edit through `setSchedule` keeps the slot's counters and its owed fires.
-  - `removeSchedule` drops the entry. `m_cursor` is used modulo the current order size, and `total == 0`
-    resets it to 0.
-  - `script.run` and the other `runString` callers are not affected.
+  - The cause, synchronous Lua inside `pollOnce`, is gone.
+  - Every path into hook execution was checked: `pollOnce` and `onFireDone` both go through
+    `startNextFire`, which goes through `startFire`.
+  - Edit, removal and shutdown paths are handled by id, by cancel, and by cancel-and-wait.
+  - The other `runString`/`runFile` callers (script.run, `--run-script`, the console) keep the synchronous
+    path. Their budget is now passed per run.
+  - `lmms.setInstructionBudget` (`ScriptBindings.cpp:302-305`) still sets the engine budget. The family
+    tests pass, including ScriptBindingsTest's budget case.
 - **No collateral damage?**
-  - No saved data is involved, because schedules are not persisted.
-  - No legal caller is rejected: the first fire of each poll runs with its full budget, and owed fires are
-    delivered later instead of being dropped.
-  - Under no load the order and timing are unchanged, because every owed fire runs in the same poll.
-  - The aggregate counters and the command description are unchanged.
-- **Realtime, undo and commands:** no audio-thread code changed, no command was added, and undo is not
-  touched.
-- **Unverified:**
-  - The complexity gate could not run because `lizard` is not installed.
-  - TSan cannot run on this box. The design adds no new cross-thread state beyond round 1's atomic
-    instruction count, which is published before `runOnWorker`'s `finished` release-store and read after the
-    acquire.
+  - Schedules are not persisted, so no saved data is involved.
+  - No legal schedule is rejected or clamped: each fire keeps its full budget, now off the UI thread.
+  - The counters keys and command descriptions are unchanged, and ControlLivecodeCommands passes.
+  - The one new limit is the existing `CrossCap` applied to owed fires. It drops nothing in the normal path,
+    where one poll crosses at most `CrossCap` boundaries.
+  - **Behaviour change:** a `lmms.setInstructionBudget()` call inside a `script.run` that passed `budget` is
+    no longer undone after the run, because there is no set-and-restore any more.
+- **Realtime, undo and commands:** nothing runs on the audio thread, no control command was added, and undo
+  is untouched.
+- **Concurrency (TSan does not run on this box, so this is reasoning, not a tool result):**
+  - The flags `m_asyncRun`, `m_asyncActive` and `m_cancelRun` are atomics.
+  - The cancel flag is cleared before `m_asyncRun` is set. `runCancelled()` requires both flags, so a
+    late cancel cannot reach a later synchronous run.
+  - Worker-requested applies run on the engine thread, the same thread that owned them before.
+  - **Known limit**, stated in `ScriptEngineAsync.cpp`'s header comment and in `docs/KNOWN-LIMITATIONS.md`:
+    the UI thread is not parked during a hook fire, so a hook's reads of engine objects on the worker
+    (e.g. `ScriptBindings.cpp:554-562`) are not serialised against UI edits. That is inherent to the
+    asynchronous design the checkpoint prescribes.
 - **ALREADY-FIXED or FALSE-POSITIVE:** does not apply.
 
 Delegation:
-- Sonnet wrote the starvation regression test, proved it red, and implemented the round-robin owed-fire
-  design I specified.
-- Sonnet then split the tests into `ScriptClockPollBudgetTest.cpp` and registered it.
-- Haiku ran the 4b revert/re-apply proofs, the test family and all gate scripts, twice.
-- I wrote the design, reviewed the diffs, fixed one stale test comment, and wrote this report.
+- Sonnet wrote the three regression tests and the ScriptClockTest async-safety changes, and proved them red
+  (01-02).
+- A second Sonnet implemented the engine async API, the ScriptClock rework, the Engine teardown, the
+  registration and the docs (03-06).
+- Haiku ran the GREEN family ×3, the 4b revert and re-apply, and all gates (10-26).
+- I designed the change, reviewed every diff, replaced Sonnet's dispatcher polling loop with a worker-thread
+  context object, and wrote this report.
 - DeepSeek was not used.
 
 ## Other findings
 
-- `feature_check.py`'s baseline step runs `git checkout` in a shared tree, which the lane guard refuses. In
-  agent sessions the wrapper cannot print its table.
-- `tests/complexity-gate.sh` needs `lizard`, which is not installed on this box.
-- `cmake build` (reconfigure) is refused by the lane guard ("configuring is the parent's job"). A
-  `cmake --build` regenerates the tree after a CMakeLists change, but the first build after adding a test
-  target reports "No rule to make target" once.
+- `tests/complexity-gate.sh` needs `lizard`, which is not installed on this box. As a result, the
+  feature_check complexity row passes without measuring anything.
+- `ScriptEngineTest::testInstrumentParameterReadWrite` fails whenever the `tripleoscillator` plugin target
+  has not been built in the build tree. It is an environment dependency, not a code defect.
+- If a schedule is removed while its fire runs and a new schedule with the **same id** is added before the
+  cancelled completion arrives, that completion is recorded against the new schedule. It shows as one
+  "cancelled" error. Not fixed here; a per-fire token would close it.

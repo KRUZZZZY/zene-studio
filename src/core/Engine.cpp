@@ -35,6 +35,7 @@
 #include "Plugin.h"
 #include "PresetPreviewPlayHandle.h"
 #include "ProjectJournal.h"
+#include "ScriptClock.h"
 #include "Song.h"
 #include "BandLimitedWave.h"
 #include "Oscillator.h"
@@ -96,6 +97,9 @@ void Engine::init( bool renderOnly )
 
 void Engine::destroy()
 {
+	// A livecode hook may be running on the script worker; stop it before the
+	// project it reads is torn down.
+	ScriptClock::instance().shutdown();
 	s_projectJournal->stopAllJournalling();
 	s_audioEngine->stopProcessing();
 	// Q050-488: a MIDI client's input thread dispatches to the ports the tracks own,
