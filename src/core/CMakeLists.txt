@@ -1073,6 +1073,7 @@ set(LMMS_SRCS
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp
 	core/ControlCommandsPluginParts.cpp

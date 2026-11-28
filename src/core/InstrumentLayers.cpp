@@ -27,7 +27,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -36,6 +35,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Instrument.h"
+#include "InstrumentLayerZoneRemap.h"
 #include "InstrumentTrack.h"
 #include "MidiEvent.h"
 #include "Mixer.h"
@@ -359,36 +359,6 @@ void InstrumentLayers::saveSettings(QDomDocument& doc, QDomElement& parent) cons
 	parent.appendChild(element);
 }
 
-namespace
-{
-
-//! The saved zones of @a layers with each chain renamed to the slot its layer was loaded into. @a slotOf holds,
-//! for each saved <layer> entry in order, the slot it got (0 when the entry was skipped): a zone that names a
-//! skipped entry goes with it. Chain 0 (the base instrument) and values that are not numbers are kept as saved.
-auto zonesWithLoadedChains(const QDomElement& layers, const std::vector<int>& slotOf) -> QDomDocument
-{
-	QDomDocument doc;
-	QDomElement out = doc.createElement(QStringLiteral("layers"));
-	doc.appendChild(out);
-	for (QDomElement zone = layers.firstChildElement(QStringLiteral("zone")); !zone.isNull();
-		zone = zone.nextSiblingElement(QStringLiteral("zone")))
-	{
-		QDomElement copy = doc.importNode(zone, true).toElement();
-		bool isNumber = false;
-		const int chain = zone.attribute(QStringLiteral("chain")).toInt(&isNumber);
-		if (isNumber && chain >= 1)
-		{
-			const int slot = static_cast<std::size_t>(chain) <= slotOf.size() ? slotOf[static_cast<std::size_t>(chain) - 1] : 0;
-			if (slot == 0) { continue; }
-			copy.setAttribute(QStringLiteral("chain"), slot);
-		}
-		out.appendChild(copy);
-	}
-	return doc;
-}
-
-} // namespace
-
 void InstrumentLayers::loadSettings(const QDomElement& parent)
 {
 	clear();
@@ -410,8 +380,7 @@ void InstrumentLayers::loadSettings(const QDomElement& parent)
 		}
 	}
 	// A skipped entry compacts the slots, so the saved zone chains are renamed to where their layers went.
-	const QDomDocument loadedZones = zonesWithLoadedChains(element, slotOf);
-	m_zones.loadSettings(loadedZones.documentElement(), layerCount() + 1);
+	m_zones.loadSettings(zonesWithLoadedChains(element, slotOf).documentElement(), layerCount() + 1);  // the temporary outlives the call
 	publishMix();
 }
 
