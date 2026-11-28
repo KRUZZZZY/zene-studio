@@ -51,6 +51,9 @@ namespace
 
 //! Each transient at the tick it plays at now, moved toward the grid; increasing ticks only, so the
 //! marker set stays monotonic (a transient that would land on or before the previous one is left out).
+//! The grid is the SONG's - the steps the arranger draws, multiples of `grid` from tick 0 - because a
+//! marker's audio sounds at `origin + offsetTicks`; the offset written is that grid step expressed
+//! from the clip's origin.
 int quantisedMarkers(const SampleClip& clip, const std::vector<f_cnt_t>& transients, int grid, double strength, MarkerArray* markers)
 {
 	const tick_t origin = clip.startPosition().getTicks() + clip.startTimeOffset().getTicks();
@@ -76,8 +79,14 @@ int quantisedMarkers(const SampleClip& clip, const std::vector<f_cnt_t>& transie
 	for (const auto& [playFrame, frame] : ordered)
 	{
 		if (count >= WarpMarkers::MaxMarkers) { break; }
-		const tick_t now = clip.timelinePosAt(frame).getTicks() - origin;
-		const tick_t target = static_cast<tick_t>(std::lround(static_cast<double>(now) / grid)) * grid;
+		// The grid is the SONG's: a marker sounds at `origin + offsetTicks`, so
+		// the tick that has to land on a step is the absolute timeline tick.
+		// Rounding the clip-relative tick gave the clip a grid of its own - a
+		// clip at tick 10 kept its transients 10 ticks off the beat however
+		// often it was quantised (docs/WARP.md: the snap is the project grid).
+		const tick_t at = clip.timelinePosAt(frame).getTicks();
+		const tick_t now = at - origin;
+		const tick_t target = static_cast<tick_t>(std::lround(static_cast<double>(at) / grid)) * grid - origin;
 		const tick_t moved = now + static_cast<tick_t>(std::lround((target - now) * strength));
 		if (emitted && moved <= last) { continue; }
 		(*markers)[static_cast<std::size_t>(count++)] = WarpMarker{playFrame, moved};
