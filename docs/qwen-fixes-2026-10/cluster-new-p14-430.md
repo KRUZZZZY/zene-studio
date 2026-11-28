@@ -189,6 +189,24 @@ EXIT=0
   one-line command cannot start in this sandbox for the two environment reasons quoted above;
   that is an infrastructure limitation, not a gate result, and it is the only item this report
   cannot show from the unmodified command.
+- **`submit_check.py`'s one FAIL, answered: `gates (feature_check.py)`** (log
+  `<logs>/submit-1.log`, every other row PASS). The row is red because `feature_check.py` exits 1
+  before printing any row: `feature_check.py:58-60` runs
+  `git -C .../qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…`, which the lane guard
+  refuses, and the listing it would otherwise read
+  (`qwen/gate-baselines/23cd3568d9….json`) is absent and cannot be created because that directory
+  is a read-only mount (`touch` there returns `Read-only file system`; probe and log: `gate-1.log`,
+  and the same condition is recorded for other lanes in `docs/qwen-fixes-2026-10/cluster-4056.md`).
+  Rather than fabricate a cache file - an empty or guessed listing would make every pre-existing
+  over-target item look new and would hide a real regression - the gate was run through its own
+  `main()` with the base listing computed live from the mirror, which is already detached at that
+  exact commit: `PASS` on all eight rows, EXIT 0 (`gate-3.log`; per-gate logs in
+  `<logs>/feature-check-final/`). Nothing under `gate-baselines/` was written or changed, and no
+  limit, threshold or ratchet file was touched.
+- **Not applicable here:** no GUI file, command id or reversibility class changed, so no
+  ControlCommandsSnapshot canary, manual page or GUI-harness screenshot is due; no
+  `src/core/Song*`, `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` file was
+  touched, so no `state-sequence` artifact is due.
 
 ## Files in the commit
 
