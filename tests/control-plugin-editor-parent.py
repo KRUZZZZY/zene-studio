@@ -24,6 +24,11 @@ Sessions (each is a display this test starts and stops itself; it refuses any ot
 
 Exit 77 (ctest SKIP) when the session cannot start here (no Xvnc / kwin_wayland / python-xlib / fixtures), with the
 reason; never a pass without running.
+
+Manual evidence with a real third-party plug-in (not registered: it is a download): `--subject lsp` with the two plug-in
+directories of LSP Plugins (the Arch packages lsp-plugins-clap / lsp-plugins-vst3, extracted - not installed) runs the
+same checks on "Compressor Stereo" in both formats, as Phase 0 did, closing LSP's own first-run "Update notification"
+dialog when it appears (its own X connection; it is not an engine window).
 """
 
 import argparse
@@ -151,10 +156,28 @@ def kind_of(reply):
     return (reply.get("error") or {}).get("kind")
 
 
-def load_devices(session, clap_dir, vst3_dir):
+LSP_NAME = "Compressor Stereo"
+
+
+def load_lsp(session):
+    """--subject lsp: Compressor Stereo in both formats, each on a sample track of its own."""
+    devices = {}
+    for fmt in ("clap", "vst3"):
+        found = [d["id"] for d in session.ok("plugin.list", {"format": fmt}).get("devices", [])
+                 if LSP_NAME in (d.get("name"), d.get("display_name"))]
+        if not found:
+            raise AssertionError("LSP %s not found by the scan in format %s" % (LSP_NAME, fmt))
+        track = session.ok("track.add", {"type": "sample", "name": "lsp-" + fmt})["id"]
+        devices[fmt] = {"target": track, "plugin": session.ok("plugin.load", {"target": track, "device": found[0]})["id"]}
+    return devices
+
+
+def load_devices(session, clap_dir, vst3_dir, subject="fixtures"):
     session.ok("plugin.paths_set", {"format": "clap", "dirs": [clap_dir]})
     session.ok("plugin.paths_set", {"format": "vst3", "dirs": [vst3_dir]})
     session.call("plugin.rescan", {}, timeout=300)
+    if subject == "lsp":
+        return load_lsp(session)
     clap = [d["id"] for d in session.ok("plugin.list", {"format": "clap"}).get("devices", []) if d.get("clap_id") == CLAP_ID]
     vst3 = [d["id"] for d in session.ok("plugin.list", {"format": "vst3"}).get("devices", [])
             if VST3_NAME in (d.get("name"), d.get("display_name"))]
@@ -188,11 +211,25 @@ class Scenario:
     def alive(self):
         return self.instance.alive() and self.s.call("control.ping").get("ok") is True
 
+    dismiss_dialogs = False
+
     def managed(self, window):
         """The window manager manages @a window (kwin), or it is mapped (no window manager)."""
         if self.server.has_wm:
-            return self.x.wait(lambda: window in self.x.stacking(), 10)
-        return self.x.wait(lambda: self.x.viewable(window), 10)
+            found = self.x.wait(lambda: window in self.x.stacking(), 10)
+        else:
+            found = self.x.wait(lambda: self.x.viewable(window), 10)
+        if self.dismiss_dialogs:
+            self.dismiss_plugin_dialogs()
+        return found
+
+    def dismiss_plugin_dialogs(self):
+        """LSP's first-run "Update notification": a plug-in's own window, closed as a person would close it."""
+        time.sleep(1.5)
+        managed = self.x.stacking() if self.server.has_wm else [c.id for c in self.x.root.query_tree().children]
+        for wid in [w for w in managed if self.x.title(w) == "Update notification"]:
+            (self.x.close_via_wm if self.server.has_wm else self.x.send_delete)(wid)
+            time.sleep(0.5)
 
     def editors_of(self, key, value):
         return [e for e in self.s.ok("plugin.editor_get_state").get("editors", []) if e.get(key) == value]
@@ -412,11 +449,12 @@ def run_scenario(args, server, serve, recorder, instance, session):
     interface = "none" if serve else "qt"
     recorder.expect("%s ping: editors true, interface %s" % (label, interface),
                     {"editors": ping.get("editors") is True, "interface": ping.get("interface") == interface}, ping)
-    devices = load_devices(session, args.clap_dir, args.vst3_dir)
+    devices = load_devices(session, args.clap_dir, args.vst3_dir, args.subject)
     events = Events(instance.socket_path)
     probe = PX.XProbe(server.display)
     try:
         scenario = Scenario(session, events, probe, server, recorder, instance)
+        scenario.dismiss_dialogs = args.subject == "lsp"
         if serve:
             scenario.serve_only_editors(devices)
         for fmt in ("clap", "vst3"):
@@ -505,6 +543,7 @@ def main():
     parser.add_argument("clap_dir")
     parser.add_argument("vst3_dir")
     parser.add_argument("--session", choices=("xvnc", "kwin"), required=True)
+    parser.add_argument("--subject", choices=("fixtures", "lsp"), default="fixtures")
     args = parser.parse_args()
     args.zene, args.clap_dir, args.vst3_dir = (os.path.abspath(p) for p in (args.zene, args.clap_dir, args.vst3_dir))
     why = unavailable(args)
