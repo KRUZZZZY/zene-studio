@@ -75,8 +75,15 @@ int deferredInFlight()
 	return s_inFlight;
 }
 
-bool detail::settleHandlerReply(bool mustFinishNow, ControlResult* result)
+void detail::finishUnlessPending(bool replyPending, const QString& commandId, const QJsonObject& resultSchema,
+	ControlResult* result)
 {
+	if (!replyPending) { finishResult(commandId, resultSchema, result); }
+}
+
+bool detail::settleHandlerReply(bool mutating, bool enclosedByMutating, bool enclosedByWrapper, ControlResult* result)
+{
+	const bool mustFinishNow = mutating || enclosedByMutating || enclosedByWrapper;
 	std::shared_ptr<Deferred> deferred = std::move(handlerSlot());
 	handlerSlot().reset();
 	if (deferred == nullptr) { return false; }

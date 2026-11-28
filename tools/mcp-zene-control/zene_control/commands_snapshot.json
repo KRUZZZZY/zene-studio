@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T15:26:48Z",
+  "captured_at": "2026-11-28T16:30:38Z",
   "commands": [
     {
       "args_schema": {
@@ -27867,7 +27867,7 @@
         ],
         "type": "object"
       },
-      "description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar and no loop repetition - and the reply reports the range and the frame count. The render is started with the export settings in force: the preset applied through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused on a stereo master, for a format other than wav, and with the loudness report on; the reply's `channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware 'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. Runs in a CHILD process, so the declared bound applies: this surface does not answer - not even control.ping - until it finishes (docs/KNOWN-LIMITATIONS.md).",
+      "description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar and no loop repetition - and the reply reports the range and the frame count. The render is started with the export settings in force: the preset applied through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused on a stereo master, for a format other than wav, and with the loudness report on; the reply's `channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware 'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are answered while it runs (the connection that sent it gets nothing else first), and the render is listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).",
       "group": "render",
       "id": "render.render",
       "mutating": false,
@@ -40581,13 +40581,13 @@
   "count": 939,
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 36811600,
-    "binary_sha256": "f8794081b7a1aefabc82d59e15b7e87ecc1b952b5ff4395bdc6537df7c9b6baa",
+    "binary_bytes": 36865232,
+    "binary_sha256": "7ae5e446a25a7af5b8244fc96c801e97d28437be1c2e3fbeede796f51365623c",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-vwmpwn7a/zene.sock",
-    "version": "0.4.0-alpha.8787+3f06570"
+    "source_socket": "/tmp/zctl-run-43xf8lcm/zene.sock",
+    "version": "0.4.0-alpha.8791+d8ef0f1"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

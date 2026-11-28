@@ -324,6 +324,7 @@ include/ControlClipLinkSupport.h
 include/ControlCommandDef.h
 include/ControlCompSupport.h
 include/ControlCues.h
+include/ControlDeferred.h
 include/ControlDetectSupport.h
 include/ControlDeviceMoves.h
 include/ControlDevicePlacement.h
@@ -349,6 +350,7 @@ include/ControlRackSupport.h
 include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
+include/ControlRenderJob.h
 include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
@@ -1939,6 +1941,7 @@ src/core/ControlCommandsWasm.cpp
 src/core/ControlCommandsWasmEdit.cpp
 src/core/ControlCommandsWasmRender.cpp
 src/core/ControlCompSupport.cpp
+src/core/ControlDeferred.cpp
 src/core/ControlDetectSupport.cpp
 src/core/ControlDeviceAu.cpp
 src/core/ControlDeviceCatalogue.cpp
@@ -1973,6 +1976,7 @@ src/core/ControlRegistry.cpp
 src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
 src/core/ControlRegistryShutdown.cpp
+src/core/ControlRenderJob.cpp
 src/core/ControlRenderStaging.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
@@ -2940,6 +2944,7 @@ tests/src/core/ControlChainPresetTest.cpp
 tests/src/core/ControlChordCommandsTest.cpp
 tests/src/core/ControlChordWriteTest.cpp
 tests/src/core/ControlCrashAcknowledgeTest.cpp
+tests/src/core/ControlDeferredTest.cpp
 tests/src/core/ControlDeviceCatalogueTest.cpp
 tests/src/core/ControlDeviceCatalogueTestParts1.h
 tests/src/core/ControlDeviceCatalogueTestParts2.h

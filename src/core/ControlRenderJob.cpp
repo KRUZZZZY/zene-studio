@@ -43,6 +43,8 @@ namespace
 constexpr qint64 RenderDiagnosticBytes = 512;
 //! How long the child may take to start, as before.
 constexpr int RenderStartMs = 30000;
+//! How long a quitting instance waits for the child it just killed to be reaped.
+constexpr int QuitReapMs = 5000;
 
 /*! One render child, from start to its one result.
  *
@@ -82,6 +84,15 @@ public:
 		const std::weak_ptr<CliRenderJob> weak = self;
 		m_task = TaskCenter::instance().begin(this, 0, {QStringLiteral("render"), m_request.title,
 			[weak] { if (const auto job = weak.lock()) { job->cancel(); } }, {}, false});
+		// An instance that quits mid-render takes its child with it: nobody is left to publish the
+		// file, and an orphan would go on rendering into a staged path nothing will ever read.
+		connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
+			if (m_done) { return; }
+			m_quitting = true;
+			m_renderer.kill();
+			m_renderer.waitForFinished(QuitReapMs);
+			deliver(false);
+		});
 		m_renderer.start(QCoreApplication::applicationFilePath(), m_request.arguments);
 	}
 
@@ -134,6 +145,7 @@ private:
 		outcome.finished = finishCliRender(m_renderer, finished, m_request.staged, m_request.target, m_request.out,
 			&outcome.exitCode, &outcome.diagnostics);
 		if (m_cancelled) { outcome.diagnostics = QStringLiteral("the render was cancelled from the task list"); }
+		if (m_quitting) { outcome.diagnostics = QStringLiteral("the instance quit before the render finished"); }
 		const bool ok = outcome.finished && outcome.exitCode == 0;
 		TaskCenter::instance().finish(m_task, m_cancelled ? TaskState::Cancelled : ok ? TaskState::Done : TaskState::Failed,
 			ok ? QString() : outcome.diagnostics);
@@ -152,6 +164,7 @@ private:
 	std::shared_ptr<CliRenderJob> m_self;
 	bool m_done = false;
 	bool m_cancelled = false;
+	bool m_quitting = false;
 };
 
 } // namespace

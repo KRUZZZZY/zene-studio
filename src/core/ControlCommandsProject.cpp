@@ -536,7 +536,7 @@ void registerRenderRender(ControlRegistry& registry)
 		"'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. "
 		"Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are "
 		"answered while it runs (the connection that sent it gets nothing else first), and the render is "
-		"listed, with a cancel, in task.list and app.tasks (docs/CONTROL-DEFERRED-REPLIES.md).");
+		"listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).");
 	cmd.argsSchema = objectSchema(
 		{{QStringLiteral("out"), stringProperty()},
 			{QStringLiteral("format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},

@@ -496,8 +496,7 @@ ControlResult ControlRegistry::runHandler(
 	// finished here, with the blocking wait, so everything below sees its real result; only a
 	// top-level read-only call dispatched by the control server is left pending, and then the
 	// placeholder is not held to the result schema (the late result is, when it is delivered).
-	const bool replyPending = control::detail::settleHandlerReply(
-		mutating || enclosedByMutating || enclosedByWrapper, &result);
+	const bool replyPending = control::detail::settleHandlerReply(mutating, enclosedByMutating, enclosedByWrapper, &result);
 
 	bool coalesced = false;
 	quint64 step = 0;
@@ -533,7 +532,7 @@ ControlResult ControlRegistry::runHandler(
 	const bool changed = countsAsChangedResult(result, commandId, step) && !dryRunPreview
 		&& !changedNothing(journal != nullptr, step, commandId, result);
 	recordCall(commandId, args, &result, coalesced, step, mutating, changed, enclosedByMutating, enclosedByWrapper, foldedBefore);
-	if (!replyPending) { control::finishResult(commandId, m_commands.value(commandId).resultSchema, &result); }
+	control::detail::finishUnlessPending(replyPending, commandId, m_commands.value(commandId).resultSchema, &result);
 	notifyObserver(commandId, args, mutating, changed);
 	collab::CommandTap::observed(commandId, args, mutating, changed, m_depth);  // F6: what a host streams to its peers
 	control::ControlEventHub::commandFinished(commandId, args, mutating, changed, enclosedByMutating, m_depth);  // Q050-334.1

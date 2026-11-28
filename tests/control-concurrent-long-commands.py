@@ -21,8 +21,11 @@ Checks, against the REAL binary:
  6. disconnect              A hangs up mid-render: the engine keeps serving B and the task ends.
  7. save-beside-edits       saves on A while B edits: every request is answered, and the last save
                             reopens with every edit. (A save still holds the surface for its length -
-                            printed here, measured in docs/CONTROL-DEFERRED-REPLIES.md - because the
+                            printed here, measured in docs/RENDER-CHILD-WAIT.md - because the
                             document is built from the live model.)
+
+ 8. quit-mid-render         control.quit while a render runs: A's render is refused typed, the instance
+                            exits 0 and the render child is gone with it.
 
 Usage: control-concurrent-long-commands.py <zene-binary>
 Exit codes: 0 every check held; 1 a check failed (the app log is printed).
@@ -169,9 +172,20 @@ def check_render_does_not_block(context):
     if reply.get("ok") is not True:
         return problems + ["render.render failed: %r" % reply.get("error")]
     context["render_reply"] = reply["result"]
+    return problems + telemetry_problems(samples, started, ended)
+
+
+def telemetry_window(samples, started, ended):
+    """(round trips wholly inside the window, the longest round trip overlapping it), in ms."""
     inside = [(received - sent) * 1000.0 for sent, received in samples if sent >= started and received <= ended]
-    longest = max([(received - sent) * 1000.0 for sent, received in samples if received >= started and sent <= ended],
-                  default=0.0)
+    overlapping = [(received - sent) * 1000.0 for sent, received in samples if received >= started and sent <= ended]
+    return inside, max(overlapping, default=0.0)
+
+
+def telemetry_problems(samples, started, ended):
+    """What the telemetry connection saw between `started` and `ended`, judged."""
+    problems = []
+    inside, longest = telemetry_window(samples, started, ended)
     render_ms = (ended - started) * 1000.0
     print("  render %.0f ms; %d telemetry answers inside it; p99 %.2f ms; longest silence %.0f ms"
           % (render_ms, len(inside), percentile(inside, 0.99) if inside else -1.0, longest))
@@ -302,6 +316,42 @@ def check_save_beside_edits(context):
     return problems
 
 
+def children_of(pid):
+    try:
+        return open("/proc/%d/task/%d/children" % (pid, pid)).read().split()
+    except OSError:
+        return None  # not Linux: the child cannot be listed, so only the exit is checked
+
+
+def check_quit_mid_render(context):
+    """Runs LAST: it ends the instance. A quit while a render runs still exits 0, and the render
+    child is reaped with it rather than left rendering into a file nobody will publish."""
+    problems = []
+    instance, a, b = context["instance"], context["a"], context["b"]
+    render = a.send_only("render.render", render_args(context["dir"], "quit.wav"))
+    if wait_for_render_task(b) is None:
+        return ["the render never started"]
+    children = children_of(instance.process.pid)
+    b.result("control.quit")
+    reply = a.read_reply()
+    refusal = (reply.get("error") or {}).get("message", "")
+    if (reply.get("id"), reply.get("ok")) != (render, False) or "quit" not in refusal:
+        problems.append("the render's reply at quit was %r, expected a typed refusal naming the quit" % reply)
+    return problems + exit_problems(instance, children)
+
+
+def exit_problems(instance, children):
+    problems = []
+    exited, code, _ = instance.wait_for_exit(H.QUIT_TIMEOUT)
+    if not exited or code != 0:
+        problems.append("the instance did not exit 0 after a quit mid-render (exited=%r code=%r)" % (exited, code))
+    if children and any(os.path.exists("/proc/%s" % child) for child in children):
+        problems.append("the render child outlived the instance: %r" % children)
+    if children == []:
+        problems.append("the render task was listed but the instance had no child process")
+    return problems
+
+
 CHECKS = (
     ("render-does-not-block", check_render_does_not_block),
     ("reply-unchanged", check_reply_unchanged),
@@ -310,6 +360,7 @@ CHECKS = (
     ("cancel", check_cancel),
     ("disconnect", check_disconnect),
     ("save-beside-edits", check_save_beside_edits),
+    ("quit-mid-render", check_quit_mid_render),
 )
 
 

@@ -1715,8 +1715,8 @@ are **drivable through the socket, not from the interface**, and this section is
   runs in a child process and blocks the dispatch thread on `waitForFinished(600000)` (worst case
   630 s with the 30 s start bound), so the control surface does not answer — `control.ping`
   included — until the export finishes. This is the **same** defect `docs/RENDER-CHILD-WAIT.md`
-  records for `render.render` and the three bounce/freeze commands, and the deferred-reply fix that
-  document designs is **not built in this release**. `render.stems` does not pretend to a timeout
+  records for the three bounce/freeze commands; the deferred reply that document designs is built for
+  `render.render` (Q050-518: other connections are answered while it runs) and **not for this command**. `render.stems` does not pretend to a timeout
   knob it does not have: the bound is stated in the command's own description and in its A16
   contract row, and the ctest that exercises it (`ControlStemExportVerb`) gives the call its own
   declared per-command budget rather than raising a socket timeout to hide the wait.
@@ -1875,9 +1875,9 @@ feature works with no network at all.
   all four tracks — a job itself is still not a document, and a written stem is an output.
 - **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
   runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
+  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md` records for
+  the bounce/freeze commands; the deferred reply built there for `render.render` (Q050-518) is
+  **not built for this command**. A stem job does not need this verb, because it fetches on its own
   worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
   with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the

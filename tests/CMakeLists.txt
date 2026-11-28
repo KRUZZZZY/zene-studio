@@ -9010,6 +9010,23 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			TIMEOUT 600
 		)
 	endif()
+	# Q050-518 (Rune E2): long commands and other connections. While one connection's render.render
+	# runs, a second connection's telemetry is answered (many answers inside the render, p99 under
+	# 20 ms); the render is a task, cancellable; its reply and its refusals are what they were; one
+	# connection is still one request, one reply, in order; a client leaving or the instance quitting
+	# mid-render is clean. POSIX (unix socket, /proc). RUN_SERIAL: it asserts a latency percentile.
+	if(NOT WIN32)
+		add_test(NAME ControlConcurrentLongCommands
+			COMMAND ${PYTHON3_EXECUTABLE}
+				${CMAKE_CURRENT_SOURCE_DIR}/control-concurrent-long-commands.py
+				$<TARGET_FILE:zene>
+		)
+		set_tests_properties(ControlConcurrentLongCommands PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+			TIMEOUT 900
+			RUN_SERIAL TRUE
+		)
+	endif()
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-shutdown.py

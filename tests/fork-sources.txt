@@ -4221,3 +4221,8 @@ src/core/EngineServe.cpp
 tests/control-engine-serve.py
 tests/serve-mode-suite.py
 tests/serve-mode-measure.py
+include/ControlDeferred.h
+include/ControlRenderJob.h
+src/core/ControlDeferred.cpp
+src/core/ControlRenderJob.cpp
+tests/control-concurrent-long-commands.py

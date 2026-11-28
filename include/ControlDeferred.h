@@ -33,7 +33,7 @@
 #include "ControlRegistry.h"
 #include "lmms_export.h"
 
-// Q050-518 (Rune E2; docs/CONTROL-DEFERRED-REPLIES.md).
+// Q050-518 (Rune E2; docs/RENDER-CHILD-WAIT.md).
 //
 // The control surface is served from ONE thread. A command that waits there - render.render waits for
 // a child process for seconds - stops every other connection: meters, the playhead, events. This
@@ -89,11 +89,16 @@ LMMS_EXPORT int deferredInFlight();
 
 namespace detail
 {
-//! Registry side (ControlRegistry::runHandler): the reply the handler that just returned deferred, if
-//! any. \p mustFinishNow is true for a mutating or nested call; then the result is taken with wait()
-//! and written into \p result. Otherwise, inside invokeDeferred(), the reply is kept for it and true
-//! is returned so the caller skips the result-schema check on the placeholder.
-LMMS_EXPORT bool settleHandlerReply(bool mustFinishNow, ControlResult* result);
+//! Registry side (ControlRegistry::runHandler): settle the reply the handler that just returned
+//! deferred, if any. A mutating call, or one another command made (\p enclosedByMutating,
+//! \p enclosedByWrapper), is finished now: the result is taken with wait() and written into \p result.
+//! Otherwise, inside invokeDeferred(), the reply is kept for it and true is returned.
+LMMS_EXPORT bool settleHandlerReply(bool mutating, bool enclosedByMutating, bool enclosedByWrapper,
+	ControlResult* result);
+//! control::finishResult, skipped for the placeholder of a pending reply (the late result is held
+//! to the schema when invokeDeferred delivers it).
+LMMS_EXPORT void finishUnlessPending(bool replyPending, const QString& commandId, const QJsonObject& resultSchema,
+	ControlResult* result);
 } // namespace detail
 
 } // namespace lmms::control
