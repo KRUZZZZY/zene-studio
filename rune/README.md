@@ -42,13 +42,13 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 176 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 188 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 176: 31 link unit tests (5 of them the project store's pure tests, 3 the
+On Linux and macOS the count is 188: 31 link unit tests (5 of them the project store's pure tests, 3 the
 `changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 21 deterministic
 project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
-real-engine link tests (`link/tests/real_engine.rs`) and 104 UI tests (12 on the piano roll, `app/src/roll_tests.rs`:
+real-engine link tests (`link/tests/real_engine.rs`) and 116 UI tests (10 on project files and history, `app/src/file_tests.rs`; 12 on the piano roll, `app/src/roll_tests.rs`:
 10 against the fake engine, 1 frame-cost measurement, 1 real-engine test in `app/src/real_roll_tests.rs`; 6 on the link, `app/src/link_tests.rs`;
 6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
 arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
@@ -56,9 +56,9 @@ waveforms, `app/src/wave_tests.rs`; 8 on the mixer and effects, `app/src/mixer_t
 measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
-`real_mixer_tests.rs`). The 14 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 5 and
+`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 16 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7 and
 `real_roll_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 74 tests (`MIN_TESTS`; counted
+unix-socket tests compile to one test each that prints why it was skipped: 75 tests (`MIN_TESTS`; counted
 from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
 `#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
@@ -498,12 +498,84 @@ renders); and the two reference snapshots made with `--snap --settle-ms 8000` on
 with channels of their own: playing with an effect chain shown (`--commands` with `select.track` and
 `transport.play`), and a strip silenced by another track's solo.
 
+## Project files, history and recovery (Q050-512)
+
+**File menu** (`app/src/project_file.rs`, `file_ui.rs`, `zene_file.rs`): New (Ctrl+N), Open (Ctrl+O: a
+path field and the engine's recent list), Save (Ctrl+S; Save As when the project has no file),
+Save As (Ctrl+Shift+S), Revert to Saved. All are `project.new`/`project.open`/`project.save` on the
+engine, queued after the frame's edits (a Save after an edit includes it) and never waited for; the
+title and the menu bar say "Saving ..." meanwhile (a save holds the engine's control thread: 0.7 s on
+the 107-track `unfa-Spoken`, measured; UI frames stayed under 18 ms). Questions: unsaved changes
+before New/Open/Revert (Save / Don't Save / Cancel; Save As when unnamed), replacing an existing file
+(names it; Cancel writes nothing), Revert. Save As adds `.mmpz` to a name without a project extension
+(the engine writes `<name>.mmpz` but reports `<name>`, measured). A failed operation changes nothing,
+drops what was queued after it, and the status says the engine's reason plus what the link can see
+(permission denied, a missing or read-only folder: the engine words every read failure "could not be
+read or parsed" and every write failure "refused to write"). After an open, `project.missing_assets`
+lists files the project uses that are not on disk (relink is not built). A partial session (opened
+by another client with `sections`) is refused by the engine on save, with its reason. Paths are typed:
+Rune's native file dialog needs its `native-file-dialog` feature (a lock-file change), not built.
+The close question offers Save As with a path field for a project that was never saved (that one
+call still waits, at exit only, as Save and close already did).
+
+**The one dirty rule** (`zene_link::ProjectInfo::modified`, shown by `FileInfo`): the engine's
+`modified` flag OR any `project_changed` event since the last save/open/new (another connection's
+included) OR an edit of this UI still unanswered, EXCEPT `transport.seek` (journalled, not saved).
+The engine's flag alone misses tempo, mute and clip edits. Real engine: notes, clip move, tempo,
+mute, own channel, loop, volume, pan, effect insert and parameter each made it dirty and a Save made
+it clean; a seek did not.
+
+**History is the engine's journal** (`app/src/zene_journal.rs`): a mirror of the engine's undo stack
+built from its events (the journal's order): this UI's steps are named as the UI named them and
+undone whole (`zene_history.rs`), another connection's are named after their command ("Rename Track
+(another connection)") and undone one engine step at a time, a seek is "Play-Head Move". Enabled state
+is the engine's `control.undo_depth` (`can_undo`/`can_redo`); the Edit menu shows the engine's counts,
+its 100-step bound and how many steps it evicted. Open and New empty the history (the engine's too);
+an open over unsaved changes leaves one engine step, "Undo Open", that puts the displaced session
+back. After a reconnect the order is unknown: Undo goes one engine step at a time ("the engine's last
+step") until new steps are recorded. The demo keeps its snapshot undo; with an engine no project copy
+is kept. There is no history panel (the contract has none).
+
+**What the user sees for save-then-undo**: Undo stops at the last save, and the menu says so. Measured:
+undoing a file's FIRST save is refused (`irreversible`) while `control.undo_depth.can_undo` says true;
+undoing a later save does not undo an edit: it puts the previous revision back on disk, records that
+as a new step (`project.restore_revision`) and leaves `modified: false` although the session and the
+file now differ; a redo walk across it then dropped a redo step. So Rune does not send Undo across a
+save. Edits made after the save can be undone; Redo of steps undone before the save still works.
+
+**Recovery copies** (`app/src/zene_recovery.rs`): serve mode has no autosave. `project.handoff {dir}`
+writes a copy of the session in the product's format (project file, its media under `media/`,
+`HANDOFF.json`) with no journal step, no event and the file name and `modified` untouched (measured).
+While there are unsaved changes, a copy is written every 120 s (`ZENE_RUNE_RECOVERY_SECS`), never during
+a gesture, into `<recovery dir>/<project>-<hash>/` (`--recovery-dir`, `ZENE_RUNE_RECOVERY_DIR`, the
+sandbox for `--engine-sandbox`, else `$XDG_STATE_HOME/zene-rune/recovery`), swapped in whole; Rune adds
+only `recovery.json` (original file, time). A save or Discard on close deletes it; media over 256 MiB
+turns copies off for that project (said). After an engine restart (or at start-up) a copy newer than
+the file is offered: open it (Save then asks where, suggesting the original), not now, or delete it.
+A copy holds the engine's control thread like a save (0.85 s on an 8-track project with samples).
+
+**Measured** (real engine `0.4.0-alpha.8818`, Dummy device, debug build, `real_file_tests.rs`, evidence
+`metrics.json`): save 21-219 ms on the composed project, 712 ms on `unfa-Spoken`; open 101-145 ms on
+small shipped projects, 573 ms Ashore, 5.4 s `unfa-Spoken`; longest telemetry cycle during the big save
+679 ms (meters pause; expected). Seven shipped projects open with 0 differences between the UI and the
+engine. A Rune save of Ashore (one track renamed) differs from the engine's own copy of the same
+session only in that track, the section digests and the provenance journal. A renamed sample clip's
+name is NOT kept after save and reopen by this binary (the engine fix was not in it).
+
+**Terra human-use review (Q050-512): PENDING TERRA, not run** (the owner skipped it on 2026-11-28 while
+Terra is reworked; it is not passed). What it needs: a perf build of this branch with
+`--engine-bin --engine-sandbox`, the scenario `rune-q050-512` from `plans/rune-review-scenarios.json`:
+create or open a project, clip/note/mixer edits, undo and redo (check each name against what changes),
+save, close Rune, reopen, and confirm the song, the title's saved state and the Undo/Redo controls are
+truthful; also: save then Undo (the menu must say it stops at the save), a second client's edit (named
+as theirs), kill the engine (the status says what was lost, the recovery copy is offered).
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 74 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 75 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.
