@@ -2491,7 +2491,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			${CMAKE_SOURCE_DIR}/plugins/OpulenZ
 			${CMAKE_BINARY_DIR}/plugins/OpulenZ)
 		target_link_libraries(${LMMS_TEST_NAME} PRIVATE adplug)
-		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE PLUGIN_NAME=opulenz)
+		# The plug-in's descriptor and entry point are compiled into this binary
+		# (OpulenZLifetimeTest.cpp includes OpulenZ.cpp), so the generated
+		# plugin_export.h must take its static branch: its consumer branch is
+		# __declspec(dllimport) on Windows, and defining those symbols is ill-formed
+		# (cluster ci-37a5915744248d92, hosted windows-arm64 run 46145610160).
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			PLUGIN_NAME=opulenz
+			PLUGIN_STATIC_DEFINE)
 		if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 			# adplug's mididata.h defines a static table the plugin does not
 			# use; the plugin's own build does not treat that as an error.
