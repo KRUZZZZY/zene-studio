@@ -25,6 +25,11 @@ Order note: I wrote the fix before building the test; the RED run below is the 4
 
 ## Self-check
 - Verdict backed by a failing run without the fix and a passing run with it (above).
+- Red/green: test-red-1.log EXIT=8 with the fix reverted (this test fails, 27 others pass); test-green-1.log EXIT=0 with it.
+- Deterministic: the test builds a MidiClip with fixed tick values (0/12 starts, 12-48 lengths) and inspects the MusicXML string; no timers, threads or sleeps.
+- Complete: the only caller of `chordsByVoice` is `voicesOf` (ScoreExport.cpp:134); `laidOut`, `writeMeasures` and `writeVoices` take any number of voices and are unchanged. Voice 1 is still the shortest-length/free voice, so single-voice scores are identical.
+- Collateral: nothing saved or loaded; this is export-only output. No limit added. Overlapping input that was trimmed before now gets an extra voice (stated above).
+- Verdict is FIXED, so no code-reference item applies.
 - Not run: other test families that call `musicXmlOf` (only ArrangeToolsTest does, per search). Local TSan n/a; no threads touched.
 
 Delegation: none. Haiku was unavailable (plan limit) and the edits, builds and runs were small enough to do directly; DeepSeek not used.
