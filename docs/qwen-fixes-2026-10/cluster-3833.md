@@ -48,6 +48,11 @@ No timing or sleeps.
   `control.undo` refused). Then `git apply .../fix.patch` EXIT=0; rebuild (build-4.log) EXIT=0;
   `ctest -R '^ControllerSurfaceTest$'` (test-6.log) EXIT=8, 15 passed, only the known `TemplatesSaveListReadAndApply` failing;
   the new test PASSED.
+- Slot-level proof (the suite exit is 8 only because of the unrelated `TemplatesSaveListReadAndApply`, so the single
+  slot was also run directly): `git apply -R fix.patch` EXIT=0; rebuild (build-5.log) EXIT=0;
+  `cd build/tests && ./ControllerSurfaceTest SoftTakeoverChangesAreUndoneByControlUndo` (test-7-red.log) EXIT=1
+  (`'undone.ok' returned FALSE`, control.undo refused); `git apply fix.patch` EXIT=0; rebuild (build-6.log) EXIT=0;
+  same command (test-7-green.log) EXIT=0, `Totals: 3 passed, 0 failed`. `git status` clean afterwards.
 - Family: `ctest -R 'Reversib|ControlCommandsSnapshot|ControlSuccessPaths|UndoHonesty|ControlUndo|ControlRegistry'`
   (test-2.log) EXIT=8. `UndoHonestyTest` and `ControlCommandsSnapshot` passed. Nine further binaries were built
   (build-2.log EXIT=0) and run (test-3.log EXIT=8): ControlArmReversibilityTest, ControlRegistryTest,
