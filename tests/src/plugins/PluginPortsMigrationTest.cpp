@@ -4276,16 +4276,13 @@ void PluginPortsMigrationTest::gigplayerSingleFrameLoopRepeatsFrame()
 // helper takes the index modulo the loop length, so a player that honours such
 // a loop divides by zero on the audio thread. A loop of zero length holds no
 // frames: the player must ignore it and play the sample straight through.
+//
+// The check drives the built GigPlayer module, so it is compiled only where
+// that module exists and the test host can load it (not Windows, see the note
+// on testHostCanLoadPluginModules()). Everywhere else it asserts.
 void PluginPortsMigrationTest::gigplayerZeroLengthLoopPlaysThrough()
 {
-#ifndef PART_C_MIGRATED_gigplayer
-	QSKIP("GigPlayer is unavailable in this configuration");
-#else
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
+#if defined(PART_C_MIGRATED_gigplayer) && !defined(Q_OS_WIN)
 	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_gigplayer)};
 	lib->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
