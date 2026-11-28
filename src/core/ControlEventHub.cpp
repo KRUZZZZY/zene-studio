@@ -32,6 +32,7 @@
 #include <QThread>
 #include <QUuid>
 
+#include "ControlChangeReport.h"
 #include "ControlRegistry.h"
 #include "ProjectJournal.h"
 
@@ -130,22 +131,22 @@ ControlEventHub::ConnectionScope::~ConnectionScope()
 }
 
 void ControlEventHub::commandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
-	bool enclosedByMutating, int depthAfter)
+	bool enclosedByMutating, int depthAfter, const QJsonObject& report)
 {
 	if (s_instance != nullptr)
 	{
-		s_instance->onCommandFinished(commandId, args, mutating, changed, enclosedByMutating, depthAfter);
+		s_instance->onCommandFinished(commandId, args, mutating, changed, enclosedByMutating, depthAfter, report);
 	}
 }
 
 void ControlEventHub::onCommandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
-	bool enclosedByMutating, int depthAfter)
+	bool enclosedByMutating, int depthAfter, const QJsonObject& report)
 {
 	// A mutating call nested in a mutating one is part of that one's change. One nested in a non-mutating wrapper
 	// (arrangement.nudge, workflow.run) is its own change: nothing else would report it.
 	if (mutating && changed && !enclosedByMutating)
 	{
-		publish(QStringLiteral("command"), QStringLiteral("edit"), commandId, args);
+		publish(QStringLiteral("command"), QStringLiteral("edit"), commandId, args, report);
 		m_publishedInDispatch = true;
 	}
 	if (depthAfter > 0) { return; }
@@ -154,7 +155,7 @@ void ControlEventHub::onCommandFinished(const QString& commandId, const QJsonObj
 	{
 		const QString kind = commandId == QLatin1String("control.undo") ? QStringLiteral("undo")
 			: commandId == QLatin1String("control.redo") ? QStringLiteral("redo") : QStringLiteral("edit");
-		publish(QStringLiteral("command"), kind, commandId, args);
+		publish(QStringLiteral("command"), kind, commandId, args, report);
 	}
 	m_journalChangedInDispatch = false;
 	m_publishedInDispatch = false;
@@ -177,7 +178,7 @@ void ControlEventHub::journalChanged(const QString& kind)
 }
 
 void ControlEventHub::publish(const QString& source, const QString& kind, const QString& command,
-	const QJsonObject& args)
+	const QJsonObject& args, const QJsonObject& report)
 {
 	++m_seq;
 	for (auto it = m_subscribers.begin(); it != m_subscribers.end(); ++it)
@@ -186,15 +187,7 @@ void ControlEventHub::publish(const QString& source, const QString& kind, const 
 			{QStringLiteral("subscription"), it->id}, {QStringLiteral("session"), m_session},
 			{QStringLiteral("seq"), wire(m_seq)}, {QStringLiteral("source"), source}, {QStringLiteral("kind"), kind}};
 		if (!command.isEmpty()) { event.insert(QStringLiteral("command"), command); }
-		const QJsonObject bare = event;
-		if (!command.isEmpty()) { event.insert(QStringLiteral("args"), args); }
-		QByteArray line = compact(event);
-		if (line.size() > MaxEventLineBytes)
-		{
-			QJsonObject trimmed = bare;
-			trimmed.insert(QStringLiteral("args_omitted"), true);
-			line = compact(trimmed);
-		}
+		const QByteArray line = changes::fitEvent(event, args, !command.isEmpty(), report, MaxEventLineBytes);
 		it->queue.push(m_seq, line);
 		if (!it->wakePosted)
 		{

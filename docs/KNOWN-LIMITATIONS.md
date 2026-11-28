@@ -3384,3 +3384,24 @@ A VST3 or CLAP editor gesture is one journal step per parameter, drained from a 
   back. Settings and Help > Check for Updates remain.
 - Answering in Settings or in the question is an undo step like any `app.update_check_set` (it can be undone with Edit > Undo).
 - The feed's version tags must be SemVer (`v1.2.3`, `1.2.3-rc.1`); a release tagged otherwise is passed over.
+
+## Change reports on structural clip edits (Q050-520, 2026-11-28)
+
+Replies and `project_changed` events of the clip, range and undo/redo commands now carry a `changes` object
+naming every clip created, removed or modified, with the new state of each (`docs/CLIP-CHANGE-REPORT.md`).
+What it does not do:
+
+- **Clips only.** `changes` describes arrangement clips (position, length, start offset, track) and, when the
+  track set changes, track ids. Notes, fades, gains, automation points and plug-in state are not reported; a
+  crossfade overlap that only writes fades names no clip.
+- **Dry runs report nothing.** A `dry_run: true` preview carries no `changes` field: it changed nothing, and the
+  engine does not simulate the overlap/ripple rules to say what it would change.
+- **Large edits in events.** An event is bounded at 16 KiB: past about 360 modified clips the states are dropped
+  (`states_omitted`), past about 1,400 the ids too (`changes_omitted` with counts), and the client rereads. The
+  reply is never trimmed.
+- **Commands outside the declared set** (e.g. `vca.edit_*`, `track.remove`, `project.open`) answer as before;
+  a client still rereads after them.
+- **Redo of `track.add` re-creates the track under a NEW id** (seen while building this; not changed here): the
+  clip steps recorded on the old track then have nothing to apply to, so the redos after it are consumed with no
+  effect (`"redone": true` with empty `changes`, then the redo stack is empty). Reproduction:
+  `track.add`, `clip.add` x2 on it, `control.undo` x3, then `control.redo` x3.

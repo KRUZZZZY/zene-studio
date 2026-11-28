@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-28T16:30:38Z",
+  "captured_at": "2026-11-28T18:27:42Z",
   "commands": [
     {
       "args_schema": {
@@ -548,6 +548,61 @@
       "mutating": false,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -4682,6 +4737,59 @@
           "auto_resize": {
             "type": "boolean"
           },
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "channels": {
             "type": [
               "number",
@@ -4810,6 +4918,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -5010,6 +5171,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "in": {
             "type": "string"
           },
@@ -5084,6 +5298,59 @@
         "properties": {
           "auto_resize": {
             "type": "boolean"
+          },
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
           },
           "channels": {
             "type": [
@@ -5179,6 +5446,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -5356,6 +5676,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -5418,6 +5791,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -5701,6 +6129,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -5837,6 +6318,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -5866,6 +6402,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -5904,6 +6493,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -6455,6 +7097,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -6577,6 +7272,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -6615,6 +7365,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "frame": {
             "type": "integer"
           },
@@ -6680,6 +7483,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -6708,6 +7566,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -6789,6 +7700,59 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          },
           "clip": {
             "type": "string"
           },
@@ -7932,6 +8896,61 @@
       "mutating": false,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -8067,6 +9086,59 @@
           },
           "can_undo": {
             "type": "boolean"
+          },
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
           },
           "redone": {
             "type": "boolean"
@@ -8276,6 +9348,59 @@
           },
           "can_undo": {
             "type": "boolean"
+          },
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
           },
           "class": {
             "type": "string"
@@ -25683,6 +26808,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25699,6 +26879,61 @@
       "mutating": false,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25715,6 +26950,61 @@
       "mutating": false,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25747,6 +27037,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25767,6 +27112,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25783,6 +27183,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25851,6 +27306,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25873,6 +27383,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -25925,6 +27490,61 @@
       "mutating": true,
       "requires": [],
       "result_schema": {
+        "properties": {
+          "changes": {
+            "additionalProperties": false,
+            "description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+            "properties": {
+              "created": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "modified": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "removed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "states": {
+                "type": "object"
+              },
+              "tracks": {
+                "additionalProperties": false,
+                "properties": {
+                  "created": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "removed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "created",
+              "removed",
+              "modified",
+              "states"
+            ],
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -40580,14 +42200,14 @@
   ],
   "count": 939,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 36865232,
-    "binary_sha256": "7ae5e446a25a7af5b8244fc96c801e97d28437be1c2e3fbeede796f51365623c",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
+    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-520/build/zene",
+    "binary_bytes": 36909024,
+    "binary_sha256": "dfc2842a9c595a9048fc03bd3f77eb3c151d151568921aa56b1ccbdd6ecb814b",
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune-520/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-43xf8lcm/zene.sock",
-    "version": "0.4.0-alpha.8791+d8ef0f1"
+    "source_socket": "/tmp/zctl-run-tz0xyk_w/zene.sock",
+    "version": "0.4.0-alpha.8797+5c654ef"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

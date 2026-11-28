@@ -21,6 +21,9 @@
  *        back at the step that deleted it.
  *   5. rippleAndTheOtherOverlapModesUndoExactly
  *        ripple (track) and crossfade/free overlap: one undo restores every clip's position and length.
+ *   6. theChangeReportNamesEachClipOnce / anOversizedEventFallsBackInOrder
+ *        Part B's two pure rules (include/ControlChangeReport.h): the difference of two photographs, and
+ *        the 16 KiB event bound's fallback - args, then states, then counts.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -49,6 +52,7 @@
 #include <QJsonObject>
 #include <QMap>
 
+#include "ControlChangeReport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
@@ -274,6 +278,63 @@ private slots:
 		LAYOUT_IS(m_track, start);
 	}
 
+	void theChangeReportNamesEachClipOnce()
+	{
+		using namespace control::changes;
+		Photo before;
+		before.tracks = {QStringLiteral("trk-1")};
+		before.clips.insert(1, ClipFacts{QStringLiteral("trk-1"), 0, 192, 0});
+		before.clips.insert(2, ClipFacts{QStringLiteral("trk-1"), 768, 192, 0});
+		before.clips.insert(3, ClipFacts{QStringLiteral("trk-1"), 1536, 192, 0});
+		Photo after = before;
+		after.clips[1].position = 768;  // moved onto clip 2
+		after.clips.remove(2);          // which the overlap rule deleted
+		after.clips[3].startOffset = 48; // re-windowed
+		after.clips.insert(4, ClipFacts{QStringLiteral("trk-2"), 0, 96, 0});
+		after.tracks.insert(QStringLiteral("trk-2"));
+		const QJsonObject changes = difference(before, after);
+		QCOMPARE(changes.value(QStringLiteral("created")).toArray(), QJsonArray{QStringLiteral("clip-4")});
+		QCOMPARE(changes.value(QStringLiteral("removed")).toArray(), QJsonArray{QStringLiteral("clip-2")});
+		QCOMPARE(changes.value(QStringLiteral("modified")).toArray(), (QJsonArray{QStringLiteral("clip-1"), QStringLiteral("clip-3")}));
+		const QJsonObject states = changes.value(QStringLiteral("states")).toObject();
+		QCOMPARE(states.keys(), (QStringList{QStringLiteral("clip-1"), QStringLiteral("clip-3"), QStringLiteral("clip-4")}));
+		QCOMPARE(states.value(QStringLiteral("clip-3")).toArray(), (QJsonArray{QStringLiteral("trk-1"), 1536, 192, 48}));
+		QCOMPARE(changes.value(QStringLiteral("tracks")).toObject().value(QStringLiteral("created")).toArray(),
+			QJsonArray{QStringLiteral("trk-2")});
+		QVERIFY2(!difference(before, before).contains(QStringLiteral("tracks")), "an unchanged track set adds no tracks field");
+		QCOMPARE(difference(before, before).value(QStringLiteral("modified")).toArray().size(), 0);
+	}
+
+	void anOversizedEventFallsBackInOrder()
+	{
+		using namespace control::changes;
+		Photo before;
+		Photo after;
+		for (int i = 0; i < 1000; ++i)
+		{
+			before.clips.insert(i, ClipFacts{QStringLiteral("trk-1"), i * 10, 5, 0});
+			after.clips.insert(i, ClipFacts{QStringLiteral("trk-1"), i * 10 + 1, 5, 0});
+		}
+		const QJsonObject changes = difference(before, after);
+		const QJsonObject event{{QStringLiteral("event"), QStringLiteral("project_changed")}};
+		const QJsonObject args{{QStringLiteral("clip"), QStringLiteral("clip-0")}};
+		const auto parse = [](const QByteArray& line) { return QJsonDocument::fromJson(line).object(); };
+		// Fits whole: everything travels.
+		QJsonObject whole = parse(fitEvent(event, args, true, changes, 1 << 20));
+		QVERIFY(whole.contains(QStringLiteral("args")) && whole.value(QStringLiteral("changes")).toObject().contains(QStringLiteral("states")));
+		// Ids fit, states do not: states go, with the flag, and the args went first.
+		const QByteArray idsLine = fitEvent(event, args, true, changes, 16 * 1024);
+		QVERIFY(idsLine.size() <= 16 * 1024);
+		const QJsonObject ids = parse(idsLine);
+		QVERIFY(ids.value(QStringLiteral("args_omitted")).toBool() && !ids.contains(QStringLiteral("args")));
+		QVERIFY(ids.value(QStringLiteral("changes")).toObject().value(QStringLiteral("states_omitted")).toBool());
+		QCOMPARE(ids.value(QStringLiteral("changes")).toObject().value(QStringLiteral("modified")).toArray().size(), 1000);
+		// Not even the ids fit: counts only.
+		const QJsonObject counts = parse(fitEvent(event, args, true, changes, 2048));
+		QVERIFY(counts.value(QStringLiteral("changes_omitted")).toBool());
+		QCOMPARE(counts.value(QStringLiteral("changes")).toObject().value(QStringLiteral("counts")).toObject()
+			.value(QStringLiteral("modified")).toInt(), 1000);
+	}
 };
 
 QTEST_GUILESS_MAIN(ClipMoveUndoTest)

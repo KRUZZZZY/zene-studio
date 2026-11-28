@@ -318,6 +318,7 @@ include/ControlAutomationSupport.h
 include/ControlBounceSupport.h
 include/ControlBrowserSupport.h
 include/ControlChainPresetSupport.h
+include/ControlChangeReport.h
 include/ControlChordSupport.h
 include/ControlClipFrames.h
 include/ControlClipLinkSupport.h
@@ -1661,6 +1662,7 @@ src/core/ControlAutomationSupport.cpp
 src/core/ControlBounceSupport.cpp
 src/core/ControlBrowserSupport.cpp
 src/core/ControlChainPresetSupport.cpp
+src/core/ControlChangeReport.cpp
 src/core/ControlChordSupport.cpp
 src/core/ControlCommandDef.cpp
 src/core/ControlCommandsAafImport.cpp

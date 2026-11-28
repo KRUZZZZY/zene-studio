@@ -6252,4 +6252,6 @@ src/core/CMakeLists.txt	Q050-518 (2026-11-28): registers core/ControlDeferred.cp
 tests/CMakeLists.txt	Q050-518 (2026-11-28): registers src/core/ControlDeferredTest.cpp and the ControlConcurrentLongCommands socket test (POSIX, RUN_SERIAL).
 src/core/ProjectJournal.cpp	Q050-520 (2026-11-28): restoreStep() restores a step's objects newest capture first, so a merged step holding a clip's capture and a LATER capture of the track containing it (a coalesced clip.move run whose move trimmed a neighbour) undoes to the state before the run; undo/redo carry the step's origin serial and a merge keeps the earliest. Proof ClipMoveUndoTest.
 include/ProjectJournal.h	Q050-520 (2026-11-28): additive - CheckPoint::origin (the serial a step had when first pushed, carried through undo/redo), topStepOrigin() and holdsOrigin(), so control.undo names a redone step by its record.
+src/core/CMakeLists.txt	Q050-520 (2026-11-28): registers core/ControlChangeReport.cpp.
 tests/CMakeLists.txt	Q050-520 (2026-11-28): registers src/core/ClipMoveUndoTest.cpp (the clip-move undo regressions).
+tests/CMakeLists.txt	Q050-520 (2026-11-28): registers the ControlChangeReport socket test (reply/event change reports).

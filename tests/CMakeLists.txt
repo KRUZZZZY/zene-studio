@@ -9034,6 +9034,20 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			RUN_SERIAL TRUE
 		)
 	endif()
+	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
+	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
+	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,
+	# duplicate, undo, redo, a 200-clip ripple) and match clip.list at every checkpoint; the undo of a coalesced run
+	# whose move deleted a neighbour restores the state before the run and names its commands.
+	add_test(NAME ControlChangeReport
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-change-report.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlChangeReport PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	add_test(NAME ControlShutdown
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-shutdown.py
