@@ -87,22 +87,69 @@ bounded record keeps its `step`, so one `control.undo` still unwinds exactly the
 `ReversibilityContractTest.cpp` because that file is at 500 code lines — the file-length gate
 flagged the first version of this change at 517):
 
-- `anOversizedRecordIsBoundedAndTheNewestRecordSurvives` (`:111`) — production path: an
+- `anOversizedRecordIsBoundedAndTheNewestRecordSurvives` (`:89`) — production path: an
   instrument track's first automatable parameter, `automation.add_point`, points added through
   `AutomationClip::putValue` until TWO copies of the point list exceed the cap (the fixture
   measures the JSON, no wall clock), then `automation.clear`. Asserts the report's
   `retained_bytes <= cap_bytes`, that the newest record is still there and inside the cap, that
   `before.state_not_retained` is set with `requested_bytes > cap`, that the `step` serial survived,
   and that ONE `control.undo` puts every point back.
-- `aRecordWhoseInverseAloneExceedsTheCapIsNotReportedReversible` (`:222`) — the other half of
+- `aRecordWhoseInverseAloneExceedsTheCapIsNotReportedReversible` (`:182`) — the other half of
   the bound, through the registry's public `recordTransaction`: a 512 KiB inverse cannot be kept,
   the record stays inside the cap, says so, and is no longer reported reversible.
 
-The Windows path skips (a test host cannot load plug-in modules; the same skip
-`ControlAutomationModesTest` uses), and `tests/CMakeLists.txt` gives the target the plugin
-directory and a dependency on the `tripleoscillator` module so the fixture always has a real
-device. Registration: `tests/CMakeLists.txt` (LMMS_TESTS + the plugin-dir list),
-`tests/all-sources.txt`, `tests/fork-sources.txt`.
+The fixture is platform-independent and **does not skip anywhere**: `tests/CMakeLists.txt` compiles
+`plugins/TripleOscillator/TripleOscillator.cpp` into the test target (the `MpeSynthExpressionTest`
+shape: `PLUGIN_NAME=tripleoscillator`, the plugin's source and binary include roots), and
+`instrumentTrackWithCompiledInSynth()` (`tests/src/core/ReversibilityRecordBoundsTest.cpp:222`)
+installs that instance with `InstrumentTrack::setInstrumentForTest()`
+(`include/InstrumentTrack.h:172`, `src/tracks/InstrumentTrack.cpp:1461`) on a track made by
+`track.add` and resolved with the commands' own `control::resolveTrack`
+(`include/ControlEdit.h:104`, `src/core/ControlEditSupport.cpp:133`). `track.add` alone yields a
+`DummyInstrument` (`Instrument::instantiate` never returns null), which the seam replaces, so no
+plug-in module is loaded and no `LMMS_PLUGIN_DIR` is set: the same code path runs on every
+platform. Registration: `tests/CMakeLists.txt` (LMMS_TESTS + the compiled-in-sources block),
+`tests/upstream-modifications.txt`, `tests/all-sources.txt`, `tests/fork-sources.txt`.
+
+## Round 2: the skip round 1 left is gone
+
+Round 1 shipped a `QSKIP` on the Windows branch of the fixture, and the pre-review extra check
+refused it (`kads_submit_extra: WEAKENING tests/src/core/ReversibilityRecordBoundsTest.cpp: added
+a skip/expected-failure`). The assertion is restored as a hard `QVERIFY2`, and the fixture no
+longer needs a module: it compiles the synth's own sources into the test and installs that
+instance. Round 2's edit is exactly two files - the test file (skip and its
+`testHostCanLoadPluginModules()` helper removed, compiled-in-synth fixture added) and
+`tests/CMakeLists.txt` (the `add_dependencies(... tripleoscillator)` block and the
+`LMMS_TEST_PLUGIN_DIR` entry replaced by the compile-in block above) - plus one row in
+`tests/upstream-modifications.txt`. The product fix is unchanged from round 1: no `src/` or
+`include/` hunk differs from the commit the round-1 logs were produced against.
+
+Round-2 RED/GREEN (procedure step 4b, run again with the new test file):
+
+```
+git diff 23cd3568d9 -- src include > logs/fix.patch              EXIT=0
+git apply -R logs/fix.patch                                      EXIT=0
+cmake --build build --target ReversibilityRecordBoundsTest -j4   EXIT=0   (logs/build-3-reversed.log)
+cd build/tests && ctest -R '^ReversibilityRecordBoundsTest$' --output-on-failure   EXIT=8   (logs/test-4-red.log)
+git apply logs/fix.patch                                         EXIT=0
+cmake --build build --target zene ReversibilityRecordBoundsTest -j4   EXIT=0   (logs/build-5-green.log)
+cd build/tests && ctest -R '^ReversibilityRecordBoundsTest$' --output-on-failure   EXIT=0   (logs/test-6-green.log)
+```
+
+`logs/test-4-red.log` (product fix reversed, new fixture): `Totals: 2 passed, 2 failed, 0
+skipped, 0 blacklisted` - **nothing is skipped** - with
+
+```
+FAIL!  : anOversizedRecordIsBoundedAndTheNewestRecordSurvives() 'report.value("retained_bytes").toInt() <= control::MaxTransactionBytes' returned FALSE.
+   Loc: [../../tests/src/core/ReversibilityRecordBoundsTest.cpp(145)]
+   (one automation.clear over 1251 points left the record list at 273164 bytes against its own 262144-byte cap)
+FAIL!  : aRecordWhoseInverseAloneExceedsTheCapIsNotReportedReversible() 'report.value("retained_bytes").toInt() <= control::MaxTransactionBytes' returned FALSE.
+   Loc: [../../tests/src/core/ReversibilityRecordBoundsTest.cpp(198)]
+   (an oversized inverse left the record list at 524460 bytes against the 262144-byte cap)
+```
+
+`logs/test-6-green.log`: `1/1 Test #245: ReversibilityRecordBoundsTest ....   Passed`, EXIT=0,
+and the whole family is unchanged (`logs/test-7-family.log`, below).
 
 ## Commands and results
 
@@ -216,11 +263,22 @@ the new test is 272).
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** RED
-  `test-15-red.log` EXIT=8 (both slots fail on `retained_bytes <= MaxTransactionBytes`, measured
-  273164 and 524460 against 262144); GREEN `test-16-green.log` EXIT=0, after
-  `git apply -R logs/fix.patch` / rebuild / run and `git apply logs/fix.patch` / rebuild / run
-  (`logs/fix-patch-final.log`: reverse EXIT=0, forward EXIT=0).
+- **The regression test FAILS with the product change reverted and PASSES with it.** Round 2, with
+  the final test file (no skip, compiled-in synth): RED `logs/test-4-red.log` EXIT=8 (both slots
+  fail on `retained_bytes <= MaxTransactionBytes`, measured 273164 and 524460 against 262144;
+  `Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted`); GREEN `logs/test-6-green.log` EXIT=0,
+  after `git apply -R logs/fix.patch` / rebuild / run and `git apply logs/fix.patch` / rebuild /
+  run, with `git diff 23cd3568d9 -- src include > logs/fix.patch` EXIT=0, `git apply -R` EXIT=0,
+  `git apply` EXIT=0, `cmake --build ... ReversibilityRecordBoundsTest -j4` EXIT=0
+  (`logs/build-3-reversed.log`), `cmake --build ... zene ReversibilityRecordBoundsTest -j4`
+  EXIT=0 (`logs/build-5-green.log`). Round 1's runs of the same cycle are `test-15-red.log`
+  EXIT=8 / `test-16-green.log` EXIT=0 in the `5020.r1` folder.
+- **No test was weakened to pass.** The round-1 `QSKIP` and its `testHostCanLoadPluginModules()`
+  helper are deleted, not narrowed: the line is the hard
+  `QVERIFY2(!trackId.isEmpty(), ...)` again, and the fixture satisfies it on every platform by
+  compiling the synth into the test (`tests/CMakeLists.txt`, the `MpeSynthExpressionTest` block).
+  `kads_submit_extra.py --worktree <worktree>` prints no `WEAKENING` line
+  (`logs/extra-8.log`, EXIT=0).
 - **The test is deterministic.** No wall clock, sleep, timer or race: the only inputs are the
   cap constants, the measured serialised size of the point list (the loop stops when two copies
   exceed `MaxTransactionBytes`), and fixed ticks/values. No thread is involved; the engine runs

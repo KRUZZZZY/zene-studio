@@ -50,33 +50,18 @@
 #include "AutomationClip.h"
 #include "ControlAutomationSupport.h"
 #include "ControlDeviceSupport.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "ReversibilityTestSupport.h"
 #include "TimePos.h"
+#include "Track.h"
+#include "TripleOscillator.h"
 
 using namespace lmms;
 using namespace revtest;
-
-namespace
-{
-/*!
- * Windows: a test host cannot load a plugin MODULE library at runtime - the module's
- * import descriptor names zene.exe (ERROR_MOD_NOT_FOUND, 126) and the product loads them
- * inside zene.exe; AudioPluginTest.cpp carries the full mechanism and the CI evidence.
- * ControlAutomationModesTest skips for the same reason: the fixture needs a real device.
- */
-constexpr auto testHostCanLoadPluginModules() -> bool
-{
-#ifdef Q_OS_WIN
-	return false;
-#else
-	return true;
-#endif
-}
-
-} // namespace
 
 class ReversibilityRecordBoundsTest : public QObject
 {
@@ -85,13 +70,6 @@ private slots:
 
 	void initTestCase()
 	{
-		// The built-in device modules live in the build tree and the plugin
-		// factory finds them through LMMS_PLUGIN_DIR, as ReversibilityContractTest
-		// and ControlAutomationModesTest set it: automation.add_point needs a real
-		// automatable device parameter to address.
-#ifdef LMMS_TEST_PLUGIN_DIR
-		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);
-#endif
 		Engine::init(true);
 		ControlRegistry::setReady(true);
 	}
@@ -111,15 +89,8 @@ private slots:
 	void anOversizedRecordIsBoundedAndTheNewestRecordSurvives()
 	{
 		ControlRegistry* registry = ControlRegistry::instance();
-		const QString trackId = addInstrumentTrack();
-		if (trackId.isEmpty() && !testHostCanLoadPluginModules())
-		{
-			QSKIP("the song exposes no automatable device parameter: plugin modules link the zene "
-				"executable, so on Windows their import descriptor names zene.exe and a test host "
-				"cannot satisfy it; the product loads them inside zene.exe where that resolves by "
-				"construction (CI msvc-x64: QLibrary::load -> ERROR_MOD_NOT_FOUND, 126)");
-		}
-		QVERIFY2(!trackId.isEmpty(), "this build loaded no instrument, so no automation clip can be driven");
+		const QString trackId = instrumentTrackWithCompiledInSynth();
+		QVERIFY2(!trackId.isEmpty(), "this build put no instrument on the track, so no automation clip can be driven");
 		QString parameterId;
 		double minValue = 0.0;
 		double maxValue = 0.0;
@@ -241,6 +212,25 @@ private slots:
 	}
 
 private:
+	//! An instrument track whose instrument is a TripleOscillator COMPILED INTO this
+	//! test (tests/CMakeLists.txt, the MpeSynthExpressionTest shape), not one loaded
+	//! from a plug-in module: a test host cannot load those modules on every platform
+	//! (on Windows their import descriptor names zene.exe, which a test host is not),
+	//! and the fixture needs a real automatable parameter there as much as here.
+	//! track.add hands the Track* back through the commands' own resolver, so the id
+	//! is the one automation.get_state reports the parameter under.
+	static QString instrumentTrackWithCompiledInSynth()
+	{
+		const QString trackId = addTrack();
+		if (trackId.isEmpty()) { return QString(); }
+		ControlResult error;
+		auto* track = dynamic_cast<InstrumentTrack*>(control::resolveTrack(trackId, &error));
+		if (track == nullptr) { return QString(); }
+		auto* synth = new TripleOscillator(track);
+		track->setInstrumentForTest(synth);
+		return track->instrument() == synth ? trackId : QString();
+	}
+
 	//! The first automatable device parameter of \a trackId, as automation.get_state
 	//! reports it: its wire id and its range. False when the track exposes none (a
 	//! DummyInstrument does not).

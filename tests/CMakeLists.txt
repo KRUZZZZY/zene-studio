@@ -2881,9 +2881,6 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "ReceiverEffectTest"
 		OR LMMS_TEST_NAME STREQUAL "ScriptMemoryBudgetTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityContractTest"
-		# cluster 5020: the record byte bound is driven through automation.clear on a
-		# real instrument's parameter, so it needs the modules for the same reason.
-		OR LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityUndoTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityUndoDeviceTest"
 		OR LMMS_TEST_NAME STREQUAL "ControlAutomationScriptTest"
@@ -3069,12 +3066,19 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp)
 	endif()
 
-	# cluster 5020: ReversibilityRecordBoundsTest drives automation.clear on a real
-	# instrument's parameter, so the build's tripleoscillator module has to exist
-	# beside the test binary (a lane that built only `zene` has none, and the test
-	# would then have no automatable parameter at all).
-	if(LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest" AND TARGET tripleoscillator)
-		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
+	# cluster 5020: ReversibilityRecordBoundsTest compiles TripleOscillator's own sources
+	# into the test (the MpeSynthExpressionTest shape) and installs that instance on its
+	# track, so automation.clear runs on a real instrument's parameter on every platform -
+	# a Windows test host cannot load a plug-in module, and the module route would have to
+	# skip there.
+	if(LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest")
+		target_sources(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.cpp
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator/TripleOscillator.h)
+		target_include_directories(${LMMS_TEST_NAME} PRIVATE
+			${CMAKE_SOURCE_DIR}/plugins/TripleOscillator ${CMAKE_BINARY_DIR}/plugins/TripleOscillator)
+		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
+			PLUGIN_NAME=tripleoscillator tripleoscillator_EXPORTS)
 	endif()
 
 	# Q050-103: the envelope and voice-reuse test renders through the build's audiofileprocessor module.
