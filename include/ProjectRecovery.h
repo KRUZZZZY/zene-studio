@@ -131,6 +131,20 @@ bool writeRecoveryIdentity(const QString& recoveryFile, const QString& sourcePro
 bool removeRecovery(const QString& recoveryFile);
 
 /**
+ * Whether two paths name files that exist and, once symlinks are resolved, ONE
+ * file. False when either path has no canonical form (a missing file, or one
+ * whose parent is not there), so a caller's text comparison stays the answer for
+ * a path that cannot be resolved.
+ *
+ * This is the FILE half of "same project": `~/link.mmp` and
+ * `~/Music/song.mmp` are two spellings of one file, and refusing the recovery of
+ * one because the launch named the other would throw the crashed session's
+ * unsaved work away. The file system's case rule (platformPathCase()) decides
+ * the resolved spellings, exactly as it does for the text comparison.
+ */
+bool pathsResolveToTheSameFile(const QString& a, const QString& b);
+
+/**
  * How a file system compares two paths that differ only in case: the rule that
  * decides whether two spellings name the same project.
  */
@@ -157,16 +171,22 @@ PathCase platformPathCase();
 
 /**
  * Whether two paths name the same project under \a rule: both are made absolute
- * the way decideRecovery() compares them (symlinks NOT resolved, so a recovery
- * is never refused because of a link) and compared under the file system's case
- * rule. False when either path is empty - a project with no filename has no
- * identity to compare.
+ * the way decideRecovery() compares them and compared under the file system's
+ * case rule. False when either path is empty - a project with no filename has
+ * no identity to compare.
+ *
+ * This is the TEXT half of the rule and reads nothing. Two spellings that reach
+ * the same file through a symlink are not equal as text, so they are not this
+ * function's business: pathsResolveToTheSameFile() answers that half, and the
+ * two together are the identity every caller applies.
  */
 bool sameProjectPath(const QString& left, const QString& right, PathCase rule);
 
 /**
- * The whole recovery decision, as a pure function of its inputs: no file system
- * access and no GUI, so it is exercised headless in
+ * The whole recovery decision, as a function of its inputs: no GUI, and one
+ * file system question - when the project being opened and the recovered
+ * project differ as text, pathsResolveToTheSameFile() asks whether they are the
+ * same file reached through a symlink. Exercised headless in
  * tests/src/core/ProjectRecoveryTest.cpp.
  *
  * \param projectBeingOpened the project this launch asked to open, or "" when it
@@ -174,7 +194,8 @@ bool sameProjectPath(const QString& left, const QString& right, PathCase rule);
  *
  * A recovery file is offered only when it is this session's:
  * a recovery naming a DIFFERENT project is never offered as the recovery of the
- * project being opened - and two spellings of one path ARE that one project on a
+ * project being opened - and the SAME file reached through a symlink IS that one
+ * project (pathsResolveToTheSameFile()), as are two spellings of one path on a
  * file system that compares names case-insensitively (platformPathCase()) - and
  * one STRICTLY OLDER than the project file it came from is stale (the saved
  * project already holds more). Equal modification times do not establish which
