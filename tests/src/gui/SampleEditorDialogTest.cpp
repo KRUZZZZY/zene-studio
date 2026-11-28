@@ -479,6 +479,27 @@ private slots:
 		QCOMPARE(m_dialog->view()->from(), Rate / 4 + 1);
 	}
 
+	//! new-p10-351: the Length field moves the end to from + length, and both are frame counts the source
+	//! can hold, so on a source longer than INT_MAX / 2 frames their sum passes INT_MAX and an int addition
+	//! wraps the end negative - setRange then selects [0, from) instead of clamping to the source.
+	void aLengthThatWouldOverflowTheEndClampsToTheSource()
+	{
+		m_dialog->setUnit(samplerange::Unit::Samples);
+		m_dialog->setRange(4410, 22050);
+		SampleFrameField* length = field(m_dialog, QStringLiteral("Range length"));
+		QVERIFY(length != nullptr);
+		// A source past INT_MAX / 2 frames hands the field that maximum; the test widens it instead of
+		// allocating billions of frames, so the same in-contract state is reached without the memory.
+		length->setMaximum(std::numeric_limits<int>::max());
+		length->setValue(std::numeric_limits<int>::max());
+		QCOMPARE(m_dialog->view()->from(), 4410);  // 4410 + INT_MAX wrapped: the range started at 0
+		QCOMPARE(m_dialog->view()->to(), Rate);    // clamped to the source's end, not wrapped negative
+		// A length that fits still moves the end, exactly as before.
+		length->setValue(1000);
+		QCOMPARE(m_dialog->view()->from(), 4410);
+		QCOMPARE(m_dialog->view()->to(), 4410 + 1000);
+	}
+
 	void theWaveformZoomsAndItsEdgesDrag()
 	{
 		SampleSelectionView* view = m_dialog->view();
