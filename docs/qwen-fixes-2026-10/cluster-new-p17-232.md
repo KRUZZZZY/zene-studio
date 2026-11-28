@@ -75,3 +75,16 @@ no fix or test to write.
 ## Other findings
 
 - None.
+
+## Re-verification (second session, r1)
+
+- `git merge-base --is-ancestor b031787768 HEAD; echo ANC=$?`: ANC=0. Cited lines rechecked: `AutomationLatency.cpp:285`
+  (`objectsSnapshot()`), `AutomationClip.cpp:239` (`removeObject` locks `m_clipMutex`), `AutomationClip.cpp:344-347`.
+- `cmake --build build --target zene W3EngineTest -j4 > .../logs/build-2.log 2>&1; echo EXIT=$?`: EXIT=0
+- From `build/tests`: `ctest -R '^W3EngineTest$' --output-on-failure > .../logs/test-4.log 2>&1; echo EXIT=$?`: EXIT=0
+  (`100% tests passed out of 1`)
+- From `build/tests`: `./W3EngineTest latencyRefreshUsesTargetStateCapturedUnderItsLock > .../logs/test-5.log 2>&1; echo EXIT=$?`: EXIT=0
+- `submit_check.py ... new-p17-232 > .../logs/submit-2.log 2>&1; echo EXIT=$?`: EXIT=0, `RESULT: PASS - submit`
+
+Delegation (second session): one Haiku ran the build, the ctest and the direct test run, and reported the exit codes. I
+checked the logs' tails myself.
