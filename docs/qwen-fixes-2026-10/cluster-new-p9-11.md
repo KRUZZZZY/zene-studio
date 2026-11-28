@@ -139,6 +139,9 @@ refuses, `gates-011.log`). The same eight gates, run through the byte-identical 
 computed from the real base tree, are all PASS (`gates-013-table-after-commit.log`, EXIT 0). Nothing
 else is FAILing; all five ASK items are answered in the Self-check section.
 
+Re-run after the last commit: `gates-015-final-table.log` (all PASS, EXIT 0), `submit-016-final.log`
+(same four PASS and the gates FAIL), `test-017-final.log` (`Totals: 11 passed, 0 failed`, EXIT 0).
+
 ## Self-check
 
 - Regression test with the product change reverted: FAILS, exit 1 (`test-008-red-proof.log`:
