@@ -165,7 +165,7 @@ The completion check agrees on everything else and leaves exactly that one row r
 
 | Check | Command | Exit | Result |
 |---|---|---:|---|
-| Completion check | `python3 .../submit_check.py <worktree> new-p21-36 > logs/submit-1.log 2>&1` | 1 | PASS on commits, clean tree, report and claim-only closure; the single `FAIL` is `gates (feature_check.py)`, i.e. the two environment limits above, not a failing gate script. The five ASK items are answered in this section. |
+| Completion check | `python3 .../submit_check.py <worktree> new-p21-36 > logs/submit-3.log 2>&1` (same result in `logs/submit-1.log`) | 1 | PASS on commits, clean tree, report and claim-only closure; the single `FAIL` is `gates (feature_check.py)`, i.e. the two environment limits above, not a failing gate script. The five ASK items are answered in this section. |
 
 That FAIL is the environment, not this change: the six gate scripts that can run all exit 0, and `file-length`
 exits 0; only the two prerequisites (the guard-blocked baseline checkout and the missing `lizard`) keep the
