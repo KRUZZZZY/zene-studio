@@ -4234,3 +4234,6 @@ tests/src/core/SongEmptyLoopRangeTest.cpp
 # marker, not at the next period - resample, muted and pitch-preserving paths (fork-NEW regression).
 tests/src/tracks/SampleClipWarpCrossingTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p8-212.md
+# cluster new-p14-51 (2026-11): a queued region freeze whose take cannot be opened refuses before any cut (fork-NEW regression).
+tests/src/core/RenderQueueFreezeRefusalTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p14-51.md
