@@ -3446,3 +3446,29 @@ What it does not do:
   clip steps recorded on the old track then have nothing to apply to, so the redos after it are consumed with no
   effect (`"redone": true` with empty `changes`, then the redo stack is empty). Reproduction:
   `track.add`, `clip.add` x2 on it, `control.undo` x3, then `control.redo` x3.
+
+## The waveform lane: sample.peaks / sample.read / sample.release (Q050-523, 2026-11-28)
+
+Ranged peaks and sample reads with binary transport (`docs/WAVEFORM-LANE.md`). What stays open:
+
+- **No interface uses them yet.** They are for the Rune front end and agents; the Qt clip view and sample
+  editor still draw from their own thumbnail cache (`src/gui/SampleThumbnail.cpp`), and the pyramid cache is
+  not shared with `browser.peaks`'s cache.
+- **By path, only what libsndfile reads.** A file the engine decodes with another decoder (DrumSynth `.ds`, or
+  Ogg Vorbis where libsndfile lacks it) is refused by path; load it into a clip and ask by clip. A file of more
+  than two channels contributes its first two (the engine's own rule).
+- **No push lane.** While a wide range's pyramid is building the reply is `status: "building"` with a task id and
+  `retry_ms`; the caller polls (or draws a narrower range, which is always answered). There is no deferred
+  "answer when built" reply and no event when the build ends beyond `task.list`.
+- **Warped clips** get their source frames and `warped: true`, not a timeline mapping: the caller reads
+  `warp.list` and maps the buckets itself.
+- **float32 only.** There is no int16 peak format; a 2048-bucket stereo answer is 32 KiB (43 KiB as base64).
+- **Pyramid answers by path read their bucket edges from the file** (at most 255 frames a side per bucket,
+  one seek each); the clip path reads them from memory. The path case was checked for correctness but not
+  timed separately.
+- **Handle files outlive a crash.** They are removed by `sample.release`, by the store's bound (32 files,
+  128 MiB) and when the instance quits; an instance that crashes leaves its `zene-waveform-*` directory in
+  `TMPDIR`, and nothing sweeps it at the next start.
+- **A failed pyramid build is remembered** for that file version (path, modification time, size) for the rest
+  of the session, so a file repaired in place with the same time and size stays refused until the instance
+  restarts.

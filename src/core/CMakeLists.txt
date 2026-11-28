@@ -1292,6 +1292,12 @@ set(LMMS_SRCS
 	core/ControlCommandsSampleRange.cpp
 	# Q050-106: the stereo pair - sample.split_stereo writes the two channels as mono WAVs.
 	core/ControlCommandsSampleStereo.cpp
+	# Q050-523 (Rune E7): ranged peaks (pyramid, worker build) and ranged sample reads, json/base64/handle-file transport.
+	core/ControlCommandsSampleWaveform.cpp
+	core/ControlSampleWaveform.cpp
+	core/WaveformHandles.cpp
+	core/WaveformPeaks.cpp
+	core/WaveformPyramids.cpp
 	core/ControlCommandDef.cpp
 	core/ControlCommandsMixerMasking.cpp
 	core/ControlCommandsMixerMeters.cpp

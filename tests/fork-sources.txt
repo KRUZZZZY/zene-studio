@@ -4264,3 +4264,17 @@ include/ControlChangeReport.h
 src/core/ControlChangeReport.cpp
 tests/control-change-report.py
 docs/CLIP-CHANGE-REPORT.md
+# Q050-523 (2026-11-28, Rune E7): the waveform lane - sample.peaks / sample.read / sample.release, the peak pyramid and
+# its worker, the handle store, the shared wire helpers, the socket test and its plumbing, and the reference (fork-NEW).
+include/ControlSampleWaveform.h
+include/WaveformHandles.h
+include/WaveformPeaks.h
+include/WaveformPyramids.h
+src/core/ControlCommandsSampleWaveform.cpp
+src/core/ControlSampleWaveform.cpp
+src/core/WaveformHandles.cpp
+src/core/WaveformPeaks.cpp
+src/core/WaveformPyramids.cpp
+tests/control-sample-peaks.py
+tests/control_sample_peaks_lib.py
+docs/WAVEFORM-LANE.md
