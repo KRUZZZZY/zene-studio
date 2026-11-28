@@ -308,8 +308,9 @@ machine): drag-to-commit acks p50 0.58 ms, p95 1.5 ms (10 clip edits); 2-3 frame
 until nothing is in flight; 1-2 requests per edit; 0 clip lists reread across 12 structural edits and
 the undo and redo walks; 4 `sample.peaks` requests (3.3 KB) while zooming and scrolling. Offline render of
 the composed arrangement (`composed.wav`, never called audible): 37 windows, 17 non-silent, peak -0.15
-dBFS. Headless drag frames (release build): 200 lanes / 2,000 clips p95 2.3 ms (15.7 ms before), 40 / 320
-p95 6.1 ms.
+dBFS. Headless drag frames (`cargo test --profile perf perf_`, this 20-core machine at load average 23-31):
+200 lanes / 2,000 clips p95 1.5-1.6 ms with the mixer dock open (15.7 ms before this unit; target 8 ms),
+40 / 320 p95 1.5 ms (6.2 ms before); runs while the machine was busier gave up to 2.3 and 6.1 ms.
 
 **Terra human-use review (Q050-509): PENDING TERRA, not run** (skipped by the owner on 2026-11-28 while
 Terra is reworked; it is not passed). What it needs: a perf build of this branch; the launch line
