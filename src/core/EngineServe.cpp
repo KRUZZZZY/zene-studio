@@ -24,8 +24,12 @@
 #include "EngineServe.h"
 
 #include <array>
+#include <cerrno>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QSocketNotifier>
 
@@ -35,14 +39,21 @@
 #include "CrashReporter.h"
 #include "Engine.h"
 #include "ImportFilter.h"
+#include "PluginNativeEditor.h"
+#include "PluginWindowPlatform.h"
 #include "ProjectRecovery.h"
 #include "SafeStart.h"
 #include "Song.h"
+#include "UnattendedRun.h"
 #include "lmmsconfig.h"
 
 #ifndef LMMS_BUILD_WIN32
 #include <csignal>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -183,7 +194,167 @@ void installTerminationSignals(QCoreApplication* app)
 void installTerminationSignals(QCoreApplication*) {}
 #endif
 
+#ifndef LMMS_BUILD_WIN32
+//! A connection to the unix socket at @a path; the Linux abstract namespace when @a abstract.
+bool connectUnix(const QByteArray& path, bool abstract)
+{
+	sockaddr_un address{};
+	address.sun_family = AF_UNIX;
+	const std::size_t offset = abstract ? 1 : 0;
+	if (static_cast<std::size_t>(path.size()) + offset >= sizeof(address.sun_path)) { return false; }
+	std::memcpy(address.sun_path + offset, path.constData(), static_cast<std::size_t>(path.size()));
+	const auto length = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + offset + static_cast<std::size_t>(path.size()));
+	const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0) { return false; }
+	const bool connected = ::connect(fd, reinterpret_cast<const sockaddr*>(&address), length) == 0;
+	::close(fd);
+	return connected;
+}
+
+//! A TCP connection to @a candidate inside @a timeoutMs.
+bool connectWithin(const addrinfo* candidate, int timeoutMs)
+{
+	const int fd = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
+	if (fd < 0) { return false; }
+	::fcntl(fd, F_SETFL, O_NONBLOCK);
+	bool connected = ::connect(fd, candidate->ai_addr, candidate->ai_addrlen) == 0;
+	if (!connected && errno == EINPROGRESS)
+	{
+		pollfd wait{fd, POLLOUT, 0};
+		int failure = 0;
+		socklen_t size = sizeof(failure);
+		connected = ::poll(&wait, 1, timeoutMs) == 1 && ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &size) == 0
+			&& failure == 0;
+	}
+	::close(fd);
+	return connected;
+}
+
+bool connectTcp(const QByteArray& host, int port)
+{
+	addrinfo hints{};
+	hints.ai_socktype = SOCK_STREAM;
+	addrinfo* found = nullptr;
+	if (::getaddrinfo(host.constData(), QByteArray::number(port).constData(), &hints, &found) != 0) { return false; }
+	bool connected = false;
+	for (const addrinfo* candidate = found; candidate != nullptr && !connected; candidate = candidate->ai_next)
+	{
+		connected = connectWithin(candidate, 1000);
+	}
+	::freeaddrinfo(found);
+	return connected;
+}
+
+//! The host and display number of @a display ("[host]:N[.screen]"); false when it is not that form.
+bool splitDisplay(const QByteArray& display, QByteArray* host, int* number)
+{
+	const int colon = display.lastIndexOf(':');
+	if (colon < 0) { return false; }
+	*host = display.left(colon);
+	QByteArray rest = display.mid(colon + 1);
+	const int dot = rest.indexOf('.');
+	if (dot >= 0) { rest = rest.left(dot); }
+	bool ok = false;
+	*number = rest.toInt(&ok);
+	return ok && *number >= 0;
+}
+#endif
+
+//! Plain `--engine`'s application, after `--editors` found no display: the reason goes to stderr and control.ping.
+QCoreApplication* coreWithoutEditors(int& argc, char** argv, const QString& reason)
+{
+	pluginwindow::setNoEditorsReason(QStringLiteral("zene --engine --editors started without editors: %1").arg(reason));
+	std::fprintf(stderr, "engine: plug-in editors: off - %s\n", qUtf8Printable(reason));
+	std::fflush(stderr);
+	return new QCoreApplication(argc, argv);
+}
+
 } // namespace
+
+EditorsDecision decideEditors(const DisplayEnvironment& environment)
+{
+	EditorsDecision decision;
+	const QByteArray platform = environment.qpaPlatform.split(';').value(0).trimmed();
+	if (environment.platformArgument)
+	{
+		decision.reason = QStringLiteral("-platform was given on the command line: with --editors, choose the platform "
+			"with QT_QPA_PLATFORM=xcb instead");
+	}
+	else if (!platform.isEmpty() && platform != "xcb")
+	{
+		decision.reason = QStringLiteral("QT_QPA_PLATFORM=%1: plug-in editors embed only in X11 windows (Qt's xcb "
+			"platform)").arg(QString::fromLocal8Bit(environment.qpaPlatform));
+	}
+	else if (environment.x11Display.isEmpty())
+	{
+		decision.reason = QStringLiteral("DISPLAY is not set: plug-in editors need an X server (XWayland on a Wayland "
+			"desktop)");
+	}
+	else if (!environment.displayReachable)
+	{
+		decision.reason = QStringLiteral("no X server answers on DISPLAY=%1").arg(QString::fromLocal8Bit(environment.x11Display));
+	}
+	else
+	{
+		decision.editors = true;
+		// Like the application on a Wayland desktop: editors go through XWayland, so the platform is xcb.
+		if (platform.isEmpty()) { decision.qpaPlatform = QByteArrayLiteral("xcb"); }
+	}
+	return decision;
+}
+
+bool x11DisplayReachable(const QByteArray& display)
+{
+#ifdef LMMS_BUILD_WIN32
+	Q_UNUSED(display)
+	return false;
+#else
+	QByteArray host;
+	int number = 0;
+	if (!splitDisplay(display, &host, &number)) { return false; }
+	if (host.startsWith('/')) { return connectUnix(display, false); }  // XQuartz's launchd socket is the whole name
+	if (!host.isEmpty() && host != "unix") { return connectTcp(host, 6000 + number); }
+	const QByteArray path = "/tmp/.X11-unix/X" + QByteArray::number(number);
+	if (connectUnix(path, false)) { return true; }
+#ifdef LMMS_BUILD_LINUX
+	return connectUnix(path, true);
+#else
+	return false;
+#endif
+#endif
+}
+
+QCoreApplication* createApplication(int& argc, char** argv, bool editors)
+{
+	if (!editors) { return new QCoreApplication(argc, argv); }
+#if defined(LMMS_BUILD_WIN32) || defined(LMMS_BUILD_APPLE)
+	// The desktop session is the display there (unverified on hosted runners: Q050-524).
+	EditorsDecision decision;
+	decision.editors = true;
+#else
+	const pluginwindow::Session session = pluginwindow::currentSession(argc, argv);
+	const EditorsDecision decision = decideEditors({session.qpaPlatform, session.x11Display, session.platformArgument,
+		x11DisplayReachable(session.x11Display)});
+	if (!decision.qpaPlatform.isEmpty()) { qputenv("QT_QPA_PLATFORM", decision.qpaPlatform); }
+#endif
+	if (!decision.editors) { return coreWithoutEditors(argc, argv, decision.reason); }
+	auto* app = new QApplication(argc, argv);
+	// The editors are the only windows: closing the last one must not end the engine.
+	app->setQuitOnLastWindowClosed(false);
+	setEngineServeEditors(true);
+	if (const QString why = pluginwindow::editorUnavailableReason(); !why.isEmpty())
+	{
+		setEngineServeEditors(false);
+		std::fprintf(stderr, "engine: plug-in editors: off - %s\n", qUtf8Printable(why));
+	}
+	else
+	{
+		std::fprintf(stderr, "engine: plug-in editors: on (window system %s, DISPLAY=%s)\n",
+			qUtf8Printable(pluginwindow::windowSystemName()), qgetenv("DISPLAY").constData());
+	}
+	std::fflush(stderr);
+	return app;
+}
 
 QString startRefusal(const StartOptions& options)
 {
@@ -239,6 +410,12 @@ bool start(const StartOptions& options, QString* error)
 	loadInitialProject(options);
 
 	QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { saveOnQuit(); });
+	// Q050-522: editor windows go while their QApplication still exists; the engine (and the plug-ins that own
+	// the editors) are destroyed after it.
+	if (isEngineServeEditors())
+	{
+		QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { gui::PluginNativeEditor::closeAll(); });
+	}
 	installTerminationSignals(app);
 
 	std::fprintf(stderr, "engine: serving on %s with no interface (pid %lld)\n",

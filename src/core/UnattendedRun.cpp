@@ -45,10 +45,12 @@ bool isHeadlessPlatformName(const QString& name)
 //! object exists (main() asks that early) and platformName() is authoritative
 //! once it does.
 bool s_engineServe = false;
+bool s_engineServeEditors = false;
 
 bool platformHasNoDisplay()
 {
-	if (s_engineServe) { return true; }
+	// A served engine has no display unless it was started for editors and got one (Q050-522).
+	if (s_engineServe && !s_engineServeEditors) { return true; }
 	const QByteArray requested = qgetenv("QT_QPA_PLATFORM");
 	if (requested.contains("offscreen") || requested.contains("minimal") ||
 		requested.contains("vnc"))
@@ -84,6 +86,16 @@ bool isEngineServe()
 void setEngineServe(bool serve)
 {
 	s_engineServe = serve;
+}
+
+bool isEngineServeEditors()
+{
+	return s_engineServeEditors;
+}
+
+void setEngineServeEditors(bool editors)
+{
+	s_engineServeEditors = editors;
 }
 
 bool hasNoDisplay()

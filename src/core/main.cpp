@@ -287,6 +287,8 @@ void printHelp()
 		"          (\\\\.\\pipe\\<name>). Opt-in; off unless given.\n"
 		"      --engine                   Run the engine alone: the control socket and\n"
 		"          no interface, until control.quit or SIGTERM. Needs --control-socket.\n"
+		"      --editors                  With --engine: plug-in editor windows may open\n"
+		"          (an X11 display is needed; without one the engine starts without them).\n"
 		"  -s, --samplerate <samplerate>  Specify output samplerate in Hz\n"
 		"          Range: 44100 (default) to 192000\n"
 		"          Possible values: 1, 2, 4, 8\n"
@@ -485,6 +487,7 @@ int main( int argc, char * * argv )
 	using namespace lmms;
 
 	bool coreOnly = false;
+	bool serveEditors = false;  // --editors (Q050-522, EngineServe.h)
 	bool fullscreen = true;
 	bool exitAfterImport = false;
 	bool allowRoot = false;
@@ -592,6 +595,10 @@ int main( int argc, char * * argv )
 			// Serve mode (Q050-517, EngineServe.h): the engine with no interface of its own.
 			coreOnly = true;
 			lmms::setEngineServe( true );
+		}
+		else if (arg == "--editors")
+		{
+			serveEditors = true;
 		}
 		else if (arg == "--report")
 		{
@@ -750,9 +757,13 @@ int main( int argc, char * * argv )
 		if (!platformNote.isEmpty()) { fprintf(stderr, "%s\n", qPrintable(platformNote)); }
 	}
 
-	QCoreApplication * app = coreOnly ?
-			new QCoreApplication( argc, argv ) :
-					new gui::MainApplication(argc, argv);
+	if( serveEditors && !lmms::isEngineServe() )
+	{
+		fprintf( stderr, "\n--editors is only valid with --engine.\n\nTry \"%s --help\" for more information.\n\n", argv[0] );
+		return EXIT_FAILURE;
+	}
+	QCoreApplication * app = lmms::isEngineServe() ? engineserve::createApplication( argc, argv, serveEditors ) :
+			coreOnly ? new QCoreApplication( argc, argv ) : new gui::MainApplication(argc, argv);
 
 	OutputSettings os(44100, 160, OutputSettings::BitDepth::Depth16Bit, OutputSettings::StereoMode::JointStereo);
 	ProjectRenderer::ExportFileFormat eff = ProjectRenderer::ExportFileFormat::Wave;
@@ -1323,7 +1334,7 @@ int main( int argc, char * * argv )
 			// (task #625, SPEC A13).
 			lmms::setAgentInstance( true );
 		}
-		else if( arg != "--engine" )  // --engine was taken by the first stage
+		else if( arg != "--engine" && arg != "--editors" )  // taken by the first stage
 		{
 			if( argv[i][0] == '-' )
 			{

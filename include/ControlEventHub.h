@@ -50,10 +50,12 @@ public:
 
 	explicit ControlEventQueue(int eventLimit = DefaultEventLimit) : m_limit(eventLimit) {}
 
-	//! Queue one line; false when it did not fit, which marks the queue overflowed.
-	bool push(quint64 seq, const QByteArray& line);
-	//! The oldest queued line, or false when none is left.
-	bool take(QByteArray* line, quint64* seq);
+	//! Queue one line; false when it did not fit, which marks the queue overflowed. A line that is not a project
+	//! change (@a projectChange false, Q050-522) passes the seq of the next project change: an overflow on it then
+	//! names that one as the first missed, and delivering it moves no project position.
+	bool push(quint64 seq, const QByteArray& line, bool projectChange = true);
+	//! The oldest queued line, or false when none is left; @a projectChange says which kind it was.
+	bool take(QByteArray* line, quint64* seq, bool* projectChange = nullptr);
 
 	int size() const { return m_lines.size(); }
 	int bytes() const { return m_bytes; }
@@ -67,6 +69,7 @@ private:
 	{
 		quint64 seq;
 		QByteArray line;
+		bool projectChange = true;
 	};
 	QQueue<Entry> m_lines;
 	int m_limit;
@@ -130,6 +133,13 @@ public:
 	static void commandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
 		bool enclosedByMutating, int depthAfter, const QJsonObject& report = QJsonObject());
 
+	/*! Q050-522: an event that is not a project change - `plugin_editor`, an editor window opened or closed - to
+	 *  every subscriber, in order with the project changes. It takes NO seq: the project seq still rises by exactly
+	 *  one per project change, so a client that counts changes by seq is unaffected, and one that does not know the
+	 *  event's name skips the line. The line carries 'project_seq', the project position it follows. UI thread.
+	 *  Does nothing until a control server has created the hub. */
+	static void publishInterfaceEvent(const QString& event, const QJsonObject& body);
+
 	//! Journal side: a step was pushed, undone or redone, or the project was replaced. Outside a registered command
 	//! this is the only sign of a GUI edit. Any thread: off the UI thread it is posted there first.
 	void journalChanged(const QString& kind);
@@ -169,6 +179,7 @@ private:
 	//! The next seq, delivered to every subscriber as one project_changed line.
 	void publish(const QString& source, const QString& kind, const QString& command, const QJsonObject& args,
 		const QJsonObject& report = QJsonObject());
+	void publishInterface(const QString& event, const QJsonObject& body);
 	void onCommandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
 		bool enclosedByMutating, int depthAfter, const QJsonObject& report);
 

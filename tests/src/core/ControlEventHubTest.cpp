@@ -21,6 +21,7 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QtTest>
@@ -272,6 +273,49 @@ private slots:
 		QCOMPARE(notice.value(QStringLiteral("missed")).toVariant().toLongLong(), qint64{3});
 		QVERIFY(!hub.isSubscribed(client.connection.key));
 		QVERIFY(client.lines().isEmpty());
+	}
+
+	//! Q050-522: an interface event (plugin_editor) arrives in order between project changes but takes no seq: the
+	//! project changes around it stay consecutive (what the session SDK checks), it names the position it follows,
+	//! and delivering it moves no project position.
+	void anInterfaceEventTakesNoSeq()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		ControlEventHub& hub = ControlEventHub::instance();
+		Subscribed client(this);
+		const quint64 start = hub.sequence();
+		QVERIFY(registry->invoke(QStringLiteral("test.edit")).ok);
+		ControlEventHub::publishInterfaceEvent(QStringLiteral("plugin_editor"),
+			QJsonObject{{QStringLiteral("kind"), QStringLiteral("closed")}, {QStringLiteral("reason"), QStringLiteral("window")}});
+		QVERIFY(registry->invoke(QStringLiteral("test.edit")).ok);
+		QCOMPARE(hub.sequence(), start + 2);
+		const QVector<QJsonObject> lines = client.lines();
+		QCOMPARE(lines.size(), 3);
+		QCOMPARE(lines[0].value(QStringLiteral("seq")).toVariant().toLongLong(), static_cast<qint64>(start + 1));
+		QCOMPARE(lines[1].value(QStringLiteral("event")).toString(), QStringLiteral("plugin_editor"));
+		QVERIFY(!lines[1].contains(QStringLiteral("seq")));
+		QCOMPARE(lines[1].value(QStringLiteral("project_seq")).toVariant().toLongLong(), static_cast<qint64>(start + 1));
+		QCOMPARE(lines[1].value(QStringLiteral("subscription")).toString(), client.id);
+		QCOMPARE(lines[1].value(QStringLiteral("reason")).toString(), QStringLiteral("window"));
+		QCOMPARE(lines[2].value(QStringLiteral("seq")).toVariant().toLongLong(), static_cast<qint64>(start + 2));
+		const QJsonObject state = hub.state();
+		QCOMPARE(state.value(QStringLiteral("subscriptions")).toArray().first().toObject()
+			.value(QStringLiteral("last_delivered_seq")).toVariant().toLongLong(), static_cast<qint64>(start + 2));
+	}
+
+	//! An overflow that starts at an interface event names the next PROJECT change as the first one missed.
+	void anOverflowAtAnInterfaceEventNamesTheNextChange()
+	{
+		ControlEventHub& hub = ControlEventHub::instance();
+		Subscribed client(this, 1);
+		const quint64 start = hub.sequence();
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("test.edit")).ok);
+		ControlEventHub::publishInterfaceEvent(QStringLiteral("plugin_editor"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("opened")}});
+		const QVector<QJsonObject> lines = client.lines();
+		QCOMPARE(lines.size(), 2);
+		QCOMPARE(lines[1].value(QStringLiteral("event")).toString(), QStringLiteral("events_overflow"));
+		QCOMPARE(lines[1].value(QStringLiteral("last_delivered_seq")).toVariant().toLongLong(), static_cast<qint64>(start + 1));
+		QCOMPARE(lines[1].value(QStringLiteral("first_missed_seq")).toVariant().toLongLong(), static_cast<qint64>(start + 2));
 	}
 
 	//! A client away from the stream learns it from seq, which counts with nobody listening.

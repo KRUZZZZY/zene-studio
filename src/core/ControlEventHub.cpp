@@ -67,7 +67,7 @@ QString journalKind(ProjectJournal::Change change)
 
 } // namespace
 
-bool ControlEventQueue::push(quint64 seq, const QByteArray& line)
+bool ControlEventQueue::push(quint64 seq, const QByteArray& line, bool projectChange)
 {
 	if (overflowed() || m_lines.size() >= m_limit || m_bytes + line.size() > MaxQueuedBytes)
 	{
@@ -75,18 +75,19 @@ bool ControlEventQueue::push(quint64 seq, const QByteArray& line)
 		++m_missed;
 		return false;
 	}
-	m_lines.enqueue(Entry{seq, line});
+	m_lines.enqueue(Entry{seq, line, projectChange});
 	m_bytes += line.size();
 	return true;
 }
 
-bool ControlEventQueue::take(QByteArray* line, quint64* seq)
+bool ControlEventQueue::take(QByteArray* line, quint64* seq, bool* projectChange)
 {
 	if (m_lines.isEmpty()) { return false; }
 	const Entry entry = m_lines.dequeue();
 	m_bytes -= entry.line.size();
 	*line = entry.line;
 	*seq = entry.seq;
+	if (projectChange != nullptr) { *projectChange = entry.projectChange; }
 	return true;
 }
 
@@ -197,6 +198,29 @@ void ControlEventHub::publish(const QString& source, const QString& kind, const 
 	}
 }
 
+void ControlEventHub::publishInterfaceEvent(const QString& event, const QJsonObject& body)
+{
+	if (s_instance != nullptr) { s_instance->publishInterface(event, body); }
+}
+
+void ControlEventHub::publishInterface(const QString& name, const QJsonObject& body)
+{
+	for (auto it = m_subscribers.begin(); it != m_subscribers.end(); ++it)
+	{
+		QJsonObject event = body;
+		event.insert(QStringLiteral("event"), name);
+		event.insert(QStringLiteral("subscription"), it->id);
+		event.insert(QStringLiteral("session"), m_session);
+		event.insert(QStringLiteral("project_seq"), wire(m_seq));
+		it->queue.push(m_seq + 1, compact(event), false);
+		if (!it->wakePosted)
+		{
+			it->wakePosted = true;
+			it->connection.wake();
+		}
+	}
+}
+
 bool ControlEventHub::hasCurrentConnection() const
 {
 	return s_currentConnection != nullptr;
@@ -241,9 +265,10 @@ bool ControlEventHub::nextLine(quint64 key, QByteArray* line)
 	if (it == m_subscribers.end()) { return false; }
 	it->wakePosted = false;
 	quint64 seq = 0;
-	if (it->queue.take(line, &seq))
+	bool projectChange = true;
+	if (it->queue.take(line, &seq, &projectChange))
 	{
-		it->lastDelivered = seq;
+		if (projectChange) { it->lastDelivered = seq; }
 		++it->delivered;
 		return true;
 	}
