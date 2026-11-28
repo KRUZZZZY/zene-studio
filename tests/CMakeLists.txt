@@ -1806,6 +1806,8 @@ set(LMMS_TESTS
 	src/tracks/SampleClipTransientRepeatSafetyTest.cpp
 	src/tracks/SampleClipWarpTest.cpp
 	src/tracks/SampleClipWindowTest.cpp
+	# Q050-521: a sample clip's name is saved, loaded, and reset on absence (journal restores and project files).
+	src/tracks/SampleClipNameTest.cpp
 	# cluster new-p9-402: replacing a playing clip's source retires its stale play handles.
 	src/tracks/SampleClipSourceSwapTest.cpp
 	# cluster new-p12-223: muting a track keeps the sample cursor in step - the resample

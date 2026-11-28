@@ -50,6 +50,7 @@ KEPT = ("name", "length", "muted", "gain_db", "fade_in", "fade_out", "fade_in_sh
         "inverted", "transpose", "note_count", "path", "offset", "gain_envelope_points", "frames", "sample_rate",
         "kind")
 MUTATIONS = ("transport.loop_set", "clip.rename", "clip.move")
+AUDIO_NAME = "take one"  # a NAMED sample clip: SampleClip did not serialise its name before Q050-521
 
 
 class Session:
@@ -113,7 +114,8 @@ def build(session, directory):
                           ("clip.set_transpose", {"semitones": 3}),
                           ("clip.gain_envelope_set", {"points": [{"tick": 0, "gain_db": -3.0},
                                                                   {"tick": 24, "gain_db": 0.0}]}),
-                          ("warp.add", {"source_frame": WAV_FRAMES // 2, "offset_ticks": 30})):
+                          ("warp.add", {"source_frame": WAV_FRAMES // 2, "offset_ticks": 30}),
+                          ("clip.rename", {"name": AUDIO_NAME})):
         session.result(command, dict(args, clip=audio))
     ids["midi"], ids["audio"] = midi, audio
     return ids
@@ -220,7 +222,7 @@ GET_STATE_EXPECTED = {
              "muted": True, "name": "riff"},
     "audio": {"kind": "audio", "track_type": "sample", "note_count": None, "sample_rate": WAV_RATE,
               "frames": WAV_FRAMES, "start_frame": 0, "reversed": False, "transpose": 3, "gain_db": -6.0, "fade_in": 12,
-              "gain_envelope_points": 2},
+              "gain_envelope_points": 2, "name": AUDIO_NAME},
 }
 
 
@@ -302,6 +304,32 @@ def check_clip_move_to_track(session, ids):
     for which, destination in (("midi", ids["B"]), ("audio", ids["S2"])):
         problems += ["%s: %s" % (which, p) for p in move_round_trip(session, ids[which], destination)]
     return problems
+
+
+def check_sample_name_track_undo(session, ids):
+    """A track checkpoint's undo brings a sample clip back WITH its name: a second clip moved over the named one's
+    head trims it (the default overlap mode, trim - the engine keeps the remainder as a NEW clip), which checkpoints
+    the whole track, and control.undo restores that track."""
+    named = state(session, ids["audio"])
+    other = session.result("clip.import_file", {"path": ids["wav"], "track": named["track"], "position": 0})["clip"]
+    # Its tail covers the named clip's first 20 ticks: enough to trim it, not enough to swallow it.
+    session.result("clip.move", {"clip": other, "position": named["position"] + 20 - state(session, other)["length"]})
+    remainder = [c["name"] for c in session.result("clip.list", {"track": named["track"]})["clips"] if c["clip"] != other]
+    problems = [] if remainder == [AUDIO_NAME] else ["after the trim the remainder is named %r, expected [%r]"
+                                                     % (remainder, AUDIO_NAME)]
+    session.result("control.undo")
+    restored = state(session, ids["audio"])
+    if (restored["name"], restored["position"], restored["length"]) != (AUDIO_NAME, named["position"], named["length"]):
+        problems.append("after undo the clip reads %r, expected %r at %r"
+                        % (restored["name"], AUDIO_NAME, named["position"]))
+    session.result("control.undo")  # the second import
+    return problems
+
+
+def check_sample_name_saved(session, ids):
+    """Runs after loop-saved, which saved the project and reopened it: the sample clip kept its name."""
+    name = state(session, ids["audio"])["name"]
+    return [] if name == AUDIO_NAME else ["after save and reopen the sample clip is named %r, expected %r" % (name, AUDIO_NAME)]
 
 
 def clip_counts(session, ids):
@@ -393,9 +421,11 @@ CHECKS = (
     ("clip-rename", check_clip_rename),
     ("clip-move-to-track", check_clip_move_to_track),
     ("clip-move-refusals", check_clip_move_refusals),
+    ("sample-name-track-undo", check_sample_name_track_undo),
     ("fractional-tempo", check_fractional_tempo),
     ("project-changed-events", check_project_changed_events),
     ("loop-saved", check_loop_saved),
+    ("sample-name-saved", check_sample_name_saved),
     ("loop-saved-serve-mode", check_loop_saved_serve_mode),
 )
 

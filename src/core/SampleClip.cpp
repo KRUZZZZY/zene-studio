@@ -1031,6 +1031,11 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	}
 	_this.setAttribute( "len", length() );
 	_this.setAttribute( "muted", isMuted() );
+	// Q050-521: the clip's name. Every other clip type writes its `name`; this one never did, so a sample clip's
+	// name (an import's file name, a rename) was lost on save and on every journal restore - a track checkpoint's
+	// undo or a move to another track brought the clip back unnamed. Additive: an unnamed clip writes nothing, so
+	// a project without a named sample clip serialises byte for byte as it did.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "src", sampleFile() );
 	_this.setAttribute( "off", startTimeOffset() );
 	_this.setAttribute("autoresize", QString::number(getAutoResize()));
@@ -1124,6 +1129,9 @@ void SampleClip::loadSettings( const QDomElement & _this )
 	changeLength( _this.attribute( "len" ).toInt() );
 	setMuted( _this.attribute( "muted" ).toInt() );
 	setStartTimeOffset( _this.attribute( "off" ).toInt() );
+	// Q050-521: reset on absence - an older project (which never wrote it) loads unnamed exactly as before, and a
+	// checkpoint taken while the clip had no name takes a later rename back off.
+	setName(_this.attribute("name"));
 
 	// The authored window (Slice 1 of task #611). Applied after `len` and `off` -
 	// which stay authoritative for a file that carries a window, exactly as the
