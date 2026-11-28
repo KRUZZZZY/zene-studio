@@ -201,6 +201,10 @@ test file is registered in `tests/upstream-modifications.txt` with its reason, i
   `git archive` passes all eight rows both before and after the commit (`feature-check-2-local.log`,
   `feature-check-3-postcommit.log`, both `RESULT: PASS`, exit 0). Every other row of `submit-check-1.log` passes.
 
+- **ALREADY-FIXED / FALSE-POSITIVE code reference: not applicable.** The verdict is FIXED; the pre-fix code that shows
+  the defect is cited in `## Decision: REAL` (`src/core/DawProjectZipRead.cpp:267`, `:258-259`, `:564` at HEAD, and
+  `src/core/DawProjectZipShared.h:53-65`).
+
 ## Other findings (not fixed here)
 
 - `findEndOfCentralDirectory` — `offset + EndOfCentralSize + readU16(bytes, offset + 20) != bytes.size()`
