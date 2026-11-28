@@ -78,6 +78,11 @@ struct GroupSnapshot
 	bool muted = false;
 	bool soloed = false;
 	bool locked = true;
+	int parent = VcaGroup::NoParent;
+	bool linkGain = true;
+	bool linkMute = true;
+	bool linkSolo = true;
+	bool suspended = false;
 	std::vector<mix_ch_t> members;
 	std::vector<int> tracks;
 };
@@ -91,6 +96,11 @@ GroupSnapshot snapshotGroup(VcaGroup* group)
 	snap.muted = group->muteModel()->value();
 	snap.soloed = group->soloModel()->value();
 	snap.locked = group->isPhaseLocked();
+	snap.parent = group->parentId();
+	snap.linkGain = group->linksGain();
+	snap.linkMute = group->linksMute();
+	snap.linkSolo = group->linksSolo();
+	snap.suspended = group->isSuspended();
 	snap.members = group->members();
 	snap.tracks = group->editTracks();
 	return snap;
@@ -113,9 +123,13 @@ VcaGroup* restoreGroup(Mixer* mixer, const GroupSnapshot& snap)
 		return nullptr;
 	}
 	group->setPhaseLocked(snap.locked);
+	group->setParentId(snap.parent);
+	group->setLinks(snap.linkGain, snap.linkMute, snap.linkSolo);
+	group->setSuspended(snap.suspended);
 	for (mix_ch_t member : snap.members)
 	{
-		group->addMember(member);
+		// A member the group held alongside another group must come back too (vca.assign also:true).
+		group->addMember(member, true);
 	}
 	for (int trackId : snap.tracks)
 	{
@@ -124,6 +138,8 @@ VcaGroup* restoreGroup(Mixer* mixer, const GroupSnapshot& snap)
 	group->vcaModel()->setValue(snap.volume);
 	group->muteModel()->setValue(snap.muted);
 	group->soloModel()->setValue(snap.soloed);
+	// The links and parent change what the members publish, and a value equal to the default emits nothing.
+	mixer->refreshGroups();
 	return group;
 }
 
@@ -229,7 +245,7 @@ ControlResult removeGroup(const QJsonObject& args)
 			QJsonObject{{QStringLiteral("group"), id}},
 			true,
 			QStringLiteral("action checkpoint: the recorded undo step re-creates the group with "
-				"the id, name, fader, mute, solo, phase-lock flag, member channels and edit "
+				"the id, name, fader, mute, solo, phase-lock flag, parent group, gain/mute/solo links, suspended switch, member channels and edit "
 				"tracks it held, through the same Mixer::createVcaGroup + VcaGroup::addMember "
 				"+ VcaGroup::addEditTrack calls the write path uses. The restore is EXACT: a "
 				"group holds scalars, flags and two id lists, and nothing else in the mix "
