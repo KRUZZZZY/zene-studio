@@ -62,6 +62,8 @@ pub mod clips;
 #[cfg(unix)]
 pub mod library;
 #[cfg(unix)]
+mod files;
+#[cfg(unix)]
 pub mod mixer;
 #[cfg(unix)]
 pub mod project;
@@ -84,24 +86,37 @@ mod imp {
     use serde_json::{Value, json};
 
     use super::FakeConfig;
+    use super::files;
     use super::project::{FProject, is_edit};
     use super::transport::Clock;
 
     type Writer = Arc<Mutex<UnixStream>>;
 
-    struct State {
-        project: FProject,
-        undo: Vec<FProject>,
-        redo: Vec<FProject>,
+    pub(super) struct State {
+        pub(super) project: FProject,
+        pub(super) undo: Vec<FProject>,
+        pub(super) redo: Vec<FProject>,
         /// The command each journal step recorded (the engine's `undone_command`).
-        undo_cmds: Vec<String>,
-        redo_cmds: Vec<String>,
+        pub(super) undo_cmds: Vec<String>,
+        pub(super) redo_cmds: Vec<String>,
         /// Commands each journal step holds (the engine merges a run of the same fader or pan
         /// command on the same target inside 400 ms into one step: its `undone_commands`).
-        undo_n: Vec<u32>,
-        redo_n: Vec<u32>,
+        pub(super) undo_n: Vec<u32>,
+        pub(super) redo_n: Vec<u32>,
         /// The newest step's (command, target, when), for that merge.
-        last_step: Option<(String, String, Instant)>,
+        pub(super) last_step: Option<(String, String, Instant)>,
+        /// The newest record is a `project.save` (Q050-512): `Some(false)` for a file's first save
+        /// (the engine refuses to undo it: irreversible), `Some(true)` for a later one (the engine's
+        /// undo then puts the previous revision back on disk and records that as a new step).
+        pub(super) save_on_top: Option<bool>,
+        /// Steps the 100-step bound evicted (`control.undo_depth`'s `evicted`).
+        pub(super) evicted: u64,
+        /// Files opened or saved, newest first (`project.recent`).
+        pub(super) recent: Vec<PathBuf>,
+        /// What `project.missing_assets` reports for any file (set by a test).
+        pub(super) missing: Vec<String>,
+        /// The session was opened without some sections (`project.open {sections}`): saving is refused.
+        pub(super) partial: Option<String>,
     }
 
     struct Shared {
@@ -170,7 +185,7 @@ mod imp {
                 cfg,
                 clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
-                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None }),
+                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None, save_on_top: None, evicted: 0, recent: Vec::new(), missing: Vec::new(), partial: None }),
                 subscribers: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -364,6 +379,10 @@ mod imp {
         pub fn undo_depth(&self) -> usize {
             self.shared.state.lock().unwrap().undo.len()
         }
+        /// What `project.missing_assets` reports from now on (paths).
+        pub fn set_missing(&self, paths: Vec<String>) {
+            self.shared.state.lock().unwrap().missing = paths;
+        }
         /// Replace the content library.
         pub fn set_library(&self, lib: Vec<super::library::LibEntry>) {
             self.shared.state.lock().unwrap().project.library = lib;
@@ -522,26 +541,17 @@ mod imp {
         let reporting = super::clips::REPORTING.contains(&cmd);
         let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
-            "project.save" => {
-                let path = args["path"].as_str().map(PathBuf::from).or_else(|| st.project.file.clone()).ok_or(("refused", "the project has no file; pass path".to_string()))?;
-                st.project.save(&path).map_err(|e| ("io", e.to_string()))?;
+            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" => {
+                let r = files::handle(&mut st, cmd, args);
                 drop(st);
-                emit(sh, "edit", "project.save", args.clone());
-                Ok(json!({"saved": true, "file": path.display().to_string()}))
-            }
-            "project.open" => {
-                let path = PathBuf::from(args["path"].as_str().unwrap_or(""));
-                st.project = FProject::load(&path).map_err(|e| ("io", e.to_string()))?;
-                st.undo.clear();
-                st.redo.clear();
-                st.undo_cmds.clear();
-                st.redo_cmds.clear();
-                st.undo_n.clear();
-                st.redo_n.clear();
-                st.last_step = None;
-                drop(st);
-                emit(sh, "project_replaced", "project.open", args.clone());
-                Ok(json!({"file": path.display().to_string()}))
+                if let Ok(v) = &r {
+                    match cmd {
+                        "project.save" => emit(sh, "edit", "project.save", args.clone()),
+                        "project.open" | "project.new" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
+                        _ => {}
+                    }
+                }
+                r
             }
             "control.quit" => {
                 let save_it = args["save"].as_bool().unwrap_or(false);
@@ -558,7 +568,22 @@ mod imp {
                 drop(st);
                 Ok(json!({"redone": true, "can_undo": true, "can_redo": false, "changes": {"created": [], "removed": [], "modified": [], "states": {}}}))
             }
+            "control.undo" if st.save_on_top.is_some() => {
+                // As the engine (measured, Q050-512): the newest record is a save. A first save has no
+                // inverse; a later one is undone by putting the previous revision back on disk,
+                // which is recorded as a new step, and the session is not touched.
+                if st.save_on_top == Some(false) {
+                    return Err(("irreversible", "cannot undo 'project.save' (class 'snapshot'): this is the file's first save - there was no previous revision to keep".into()));
+                }
+                st.save_on_top = None;
+                let cur = st.project.clone();
+                st.undo.push(cur);
+                st.undo_cmds.push("project.restore_revision".into());
+                st.undo_n.push(1);
+                Ok(json!({"undone": true, "undone_command": "project.save", "undone_commands": 1, "class": "snapshot", "restored_by": "project.restore_revision", "can_undo": true, "can_redo": !st.redo.is_empty()}))
+            }
             "control.undo" | "control.redo" => {
+                st.save_on_top = None;
                 let (from, kind) = if cmd == "control.undo" { (st.undo.pop(), "undo") } else { (st.redo.pop(), "redo") };
                 let Some(prev) = from else { return Ok(json!({"undone": false, "redone": false, "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty()})) };
                 let cur = std::mem::replace(&mut st.project, prev);
@@ -622,7 +647,9 @@ mod imp {
                                 st.undo_n.push(1);
                             }
                             st.last_step = Some((cmd.to_string(), target, Instant::now()));
+                            st.save_on_top = None;
                             if st.undo.len() > 100 {
+                                st.evicted += 1;
                                 st.undo.remove(0);
                                 st.undo_cmds.remove(0);
                                 st.undo_n.remove(0);

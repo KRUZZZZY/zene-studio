@@ -83,6 +83,9 @@ pub struct FProject {
     pub library: Vec<super::library::LibEntry>,
     /// Device chains by target (`trk-<n>` or `ch-<n>`), Q050-511.
     pub chains: std::collections::HashMap<String, Vec<super::mixer::FDevice>>,
+    /// Content this front end has no model for (Q050-512): saved and loaded untouched, never
+    /// edited, so a test can prove a client's save keeps what it cannot show.
+    pub opaque: Value,
     next: u64,
     next_ch: u64,
 }
@@ -141,7 +144,12 @@ impl FProject {
     pub fn load(path: &Path) -> std::io::Result<FProject> {
         let v = super::load_project(path)?;
         let names: Vec<String> = v["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
-        let mut p = FProject::with_tracks(&names, v["tempo"].as_i64().unwrap_or(120));
+        let kinds: Vec<String> = v["kinds"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+        let mut p = FProject::with_tracks(&[], v["tempo"].as_i64().unwrap_or(120));
+        for (i, n) in names.iter().enumerate() {
+            p.add_track(kinds.get(i).map_or("instrument", String::as_str), n);
+        }
+        p.opaque = v["opaque"].clone();
         if let Some(l) = v.get("loop") {
             p.loop_enabled = l["enabled"].as_bool().unwrap_or(false);
             p.loop_start = l["start_ticks"].as_i64().unwrap_or(0);
@@ -152,7 +160,8 @@ impl FProject {
     }
 
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, json!({"tracks": self.track_names(), "tempo": self.tempo, "loop": self.loop_json()}).to_string())?;
+        let kinds: Vec<&str> = self.tracks.iter().map(|t| t.kind.as_str()).collect();
+        std::fs::write(path, json!({"tracks": self.track_names(), "kinds": kinds, "tempo": self.tempo, "loop": self.loop_json(), "opaque": self.opaque}).to_string())?;
         self.file = Some(path.to_path_buf());
         self.modified = false;
         Ok(())
