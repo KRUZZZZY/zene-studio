@@ -172,6 +172,9 @@ EXIT=0  file-length  (bash tests/file-length-gate.sh --check)
   and all pass (`logs/005-gates-direct.log`, `logs/006-complexity-gate.log`). Fixing this needs
   the shim policy or `feature_check.py`'s baseline step to change — not something a bug lane may
   do, and seeding `gate-baselines/<sha>.json` by hand would be re-anchoring a gate.
+  `submit_check.py` reports exactly this as its one FAIL — `FAIL  gates (feature_check.py)`,
+  `RESULT: FAIL - 1 item(s) to fix before submitting`, EXIT=1
+  (`logs/008-submit-check.log`); every other row of that check is PASS.
 
 ## Other findings
 
