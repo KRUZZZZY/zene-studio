@@ -132,6 +132,8 @@ private slots:
 	void cutoffBelowFloorIsRaisedForEveryFilter();
 	void invalidSampleRateClampsToZeroHertz();
 	void clampedFrequencyDoesNotRecalculateEveryFrame();
+	void distinctRequestsClampingToSameCutoffDoNotRecalculate();
+	void requestedFrequencyIsRetainedForLaterSampleRateChange();
 };
 
 void EqFilterTest::peakFilterAtNyquistProducesFiniteAudio()
@@ -312,6 +314,70 @@ void EqFilterTest::clampedFrequencyDoesNotRecalculateEveryFrame()
 	}
 	QCOMPARE(lowPass.recalculations, lowPassCount);
 	QCOMPARE(peak.recalculations, peakCount);
+}
+
+void EqFilterTest::distinctRequestsClampingToSameCutoffDoNotRecalculate()
+{
+	CountingFilter<EqLp12Filter> lowPass;
+	CountingFilter<EqPeakFilter> peak;
+	lowPass.setParameters(44100.0f, 1.0e6f, 0.707f, 1.0f);
+	peak.setParameters(44100.0f, 1.0e6f, 1.0f, 6.0f);
+	const float ceiling = lowPass.frequency();
+	QCOMPARE(peak.frequency(), ceiling);
+	const int lowPassCount = lowPass.recalculations;
+	const int peakCount = peak.recalculations;
+
+	// Different out-of-range requests, same effective cutoff: nothing to recompute.
+	for (const float request : {2.0e6f, 5.0e4f, 3.0e7f, std::numeric_limits<float>::infinity()})
+	{
+		lowPass.setParameters(44100.0f, request, 0.707f, 1.0f);
+		lowPass.setFrequency(request * 1.5f);
+		peak.setParameters(44100.0f, request, 1.0f, 6.0f);
+	}
+	QCOMPARE(lowPass.frequency(), ceiling);
+	QCOMPARE(peak.frequency(), ceiling);
+	QCOMPARE(lowPass.recalculations, lowPassCount);
+	QCOMPARE(peak.recalculations, peakCount);
+
+	// Same for requests below the floor (including NaN).
+	lowPass.setParameters(44100.0f, 0.0f, 0.707f, 1.0f);
+	peak.setParameters(44100.0f, 0.0f, 1.0f, 6.0f);
+	const float floorFrequency = lowPass.frequency();
+	QCOMPARE(floorFrequency, kMinFrequency);
+	const int lowPassFloorCount = lowPass.recalculations;
+	const int peakFloorCount = peak.recalculations;
+	for (const float request : {-1.0f, -500.0f, 0.5f, std::numeric_limits<float>::quiet_NaN()})
+	{
+		lowPass.setParameters(44100.0f, request, 0.707f, 1.0f);
+		lowPass.setFrequency(request);
+		peak.setParameters(44100.0f, request, 1.0f, 6.0f);
+	}
+	QCOMPARE(lowPass.recalculations, lowPassFloorCount);
+	QCOMPARE(peak.recalculations, peakFloorCount);
+
+	// A change of another coefficient input still recalculates.
+	lowPass.setParameters(44100.0f, -1.0f, 0.9f, 1.0f);
+	peak.setParameters(44100.0f, -1.0f, 1.0f, 9.0f);
+	QCOMPARE(lowPass.recalculations, lowPassFloorCount + 1);
+	QCOMPARE(peak.recalculations, peakFloorCount + 1);
+}
+
+void EqFilterTest::requestedFrequencyIsRetainedForLaterSampleRateChange()
+{
+	// Requested 20 kHz is clamped at 22.05 kHz, then restored when the rate rises.
+	CountingFilter<EqLp12Filter> lowPass;
+	lowPass.setParameters(22050.0f, 20000.0f, 0.707f, 1.0f);
+	lowPass.setFrequency(30000.0f);
+	QCOMPARE(lowPass.frequency(), 22050.0f * kMaxFrequencyRatio);
+	lowPass.setSampleRate(96000);
+	QCOMPARE(lowPass.frequency(), 30000.0f);
+
+	CountingFilter<EqPeakFilter> peak;
+	peak.setParameters(22050.0f, 20000.0f, 1.0f, 6.0f);
+	peak.setParameters(22050.0f, 30000.0f, 1.0f, 6.0f);
+	QCOMPARE(peak.frequency(), 22050.0f * kMaxFrequencyRatio);
+	peak.setParameters(96000.0f, 30000.0f, 1.0f, 6.0f);
+	QCOMPARE(peak.frequency(), 30000.0f);
 }
 
 QTEST_GUILESS_MAIN(EqFilterTest)

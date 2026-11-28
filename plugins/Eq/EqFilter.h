@@ -73,10 +73,13 @@ public:
 
 
 	virtual inline void setFrequency( float freq ){
-		if ( freq != m_requestedFreq )
+		// remember the request for later sample-rate changes, but only
+		// recalculate when the effective (clamped) cutoff changes
+		m_requestedFreq = freq;
+		const float clamped = clampFrequency(m_requestedFreq, m_sampleRate);
+		if ( clamped != m_freq )
 		{
-			m_requestedFreq = freq;
-			m_freq = clampFrequency(m_requestedFreq, m_sampleRate);
+			m_freq = clamped;
 			calcCoefficents();
 		}
 	}
@@ -109,15 +112,18 @@ public:
 
 	virtual inline void setParameters( float sampleRate, float freq, float res, float gain )
 	{
+		// compare the effective (clamped) cutoff, not the raw request, so
+		// distinct out-of-range requests do not recompute the coefficients
+		m_requestedFreq = freq;
+		const float clamped = clampFrequency(freq, sampleRate);
 		bool hasChanged = ( sampleRate != m_sampleRate ||
-		                    freq != m_requestedFreq ||
+		                    clamped != m_freq ||
 		                    res != m_res ||
 		                    gain != m_gain );
 		if ( hasChanged )
 		{
 			m_sampleRate = sampleRate;
-			m_requestedFreq = freq;
-			m_freq = clampFrequency(m_requestedFreq, m_sampleRate);
+			m_freq = clamped;
 			m_res = res;
 			m_gain = gain;
 			calcCoefficents();
@@ -357,11 +363,7 @@ public:
 			m_sampleRate = sampleRate;
 			hasChanged = true;
 		}
-		if ( freq != m_requestedFreq )
-		{
-			m_requestedFreq = freq;
-			hasChanged = true;
-		}
+		m_requestedFreq = freq;
 		const float clampedFrequency = clampFrequency(m_requestedFreq, m_sampleRate);
 		if (clampedFrequency != m_freq)
 		{

@@ -17,7 +17,7 @@ Before the fix `EqFilter::clampFrequency` (`plugins/Eq/EqFilter.h`) clamped the 
 - `0` for a non-positive or non-finite sample rate (guard);
 - otherwise the cutoff clamped to `[min(1 Hz, max), 0.499 * fs]` (`EqFilter::MinFrequency`, `EqFilter::MaxFrequencyRatio`); NaN maps to the floor (previously 0 Hz, cluster new-p15-62).
 
-The clamp is applied to the stored `m_freq`, and the "changed" checks compare the requested value (`setParameters`, `setFrequency`) or the clamped value (peak override), so a request above the limit does not recompute coefficients every frame (test `clampedFrequencyDoesNotRecalculateEveryFrame`). Nothing allocates, locks or logs; it is the same arithmetic as before.
+The clamp is applied to the stored `m_freq`. Round 2 (reviewer: change detection used the raw request): `setFrequency` (`plugins/Eq/EqFilter.h:75`), `setParameters` (`:113`) and the `EqPeakFilter::setParameters` override (`:~360`) now always store the raw request in `m_requestedFreq` (so a later sample-rate change re-clamps it) but recalculate coefficients only when the effective clamped cutoff, the sample rate, Q/bandwidth or gain changes. Distinct requests that clamp to the same cutoff therefore no longer recompute (tests `clampedFrequencyDoesNotRecalculateEveryFrame`, `distinctRequestsClampingToSameCutoffDoNotRecalculate`, and `requestedFrequencyIsRetainedForLaterSampleRateChange` guards the retention). Nothing allocates, locks or logs; it is the same arithmetic as before.
 
 Behaviour change outside the bug: cutoffs below 1 Hz or above 0.499*fs are now limited (the Eq plugin UI range is far inside that). Peak filters at exactly Nyquist used to be bypassed by the `m_freq >= nyquist` branch; they now get a real peak at 0.499*fs.
 
@@ -51,11 +51,29 @@ Gate: `feature_check.py` could not produce its table. It aborts with `bunny-guar
 
 Delegation: Haiku built and ran EqFilterTest/EqPeakHandoffTest/EqCurveTest for RED, GREEN and the 4b revert/re-apply sequence; I verified the logs and the `git diff --stat` myself. I wrote the fix and tests.
 
+## Round 2 commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-61.r2/logs`)
+
+New slots: `distinctRequestsClampingToSameCutoffDoNotRecalculate` (LP + peak; out-of-range and below-floor/NaN requests clamping to one cutoff, setters called in both forms; a Q/gain change still recalculates by exactly one) and `requestedFrequencyIsRetainedForLaterSampleRateChange`.
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| RED build (new test, round-1 product code) | `cmake --build build --target EqFilterTest -j4 > build-red.log 2>&1` | 0 |
+| RED run | `ctest -R EqFilterTest --output-on-failure > test-red.log 2>&1` | 8 (`Totals: 17 passed, 1 failed`; `distinctRequests...` `lowPass.recalculations` 8, expected 1) |
+| GREEN build | `cmake --build build --target EqFilterTest EqPeakHandoffTest EqCurveTest eq -j4 > build-green.log 2>&1` | 0 |
+| GREEN run | `ctest -R "EqFilterTest\|EqPeakHandoffTest\|EqCurveTest" > test-green.log 2>&1` | 0 (3/3 passed) |
+| 4b revert | `git apply -R fix.patch` | 0 |
+| 4b RED build / run | `cmake --build build --target EqFilterTest -j4 > build-4b-red.log 2>&1` / `ctest -R EqFilterTest ... > test-4b-red.log 2>&1` | 0 / 8 (`Totals: 17 passed, 1 failed`) |
+| 4b re-apply | `git apply fix.patch` | 0 |
+| 4b GREEN build / run | `cmake --build build --target EqFilterTest EqPeakHandoffTest EqCurveTest eq -j4 > build-4b-green.log 2>&1` / `ctest -R "EqFilterTest\|EqPeakHandoffTest\|EqCurveTest" ... > test-4b-green.log 2>&1` | 0 / 0 (3/3 passed) |
+| Gate | `python3 .../feature_check.py <worktree> > feature-check.log 2>&1` | 1: same bunny-guard refusal of its baseline `git checkout --detach` (`feature-check.log`); no table produced, guard not bypassed |
+
+The round-1 red/green evidence above (whole-clamp regression, 9 failing slots without the clamp) is unchanged and still valid: the clamp code is untouched.
+
 ## Self-check
 
 `submit_check.py` (`logs/submit-check.log`, EXIT=1 before this section was added): commits, clean tree, report and test-scope rows PASS. The remaining FAIL is `gates (feature_check.py)`, which cannot run here: it aborts in its own baseline checkout with `bunny-guard: ... git checkout -q --detach ... is not allowed` (`logs/feature-check.log`, EXIT=1). I did not work around the guard, so no gate table was produced.
 
-- **Regression test fails with the change reverted and passes with it:** yes. With `plugins/Eq/EqFilter.h` reverted (`git apply -R fix.patch`) EqFilterTest EXIT=8, `Totals: 7 passed, 9 failed` (`logs/test-4b-red.log`); with the fix re-applied EqFilterTest, EqPeakHandoffTest and EqCurveTest EXIT=0, 3/3 passed (`logs/test-4b-green.log`). An earlier run with only the new slots (old tests unchanged) gave `Totals: 13 passed, 3 failed` (`logs/test-red.log`).
+- **Regression test fails with the change reverted and passes with it:** yes. (Round 2: reverting only the change-detection edit fails `distinctRequestsClampingToSameCutoffDoNotRecalculate`, `Totals: 17 passed, 1 failed`; re-applied, all pass.) With `plugins/Eq/EqFilter.h` reverted entirely (`git apply -R fix.patch`) EqFilterTest EXIT=8, `Totals: 7 passed, 9 failed` (`logs/test-4b-red.log`); with the fix re-applied EqFilterTest, EqPeakHandoffTest and EqCurveTest EXIT=0, 3/3 passed (`logs/test-4b-green.log`). An earlier run with only the new slots (old tests unchanged) gave `Totals: 13 passed, 3 failed` (`logs/test-red.log`).
 - **Deterministic:** yes. No clock, sleep, thread or random input. It uses fixed sample rates (8000-192000 Hz), fixed requested cutoffs (1e6, +/-inf, NaN, 0, -50) and a `CountingFilter` test subclass that counts `calcCoefficents()` calls and exposes `m_freq`.
 - **Fix at the cause and complete:** the cause is the shared `EqFilter::clampFrequency` (`plugins/Eq/EqFilter.h:158-171`). Every path that stores `m_freq` goes through it: `setSampleRate`, `setFrequency`, `setParameters` (base) and the `EqPeakFilter::setParameters` override; the only filters are LP12, HP12, low shelf, high shelf and peak, all in this header, and the tests cover all five. `EqEffect.cpp` only calls these setters. `EqLinkwitzRiley` uses `StereoLinkwitzRiley::setCoeffs`, which already clamps with `nextafter` (`include/BasicFilters.h:78-83`) and is untouched.
 - **No collateral damage:** no saved-data or project format change; `m_requestedFreq` still stores the unclamped request. Only cutoffs below 1 Hz or above 0.499*fs change (outside the Eq plugin's control range). The clamp is the same cost per call and does not allocate, lock or log, so the audio thread is unaffected; the "changed" checks still prevent per-frame recomputation (`clampedFrequencyDoesNotRecalculateEveryFrame`).
