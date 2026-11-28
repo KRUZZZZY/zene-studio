@@ -93,6 +93,38 @@ lists this report only, so the complexity and file-length rows have no item in a
 changed. The gate still cannot print its table until the owner's timer warms the cache for
 `23cd3568d9` (or a session outside the jail runs `warm_feature_baselines.py`).
 
+The six gates that do not need the base cache ran and passed on this tree; each wrote its own log
+under `build/feature-check/`:
+
+- `fork-sources.log`: "PASS: every tracked source in scope is registered (2818 fork-NEW, 1214 inherited, 49 tooling)."
+- `all-sources-reproduce.log`: "REPRODUCES: the entry list in all-sources.txt is the recipe's own output."
+- `no-upstream-regression.log`: "PASS: every change to upstream-inherited code since 01148947ea4d... is declared (3494 changed path(s) declared; the ledger holds 5864 entries)"
+- `check-namespace.log`: "0 errors."
+- `no-tautology.log`: "PASS: every registered test file has test slots and real assertions, no literal tautologies"
+- `doc-figures.log`: "RESULT: PASS"
+
+The abort happens before `base_listings` returns, so the complexity and file-length rows were never
+evaluated in this session.
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 5378` - full
+output in `submit-1.log`, unpiped `EXIT=1`:
+
+```
+PRE-SUBMIT CHECK for 5378
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-5378.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The one FAIL is the environment blocker described above (the gate's own `git checkout` of its
+read-only baseline cache), not a defect of this branch; the four other rows PASS and all five ASK items
+are answered in Self-check.
+
 ## Test matrix
 
 | Case | Covered by | Result |
