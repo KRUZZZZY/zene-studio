@@ -42,12 +42,6 @@ pub struct Telemetry {
     pub source: &'static str,
 }
 
-impl Telemetry {
-    pub fn ticks(&self) -> i64 {
-        self.position.floor() as i64
-    }
-}
-
 /// One telemetry read. Runs on the telemetry thread.
 pub trait TelemetrySource: Send {
     fn read(&mut self, conn: &Connection, channels: &[String]) -> Result<Telemetry, LinkError>;

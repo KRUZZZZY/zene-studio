@@ -43,7 +43,7 @@ use crate::engine::{Engine, EngineCommand, EngineSnapshot, meter_scale};
 use crate::model::*;
 pub use crate::zene_view::{LOCAL_BASE, TICK_SCALE};
 use crate::zene_telemetry::{self as tele, ConnSlot, Pace, TeleShared};
-pub use crate::zene_telemetry::{AutoSource, MeterRead, PerStripPoll, Telemetry, TelemetrySource};
+pub use crate::zene_telemetry::{AutoSource, Telemetry, TelemetrySource};
 use crate::zene_transport::{Kind, TransportLink};
 use crate::zene_view::{self, ViewMaps, to_engine, ui_id};
 

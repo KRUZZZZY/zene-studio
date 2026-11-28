@@ -188,10 +188,6 @@ impl TransportLink {
         }
     }
 
-    pub fn pending(&self) -> usize {
-        self.pending.len()
-    }
-
     pub fn take_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.messages)
     }

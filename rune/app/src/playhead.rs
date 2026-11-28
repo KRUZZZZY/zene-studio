@@ -69,6 +69,7 @@ impl Playhead {
         self.loop_ = l.filter(|(s, e)| e > s);
     }
 
+    #[cfg(test)]
     pub fn playing(&self) -> bool {
         self.anchor.is_some_and(|a| a.playing)
     }

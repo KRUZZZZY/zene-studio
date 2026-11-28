@@ -15,6 +15,8 @@ mod engine;
 mod icons;
 mod inspector;
 mod model;
+// The play head is driven by the engine link (unix sockets only until Q050-524).
+#[cfg_attr(not(unix), allow(dead_code))]
 mod playhead;
 mod state;
 mod theme;
