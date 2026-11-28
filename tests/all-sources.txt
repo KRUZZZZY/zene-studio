@@ -3336,6 +3336,7 @@ tests/src/core/SmfInterchangeRoundTripTest.cpp
 tests/src/core/SmfInterchangeTest.cpp
 tests/src/core/SmfInterchangeTestSupport.h
 tests/src/core/SmfNoteReadTest.cpp
+tests/src/core/SongEmptyLoopRangeTest.cpp
 tests/src/core/StableTrackIdsTest.cpp
 tests/src/core/StemExportTest.cpp
 tests/src/core/StemExportTestSupport.h
