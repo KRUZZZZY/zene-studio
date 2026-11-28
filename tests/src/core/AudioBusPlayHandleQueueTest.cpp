@@ -75,6 +75,21 @@ public:
 	bool isFromTrack(const Track*) const override { return false; }
 };
 
+//! Like IdlePlayHandle, but reports its destruction.
+class CountedIdlePlayHandle : public PlayHandle
+{
+public:
+	explicit CountedIdlePlayHandle(std::atomic<int>& destroyed)
+		: PlayHandle(Type::SamplePlayHandle), m_destroyed(destroyed) {}
+	~CountedIdlePlayHandle() override { m_destroyed.fetch_add(1, std::memory_order_release); }
+	void play(std::span<SampleFrame>) override {}
+	bool isFinished() const override { return true; }
+	bool isFromTrack(const Track*) const override { return false; }
+
+private:
+	std::atomic<int>& m_destroyed;
+};
+
 class SoundingNoteHandle : public PlayHandle
 {
 public:
@@ -250,6 +265,53 @@ private slots:
 		QCOMPARE(bus.m_playHandles.capacity(), capacity);
 		QCOMPARE(bus.capacityDeferredPlayHandleEdits(), std::uint64_t{1});
 		QCOMPARE(bus.droppedPlayHandleEdits(), std::uint64_t{0});
+	}
+
+	//! Cluster new-p17-223: a realtime add whose bus edit is dropped must not be reported as accepted or left staged.
+	void realtimeAddRefusedByFullBusQueueIsNotStaged()
+	{
+		AudioBusHandle bus{QStringLiteral("AudioBusPlayHandleQueueTest"), false};
+		IdlePlayHandle queued;
+		for (std::size_t i = 0; i < PlayHandle::MaxNumber; ++i)
+		{
+			QVERIFY(bus.m_playHandleEdits.push(AudioBusHandle::PlayHandleEdit{&queued, true}));
+		}
+
+		auto* engine = Engine::audioEngine();
+		QVERIFY(engine->m_newPlayHandles.first() == nullptr);
+
+		std::atomic<int> destroyed{0};
+		auto* handle = new CountedIdlePlayHandle(destroyed);
+		handle->setAudioBusHandle(&bus);
+
+		bool accepted = false;
+		std::thread producer([&] {
+			const RealtimeScope realtime;
+			accepted = engine->addPlayHandle(handle);
+		});
+		producer.join();
+
+		// Record what the engine did, then restore a clean engine and bus before asserting.
+		bool wasStaged = false;
+		int stagedCount = 0;
+		for (auto* e = engine->m_newPlayHandles.popList(); e;)
+		{
+			auto* next = e->next;
+			++stagedCount;
+			if (e->value == handle) { wasStaged = true; }
+			engine->m_newPlayHandles.free(e);
+			e = next;
+		}
+		const int destroyedByEngine = destroyed.load(std::memory_order_acquire);
+		if (destroyedByEngine == 0) { delete handle; }
+
+		bus.applyPlayHandleEdits();
+		bus.m_playHandles.clear();
+
+		QCOMPARE(stagedCount, wasStaged ? 1 : 0);
+		QVERIFY2(!accepted, "addPlayHandle reported a handle whose bus edit was dropped as accepted");
+		QVERIFY2(!wasStaged, "a handle whose bus edit was dropped stayed staged for the render");
+		QCOMPARE(destroyedByEngine, 1);
 	}
 
 	//! A render-stage low-water request is serviced by the main-thread timer before the list fills.

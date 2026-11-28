@@ -1769,10 +1769,16 @@ bool AudioEngine::addPlayHandle( PlayHandle* handle )
 		|| handle->type() == PlayHandle::Type::InputMonitorHandle
 		|| handle->type() == PlayHandle::Type::SessionCellHandle || !criticalXRuns())
 	{
-		if (m_newPlayHandles.push(handle))
+		// Cluster new-p17-223: reserve the staging slot, then ask the bus. Publish only an add the bus
+		// accepted; a dropped bus edit must not leave a staged handle that the bus never lists.
+		if (LocklessListElement* const staged = m_newPlayHandles.reserve(handle))
 		{
-			handle->audioBusHandle()->addPlayHandle(handle);
-			return true;
+			if (handle->audioBusHandle()->addPlayHandle(handle))
+			{
+				m_newPlayHandles.publish(staged);
+				return true;
+			}
+			m_newPlayHandles.free(staged);
 		}
 
 		if (handle->type() == PlayHandle::Type::InputMonitorHandle)

@@ -6189,3 +6189,7 @@ tests/all-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHando
 tests/fork-sources.txt	cluster new-p9-530-port: adds the XpressiveExpressionHandoffTest source and this cluster's report to the fork source manifest (fork-NEW).
 tests/CMakeLists.txt	cluster new-p12-222: register SampleClipWindowRemainderTest, the overrun regression that does not fit SampleClipWindowTest.cpp under Gate 7.
 src/core/SamplePlayHandle.cpp	cluster new-p12-222: play() clamps the period to the snapshotted window's remaining frames, zeroes the rest and advances by what it rendered, so a looping clip cannot render source frames past the window.
+include/LocklessList.h	cluster new-p17-223: push() is split into reserve() (lock-free allocator slot) and publish() (the same CAS link), so AudioEngine::addPlayHandle can hold a staging slot until the bus accepts the handle.
+include/AudioBusHandle.h	cluster new-p17-223: addPlayHandle(), postPlayHandleEdit() and applyPlayHandleEdit() return false when an add is dropped (full realtime queue or full deferral storage).
+src/core/AudioBusHandle.cpp	cluster new-p17-223: the realtime queue-full drop and the deferral-storage drop report false to addPlayHandle(); every other path returns true.
+src/core/AudioEngine.cpp	cluster new-p17-223: addPlayHandle() reserves the staging slot, posts the bus add, and publishes only when the bus accepted it; a refused add frees the slot and follows the existing per-type refusal rule.
