@@ -114,7 +114,13 @@ void RecordToolsTest::theBudgetKeyIsTheFilesystemIdentity() {
 
 void RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() {
 	using recordertaps::Source;
-	const auto restore = qScopeGuard([] { recordertaps::set(0, {}); });
+	Mixer* const mixer = Engine::mixer();
+	const int index = mixer->createChannel();
+	const int channelId = mixer->mixerChannel(index)->id();
+	const auto restore = qScopeGuard([mixer, index] {
+		recordertaps::set(0, {});
+		mixer->deleteChannel(index);
+	});
 	// State 1: the default route takes the input.
 	QCOMPARE(recordertaps::get(0).source, Source::Input);
 	QVERIFY(!recordertaps::tapped(0));
@@ -124,10 +130,10 @@ void RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() {
 	QCOMPARE(recordertaps::get(0).side, 1);
 	QVERIFY(recordertaps::tapped(0));
 	// State 3: a channel at a tap point, every field kept by the one-word table.
-	recordertaps::set(0, {Source::Channel, 7, 2, 0});
+	recordertaps::set(0, {Source::Channel, channelId, 2, 0});
 	const recordertaps::Tap channel = recordertaps::get(0);
 	QCOMPARE(channel.source, Source::Channel);
-	QCOMPARE(channel.channelId, 7);
+	QCOMPARE(channel.channelId, channelId);
 	QCOMPARE(channel.point, 2);
 	QCOMPARE(channel.side, 0);
 	// State 4: back on the input.
