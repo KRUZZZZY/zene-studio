@@ -57,11 +57,84 @@ int control::serialisedRecordBytes(const ControlRegistry::Transaction& tx)
 		+ static_cast<int>(tx.command.toUtf8().size());
 }
 
+namespace
+{
+
+/*! Bounds ONE record so that the newest record can be kept without lifting the
+ *  retained total over the byte cap (cluster 5020).
+ *
+ *  The cap is on what the registry RETAINS, and the newest record is never
+ *  dropped - `control.undo` reads it - so a record that is larger than the whole
+ *  budget on its own has to lose the part of itself that cannot be kept, and say
+ *  so in the record rather than in a comment:
+ *    - the before-state goes first. It is the informational half: the journal
+ *      step is what restores the state, and the before-state is where an edit
+ *      with a large live payload - every point of an automation clip, a captured
+ *      document - puts its bytes;
+ *    - when the inverse descriptor is over the cap as well it goes too, and a
+ *      record whose inverse WAS the way back (`applies: command`) stops being
+ *      reported reversible, so control.undo refuses the step, typed, instead of
+ *      claiming an inverse it no longer holds. A journal-applies inverse is
+ *      dropped without touching the verdict: the undo walks the journal either
+ *      way.
+ *  What the record is FOR an undo - command, class, step serial, command count -
+ *  is untouched, so `control.undo` still identifies the step it describes.
+ *
+ *  A bounded record is a few hundred bytes, so bounding it again is a no-op.
+ */
+void boundRecord(ControlRegistry::Transaction& tx)
+{
+	tx.bytes = control::serialisedRecordBytes(tx);
+	if (tx.bytes <= control::MaxTransactionBytes) { return; }
+
+	const int requested = tx.bytes;
+	tx.before = QJsonObject{{QStringLiteral("state_not_retained"), true},
+		{QStringLiteral("requested_bytes"), requested},
+		{QStringLiteral("cap_bytes"), control::MaxTransactionBytes}};
+	tx.bytes = control::serialisedRecordBytes(tx);
+	const QString dropped = QStringLiteral("this step's before-state is %1 bytes, more than the whole record cap "
+		"(%2), so the state is NOT retained here; ").arg(requested).arg(control::MaxTransactionBytes);
+	if (tx.bytes <= control::MaxTransactionBytes)
+	{
+		tx.mechanism = dropped + tx.mechanism;
+		return;
+	}
+
+	// The inverse alone is over the cap too, so it cannot be kept either.
+	const int inverseBytes = tx.bytes;
+	const bool inverseWasTheWayBack =
+		tx.inverse.value(QStringLiteral("applies")).toString() == QLatin1String("command");
+	tx.inverse = QJsonObject{{QStringLiteral("state_not_retained"), true},
+		{QStringLiteral("requested_bytes"), inverseBytes},
+		{QStringLiteral("applies"), QStringLiteral("journal")}};
+	if (inverseWasTheWayBack) { tx.reversible = false; }
+	tx.mechanism = QStringLiteral("%1neither is its inverse (%2 bytes)%3; ").arg(dropped).arg(inverseBytes)
+		.arg(inverseWasTheWayBack
+			? QStringLiteral(", so control.undo refuses this record typed instead of unwinding a later step")
+			: QString()) + tx.mechanism;
+	tx.bytes = control::serialisedRecordBytes(tx);
+}
+
+} // namespace
+
 void ControlRegistry::trimTransactions()
 {
 	// FIFO on both caps, and the newest record is never dropped (`size() > 1`
 	// in the byte branch): a client must always be able to ask what the last
-	// command was. What was dropped is counted and reported, never hidden.
+	// command was. That promise is exactly why a record that is larger than the
+	// WHOLE budget on its own is bounded here rather than kept whole (cluster
+	// 5020): the byte cap is on what the registry retains, so its payload - not
+	// the record - is what gives way, and `retained_bytes` can never sit above
+	// `cap_bytes` for as long as that record stays the newest. What was dropped
+	// is counted and reported, never hidden.
+	if (!m_transactions.isEmpty()
+		&& m_transactions.last().bytes > control::MaxTransactionBytes)
+	{
+		Transaction& top = m_transactions.last();
+		const int whole = top.bytes;
+		boundRecord(top);
+		m_recordedBytes += top.bytes - whole;
+	}
 	while (m_transactions.size() > control::MaxTransactionRecords
 		|| (m_recordedBytes > control::MaxTransactionBytes && m_transactions.size() > 1))
 	{

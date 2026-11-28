@@ -364,7 +364,12 @@ private:
 	void recordTransactionOf(const QString& commandId, ControlResult* result,
 		bool coalesced, quint64 step);
 	//! Drops the oldest records until both record caps hold. One definition,
-	//! called by the append path and by a coalesced run's re-measurement.
+	//! called by the append path, by a coalesced run's re-measurement and by a
+	//! merged step's extension. The newest record is never dropped, so a record
+	//! whose own payload is over the whole byte cap is BOUNDED instead: its
+	//! before-state (and, if need be, its inverse) is replaced by a marker naming
+	//! the bytes that were not retained, and `retained_bytes` never exceeds the
+	//! cap (cluster 5020).
 	void trimTransactions();
 	/*! Applies the coalescing rule to the command that just ran (SPEC A16's
 	 *  "undo depth and drag coalescing", task #623): merges its step into the

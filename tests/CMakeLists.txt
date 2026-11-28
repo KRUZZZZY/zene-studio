@@ -775,6 +775,11 @@ set(LMMS_TESTS
 	src/core/RecordingRealtimeTest.cpp
 	src/core/RelativePathsTest.cpp
 	src/core/ReversibilityContractTest.cpp
+	# The record's BYTE bound where the newest record alone is bigger than the whole
+	# cap (cluster 5020): automation.clear over a clip whose points fill more than
+	# MaxTransactionBytes, split out of ReversibilityContractTest to keep that file
+	# under the file-length ratchet.
+	src/core/ReversibilityRecordBoundsTest.cpp
 	src/core/ReversibilityUndoTest.cpp
 	# The device half of the A16 undo proofs (plugin.bypass, plugin.unload and the
 	# device-state restore), split out of ReversibilityUndoTest to keep both files
@@ -2876,6 +2881,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "ReceiverEffectTest"
 		OR LMMS_TEST_NAME STREQUAL "ScriptMemoryBudgetTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityContractTest"
+		# cluster 5020: the record byte bound is driven through automation.clear on a
+		# real instrument's parameter, so it needs the modules for the same reason.
+		OR LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityUndoTest"
 		OR LMMS_TEST_NAME STREQUAL "ReversibilityUndoDeviceTest"
 		OR LMMS_TEST_NAME STREQUAL "ControlAutomationScriptTest"
@@ -3059,6 +3067,14 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	if(LMMS_TEST_NAME STREQUAL "SfzPlayerTest")
 		target_include_directories(${LMMS_TEST_NAME} PRIVATE
 			${CMAKE_SOURCE_DIR}/plugins/SfzPlayer/sfizz/external/abseil-cpp)
+	endif()
+
+	# cluster 5020: ReversibilityRecordBoundsTest drives automation.clear on a real
+	# instrument's parameter, so the build's tripleoscillator module has to exist
+	# beside the test binary (a lane that built only `zene` has none, and the test
+	# would then have no automatable parameter at all).
+	if(LMMS_TEST_NAME STREQUAL "ReversibilityRecordBoundsTest" AND TARGET tripleoscillator)
+		add_dependencies(${LMMS_TEST_NAME} tripleoscillator)
 	endif()
 
 	# Q050-103: the envelope and voice-reuse test renders through the build's audiofileprocessor module.
