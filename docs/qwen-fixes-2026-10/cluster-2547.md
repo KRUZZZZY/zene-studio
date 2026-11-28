@@ -55,3 +55,19 @@ individually; they are part of the passing `SmfInterchangeTest` executable.
 `submit_check.py` therefore reports FAIL on `gates (feature_check.py)` only, all other items PASS.
 
 Delegation: Haiku built `SmfInterchangeTest` and ran it under ctest, reporting both exit codes; I read the code and wrote the report myself.
+
+## Round 2
+
+The round-1 return said the manifest commit `23cd3568d9` is not a commit of this branch (it is the train merge base). The manifest now names a
+commit made on this branch after it (the final commit of this round). Product code is unchanged since the train base; the fix `a2426a9105` is
+in the base's history.
+
+Re-run this round (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/2547.r2/logs`):
+
+| Command | EXIT |
+| --- | --- |
+| `cmake --build build --target SmfInterchangeTest -j4 > .../2547.r2/logs/build-1.log 2>&1` | 0 |
+| `cd build/tests && ctest -R '^SmfInterchangeTest$' --output-on-failure > .../2547.r2/logs/test-1.log 2>&1` | 0 (1/1 passed) |
+| `python3 .../feature_check.py <worktree> > .../2547.r2/logs/gates-1.log 2>&1` | 1 (BLOCKED, same guard refusal of `git checkout --detach` in the gate-baselines tree, exit 97) |
+
+Delegation: Haiku ran the build and the ctest above.
