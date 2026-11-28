@@ -283,7 +283,8 @@ the new test is 272).
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Round 2, with
+- **ASK 1 - The regression test FAILS with the product change reverted and PASSES with it (exit
+  codes).** Round 2, with
   the final test file (no skip, compiled-in synth): RED `logs/test-4-red.log` EXIT=8 (both slots
   fail on `retained_bytes <= MaxTransactionBytes`, measured 273164 and 524460 against 262144;
   `Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted`); GREEN `logs/test-6-green.log` EXIT=0,
@@ -299,11 +300,15 @@ the new test is 272).
   compiling the synth into the test (`tests/CMakeLists.txt`, the `MpeSynthExpressionTest` block).
   `kads_submit_extra.py --worktree <worktree>` prints no `WEAKENING` line
   (`logs/extra-8.log`, EXIT=0).
-- **The test is deterministic.** No wall clock, sleep, timer or race: the only inputs are the
-  cap constants, the measured serialised size of the point list (the loop stops when two copies
-  exceed `MaxTransactionBytes`), and fixed ticks/values. No thread is involved; the engine runs
-  headless in the test.
-- **The fix is at the cause and complete.** All three growth paths of the record list now end in
+- **ASK 2 - The test is deterministic: no wall-clock timing, sleeps or races.** The fixture's only
+  inputs are the cap constant and a size it measures from the data itself: its loop adds 50 points
+  at fixed tick positions and stops when `2 * QJsonDocument(automationPointsJson(...))` exceeds
+  `MaxTransactionBytes` (`tests/src/core/ReversibilityRecordBoundsTest.cpp:122-130`), so the point
+  count is a function of the JSON it produces, not of time. No sleep, timer, deadline or thread is
+  involved (the file contains no `QTest::qWait`, no `QThread` and no clock read); the engine runs
+  headless through `Engine::init(true)` and `ControlRegistry::setReady(true)`.
+- **ASK 3 - The fix is at the cause and complete: every caller and sibling of what I changed was
+  checked and stays consistent.** All three growth paths of the record list now end in
   `trimTransactions()` (`recordTransaction`, `extendTopTransaction`, `extendForMergedStep`), and
   that one function bounds the newest record before its FIFO loop. Every other writer of
   `m_transactions`/`m_recordedBytes` was checked (only `clearTransactions`, which resets both).
@@ -311,14 +316,23 @@ the new test is 272).
   `undoByCommand` at `:380-400`) reads `reversible`, `command`, `commands`, `step` and `inverse` —
   never `before` — which is why dropping the before-state keeps the step undoable, and why a
   dropped **command** inverse has to clear `reversible` (it does).
-- **No collateral damage.** Records at or under the cap are untouched (the bound is guarded by
+- **ASK 4 - No collateral damage: old projects and saved data load exactly as before, and the
+  limit does not hit other callers that legitimately exceed it.** Records at or under the cap are untouched (the bound is guarded by
   `bytes > MaxTransactionBytes`, so the normal append does no extra work and no field changes);
   nothing here is persisted, so old projects and saved data load exactly as before; the count cap,
   the FIFO order, the `evicted`/`capped` accounting and every other command are unchanged; no new
   command exists (the `ControlCommandsSnapshot` canary is untouched); and the existing
   `transactionRecordStatesItsBounds` assertion now holds by construction rather than by luck.
-- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable — the verdict is FIXED, and the
-  evidence above is the code, the contract and a reproduction.
+- **ASK 5 - ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED. The
+  evidence is the code (`src/core/ControlTransactions.cpp:120-140`, the bound at `:130-137`), the
+  stated contract (`include/ControlReversibility.h:443`, `docs/A16-REVERSIBILITY.md:243`, the
+  existing `tests/src/core/ReversibilityContractTest.cpp:443` assertion) and the reproduction in
+  `logs/test-4-red.log`.
+- **The pre-submit check's one remaining FAIL is the gate row, not the work.**
+  `logs/submit-19.log` (EXIT=1) prints `PASS` on commits, clean tree, report, tests added/changed
+  and test registration, and `FAIL gates (feature_check.py)` - the read-only `gate-baselines/`
+  mount explained above (`logs/gate-9-canonical.log` EXIT=1) whose writable-copy run is the full
+  PASS table (`logs/gate-10-wrapper.log` EXIT=0).
 
 ## Other findings (not fixed here)
 
