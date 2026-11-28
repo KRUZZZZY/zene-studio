@@ -18,7 +18,7 @@ pub const ENGINE_TPB: i64 = 48;
 /// engine gap; the store counts such reads as truncated).
 pub const CLIP_LIST_LIMIT: i64 = 10_000;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ETrack {
     pub id: String,
     pub name: String,
@@ -26,13 +26,35 @@ pub struct ETrack {
     pub kind: String,
     /// The mixer channel it feeds; `None` for types without one (pattern, automation).
     pub channel: Option<String>,
+    /// The engine's effective mute: the track's own mute, or another track's solo silencing it.
     pub muted: bool,
     pub soloed: bool,
     pub instrument: String,
     pub index: i64,
+    /// Muted because another track is soloed (the engine's `muted_by_solo`, Q050-511).
+    pub muted_by_solo: bool,
+    /// The track's own mute, apart from any solo (`muted_own`); `None` from an engine that does not
+    /// report it (then `muted` is all there is).
+    pub muted_own: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+impl ETrack {
+    /// The user's own mute: what a mute button shows (a track silenced by another's solo is not
+    /// "muted" by its own button).
+    pub fn own_mute(&self) -> bool {
+        self.muted_own.unwrap_or(self.muted && !self.muted_by_solo)
+    }
+}
+
+/// One send of a channel (`mixer.get_state`'s `sends`): where, how much, before or after the fader.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ESend {
+    pub to: String,
+    pub amount: f64,
+    pub pre_fader: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EChannel {
     pub id: String,
     pub name: String,
@@ -47,6 +69,35 @@ pub struct EChannel {
     pub soloed: bool,
     /// Send targets (channel ids), in the engine's order.
     pub sends: Vec<String>,
+    /// The same sends with their amounts and taps.
+    pub routes: Vec<ESend>,
+}
+
+/// One parameter of a device (`dsp.get_state`), in the engine's own range.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EParam {
+    pub index: i64,
+    pub name: String,
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// `number`, `boolean`, `enum`, ...
+    pub kind: String,
+    pub read_only: bool,
+}
+
+/// A device instance in a chain (`dsp.get_state`): `fx-<n>`, its plug-in and whether it processes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EDevice {
+    pub id: String,
+    /// The plug-in's key (`amplifier`).
+    pub plugin: String,
+    /// Its readable name (`Amplifier`).
+    pub name: String,
+    /// Not bypassed.
+    pub enabled: bool,
+    pub params: Vec<EParam>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +170,10 @@ pub struct EProject {
     pub notes: HashMap<String, Vec<ENote>>,
     /// Per clip id: what `clip.list` does not report.
     pub clip_states: HashMap<String, EClipState>,
+    /// Device chains by target (a track `trk-<n>` or a mixer channel `ch-<n>`), in chain order. A
+    /// target that is not here has no devices; `chains_known` is false until the first read.
+    pub chains: HashMap<String, Vec<EDevice>>,
+    pub chains_known: bool,
 }
 
 impl EProject {
@@ -275,6 +330,8 @@ pub fn parse_tracks(v: &Value) -> Result<Vec<ETrack>, String> {
             soloed: t["soloed"].as_bool().unwrap_or(false),
             instrument: s(t, "instrument"),
             index: t["index"].as_i64().unwrap_or(i as i64),
+            muted_by_solo: t["muted_by_solo"].as_bool().unwrap_or(false),
+            muted_own: t["muted_own"].as_bool(),
         });
     }
     out.sort_by_key(|t| t.index);
@@ -299,9 +356,41 @@ pub fn parse_channels(v: &Value) -> Result<Vec<EChannel>, String> {
             muted: c["muted"].as_bool().unwrap_or(false),
             soloed: c["soloed"].as_bool().unwrap_or(false),
             sends: c["sends"].as_array().into_iter().flatten().filter_map(|s| s["to"].as_str().map(String::from)).collect(),
+            routes: c["sends"].as_array().into_iter().flatten().filter_map(|s| Some(ESend { to: s["to"].as_str()?.to_string(), amount: s["amount"].as_f64().unwrap_or(1.0), pre_fader: s["pre_fader"].as_bool().unwrap_or(false) })).collect(),
         });
     }
     out.sort_by_key(|c| c.index);
+    Ok(out)
+}
+
+/// `dsp.get_state`'s chains: (target, devices in chain order). An instrument's own entry (`inst`) is
+/// not a device of the chain and is left out.
+pub fn parse_chains(v: &Value) -> Result<Vec<(String, Vec<EDevice>)>, String> {
+    let mut out = Vec::new();
+    for c in array(v, "chains", "dsp.get_state")? {
+        let target = c["id"].as_str().or(c["target"].as_str()).unwrap_or("").to_string();
+        if target.is_empty() {
+            return Err(format!("dsp.get_state: a chain without a target: {}", crate::proto::clip(&c.to_string())));
+        }
+        let mut devices: Vec<(i64, EDevice)> = Vec::new();
+        for (i, d) in c["devices"].as_array().into_iter().flatten().enumerate() {
+            let Some(id) = d["id"].as_str().filter(|x| !x.is_empty()) else { continue };
+            let params = d["parameters"].as_array().into_iter().flatten().map(|p| EParam {
+                index: p["index"].as_i64().unwrap_or(0),
+                name: s(p, "name"),
+                value: p["value"].as_f64().unwrap_or(0.0),
+                min: p["min"].as_f64().unwrap_or(0.0),
+                max: p["max"].as_f64().unwrap_or(1.0),
+                step: p["step"].as_f64().unwrap_or(0.0),
+                kind: s(p, "type"),
+                read_only: p["read_only"].as_bool().unwrap_or(false),
+            }).collect();
+            let name = d["display_name"].as_str().filter(|n| !n.is_empty()).unwrap_or(d["plugin"].as_str().unwrap_or(id)).to_string();
+            devices.push((d["index"].as_i64().unwrap_or(i as i64), EDevice { id: id.to_string(), plugin: s(d, "plugin"), name, enabled: d["enabled"].as_bool().unwrap_or(true), params }));
+        }
+        devices.sort_by_key(|d| d.0);
+        out.push((target, devices.into_iter().map(|d| d.1).collect()));
+    }
     Ok(out)
 }
 

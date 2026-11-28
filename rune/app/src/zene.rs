@@ -141,6 +141,15 @@ pub struct ZeneEngine {
     pub stream_notes: bool,
     /// The engine's audition (`transport.audition_start`/`stop`) behind the piano roll's preview.
     audition: crate::zene_audition::Audition,
+    /// The effect catalogue and the mixer facts beside the UI model (Q050-511).
+    pub catalog: crate::mixer_model::Catalog,
+    mixer: crate::mixer_model::MixerView,
+    /// (store version, catalogue version) the mixer facts were built from.
+    mixer_built: (u64, u64),
+    /// During a gesture: each streamed fader or pan, when it was last sent and its value. A control
+    /// held still longer than the engine's 400 ms merge window would split the drag into several
+    /// engine undo steps, so its value is sent again (the same value: nothing changes but the run).
+    streamed: Vec<(Instant, Change)>,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -203,6 +212,10 @@ impl ZeneEngine {
             stream_clips: std::env::var("ZENE_STREAM_CLIPS").is_ok_and(|v| v == "1"),
             stream_notes: std::env::var("ZENE_STREAM_NOTES").is_ok_and(|v| v == "1"),
             audition: Default::default(),
+            catalog: Default::default(),
+            mixer: Default::default(),
+            mixer_built: (u64::MAX, u64::MAX),
+            streamed: Vec::new(),
         };
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
         tele::spawn(sh, Pace::from_env(), telemetry);
@@ -284,7 +297,8 @@ impl ZeneEngine {
         let mut deferred = 0;
         if ui_live && !self.awaiting_load && self.store.phase() == Phase::Ready {
             let hold = self.in_gesture && !self.stream_clips;
-            deferred = self.sync_with(&conn, ui, hold, self.in_gesture && !self.stream_notes, self.in_gesture && self.stream_notes);
+            deferred = self.sync_with(&conn, ui, hold, self.in_gesture && !self.stream_notes, self.in_gesture && self.stream_notes, self.in_gesture);
+            self.keep_run(&conn);
             self.history.pump(&mut self.store, &conn);
         }
         self.store.pump(&conn);
@@ -293,6 +307,7 @@ impl ZeneEngine {
         self.own_requests += (self.library.requests - before) as u32;
         self.messages.extend(self.library.take_messages());
         self.publish(ui, deferred);
+        self.build_mixer();
         let sent = (self.store_requests() - store_sent0) as u32 + self.own_requests;
         keep(&mut self.log.lock().unwrap().frame_requests, sent);
     }
@@ -300,22 +315,29 @@ impl ZeneEngine {
     /// Send what the UI changed since the engine's last projection (`hold`: clip geometry waits for
     /// the gesture's end). Returns how many edits had to wait.
     fn sync_now(&mut self, conn: &Connection, ui: &Project, hold: bool) -> usize {
-        self.sync_with(conn, ui, hold, false, false)
+        self.sync_with(conn, ui, hold, false, false, false)
     }
 
     /// As `sync_now`; `hold_notes`: note edits wait for the gesture's end; `stream_gate`: notes
-    /// stream, one `note.edit` per clip in flight.
-    fn sync_with(&mut self, conn: &Connection, ui: &Project, hold: bool, hold_notes: bool, stream_gate: bool) -> usize {
+    /// stream, one `note.edit` per clip in flight; `coalesce`: a gesture is streaming faders or pans:
+    /// at most one request in flight per control (a newer value waits for the answer and replaces any
+    /// older waiting one).
+    fn sync_with(&mut self, conn: &Connection, ui: &Project, hold: bool, hold_notes: bool, stream_gate: bool, coalesce: bool) -> usize {
         if *ui == self.shadow {
             return 0;
         }
         let mut gaps = Vec::new();
         let mut sent = Vec::new();
-        let mut s = crate::zene_sync::Sync { store: &mut self.store, conn, maps: &self.maps, gaps: &mut gaps, sent_log: &mut sent, sent: 0, deferred: 0, stream_gate };
+        let mut s = crate::zene_sync::Sync { store: &mut self.store, conn, maps: &self.maps, gaps: &mut gaps, sent_log: &mut sent, sent: 0, deferred: 0, stream_gate, coalesce };
         let next = s.run(&self.shadow, ui, hold, hold_notes);
         let deferred = s.deferred;
         self.shadow = next;
         for (id, c) in sent {
+            if coalesce && matches!(c, Change::ChannelVolume { .. } | Change::ChannelPan { .. }) {
+                let same = |x: &Change| std::mem::discriminant(x) == std::mem::discriminant(&c) && x.echo() == c.echo();
+                self.streamed.retain(|(_, x)| !same(x));
+                self.streamed.push((Instant::now(), c.clone()));
+            }
             self.history.sent(id, c);
         }
         let mut log = self.log.lock().unwrap();
@@ -349,6 +371,40 @@ impl ZeneEngine {
         let before = self.library.requests;
         self.library.start(conn);
         self.own_requests += (self.library.requests - before) as u32;
+        self.catalog.start(conn);
+        self.own_requests += 1;
+    }
+
+    /// A streamed control held still during a gesture: its value again before the engine's merge
+    /// window closes, so the whole drag stays one engine undo step (docs/UNDO-BOUNDS.md: 400 ms).
+    fn keep_run(&mut self, conn: &Connection) {
+        if !self.in_gesture {
+            self.streamed.clear();
+            return;
+        }
+        const RESEND: Duration = Duration::from_millis(250);
+        for i in 0..self.streamed.len() {
+            let (at, c) = self.streamed[i].clone();
+            if at.elapsed() < RESEND || self.store.pending(|x| x == &c || (std::mem::discriminant(x) == std::mem::discriminant(&c) && x.echo() == c.echo())) {
+                continue;
+            }
+            if let Ok(id) = self.store.send(conn, c.clone()) {
+                self.history.sent(id, c);
+                self.streamed[i].0 = Instant::now();
+            }
+        }
+    }
+
+    /// Rebuild the mixer facts when the store or the effect catalogue changed (not per frame).
+    fn build_mixer(&mut self) {
+        let now = (self.store.version(), self.catalog.version);
+        if now == self.mixer_built || self.store.phase() != Phase::Ready {
+            return;
+        }
+        self.mixer_built = now;
+        let version = self.mixer.version + 1;
+        self.mixer = crate::mixer_model::build(&self.store.view(), &self.maps, &self.catalog);
+        self.mixer.version = version;
     }
 
     /// A reply that is not the store's: library, peaks, transport.
@@ -359,6 +415,9 @@ impl ZeneEngine {
         }
         if self.transport.on_completion(&c) {
             self.own_requests += 1;
+            return;
+        }
+        if self.catalog.on_completion(&c) {
             return;
         }
         if self.library.on_completion(&c) {
@@ -585,6 +644,18 @@ impl Engine for ZeneEngine {
         self.snap.playing = self.transport.playing();
         self.snap.metronome = self.transport.metronome();
 
+        // Held pre-fader peak and the latched clip light, as the engine reports them (Q050-511).
+        self.snap.peaks = project
+            .tracks
+            .iter()
+            .filter(|tr| tr.strip)
+            .filter_map(|tr| {
+                let ch = self.maps.channel(tr.id)?;
+                let (_, peak, clipped) = t.held.iter().find(|h| h.0 == ch)?;
+                let db = if *peak <= 1e-6 { -120.0 } else { (20.0 * peak.log10()).max(-120.0) };
+                Some((tr.id, db, *clipped))
+            })
+            .collect();
         // Meters: the engine's post-fader RMS per channel, with the simulation's ballistics.
         let fall = dt * 0.34;
         let mut meters = Vec::with_capacity(project.tracks.len());
@@ -660,6 +731,7 @@ impl Engine for ZeneEngine {
 
     fn mark(&mut self, ui: &Project) -> u64 {
         if let Some(conn) = self.session.connection().cloned().filter(|_| !self.awaiting_load && self.store.phase() == Phase::Ready) {
+            // The step closes: its last value goes now, whatever is in flight.
             self.sync_now(&conn, ui, false);
         }
         self.history.mark()
@@ -793,6 +865,18 @@ impl Engine for ZeneEngine {
         self.session.stop_if_clean()
     }
 
+    fn mixer_view(&self) -> Option<&crate::mixer_model::MixerView> {
+        Some(&self.mixer)
+    }
+
+    fn clear_clips(&mut self) {
+        // Meter state, not an edit: outside the store and the history (no undo step).
+        if let Some(c) = self.session.connection() {
+            let _ = c.send("mixer.clear_clips", serde_json::json!({}));
+            self.own_requests += 1;
+        }
+    }
+
     fn reconnect(&mut self) {
         self.session.reconnect();
     }
@@ -863,7 +947,55 @@ impl ZeneEngine {
                 let id = self.send_change(&conn, c)?;
                 self.library.adding(id, &item.key);
             }
+            Intent::Mixer(m) => {
+                let c = self.mixer_change(m)?;
+                self.send_change(&conn, c)?;
+            }
         }
         Ok(())
+    }
+}
+
+impl ZeneEngine {
+    /// A mixer intent as the store edit that carries it out (Q050-511).
+    fn mixer_change(&self, m: &crate::mixer_model::MixerIntent) -> Result<Change, String> {
+        use crate::mixer_model::MixerIntent as M;
+        let named = |id: TrackId| self.engine_track(id).filter(|e| !e.starts_with('~')).map(String::from).ok_or("that track is not named by the engine yet; try again in a moment".to_string());
+        let not_local = |id: &str, what: &str| if id.starts_with('~') { Err(format!("{what} is not named by the engine yet; try again in a moment")) } else { Ok(()) };
+        Ok(match m {
+            M::OwnChannel { track, local } => Change::OwnChannel { local: *local, track: named(*track)? },
+            M::AddChannel { local } => Change::ChannelAdd { local: *local },
+            M::RemoveChannel { channel } => {
+                not_local(channel, "that channel")?;
+                if self.store.base().channel(channel).is_some_and(|c| c.is_master) {
+                    return Err("the master channel cannot be removed".into());
+                }
+                Change::ChannelRemove { channel: channel.clone() }
+            }
+            M::RouteTrack { track, channel } => {
+                not_local(channel, "that channel")?;
+                Change::TrackChannel { track: named(*track)?, channel: channel.clone() }
+            }
+            M::Insert { target, device, name, local } => {
+                not_local(target, "that track or channel")?;
+                Change::PluginLoad { local: *local, target: target.clone(), device: device.clone(), name: name.clone() }
+            }
+            M::Remove { target, plugin } => {
+                not_local(plugin, "that effect")?;
+                Change::PluginUnload { target: target.clone(), plugin: plugin.clone() }
+            }
+            M::Bypass { target, plugin, bypass } => {
+                not_local(plugin, "that effect")?;
+                Change::PluginBypass { target: target.clone(), plugin: plugin.clone(), bypass: *bypass }
+            }
+            M::Move { target, plugin, position } => {
+                not_local(plugin, "that effect")?;
+                Change::PluginMove { target: target.clone(), plugin: plugin.clone(), position: *position }
+            }
+            M::Param { target, plugin, index, value } => {
+                not_local(plugin, "that effect")?;
+                Change::ParamSet { target: target.clone(), plugin: plugin.clone(), index: *index, value: *value }
+            }
+        })
     }
 }

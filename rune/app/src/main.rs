@@ -16,6 +16,9 @@ mod engine;
 mod icons;
 mod inspector;
 mod library;
+mod mixer;
+mod mixer_model;
+mod fx_panel;
 mod model;
 mod roll;
 mod roll_edit;
@@ -67,12 +70,16 @@ mod wave_tests;
 mod perf_tests;
 #[cfg(test)]
 mod transport_tests;
+#[cfg(test)]
+mod mixer_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
 #[cfg(all(test, unix))]
 mod real_transport_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_tests;
+#[cfg(all(test, unix))]
+mod real_mixer_tests;
 
 use std::time::Duration;
 
@@ -264,6 +271,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if MIXER_SEEN.with(|m| m.replace(mv)) != mv {
         changed = true;
     }
+    // The engine's mixer facts or the held peaks changed: the strips that show them rebuild.
+    let mixer_seen = (s.engine.mixer_view().map_or(0, |m| m.version), s.engine.snapshot().peaks.iter().map(|p| ((p.1 * 10.0).round() as i64, p.2)).collect::<Vec<_>>());
+    if MIXER_FACTS.with(|m| m.replace(mixer_seen.clone())) != mixer_seen {
+        changed = true;
+    }
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -351,6 +363,7 @@ fn visible_audio(s: &App) -> Vec<(model::ClipId, u32)> {
 thread_local! {
     static MIXER_SEEN: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
     static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };

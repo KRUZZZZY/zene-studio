@@ -104,7 +104,7 @@ pub enum Effect {
 const IGNORED_GROUPS: &[&str] = &[
     "app", "automation", "browser", "chord", "clock", "collab", "controller", "crash", "device", "dsp", "export", "feedback", "groove",
     "key_names", "link", "livecode", "location", "marker", "meter", "midi", "modulator", "mts", "oop", "osc", "patcher", "pdc",
-    "plugin", "port", "rack", "remote", "render", "safestart", "scale", "script", "section", "selection", "settings", "shortcuts",
+    "port", "rack", "remote", "render", "safestart", "scale", "script", "section", "selection", "settings", "shortcuts",
     "surface", "task", "telemetry", "theme", "tuner", "video", "view", "wasm", "window", "workflow",
 ];
 
@@ -152,7 +152,9 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
             };
         }
         "track.rename" => return set(str_arg(args, "track").zip(args["name"].as_str()).map(|(t, n)| SetField::TrackName(t.into(), n.into()))),
-        "track.set_mute" => return set(str_arg(args, "track").zip(args["muted"].as_bool()).map(|(t, m)| SetField::TrackMute(t.into(), m))),
+        // A mute on a track another's solo silences does not do what its arguments say (measured,
+        // Q050-511: its own mute is not kept), so the track list is reread rather than set.
+        "track.set_mute" => return Effect::Dirty(vec![Scope::Tracks]),
         "mixer.rename_channel" => return set(str_arg(args, "channel").zip(args["name"].as_str()).map(|(c, n)| SetField::ChannelName(c.into(), n.into()))),
         "mixer.set_volume" => return set(str_arg(args, "channel").zip(args["volume"].as_f64()).map(|(c, v)| SetField::ChannelVolume(c.into(), v.clamp(0.0, 2.0)))),
         "mixer.set_pan" => return set(str_arg(args, "channel").zip(args["pan"].as_f64()).map(|(c, v)| SetField::ChannelPan(c.into(), v.clamp(-1.0, 1.0)))),
@@ -193,11 +195,18 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         }
     }
     match group {
+        // A device edit names its chain (`target`); plug-in commands without one (scans, paths,
+        // editors) change no chain.
+        "plugin" => match str_arg(args, "target") {
+            Some(t) => Effect::Dirty(vec![Scope::Devices(Some(t.to_string()))]),
+            None => Effect::Ignore,
+        },
         "project" => Effect::Dirty(vec![Scope::Project]),
         "transport" => Effect::Dirty(vec![Scope::Transport]),
         // Adding, removing or rerouting tracks can make or take channels; solo rewrites other tracks' mutes.
         "track" | "bus" | "vca" | "freeze" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
-        "mixer" | "chain" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks]),
+        "mixer" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks]),
+        "chain" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks, Scope::Devices(None)]),
         "clip" => Effect::Dirty(clip_scopes(cmd, args, p)),
         "note" => match str_arg(args, "clip") {
             Some(c) => Effect::Dirty(vec![Scope::Notes(c.to_string())]),

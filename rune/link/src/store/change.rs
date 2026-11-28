@@ -13,7 +13,7 @@
 use serde_json::{Value, json};
 
 use super::Scope;
-use super::model::{EClip, ELoop, ENote, EProject, ETrack};
+use super::model::{EChannel, EClip, EDevice, ELoop, ENote, EProject, ETrack};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoteData {
@@ -75,6 +75,25 @@ pub enum Change {
     NoteAdd { clip: String, notes: Vec<(u32, NoteData)> },
     NoteEdit { clip: String, edits: Vec<NoteEdit> },
     NoteRemove { clip: String, notes: Vec<String> },
+    // ---- the mixer and devices (Q050-511) ----
+    /// `mixer.add_channel`: a new channel, named `local` until the engine answers.
+    ChannelAdd { local: u32 },
+    /// `mixer.remove_channel` (the engine refuses the master; its tracks go to the master).
+    ChannelRemove { channel: String },
+    /// `track.set_mixer_channel`: the track feeds `channel` (the master is a channel too).
+    TrackChannel { track: String, channel: String },
+    /// A channel of its own for a track: `mixer.add_channel`, then (a follow-up once the engine has
+    /// named it) `track.set_mixer_channel`. Two engine undo steps, one UI step.
+    OwnChannel { local: u32, track: String },
+    /// `plugin.load {target, device}`: `device` is the catalogue's `dev-<n>`; `name` shows until
+    /// the reply names the instance (`local`).
+    PluginLoad { local: u32, target: String, device: String, name: String },
+    PluginUnload { target: String, plugin: String },
+    PluginBypass { target: String, plugin: String, bypass: bool },
+    /// `plugin.move`: to slot `position` (0 first) of its own chain.
+    PluginMove { target: String, plugin: String, position: usize },
+    /// `plugin.param_set` by index, in the engine's own range (it refuses a value outside it).
+    ParamSet { target: String, plugin: String, index: i64, value: f64 },
     /// The engine's journal. `hints`: the edits the front end expects the step to unwind or replay
     /// (what it sent for that step), so the store knows what to reread beyond the clips the reply's
     /// `changes` report already states; empty means unknown (a full resync follows).
@@ -162,6 +181,14 @@ impl Change {
             }
             NoteRemove { clip, notes } if notes.len() == 1 => ("note.remove", json!({"clip": clip, "note": notes[0]})),
             NoteRemove { clip, notes } => ("note.remove_many", json!({"clip": clip, "notes": notes})),
+            ChannelAdd { .. } | OwnChannel { .. } => ("mixer.add_channel", json!({})),
+            ChannelRemove { channel } => ("mixer.remove_channel", json!({"channel": channel})),
+            TrackChannel { track, channel } => ("track.set_mixer_channel", json!({"track": track, "channel": channel})),
+            PluginLoad { target, device, .. } => ("plugin.load", json!({"target": target, "device": device})),
+            PluginUnload { target, plugin } => ("plugin.unload", json!({"target": target, "plugin": plugin})),
+            PluginBypass { target, plugin, bypass } => ("plugin.bypass", json!({"target": target, "plugin": plugin, "bypass": bypass})),
+            PluginMove { target, plugin, position } => ("plugin.move", json!({"target": target, "plugin": plugin, "position": position})),
+            ParamSet { target, plugin, index, value } => ("plugin.param_set", json!({"target": target, "plugin": plugin, "index": index, "value": value})),
             Undo { .. } => ("control.undo", json!({})),
             Redo { .. } => ("control.redo", json!({})),
         }
@@ -187,7 +214,10 @@ impl Change {
             Loop { .. } => vec![Scope::Loop],
             TrackName { .. } | TrackMute { .. } | TrackSolo { .. } | TrackRemove { .. } => vec![Scope::Tracks],
             TrackAdd { .. } | PresetLoad { .. } => vec![Scope::Tracks, Scope::Mixer],
-            ChannelName { .. } | ChannelVolume { .. } | ChannelPan { .. } | ChannelMute { .. } | ChannelSolo { .. } => vec![Scope::Mixer],
+            // Channel solo rewrites other channels' mutes (measured): the whole mixer is reread.
+            ChannelName { .. } | ChannelVolume { .. } | ChannelPan { .. } | ChannelMute { .. } | ChannelSolo { .. } | ChannelAdd { .. } => vec![Scope::Mixer],
+            ChannelRemove { .. } | TrackChannel { .. } | OwnChannel { .. } => vec![Scope::Tracks, Scope::Mixer],
+            PluginLoad { target, .. } | PluginUnload { target, .. } | PluginBypass { target, .. } | PluginMove { target, .. } | ParamSet { target, .. } => vec![Scope::Devices(Some(target.clone()))],
             ClipImport { track: None, .. } => vec![Scope::Tracks, Scope::Mixer],
             ClipImport { track: Some(track), .. } => vec![Scope::Clips(track.clone())],
             ClipMove { track, to: Some(to), .. } if to != track => vec![Scope::Clips(track.clone()), Scope::Clips(to.clone())],
@@ -241,7 +271,6 @@ impl Change {
             Tempo { .. } => e("transport.set_tempo", ""),
             Loop { .. } => e("transport.loop_set", ""),
             TrackName { track, .. } => e("track.rename", track),
-            TrackMute { track, .. } => e("track.set_mute", track),
             ChannelName { channel, .. } => e("mixer.rename_channel", channel),
             ChannelVolume { channel, .. } => e("mixer.set_volume", channel),
             ChannelPan { channel, .. } => e("mixer.set_pan", channel),
@@ -267,10 +296,30 @@ impl Change {
                 if let Some(t) = p.track_mut(track) { t.name = name.clone(); }
             }
             TrackMute { track, muted } => {
-                if let Some(t) = p.track_mut(track) { t.muted = *muted; }
+                if let Some(t) = p.track_mut(track) {
+                    t.muted = *muted || t.muted_by_solo;
+                    if t.muted_own.is_some() { t.muted_own = Some(*muted); }
+                }
             }
             TrackSolo { track, soloed } => {
-                if let Some(t) = p.track_mut(track) { t.soloed = *soloed; }
+                // The engine's track solo is exclusive and answers every track's mute and solo
+                // (`tracks`); until then the picture is the exclusive one.
+                let listed = reply.and_then(|r| r["tracks"].as_array()).cloned().unwrap_or_default();
+                if listed.is_empty() {
+                    for t in p.tracks.iter_mut() {
+                        if &t.id == track {
+                            t.soloed = *soloed;
+                        } else if *soloed && t.soloed {
+                            t.soloed = false;
+                        }
+                    }
+                } else {
+                    for e in &listed {
+                        let Some(t) = e["id"].as_str().and_then(|id| p.track_mut(id)) else { continue };
+                        t.soloed = e["soloed"].as_bool().unwrap_or(t.soloed);
+                        t.muted = e["muted"].as_bool().unwrap_or(t.muted);
+                    }
+                }
             }
             ChannelName { channel, name } => {
                 if let Some(c) = p.channel_mut(channel) { c.name = name.clone(); }
@@ -294,14 +343,14 @@ impl Change {
                 if p.track(&id).is_none() {
                     let index = p.tracks.iter().map(|t| t.index + 1).max().unwrap_or(0);
                     let channel = reply.and_then(|r| r["channel"].as_str()).filter(|c| !c.is_empty()).map(String::from);
-                    p.tracks.push(ETrack { id, name: name.clone(), kind: kind.clone(), channel, muted: false, soloed: false, instrument: instrument.clone().unwrap_or_default(), index });
+                    p.tracks.push(ETrack { id, name: name.clone(), kind: kind.clone(), channel, muted: false, soloed: false, instrument: instrument.clone().unwrap_or_default(), index, ..Default::default() });
                 }
             }
             PresetLoad { local, name, .. } => {
                 let id = created_id(reply, &["track", "id"]).unwrap_or_else(|| local_id(*local));
                 if p.track(&id).is_none() {
                     let index = p.tracks.iter().map(|t| t.index + 1).max().unwrap_or(0);
-                    p.tracks.push(ETrack { id, name: name.clone(), kind: "instrument".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index });
+                    p.tracks.push(ETrack { id, name: name.clone(), kind: "instrument".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index, ..Default::default() });
                 }
             }
             TrackRemove { track } => {
@@ -395,6 +444,56 @@ impl Change {
                     list.retain(|n| !notes.contains(&n.id));
                 }
             }
+            ChannelAdd { local } => {
+                let id = created_id(reply, &["channel"]).unwrap_or_else(|| local_id(*local));
+                add_channel(p, id);
+            }
+            OwnChannel { local, track } => {
+                let id = created_id(reply, &["channel"]).unwrap_or_else(|| local_id(*local));
+                add_channel(p, id.clone());
+                if let Some(t) = p.track_mut(track) { t.channel = Some(id); }
+            }
+            ChannelRemove { channel } => {
+                let master = p.channels.iter().find(|c| c.is_master).map(|c| c.id.clone());
+                p.channels.retain(|c| &c.id != channel);
+                for t in p.tracks.iter_mut().filter(|t| t.channel.as_deref() == Some(channel.as_str())) {
+                    t.channel = master.clone();
+                }
+                p.chains.remove(channel);
+            }
+            TrackChannel { track, channel } => {
+                if let Some(t) = p.track_mut(track) { t.channel = Some(channel.clone()); }
+            }
+            PluginLoad { local, target, device, name } => {
+                let id = created_id(reply, &["id"]).unwrap_or_else(|| local_id(*local));
+                let chain = p.chains.entry(target.clone()).or_default();
+                if !chain.iter().any(|d| d.id == id) {
+                    let name = reply.and_then(|r| r["display_name"].as_str()).unwrap_or(name).to_string();
+                    let plugin = reply.and_then(|r| r["plugin"].as_str()).unwrap_or(device).to_string();
+                    let at = reply.and_then(|r| r["index"].as_f64()).map_or(chain.len(), |i| (i as usize).min(chain.len()));
+                    chain.insert(at, EDevice { id, plugin, name, enabled: true, params: Vec::new() });
+                }
+            }
+            PluginUnload { target, plugin } => {
+                if let Some(c) = p.chains.get_mut(target) { c.retain(|d| &d.id != plugin); }
+            }
+            PluginBypass { target, plugin, bypass } => {
+                let enabled = reply.and_then(|r| r["enabled"].as_bool()).unwrap_or(!*bypass);
+                if let Some(d) = p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)) { d.enabled = enabled; }
+            }
+            PluginMove { target, plugin, position } => {
+                if let Some(c) = p.chains.get_mut(target) {
+                    if let Some(i) = c.iter().position(|d| &d.id == plugin) {
+                        let d = c.remove(i);
+                        let at = (*position).min(c.len());
+                        c.insert(at, d);
+                    }
+                }
+            }
+            ParamSet { target, plugin, index, value } => {
+                let v = reply.and_then(|r| r["parameter"]["value"].as_f64()).unwrap_or(*value);
+                if let Some(x) = p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)).and_then(|d| d.params.iter_mut().find(|x| x.index == *index)) { x.value = v; }
+            }
             Undo { .. } | Redo { .. } => {}
         }
     }
@@ -410,6 +509,8 @@ impl Change {
             ClipImport { local, .. } => one(*local, &["clip", "id"]),
             ClipSplit { local, .. } => one(*local, &["right"]),
             ClipDuplicate { local, .. } => one(*local, &["clip", "id"]),
+            ChannelAdd { local } | OwnChannel { local, .. } => one(*local, &["channel"]),
+            PluginLoad { local, .. } => one(*local, &["id"]),
             NoteAdd { notes, .. } => {
                 let ids = note_ids(reply);
                 if ids.len() == notes.len() { notes.iter().map(|n| n.0).zip(ids).collect() } else { Vec::new() }
@@ -422,6 +523,11 @@ impl Change {
     /// new MIDI clip, its mute). Takes them out of `self`.
     pub fn follow_ups(&mut self, reply: &Value) -> Vec<Change> {
         let mut out = Vec::new();
+        if let Change::OwnChannel { track, .. } = self {
+            if let Some(ch) = created_id(Some(reply), &["channel"]) {
+                out.push(Change::TrackChannel { track: track.clone(), channel: ch });
+            }
+        }
         if let Change::ClipAdd { notes, muted, .. } = self {
             if let Some(id) = created_id(Some(reply), &["id", "clip"]) {
                 if !notes.is_empty() {
@@ -458,4 +564,15 @@ fn upsert_note(list: &mut Vec<ENote>, n: ENote) {
 
 fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// A channel the engine has just made (or will make): after the others, before nothing.
+fn add_channel(p: &mut EProject, id: String) {
+    if p.channel(&id).is_some() {
+        return;
+    }
+    let master = p.channels.iter().find(|c| c.is_master).map(|c| c.id.clone());
+    let index = p.channels.iter().map(|c| c.index + 1).max().unwrap_or(0);
+    let n = p.channels.iter().filter(|c| !c.is_master).count() + 1;
+    p.channels.push(EChannel { id, name: format!("Channel {n}"), index, volume: 1.0, sends: master.iter().cloned().collect(), ..Default::default() });
 }

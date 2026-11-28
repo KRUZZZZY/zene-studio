@@ -125,13 +125,40 @@ pub fn view(s: &App, t: &Theme) -> El {
             }
             if tr.strip {
                 p = p
-                    .child(hint(stepper(t, "Volume", format!("{} dB", db_text(tr.volume_db)), Command::SetVolume(id, tr.volume_db - 1.0), Command::SetVolume(id, tr.volume_db + 1.0)), s, "Track volume. The same value as the mixer fader"))
-                    .child(hint(stepper(t, "Pan", pan_text(tr.pan), Command::SetPan(id, tr.pan - 0.1), Command::SetPan(id, tr.pan + 0.1)), s, "Stereo position, from 100L to 100R"));
-            } else {
+                    .child(hint(stepper(t, "Volume", crate::mixer::fader_text(tr.volume_db), Command::SetVolume(id, (tr.volume_db - 1.0).max(-60.0)), Command::SetVolume(id, (tr.volume_db + 1.0).min(6.0))), s, "Track volume. The same value as the mixer fader"))
+                    .child(hint(row().center_y().gap(4.0).h(TARGET + 2.0)
+                        .child(label("Type dB", T_LABEL, t.text_dim).w(62.0))
+                        .child(entry(t, "volume-entry", &format!("{} volume in dB", tr.name), 80.0, &s.vol_edit, |s| &mut s.vol_edit, submit_volume))
+                        .child(on_cmd(button(t).key("volume-reset").label(format!("Reset {} volume to 0 dB", tr.name)).child(label("0 dB", T_SMALL, t.text)), Command::SetVolume(id, 0.0))), s, "Type the volume in dB (-60..+6, -inf for silence) and press Enter. A value outside the range is refused, not clamped"))
+                    .child(hint(stepper(t, "Pan", pan_text(tr.pan), Command::SetPan(id, (tr.pan - 0.1).max(-1.0)), Command::SetPan(id, (tr.pan + 0.1).min(1.0))), s, "Stereo position, from 100L to 100R"))
+                    .child(hint(row().center_y().gap(4.0).h(TARGET + 2.0)
+                        .child(label("Type pan", T_LABEL, t.text_dim).w(62.0))
+                        .child(entry(t, "pan-entry", &format!("{} pan, C, 30L or 30R", tr.name), 80.0, &s.pan_edit, |s| &mut s.pan_edit, submit_pan))
+                        .child(on_cmd(button(t).key("pan-reset").label(format!("Centre {} pan", tr.name)).child(label("C", T_SMALL, t.text)), Command::SetPan(id, 0.0))), s, "Type the pan (C, 30L, 30R or -100..100) and press Enter"));
+            } else if tr.kind.is_editable_lane() {
                 p = p.child(field(t, "Mixer", format!("no channel of its own (feeds {out})")));
+                if s.engine.mixer_view().is_some() {
+                    p = p.child(hint(on_cmd(button(t).key("own-channel").border(1.0, t.line).label(format!("Give {} a mixer channel of its own", tr.name)).child(icon(&icons::SLIDERS_VERTICAL, 13.0).color(t.text)).child(label("Give it its own channel", T_LABEL, t.text)), Command::OwnChannel(id)), s, "Adds a mixer channel and routes this track into it, so it gets a fader, pan, meter and inserts. Two engine steps, undone by one Undo"));
+                }
+            }
+            if let Some(info) = s.engine.mixer_view().and_then(|m| m.strip(id)).cloned() {
+                if tr.kind.is_editable_lane() {
+                    let feeds = info.feeds.as_ref().map_or("?".to_string(), |f| f.1.clone());
+                    p = p.child(hint(stepper(t, "Feeds", feeds, Command::RouteTrackStep(id, -1), Command::RouteTrackStep(id, 1)), s, "The mixer channel this track feeds. The buttons pick the previous or next channel (the master included). One undo step"));
+                }
+                if !info.sends.is_empty() {
+                    let list = info.sends.iter().map(|x| format!("{} {:.0}%{}", x.to, x.amount * 100.0, if x.pre_fader { " pre" } else { "" })).collect::<Vec<_>>().join(", ");
+                    p = p.child(field(t, "Sends to", list));
+                }
+                if tr.kind == TrackKind::Bus {
+                    p = p.child(on_cmd(button(t).key("remove-channel").border(1.0, t.line).label(format!("Remove the channel {}", tr.name)).child(icon(&icons::TRASH, 13.0).color(t.text)).child(label("Remove this channel", T_LABEL, t.text)), Command::RemoveChannel(id)));
+                }
             }
             p = p
                 .child(row().gap(6.0).child(check(t, "Mute", tr.mute, t.mute, Command::SetMute(id, !tr.mute), "track-mute")).child(check(t, "Solo", tr.solo, t.solo, Command::SetSolo(id, !tr.solo), "track-solo")));
+            if s.engine.mixer_view().and_then(|m| m.strip(id)).is_some_and(|i| i.by_solo) {
+                p = p.child(label("Silenced now by another track's solo (its own mute is off)", T_SMALL, t.solo).wrap().key("by-solo-note"));
+            }
             if tr.kind != TrackKind::Master {
                 p = p.child(row().center_y().gap(4.0).h(22.0).child(label("Output", T_LABEL, t.text_dim).w(62.0)).child(icon(&icons::ARROW_RIGHT, 12.0).color(t.text_faint)).child(label(out, T_LABEL, t.text)));
             }
@@ -150,6 +177,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             if matches!(tr.kind, TrackKind::Audio | TrackKind::Instrument) {
                 p = p.child(field(t, "Clips", format!("{clips}")));
             }
+            p = p.child(el().h(1.0).my(2.0).fill(t.line)).child(crate::fx_panel::chains(s, t, id));
         }
         Selection::None => {
             p = p.child(head(t, &icons::FILE_MUSIC, "Project", None))
@@ -196,6 +224,34 @@ fn submit_loop(s: &mut App, text: String, start: bool) -> bool {
                 return false;
             }
             s.run(Command::SetLoop { start: a, end: b });
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
+}
+
+fn submit_volume(s: &mut App, text: String) -> bool {
+    let Selection::Track(id) = s.sel else { return false };
+    match crate::mixer::parse_db(&text) {
+        Ok(db) => {
+            s.run(Command::SetVolume(id, db));
+            true
+        }
+        Err(e) => {
+            s.status = e;
+            false
+        }
+    }
+}
+
+fn submit_pan(s: &mut App, text: String) -> bool {
+    let Selection::Track(id) = s.sel else { return false };
+    match crate::mixer::parse_pan(&text) {
+        Ok(v) => {
+            s.run(Command::SetPan(id, v));
             true
         }
         Err(e) => {

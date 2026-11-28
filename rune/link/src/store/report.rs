@@ -181,8 +181,8 @@ mod tests {
 
     fn proj() -> EProject {
         let mut p = EProject::default();
-        p.tracks.push(ETrack { id: "trk-1".into(), name: "A".into(), kind: "sample".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index: 0 });
-        p.tracks.push(ETrack { id: "trk-2".into(), name: "B".into(), kind: "sample".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index: 1 });
+        p.tracks.push(ETrack { id: "trk-1".into(), name: "A".into(), kind: "sample".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index: 0, ..Default::default() });
+        p.tracks.push(ETrack { id: "trk-2".into(), name: "B".into(), kind: "sample".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index: 1, ..Default::default() });
         for (id, s) in [("clip-3", 0), ("clip-4", 192), ("clip-5", 384)] {
             p.clips.push(EClip { id: id.into(), track: "trk-1".into(), start: s, length: 192, kind: "audio".into(), name: id.into() });
         }

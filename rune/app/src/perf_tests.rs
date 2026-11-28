@@ -96,3 +96,54 @@ fn perf_arrangement_drag_frames_at_representative_sizes() {
     // A coarse guard only (debug builds on a loaded machine); the measured figures are reported.
     assert!(large["drag_p95_ms"].as_f64().unwrap() < 500.0, "{large}");
 }
+
+/// Q050-511: frame times (ms) with `lanes` mixer strips while meters move (playing) and during a
+/// 120-frame fader drag on the first strip, mixer dock shown. Strips are memoised and only those
+/// near the mixer's visible part are built past 48; meters are live rects (no rebuild per sample).
+pub fn mixer_frames(lanes: usize) -> serde_json::Value {
+    let p = big_project(lanes, lanes * 4);
+    let mut app = App::with(p, Box::new(SimEngine::new(120.0)));
+    app.show_dock = true;
+    let mut rt = Runtime::new(app, ui::view, (1366.0, 768.0), Env { system_dark: true, scale: 1.0 });
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.update(|s, _| s.run(crate::command::Command::Play));
+    let built = rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("fader-"))).count();
+    let mut meters = Vec::new();
+    for _ in 0..120 {
+        let t0 = Instant::now();
+        rt.frame(1.0 / 60.0);
+        meters.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    let (x, y) = rt.find("fader-1").expect("the first strip's fader");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    let mut drag = Vec::new();
+    for i in 1..=120 {
+        rt.pointer_move(x, y + (i % 40) as f32);
+        let t0 = Instant::now();
+        rt.frame(1.0 / 60.0);
+        drag.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    rt.pointer_up(x, y + 10.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.undo.len(), 1, "the fader drag was one step");
+    let (mut m1, mut m2, mut d1, mut d2) = (meters.clone(), meters.clone(), drag.clone(), drag.clone());
+    serde_json::json!({"strips": lanes + 1, "faders_built": built, "meters_p50_ms": pct(&mut m1, 0.5), "meters_p95_ms": pct(&mut m2, 0.95), "fader_drag_p50_ms": pct(&mut d1, 0.5), "fader_drag_p95_ms": pct(&mut d2, 0.95),
+        "profile": if cfg!(debug_assertions) { "debug" } else { "release" }})
+}
+
+#[test]
+fn perf_mixer_frames_with_moving_meters_and_a_fader_drag() {
+    let large = mixer_frames(200);
+    let small = mixer_frames(8);
+    eprintln!("Q050-511 mixer frames: {large}\nQ050-511 mixer frames: {small}");
+    if let Ok(out) = std::env::var("ZENE_PERF_MIXER_OUT") {
+        std::fs::write(out, serde_json::to_string_pretty(&serde_json::json!({"large": large, "small": small})).unwrap()).unwrap();
+    }
+    assert!(large["faders_built"].as_u64().unwrap() < 100, "only strips near view are built: {large}");
+    assert!(large["fader_drag_p95_ms"].as_f64().unwrap() < 500.0, "{large}");
+}

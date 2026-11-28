@@ -68,6 +68,8 @@ pub enum Scope {
     ClipStates,
     /// One clip's (`clip.get_state`): a clip a report created that the store could not describe.
     ClipState(String),
+    /// Device chains (`dsp.get_state`): one target's (`Some`), or every target with a device.
+    Devices(Option<String>),
 }
 
 impl Scope {
@@ -82,6 +84,8 @@ impl Scope {
             Scope::Notes(c) => ("note.list", json!({"clip": c})),
             Scope::ClipStates => ("arrangement.get_state", json!({})),
             Scope::ClipState(c) => ("clip.get_state", json!({"clip": c})),
+            Scope::Devices(Some(t)) => ("dsp.get_state", json!({"target": t})),
+            Scope::Devices(None) => ("dsp.get_state", json!({})),
         }
     }
 }
@@ -334,7 +338,7 @@ impl ProjectStore {
     pub fn full_resync(&mut self, why: &str) {
         self.stats.full_resyncs += 1;
         let _ = why;
-        for s in [Scope::Project, Scope::Transport, Scope::Loop, Scope::Tracks, Scope::Mixer, Scope::ClipStates] {
+        for s in [Scope::Project, Scope::Transport, Scope::Loop, Scope::Tracks, Scope::Mixer, Scope::ClipStates, Scope::Devices(None)] {
             self.dirty.insert(s);
         }
         self.covered.clear();
@@ -390,6 +394,11 @@ impl ProjectStore {
     }
     pub fn overlays_len(&self) -> usize {
         self.overlays.len()
+    }
+    /// Whether an edit `f` picks is sent and not yet answered (the front end streams a fader with
+    /// at most one request in flight per control, Q050-511).
+    pub fn pending(&self, f: impl Fn(&Change) -> bool) -> bool {
+        self.overlays.iter().any(|o| o.state == OverlayState::Pending && f(&o.change))
     }
     /// Edits sent and not yet answered.
     pub fn edits_pending(&self) -> usize {
@@ -630,6 +639,19 @@ impl ProjectStore {
                     }
                 }
             }),
+            Scope::Devices(target) => parse_chains(v).map(|chains| {
+                if target.is_none() {
+                    // Every target that carries a device; the others have none.
+                    self.base.chains.clear();
+                    self.base.chains_known = true;
+                }
+                if let Some(t) = target {
+                    self.base.chains.remove(t);
+                }
+                for (t, devices) in chains {
+                    self.base.chains.insert(t, devices);
+                }
+            }),
             Scope::ClipState(c) => match parse_clip_state(v) {
                 Some((id, st)) if &id == c => {
                     if let Some(clip) = self.base.clip_mut(&id) {
@@ -857,6 +879,9 @@ impl ProjectStore {
             // A step other than the one expected (another client's): reread what its group touches.
             match cmd.split('.').next().unwrap_or("") {
                 "track" | "mixer" => self.dirty.extend([Scope::Tracks, Scope::Mixer]),
+                "plugin" => {
+                    self.dirty.insert(Scope::Devices(None));
+                }
                 "transport" => self.dirty.extend([Scope::Transport, Scope::Loop]),
                 "clip" if r.is_some() => {
                     self.dirty.insert(Scope::ClipStates);

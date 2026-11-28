@@ -167,9 +167,9 @@ mod unix {
         assert_eq!((v.tracks.len(), v.clips.len(), v.note_count()), (4, 12, 120));
         assert!(r.st.time_to_first_model().is_some());
         assert_eq!(r.st.stats.full_resyncs, 0);
-        // The snapshot is bounded: one read per scope (6: the loop and every clip's state included,
-        // + 4 tracks + 12 clips), probes aside.
-        assert_eq!(r.st.stats.reads_sent, 22, "{:#?}", r.st.stats);
+        // The snapshot is bounded: one read per scope (7: the loop, every clip's state and every
+        // device chain (Q050-511) included, + 4 tracks + 12 clips), probes aside.
+        assert_eq!(r.st.stats.reads_sent, 23, "{:#?}", r.st.stats);
         assert_eq!(r.st.stats.clip_state_reads, 1, "every clip's mute and source in one arrangement.get_state");
         assert_eq!(v.loop_region, zene_link::store::model::ELoop { enabled: false, start: 0, end: 192, known: true }, "the engine's default loop");
         assert!(r.st.stats.peak_reads_in_flight <= 32);

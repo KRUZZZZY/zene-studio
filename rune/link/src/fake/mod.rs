@@ -62,6 +62,8 @@ pub mod clips;
 #[cfg(unix)]
 pub mod library;
 #[cfg(unix)]
+pub mod mixer;
+#[cfg(unix)]
 pub mod project;
 #[cfg(unix)]
 pub mod transport;
@@ -94,6 +96,12 @@ mod imp {
         /// The command each journal step recorded (the engine's `undone_command`).
         undo_cmds: Vec<String>,
         redo_cmds: Vec<String>,
+        /// Commands each journal step holds (the engine merges a run of the same fader or pan
+        /// command on the same target inside 400 ms into one step: its `undone_commands`).
+        undo_n: Vec<u32>,
+        redo_n: Vec<u32>,
+        /// The newest step's (command, target, when), for that merge.
+        last_step: Option<(String, String, Instant)>,
     }
 
     struct Shared {
@@ -162,7 +170,7 @@ mod imp {
                 cfg,
                 clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
-                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new() }),
+                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None }),
                 subscribers: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -528,6 +536,9 @@ mod imp {
                 st.redo.clear();
                 st.undo_cmds.clear();
                 st.redo_cmds.clear();
+                st.undo_n.clear();
+                st.redo_n.clear();
+                st.last_step = None;
                 drop(st);
                 emit(sh, "project_replaced", "project.open", args.clone());
                 Ok(json!({"file": path.display().to_string()}))
@@ -543,6 +554,7 @@ mod imp {
             "control.redo" if sh.noop_redo.load(Ordering::SeqCst) && !st.redo.is_empty() => {
                 st.redo.pop();
                 st.redo_cmds.pop();
+                st.redo_n.pop();
                 drop(st);
                 Ok(json!({"redone": true, "can_undo": true, "can_redo": false, "changes": {"created": [], "removed": [], "modified": [], "states": {}}}))
             }
@@ -558,14 +570,18 @@ mod imp {
                 st.project.ripple = cur.ripple.clone();
                 st.project.library = cur.library.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
+                let n = if kind == "undo" { st.undo_n.pop() } else { st.redo_n.pop() }.unwrap_or(1);
+                st.last_step = None;
                 if kind == "undo" {
                     st.redo.push(cur);
                     st.redo_cmds.push(name.clone());
+                    st.redo_n.push(n);
                 } else {
                     st.undo.push(cur);
                     st.undo_cmds.push(name.clone());
+                    st.undo_n.push(n);
                 }
-                let mut r = json!({"undone": kind == "undo", "redone": kind == "redo", "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty(), "undone_commands": 1});
+                let mut r = json!({"undone": kind == "undo", "redone": kind == "redo", "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty(), "undone_commands": n});
                 if kind == "undo" {
                     r["undone_command"] = json!(name);
                 }
@@ -592,14 +608,28 @@ mod imp {
                             r["changes"] = c.clone();
                         }
                         if is_edit(cmd) {
-                            st.undo.push(before);
-                            st.undo_cmds.push(cmd.to_string());
+                            // As the engine (docs/UNDO-BOUNDS.md): a fader or pan run on one channel
+                            // inside 400 ms is one step.
+                            let target = args["channel"].as_str().unwrap_or("").to_string();
+                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan")
+                                && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && at.elapsed() < std::time::Duration::from_millis(400))
+                                && !st.undo.is_empty();
+                            if merge {
+                                if let Some(n) = st.undo_n.last_mut() { *n += 1; }
+                            } else {
+                                st.undo.push(before);
+                                st.undo_cmds.push(cmd.to_string());
+                                st.undo_n.push(1);
+                            }
+                            st.last_step = Some((cmd.to_string(), target, Instant::now()));
                             if st.undo.len() > 100 {
                                 st.undo.remove(0);
                                 st.undo_cmds.remove(0);
+                                st.undo_n.remove(0);
                             }
                             st.redo.clear();
                             st.redo_cmds.clear();
+                            st.redo_n.clear();
                             drop(st);
                             emit_with(sh, "edit", cmd, args.clone(), changes.as_ref());
                         }
@@ -622,7 +652,13 @@ mod imp {
             "browser.tags" => Ok(lib::tags(&p.library)),
             "browser.categories" => Ok(lib::categories(&p.library)),
             "browser.query" => lib::query(&p.library, a),
-            "plugin.list" => Ok(lib::plugins()),
+            "plugin.list" => {
+                // As the engine: `kind` narrows the catalogue; effects are listed too (Q050-511).
+                let mut all: Vec<Value> = lib::plugins()["devices"].as_array().cloned().unwrap_or_default();
+                all.extend(super::mixer::effects());
+                let list: Vec<Value> = all.into_iter().filter(|d| a["kind"].as_str().is_none_or(|k| d["kind"] == k)).collect();
+                Ok(json!({"count": list.len(), "total": list.len(), "devices": list}))
+            }
             "browser.preview" => {
                 let path = a["path"].as_str().unwrap_or("").to_string();
                 match p.library.iter().find(|e| e.path == path) {

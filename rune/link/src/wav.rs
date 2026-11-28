@@ -29,6 +29,8 @@ pub struct WavStats {
     pub non_silent_windows: usize,
     /// Start of the first non-silent window, seconds.
     pub first_sound_s: Option<f64>,
+    /// RMS of each channel over the whole file (left, right, ...): a pan's effect (Q050-511).
+    pub channel_rms: Vec<f64>,
 }
 
 impl WavStats {
@@ -45,6 +47,7 @@ impl WavStats {
         serde_json::json!({
             "sample_rate": self.sample_rate, "channels": self.channels, "format": self.format, "frames": self.frames,
             "duration_s": self.duration_s, "peak": self.peak, "peak_dbfs": finite(self.peak_dbfs()), "rms": self.rms, "rms_dbfs": finite(self.rms_dbfs()),
+            "channel_rms_dbfs": self.channel_rms.iter().map(|r| finite(dbfs(*r))).collect::<Vec<_>>(),
             "window_s": WINDOW_SECONDS, "silence_rms": SILENCE_RMS, "windows": self.windows, "non_silent_windows": self.non_silent_windows,
             "first_sound_s": self.first_sound_s,
         })
@@ -122,6 +125,7 @@ pub fn analyze_bytes(b: &[u8]) -> Result<WavStats, String> {
     let (mut peak, mut sum) = (0f64, 0f64);
     let (mut windows, mut loud, mut first) = (0usize, 0usize, None);
     let (mut wsum, mut wn) = (0f64, 0usize);
+    let mut csum = vec![0f64; channels as usize];
     for f in 0..frames {
         for c in 0..channels as usize {
             let at = f * frame_bytes + c * width;
@@ -129,6 +133,7 @@ pub fn analyze_bytes(b: &[u8]) -> Result<WavStats, String> {
             peak = peak.max(v.abs());
             sum += v * v;
             wsum += v * v;
+            csum[c] += v * v;
         }
         wn += 1;
         if wn == per_window || f + 1 == frames {
@@ -154,6 +159,7 @@ pub fn analyze_bytes(b: &[u8]) -> Result<WavStats, String> {
         windows,
         non_silent_windows: loud,
         first_sound_s: first,
+        channel_rms: csum.iter().map(|x| (x / frames.max(1) as f64).sqrt()).collect(),
     })
 }
 

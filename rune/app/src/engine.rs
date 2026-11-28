@@ -31,6 +31,8 @@ pub enum Intent {
     Duplicate { parts: Vec<(ClipId, u32, i64)> },
     /// Put a library item on a track (`None`: a new track) at `tick` (UI ticks).
     AddContent { item: crate::library::LibItem, track: Option<TrackId>, tick: i64, local: u32 },
+    /// The mixer and its devices (Q050-511): carried out by the engine, one UI step each.
+    Mixer(crate::mixer_model::MixerIntent),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -42,6 +44,9 @@ pub struct EngineSnapshot {
     pub meters: Vec<(TrackId, f32, f32)>,
     /// The metronome switch; `None` when the engine has not said (it reports it only when set).
     pub metronome: Option<bool>,
+    /// Per strip: (track, held pre-fader peak in dB since the last clear, the latched clip light).
+    /// Empty when the engine reports neither (the simulation).
+    pub peaks: Vec<(TrackId, f32, bool)>,
 }
 
 impl EngineSnapshot {
@@ -197,6 +202,14 @@ pub trait Engine {
     fn stop_if_clean(&mut self) -> Result<zene_link::ExitOutcome, zene_link::LinkError> {
         Ok(zene_link::ExitOutcome::Stopped { exit: None })
     }
+    /// The mixer's engine facts the UI model does not carry (Q050-511): each strip's channel,
+    /// sends, device chains and solo state, and the effect catalogue. `None`: no engine mixer (the
+    /// simulation has no devices).
+    fn mixer_view(&self) -> Option<&crate::mixer_model::MixerView> {
+        None
+    }
+    /// Clear every channel's clip light and held peak (meter state: not an undo step).
+    fn clear_clips(&mut self) {}
     fn reconnect(&mut self) {}
     fn restart(&mut self) {}
     fn as_any(&mut self) -> &mut dyn std::any::Any;
