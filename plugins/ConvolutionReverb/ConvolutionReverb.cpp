@@ -35,6 +35,7 @@
 #include "Engine.h"
 #include "SampleBuffer.h"
 #include "SampleBufferResample.h"
+#include "Song.h"
 #include "embed.h"
 #include "lmms_math.h"
 #include "plugin_export.h"
@@ -161,7 +162,16 @@ void ConvolutionReverbControls::loadSettings(const QDomElement& parent)
 {
 	ParameterControls::loadSettings(parent);
 	const QString path = parent.attribute(QStringLiteral("impulse"));
-	if (path != m_effect->impulsePath()) { m_effect->loadImpulse(path); }
+	if (path == m_effect->impulsePath()) { return; }
+	if (m_effect->loadImpulse(path) || path.isEmpty()) { return; }
+	// The saved impulse response is gone or unreadable: the effect keeps the one it had (a new effect: the
+	// generated hall), which sounds different from what the project was made with. Say so in the project's
+	// load report instead of switching sounds silently (cluster 4109).
+	if (Song* song = Engine::getSong())
+	{
+		song->collectError(tr("Convolution reverb: the impulse response %1 could not be loaded; "
+			"the previous impulse response (by default the generated hall) stays in use.").arg(path));
+	}
 }
 
 ConvolutionReverbEffect::ConvolutionReverbEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* key) :

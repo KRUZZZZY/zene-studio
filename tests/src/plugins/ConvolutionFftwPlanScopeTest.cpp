@@ -26,6 +26,8 @@
 #include <vector>
 
 #include <QByteArray>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QFile>
 #include <QIODevice>
 #include <QString>
@@ -40,6 +42,7 @@
 #include "EffectChain.h"
 #include "Engine.h"
 #include "SampleBuffer.h"
+#include "Song.h"
 
 using namespace lmms;
 
@@ -300,6 +303,44 @@ private slots:
 		QVERIFY2(!loaded, "loadImpulse accepted a path that does not decode");
 		QCOMPARE(effect->impulsePath(), pathBefore);
 		QCOMPARE(effect->tailFrames(), tailBefore);
+	}
+
+	//! Cluster 4109: a project whose saved impulse response is gone opens on the generated hall, and the
+	//! load report (Song::collectError) names the file; a readable one, and a project with none, stay quiet.
+	void missingSavedImpulseIsReportedOnProjectLoad()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString missing = dir.filePath(QStringLiteral("moved-away.wav"));
+		const QString present = dir.filePath(QStringLiteral("present.wav"));
+		QVERIFY(!QFile::exists(missing));
+		QVERIFY(writeWav(present, 44100, 2048));
+
+		Song* song = Engine::getSong();
+		QVERIFY(song != nullptr);
+		EffectChain chain{nullptr};
+		auto effect = std::make_unique<ConvolutionReverbEffect>(&chain, nullptr);
+		QDomDocument doc;
+
+		song->clearErrors();
+		QDomElement none = doc.createElement(QStringLiteral("convolutionreverbcontrols"));
+		effect->controls()->restoreState(none);
+		QVERIFY2(!song->hasErrors(), "a project that saved no impulse response reported a load error");
+
+		QDomElement good = doc.createElement(QStringLiteral("convolutionreverbcontrols"));
+		good.setAttribute(QStringLiteral("impulse"), present);
+		effect->controls()->restoreState(good);
+		QCOMPARE(effect->impulsePath(), present);
+		QVERIFY2(!song->hasErrors(), "a readable saved impulse response reported a load error");
+
+		ConvolutionReverbEffect fresh(&chain, nullptr);
+		QDomElement bad = doc.createElement(QStringLiteral("convolutionreverbcontrols"));
+		bad.setAttribute(QStringLiteral("impulse"), missing);
+		fresh.controls()->restoreState(bad);
+		QVERIFY(fresh.impulsePath().isEmpty()); // still the generated hall
+		QVERIFY2(song->hasErrors(), "a missing saved impulse response was not reported on project load (cluster 4109)");
+		QVERIFY2(song->errorSummary().contains(missing), "the load report does not name the missing impulse file");
+		song->clearErrors();
 	}
 };
 
