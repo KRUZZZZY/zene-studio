@@ -72,7 +72,9 @@ pub struct ContextMenu {
 /// A browser item being dragged, and where it would land.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDrag {
+    /// Index into the demo library, or (`lib`) into the engine library's items.
     pub item: usize,
+    pub lib: bool,
     /// Pointer, in window points.
     pub x: f32,
     pub y: f32,
@@ -84,6 +86,8 @@ pub struct DropTarget {
     /// The lane to drop on; `None` makes a new track below the last lane.
     pub track: Option<TrackId>,
     pub tick: i64,
+    /// The lane refuses the item (the reason is the item's `accepts`); nothing is sent on drop.
+    pub refused: bool,
 }
 
 pub struct Palette {
@@ -193,6 +197,11 @@ pub struct App {
     pub palette: Option<Palette>,
 
     pub search: TextEdit,
+    /// The engine library's filter (the search text is `search`), and the highlighted item's key.
+    pub lib_filter: crate::library::LibFilter,
+    pub lib_sel: Option<String>,
+    /// The browser list's rect, for asking for the next page when its end scrolls into view.
+    pub lib_list_rect: [f32; 4],
     pub filter_kind: Option<demo::ItemKind>,
     pub filter_pack: Option<usize>,
     pub browse_sel: Option<usize>,
@@ -290,6 +299,9 @@ impl App {
             context: None,
             palette: None,
             search: TextEdit::new(""),
+            lib_filter: Default::default(),
+            lib_sel: None,
+            lib_list_rect: [0.0; 4],
             filter_kind: None,
             filter_pack: None,
             browse_sel: None,
@@ -590,9 +602,24 @@ impl App {
         let tick = snap_floor(self.x_to_tick(x - lx).max(0.0) as i64, self.grid(bypass_snap));
         let lane = ((y - ly + scroll_y) / self.track_height()).floor() as usize;
         match self.project.lane_at(lane) {
-            Some(t) if self.project.accepts(t.id, midi) => Some(DropTarget { track: Some(t.id), tick }),
+            Some(t) if self.project.accepts(t.id, midi) => Some(DropTarget { track: Some(t.id), tick, refused: false }),
             Some(_) => None,
-            None => Some(DropTarget { track: None, tick }),
+            None => Some(DropTarget { track: None, tick, refused: false }),
+        }
+    }
+
+    /// Where an engine library item would land for a pointer at `(x, y)`, and whether that lane
+    /// refuses it (wrong type, an instrument onto an existing track).
+    pub fn lib_drop_target(&self, item: &crate::library::LibItem, x: f32, y: f32, scroll_y: f32, bypass_snap: bool) -> Option<DropTarget> {
+        let [lx, ly, lw, lh] = self.lanes_rect;
+        if x < lx || x > lx + lw || y < ly || y > ly + lh {
+            return None;
+        }
+        let tick = snap_floor(self.x_to_tick(x - lx).max(0.0) as i64, self.grid(bypass_snap));
+        let lane = ((y - ly + scroll_y) / self.track_height()).floor() as usize;
+        match self.project.lane_at(lane) {
+            Some(t) => Some(DropTarget { track: Some(t.id), tick, refused: item.accepts(Some(t.kind)).is_err() }),
+            None => Some(DropTarget { track: None, tick, refused: item.accepts(None).is_err() }),
         }
     }
 

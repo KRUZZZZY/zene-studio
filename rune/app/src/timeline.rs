@@ -413,7 +413,9 @@ fn lane_area(s: &App, t: &Theme) -> El {
         e = e.child(el().absolute(end, 0.0).size(w - end, h).fill(t.bar.alpha(0.55)));
     }
     // Where a dragged browser item would land.
-    if let Some(d) = &s.item_drag {
+    if let Some(g) = s.item_drag.as_ref().filter(|d| d.lib).and_then(|d| crate::browser_engine::lane_ghost(s, t, d, lanes, th)) {
+        e = e.child(g);
+    } else if let Some(d) = s.item_drag.as_ref().filter(|d| !d.lib) {
         let it = &demo::LIBRARY[d.item];
         if let Some(tg) = d.target {
             let lane = tg.track.and_then(|id| s.project.lane_index(id)).unwrap_or(lanes);

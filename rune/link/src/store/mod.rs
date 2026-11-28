@@ -230,7 +230,7 @@ pub struct ProjectStore {
     /// carry the same report and are skipped (a late event must not put back older state).
     own_reports: VecDeque<(&'static str, String)>,
     /// Outcome of each answered edit by request id (true: accepted), for the caller's history.
-    outcomes: VecDeque<(u64, bool)>,
+    outcomes: VecDeque<(u64, Option<String>)>,
     pub stats: StoreStats,
 }
 
@@ -410,8 +410,8 @@ impl ProjectStore {
     pub fn take_journal_results(&mut self) -> Vec<(u64, Result<Value, String>)> {
         std::mem::take(&mut self.journal_results)
     }
-    /// (request id, accepted) of edits answered since the last call.
-    pub fn take_outcomes(&mut self) -> Vec<(u64, bool)> {
+    /// (request id, `None` if accepted, else the engine's reason) of edits answered since the last call.
+    pub fn take_outcomes(&mut self) -> Vec<(u64, Option<String>)> {
         self.outcomes.drain(..).collect()
     }
 
@@ -633,7 +633,7 @@ impl ProjectStore {
         if self.outcomes.len() >= MAX_OUTCOMES {
             self.outcomes.pop_front();
         }
-        self.outcomes.push_back((id, result.is_ok()));
+        self.outcomes.push_back((id, result.as_ref().err().map(|e| e.to_string())));
         match result {
             Ok(v) => {
                 let created = self.overlays[i].change.created(v);

@@ -8,6 +8,7 @@
 mod art;
 mod brand;
 mod browser;
+mod browser_engine;
 mod command;
 mod demo;
 mod dock;
@@ -28,6 +29,8 @@ mod zene;
 #[cfg(unix)]
 mod zene_history;
 #[cfg(unix)]
+mod zene_library;
+#[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
 mod zene_telemetry;
@@ -46,6 +49,8 @@ mod link_tests;
 mod sync_tests;
 #[cfg(test)]
 mod arrange_tests;
+#[cfg(test)]
+mod browser_tests;
 #[cfg(test)]
 mod transport_tests;
 #[cfg(all(test, unix))]
@@ -193,6 +198,16 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.engine.gesture(s.gesture.is_some());
     s.engine.advance(now, &s.project);
     let mut changed = s.follow_link();
+    // The engine library follows the search text as it is typed (one query a frame at most; an
+    // answer to an older text is dropped when it comes).
+    if s.lib_on() && s.search.text != s.lib_filter.text {
+        s.run(Command::LibQuery);
+        changed = true;
+    }
+    let lib_version = s.engine.library().map_or(0, |l| l.version);
+    if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
+        changed = true;
+    }
     if s.quit_requested {
         tx.quit();
     }
@@ -258,6 +273,7 @@ pub fn window_title(s: &App) -> String {
 }
 
 thread_local! {
+    static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
@@ -283,6 +299,25 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.end_gesture();
             return true;
         }
+    } else if let (true, Some(cur)) = (s.lib_on(), s.lib_sel.clone()) {
+        // The engine library's list: Up/Down move the highlight; past the last item, the next page.
+        let keys: Vec<String> = s.engine.library().map(|l| l.items.iter().map(|i| i.key.clone()).collect()).unwrap_or_default();
+        let i = keys.iter().position(|k| *k == cur);
+        let next = match (&ev.key, i) {
+            (Key::Down, Some(i)) if i + 1 == keys.len() => {
+                s.run(Command::LibMore);
+                return true;
+            }
+            (Key::Down, Some(i)) => keys.get(i + 1).cloned(),
+            (Key::Up, Some(i)) if i > 0 => keys.get(i - 1).cloned(),
+            _ => None,
+        };
+        if let Some(n) = next {
+            let idx = keys.iter().position(|k| *k == n).unwrap_or(0);
+            s.lib_sel = Some(n);
+            tx.scroll_into_view(format!("lib-{idx}"));
+            return true;
+        }
     } else if let Some(cur) = s.browse_sel {
         let found = browser::visible_items(s);
         let i = found.iter().position(|i| *i == cur);
@@ -297,8 +332,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if ev.key == Key::Escape && s.browse_sel.is_some() && s.sel == Selection::None && s.sel_notes.is_empty() {
+    if ev.key == Key::Escape && (s.browse_sel.is_some() || s.lib_sel.is_some()) && s.sel == Selection::None && s.sel_notes.is_empty() {
         s.browse_sel = None;
+        s.lib_sel = None;
         return true;
     }
     if let Some(a) = action_for_key(ev) {

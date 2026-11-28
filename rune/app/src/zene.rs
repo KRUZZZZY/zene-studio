@@ -49,6 +49,7 @@ use crate::zene_telemetry::{self as tele, ConnSlot, Pace, TeleShared};
 pub use crate::zene_telemetry::{AutoSource, Telemetry, TelemetrySource};
 use crate::zene_transport::{Kind, TransportLink};
 use crate::zene_history::History;
+use crate::zene_library::LibraryLink;
 use crate::zene_view::{self, ViewMaps, to_engine, ui_id};
 
 /// How long start-up waits for the engine and its first snapshot before the window opens anyway.
@@ -120,6 +121,8 @@ pub struct ZeneEngine {
     peak_tried: HashSet<String>,
     /// The UI's history steps over the engine's journal.
     pub history: History,
+    /// The engine's content library behind the browser.
+    pub library: LibraryLink,
     /// Requests the UI thread sent outside the store this frame.
     own_requests: u32,
     last_advance: Option<f64>,
@@ -187,6 +190,7 @@ impl ZeneEngine {
             peak_reqs: HashMap::new(),
             peak_tried: HashSet::new(),
             history: History::default(),
+            library: LibraryLink::default(),
             own_requests: 0,
             last_advance: None,
             transport: TransportLink::new(Pace::from_env().playing),
@@ -246,8 +250,9 @@ impl ZeneEngine {
         for c in other {
             self.on_completion(c);
         }
-        for (id, ok) in self.store.take_outcomes() {
-            self.history.outcome(id, ok);
+        for (id, err) in self.store.take_outcomes() {
+            self.history.outcome(id, err.is_none());
+            self.library.on_outcome(id, err.as_deref());
         }
         for (parent, id, c) in self.store.take_followed() {
             self.history.followed(parent, id, c);
@@ -279,6 +284,10 @@ impl ZeneEngine {
             self.history.pump(&mut self.store, &conn);
         }
         self.store.pump(&conn);
+        let before = self.library.requests;
+        self.library.pump(&conn);
+        self.own_requests += (self.library.requests - before) as u32;
+        self.messages.extend(self.library.take_messages());
         self.request_peaks(&conn);
         self.publish(ui, deferred);
         let sent = (self.store_requests() - store_sent0) as u32 + self.own_requests;
@@ -310,11 +319,11 @@ impl ZeneEngine {
     }
 
     /// Send one structural edit of an intent (logged for the UI's history step).
-    fn send_change(&mut self, conn: &Connection, c: Change) -> Result<(), String> {
+    fn send_change(&mut self, conn: &Connection, c: Change) -> Result<u64, String> {
         match self.store.send(conn, c.clone()) {
             Ok(id) => {
                 self.history.sent(id, c);
-                Ok(())
+                Ok(id)
             }
             Err(e) => Err(format!("not sent: {e}")),
         }
@@ -325,14 +334,21 @@ impl ZeneEngine {
         s.reads_sent + s.probes_sent + s.edits_sent
     }
 
-    /// After every new Ready: nothing is changed in the engine's settings (its overlap mode stays as
-    /// the user set it).
-    fn on_new_connection(&mut self, _conn: &Connection) {}
+    /// After every new Ready: the library's roots, tags and first page. Nothing is changed in the
+    /// engine's settings (its overlap mode stays as the user set it).
+    fn on_new_connection(&mut self, conn: &Connection) {
+        let before = self.library.requests;
+        self.library.start(conn);
+        self.own_requests += (self.library.requests - before) as u32;
+    }
 
-    /// A reply that is not the store's: peaks, transport.
+    /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
         if self.transport.on_completion(&c) {
             self.own_requests += 1;
+            return;
+        }
+        if self.library.on_completion(&c) {
             return;
         }
         if let Some(eid) = self.peak_reqs.remove(&c.id) {
@@ -675,6 +691,32 @@ impl Engine for ZeneEngine {
         true
     }
 
+    fn library(&self) -> Option<&crate::library::LibView> {
+        Some(&self.library.view)
+    }
+
+    fn library_query(&mut self, filter: &crate::library::LibFilter) {
+        if let Some(c) = self.session.connection().cloned() {
+            self.library.query(&c, filter);
+        }
+    }
+
+    fn library_more(&mut self) {
+        if let Some(c) = self.session.connection().cloned() {
+            self.library.more(&c);
+        }
+    }
+
+    fn library_preview(&mut self, path: Option<&str>) {
+        if let Some(c) = self.session.connection().cloned() {
+            self.library.preview(&c, path);
+        }
+    }
+
+    fn library_fail(&mut self, key: &str, why: &str) {
+        self.library.fail(key, why);
+    }
+
     fn clip_source(&self, clip: ClipId) -> Option<String> {
         let eid = self.engine_clip(clip)?;
         self.store.base().clip_states.get(eid).and_then(|s| s.path.clone())
@@ -757,7 +799,10 @@ impl ZeneEngine {
                     None => None,
                 };
                 let lane = track.as_deref().and_then(|t| self.store.base().track(t)).map(|t| zene_view::track_kind(&t.kind));
-                item.accepts(lane)?;
+                if let Err(e) = item.accepts(lane) {
+                    self.library.fail(&item.key, &e);
+                    return Err(e);
+                }
                 let c = match (item.kind, &item.path, &item.plugin) {
                     (crate::library::LibKind::Instrument, _, Some(p)) => Change::TrackAdd { local: *local, kind: "instrument".into(), name: item.name.clone(), instrument: Some(p.clone()) },
                     (crate::library::LibKind::Preset, Some(path), _) => Change::PresetLoad { local: *local, path: path.clone(), name: item.name.clone() },
@@ -766,7 +811,8 @@ impl ZeneEngine {
                     }
                     _ => return Err(format!("{} has nothing the engine can load", item.name)),
                 };
-                self.send_change(&conn, c)?;
+                let id = self.send_change(&conn, c)?;
+                self.library.adding(id, &item.key);
             }
         }
         Ok(())

@@ -43,6 +43,9 @@ fn meta(it: &demo::LibItem) -> String {
 }
 
 pub fn view(s: &App, t: &Theme) -> El {
+    if s.lib_on() {
+        return crate::browser_engine::view(s, t);
+    }
     let field = text_input(&s.search, T_BODY).key("browser-search").single_line().grow(1.0).color(t.text)
         .placeholder("Search sounds, packs, #tags", t.text_faint).caret(t.accent, t.accent.alpha(0.3))
         .label("Search the browser")
@@ -107,7 +110,7 @@ pub fn view(s: &App, t: &Theme) -> El {
                 Phase::Move => {
                     if s.item_drag.is_some() || d.dx.abs() + d.dy.abs() > 5.0 {
                         let target = s.drop_target(i, x, y, s.scroll_y, tx.mods().alt);
-                        s.item_drag = Some(ItemDrag { item: i, x, y, target });
+                        s.item_drag = Some(ItemDrag { item: i, lib: false, x, y, target });
                     }
                 }
                 Phase::Up => {

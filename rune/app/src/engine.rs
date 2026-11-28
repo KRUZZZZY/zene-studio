@@ -122,6 +122,19 @@ pub trait Engine {
     fn take_absorbed(&mut self) -> Vec<u64> {
         Vec::new()
     }
+    /// The engine's content library, as last answered (`None`: this engine has none; the browser
+    /// shows the demo's).
+    fn library(&self) -> Option<&crate::library::LibView> {
+        None
+    }
+    /// Search the library anew.
+    fn library_query(&mut self, _filter: &crate::library::LibFilter) {}
+    /// Read the next page of the current search.
+    fn library_more(&mut self) {}
+    /// Audition a file through the engine (`None` stops it).
+    fn library_preview(&mut self, _path: Option<&str>) {}
+    /// Mark an item as failed for a reason found before anything was sent.
+    fn library_fail(&mut self, _key: &str, _why: &str) {}
     /// Where an audio clip's sound comes from (its file), as the engine reports it.
     fn clip_source(&self, _clip: ClipId) -> Option<String> {
         None

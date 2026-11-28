@@ -535,11 +535,14 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
 // ---- drag ghost ------------------------------------------------------------------------
 
 fn drag_ghost(s: &App, t: &Theme, d: &ItemDrag) -> El {
+    if d.lib {
+        return crate::browser_engine::drag_ghost(s, t, d);
+    }
     let it = &demo::LIBRARY[d.item];
     let midi = it.kind == demo::ItemKind::Midi;
     let (ic, msg, ok): (&'static Icon, String, bool) = match d.target {
-        Some(DropTarget { track: Some(id), tick }) => (&icons::CORNER_DOWN_LEFT, format!("Drop on {} at {}", s.project.track(id).map_or("track", |t| t.name.as_str()), bar_beat(tick)), true),
-        Some(DropTarget { track: None, tick }) => (&icons::PLUS, format!("Drop for a new track at {}", bar_beat(tick)), true),
+        Some(DropTarget { track: Some(id), tick, .. }) => (&icons::CORNER_DOWN_LEFT, format!("Drop on {} at {}", s.project.track(id).map_or("track", |t| t.name.as_str()), bar_beat(tick)), true),
+        Some(DropTarget { track: None, tick, .. }) => (&icons::PLUS, format!("Drop for a new track at {}", bar_beat(tick)), true),
         None if d.x >= s.lanes_rect[0] && d.y >= s.lanes_rect[1] => (&icons::X, if midi { "MIDI goes on instrument tracks".into() } else { "Audio goes on audio tracks".into() }, false),
         None => (&icons::ARROW_RIGHT, "Drag onto a track".into(), false),
     };

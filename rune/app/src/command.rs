@@ -51,6 +51,22 @@ pub enum Command {
     Rename(String),
     AddItem { item: usize, track: Option<TrackId>, tick: i64 },
     AddSelectedItem,
+    // the engine's library (Q050-509)
+    /// Search again with the current text and filters.
+    LibQuery,
+    LibKind(Option<crate::library::LibKind>),
+    LibTag(Option<String>),
+    LibRoot(Option<String>),
+    /// Clear the search and every filter.
+    LibReset,
+    LibMore,
+    /// Add the item with this key to a track (`None`: a new one) at a tick.
+    LibAdd { key: String, track: Option<TrackId>, tick: i64 },
+    /// Add the highlighted item: to the selected track when it takes it, else a new track; at the playhead.
+    LibAddSelected,
+    /// Audition the highlighted item through the engine, or stop.
+    LibPreview,
+    LibStopPreview,
     NewMidiClip { track: TrackId, tick: i64 },
     // tracks and mixer
     SetVolume(TrackId, f32),
@@ -536,9 +552,55 @@ impl App {
                     _ => {}
                 }
             }
-            C::AddItem { .. } | C::AddSelectedItem if self.engine.link_status().is_some() && !self.lib_on() => {
+            C::AddSelectedItem if self.lib_on() => self.run(C::LibAddSelected),
+            C::AddItem { .. } | C::AddSelectedItem if self.engine.link_status().is_some() => {
                 self.status = "The demo library is not on the engine: its sounds are made up. The engine's library is in the browser".into();
             }
+            C::LibQuery => {
+                self.lib_filter.text = self.search.text.clone();
+                let f = self.lib_filter.clone();
+                self.engine.library_query(&f);
+            }
+            C::LibKind(k) => {
+                self.lib_filter.kind = k;
+                self.run(C::LibQuery);
+            }
+            C::LibTag(tag) => {
+                self.lib_filter.tag = tag;
+                self.run(C::LibQuery);
+            }
+            C::LibRoot(r) => {
+                self.lib_filter.root = r;
+                self.run(C::LibQuery);
+            }
+            C::LibReset => {
+                self.search = rune::TextEdit::new("");
+                self.lib_filter = Default::default();
+                self.run(C::LibQuery);
+            }
+            C::LibMore => self.engine.library_more(),
+            C::LibAdd { key, track, tick } => self.add_lib_item(&key, track, tick),
+            C::LibAddSelected => {
+                let Some(key) = self.lib_sel.clone() else {
+                    self.status = "Highlight an item in the browser first".into();
+                    return;
+                };
+                let Some(item) = self.lib_item(&key).cloned() else { return };
+                let track = self.focus_track().filter(|t| self.project.track(*t).is_some_and(|tr| item.accepts(Some(tr.kind)).is_ok()));
+                let tick = snap_floor(self.position(), self.grid(false));
+                self.add_lib_item(&key, track, tick);
+            }
+            C::LibPreview => {
+                let Some(item) = self.lib_sel.clone().and_then(|k| self.lib_item(&k).cloned()) else { return };
+                match (&item.path, item.kind) {
+                    (Some(p), crate::library::LibKind::Audio) if item.problem.is_none() => {
+                        self.engine.library_preview(Some(p));
+                        self.status = format!("Preview of {} asked of the engine (it plays on the engine's audio device)", item.name);
+                    }
+                    _ => self.status = format!("Preview is not available for {}: the engine previews audio files only", item.name),
+                }
+            }
+            C::LibStopPreview => self.engine.library_preview(None),
             C::AddItem { item, track, tick } => self.add_item(item, track, tick),
             C::AddSelectedItem => {
                 let Some(item) = self.browse_sel else { return };
@@ -713,9 +775,40 @@ impl App {
         }
     }
 
-    /// The browser shows the engine's library (an engine with `browser.query`), not the demo's.
+    /// The browser shows the engine's library, not the demo's.
     pub fn lib_on(&self) -> bool {
-        false
+        self.engine.library().is_some()
+    }
+    pub fn lib_item(&self, key: &str) -> Option<&crate::library::LibItem> {
+        self.engine.library()?.items.iter().find(|i| i.key == key)
+    }
+
+    /// Put an engine library item on the timeline (or a new track), as the engine's own command:
+    /// one engine undo step; a refusal before sending marks the row and says why.
+    fn add_lib_item(&mut self, key: &str, track: Option<TrackId>, tick: i64) {
+        let Some(item) = self.lib_item(key).cloned() else { return };
+        let lane = track.and_then(|t| self.project.track(t)).map(|t| t.kind);
+        if let Err(e) = item.accepts(lane) {
+            self.engine.library_fail(key, &e);
+            self.status = format!("Nothing was added: {e}");
+            return;
+        }
+        let local = self.project.fresh_id();
+        match self.engine.intent(&self.project, &crate::engine::Intent::AddContent { item: item.clone(), track, tick, local }) {
+            Some(Ok(())) => {
+                self.record_engine_step(match item.kind {
+                    crate::library::LibKind::Instrument | crate::library::LibKind::Preset => "Add instrument track",
+                    _ => "Add clip from browser",
+                });
+                if track.is_some() && matches!(item.kind, crate::library::LibKind::Audio | crate::library::LibKind::Midi) {
+                    self.sel = Selection::Clips(vec![local]);
+                    self.sync_name_edit(false);
+                }
+                self.status = format!("Adding {} in the engine", item.name);
+            }
+            Some(Err(e)) => self.status = format!("Nothing was added: {e}"),
+            None => {}
+        }
     }
 
     /// Whether Delete, Duplicate, Nudge and Select All speak for notes rather than clips.
