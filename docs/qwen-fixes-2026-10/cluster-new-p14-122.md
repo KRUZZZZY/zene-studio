@@ -55,6 +55,8 @@ Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p14-122.r1/log
 - Test fails without the fix and passes with it: yes (EXIT 8 then 0, above). The first draft of the test kept both zones and
   passed on the base (the skipped layer's chain-1 zone happened to land on the moved layer); I changed it to keep only the chain-2 zone, which is the finding's scenario.
 - No skip added to the test: the new slot uses `QVERIFY2(!m_device.isEmpty(), ...)` rather than `QSKIP`. Its plugin needs `audiofileprocessor` built, as for the neighbouring tests.
+- Deterministic: the test edits a saved DOM (track type 99, one zone removed) and reloads it through `restoreState`; no timing, sleeps, threads or hooks.
+- Fix at the cause and complete: the cause is the unmapped chains in `InstrumentLayers::loadSettings`, the only place that compacts slots on load; siblings are listed under Fix.
 - Complexity: the helper and the changed loop are small; the gate shows no new item.
 - Collateral: no change for projects without a skipped entry; zone validation is unchanged. Unverified: no TSan (does not run here); the change is on the load path and uses the same `m_zones.loadSettings` publish as before.
 
