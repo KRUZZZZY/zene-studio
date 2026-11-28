@@ -152,11 +152,26 @@ regression for every lane at this base.
   `ControlCommandsSnapshot` canary changed, so no GUI harness, screenshot or recording is due; no `src/core/Song*`,
   `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` file changed, so no state-sequence artifact is due.
   Nothing was added to an audio path; undo is untouched.
-- **`submit_check.py`'s expected `FAIL gates (feature_check.py)`.** It runs the same script in this same lane and
-  hits the same read-only cache plus the git guard (evidence above). I did not re-anchor, weaken or fabricate the
-  gate: its code was not edited, and its own eight rows were executed individually and pass, except complexity,
-  which this container cannot measure (`lizard` absent, EXIT 2) and which has nothing new to judge on a docs-only
-  diff.
+- **`submit_check.py`'s one FAIL, answered: `gates (feature_check.py)`.** The run is `21-submit-check.log`,
+  `SUBMIT_CHECK_EXIT=1`, and reads:
+
+  ```
+  PRE-SUBMIT CHECK for new-p9-286
+    PASS  commits on the branch
+    PASS  working tree clean
+    PASS  report docs/qwen-fixes-2026-10/cluster-new-p9-286.md
+    PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+    FAIL  gates (feature_check.py)
+  RESULT: FAIL - 1 item(s) to fix before submitting
+  ```
+
+  It runs the same script in this same lane and hits the same read-only cache plus the git guard (evidence above):
+  `feature_check.py:58-60` needs `gate-baselines/<base>.json`, and the only writer, `warm_feature_baselines.py`
+  (`kads-feature-baselines.timer`), cannot run here (no systemd) or write there (`btrfs ro`). I did not re-anchor,
+  weaken or fabricate the gate: its code was not edited, the shared cache was not written, and its own eight rows
+  were executed individually and pass, except complexity, which this container cannot measure (`lizard` absent,
+  EXIT 2) and which has nothing new to judge on a docs-only diff. Outside the lane jail the same script has a
+  writable cache directory and warms the base itself.
 
 ## Other findings
 
