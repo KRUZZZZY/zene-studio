@@ -1540,6 +1540,7 @@ plugins/AuInstrument/AuInstrument.h
 plugins/AuInstrument/AuInstrumentView.cpp
 plugins/AuInstrument/AuInstrumentView.h
 plugins/AuInstrument/logo.png
+plugins/CarlaBase/CarlaKnobCleanup.h
 plugins/CarlaBase/CarlaMidiHandoff.h
 plugins/CarlaBase/CarlaRenderBuffers.h
 plugins/ClapEffect/ClapBusMap.cpp
@@ -3335,6 +3336,7 @@ tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
 tests/src/gui/ArrangerTakePunchTest.cpp
 tests/src/gui/NoteMelodyTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
+tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
 tests/src/plugins/CarlaRenderBuffersTest.cpp
