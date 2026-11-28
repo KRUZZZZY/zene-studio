@@ -110,6 +110,21 @@ The two ratchet rows only fail on an item listed in a file this branch changed; 
 change is this report, and the complexity gate produced no listing at all, so neither row has a new
 item. No gate script, limit or baseline was edited.
 
+The pre-submit check shows that one row as its only FAIL and nothing else
+(`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-158`, EXIT=1,
+`submit-check-1.log`):
+
+    PASS  commits on the branch
+    PASS  working tree clean
+    PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-158.md
+    PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+    FAIL  gates (feature_check.py)
+    RESULT: FAIL - 1 item(s) to fix before submitting
+
+The FAIL is the wrapper's missing baseline above, not a gate that failed: every gate it can run is at
+EXIT=0 (or unmeasurable for complexity) in the table, and the report-only change cannot add a ratchet
+item.
+
 ## Self-check
 
 1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
@@ -136,6 +151,15 @@ item. No gate script, limit or baseline was edited.
    `src/core/Song.cpp:568-570` (seek correction with `wrapping=false`),
    `src/core/MidiPlayback.cpp:80,85,87` (both assignments of `m_lastWraps` take the same counter).
    Live: `test-2.log` lines 35, 37, 38 — the three covering tests PASS.
+6. **The pre-submit check's one FAIL.** It is `gates (feature_check.py)`, and the script cannot reach
+   its table in this session: `gates-1.log` holds
+   `CalledProcessError: … 'git' '-C' '…/gate-baselines/tree' 'checkout' '-q' '--detach' '23cd3568…'`
+   `returned non-zero exit status 97` (the bunny git guard), preceded by
+   `Read-only file system: '…/gate-baselines/23cd3568…-complexity.log'` from the same cache. The
+   package's own `warm_feature_baselines.py` (lines 5-9) calls this the lane-jail limitation and fills
+   the cache from a timer outside the jail. All six simple gates were run directly and are EXIT=0;
+   file-length is EXIT=0 (PASS) and complexity is unmeasurable (`lizard is not installed`). Nothing in
+   the gate scripts, limits or baselines was changed.
 
 ## Other findings
 
@@ -143,5 +167,6 @@ item. No gate script, limit or baseline was edited.
   `warm_feature_baselines.py` is the designated outside-the-jail filler. Left untouched.
 - The complexity gate is unmeasurable on this box (`lizard is not installed`); it reports no listing,
   so it cannot flag anything for this change. Left untouched.
+
 
 
