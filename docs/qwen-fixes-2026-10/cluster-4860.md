@@ -96,3 +96,19 @@ summaries and the diff myself. DeepSeek not used (nothing mechanical left).
 ## Other findings
 - `tests/src/core/OutOfProcessHostClientLoopTest.cpp` is the only test that loads a real Zyn client; the
   gate script's baseline checkout being refused by the lane guard affects every job, not just this one.
+
+## Round 2 (submit check flagged the two QSKIPs I had added as test weakening)
+
+Removed both `QSKIP`s from the new case. It is now compiled only where the build has the Zyn module and
+client (`#if !defined(Q_OS_WIN) && defined(OUTOFPROC_ZYN_PLUGIN_PATH) && defined(OUTOFPROC_ZYN_CLIENT_PATH)`,
+the guard `tests/CMakeLists.txt` uses for those defines), and inside it a failed load is a hard
+`QVERIFY2`, not a skip. Assertions are unchanged. Commands (logs in 4860.r2/logs):
+
+- GREEN: `cmake --build build --target zene OutOfProcessHostClientLoopTest OutOfProcessHostTest -j4` EXIT=0
+  (build-1.log); `cd build/tests && ctest -R OutOfProcessHost --output-on-failure` EXIT=0, 2/2 passed (test-1.log);
+  direct run of the test binary EXIT=0, `Totals: 4 passed, 0 failed, 0 skipped`, new case PASS (test-1b.log).
+- 4b: `git diff 23cd3568d9 -- src/core/ControlCommandsOutOfProcessSupport.cpp src/core/ControlCommandsOutOfProcess.cpp > logs/fix.patch && git apply -R logs/fix.patch`
+  EXIT=0 (57 lines; the diff is taken against the base because the product change is already committed);
+  rebuild EXIT=0 (build-2.log); `ctest -R OutOfProcessHostClientLoopTest` EXIT=8 (test-2.log):
+  `Actual "client-exited" / Expected "in-process"` at OutOfProcessHostClientLoopTest.cpp(232), 3 passed 1 failed;
+  `git apply logs/fix.patch` EXIT=0; rebuild EXIT=0 (build-3.log); `ctest -R OutOfProcessHost` EXIT=0 (test-3.log).

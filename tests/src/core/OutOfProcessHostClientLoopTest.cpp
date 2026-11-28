@@ -200,14 +200,15 @@ private slots:
 	//! in its slot, so a client that died earlier (the family's history) must not
 	//! turn its state into client-exited / refused-crash-loop. The history stays
 	//! readable beside the state, in the record and in the refusal fields.
+#if !defined(Q_OS_WIN) && defined(OUTOFPROC_ZYN_PLUGIN_PATH) && defined(OUTOFPROC_ZYN_CLIENT_PATH)
 	void aDeviceSwitchedToInProcessAfterCrashesReportsInProcess()
 	{
-#ifdef Q_OS_WIN
-		QSKIP("cannot load a plugin module from a Windows test host: UNEXERCISED by this run");
-#else
+		// Compiled only where this build has the Zyn module and client (the same
+		// guard tests/CMakeLists.txt uses for the defines); there the load is a
+		// requirement, not a skip.
 		std::unique_ptr<InstrumentTrack> track;
-		const QString skipReason = loadZynClientOrSkipReason(&track);
-		if (!skipReason.isEmpty()) { QSKIP(qPrintable(skipReason)); }
+		const QString unavailable = loadZynClientOrSkipReason(&track);
+		QVERIFY2(unavailable.isEmpty(), qPrintable(unavailable));
 
 		ControlRegistry* registry = ControlRegistry::instance();
 		HostTracker& tracker = HostTracker::instance();
@@ -245,8 +246,8 @@ private slots:
 		QVERIFY(deviceHosting(registry, address).value(QStringLiteral("refused")).toBool());
 
 		tracker.resetAll();
-#endif
 	}
+#endif
 
 private:
 #ifndef Q_OS_WIN
