@@ -72,3 +72,20 @@ were not tried (the change uses only std atomics and existing types).
 
 Haiku ran the RED build/test, the GREEN build/test plus family run, and the 4b revert/re-apply cycle; I verified
 the logs and the final `git diff --stat`. I wrote the fix, tests and this report.
+
+## Self-check
+
+- Red/green: with the product diff (AudioEngine.h, LocklessList.h, AudioEngine.cpp) reverted the test run exits 8
+  with both new tests failing (test-4b-red.log); with it re-applied it exits 0 (test-4b-green.log).
+- Deterministic: both tests run single-threaded; the removal is queued by calling `removePlayHandle` on a handle
+  whose `affinityMatters()` is false (the queued path), and the render stage is driven by calling
+  `renderStageNoteSetup()` directly. No sleeps, timers or threads.
+- Complete: callers/siblings of the staging list (`removePlayHandle`, `removePlayHandlesOfTypes`, `clearInternal`,
+  the final drain in `renderStageNoteSetup`) were read; the first two already handled the staged list, the drain
+  is unchanged; the queued-removal loop was the only consumer that skipped it.
+- No collateral damage: no saved-data or project format touched; no limit or check added; staged handles that
+  were not requested for removal are still promoted (test `queuedRemovalOfStagedHandlesKeepsTheOthers`).
+- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED.
+- Gates: `feature_check.py` and the gates row of `submit_check.py` fail on the same environment block
+  (`bunny-guard ... git checkout ... gate-baselines/tree ... is not allowed`, gates-1.log); not a code failure
+  and not worked around.
