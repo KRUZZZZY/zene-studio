@@ -76,3 +76,12 @@ reported with exit codes that I checked against the logs (`test-red-1.log`, `tes
 
 - The first RED run showed that `aNonFiniteImpulseSampleIsDropped` with only a finiteness check passes without
   the fix (the chain sanitises output), so the finiteness check alone is a weak oracle for kernel bugs.
+
+## Self-check
+
+- Test fails reverted / passes fixed: reverted EXIT=8 (`test-red-2.log`, both new tests FAIL), fixed EXIT=0 (`test-green-3.log`); see the table above.
+- Deterministic: the test writes its own one-frame float WAV (fixed values 1e-40 and NaN/0.5), loads it through `ConvolutionReverbEffect::loadImpulse`, and drives the chain synchronously on the test thread (`EffectChain::processAudioBuffer`) for a fixed number of periods; no timing, sleeps or threads.
+- Cause and siblings: `normalise()` has a single caller, `buildKernel` (ConvolutionReverb.cpp, the `normalise(&left, &right)` call after `channelOf`), which serves both the file path and the rate-change rebuild; the generated hall (`generatedHall`) goes through the same function and is finite, so it is unchanged. The `ConvolutionKernel` constructor takes the already-normalised vectors and needed no change.
+- No collateral damage: for finite, ordinary impulses the gain is the same double value, and each sample is now `float(x * gain)` instead of `x * float(gain)`, which differs at most by float rounding. No saved-data format, limit or check was added; the only behaviour change is that NaN/inf samples (previously poisoning the kernel) become 0. `normalise` runs on the control thread only; nothing changed on the audio thread.
+- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED.
+- Gate: `feature_check.py` could not run (bunny-guard refuses its internal `git checkout --detach`, `gates-1.log`); reported above, not worked around.
