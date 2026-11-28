@@ -209,6 +209,63 @@ private slots:
 		run(QStringLiteral("session.stop_all"));
 	}
 
+	/*! cluster new-p15-201: Enter is the two halves of one press. A Gate cell launches while the key is
+	 *  down and lets go when it comes up, as it does under the mouse, so a held mode plays for the whole
+	 *  hold; one click() - a press and a release in the same event - could never hold one. Auto-repeat of
+	 *  either half is swallowed, and the mouse keeps both of its own. */
+	void enterHoldsACellUntilTheKeyComesUp()
+	{
+		// Puts the cell and the session back even when an assertion leaves the test early.
+		struct GateRestorer
+		{
+			~GateRestorer()
+			{
+				run(QStringLiteral("session.stop_all"));
+				run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+					{QStringLiteral("mode"), QStringLiteral("trigger")}});
+			}
+		} restore;
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("gate")},
+			{QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
+
+		SessionGridView view;
+		view.refresh();
+		QToolButton* cell = view.cellButton(0, 0);
+		QVERIFY(cell != nullptr);
+		QSignalSpy pressed(cell, &QToolButton::pressed);
+		QSignalSpy released(cell, &QToolButton::released);
+
+		QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &down);
+		QVERIFY2(pressed.count() == 1, "one Enter press should press the cell once");
+		QVERIFY2(released.count() == 0, "the cell let go while Enter was still held: no Gate or Repeat cell can be held");
+
+		// The auto-repeat of a held key is the same press: not a second one, and never a release.
+		QKeyEvent again(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &again);
+		QCOMPARE(pressed.count(), 1);
+		QCOMPARE(released.count(), 0);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 0, 3000);  // held: the engine plays this column
+
+		QKeyEvent up(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+		QApplication::sendEvent(cell, &up);
+		QCOMPARE(released.count(), 1);
+		QCOMPARE(pressed.count(), 1);
+		QKeyEvent upAgain(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier, QString(), true, 1);
+		QApplication::sendEvent(cell, &upAgain);
+		QCOMPARE(released.count(), 1);  // the auto-repeat release is not a second release
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+
+		// The mouse keeps its own two halves: the other path into the same commands.
+		QTest::mousePress(cell, Qt::LeftButton);
+		QCOMPARE(pressed.count(), 2);
+		QCOMPARE(released.count(), 1);
+		QTest::mouseRelease(cell, Qt::LeftButton);
+		QCOMPARE(released.count(), 2);
+	}
+
 	void theGridLaunchesAndStopsWhatTheSocketReports()
 	{
 		SessionGridView view;

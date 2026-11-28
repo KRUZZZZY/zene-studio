@@ -493,17 +493,34 @@ bool SessionGridView::eventFilter(QObject* watched, QEvent* event)
 {
 	auto* button = qobject_cast<QToolButton*>(watched);
 	if (button != nullptr && (dropOnCell(button, event) || selectOnCell(button, event))) { return true; }
+	if (button != nullptr && enterKey(button, event)) { return true; }
 	if (event->type() != QEvent::KeyPress || button == nullptr) { return QWidget::eventFilter(watched, event); }
-	auto* keyEvent = static_cast<QKeyEvent*>(event);
-	const auto key = keyEvent->key();
-	if (key == Qt::Key_Return || key == Qt::Key_Enter)
-	{
-		if (!keyEvent->isAutoRepeat()) { button->click(); }
-		return true;
-	}
-	QWidget* next = neighbour(button, key);
+	QWidget* next = neighbour(button, static_cast<QKeyEvent*>(event)->key());
 	if (next == nullptr) { return QWidget::eventFilter(watched, event); }
 	next->setFocus(Qt::TabFocusReason);
+	return true;
+}
+
+
+/*! Cluster new-p15-201: Return or Enter on \a button, as the two halves of one press - the press while
+ *  the key is down and the release when it comes up, which is what Space already is for a button. A
+ *  Gate or Repeat cell therefore plays for the whole hold, where one click() emitted pressed and
+ *  released together and let the cell go in its launch's own audio period. Auto-repeat does neither
+ *  twice, and a scene or stop button's whole action is still its press. False for every other key. */
+bool SessionGridView::enterKey(QToolButton* button, QEvent* event)
+{
+	const bool down = event->type() == QEvent::KeyPress;
+	if (!down && event->type() != QEvent::KeyRelease) { return false; }  // not a key event
+	const auto* key = static_cast<QKeyEvent*>(event);
+	if (key->key() != Qt::Key_Return && key->key() != Qt::Key_Enter) { return false; }
+	if (key->isAutoRepeat()) { return true; }  // one hold is one press, never a stream of them
+	if (std::find(m_cells.begin(), m_cells.end(), button) == m_cells.end())
+	{
+		if (down) { button->click(); }  // a scene or stop button: one command per press
+		return true;
+	}
+	if (down) { emit button->pressed(); }
+	else { emit button->released(); }
 	return true;
 }
 

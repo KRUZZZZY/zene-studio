@@ -134,6 +134,10 @@ private:
 	void readColumns(const QJsonArray& columns);
 	//! A cell's Ctrl+click or Ctrl+Space: true when @a event on @a button was one (the selection changed).
 	bool selectOnCell(QToolButton* button, QEvent* event);
+	//! Cluster new-p15-201: Return or Enter on @a button - the cell's own press while the key is down and its
+	//! release when it comes up, so a Gate or Repeat cell plays for the whole hold; a scene or stop button's
+	//! whole action is its press. Auto-repeat does neither twice. False for every other key.
+	bool enterKey(QToolButton* button, QEvent* event);
 	std::vector<QString> cellNames(const QJsonArray& slotList) const;
 	//! Q050-493: each audio cell's playback settings off their defaults into m_badges and m_playback (cellNames' order).
 	void readPlayback(const QJsonArray& slotList);
