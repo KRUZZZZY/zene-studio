@@ -32,7 +32,12 @@ What this test pins, and why it is written this way:
     nothing to stdout under the unavailable platform - the fix is not "return
     success before the verb runs";
   * no case depends on the caller's HOME or on saved state: each run gets its own
-    directory, its own HOME and its own XDG config/data roots.
+    directory, its own HOME and its own XDG config/data roots;
+  * the Qt GUI options the previous QApplication consumed from the command line
+    (`-platform`, `-style`, `-stylesheet`, ...) still work in front of a verb, and
+    a spelling Qt never accepted (`-platform=offscreen`) is still refused. Round 1
+    of this fix made a QCoreApplication construct with `-platform` still in argv
+    and the second pass refused it; these cases are the guard against that.
 
 The verbs return before the engine comes up, so the timeout is a bound against a
 hung or silently-waiting binary, not a start-up budget.
@@ -213,6 +218,67 @@ def operand_control(zene, scratch, home, cases):
           result.returncode not in (0, 1), "exit %d" % result.returncode)
 
 
+def round_trip(blob):
+    """The document `--compress` framed, or why it could not be read back."""
+    try:
+        return quncompress(blob) == DOCUMENT
+    except (ValueError, zlib.error) as exc:
+        return "raise: %s" % exc
+
+
+def qt_option_cases(zene, scratch, home, cases):
+    """The Qt GUI options keep working in front of a file utility.
+
+    Before these verbs became core-only the application object was a QApplication,
+    and Qt removes its own options from the command line while it is constructed
+    (Qt 6 docs, QGuiApplication "Command Line Options"): `zene -platform offscreen
+    dump x` never showed `-platform` to the second pass. A core-only run has no GUI
+    application to do that, so the verbs must still accept what Qt accepted, or the
+    headless fix breaks every caller that passes a platform, a style or a style
+    sheet. Round 1 of this fix did break them (measured: `-platform offscreen`
+    before `compress` returned 1).
+
+    The joined `-platform=...` spelling is NOT one Qt knows - the joined forms are
+    `-style=` and `-stylesheet=` - so it must stay an invalid option exactly as it
+    was. That is the control against "swallow every argument starting with
+    -platform"."""
+    where = subdir(scratch, "qt-options")
+    plain = os.path.join(where, "project.mmp")
+    open(plain, "wb").write(DOCUMENT)
+    v1 = os.path.join(where, "project.mmpz")
+    open(v1, "wb").write(qcompress(DOCUMENT))
+    sheet = os.path.join(where, "sheet.qss")
+    open(sheet, "w").write("QWidget { color: #ffffff; }\n")
+
+    dumped = run(zene, ["--allowroot", "-platform", "offscreen", "--dump", v1],
+                 "offscreen", where, home)
+    check(cases, "qt option: -platform before --dump keeps the document",
+          dumped.returncode == 0 and dumped.stdout == DOCUMENT + b"\n",
+          "exit %d, stdout %d bytes" % (dumped.returncode, len(dumped.stdout)))
+
+    for label, option in (("-style fusion", ["-style", "fusion"]),
+                          ("-style=fusion", ["-style=fusion"]),
+                          ("-stylesheet file", ["-stylesheet", sheet]),
+                          ("-qwindowtitle", ["-qwindowtitle", "Zene"])):
+        framed = run(zene, ["--allowroot"] + option + ["--compress", plain],
+                     "offscreen", where, home)
+        trip = round_trip(framed.stdout) if framed.returncode == 0 else False
+        check(cases, "qt option: %s before --compress keeps the frame" % label,
+              framed.returncode == 0 and trip is True,
+              "exit %d, round-trip %s" % (framed.returncode, trip))
+
+    counted = run(zene, ["--allowroot", "-widgetcount", "--compress", plain],
+                  "offscreen", where, home)
+    check(cases, "qt option: -widgetcount before --compress is accepted",
+          counted.returncode == 0, "exit %d" % counted.returncode)
+
+    joined = run(zene, ["--allowroot", "-platform=offscreen", "--compress", plain],
+                 "offscreen", where, home)
+    check(cases, "CONTROL: an unknown -platform= spelling stays refused",
+          joined.returncode != 0 and joined.stdout == b"",
+          "exit %d, stdout %d bytes" % (joined.returncode, len(joined.stdout)))
+
+
 def report(cases):
     failed = 0
     for name, passed, detail in cases:
@@ -244,6 +310,7 @@ def main(argv):
         # cases after it measure the platform and nothing else.
         verb_cases(zene, scratch, scratch, "offscreen", "wide platform", cases)
         refusal_cases(zene, scratch, scratch, "offscreen", "wide platform", cases)
+        qt_option_cases(zene, scratch, scratch, cases)
         verb_cases(zene, scratch, scratch, UNAVAILABLE, "headless", cases)
         refusal_cases(zene, scratch, scratch, UNAVAILABLE, "headless", cases)
         gui_platform_control(zene, scratch, scratch, cases)
