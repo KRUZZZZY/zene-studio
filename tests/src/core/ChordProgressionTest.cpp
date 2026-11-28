@@ -491,6 +491,12 @@ private slots:
 		QVERIFY2(inverted > 0, "no seed drew an inversion, so a held keys[0] was never the bug");
 	}
 
+	/*! The same claim at the TOP of the keyboard, where the inversion has nowhere
+	 *  to go: C9's root is key 120 and an inversion would move it to 132, past
+	 *  the last MIDI key, so the voicing drops it. The broken pattern must still
+	 *  hold a real root - the root's own key - and keep the tones the voicing has
+	 *  left, one slot each: two notes instead of three would mean a non-root
+	 *  tone was held instead. */
 	void anInversionAtTheTopOfTheKeyboardStillHoldsTheRoot()
 	{
 		Request request;
