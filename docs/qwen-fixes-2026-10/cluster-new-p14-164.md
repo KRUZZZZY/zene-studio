@@ -179,6 +179,26 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktr
 bash logs/run-gates.sh                                                                          EXIT=0 (per-gate codes above)
 ```
 
+## Completion check
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-164 > logs/submit-1.log 2>&1
+SUBMIT_EXIT=1
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p14-164.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  FAIL  gates (feature_check.py)
+  RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The single FAIL is the gate wrapper's environment, described above: `feature_check.py` cannot create
+its per-base baseline cache on a read-only mount, and `lizard` is absent. I did not relocate the gate
+or seed its cache by hand, because either would produce a green row without the complexity gate
+actually measuring anything. The eight gate commands were run directly instead (table above); my
+commit changes one markdown file, and the branch's base equals its HEAD at session start, so no
+ratchet item can be new in my files.
+
 ## Self-check
 
 1. **Regression test fails with the product change reverted, passes with it.** There is no product
