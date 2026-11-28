@@ -5,7 +5,6 @@ use serde_json::json;
 
 use super::change::{Change, NoteData, local_id};
 use super::events::{Effect, SetField, classify};
-use super::model::*;
 use super::*;
 
 fn project() -> EProject {
