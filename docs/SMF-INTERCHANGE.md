@@ -22,7 +22,7 @@ ticks, from a Standard MIDI File — and this session can read them back.**
 | tempo round trip | **exact for every integer bpm the engine accepts (10..999)** | the quotient spacing of `60e6/bpm` over that range is wider than one microsecond, so the nearest-microsecond encoding cannot collide and `llround(60e6 / µs)` is the identity. Measured for all 990 values in `SmfInterchangeTest::theTempoEncodingIsExactForEveryAcceptedBpm` |
 | time-signature event | meta `FF 58 04 nn dd cc bb`: `nn` = numerator, `dd` = log2(denominator), `cc` = 24 (MIDI clocks per metronome click), `bb` = 8 (32nd notes per quarter note) | the format's own definition; the reader turns `dd` back into `2^dd`, so a metre the map can hold (a power of two up to 32) round-trips exactly |
 | file shape (written) | **format 1, ONE track: the conductor track** | format 1 is what a DAW reads as a tempo map |
-| file shape (read) | format 0 and format 1, **every** track's tempo and metre meta events, merged by tick, **first in file order wins per half** | a foreign file may put its conductor events anywhere, and a tempo in one track plus a metre in another at the same tick must both survive |
+| file shape (read) | format 0 and format 1, **every** track's tempo and metre meta events, merged by tick, **first in file order wins per half**; a format 0 header must declare **exactly one** track | a foreign file may put its conductor events anywhere, and a tempo in one track plus a metre in another at the same tick must both survive. Format 0 is one track by definition, so a second format 0 track has no shared tick origin to be merged on: that header is refused rather than folded onto one timeline |
 | tick-0 rule | the writer **seeds tick 0** with `map.tempoAtTick(0, global)` and `map.timeSignatureAtTick(0, global)` unless the map already carries that half at tick 0 | an SMF has no "global tempo before the first event" — before one, a player assumes 120 bpm. Without the seed, a map whose first event is at bar 5 would export a file whose bars 1-4 play at 120 bpm: a different session. `seed_events` in the export reply counts the halves written this way (0, 1 or 2) |
 | events at one tick | the metre is written **before** the tempo | the order every DAW writes a conductor track in |
 
@@ -94,7 +94,9 @@ because a caller wants to identify its artefact, and it is deliberately not what
   fall over on them).
 - **A track the format itself describes wrongly is refused, not repaired.** The reader refuses an
   end-of-track meta event that carries a payload, bytes after that event, a time-signature `dd` above 5
-  (a denominator the map cannot hold), and a track that accumulates past 2^32 file ticks. These follow the
+  (a denominator the map cannot hold), and a track that accumulates past 2^32 file ticks. A header that
+  declares format 0 with more than the one track the format gives it is refused the same way: it names
+  tracks the format does not say play together, so there is no timeline to merge them on. These follow the
   same precedent as an SMPTE division: a value the reader would have to rewrite is a value it will not read.
 - **Only what the timeline obeys is written.** An INACTIVE tempo map exports just the tick-0 seed — the
   global tempo and metre — because its stored events are dormant and must not change the file. A global
