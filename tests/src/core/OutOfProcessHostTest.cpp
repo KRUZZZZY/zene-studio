@@ -162,10 +162,23 @@ private slots:
 			QCOMPARE(family.client, QString::fromLatin1(Vst2Client));
 		}
 
+		// Q050-265.1: the VST3 families have BOTH halves in this build now - the
+		// in-process host the module has always used and `zene-vst3-client`, one
+		// instance per process - so they are answered like ZynAddSubFx: a client
+		// exists, the mode is a per-instance choice, and the reason says where the
+		// client comes from. They were `NoClientInBuild` before this unit.
+		for (const QString& key : {QStringLiteral("vst3effect"), QStringLiteral("vst3instrument")})
+		{
+			const Family family = familyFor(key);
+			QCOMPARE(family.availability, Availability::ClientAvailable);
+			QCOMPARE(family.client, QString::fromLatin1("zene-vst3-client"));
+			QVERIFY2(!family.reason.isEmpty(), qPrintable(key + " states no reason"));
+			QVERIFY2(canHostOutOfProcess(key, nullptr), qPrintable(key + " is not hostable"));
+		}
+
 		// The in-process families the row names: no client executable in this
 		// build, each with its own reason rather than one shared sentence.
 		for (const QString& key : {QStringLiteral("clapeffect"), QStringLiteral("clapinstrument"),
-				QStringLiteral("vst3effect"), QStringLiteral("vst3instrument"),
 				QStringLiteral("ladspaeffect"), QStringLiteral("lv2effect"),
 				QStringLiteral("sf2player"), QStringLiteral("gigplayer")})
 		{

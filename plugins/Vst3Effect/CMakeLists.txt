@@ -19,6 +19,13 @@ INCLUDE(Vst3Sdk)
 
 SET(LMMS_VST3_EFFECT_SOURCES
 	Vst3BusMap.cpp
+	# Q050-265.1: Vst3Effect owns a vst3::ClientHost, and a plug-in module is
+	# dlopened into the host process, so the host side of the out-of-process link
+	# is compiled into the module rather than expected from the executable.
+	Vst3ClientHost.cpp
+	# Q050-265.1 round 3: the export barrier, the dropped-event count and the test
+	# seams - split out of Vst3ClientHost.cpp at the tree's 500-line ratchet.
+	Vst3ClientHostExport.cpp
 	Vst3Effect.cpp
 	Vst3MidiEvent.cpp
 	Vst3MidiMapping.cpp
@@ -48,6 +55,47 @@ BUILD_PLUGIN(vst3effect
 )
 
 TARGET_LINK_LIBRARIES(vst3effect lmms_vst3_sdk)
+
+# --- the client process (Q050-265.1, out-of-process VST3 hosting) -----------
+# ONE VST3 instance per process. It compiles the same host sources the module
+# does and nothing of the engine: the client knows a module, a class id, a state
+# chunk and a geometry, and the project stays in the host process. The reason it
+# is a separate executable rather than a mode of `zene` is the point of the
+# feature: the process the plug-in's process() runs in must not be the process
+# that owns the song.
+add_executable(zene-vst3-client
+	client/Vst3HostClient.cpp
+	Vst3BusMap.cpp
+	Vst3Host.cpp
+	Vst3HostParameters.cpp
+	Vst3HostReports.cpp
+	Vst3EditorSession.cpp
+	Vst3MidiEvent.cpp
+	Vst3MidiMapping.cpp
+	${CMAKE_SOURCE_DIR}/src/core/PluginHostChunking.cpp
+	${CMAKE_SOURCE_DIR}/src/core/PluginEditorHost.cpp
+	${CMAKE_SOURCE_DIR}/src/common/SharedMemory.cpp
+)
+# The core sources above are compiled into THIS target, so its own compilation
+# must see the export header's static branch (the same reason Vst3HostTest sets
+# it: STATIC_COMPILE_DEFINITIONS only reaches targets that LINK the library).
+target_compile_definitions(zene-vst3-client PRIVATE LMMS_STATIC_DEFINE)
+target_include_directories(zene-vst3-client PRIVATE
+	${CMAKE_BINARY_DIR}
+	${CMAKE_BINARY_DIR}/src
+	${CMAKE_SOURCE_DIR}/include
+	${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_compile_features(zene-vst3-client PRIVATE cxx_std_20)
+target_link_libraries(zene-vst3-client PRIVATE
+	lmms_vst3_sdk
+	${QT_LIBRARIES}
+	${CMAKE_DL_LIBS}
+)
+install(TARGETS zene-vst3-client RUNTIME DESTINATION "${PLUGIN_DIR}")
+# Needed to deploy the client's dependencies beside it (the same bookkeeping
+# RemoteZynAddSubFx does for the Zyn client).
+set_property(GLOBAL APPEND PROPERTY PLUGINS_BUILT "zene-vst3-client")
 
 IF(MSVC)
 	# This module links the executable's import library (zene.lib), which offers definitions of the

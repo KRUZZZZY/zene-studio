@@ -32,9 +32,13 @@
 #include <exception>
 
 #include <QDebug>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 
 #include "AudioEngine.h"
+#include "OutOfProcessHosting.h"
 #include "DeviceOptions.h"
 #include "Engine.h"
 #include "HostedTrackChannels.h"
@@ -97,6 +101,9 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 {
 	const auto modulePath = key != nullptr ? key->attributes.value("file") : QString{};
 	const auto classId = key != nullptr ? key->attributes.value("class") : QString{};
+
+	m_modulePath = modulePath;
+	m_classId = classId;
 
 	QString error;
 	if (!m_plugin.load(modulePath, classId, &error))
@@ -242,7 +249,20 @@ void Vst3Instrument::cacheLatency()
 {
 	// The plug-in's unsigned report, bounded as the effect host bounds it (Vst3Effect::cacheLatency), so a
 	// garbage value can never wrap into a negative delay; the PDC delay lines clamp what they cannot apply.
-	const auto latency = std::min<std::uint32_t>(m_plugin.latency(), DeviceOptions::MaxLatencyOverride);
+	std::uint32_t latency = std::min<std::uint32_t>(m_plugin.latency(), DeviceOptions::MaxLatencyOverride);
+	if (m_isolated)
+	{
+		// One period of pipeline, plus whatever the plug-in reports itself: the
+		// same accounting Vst3Effect::cacheLatency() makes, and the same reason
+		// (the client answers one period behind, and PDC is what keeps the rest
+		// of the project in time with it).
+		const int clientReported = m_client.latencyFrames();
+		const int framesPerPeriod = Engine::audioEngine() != nullptr
+			? static_cast<int>(Engine::audioEngine()->framesPerPeriod()) : 0;
+		const std::uint32_t pipeline = static_cast<std::uint32_t>(
+			clientReported > 0 ? clientReported : static_cast<int>(latency) + framesPerPeriod);
+		latency = std::min<std::uint32_t>(pipeline, DeviceOptions::MaxLatencyOverride);
+	}
 	reportLatency(m_plugin.isPrepared() ? static_cast<int>(latency) : 0);
 }
 
@@ -311,6 +331,11 @@ void Vst3Instrument::reprepare()
 		}
 	}
 	m_needsReprepare.store(false, std::memory_order_relaxed);
+	if (m_isolated)
+	{
+		// A rate or block-size change invalidates the client's prepared geometry.
+		startClient();
+	}
 	cacheLatency();  // MX-157
 	m_processGate.endReconfigure();
 }
@@ -378,39 +403,41 @@ bool Vst3Instrument::handleMidiEvent(const MidiEvent& event, const TimePos&,
 			return true;
 	}
 
-	m_plugin.pushMidiEvent(midi);
+	if (m_isolated) { m_pendingMidi.push(midi); }
+	else { m_plugin.pushMidiEvent(midi); }
 	return true;
 }
+
+namespace
+{
+
+//! Zeroes every output plane the track handed over. Audio thread: loops, no
+//! allocation, and it is the one thing both early returns have to do.
+void silencePlanes(PlanarBufferView<float, DynamicChannelCount> out)
+{
+	for (ch_cnt_t channel = 0; channel < out.channels(); ++channel)
+	{
+		std::fill_n(out.bufferPtr(channel), out.frames(), 0.0f);
+	}
+}
+
+} // namespace
 
 auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCount> in,
 		PlanarBufferView<float, DynamicChannelCount> out) -> lmms::ProcessStatus
 {
 	if (!m_processGate.tryEnterAudioProcess())
 	{
-		for (ch_cnt_t c = 0; c < out.channels(); ++c)
-		{
-			std::fill_n(out.bufferPtr(c), out.frames(), 0.f);
-		}
+		silencePlanes(out);
 		return lmms::ProcessStatus::Continue;
 	}
 
 	if (!m_plugin.isPrepared())
 	{
-		if (!out.empty())
-		{
-			for (ch_cnt_t channel = 0; channel < out.channels(); ++channel)
-			{
-				const auto samples = out.buffer(channel);
-				std::fill(samples.begin(), samples.end(), 0.0f);
-			}
-		}
+		silencePlanes(out);
 		// Either the plug-in failed to load or the sample rate changed. The
 		// actual re-configuration happens on the GUI thread; this path only
 		// records the request.
-		for (ch_cnt_t channel = 0; channel < out.channels(); ++channel)
-		{
-			std::fill_n(out.bufferPtr(channel), out.frames(), 0.0f);
-		}
 		m_needsReprepare.store(true, std::memory_order_relaxed);
 		m_processGate.leaveAudioProcess();
 		return lmms::ProcessStatus::Continue;
@@ -426,9 +453,16 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	// so the plug-in's output is the output - unlike the effect host, there is
 	// no wet/dry blend here.
 	const auto frames = static_cast<int>(out.frames());
-	m_plugin.process(in.data(), out.data(),
-		static_cast<int>(in.channels()), static_cast<int>(out.channels()), frames);
-	forwardOutputEvents();
+	if (m_isolated)
+	{
+		processIsolated(in, out, frames);
+	}
+	else
+	{
+		m_plugin.process(in.data(), out.data(),
+			static_cast<int>(in.channels()), static_cast<int>(out.channels()), frames);
+		forwardOutputEvents();
+	}
 	// MX-114: the output buses past the main one, into the mixer channels they are routed to.
 	m_outputBuses.deliver(out.data(), static_cast<int>(out.channels()), out.frames(),
 		instrumentTrack() != nullptr && instrumentTrack()->isMuted());
@@ -437,21 +471,29 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	return lmms::ProcessStatus::Continue;
 }
 
-void Vst3Instrument::forwardOutputEvents()
+void Vst3Instrument::forwardEvent(quint32 type, quint32 channel, quint32 data0, quint32 data1,
+	qint32 frameOffset)
 {
 	// Engine audit E7: the notes the plug-in generates (an arpeggiator, a sequencer) leave on the
 	// track's MIDI OUTPUT port - straight to the port, not through InstrumentTrack::processOutEvent,
 	// which would feed them back into the plug-in. Audio thread; MidiPort::processOutEvent is the
 	// call a NotePlayHandle makes from here too.
+	//
+	// Its frame offset in the block travels as the event's time, as a NotePlayHandle's does
+	// (review L01-1 #4: it was computed and then dropped, so a period's notes left at once).
 	InstrumentTrack* track = instrumentTrack();
-	if (track == nullptr || m_plugin.outputEventCount() == 0) { return; }
+	if (track == nullptr) { return; }
+	track->midiPort()->processOutEvent(MidiEvent(static_cast<MidiEventTypes>(type), channel, data0, data1),
+		TimePos::fromFrames(static_cast<f_cnt_t>(std::max<qint32>(0, frameOffset)), Engine::framesPerTick()));
+}
+
+void Vst3Instrument::forwardOutputEvents()
+{
+	if (instrumentTrack() == nullptr) { return; }
 	for (int i = 0; i < m_plugin.outputEventCount(); ++i)
 	{
-		const vst3::MidiEventIn& e = m_plugin.outputEvent(i);
-		// Its frame offset in the block travels as the event's time, as a NotePlayHandle's does
-		// (review L01-1 #4: it was computed and then dropped, so a period's notes left at once).
-		track->midiPort()->processOutEvent(MidiEvent(static_cast<MidiEventTypes>(e.type), e.channel, e.data0, e.data1),
-			TimePos::fromFrames(static_cast<f_cnt_t>(std::max(0, e.frameOffset)), Engine::framesPerTick()));
+		const vst3::MidiEventIn& event = m_plugin.outputEvent(i);
+		forwardEvent(event.type, event.channel, event.data0, event.data1, event.frameOffset);
 	}
 }
 
@@ -486,6 +528,8 @@ void Vst3Instrument::saveSettings(QDomDocument& doc, QDomElement& element)
 	}
 	if (parameters.hasChildNodes()) { element.appendChild(parameters); }
 
+	// Q050-265.1: whether THIS instance runs in a client process of its own.
+	element.setAttribute(QStringLiteral("separateprocess"), m_isolated ? 1 : 0);
 }
 
 void Vst3Instrument::loadSettings(const QDomElement& element)
@@ -515,6 +559,15 @@ void Vst3Instrument::loadSettings(const QDomElement& element)
 		model->setValue(m_plugin.paramNormalized(model->paramId()));
 	}
 	m_syncing = false;
+
+	// Q050-265.1: the stored isolation choice, applied after the state so the
+	// client starts from exactly what the project carries. An absent attribute
+	// means in-process, which is every project saved before this change.
+	const bool separate = element.attribute(QStringLiteral("separateprocess")).toInt() != 0;
+	if (separate != m_isolated && !setHostingMode(separate))
+	{
+		qWarning() << "VST3: this project asked for a separate process, which could not be started";
+	}
 }
 
 void Vst3Instrument::poll()

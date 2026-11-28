@@ -126,6 +126,14 @@ static const char* const kLatencyEnv = "VST3_TEST_INSTRUMENT_LATENCY";
 static const char* const kFailPrepareEnv = "VST3_TEST_INSTRUMENT_FAIL_PREPARE";
 // The environment that makes an instance declare its output bus off by default (BUS ACTIVATION).
 static const char* const kOutputOffEnv = "VST3_TEST_INSTRUMENT_OUTPUT_OFF";
+// The note this fixture emits on its OWN output event list - a MIDI-generating
+// instrument (arpeggiator, sequencer), which is what the isolated transport has to
+// carry back to the host. Its value is the MIDI key, 0..127; unset means "emits
+// nothing", so every other test keeps a fixture that produces no notes.
+static const char* const kEmitEnv = "VST3_TEST_INSTRUMENT_EMIT";
+// Where in the block the emitted note sits: not 0, so a host that drops the
+// offset instead of carrying it cannot pass by accident.
+static const int32 kEmitOffset = 7;
 
 // The count the environment names now, one short of the ring (a whole-ring delay would read the frame just
 // written).
@@ -138,6 +146,40 @@ static int32 envLatency ()
 		return 0;
 	}
 	return value >= kMaxLatency ? kMaxLatency - 1 : static_cast<int32> (value);
+}
+
+//! The key this instance emits, or -1 when it emits nothing. Read per block, the
+//! way the latency hook above is: a fixture may look at the environment in process().
+static int32 emittedKey ()
+{
+	const char* key = std::getenv (kEmitEnv);
+	if (key == nullptr || *key == '\0')
+	{
+		return -1;
+	}
+	const long value = std::atol (key);
+	return value < 0 || value > 127 ? -1 : static_cast<int32> (value);
+}
+
+//! The emitted note-on into the block's output event list, when the host gave one.
+void emitNote (ProcessData& data)
+{
+	const int32 key = emittedKey ();
+	if (key < 0 || data.outputEvents == nullptr)
+	{
+		return;
+	}
+	Event event {};
+	event.busIndex = 0;
+	event.sampleOffset = kEmitOffset;
+	event.ppqPosition = 0.0;
+	event.flags = Event::kIsLive;
+	event.type = Event::kNoteOnEvent;
+	event.noteOn.channel = 0;
+	event.noteOn.pitch = static_cast<int16> (key);
+	event.noteOn.velocity = 1.0f;
+	event.noteOn.noteId = -1;
+	data.outputEvents->addEvent (event);
 }
 
 //------------------------------------------------------------------------
@@ -536,6 +578,10 @@ tresult PLUGIN_API TestInstrument::process (ProcessData& data)
 	{
 		renderSegment (data, position, numSamples);
 	}
+
+	// A MIDI-generating instrument's notes leave on its own output list, with the
+	// offset in this block where they happen (VST3_TEST_INSTRUMENT_EMIT).
+	emitNote (data);
 
 	// We always write the output buffers, so nothing is left silent by
 	// accident: report the real state rather than leaving the host's flags.

@@ -102,13 +102,16 @@ QVector<Family> buildFamilies()
 			QStringLiteral("as the CLAP effect half: the instrument host is loaded into this process and "
 				"the build ships no client executable for it")},
 		{QStringLiteral("vst3effect"), QStringLiteral("VST3 effect"),
-			Availability::NoClientInBuild, QString(),
-			QStringLiteral("the VST3 host module runs inside THIS process (plugins/Vst3Effect/Vst3Host.cpp) "
-				"and this build has no VST3 client executable")},
+			Availability::ClientAvailable, QString::fromLatin1("zene-vst3-client"),
+			QStringLiteral("this build ships BOTH halves for VST3: the in-process host the module has always "
+				"used (plugins/Vst3Effect/Vst3Host.cpp) and the client executable zene-vst3-client that hosts "
+				"ONE instance in a process of its own (plugins/Vst3Effect/client/Vst3HostClient.cpp), so "
+				"running an instance in a separate process is a per-instance choice (the `separateprocess` "
+				"attribute, driven by oop.set_mode)")},
 		{QStringLiteral("vst3instrument"), QStringLiteral("VST3 instrument"),
-			Availability::NoClientInBuild, QString(),
-			QStringLiteral("as the VST3 effect half: no client executable is part of this build, so the "
-				"instrument is hosted in this process")},
+			Availability::ClientAvailable, QString::fromLatin1("zene-vst3-client"),
+			QStringLiteral("as the VST3 effect half: the same client executable hosts one instrument "
+				"instance, and the choice is per instance")},
 		{QStringLiteral("ladspaeffect"), QStringLiteral("LADSPA effect"),
 			Availability::NoClientInBuild, QString(),
 			QStringLiteral("the LADSPA plugin's own library is dlopen(3)ed into THIS process; a client "

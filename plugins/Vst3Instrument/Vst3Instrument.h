@@ -36,7 +36,9 @@
 #include "AudioPlugin.h"
 #include "InstrumentOutputBuses.h"
 #include "LmmsTypes.h"
+#include "Vst3ClientHost.h"
 #include "Vst3Host.h"
+#include "Vst3MidiQueue.h"
 #include "PluginNativeEditor.h"
 #include "Vst3Parameter.h"
 
@@ -92,6 +94,21 @@ public:
 	QString unavailableReason() const override { return m_plugin.isLoaded() ? QString() : QStringLiteral("the VST3 module or class was not found or could not be loaded"); }
 
 	auto vst3Plugin() -> vst3::HostedPlugin* { return &m_plugin; }
+
+	// ---- out-of-process hosting (Q050-265.1) ------------------------------
+	//! Whether this INSTANCE runs its audio in a client process of its own.
+	//! Persisted as the `separateprocess` attribute of the instrument's element.
+	auto isolated() const -> bool { return m_isolated; }
+	//! The invokable convention of include/OutOfProcessHosting.h, so `oop.set_mode`,
+	//! `oop.restart` and `oop.get_state` drive and read this instance unchanged.
+	Q_INVOKABLE QString hostingState() const;
+	Q_INVOKABLE qint64 hostingProcessId() const;
+	Q_INVOKABLE bool setHostingMode(bool separate);
+	Q_INVOKABLE void reloadPlugin();
+	Q_INVOKABLE QString hostingReport() const;
+	//! GUI thread: stops the client and starts a fresh one with the current
+	//! geometry and the plug-in's state. The restart path of `oop.restart`.
+	auto restartClient() -> bool;
 
 	//! R4.4: the plug-in's own editor, in its own window (PluginNativeEditor + Vst3EditorSession).
 	bool openNativeEditor(QString* error) override;
@@ -165,6 +182,12 @@ private:
 
 	//! Audio thread: hand the notes the plug-in wrote this block to the track's MIDI output.
 	void forwardOutputEvents();
+	/*! Audio thread: hand the notes the CLIENT's plug-in wrote for the period the
+	 *  transport just delivered to the track's MIDI output - the isolated path's
+	 *  half of forwardOutputEvents(), with the same frame offsets. */
+	void forwardIsolatedOutputEvents();
+	//! Audio thread: one output note to the track's MIDI out port, at its offset in the block.
+	void forwardEvent(quint32 type, quint32 channel, quint32 data0, quint32 data1, qint32 frameOffset);
 	//! The transport's channel counts for the plug-in's current bus layout.
 	void applyChannelCounts();
 	//! MX-114: activates output buses 1..@a bus (re-preparing the plug-in) when a route asks for one.
@@ -174,8 +197,33 @@ private:
 	 *  kLatencyChanged from the plug-in only raises m_latencyChanged - it may come from any thread - and
 	 *  poll() reads the new value. */
 	void cacheLatency();
+	//! GUI thread: starts a client for the current geometry and state; false when it could not be.
+	auto startClient() -> bool;
+	//! Audio thread: the notes queued for this period, moved into m_periodEvents.
+	//! Bounded by that buffer, so it copies and never allocates.
+	auto drainPeriodEvents() -> int;
+	//! Audio thread: this period's parameter values into m_clientParameters; the count written.
+	auto snapshotClientParameters() -> int;
+	//! Audio thread: one period through the client process, one period behind.
+	void processIsolated(PlanarBufferView<const float, DynamicChannelCount> in,
+		PlanarBufferView<float, DynamicChannelCount> out, int frames);
+
 	vst3::AudioProcessGate m_processGate;
 	vst3::HostedPlugin m_plugin;
+	//! The client half of this instance, stopped before the plug-in it mirrors goes away.
+	vst3::ClientHost m_client;
+	bool m_isolated = false;
+	QString m_modulePath;
+	QString m_classId;
+	//! One normalized value per host parameter, written on the audio thread
+	//! before each isolated period; sized when a client starts.
+	std::vector<float> m_clientParameters;
+	//! MIDI waiting for the next isolated period (bounded: a full queue refuses the event).
+	vst3::MidiQueue m_pendingMidi;
+	//! The events one isolated period carries, sized once so the audio thread never allocates.
+	std::vector<vst3::link::MidiEvent> m_periodEvents;
+	//! The events the client's plug-in produced for a delivered period, same sizing rule.
+	std::vector<vst3::link::MidiEvent> m_clientOutputEvents;
 	gui::PluginNativeEditor m_editor;
 	std::vector<Vst3ParamModel*> m_paramModels;
 	QTimer* m_pollTimer = nullptr;

@@ -567,6 +567,39 @@ an agent's <code>plugin.param_set</code>. This covers parameter changes the plug
 with neither - a preset loaded in its own browser, say - is a step per change that Zene sees, and a change it does not report as a parameter is not
 in the history at all. Two drags finished within a tenth of a second are still two steps. Dragging two controls at once is one step per control.</p>
 
+<p id="plugin-isolation"><b>Running one VST3 plug-in in its own process.</b> A VST3 effect or instrument can run in a process of
+its own - one process per instance - so a plug-in that crashes takes only that instance's audio with it: the project, the transport,
+the undo history and every other device keep running. The choice is per instance, and both ways in are the same command. In the
+interface, open the device's menu (the effect card's Actions menu in a track's or a mixer channel's rack) and use
+<em>Hosting &gt; Run in a separate process</em>; from the agent surface it is <code>oop.set_mode</code> with
+<code>mode: "separate-process"</code> on the instance's <code>target</code> and <code>plugin</code>. The same submenu shows the
+instance's own line - <em>Hosting: in-process</em>, <em>Hosting: separate-process</em>, or, after a crash,
+<em>Hosting: client-exited</em> - and offers <em>Restart its process</em> (<code>oop.restart</code>). The choice is saved with the
+instance, as the <code>separateprocess</code> attribute of its element, and a saved project comes back in the mode it was saved in.
+An isolated instance is one audio period behind, and it reports that period together with the plug-in's own latency, so the chain
+compensates for it as it does for any other plug-in delay.</p>
+
+<p><b>What an isolated plug-in still does.</b> An instrument that generates its own notes - an arpeggiator, a step sequencer - sends
+them to the track's MIDI output exactly as it does in-process, with the same timing inside the block, so a track fed by the plug-in's
+own notes plays the same either way. If the plug-in produces more than 64 events in one period the extra ones are dropped and counted
+in <code>oop.get_state</code>'s <code>output_events_dropped</code>, rather than silently discarded. A plug-in that misses a period -
+its process ran late - is not silenced for good: the period that could not be sent is skipped, and the instance carries on as soon as
+the plug-in answers again. During an export Zene waits for the isolated instances between periods, so the rendered file is at full
+rate rather than full of the silence of periods the plug-in had not answered yet.</p>
+
+<p><b>After a plug-in in a separate process crashes.</b> The instance goes silent - never the project. Zene does not restart it on
+its own: auto-restart is how a plug-in that crashes on every block becomes a storm of processes. The slot stays silent, the submenu
+says <em>Hosting: client-exited</em>, and <code>oop.get_state</code> reports the device as <code>client-exited</code> with the
+client process's last exit code. <em>Restart its process</em> (<code>oop.restart</code>) then brings up a fresh process and hands it
+the instance's saved state, so the plug-in comes back with the settings it had, not with its defaults. After three crashes of the
+same client executable in one session, the separate-process mode is refused for that executable - the submenu and
+<code>oop.set_mode</code> say so, quoting the count and the last exit code - and <code>oop.reset_crashes</code> is what lifts the
+refusal. The in-process mode is never blocked by it; the instance runs in Zene's own process again as soon as you choose
+<em>Run in a separate process</em> off. While an instance is isolated, its knobs and automation still write the values the plug-in
+receives: Zene keeps its own copy of the plug-in for the editor, the parameter list and the state chunks, and hands every value to the
+client before the period that carries it. A value the plug-in changes on its own is visible in the plug-in's own editor; it is not
+pushed back into the knobs, so a knob shows the value you set rather than a value the client reported.</p>
+
 <p><b>Plug-in windows on a Wayland desktop (KDE, GNOME).</b> On Linux a VST3 or CLAP plug-in's own editor can only be placed inside an X11
 window. So on a Wayland desktop Zene Studio runs through XWayland, the X11 layer KDE and GNOME provide, and editors open
 there as they do on an X11 desktop. Zene chooses this when it starts and prints one line about it in the terminal. To

@@ -34,8 +34,12 @@ SET(LMMS_VST3_HOST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Vst3Effect")
 
 SET(LMMS_VST3_INSTRUMENT_SOURCES
 	Vst3Instrument.cpp
+	Vst3InstrumentIsolation.cpp
 	Vst3InstrumentView.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3BusMap.cpp
+	# Q050-265.1: the client half of an isolated instance (one process per plug-in).
+	${LMMS_VST3_HOST_DIR}/Vst3ClientHost.cpp
+	${LMMS_VST3_HOST_DIR}/Vst3ClientHostExport.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3Host.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3HostParameters.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3HostReports.cpp
@@ -44,6 +48,12 @@ SET(LMMS_VST3_INSTRUMENT_SOURCES
 	${LMMS_VST3_HOST_DIR}/Vst3MidiMapping.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3Parameter.cpp
 	${LMMS_VST3_HOST_DIR}/Vst3SubPluginFeatures.cpp
+	# Q050-265.1 round 3: the link's segments come from SharedMemory, and this
+	# module must carry that definition itself - a host that does not export it
+	# (the integration test's binary did not) left the module with an undefined
+	# symbol the moment an instance started a client. The client executable
+	# carries it for the same reason.
+	${CMAKE_SOURCE_DIR}/src/common/SharedMemory.cpp
 )
 
 # Vst3Parameter.h is moc'ed by both VST3 plug-in targets; each module carries
