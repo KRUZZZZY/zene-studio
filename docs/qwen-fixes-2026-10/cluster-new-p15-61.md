@@ -50,3 +50,13 @@ Gate: `feature_check.py` could not produce its table. It aborts with `bunny-guar
 - `EqPeakFilter::calcCoefficents` still has an unreachable-in-practice `m_freq >= nyquist` bypass branch.
 
 Delegation: Haiku built and ran EqFilterTest/EqPeakHandoffTest/EqCurveTest for RED, GREEN and the 4b revert/re-apply sequence; I verified the logs and the `git diff --stat` myself. I wrote the fix and tests.
+
+## Self-check
+
+`submit_check.py` (`logs/submit-check.log`, EXIT=1 before this section was added): commits, clean tree, report and test-scope rows PASS. The remaining FAIL is `gates (feature_check.py)`, which cannot run here: it aborts in its own baseline checkout with `bunny-guard: ... git checkout -q --detach ... is not allowed` (`logs/feature-check.log`, EXIT=1). I did not work around the guard, so no gate table was produced.
+
+- **Regression test fails with the change reverted and passes with it:** yes. With `plugins/Eq/EqFilter.h` reverted (`git apply -R fix.patch`) EqFilterTest EXIT=8, `Totals: 7 passed, 9 failed` (`logs/test-4b-red.log`); with the fix re-applied EqFilterTest, EqPeakHandoffTest and EqCurveTest EXIT=0, 3/3 passed (`logs/test-4b-green.log`). An earlier run with only the new slots (old tests unchanged) gave `Totals: 13 passed, 3 failed` (`logs/test-red.log`).
+- **Deterministic:** yes. No clock, sleep, thread or random input. It uses fixed sample rates (8000-192000 Hz), fixed requested cutoffs (1e6, +/-inf, NaN, 0, -50) and a `CountingFilter` test subclass that counts `calcCoefficents()` calls and exposes `m_freq`.
+- **Fix at the cause and complete:** the cause is the shared `EqFilter::clampFrequency` (`plugins/Eq/EqFilter.h:158-171`). Every path that stores `m_freq` goes through it: `setSampleRate`, `setFrequency`, `setParameters` (base) and the `EqPeakFilter::setParameters` override; the only filters are LP12, HP12, low shelf, high shelf and peak, all in this header, and the tests cover all five. `EqEffect.cpp` only calls these setters. `EqLinkwitzRiley` uses `StereoLinkwitzRiley::setCoeffs`, which already clamps with `nextafter` (`include/BasicFilters.h:78-83`) and is untouched.
+- **No collateral damage:** no saved-data or project format change; `m_requestedFreq` still stores the unclamped request. Only cutoffs below 1 Hz or above 0.499*fs change (outside the Eq plugin's control range). The clamp is the same cost per call and does not allocate, lock or log, so the audio thread is unaffected; the "changed" checks still prevent per-frame recomputation (`clampedFrequencyDoesNotRecalculateEveryFrame`).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable, the verdict is FIXED.
