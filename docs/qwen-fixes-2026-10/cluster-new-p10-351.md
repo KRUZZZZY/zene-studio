@@ -119,12 +119,18 @@ computes.
 
 ## Limitations
 
-- `feature_check.py` cannot finish in this session: it needs a code-only checkout of the base commit and a cache
-  JSON under `~/.local/share/zene-bunny-fix/qwen/gate-baselines/`, which is mounted read-only here
-  (`touch .../gate-baselines/.writetest` → `Read-only file system`), and the lane guard refuses the
-  `git ... checkout --detach` it would perform (`bunny-guard: ... is not allowed in a Bunny lane`). Both are in
-  `gates-1.log`. Its eight gates were therefore run directly (table above); none reports a new item in a file this
-  branch changed.
+- `feature_check.py` cannot finish in this session, and the pre-submit check's `gates` row is the one FAIL it
+  leaves (`submit-check-1.log`: 4 PASS, `FAIL gates (feature_check.py)`). The wrapper computes a baseline listing by
+  checking the base commit out in `~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree` and caching a JSON beside
+  it. That whole tree is mounted read-only for this session -
+  `mount` shows `... on /home/kruzzzzy/.local/share/zene-bunny-fix type btrfs (ro,...)`, `touch
+  ~/.local/share/zene-bunny-fix/qwen/.writetest` → `Read-only file system` - and the lane guard refuses the
+  checkout it would run first: `bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach
+  3f0657056d...' is not allowed in a Bunny lane`. `feature_check.py` therefore exits 1 with
+  `CalledProcessError: ... returned non-zero exit status 97` (`gates-1.log`). No lane can supply that cache, and
+  rebuilding the wrapper elsewhere would be re-anchoring a gate, so it was not done. The eight gates it wraps were
+  run directly instead (table above): all exit 0, and neither ratchet lists a file this branch changed
+  (`gate-complexity-2.log` names no `SampleEditorDialog` line; `gate-file-length.log` reports `PASS`).
 - The complexity gate needs `lizard`, which is not installed on this box and cannot be installed into the system
   Python (PEP 668). It was installed into a scratch virtualenv under `$TMPDIR` (`venv-lizard.log`: `Successfully
   installed lizard-1.26.1`) and that venv's `python3` was put first on `PATH` for the one gate run; the gate script
@@ -162,3 +168,9 @@ computes.
 - **This verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE**, so the code-or-contract evidence item does not
   apply; the decision's evidence is in "Evidence in the product files" above, and the observed RED failure is the
   reproduction (the wrapped endpoint collapsed the selection to `[0, 4410)`).
+- **Completion check (`submit_check.py new-p10-351`, `submit-check-1.log`, EXIT 1).** PASS on commits, working
+  tree, report and changed tests. The single FAIL is the `gates (feature_check.py)` row, and its cause is the
+  read-only `~/.local/share/zene-bunny-fix` mount plus the lane guard's refusal of the baseline checkout, both
+  quoted with their commands in "Limitations". Every gate that row wraps was run in this session and exited 0
+  (`gates-manual-summary.log`), with the ratchet logs checked for new items in the two files this branch changed.
+  Nothing in the product code, the test or the registration is outstanding.
