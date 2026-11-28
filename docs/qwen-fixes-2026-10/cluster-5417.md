@@ -49,3 +49,13 @@ This is a tooling refusal, not a gate failure. I did not work around it. No prod
 ## Other findings
 
 None.
+
+## Round 2
+
+Review point: the round-1 manifest named `23cd3568d9`, the merge base, which is not a commit of this branch's own work. The manifest now names a commit made on this branch (`c12dca9269`). No product file differs between `23cd3568d9` and it (the branch's two commits touch only this report).
+
+Rerun this round (logs in `5417.r2/logs`):
+- `cmake --build build --target zene FreezeRegionRepairTest FrozenTakeRoundTwoTest -j4 > build-1.log 2>&1` EXIT=0
+- `cd build/tests && ctest -R "FreezeRegionRepair|FrozenTakeRoundTwo" --output-on-failure > test-1.log 2>&1` EXIT=0 (2/2 passed)
+- `ctest -V -R FreezeRegionRepair > test-1-verbose.log 2>&1` EXIT=0: `PASS : FreezeRegionRepairTest::takeFramesMatchTheRenderedRegionAtBothEnds()`
+- `python3 .../feature_check.py <worktree> > gates-1.log 2>&1` EXIT=1: same refusal as round 1 (bunny-guard blocks the baseline `git checkout --detach 23cd3568d9...`). Not worked around; the gates have not run, so BLOCKED for that step only. No product code changed.
