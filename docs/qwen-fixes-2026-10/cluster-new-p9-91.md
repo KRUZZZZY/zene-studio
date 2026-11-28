@@ -8,7 +8,7 @@ The defect was **real**, and on this branch it is **already fixed at the cause**
 `src/core/ControlStructuralSupport.cpp`. The fix landed in `d3a5b4b89f` ("fix(rework 51e7da51f): a redo
 after a refused undo removes nothing", 2026-10-08), which is an ancestor of this branch's HEAD
 (`git merge-base --is-ancestor d3a5b4b89f HEAD` -> EXIT=0, `logs/commands.log`; the branch was cut from
-`23cd3568d9` and its last commit is `71ebb457e`). This session changed **no product code**; it added the
+`23cd3568d9`). This session changed **no product code**; it added the
 regression test that pins the fix (the existing test, as it stands after new-p14-82, no longer reaches the
 product's redo - see below).
 
