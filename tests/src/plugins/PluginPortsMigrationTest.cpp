@@ -7223,11 +7223,6 @@ void PluginPortsMigrationTest::frequencyShifterSampleRateDropKeepsDelayIndicesIn
 
 void PluginPortsMigrationTest::frequencyShifterSampleRateChangeClearsToneState()
 {
-	if (!testHostCanLoadPluginModules())
-	{
-		QSKIP(PluginModuleHostSkipMessage);
-	}
-
 	auto library = std::make_unique<QLibrary>(QString::fromUtf8(PART_C_MIGRATED_frequencyshifter));
 	library->setLoadHints(QLibrary::PreventUnloadHint);
 	QVERIFY2(library->load(), qPrintable(library->errorString()));
