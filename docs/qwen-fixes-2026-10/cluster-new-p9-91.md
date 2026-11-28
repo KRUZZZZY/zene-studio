@@ -97,8 +97,9 @@ Worktree `kads-new-p9-91`, logs in `~/.config/kads/zene/state/runs/new-p9-91.r1/
    `test-6-final.log`: `100% tests passed out of 5` - ReversibilityUndoDeviceTest, UndoHonestyTest,
    DeviceMovesUndoTest, ScriptDawBindingTest, ScriptDawRemovalUndoTest.
 
-   The first green run of the class alone was `logs/test-1.log` (EXIT 0) and the first family run
-   `logs/test-5-family.log` (TEST_EXIT=0, four tests without DeviceMovesUndoTest).
+   The first green run of the class alone was `logs/test-1.log` (`100% tests passed out of 1`; the run's shell
+   reported EXIT=0) and the first family run `logs/test-5-family.log` (TEST_EXIT=0, four tests without
+   DeviceMovesUndoTest).
 
 3. `DeviceMovesUndoTest` first failed with `'the amplifier fixture must be built'` (missing plugin module
    in this build tree, as other lanes recorded). Building the fixtures fixed it, and the whole family then
