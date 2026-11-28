@@ -135,8 +135,8 @@ pub const DUMMY_DEVICE: &str = "Dummy (no sound output)";
 
 impl Sandbox {
     pub fn create(root: &Path) -> io::Result<Sandbox> {
-        let (home, cfg_home, data_home, workspace) = (root.join("home"), root.join("home/config"), root.join("home/data"), root.join("workspace"));
-        for d in [&home, &cfg_home, &data_home, &workspace] {
+        let (home, cfg_home, data_home, workspace, tmp) = (root.join("home"), root.join("home/config"), root.join("home/data"), root.join("workspace"), root.join("tmp"));
+        for d in [&home, &cfg_home, &data_home, &workspace, &tmp] {
             std::fs::create_dir_all(d)?;
         }
         let config = root.join("zenerc.xml");
@@ -148,6 +148,8 @@ impl Sandbox {
             ("XDG_DATA_HOME".to_string(), s(&data_home)),
             ("QT_QPA_PLATFORM".to_string(), "offscreen".to_string()),
             ("LMMS_STEM_OFFLINE".to_string(), "1".to_string()),
+            // The engine's temporary files (waveform handles, renders' scratch) stay in the sandbox.
+            ("TMPDIR".to_string(), s(&tmp)),
         ];
         Ok(Sandbox { root: root.to_path_buf(), config, workspace, env })
     }

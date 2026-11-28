@@ -63,6 +63,8 @@ mod transport_tests;
 mod real_sync_tests;
 #[cfg(all(test, unix))]
 mod real_transport_tests;
+#[cfg(all(test, unix))]
+mod real_arrange_tests;
 
 use std::time::Duration;
 
@@ -190,8 +192,33 @@ fn init() -> App {
             }
         }
     }
+    // `--settle-ms N` (headless snapshots of an engine): follow the engine up to N ms before the
+    // first frame, until nothing is in flight (the project, the library, the waveforms on screen).
+    if let Some(ms) = arg(&args, "--settle-ms").and_then(|v| v.parse::<u64>().ok()) {
+        settle(&mut app, std::time::Duration::from_millis(ms));
+    }
     app.sync_live();
     app
+}
+
+/// Follow the engine (bounded) until it is idle: for `--snap` on a real engine.
+fn settle(app: &mut App, limit: std::time::Duration) {
+    let t0 = std::time::Instant::now();
+    let mut quiet = 0;
+    while t0.elapsed() < limit && quiet < 5 {
+        let now = t0.elapsed().as_secs_f64();
+        app.engine.advance(now, &app.project);
+        app.follow_link();
+        if app.lib_on() && app.search.text != app.lib_filter.text {
+            app.run(Command::LibQuery);
+        }
+        if app.engine.real_waves() {
+            let wants = visible_audio(app);
+            app.engine.want_waves(&wants);
+        }
+        quiet = if app.engine.idle() { quiet + 1 } else { 0 };
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 fn setup(s: &mut App, waker: Waker) {

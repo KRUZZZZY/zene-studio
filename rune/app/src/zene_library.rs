@@ -191,6 +191,11 @@ impl LibraryLink {
         self.view.version += 1;
     }
 
+    /// Row art requests in flight, queued or waiting for a retry.
+    pub fn art_pending(&self) -> usize {
+        self.art_in_flight + self.art_queue.len() + self.art_retry.len()
+    }
+
     pub fn take_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.messages)
     }

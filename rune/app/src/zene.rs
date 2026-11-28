@@ -683,6 +683,10 @@ impl Engine for ZeneEngine {
         true
     }
 
+    fn idle(&self) -> bool {
+        !self.busy() && !self.library.view.loading && self.waves.in_flight() == 0 && self.library.art_pending() == 0
+    }
+
     fn library(&self) -> Option<&crate::library::LibView> {
         Some(&self.library.view)
     }

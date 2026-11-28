@@ -150,6 +150,10 @@ pub trait Engine {
     fn waves_version(&self) -> u64 {
         0
     }
+    /// Nothing is in flight: no edit unanswered, no read, no library page or waveform requested.
+    fn idle(&self) -> bool {
+        true
+    }
     /// This engine draws real waveforms (a clip without one shows a placeholder, never demo art).
     fn real_waves(&self) -> bool {
         false

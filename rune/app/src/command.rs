@@ -54,6 +54,8 @@ pub enum Command {
     // the engine's library (Q050-509)
     /// Search again with the current text and filters.
     LibQuery,
+    /// Type this into the search field and search (scripts).
+    LibSearch(String),
     LibKind(Option<crate::library::LibKind>),
     LibTag(Option<String>),
     LibRoot(Option<String>),
@@ -318,6 +320,14 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "note.remove" => C::RemoveNote { clip: n(0)? as u32, note: n(1)? as u32 },
         "note.velocity_set" => C::SetVelocity { clip: n(0)? as u32, note: n(1)? as u32, vel: n(2)? as u8 },
         "window.note_editor_set" => C::OpenPianoRoll(n(0)? as u32),
+        "browser.search" => C::LibSearch(rest.trim().to_string()),
+        "browser.kind" => C::LibKind(match rest.trim() {
+            "instruments" => Some(crate::library::LibKind::Instrument),
+            "audio" => Some(crate::library::LibKind::Audio),
+            "midi" => Some(crate::library::LibKind::Midi),
+            "presets" => Some(crate::library::LibKind::Preset),
+            _ => None,
+        }),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
 }
@@ -560,6 +570,10 @@ impl App {
                 self.lib_filter.text = self.search.text.clone();
                 let f = self.lib_filter.clone();
                 self.engine.library_query(&f);
+            }
+            C::LibSearch(text) => {
+                self.search = rune::TextEdit::new(text);
+                self.run(C::LibQuery);
             }
             C::LibKind(k) => {
                 self.lib_filter.kind = k;

@@ -140,6 +140,10 @@ impl WaveCache {
     pub fn clear_failure(&mut self, clip: &str) {
         self.failed.remove(clip);
     }
+    /// Requests in flight or waiting for a retry.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.len() + self.retry.len()
+    }
     pub fn floats(&self) -> usize {
         self.floats
     }
