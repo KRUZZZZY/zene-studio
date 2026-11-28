@@ -63,3 +63,18 @@ diff, the exit codes and the logs' tail myself. DeepSeek not used.
 ## Other findings
 - `tests/fork-sources.txt` / `feature_check.py` baseline checkout is refused by the lane guard, so the gate
   cannot run in this lane.
+
+## Self-check
+- **Fails reverted, passes fixed:** reverted (`git apply -R fix.patch`, product files only) test-red-2.log EXIT=8
+  (1.125 vs 0.125); with the fix test-green-3.log EXIT=0 (3/3) and test-green-2.log EXIT=0 (5/5).
+- **Deterministic:** no clock, sleep or thread. Seams: `NotePlayHandle::setOffset(2 * framesPerPeriod)` for the
+  not-yet-started note, `mute()` after the render for the muted note, `fillOwnBuffer` values 0.125/0.5/0.5, and a
+  direct `RackZoneFeed(&rack).run(...)` call on a hand-built handle list.
+- **Cause and complete:** the missing `sounding` gate is in `addNote` (`src/core/RackZoneFeed.cpp:124-125`), its only
+  caller is `renderChain` (line 139); the sibling sample path already had the gate (line 122);
+  `releaseClaimed`, `chainsUsed`, `run()`'s return value are unchanged.
+- **No collateral damage:** nothing saved or loaded changes (no schema, command, undo or limit added); sounding
+  notes behave as before, as the unchanged `claimedNotesAreSummedPerChain...` slot shows (test-green-2.log).
+- **Verdict is FIXED**, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+- **Gate not run:** `feature_check.py` is refused by the lane guard (see Commands); submit_check's own gate item
+  fails for the same reason.
