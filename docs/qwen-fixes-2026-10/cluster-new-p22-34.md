@@ -128,8 +128,12 @@ moved to its own file (row 16 above). The gate was not weakened or re-anchored.
 ## Self-check
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-34`
-(`submit-1.log` reported the three pre-commit items - no commit yet, dirty tree, tests uncommitted -
-and five ASK items; `submit-2.log` is the run after the commit.)
+- `submit-1.log` reported the three pre-commit items (no commit yet, dirty tree, tests uncommitted) and
+  five ASK items;
+- `submit-2.log`, after the fix commit: every check PASS, `RESULT: PASS - submit`, with a sixth ASK about
+  the sibling commands of the changed file;
+- `submit-3.log`, after that answer was added (this commit): every check PASS, `RESULT: PASS - submit`,
+  EXIT=0, and none of the ASK items left unanswered below.
 
 **? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
 Rows 17-23: fix reverted (`REVERSE_EXIT=0`), rebuilt (`build-7-newtest-red.log`, EXIT=0),
