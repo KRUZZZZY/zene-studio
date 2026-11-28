@@ -51,6 +51,13 @@ public:
 	void setValue(float value);
 	void setLabel(const QString& label);
 
+#ifdef LMMS_TESTING
+	//! The text the field paints (the value, or its text-for-value). The regression for the unsafe
+	//! int cast in cluster new-p16-99 reads it: a value the field cannot show must be drawn as the
+	//! no-number text, not cast to int. Compiled out of a build without tests.
+	QString displayTextForTest() const { return m_display; }
+#endif
+
 	void addTextForValue( int value, const QString& text )
 	{
 		m_textForValue[value] = text;
