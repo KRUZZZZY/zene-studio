@@ -4,7 +4,7 @@ ALREADY-FIXED
 
 Branch `bugs/qwen-new-p23-18`. The defect described by the finding is real in the base code, but this branch already
 carries the fix: commit `1794ab5d15` (cluster new-p23-22, "place a recovered take only when its clip holds the file")
-is an ancestor of HEAD. No product file is changed by this job; the report is the only commit.
+is an ancestor of HEAD. No product file is changed by this job; this report is the only changed file.
 
 ## Finding
 
