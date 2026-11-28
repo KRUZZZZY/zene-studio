@@ -83,6 +83,25 @@ private slots:
 		QCOMPARE(params.getAmountModel().value(), 1.0f);
 	}
 
+	// graphModel range: a partially set amount is an enabled amount, so a click turns it
+	// full instead of dropping the user's value to zero (BUG new-p21-151).
+	void leftClickTurnsPartialAmountOnFully()
+	{
+		EnvelopeAndLfoParameters params(0.0f, nullptr);
+		EnvelopeGraph graph(nullptr);
+		graph.setModel(&params);
+		graph.resize(100, 100);
+		graph.show();
+
+		params.getAmountModel().setValue(0.5f);
+		QTest::mouseClick(&graph, Qt::LeftButton);
+		QCOMPARE(params.getAmountModel().value(), 1.0f);
+
+		// Full is the enabled state, so the next click switches the envelope off again.
+		QTest::mouseClick(&graph, Qt::LeftButton);
+		QCOMPARE(params.getAmountModel().value(), 0.0f);
+	}
+
 	// graphModel::convolve: every centre offset, negative ones included, lands inside the samples.
 	void convolveZeroOffsetKeepsSamples()
 	{

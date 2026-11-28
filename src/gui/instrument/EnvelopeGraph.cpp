@@ -251,7 +251,12 @@ void EnvelopeGraph::toggleAmountModel()
 	auto* params = castModel<EnvelopeAndLfoParameters>();
 	auto& amountModel = params->getAmountModel();
 
-	amountModel.setValue(amountModel.value() == 0.0f ? 1.0f : 0.0f);
+	// The amount is bipolar: a negative value inverts the envelope, so a click switches it
+	// off instead of turning it into a full positive amount (BUG new-p11-96). Every other
+	// amount below full is switched on at full, so a partially set amount is not lost
+	// (BUG new-p21-151).
+	const float value = amountModel.value();
+	amountModel.setValue(value < 0.0f || value >= 1.0f ? 0.0f : 1.0f);
 }
 
 } // namespace gui
