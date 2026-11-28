@@ -38,3 +38,10 @@ had a `spanEnd` that wrapped to a negative tick.
 - `SampleClip::setStartTimeOffset` (`src/core/SampleClip.cpp:603`) converts ticks to an int frame count without a range check (noted by `ClipConsolidateTest.cpp:414`).
 
 Delegation: Haiku was started once to build and run W3EngineTest; it stopped while the build was still running, so I finished the build and test runs myself.
+
+### ASK answers
+- Red/green: with the fix reverted ctest EXIT=8 (both new tests FAIL, values above); with it EXIT=0 (test-red-2.log, test-green-3.log).
+- Deterministic: the tests inject fixed tick values (`TimePos(0)`, `INT_MAX` offset, a start at `INT_MAX - 5 - length`) and read pure functions of the clip; no timers, sleeps or threads.
+- Complete: every tick add/sub in `ClipPreFades.cpp` was widened (origin, endFrame, window `from`, spanStart, spanEnd); `leadTicks`/`tailTicks` only clamp bounded values. Callers of `prefades::*` (SampleTrack scheduling, SamplePlayHandle) take the same `TimePos`/`SampleWindow` types, unchanged. Siblings in `Clip.h` are listed under Other findings.
+- Collateral: results for in-range values are identical (same arithmetic, wider type); the existing W3EngineTest, ClipOffsetFade, ClipOffsetFadePair, ClipFadesRender and SampleClipWindowRemainder tests pass. No saved-data format or limit changed.
+- Verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE reference is needed.
