@@ -502,7 +502,8 @@ mod unix {
         r.settle();
         assert_eq!(r.st.stats.clip_list_reads, lists, "no clip list was reread: {:#?}", r.st.stats);
         assert_eq!(r.st.stats.structural_from_changes, 1);
-        assert_eq!(r.st.stats.echoes_skipped, 1, "its own event, already applied, was skipped");
+        // Its own event carries the same report: whichever came first applied it, once.
+        assert_eq!(r.st.stats.echoes_skipped + r.st.stats.overlays_retired_by_echo, 1, "{:#?}", r.st.stats);
     }
 
     #[test]
