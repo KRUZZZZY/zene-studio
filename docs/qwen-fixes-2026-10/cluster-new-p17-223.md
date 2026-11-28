@@ -133,6 +133,7 @@ Delegation: Sonnet moved the two new-p15-253 tests into `AudioBusConstructionTes
   - The audio thread gains no allocation, lock, wait or log: only the lock-free allocator alloc/free and the same CAS loop.
   - No control command was added.
   - The two moved tests keep their bodies unchanged and still run.
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED. The RED run with the product change reverted (`L/test-10.log`, EXIT=8) shows the bug on the unfixed code. There, `addPlayHandle` returned true for a handle whose bus add was dropped.
 - **No test skip.** The new test and the moved tests contain no `QSKIP` or `QEXPECT_FAIL`.
 - **Gates.** `feature_check.py` gave EXIT=0, and all 8 rows PASS (`L/gates-3.log`).
 - **State sequence** (the `AudioEngine*` change), driven by `AudioBusPlayHandleQueueTest::realtimeAddRefusedByFullBusQueueIsNotStaged`, in this order:
