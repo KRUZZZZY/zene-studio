@@ -356,6 +356,8 @@ set(LMMS_TESTS
 	# running an empty list on exactly the route the socket must be unlinked by).
 	# Q050-518: deferred command replies - invoke() blocks, invokeDeferred() delivers later, mutating/nested finish now.
 	src/core/ControlDeferredTest.cpp
+	# Q050-519: the sub-tick play-head position stays inside its tick whatever the lock-free inputs are.
+	src/core/ControlTransportFrameTest.cpp
 	src/core/ControlShutdownHookTest.cpp
 	# ControlServer's per-activation drain bound: one readable activation of a
 	# client's socket consumes at most ControlServer::DrainBytesPerActivation (+ slack).
