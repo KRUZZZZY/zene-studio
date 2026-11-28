@@ -6266,5 +6266,6 @@ src/core/CMakeLists.txt	Q050-523 (2026-11-28): registers core/ControlCommandsSam
 tests/CMakeLists.txt	Q050-523 (2026-11-28): registers src/core/WaveformPeaksTest.cpp and the ControlSamplePeaks socket test (RUN_SERIAL: it asserts latencies).
 include/ControlRegistryGroups.h	Q050-523 (2026-11-28): declares registerSampleWaveformCommands (sample.peaks / read / release). One declaration and its comment; no existing declaration, group or id changes.
 src/core/ControlRegistryRegistrations.cpp	Q050-523 (2026-11-28): one call to registerSampleWaveformCommands beside registerSampleStereoCommands. Registration only; no existing call, order or id changes.
+docs/KNOWN-LIMITATIONS.md	Q050-523 (2026-11-28): appends the section on what the waveform lane (sample.peaks / read / release) leaves open.
 README.md	Q050-523 (2026-11-28): the command-count canary 944 -> 947 ids (sample.peaks, sample.read, sample.release).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Q050-523 (2026-11-28): the A16 histogram block re-taken (+3 not_mutating rows) with its one-line note.

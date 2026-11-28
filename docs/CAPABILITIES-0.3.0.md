@@ -485,6 +485,14 @@ waveform peaks from a cache (the waveform peak cache); `browser.roots` lists wha
 (`BrowserCatalogTest`, `tests/src/core/BrowserCatalogTest.cpp`). **Bound:** tag edits are a real
 inverse in A16 terms, but the store is per user, not per project, so tags do not travel with a project.
 
+**Q050-523 (Rune E7), the waveform lane:** beside `browser.peaks` (whole file, at most 2,048 buckets, JSON),
+`sample.peaks` answers min/max per bucket (1..8192) for any SOURCE frame range of a clip's buffer or a file,
+with the clip-to-source mapping; `sample.read` returns the float32 samples of a range; both carry their
+payload as JSON, base64 or a handle file (`sample.release`). Wide ranges come from a peak pyramid built once
+on a worker (`task.list` kind `waveform_pyramid`). A 10 minute file zoomed to 100 ms answers in one round
+trip at p95 0.22 ms (`ControlSamplePeaks`, `WaveformPeaksTest`). Layout, bounds and measurements:
+`docs/WAVEFORM-LANE.md`.
+
 ### 3.11 Scripting (Lua)
 
 `script.list` (the scripts this build ships under `data/scripts`), `script.run` (run a Lua script in

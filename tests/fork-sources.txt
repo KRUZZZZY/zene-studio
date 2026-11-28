@@ -4272,3 +4272,4 @@ src/core/WaveformPeaks.cpp
 src/core/WaveformPyramids.cpp
 tests/control-sample-peaks.py
 tests/control_sample_peaks_lib.py
+docs/WAVEFORM-LANE.md
