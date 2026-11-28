@@ -104,7 +104,13 @@ under `build/feature-check/`:
 - `doc-figures.log`: "RESULT: PASS"
 
 The abort happens before `base_listings` returns, so the complexity and file-length rows were never
-evaluated in this session.
+evaluated in this session. Run directly in this worktree (`ratchet-*.log`):
+
+- `bash tests/file-length-gate.sh --check`: `PASS (check mode: no regressions; baseline not written)`,
+  `EXIT=0` - no new file over 500 lines, this report included.
+- `bash tests/complexity-gate.sh --check`: `complexity-gate: lizard is not installed - run: pip
+  install lizard`, `EXIT=2` - lizard is absent from this jail, so the complexity ratchet could not be
+  evaluated here. This branch adds no function, so no new complexity item can come from it.
 
 ## Completion check
 
