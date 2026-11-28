@@ -162,6 +162,41 @@ private slots:
 			ModulationLayer::MaxModulators);
 	}
 
+	//! Every successful edit of the modulation layer dirties the project, so closing without a
+	//! manual save prompts instead of losing the modulation (new-p8-45). Each step starts from a
+	//! clean project and must leave it modified; a refused edit must leave it clean.
+	void everyModulatorEditMarksTheProjectModified()
+	{
+		Song* const song = Engine::getSong();
+		const auto clean = [song]() { song->noteProjectSaved(song->projectFileName()); };
+		const auto step = [&clean, song](const QString& command, const QJsonObject& args) {
+			clean();
+			QVERIFY2(!song->isModified(), "could not mark the project clean");
+			const ControlResult result = run(command, args);
+			QVERIFY2(result.ok, qPrintable(command + QStringLiteral(": ") + result.errorMessage));
+			QVERIFY2(song->isModified(), qPrintable(command + QStringLiteral(" left the project clean")));
+		};
+
+		step(QStringLiteral("modulator.create"), {{QStringLiteral("name"), QStringLiteral("Dirty")}});
+		const QString id = QStringLiteral("modulator-0");
+		step(QStringLiteral("modulator.rate_set"), {{QStringLiteral("modulator"), id}, {QStringLiteral("rate"), 2.0}});
+		step(QStringLiteral("modulator.target_set"), targetArgs(id, "Gain", 0.25));
+		step(QStringLiteral("modulator.depth_set"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}, {QStringLiteral("depth"), 0.5}});
+		step(QStringLiteral("modulator.per_sample_set"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}, {QStringLiteral("per_sample"), true}});
+		step(QStringLiteral("modulator.target_remove"),
+			{{QStringLiteral("modulator"), id}, {QStringLiteral("target"), 0}});
+		step(QStringLiteral("modulator.remove"), {{QStringLiteral("modulator"), id}});
+
+		// A refused edit changes nothing, so it must not dirty the project.
+		clean();
+		const ControlResult refused = run(QStringLiteral("modulator.remove"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-9")}});
+		QVERIFY(!refused.ok);
+		QVERIFY(!song->isModified());
+	}
+
 	//! THE LOAD-BEARING CASE: create, bind, drive a block, undo - twice, so a
 	//! re-bind after the undo is proven to work as well.
 	void bindDriveUndoAndRebind()

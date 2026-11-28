@@ -46,6 +46,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
+#include "Engine.h"
 #include "Song.h"
 
 namespace lmms
@@ -66,6 +67,7 @@ const QString kGroup = QStringLiteral("modulator");
  */
 void recordRouteRemoval(int modulator, int route, const ModulationRoute& captured)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[modulator, route, captured]() {
 			editModulationLayer([modulator, route, captured](ModulationLayer& layer, ModulationRuntime&) {
@@ -83,6 +85,7 @@ void recordRouteRemoval(int modulator, int route, const ModulationRoute& capture
 //! so a later bind cannot make the undo eat a route nobody asked about.
 void recordRouteCreation(int modulator, int route, const ModulationRoute& created)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[modulator, route]() {
 			editModulationLayer([modulator, route](ModulationLayer& layer, ModulationRuntime&) {
@@ -100,6 +103,7 @@ void recordRouteCreation(int modulator, int route, const ModulationRoute& create
 //! what makes a depth change not a move of the parameter.
 void recordDepth(int modulator, int route, float previous, float written)
 {
+	Engine::getSong()->setModified();
 	addUndoStep(
 		[modulator, route, previous]() {
 			editModulationLayer([modulator, route, previous](ModulationLayer& layer, ModulationRuntime&) {
@@ -116,6 +120,7 @@ void recordDepth(int modulator, int route, float previous, float written)
 //! The per-sample switch. Like a depth, it never re-reads the route's base.
 void recordPerSample(int modulator, int route, bool written)
 {
+	Engine::getSong()->setModified();
 	const auto write = [modulator, route](bool perSample) {
 		editModulationLayer([modulator, route, perSample](ModulationLayer& layer, ModulationRuntime&) {
 			layer.setPerSample(modulator, route, perSample);
