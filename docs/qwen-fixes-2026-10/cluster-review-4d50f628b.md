@@ -100,6 +100,14 @@ to judge.
 - Registration: no new or changed product files, so nothing to register.
 - Gates: feature_check.py is blocked by the lane guard (see above), with EXIT=1 recorded verbatim.
 - `git status` clean after the commit.
+- Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> review-4d50f628b > logs/submit-1.log 2>&1`
+  -> `EXIT=1`. Every row passes except `FAIL gates (feature_check.py)`, and that row fails only
+  because of the bunny-guard refusal quoted under Gates. I cannot clear it from this lane without
+  getting around the guard, which I am not allowed to do. That one item is BLOCKED on the tooling.
+  The "?" items are answered in the bullets above: red/green exit codes 8/0; deterministic because
+  it uses pure model state (`m_soloModel`/`m_muteModel` on a fixed five-channel graph), with no
+  clock, sleep or thread; cause and siblings checked; no collateral damage because no code
+  changes; ALREADY-FIXED evidence at `src/core/Mixer.cpp:545-619`.
 
 Delegation: Haiku #1 built and ran MixerRoutingBackwardCompatTest green, then red under the
 mutation patch, then green again, and reverted the patch (I checked test-1/2/3.log myself).
