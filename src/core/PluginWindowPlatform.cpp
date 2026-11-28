@@ -24,9 +24,14 @@
 
 #include "PluginWindowPlatform.h"
 
+#include <cmath>
+
 #include <QGuiApplication>
+#include <QJsonValue>
+#include <QStringList>
 #include <QtGlobal>
 
+#include "UnattendedRun.h"
 #include "lmmsconfig.h"
 
 namespace lmms::pluginwindow
@@ -142,6 +147,129 @@ void setPlatformForTesting(const QString& qtPlatform, const Decision& startup)
 {
 	s_testPlatform = qtPlatform;
 	s_testStartup = startup;
+}
+
+
+QString windowSystemNameFor(const QString& qtPlatform)
+{
+	if (qtPlatform.isEmpty()) { return QStringLiteral("none"); }
+	if (qtPlatform == QLatin1String("xcb")) { return QStringLiteral("x11"); }
+	return qtPlatform;  // "windows", "cocoa", "wayland", "offscreen"... are already the names
+}
+
+
+QString windowSystemName()
+{
+	if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) == nullptr) { return QStringLiteral("none"); }
+	return windowSystemNameFor(QGuiApplication::platformName());
+}
+
+
+namespace
+{
+
+//! A JSON number as a window id: a whole number from 1 up to the largest integer a double holds exactly.
+bool parentFromNumber(double value, quint64* id, QString* error)
+{
+	if (value < 1.0 || value != std::floor(value) || value > 9007199254740991.0)
+	{
+		*error = QStringLiteral("'parent' %1 is not a window id (a positive whole number)").arg(value);
+		return false;
+	}
+	*id = static_cast<quint64>(value);
+	return true;
+}
+
+//! The id after an optional "<window system>:" prefix, which must name @a windowSystem.
+bool stripWindowSystem(QString* text, const QString& windowSystem, QString* error)
+{
+	const int colon = text->indexOf(QLatin1Char(':'));
+	if (colon < 0) { return true; }
+	const QString named = text->left(colon).trimmed().toLower();
+	static const QStringList known{QStringLiteral("x11"), QStringLiteral("windows"), QStringLiteral("cocoa")};
+	if (!known.contains(named))
+	{
+		*error = QStringLiteral("'parent' names an unknown window system '%1' (x11, windows or cocoa)").arg(named);
+		return false;
+	}
+	if (named != windowSystem)
+	{
+		*error = QStringLiteral("'parent' names a %1 window, but this engine's windows are on '%2'").arg(named, windowSystem);
+		return false;
+	}
+	*text = text->mid(colon + 1).trimmed();
+	return true;
+}
+
+} // namespace
+
+
+bool parseParentWindow(const QJsonValue& value, const QString& windowSystem, quint64* id, QString* error)
+{
+	quint64 parsed = 0;
+	if (value.isDouble())
+	{
+		if (!parentFromNumber(value.toDouble(), &parsed, error)) { return false; }
+	}
+	else if (value.isString())
+	{
+		QString text = value.toString().trimmed();
+		if (!stripWindowSystem(&text, windowSystem, error)) { return false; }
+		bool ok = false;
+		const bool hex = text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
+		parsed = hex ? text.mid(2).toULongLong(&ok, 16) : text.toULongLong(&ok, 10);
+		if (!ok || parsed == 0)
+		{
+			*error = QStringLiteral("'parent' \"%1\" is not a window id (a positive decimal or 0x-hexadecimal number, "
+				"optionally after 'x11:')").arg(value.toString());
+			return false;
+		}
+	}
+	else
+	{
+		*error = QStringLiteral("'parent' is a native window id: a positive integer or a string such as \"0x1a00007\"");
+		return false;
+	}
+	if (windowSystem == QLatin1String("x11") && parsed > 0xFFFFFFFFull)
+	{
+		*error = QStringLiteral("'parent' %1 is larger than any X11 window id (32 bits)").arg(parsed);
+		return false;
+	}
+	*id = parsed;
+	return true;
+}
+
+
+bool parentRelationSupported(const QString& windowSystem)
+{
+	return windowSystem == QLatin1String("x11");
+}
+
+
+namespace
+{
+QString s_noEditorsReason;
+}
+
+
+void setNoEditorsReason(const QString& reason)
+{
+	s_noEditorsReason = reason;
+}
+
+
+QString editorUnavailableReason()
+{
+	if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) == nullptr)
+	{
+		return !s_noEditorsReason.isEmpty() ? s_noEditorsReason
+			: QStringLiteral("this process has no Qt GUI application (zene --engine without --editors)");
+	}
+	if (!hasDisplay())
+	{
+		return QStringLiteral("Qt platform '%1' has no display to show a window on").arg(QGuiApplication::platformName());
+	}
+	return editorRefusal();
 }
 
 } // namespace lmms::pluginwindow

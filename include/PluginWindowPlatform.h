@@ -28,6 +28,8 @@
 #include <QByteArray>
 #include <QString>
 
+class QJsonValue;
+
 #include "lmms_export.h"
 
 /*! A hosted plug-in's own editor (VST3 kPlatformTypeX11EmbedWindowID, CLAP CLAP_WINDOW_API_X11) embeds
@@ -85,6 +87,32 @@ LMMS_EXPORT QString editorRefusal();
 /*! Tests only: editorRefusal() answers as if the application ran on @a qtPlatform after @a startup.
  *  An empty @a qtPlatform restores the real platform and decision. */
 LMMS_EXPORT void setPlatformForTesting(const QString& qtPlatform, const Decision& startup);
+
+// ---- Q050-522: editors parented to another process's window, and where editors can open at all ----
+
+//! The window system under Qt platform @a qtPlatform, as the control surface names it: "x11" (xcb), "windows",
+//! "cocoa", else the platform itself ("wayland", "offscreen", ...); "none" for an empty platform. Pure.
+LMMS_EXPORT QString windowSystemNameFor(const QString& qtPlatform);
+
+//! The same for this process: "none" when it has no Qt GUI application (zene --engine without editors).
+LMMS_EXPORT QString windowSystemName();
+
+/*! plugin.editor_open's 'parent', read for an engine whose windows are on @a windowSystem: a positive integer, or a
+ *  string - decimal, "0x" hexadecimal, either one after "<window system>:" ("x11:0x1a00007"). A prefix that is not
+ *  @a windowSystem, zero, a fraction, an id an X11 window cannot have (over 32 bits) and every other value are
+ *  refused with the reason in @a error. Pure. */
+LMMS_EXPORT bool parseParentWindow(const QJsonValue& value, const QString& windowSystem, quint64* id, QString* error);
+
+//! Whether an editor window can be made a transient of another process's window on @a windowSystem: X11 only
+//! (Windows has owned windows but is unverified here; macOS has no cross-process parent window at all). Pure.
+LMMS_EXPORT bool parentRelationSupported(const QString& windowSystem);
+
+//! Why a plug-in editor cannot open a window in this process - no Qt GUI application, no display, or the
+//! platform rule above - or empty when one can. What control.ping's `editors` and plugin.editor_get_state say.
+LMMS_EXPORT QString editorUnavailableReason();
+
+//! Serve mode (EngineServe.cpp) records why it started without editors, for editorUnavailableReason().
+LMMS_EXPORT void setNoEditorsReason(const QString& reason);
 
 } // namespace lmms::pluginwindow
 

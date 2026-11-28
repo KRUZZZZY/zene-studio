@@ -36,6 +36,7 @@
 #include "ControlReversibility.h"
 #include "ControlStructuralSupport.h"
 #include "Engine.h"
+#include "PluginWindowPlatform.h"
 #include "ProjectJournal.h"
 #include "RenderQueue.h"
 #include "Song.h"
@@ -114,6 +115,11 @@ QJsonObject pingResult()
 	result.insert(QStringLiteral("proto"), ControlProtocolVersion);
 	// Q050-517: which interface this process has - "qt" (the application) or "none" (zene --engine).
 	result.insert(QStringLiteral("interface"), isEngineServe() ? QStringLiteral("none") : QStringLiteral("qt"));
+	// Q050-522: whether plugin.editor_open can open a window in this process (zene --engine --editors with a
+	// display can, with no interface of its own), and why not.
+	const QString noEditors = pluginwindow::editorUnavailableReason();
+	result.insert(QStringLiteral("editors"), noEditors.isEmpty());
+	if (!noEditors.isEmpty()) { result.insert(QStringLiteral("editors_reason"), noEditors); }
 	result.insert(QStringLiteral("render_queue_capacity_refusals"),
 		static_cast<double>(RenderQueue::instance().capacityRefusals()));
 	if (!state.ready)
@@ -180,6 +186,8 @@ void registerPingCommand(ControlRegistry& registry)
 		{QStringLiteral("version"), stringProperty()},
 		{QStringLiteral("proto"), integerProperty()},
 		{QStringLiteral("interface"), stringProperty()},
+		{QStringLiteral("editors"), booleanProperty()},
+		{QStringLiteral("editors_reason"), stringProperty()},
 		{QStringLiteral("render_queue_capacity_refusals"), integerProperty()},
 		// present only while engine_ready is false: {code, message}
 		{QStringLiteral("reason"), objectProperty()},

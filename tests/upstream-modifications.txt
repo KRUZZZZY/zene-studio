@@ -6262,3 +6262,4 @@ include/ProjectJournal.h	Q050-520 (2026-11-28): additive - CheckPoint::origin (t
 src/core/CMakeLists.txt	Q050-520 (2026-11-28): registers core/ControlChangeReport.cpp.
 tests/CMakeLists.txt	Q050-520 (2026-11-28): registers src/core/ClipMoveUndoTest.cpp (the clip-move undo regressions).
 tests/CMakeLists.txt	Q050-520 (2026-11-28): registers the ControlChangeReport socket test (reply/event change reports).
+src/core/ControlCommandsControl.cpp	Q050-522: control.ping adds `editors` (whether plugin.editor_open can open a window in this process) and `editors_reason` when it cannot; held by tests/control-plugin-editor-state.py and tests/control-plugin-editor-parent.py.

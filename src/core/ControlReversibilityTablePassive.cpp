@@ -288,6 +288,10 @@ const ReversibilityRow kPassiveRows[] = {
 		"closes the device's own editor window: interface state only",
 		"nothing to reverse: plugin.editor_open opens it again",
 		""),
+	R("plugin.editor_get_state", RC::NotMutating, false,
+		"reads which plug-in editor windows are open and where (interface state) and writes nothing",
+		"no write",
+		""),
 	R("comp.audition", RC::NotMutating, false,
 		"auditioning a lane is MONITORING state on the take-lane model: not serialized, not "
 		"journalled, and the composite it sets aside is untouched",
