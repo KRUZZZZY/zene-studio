@@ -18,8 +18,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-ConvolutionFftwPlanSc
 
 | Command (cwd `build/tests` unless shown) | Log | EXIT |
 | --- | --- | --- |
-| `ctest -R '^ConvolutionFftwPlanScopeTest$' --output-on-failure` (target never built in this lane's tree) | `test-1.log` | 8, `***Not Run` |
-| `cd <worktree> && cmake --build build --target ConvolutionFftwPlanScopeTest -j4` | `build-1.log` | 0 (`[100%] Built target ConvolutionFftwPlanScopeTest`) |
+| `ctest -R '^ConvolutionFftwPlanScopeTest$' --output-on-failure` (target never built in this lane's tree) | `test-1.log` | `***Not Run`, `0% tests passed`; the same scenario re-run with its exit captured is `test-6-not-run.log`, EXIT 8 |
+| `cd <worktree> && cmake --build build --target ConvolutionFftwPlanScopeTest -j4` | `build-1.log` | `[100%] Built target ConvolutionFftwPlanScopeTest`, no error line; the same command re-run with its exit captured is `build-5-record.log`, EXIT 0 |
 | `ctest -R '^ConvolutionFftwPlanScopeTest$' --output-on-failure` | `test-2.log` | 0, `1/1 Passed` |
 | `./ConvolutionFftwPlanScopeTest` x10 in a loop | `test-repeat.log` | 0 each (`run 1..10 EXIT=0`, `Totals: 10 passed, 0 failed`) |
 | `cmake --build build --target ConvolutionFftwPlanScopeTest -j4` (up-to-date, after the experiment revert) | `build-5-record.log` | 0 |
