@@ -19,11 +19,12 @@ does not happen either. Nothing in the product was changed.
    protocol header plus the full 20-byte header, *and* the 8 protocol bytes match). A datagram
    that fails either test skips the parse and returns the zeroed header with `bytesBegin`
    unchanged at `:167`.
-   The single throw in the deserialiser chain is
+   The only throw in the deserialiser chain is the short-range `range_error` at
    `src/3rdparty/ableton-link/link/include/ableton/discovery/NetworkByteStreamSerializable.hpp:115-117`
-   (`range_error` when `distance(begin, end) < sizeof(T)`), and the guard above is exactly the
-   condition that makes it unreachable: `sizeInByteStream(MessageHeader<NodeId>)` is
-   1 + 1 + 2 + 8 = 12 bytes, matching the 12 bytes the four `Deserialize` calls consume.
+   (raised when `distance(begin, end) < sizeof(T)`; `deserializeContainer` at `:369-384` only
+   stops on an exhausted range), and the guard above is exactly the condition that makes it
+   unreachable: `sizeInByteStream(MessageHeader<NodeId>)` is 1 + 1 + 2 + 8 = 12 bytes, matching
+   the 12 bytes the four `Deserialize` calls consume.
 2. **The dispatch that follows cannot throw on a malformed header either.**
    `UdpMessenger.hpp:279` parses, `:283` compares the (zeroed) header against the local node id
    and group 0, `:289-303` switches on `messageType`. A malformed header carries
@@ -127,7 +128,19 @@ PATH="$TMPDIR/lizard-venv/bin:$PATH" PYTHONPATH="$TMPDIR/lizard-venv/lib/python3
 ```
 
 This branch changes one Markdown report and no source file, so neither ratchet can list an item
-in a file it changed.
+in a file it changed. The same eight commands were run again after the report was committed, with
+lizard on `PATH`, and every one exited 0 (`logs/007-gates-after-commit.log`):
+
+```
+EXIT=0  fork-sources  (bash tests/fork-sources-gate.sh)
+EXIT=0  all-sources-reproduce  (bash tests/all-sources-reproduce.sh)
+EXIT=0  no-upstream-regression  (bash tests/no-upstream-regression-gate.sh)
+EXIT=0  check-namespace  (tests/scripted/check-namespace)
+EXIT=0  no-tautology  (bash tests/no-tautology-gate.sh)
+EXIT=0  doc-figures  (python3 tests/doc-figures-gate.py)
+EXIT=0  complexity  (bash tests/complexity-gate.sh --check)
+EXIT=0  file-length  (bash tests/file-length-gate.sh --check)
+```
 
 ## Self-check
 
