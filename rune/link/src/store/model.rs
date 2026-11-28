@@ -90,15 +90,18 @@ pub struct ELoop {
     pub known: bool,
 }
 
-/// Clip fields the engine accepts but never reports back (`clip.list` has no gain, mute or source;
-/// there is no `clip.get_state`): what this front end last set or what a creating reply said. Kept
-/// apart so a reread never resets them.
+/// What `clip.list` leaves out of a clip (Q050-521's `clip.get_state`; `arrangement.get_state` carries
+/// the same entry for every clip in one read): its mute, gain, source offset and, for an audio clip,
+/// its file. `known` is false until one of those reads (or a reply that states the field) answered.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ClipExtra {
-    pub gain_db: Option<f64>,
-    pub muted: Option<bool>,
-    /// The file an audio clip was imported from (through this front end).
-    pub source: Option<String>,
+pub struct EClipState {
+    pub muted: bool,
+    pub gain_db: f64,
+    /// Engine ticks into the source (`changes` states' `start_offset`, `clip.get_state`'s `offset`).
+    pub offset: i64,
+    /// The audio file (absolute); `None` for a MIDI clip or audio held in the project.
+    pub path: Option<String>,
+    pub known: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,7 +117,8 @@ pub struct EProject {
     pub clips: Vec<EClip>,
     /// Per clip id, ordered by position, key, then id.
     pub notes: HashMap<String, Vec<ENote>>,
-    pub extras: HashMap<String, ClipExtra>,
+    /// Per clip id: what `clip.list` does not report.
+    pub clip_states: HashMap<String, EClipState>,
 }
 
 impl EProject {
@@ -153,6 +157,7 @@ impl EProject {
         let new_ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
         for gone in old.iter().filter(|id| !new_ids.contains(id)) {
             self.notes.remove(gone);
+            self.clip_states.remove(gone);
         }
         self.clips.retain(|c| c.track != track);
         self.clips.extend(clips);
@@ -168,6 +173,7 @@ impl EProject {
         let gone: Vec<String> = self.clips.iter().filter(|c| !keep.contains(&c.track)).map(|c| c.id.clone()).collect();
         for id in &gone {
             self.notes.remove(id);
+            self.clip_states.remove(id);
         }
         self.clips.retain(|c| keep.contains(&c.track));
         self.tracks = tracks;
@@ -185,6 +191,7 @@ impl EProject {
     pub fn remove_clip(&mut self, id: &str) {
         self.clips.retain(|c| c.id != id);
         self.notes.remove(id);
+        self.clip_states.remove(id);
     }
 
     pub fn sort_clips(&mut self) {
@@ -315,6 +322,18 @@ pub fn parse_clips(track: &str, v: &Value) -> Result<Vec<EClip>, String> {
         });
     }
     Ok(out)
+}
+
+/// One clip's state from a `clip.get_state` reply or an `arrangement.get_state` clip entry.
+pub fn parse_clip_state(c: &Value) -> Option<(String, EClipState)> {
+    let id = c["clip"].as_str().or(c["id"].as_str()).filter(|s| !s.is_empty())?.to_string();
+    let path = c["path"].as_str().filter(|p| !p.is_empty()).map(String::from);
+    Some((id, EClipState { muted: c["muted"].as_bool().unwrap_or(false), gain_db: c["gain_db"].as_f64().unwrap_or(0.0), offset: c["offset"].as_i64().unwrap_or(0), path, known: true }))
+}
+
+/// Every clip's state from `arrangement.get_state` (`clips`, each `control::clipState`).
+pub fn parse_clip_states(v: &Value) -> Result<Vec<(String, EClipState)>, String> {
+    Ok(array(v, "clips", "arrangement.get_state")?.iter().filter_map(parse_clip_state).collect())
 }
 
 pub fn parse_notes(v: &Value) -> Result<Vec<ENote>, String> {

@@ -27,6 +27,7 @@
 //! [`fake`] is a small fake engine (in-process server or the `zene-fake-engine` binary) for the
 //! deterministic tests; nothing in the UI starts it.
 
+pub mod b64;
 pub mod conn;
 pub mod error;
 pub mod fake;

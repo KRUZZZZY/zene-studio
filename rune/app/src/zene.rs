@@ -369,7 +369,7 @@ impl ZeneEngine {
         if self.peak_reqs.len() >= MAX_PEAK_REQUESTS {
             return;
         }
-        let want: Vec<(String, String)> = self.store.base().extras.iter().filter(|(id, x)| x.source.is_some() && !self.peak_tried.contains(*id)).map(|(id, x)| (id.clone(), x.source.clone().unwrap())).take(MAX_PEAK_REQUESTS - self.peak_reqs.len()).collect();
+        let want: Vec<(String, String)> = self.store.base().clip_states.iter().filter(|(id, x)| x.path.is_some() && !self.peak_tried.contains(*id)).map(|(id, x)| (id.clone(), x.path.clone().unwrap())).take(MAX_PEAK_REQUESTS - self.peak_reqs.len()).collect();
         for (eid, path) in want {
             self.peak_tried.insert(eid.clone());
             if let Ok(id) = conn.send("browser.peaks", json!({"path": path, "buckets": 2048})) {

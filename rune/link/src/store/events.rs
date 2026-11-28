@@ -8,11 +8,17 @@
 //! reread shows), or asks for a full resync (undo, redo, a replaced project, changes from the Qt
 //! interface's journal, and anything this table does not know). Groups whose state the store does
 //! not hold are ignored.
+//!
+//! Since Q050-520 a structural clip edit's event carries the engine's `changes` report: it is
+//! applied as it stands ([`Effect::Changes`]), with no reread; a report cut to ids
+//! (`states_omitted`) rereads exactly the tracks those clips are on, one cut to counts the
+//! command's own tracks.
 
 use serde_json::Value;
 
 use super::Scope;
 use super::model::{ELoop, EProject};
+use super::report::{self, Found, Report};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SetField {
@@ -23,6 +29,8 @@ pub enum SetField {
     ChannelName(String, String),
     ChannelVolume(String, f64),
     ChannelPan(String, f64),
+    ClipMute(String, bool),
+    ClipName(String, String),
 }
 
 impl SetField {
@@ -31,6 +39,8 @@ impl SetField {
             SetField::Tempo(_) => Scope::Transport,
             SetField::Loop(_) => Scope::Loop,
             SetField::TrackName(..) | SetField::TrackMute(..) => Scope::Tracks,
+            SetField::ClipMute(c, _) => Scope::ClipState(c.clone()),
+            SetField::ClipName(c, _) => Scope::ClipState(c.clone()),
             _ => Scope::Mixer,
         }
     }
@@ -44,6 +54,8 @@ impl SetField {
             SetField::ChannelName(c, _) => ("mixer.rename_channel", c),
             SetField::ChannelVolume(c, _) => ("mixer.set_volume", c),
             SetField::ChannelPan(c, _) => ("mixer.set_pan", c),
+            SetField::ClipMute(c, _) => ("clip.set_mute", c),
+            SetField::ClipName(c, _) => ("clip.rename", c),
         }
     }
     pub fn apply(&self, p: &mut EProject) {
@@ -65,6 +77,12 @@ impl SetField {
             SetField::ChannelPan(c, v) => {
                 if let Some(c) = p.channel_mut(c) { c.pan = *v; }
             }
+            SetField::ClipMute(c, m) => {
+                if p.clip(c).is_some() { p.clip_states.entry(c.clone()).or_default().muted = *m; }
+            }
+            SetField::ClipName(c, n) => {
+                if let Some(c) = p.clip_mut(c) { c.name = n.clone(); }
+            }
         }
     }
 }
@@ -75,6 +93,9 @@ pub enum Effect {
     Full(String),
     Dirty(Vec<Scope>),
     Set(SetField),
+    /// A structural edit's full report: applied as it stands. `cmd` and `key` are its
+    /// [`Change::event_key`](super::Change::event_key), to recognise the front end's own echo.
+    Changes { report: Report, cmd: String, key: String },
 }
 
 /// Groups whose state the store does not hold (plug-in parameters, automation, view state, ...):
@@ -135,7 +156,41 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         "mixer.rename_channel" => return set(str_arg(args, "channel").zip(args["name"].as_str()).map(|(c, n)| SetField::ChannelName(c.into(), n.into()))),
         "mixer.set_volume" => return set(str_arg(args, "channel").zip(args["volume"].as_f64()).map(|(c, v)| SetField::ChannelVolume(c.into(), v.clamp(0.0, 2.0)))),
         "mixer.set_pan" => return set(str_arg(args, "channel").zip(args["pan"].as_f64()).map(|(c, v)| SetField::ChannelPan(c.into(), v.clamp(-1.0, 1.0)))),
+        "clip.set_mute" => {
+            if let Some((c, m)) = str_arg(args, "clip").zip(args["muted"].as_bool()) {
+                return Effect::Set(SetField::ClipMute(c.into(), m));
+            }
+        }
+        "clip.rename" => {
+            if let Some((c, n)) = str_arg(args, "clip").zip(args["name"].as_str()) {
+                return Effect::Set(SetField::ClipName(c.into(), n.into()));
+            }
+        }
         _ => {}
+    }
+    // A structural edit that says what it changed.
+    if matches!(group, "clip" | "range" | "arrangement") {
+        match report::parse(ev) {
+            Found::Report(r) if !r.states_omitted => {
+                let key = match cmd {
+                    "clip.import_file" => args["path"].as_str().unwrap_or("").to_string(),
+                    "clip.add" => format!("{}@{}", args["track"].as_str().unwrap_or(""), args["position"].as_i64().unwrap_or(0)),
+                    _ => str_arg(args, "clip").or(str_arg(args, "track")).unwrap_or("").to_string(),
+                };
+                return Effect::Changes { report: r, cmd: cmd.to_string(), key };
+            }
+            Found::Report(r) => {
+                // Ids without states: reread the tracks those clips are on (and the command's own).
+                let mut scopes: Vec<Scope> = r.tracks(p).into_iter().map(Scope::Clips).collect();
+                for s in clip_scopes(cmd, args, p) {
+                    if !scopes.contains(&s) {
+                        scopes.push(s);
+                    }
+                }
+                return Effect::Dirty(scopes);
+            }
+            Found::Omitted | Found::Absent => {}
+        }
     }
     match group {
         "project" => Effect::Dirty(vec![Scope::Project]),

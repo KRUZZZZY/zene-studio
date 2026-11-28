@@ -162,7 +162,7 @@ pub fn project(v: &EProject, peaks: &HashMap<String, Peaks>, next_id: u32) -> (P
     for c in &v.clips {
         let id = ui_id(&c.id);
         let len = to_ui(c.length).max(TICK_SCALE);
-        let extra = v.extras.get(&c.id);
+        let state = v.clip_states.get(&c.id);
         let kind = match c.kind.as_str() {
             "midi" => {
                 let notes = v
@@ -185,8 +185,8 @@ pub fn project(v: &EProject, peaks: &HashMap<String, Peaks>, next_id: u32) -> (P
             start: to_ui(c.start),
             len,
             name: c.name.clone(),
-            gain_db: extra.and_then(|x| x.gain_db).unwrap_or(0.0) as f32,
-            muted: extra.and_then(|x| x.muted).unwrap_or(false),
+            gain_db: state.map_or(0.0, |x| x.gain_db) as f32,
+            muted: state.is_some_and(|x| x.muted),
             kind,
         });
         maps.clips.insert(id, (c.id.clone(), c.track.clone()));

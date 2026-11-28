@@ -58,6 +58,10 @@ impl FakeConfig {
 }
 
 #[cfg(unix)]
+pub mod clips;
+#[cfg(unix)]
+pub mod library;
+#[cfg(unix)]
 pub mod project;
 #[cfg(unix)]
 pub mod transport;
@@ -87,6 +91,9 @@ mod imp {
         project: FProject,
         undo: Vec<FProject>,
         redo: Vec<FProject>,
+        /// The command each journal step recorded (the engine's `undone_command`).
+        undo_cmds: Vec<String>,
+        redo_cmds: Vec<String>,
     }
 
     struct Shared {
@@ -113,6 +120,24 @@ mod imp {
         held_replies: Mutex<Vec<(Writer, String)>>,
         /// Requests naming this command are refused (`refuse`).
         refuse_cmd: Mutex<Option<String>>,
+        /// The file `browser.preview` is playing (session state; the fake plays nothing).
+        preview: Mutex<Option<String>>,
+        /// `sample.peaks` requests per source so far (for the `building` answers).
+        peak_asks: Mutex<HashMap<String, u32>>,
+        /// Events' reports cut as the engine cuts an over-long line (`cut_event_reports`).
+        event_cut: Mutex<EventCut>,
+        /// `control.redo` answers `redone` and changes nothing (`redo_does_nothing`).
+        noop_redo: AtomicBool,
+    }
+
+    /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum EventCut {
+        None,
+        /// `states` dropped, ids kept (`states_omitted`).
+        States,
+        /// The report replaced by counts (`changes_omitted`).
+        All,
     }
 
     pub struct FakeEngine {
@@ -137,7 +162,7 @@ mod imp {
                 cfg,
                 clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
-                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new() }),
+                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new() }),
                 subscribers: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -152,6 +177,10 @@ mod imp {
                 hold_cmd: Mutex::new(None),
                 held_replies: Mutex::new(Vec::new()),
                 refuse_cmd: Mutex::new(None),
+                preview: Mutex::new(None),
+                peak_asks: Mutex::new(HashMap::new()),
+                event_cut: Mutex::new(EventCut::None),
+                noop_redo: AtomicBool::new(false),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -306,6 +335,23 @@ mod imp {
                 let _ = w.lock().unwrap().write_all(line.as_bytes());
             }
         }
+        /// The file a `browser.preview` is playing, as the engine's session state says.
+        pub fn previewing(&self) -> Option<String> {
+            self.shared.preview.lock().unwrap().clone()
+        }
+        /// Cut the reports of the events from now on (as an over-long line would be).
+        pub fn cut_event_reports(&self, cut: EventCut) {
+            *self.shared.event_cut.lock().unwrap() = cut;
+        }
+        /// Reproduce the engine defect where a redo answers `redone: true` and changes nothing (after
+        /// a redone `track.add` re-created its track under a new id).
+        pub fn redo_does_nothing(&self, on: bool) {
+            self.shared.noop_redo.store(on, Ordering::SeqCst);
+        }
+        /// Replace the content library.
+        pub fn set_library(&self, lib: Vec<super::library::LibEntry>) {
+            self.shared.state.lock().unwrap().project.library = lib;
+        }
         /// A different engine session id from now on (as if another instance answered).
         pub fn new_session(&self, id: &str) {
             *self.shared.session.lock().unwrap() = id.to_string();
@@ -326,13 +372,37 @@ mod imp {
     }
 
     fn emit(sh: &Shared, kind: &str, command: &str, args: Value) {
+        emit_with(sh, kind, command, args, None);
+    }
+
+    /// An event, with the command's `changes` report when it has one (cut as `event_cut` says).
+    fn emit_with(sh: &Shared, kind: &str, command: &str, args: Value, changes: Option<&Value>) {
         let seq = {
             let mut s = sh.seq.lock().unwrap();
             *s += 1;
             *s
         };
         let session = sh.session.lock().unwrap().clone();
-        let line = format!("{}\n", json!({"event": "project_changed", "command": command, "args": args, "kind": kind, "seq": seq, "session": session, "source": "command"}));
+        let mut ev = json!({"event": "project_changed", "command": command, "args": args, "kind": kind, "seq": seq, "session": session, "source": "command"});
+        if let Some(c) = changes {
+            match *sh.event_cut.lock().unwrap() {
+                EventCut::None => ev["changes"] = c.clone(),
+                EventCut::States => {
+                    let mut c = c.clone();
+                    if let Some(o) = c.as_object_mut() {
+                        o.remove("states");
+                        o.insert("states_omitted".into(), json!(true));
+                    }
+                    ev["changes"] = c;
+                }
+                EventCut::All => {
+                    let n = |k: &str| c[k].as_array().map_or(0, Vec::len);
+                    ev["changes"] = json!({"counts": {"created": n("created"), "removed": n("removed"), "modified": n("modified")}});
+                    ev["changes_omitted"] = json!(true);
+                }
+            }
+        }
+        let line = format!("{ev}\n");
         let mut held = sh.held_events.lock().unwrap();
         match held.as_mut() {
             Some(h) => h.push(line),
@@ -426,10 +496,15 @@ mod imp {
             std::thread::sleep(sh.cfg.render_delay);
             return super::transport::render(&project, args);
         }
+        if let Some(r) = library_command(sh, cmd, args) {
+            return r;
+        }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = st.project.read(cmd, args) {
             return r;
         }
+        let reporting = super::clips::REPORTING.contains(&cmd);
+        let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
             "project.save" => {
                 let path = args["path"].as_str().map(PathBuf::from).or_else(|| st.project.file.clone()).ok_or(("refused", "the project has no file; pass path".to_string()))?;
@@ -443,6 +518,8 @@ mod imp {
                 st.project = FProject::load(&path).map_err(|e| ("io", e.to_string()))?;
                 st.undo.clear();
                 st.redo.clear();
+                st.undo_cmds.clear();
+                st.redo_cmds.clear();
                 drop(st);
                 emit(sh, "project_replaced", "project.open", args.clone());
                 Ok(json!({"file": path.display().to_string()}))
@@ -455,6 +532,12 @@ mod imp {
                 }
                 Ok(json!({"quitting": true, "save_requested": save_it, "project_modified": st.project.modified}))
             }
+            "control.redo" if sh.noop_redo.load(Ordering::SeqCst) && !st.redo.is_empty() => {
+                st.redo.pop();
+                st.redo_cmds.pop();
+                drop(st);
+                Ok(json!({"redone": true, "can_undo": true, "can_redo": false, "changes": {"created": [], "removed": [], "modified": [], "states": {}}}))
+            }
             "control.undo" | "control.redo" => {
                 let (from, kind) = if cmd == "control.undo" { (st.undo.pop(), "undo") } else { (st.redo.pop(), "redo") };
                 let Some(prev) = from else { return Ok(json!({"undone": false, "redone": false, "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty()})) };
@@ -462,24 +545,49 @@ mod imp {
                 let (file, modified) = (cur.file.clone(), true);
                 st.project.file = file;
                 st.project.modified = modified;
-                if kind == "undo" { st.redo.push(cur) } else { st.undo.push(cur) }
-                let r = json!({"undone": kind == "undo", "redone": kind == "redo", "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty()});
+                // Session settings and the library are not journalled.
+                st.project.overlap = cur.overlap.clone();
+                st.project.ripple = cur.ripple.clone();
+                st.project.library = cur.library.clone();
+                let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
+                if kind == "undo" {
+                    st.redo.push(cur);
+                    st.redo_cmds.push(name.clone());
+                } else {
+                    st.undo.push(cur);
+                    st.undo_cmds.push(name.clone());
+                }
+                let mut r = json!({"undone": kind == "undo", "redone": kind == "redo", "can_undo": !st.undo.is_empty(), "can_redo": !st.redo.is_empty(), "undone_commands": 1});
+                if kind == "undo" {
+                    r["undone_command"] = json!(name);
+                }
+                let changes = photo.as_ref().map(|b| super::clips::report(b, &super::clips::photo(&st.project)));
+                if let Some(c) = &changes {
+                    r["changes"] = c.clone();
+                }
                 drop(st);
-                emit(sh, kind, cmd, json!({}));
+                emit_with(sh, kind, cmd, json!({}), changes.as_ref());
                 Ok(r)
             }
             _ => {
                 let before = st.project.clone();
                 match st.project.edit(cmd, args)? {
-                    Some(r) => {
+                    Some(mut r) => {
+                        let changes = photo.as_ref().map(|b| super::clips::report(b, &super::clips::photo(&st.project)));
+                        if let Some(c) = &changes {
+                            r["changes"] = c.clone();
+                        }
                         if is_edit(cmd) {
                             st.undo.push(before);
+                            st.undo_cmds.push(cmd.to_string());
                             if st.undo.len() > 100 {
                                 st.undo.remove(0);
+                                st.undo_cmds.remove(0);
                             }
                             st.redo.clear();
+                            st.redo_cmds.clear();
                             drop(st);
-                            emit(sh, "edit", cmd, args.clone());
+                            emit_with(sh, "edit", cmd, args.clone(), changes.as_ref());
                         }
                         Ok(r)
                     }
@@ -487,6 +595,81 @@ mod imp {
                 }
             }
         }
+    }
+
+    /// The content library and the waveform lane (`browser.*`, `plugin.list`, `sample.peaks`).
+    fn library_command(sh: &Shared, cmd: &str, a: &Value) -> Option<Reply> {
+        use super::library as lib;
+        let st = sh.state.lock().unwrap();
+        let p = &st.project;
+        Some(match cmd {
+            "browser.roots" => Ok(lib::roots()),
+            "browser.sources" => Ok(json!({"arrange": "factory-samples"})),
+            "browser.tags" => Ok(lib::tags(&p.library)),
+            "browser.categories" => Ok(lib::categories(&p.library)),
+            "browser.query" => lib::query(&p.library, a),
+            "plugin.list" => Ok(lib::plugins()),
+            "browser.preview" => {
+                let path = a["path"].as_str().unwrap_or("").to_string();
+                match p.library.iter().find(|e| e.path == path) {
+                    None => Err(("not_found", format!("browser.preview: {path}: no such file"))),
+                    Some(e) if e.kind != "audio" => Err(("refused", format!("browser.preview: {path}: only audio files can be previewed"))),
+                    Some(e) if !e.valid => Err(("io", format!("browser.preview: {path}: {}", e.error.clone().unwrap_or_default()))),
+                    Some(_) => {
+                        *sh.preview.lock().unwrap() = Some(path.clone());
+                        Ok(json!({"previewing": true, "path": path}))
+                    }
+                }
+            }
+            "browser.preview_stop" => {
+                let was = sh.preview.lock().unwrap().take();
+                Ok(json!({"stopped": was.is_some()}))
+            }
+            "sample.peaks" => peaks_command(sh, p, a),
+            _ => return None,
+        })
+    }
+
+    fn peaks_command(sh: &Shared, p: &FProject, a: &Value) -> Reply {
+        let buckets = a["buckets"].as_i64().unwrap_or(0);
+        if !(1..=8192).contains(&buckets) {
+            return Err(("invalid_args", format!("buckets: {buckets} is outside 1..8192")));
+        }
+        let (path, clip) = match (a["clip"].as_str(), a["path"].as_str()) {
+            (Some(c), _) => {
+                let clip = p.clips.iter().find(|x| x.id == c).ok_or(("not_found", format!("no clip '{c}'")))?;
+                (clip.path.clone().ok_or(("refused", format!("sample.peaks: '{c}' is not an audio clip")))?, Some(clip))
+            }
+            (None, Some(path)) => (path.to_string(), None),
+            _ => return Err(("invalid_args", "give 'clip' or 'path'".into())),
+        };
+        let e = p.library.iter().find(|e| e.path == path).ok_or(("not_found", format!("sample.peaks: {path}: no such file")))?;
+        if e.kind != "audio" || !e.valid {
+            return Err(("refused", format!("sample.peaks: {path}: {}", e.error.clone().unwrap_or_else(|| "not an audio file".into()))));
+        }
+        let n = e.frames();
+        let (mut start, mut end, mut extra) = (0, n, json!({"path": path, "sample_rate": e.sample_rate, "source_channels": 2}));
+        if let Some(c) = clip {
+            let fpt = e.sample_rate as f64 * 60.0 / (p.tempo.max(1) as f64 * 48.0);
+            start = ((c.offset as f64 * fpt).round() as i64).clamp(0, n);
+            end = (start + (c.length as f64 * fpt).round() as i64).clamp(0, n);
+            extra = json!({"path": path, "sample_rate": e.sample_rate, "clip": c.id, "window": {"source_in": start, "source_out": end}, "audible": {"source_in": start, "source_out": end},
+                "reversed": false, "position_ticks": c.start, "start_time_offset_ticks": 0, "frames_per_tick": fpt, "lead_frames": 0, "warped": false, "clip_start_frame": 0});
+        }
+        if let Some(s) = a["start_frame"].as_i64() { start = s.clamp(0, n); }
+        if let Some(x) = a["end_frame"].as_i64() { end = x.clamp(0, n); }
+        if end <= start {
+            return Err(("invalid_args", format!("the range [{start}, {end}) has no frames")));
+        }
+        if end - start > 524_288 {
+            let mut asks = sh.peak_asks.lock().unwrap();
+            let k = asks.entry(path.clone()).or_default();
+            *k += 1;
+            if *k <= e.building_answers {
+                return Ok(json!({"status": "building", "retry_ms": 20, "task": format!("task-{k}"), "path": path}));
+            }
+        }
+        Ok(super::library::peaks_reply(n, start, end, buckets, extra))
     }
 
     /// The `zene-fake-engine` binary's main: `--control-socket PATH [--engine] [--config X] [project]`.

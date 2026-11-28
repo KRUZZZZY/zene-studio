@@ -4,11 +4,16 @@
 //!
 //! Every id here is an engine id. Objects the front end creates carry a `local` number until the
 //! engine's reply names them; until then they show with the id `~<local>`.
+//!
+//! **Structural edits** (clip add, import, move, resize, trim, split, duplicate, delete, and the
+//! journal's undo and redo) are answered with the engine's `changes` report (Q050-520,
+//! [`super::report`]): the store applies it to its base and retires the overlay at the reply, with
+//! no reread. Their overlay is only the optimistic picture for the frames until the reply.
 
 use serde_json::{Value, json};
 
 use super::Scope;
-use super::model::{ClipExtra, EClip, ELoop, ENote, EProject, ETrack};
+use super::model::{EClip, ELoop, ENote, EProject, ETrack};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoteData {
@@ -42,22 +47,39 @@ pub enum Change {
     /// Mute or solo of a channel that no single track speaks for (a bus, the master).
     ChannelMute { channel: String, muted: bool },
     ChannelSolo { channel: String, soloed: bool },
+    /// `instrument` is a plug-in name `track.add` loads (`tripleoscillator`).
     TrackAdd { local: u32, kind: String, name: String, instrument: Option<String> },
     TrackRemove { track: String },
+    /// A preset file (`.xpf`) or an audio file opened in the instrument that takes it, on a new
+    /// instrument track (`browser.load`, one undo step).
+    PresetLoad { local: u32, path: String, name: String },
     /// A MIDI clip; its notes follow in a `NoteAdd` once the engine has named the clip.
     ClipAdd { local: u32, track: String, start: i64, length: i64, name: String, notes: Vec<(u32, NoteData)>, muted: bool },
-    /// An audio clip from a file; resized to `length` once the engine has named it.
-    ClipImport { local: u32, track: String, start: i64, length: i64, path: String, muted: bool },
-    ClipMove { clip: String, track: String, start: i64 },
+    /// A clip made of a file (`clip.import_file`): an audio file becomes an audio clip on a sample
+    /// track, a Standard MIDI File a MIDI clip on an instrument track. Without `track` the engine
+    /// makes a new track of the right kind (one undo step). Its length is the file's.
+    ClipImport { local: u32, track: Option<String>, start: i64, path: String, kind: String },
+    /// `to`: another track of the same type (`clip.move {track}`, Q050-521: the clip keeps its id).
+    ClipMove { clip: String, track: String, to: Option<String>, start: i64 },
     ClipResize { clip: String, track: String, length: i64 },
     /// Cut the head: start moves, the end stays (the source offset moves with it).
     ClipTrim { clip: String, track: String, start: i64 },
+    /// `clip.split {clip, position}`: the left part keeps the id, the right part is new (`local`).
+    ClipSplit { local: u32, clip: String, track: String, at: i64 },
+    /// `clip.duplicate {clip, position}`: a copy on the same track (notes included), named `local`.
+    ClipDuplicate { local: u32, clip: String, track: String, start: i64 },
     ClipDelete { clip: String, track: String },
+    ClipRename { clip: String, name: String },
     ClipGain { clip: String, gain_db: f64 },
     ClipMute { clip: String, muted: bool },
     NoteAdd { clip: String, notes: Vec<(u32, NoteData)> },
     NoteEdit { clip: String, edits: Vec<NoteEdit> },
     NoteRemove { clip: String, notes: Vec<String> },
+    /// The engine's journal. `hints`: the edits the front end expects the step to unwind or replay
+    /// (what it sent for that step), so the store knows what to reread beyond the clips the reply's
+    /// `changes` report already states; empty means unknown (a full resync follows).
+    Undo { hints: Vec<Change> },
+    Redo { hints: Vec<Change> },
 }
 
 /// What a front end's own absolute-set command looks like when the engine echoes it as an event.
@@ -97,12 +119,25 @@ impl Change {
                 ("track.add", a)
             }
             TrackRemove { track } => ("track.remove", json!({"track": track})),
+            PresetLoad { path, .. } => ("browser.load", json!({"path": path})),
             ClipAdd { track, start, length, name, .. } => ("clip.add", json!({"track": track, "position": start, "length": (*length).max(1), "name": name})),
-            ClipImport { track, start, path, .. } => ("clip.import_file", json!({"path": path, "track": track, "position": start, "loop_mode": "keep_unstretched"})),
-            ClipMove { clip, start, .. } => ("clip.move", json!({"clip": clip, "position": start})),
+            ClipImport { track, start, path, .. } => {
+                let mut a = json!({"path": path, "position": start, "loop_mode": "keep_unstretched"});
+                if let Some(t) = track {
+                    a["track"] = json!(t);
+                }
+                ("clip.import_file", a)
+            }
+            ClipMove { clip, start, to, .. } => match to {
+                Some(t) => ("clip.move", json!({"clip": clip, "position": start, "track": t})),
+                None => ("clip.move", json!({"clip": clip, "position": start})),
+            },
             ClipResize { clip, length, .. } => ("clip.resize", json!({"clip": clip, "length": (*length).max(1)})),
             ClipTrim { clip, start, .. } => ("clip.trim", json!({"clip": clip, "start": start})),
+            ClipSplit { clip, at, .. } => ("clip.split", json!({"clip": clip, "position": at})),
+            ClipDuplicate { clip, start, .. } => ("clip.duplicate", json!({"clip": clip, "position": start})),
             ClipDelete { clip, .. } => ("clip.delete", json!({"clip": clip})),
+            ClipRename { clip, name } => ("clip.rename", json!({"clip": clip, "name": name})),
             ClipGain { clip, gain_db } => ("clip.set_gain", json!({"clip": clip, "gain_db": gain_db})),
             ClipMute { clip, muted } => ("clip.set_mute", json!({"clip": clip, "muted": muted})),
             NoteAdd { clip, notes } if notes.len() == 1 => {
@@ -127,23 +162,70 @@ impl Change {
             }
             NoteRemove { clip, notes } if notes.len() == 1 => ("note.remove", json!({"clip": clip, "note": notes[0]})),
             NoteRemove { clip, notes } => ("note.remove_many", json!({"clip": clip, "notes": notes})),
+            Undo { .. } => ("control.undo", json!({})),
+            Redo { .. } => ("control.redo", json!({})),
         }
     }
 
-    /// The parts of the store a reread must cover before this edit's overlay can retire.
+    /// Answered with a `changes` report (Q050-520): applied from the reply, never reread.
+    pub fn structural(&self) -> bool {
+        use Change::*;
+        matches!(self, ClipAdd { .. } | ClipImport { .. } | ClipMove { .. } | ClipResize { .. } | ClipTrim { .. } | ClipSplit { .. } | ClipDuplicate { .. } | ClipDelete { .. } | Undo { .. } | Redo { .. })
+    }
+
+    /// The parts of the store a reread must cover before this edit's overlay can retire. A
+    /// structural edit names them too: they are reread only when its reply carries no report.
     pub fn scopes(&self) -> Vec<Scope> {
         use Change::*;
         match self {
             Tempo { .. } => vec![Scope::Transport],
             Loop { .. } => vec![Scope::Loop],
             TrackName { .. } | TrackMute { .. } | TrackSolo { .. } | TrackRemove { .. } => vec![Scope::Tracks],
-            TrackAdd { .. } => vec![Scope::Tracks, Scope::Mixer],
+            TrackAdd { .. } | PresetLoad { .. } => vec![Scope::Tracks, Scope::Mixer],
             ChannelName { .. } | ChannelVolume { .. } | ChannelPan { .. } | ChannelMute { .. } | ChannelSolo { .. } => vec![Scope::Mixer],
-            ClipAdd { track, .. } | ClipImport { track, .. } | ClipMove { track, .. } | ClipResize { track, .. } | ClipTrim { track, .. } | ClipDelete { track, .. } => vec![Scope::Clips(track.clone())],
-            // Gain and mute are never reported back: nothing to reread; the overlay folds on its reply.
-            ClipGain { .. } | ClipMute { .. } => Vec::new(),
+            ClipImport { track: None, .. } => vec![Scope::Tracks, Scope::Mixer],
+            ClipImport { track: Some(track), .. } => vec![Scope::Clips(track.clone())],
+            ClipMove { track, to: Some(to), .. } if to != track => vec![Scope::Clips(track.clone()), Scope::Clips(to.clone())],
+            ClipAdd { track, .. } | ClipMove { track, .. } | ClipResize { track, .. } | ClipTrim { track, .. } | ClipSplit { track, .. } | ClipDuplicate { track, .. } | ClipDelete { track, .. } => vec![Scope::Clips(track.clone())],
+            // Answered with the applied value: the reply is all anyone needs; the overlay folds on it.
+            ClipGain { .. } | ClipMute { .. } | ClipRename { .. } => Vec::new(),
             NoteAdd { clip, .. } | NoteEdit { clip, .. } | NoteRemove { clip, .. } => vec![Scope::Notes(clip.clone())],
+            // What an undo or redo touched beyond its report is decided at its reply (`after_journal`).
+            Undo { .. } | Redo { .. } => Vec::new(),
         }
+    }
+
+    /// What its own `project_changed` event will look like: (command, the argument that tells it
+    /// apart). The store skips the report of an event it already applied from the reply.
+    pub fn event_key(&self) -> (&'static str, String) {
+        use Change::*;
+        let (cmd, args) = self.command();
+        let key = match self {
+            ClipImport { path, .. } => path.clone(),
+            ClipAdd { track, start, .. } => format!("{track}@{start}"),
+            Undo { .. } | Redo { .. } => String::new(),
+            _ => args["clip"].as_str().or(args["track"].as_str()).unwrap_or("").to_string(),
+        };
+        (cmd, key)
+    }
+
+    /// A clip this edit creates, described before the engine says more: (kind, name). Used for
+    /// ids its report names as created, so no `clip.get_state` is needed for them.
+    pub fn describe_created(&self, p: &EProject, id: &str, reply: &Value) -> Option<(String, String)> {
+        use Change::*;
+        let mine = |keys: &[&str]| keys.iter().any(|k| reply[*k].as_str() == Some(id));
+        match self {
+            ClipAdd { name, .. } if mine(&["id", "clip"]) => Some(("midi".into(), name.clone())),
+            ClipSplit { clip, .. } if mine(&["right"]) => p.clip(clip).map(|c| (c.kind.clone(), c.name.clone())),
+            ClipDuplicate { clip, .. } if mine(&["clip", "id"]) => p.clip(clip).map(|c| (c.kind.clone(), c.name.clone())),
+            _ => None,
+        }
+    }
+
+    /// Whether a modified MIDI clip's notes may have changed (a split or trim cuts them; a move or
+    /// resize keeps them; an undo or redo may do anything).
+    pub fn cuts_content(&self) -> bool {
+        matches!(self, Change::ClipSplit { .. } | Change::ClipTrim { .. } | Change::Undo { .. } | Change::Redo { .. })
     }
 
     /// For absolute sets: the (command, target) its event will carry.
@@ -158,6 +240,8 @@ impl Change {
             ChannelName { channel, .. } => e("mixer.rename_channel", channel),
             ChannelVolume { channel, .. } => e("mixer.set_volume", channel),
             ChannelPan { channel, .. } => e("mixer.set_pan", channel),
+            ClipMute { clip, .. } => e("clip.set_mute", clip),
+            ClipRename { clip, .. } => e("clip.rename", clip),
             _ => None,
         }
     }
@@ -208,6 +292,13 @@ impl Change {
                     p.tracks.push(ETrack { id, name: name.clone(), kind: kind.clone(), channel, muted: false, soloed: false, instrument: instrument.clone().unwrap_or_default(), index });
                 }
             }
+            PresetLoad { local, name, .. } => {
+                let id = created_id(reply, &["track", "id"]).unwrap_or_else(|| local_id(*local));
+                if p.track(&id).is_none() {
+                    let index = p.tracks.iter().map(|t| t.index + 1).max().unwrap_or(0);
+                    p.tracks.push(ETrack { id, name: name.clone(), kind: "instrument".into(), channel: None, muted: false, soloed: false, instrument: String::new(), index });
+                }
+            }
             TrackRemove { track } => {
                 let keep: Vec<ETrack> = p.tracks.iter().filter(|t| &t.id != track).cloned().collect();
                 p.set_tracks(keep);
@@ -223,20 +314,22 @@ impl Change {
                     EProject::sort_notes(list);
                 }
                 if *muted {
-                    p.extras.entry(id).or_default().muted = Some(true);
+                    p.clip_states.entry(id).or_default().muted = true;
                 }
             }
-            ClipImport { local, track, start, length, path, muted } => {
-                let id = created_id(reply, &["clip", "id"]).unwrap_or_else(|| local_id(*local));
-                p.upsert_clip(EClip { id: id.clone(), track: track.clone(), start: *start, length: (*length).max(1), kind: "audio".into(), name: file_stem(path) });
-                let x = p.extras.entry(id).or_default();
-                x.source = Some(path.clone());
-                if *muted {
-                    x.muted = Some(true);
+            ClipImport { local, track, start, path, kind } => {
+                // Until the engine answers, the clip shows on its track as a one-bar placeholder.
+                if let Some(track) = track {
+                    let id = created_id(reply, &["clip", "id"]).unwrap_or_else(|| local_id(*local));
+                    let length = reply.and_then(|r| r["length"].as_i64()).unwrap_or(4 * super::model::ENGINE_TPB);
+                    p.upsert_clip(EClip { id, track: track.clone(), start: *start, length: length.max(1), kind: kind.clone(), name: file_stem(path) });
                 }
             }
-            ClipMove { clip, start, .. } => {
-                if let Some(c) = p.clip_mut(clip) { c.start = *start; }
+            ClipMove { clip, start, to, .. } => {
+                if let Some(c) = p.clip_mut(clip) {
+                    c.start = *start;
+                    if let Some(t) = to { c.track = t.clone(); }
+                }
                 p.sort_clips();
             }
             ClipResize { clip, length, .. } => {
@@ -250,9 +343,23 @@ impl Change {
                 }
                 p.sort_clips();
             }
+            ClipSplit { local, clip, at, .. } => {
+                let Some(c) = p.clip(clip).filter(|c| c.start < *at && *at < c.start + c.length).cloned() else { return };
+                let right = created_id(reply, &["right"]).unwrap_or_else(|| local_id(*local));
+                if let Some(h) = p.clip_mut(clip) { h.length = at - c.start; }
+                p.upsert_clip(EClip { id: right, start: *at, length: c.start + c.length - at, ..c });
+            }
+            ClipDuplicate { local, clip, start, .. } => {
+                let Some(c) = p.clip(clip).cloned() else { return };
+                let id = created_id(reply, &["clip", "id"]).unwrap_or_else(|| local_id(*local));
+                p.upsert_clip(EClip { id, start: *start, ..c });
+            }
             ClipDelete { clip, .. } => p.remove_clip(clip),
-            ClipGain { clip, gain_db } => p.extras.entry(clip.clone()).or_insert_with(ClipExtra::default).gain_db = Some(*gain_db),
-            ClipMute { clip, muted } => p.extras.entry(clip.clone()).or_insert_with(ClipExtra::default).muted = Some(*muted),
+            ClipRename { clip, name } => {
+                if let Some(c) = p.clip_mut(clip) { c.name = reply.and_then(|r| r["name"].as_str()).unwrap_or(name).to_string(); }
+            }
+            ClipGain { clip, gain_db } => p.clip_states.entry(clip.clone()).or_default().gain_db = num("gain_db").unwrap_or(*gain_db),
+            ClipMute { clip, muted } => p.clip_states.entry(clip.clone()).or_default().muted = reply.and_then(|r| r["muted"].as_bool()).unwrap_or(*muted),
             NoteAdd { clip, notes } => {
                 if p.clip(clip).is_none() {
                     return;
@@ -283,16 +390,21 @@ impl Change {
                     list.retain(|n| !notes.contains(&n.id));
                 }
             }
+            Undo { .. } | Redo { .. } => {}
         }
     }
 
     /// Objects this edit creates: (local number, engine id from the reply).
     pub fn created(&self, reply: &Value) -> Vec<(u32, String)> {
         use Change::*;
+        let one = |local: u32, keys: &[&str]| created_id(Some(reply), keys).map(|id| vec![(local, id)]).unwrap_or_default();
         match self {
-            TrackAdd { local, .. } => created_id(Some(reply), &["id", "track"]).map(|id| vec![(*local, id)]).unwrap_or_default(),
-            ClipAdd { local, .. } => created_id(Some(reply), &["id", "clip"]).map(|id| vec![(*local, id)]).unwrap_or_default(),
-            ClipImport { local, .. } => created_id(Some(reply), &["clip", "id"]).map(|id| vec![(*local, id)]).unwrap_or_default(),
+            TrackAdd { local, .. } => one(*local, &["id", "track"]),
+            PresetLoad { local, .. } => one(*local, &["track", "id"]),
+            ClipAdd { local, .. } => one(*local, &["id", "clip"]),
+            ClipImport { local, .. } => one(*local, &["clip", "id"]),
+            ClipSplit { local, .. } => one(*local, &["right"]),
+            ClipDuplicate { local, .. } => one(*local, &["clip", "id"]),
             NoteAdd { notes, .. } => {
                 let ids = note_ids(reply);
                 if ids.len() == notes.len() { notes.iter().map(|n| n.0).zip(ids).collect() } else { Vec::new() }
@@ -301,43 +413,19 @@ impl Change {
         }
     }
 
-    /// Clip facts the engine will never report back (the file an audio clip came from, its mute),
-    /// to keep in the store's base once the engine accepted the edit that set them.
-    pub fn extras(&self, reply: &Value) -> Option<(String, ClipExtra)> {
-        use Change::*;
-        match self {
-            ClipImport { path, muted, .. } => created_id(Some(reply), &["clip", "id"]).map(|id| (id, ClipExtra { source: Some(path.clone()), muted: muted.then_some(true), gain_db: None })),
-            ClipAdd { muted: true, .. } => created_id(Some(reply), &["id", "clip"]).map(|id| (id, ClipExtra { muted: Some(true), ..Default::default() })),
-            _ => None,
-        }
-    }
-
     /// Edits that must follow once the engine has named what this one created (the notes of a
-    /// new MIDI clip, the length and mute of a new clip). Takes them out of `self`.
+    /// new MIDI clip, its mute). Takes them out of `self`.
     pub fn follow_ups(&mut self, reply: &Value) -> Vec<Change> {
-        use Change::*;
         let mut out = Vec::new();
-        match self {
-            ClipAdd { track, notes, muted, .. } => {
-                if let Some(id) = created_id(Some(reply), &["id", "clip"]) {
-                    if !notes.is_empty() {
-                        out.push(NoteAdd { clip: id.clone(), notes: std::mem::take(notes) });
-                    }
-                    if *muted {
-                        out.push(ClipMute { clip: id, muted: true });
-                    }
-                    let _ = track;
+        if let Change::ClipAdd { notes, muted, .. } = self {
+            if let Some(id) = created_id(Some(reply), &["id", "clip"]) {
+                if !notes.is_empty() {
+                    out.push(Change::NoteAdd { clip: id.clone(), notes: std::mem::take(notes) });
+                }
+                if *muted {
+                    out.push(Change::ClipMute { clip: id, muted: true });
                 }
             }
-            ClipImport { track, length, muted, .. } => {
-                if let Some(id) = created_id(Some(reply), &["clip", "id"]) {
-                    out.push(ClipResize { clip: id.clone(), track: track.clone(), length: *length });
-                    if *muted {
-                        out.push(ClipMute { clip: id, muted: true });
-                    }
-                }
-            }
-            _ => {}
         }
         out
     }

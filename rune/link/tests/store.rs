@@ -167,9 +167,10 @@ mod unix {
         assert_eq!((v.tracks.len(), v.clips.len(), v.note_count()), (4, 12, 120));
         assert!(r.st.time_to_first_model().is_some());
         assert_eq!(r.st.stats.full_resyncs, 0);
-        // The snapshot is bounded: one read per scope (5, the loop included, + 4 tracks + 12 clips),
-        // probes aside.
-        assert_eq!(r.st.stats.reads_sent, 21, "{:#?}", r.st.stats);
+        // The snapshot is bounded: one read per scope (6: the loop and every clip's state included,
+        // + 4 tracks + 12 clips), probes aside.
+        assert_eq!(r.st.stats.reads_sent, 22, "{:#?}", r.st.stats);
+        assert_eq!(r.st.stats.clip_state_reads, 1, "every clip's mute and source in one arrangement.get_state");
         assert_eq!(v.loop_region, zene_link::store::model::ELoop { enabled: false, start: 0, end: 192, known: true }, "the engine's default loop");
         assert!(r.st.stats.peak_reads_in_flight <= 32);
     }
@@ -456,5 +457,183 @@ mod unix {
         r.settle();
         let per_frame = (r.st.stats.reads_sent - before) as f64 / (r.frames - frames0) as f64;
         assert!(per_frame <= 1.0, "{per_frame} reads per frame");
+    }
+
+    // ---- structural edits from the engine's `changes` report (Q050-509, engine Q050-520) --------
+
+    /// Audio clips on two sample tracks: A has clips at 0, 192, 384 (192 long), B is empty.
+    fn arrangement() -> FProject {
+        let mut p = FProject::with_tracks(&[], 120);
+        let a = p.edit("track.add", &json!({"type": "sample", "name": "A"})).unwrap().unwrap()["id"].as_str().unwrap().to_string();
+        p.edit("track.add", &json!({"type": "sample", "name": "B"})).unwrap();
+        p.edit("track.add", &json!({"type": "instrument", "name": "Keys"})).unwrap();
+        for pos in [0, 192, 384] {
+            p.edit("clip.import_file", &json!({"path": "/fake/factory-samples/Kick Loop.wav", "track": a, "position": pos})).unwrap();
+        }
+        p.modified = false;
+        p
+    }
+
+    fn clip_on(r: &Rig, track_name: &str, start: i64) -> String {
+        let f = r.fe.project();
+        let t = f.tracks.iter().find(|t| t.name == track_name).unwrap().id.clone();
+        f.clips.iter().find(|c| c.track == t && c.start == start).unwrap_or_else(|| panic!("no clip at {start} on {track_name}: {:?}", f.clips)).id.clone()
+    }
+
+    fn track_id(r: &Rig, name: &str) -> String {
+        r.fe.project().tracks.iter().find(|t| t.name == name).unwrap().id.clone()
+    }
+
+    #[test]
+    fn a_move_over_neighbours_is_applied_from_the_reply_alone() {
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let (a, b, c) = (clip_on(&r, "A", 0), clip_on(&r, "A", 192), clip_on(&r, "A", 384));
+        let ta = track_id(&r, "A");
+        let lists = r.st.stats.clip_list_reads;
+        // a lands across b's tail and c's head (trim, the engine's default): b trimmed, c's head cut.
+        r.send(Change::ClipMove { clip: a.clone(), track: ta.clone(), to: None, start: 288 });
+        assert_eq!(r.st.view().clip(&a).unwrap().start, 288, "optimistic at once");
+        r.until("the reply", |r| r.st.overlays_len() == 0);
+        let v = r.st.view();
+        assert_eq!(v.clip(&b).map(|c| (c.start, c.length)), Some((192, 96)), "the neighbour's tail, from the report");
+        assert_eq!(v.clip(&c).map(|c| (c.start, c.length)), Some((480, 96)));
+        assert_eq!(v.clip_states[&c].offset, 96, "its source offset moved with the cut");
+        r.settle();
+        assert_eq!(r.st.stats.clip_list_reads, lists, "no clip list was reread: {:#?}", r.st.stats);
+        assert_eq!(r.st.stats.structural_from_changes, 1);
+        assert_eq!(r.st.stats.echoes_skipped, 1, "its own event, already applied, was skipped");
+    }
+
+    #[test]
+    fn a_clip_moves_to_another_track_of_its_type_keeping_its_id() {
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let a = clip_on(&r, "A", 0);
+        let (ta, tb, keys) = (track_id(&r, "A"), track_id(&r, "B"), track_id(&r, "Keys"));
+        let lists = r.st.stats.clip_list_reads;
+        r.send(Change::ClipMove { clip: a.clone(), track: ta.clone(), to: Some(tb.clone()), start: 96 });
+        r.settle();
+        assert_eq!(r.st.view().clip(&a).map(|c| (c.track.clone(), c.start)), Some((tb.clone(), 96)), "the same id on the other track");
+        assert_eq!(r.st.stats.clip_list_reads, lists);
+        // Onto an instrument track: refused by the engine, reverted, said.
+        r.send(Change::ClipMove { clip: a.clone(), track: tb.clone(), to: Some(keys), start: 0 });
+        r.settle();
+        assert_eq!(r.st.view().clip(&a).map(|c| c.track.clone()), Some(tb));
+        assert!(r.st.take_notices().iter().any(|n| n.contains("refused") && n.contains("same type")), "the engine's reason reaches the notice");
+    }
+
+    #[test]
+    fn split_duplicate_and_delete_with_ripple_need_no_reread() {
+        let mut p = arrangement();
+        p.edit("arrangement.modes", &json!({"ripple": "track"})).unwrap();
+        // A MIDI clip with notes on both sides of the cut.
+        let keys = p.tracks.iter().find(|t| t.name == "Keys").unwrap().id.clone();
+        let m = p.edit("clip.add", &json!({"track": keys, "position": 0, "length": 192, "name": "riff"})).unwrap().unwrap()["id"].as_str().unwrap().to_string();
+        p.edit("note.add_many", &json!({"clip": m, "notes": [{"key": 60, "position": 0, "length": 12}, {"key": 62, "position": 120, "length": 12}]})).unwrap();
+        let mut r = Rig::new(p);
+        r.settle();
+        let lists = r.st.stats.clip_list_reads;
+        let ta = track_id(&r, "A");
+        r.send(Change::ClipSplit { local: 900, clip: m.clone(), track: keys.clone(), at: 96 });
+        r.settle();
+        let right = r.st.resolved(900).expect("the right half is named").to_string();
+        let v = r.st.view();
+        assert_eq!(v.clip(&right).map(|c| (c.start, c.length, c.name.as_str(), c.kind.as_str())), Some((96, 96, "riff", "midi")), "described from the source, no clip.get_state");
+        assert_eq!((v.notes_of(&m).len(), v.notes_of(&right).len()), (1, 1), "each half's notes, read for the cut clips only");
+        r.send(Change::ClipDuplicate { local: 901, clip: right.clone(), track: keys.clone(), start: 384 });
+        let (b, c) = (clip_on(&r, "A", 192), clip_on(&r, "A", 384));
+        // Ripple: deleting b (192..384) moves c back to 192.
+        r.send(Change::ClipDelete { clip: b.clone(), track: ta.clone() });
+        r.settle();
+        let v = r.st.view();
+        assert!(v.clip(&b).is_none());
+        assert_eq!(v.clip(&c).unwrap().start, 192, "the ripple side effect, from the report");
+        let copy = r.st.resolved(901).unwrap().to_string();
+        assert_eq!(v.notes_of(&copy).len(), 1, "the copy's notes");
+        assert_eq!(r.st.stats.clip_list_reads, lists, "{:#?}", r.st.stats);
+        assert_eq!(r.st.stats.structural_from_changes, 3);
+    }
+
+    #[test]
+    fn another_connections_structural_edits_apply_from_their_events() {
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let (a, b) = (clip_on(&r, "A", 0), clip_on(&r, "A", 192));
+        let lists = r.st.stats.clip_list_reads;
+        let states = r.st.stats.clip_state_reads;
+        r.fe.apply("clip.move", json!({"clip": a, "position": 96})).unwrap();
+        r.frames(2);
+        assert_eq!(r.st.view().clip(&b).map(|c| (c.start, c.length)), Some((288, 96)), "within two frames, from the event's report");
+        // A clip the store could not describe: its facts from one clip.get_state, not a clip list.
+        let tb = track_id(&r, "B");
+        r.fe.apply("clip.import_file", json!({"path": "/fake/factory-samples/Snare Hit.wav", "track": tb, "position": 0})).unwrap();
+        r.settle();
+        assert_eq!(r.st.stats.clip_list_reads, lists, "{:#?}", r.st.stats);
+        assert_eq!(r.st.stats.clip_state_reads, states + 1);
+        assert!(r.st.view().clips.iter().any(|c| c.name == "Snare Hit" && c.kind == "audio"));
+    }
+
+    #[test]
+    fn cut_reports_reread_only_the_tracks_they_name() {
+        let mut p = arrangement();
+        p.edit("track.add", &json!({"type": "sample", "name": "C"})).unwrap();
+        let mut r = Rig::new(p);
+        r.settle();
+        let a = clip_on(&r, "A", 0);
+        r.fe.cut_event_reports(zene_link::fake::EventCut::States);
+        let lists = r.st.stats.clip_list_reads;
+        r.fe.apply("clip.move", json!({"clip": a, "position": 96})).unwrap();
+        r.settle();
+        assert_eq!(r.st.stats.clip_list_reads, lists + 1, "ids without states: one reread, of track A only");
+        r.fe.cut_event_reports(zene_link::fake::EventCut::All);
+        r.fe.apply("clip.move", json!({"clip": a, "position": 0})).unwrap();
+        r.settle();
+        assert_eq!(r.st.stats.clip_list_reads, lists + 2, "counts only: the command's own track");
+        assert_eq!(r.st.stats.full_resyncs, 0);
+    }
+
+    #[test]
+    fn an_event_before_its_reply_is_applied_once() {
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let a = clip_on(&r, "A", 0);
+        let ta = track_id(&r, "A");
+        r.fe.hold_replies(Some("clip.move"));
+        r.send(Change::ClipMove { clip: a.clone(), track: ta.clone(), to: None, start: 600 });
+        r.until("the event", |r| r.st.stats.structural_from_changes == 1);
+        r.fe.release_replies();
+        r.settle();
+        assert_eq!(r.st.stats.structural_from_changes, 2, "the reply retired the overlay");
+        assert_eq!(r.st.stats.overlays_retired_by_echo, 1, "without applying the report a second time");
+        assert_eq!(r.st.view().clip(&a).unwrap().start, 600);
+    }
+
+    #[test]
+    fn undo_and_redo_apply_their_reports_and_an_empty_redo_is_said() {
+        let mut r = Rig::new(arrangement());
+        r.settle();
+        let (a, b) = (clip_on(&r, "A", 0), clip_on(&r, "A", 192));
+        let ta = track_id(&r, "A");
+        let mv = Change::ClipMove { clip: a.clone(), track: ta.clone(), to: None, start: 288 };
+        r.send(mv.clone());
+        r.settle();
+        let lists = r.st.stats.clip_list_reads;
+        r.send(Change::Undo { hints: vec![mv.clone()] });
+        r.settle();
+        assert_eq!(r.st.view().clip(&b).map(|c| (c.start, c.length)), Some((192, 192)), "the trimmed neighbour restored, from the undo's report");
+        r.send(Change::Redo { hints: vec![mv.clone()] });
+        r.settle();
+        assert_eq!(r.st.view().clip(&a).unwrap().start, 288);
+        assert_eq!(r.st.stats.clip_list_reads, lists, "undo and redo of clip edits reread no clip list");
+        assert_eq!(r.st.stats.full_resyncs, 0);
+        r.send(Change::Undo { hints: vec![mv.clone()] });
+        r.settle();
+        r.fe.redo_does_nothing(true);
+        r.send(Change::Redo { hints: vec![mv] });
+        r.settle();
+        assert_eq!(r.st.stats.empty_redos, 1);
+        assert!(r.st.take_notices().iter().any(|n| n.contains("no clip changed")), "the empty redo is said");
+        assert_eq!(r.st.view().clip(&a).unwrap().start, 0, "the view shows what the engine has");
     }
 }

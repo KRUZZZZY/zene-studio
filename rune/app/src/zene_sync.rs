@@ -235,7 +235,10 @@ impl Sync<'_> {
                 self.send(Change::ClipAdd { local: c.id, track, start, length, name: c.name.clone(), notes, muted: c.muted })
             }
             ClipKind::Audio { .. } => match path.or_else(|| self.clip_paths.get(&c.id).cloned()).or_else(|| crate::zene::library_file(self.library, &c.name)) {
-                Some(path) => self.send(Change::ClipImport { local: c.id, track, start, length, path, muted: c.muted }),
+                Some(path) => {
+                    let _ = length;
+                    self.send(Change::ClipImport { local: c.id, track: Some(track), start, path, kind: "audio".into() })
+                }
                 None => {
                     // Shown until the next projection takes it away: the engine has no such clip.
                     self.gap("an audio clip with no known source file could not be created in the engine");
@@ -249,26 +252,24 @@ impl Sync<'_> {
     fn update_clip(&mut self, o: &Clip, c: &Clip, next: &mut Project) -> bool {
         let Some(cid) = self.clip_eid(c.id) else { return false };
         let Some(track) = self.track_eid(o.track) else { return false };
-        if o.track != c.track {
-            // Phase 0 emulation, still needed: clip.move has no track argument (E5, Q050-521).
-            self.gap("clip.move has no track argument: a lane change is a delete plus a recreate on the other track (fades, gain envelope and warp markers would be lost)");
-            if self.track_eid(c.track).is_none() {
-                return false;
+        // Another track of the same type: `clip.move {track}` (Q050-521) keeps the clip's id and all
+        // its state; the engine refuses another type, and the refusal reverts the view.
+        let to = if o.track != c.track {
+            match self.track_eid(c.track) {
+                Some(t) => Some(t),
+                None => return false,
             }
-            let path = self.store.base().extras.get(&cid).and_then(|x| x.source.clone());
-            if !self.send(Change::ClipDelete { clip: cid, track }) {
-                return false;
-            }
-            return self.add_clip(c, path);
-        }
+        } else {
+            None
+        };
         let offset = |k: &ClipKind| if let ClipKind::Audio { offset, .. } = k { *offset } else { 0 };
         let mut changes = Vec::new();
         if offset(&o.kind) != offset(&c.kind) && o.end() == c.end() {
             // The head was cut (the overlap rule): start, length and source offset move together.
             changes.push(Change::ClipTrim { clip: cid.clone(), track: track.clone(), start: to_engine(c.start) });
         } else {
-            if o.start != c.start {
-                changes.push(Change::ClipMove { clip: cid.clone(), track: track.clone(), start: to_engine(c.start) });
+            if o.start != c.start || to.is_some() {
+                changes.push(Change::ClipMove { clip: cid.clone(), track: track.clone(), to: to.clone(), start: to_engine(c.start) });
             }
             if o.len != c.len {
                 changes.push(Change::ClipResize { clip: cid.clone(), track: track.clone(), length: to_engine(c.len).max(1) });
@@ -281,7 +282,7 @@ impl Sync<'_> {
             changes.push(Change::ClipMute { clip: cid.clone(), muted: c.muted });
         }
         if o.name != c.name {
-            self.gap("no command renames a clip (clip.add takes a name; nothing changes it afterwards)");
+            changes.push(Change::ClipRename { clip: cid.clone(), name: c.name.clone() });
         }
         if !changes.into_iter().all(|ch| self.send(ch)) {
             return false;

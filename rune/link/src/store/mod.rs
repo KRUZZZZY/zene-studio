@@ -39,6 +39,7 @@ const MAX_ACKS_KEPT: usize = 4096;
 pub mod change;
 pub mod events;
 pub mod model;
+pub mod report;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -63,6 +64,10 @@ pub enum Scope {
     Mixer,
     Clips(String),
     Notes(String),
+    /// Every clip's mute, gain, offset and source (`arrangement.get_state`, one read).
+    ClipStates,
+    /// One clip's (`clip.get_state`): a clip a report created that the store could not describe.
+    ClipState(String),
 }
 
 impl Scope {
@@ -75,6 +80,8 @@ impl Scope {
             Scope::Mixer => ("mixer.get_state", json!({})),
             Scope::Clips(t) => ("clip.list", json!({"track": t, "limit": CLIP_LIST_LIMIT})),
             Scope::Notes(c) => ("note.list", json!({"clip": c})),
+            Scope::ClipStates => ("arrangement.get_state", json!({})),
+            Scope::ClipState(c) => ("clip.get_state", json!({"clip": c})),
         }
     }
 }
@@ -162,6 +169,19 @@ pub struct StoreStats {
     pub backpressure: u64,
     /// `clip.list` replies as long as the engine's maximum page: there may be more clips.
     pub truncated_reads: u64,
+    /// Structural edits (own replies and other clients' events) applied from the engine's
+    /// `changes` report alone.
+    pub structural_from_changes: u64,
+    /// Structural edits whose report was missing or cut, so their tracks were reread.
+    pub structural_rereads: u64,
+    /// `clip.list` reads sent (every reason: snapshot, resync, fallback).
+    pub clip_list_reads: u64,
+    /// `clip.get_state` and `arrangement.get_state` reads sent.
+    pub clip_state_reads: u64,
+    /// Events of the front end's own structural edits whose report the reply had already applied.
+    pub echoes_skipped: u64,
+    /// Redos the engine answered `redone` while changing nothing it was expected to change.
+    pub empty_redos: u64,
 }
 
 pub struct ProjectStore {
@@ -194,10 +214,22 @@ pub struct ProjectStore {
     resync_times: Vec<Duration>,
     /// The session generation this store last followed (`drive`).
     generation: u64,
+    /// Tracks a structural report created: all their clips are already in the base, so the
+    /// track-list reread that names them does not reread their clips.
+    known_new_tracks: std::collections::HashSet<String>,
     /// Round trip of each answered edit, newest last (bounded), for the caller's measurements.
     acks: VecDeque<(&'static str, Duration)>,
+    /// Own structural edits applied from their reply, oldest first: (command, key). Their events
+    /// carry the same report and are skipped (a late event must not put back older state).
+    own_reports: VecDeque<(&'static str, String)>,
+    /// Outcome of each answered edit by request id (true: accepted), for the caller's history.
+    outcomes: VecDeque<(u64, bool)>,
     pub stats: StoreStats,
 }
+
+/// Own reports remembered for echo matching, and outcomes kept for the caller.
+const MAX_OWN_REPORTS: usize = 1024;
+const MAX_OUTCOMES: usize = 4096;
 
 impl Default for ProjectStore {
     fn default() -> Self {
@@ -233,7 +265,10 @@ impl ProjectStore {
             first_ready: None,
             resync_times: Vec::new(),
             generation: 0,
+            known_new_tracks: Default::default(),
             acks: VecDeque::new(),
+            own_reports: VecDeque::new(),
+            outcomes: VecDeque::new(),
             stats: StoreStats::default(),
         }
     }
@@ -268,6 +303,7 @@ impl ProjectStore {
         self.reads.clear();
         self.probes.clear();
         self.follow_ups.clear();
+        self.own_reports.clear();
         self.covered.clear();
         self.applied.clear();
         self.last_seq = None;
@@ -281,7 +317,7 @@ impl ProjectStore {
     pub fn full_resync(&mut self, why: &str) {
         self.stats.full_resyncs += 1;
         let _ = why;
-        for s in [Scope::Project, Scope::Transport, Scope::Loop, Scope::Tracks, Scope::Mixer] {
+        for s in [Scope::Project, Scope::Transport, Scope::Loop, Scope::Tracks, Scope::Mixer, Scope::ClipStates] {
             self.dirty.insert(s);
         }
         self.covered.clear();
@@ -357,6 +393,10 @@ impl ProjectStore {
     pub fn resync_times(&self) -> &[Duration] {
         &self.resync_times
     }
+    /// (request id, accepted) of edits answered since the last call.
+    pub fn take_outcomes(&mut self) -> Vec<(u64, bool)> {
+        self.outcomes.drain(..).collect()
+    }
 
     // ---- edits ------------------------------------------------------------------------------
 
@@ -402,7 +442,6 @@ impl ProjectStore {
                 }
             }
         }
-        // Overlays with nothing to reread (clip gain, mute: never reported) fold on confirmation.
         self.stats.peak_dirty = self.stats.peak_dirty.max(self.dirty.len());
         let cap = if self.resyncing { self.opts.max_reads_in_flight_resync } else { self.opts.max_reads_in_flight };
         if self.dirty.is_empty() || self.reads.len() >= cap {
@@ -419,6 +458,11 @@ impl ProjectStore {
             let (cmd, args) = scope.request();
             match conn.send(cmd, args) {
                 Ok(id) => {
+                    match scope {
+                        Scope::Clips(_) => self.stats.clip_list_reads += 1,
+                        Scope::ClipStates | Scope::ClipState(_) => self.stats.clip_state_reads += 1,
+                        _ => {}
+                    }
                     self.reads.insert(id, Read { scope, probe, floor: None, resync: self.resyncing && self.resync_children });
                     self.stats.reads_sent += 1;
                 }
@@ -467,7 +511,7 @@ impl ProjectStore {
                 self.acks.pop_front();
             }
             self.acks.push_back((cmd, c.elapsed));
-            self.on_reply(i, &c.result, next_id);
+            self.on_reply(i, c.id, &c.result, next_id);
             return true;
         }
         false
@@ -502,7 +546,7 @@ impl ProjectStore {
             Scope::Loop => parse_loop(v).map(|l| self.base.loop_region = l),
             Scope::Tracks => parse_tracks(v).map(|tracks| {
                 let new = self.base.set_tracks(tracks);
-                let children: Vec<String> = if r.resync { self.base.tracks.iter().map(|t| t.id.clone()).collect() } else { new };
+                let children: Vec<String> = if r.resync { self.base.tracks.iter().map(|t| t.id.clone()).collect() } else { new.into_iter().filter(|t| !self.known_new_tracks.remove(t)).collect() };
                 for t in children {
                     self.dirty.insert(Scope::Clips(t));
                 }
@@ -527,6 +571,25 @@ impl ProjectStore {
                     self.base.notes.insert(c.clone(), notes);
                 }
             }),
+            Scope::ClipStates => parse_clip_states(v).map(|list| {
+                for (id, st) in list {
+                    if self.base.clip(&id).is_some() {
+                        self.base.clip_states.insert(id, st);
+                    }
+                }
+            }),
+            Scope::ClipState(c) => match parse_clip_state(v) {
+                Some((id, st)) if &id == c => {
+                    if let Some(clip) = self.base.clip_mut(&id) {
+                        // The facts clip.list also has: the name and kind (a clip a report created).
+                        if let Some(n) = v["name"].as_str() { clip.name = n.to_string(); }
+                        if let Some(k) = v["kind"].as_str() { clip.kind = k.to_string(); }
+                        self.base.clip_states.insert(id, st);
+                    }
+                    Ok(())
+                }
+                _ => Err(format!("clip.get_state: not the clip asked for: {v}")),
+            },
         };
         if applied.is_err() {
             self.stats.malformed_replies += 1;
@@ -545,8 +608,12 @@ impl ProjectStore {
         self.version += 1;
     }
 
-    fn on_reply(&mut self, i: usize, result: &Result<Value, LinkError>, next_id: u64) {
+    fn on_reply(&mut self, i: usize, id: u64, result: &Result<Value, LinkError>, next_id: u64) {
         self.version += 1;
+        if self.outcomes.len() >= MAX_OUTCOMES {
+            self.outcomes.pop_front();
+        }
+        self.outcomes.push_back((id, result.is_ok()));
         match result {
             Ok(v) => {
                 let created = self.overlays[i].change.created(v);
@@ -554,20 +621,23 @@ impl ProjectStore {
                     self.resolved.insert(local, eid.clone());
                     self.remaps.push((local, eid));
                 }
-                if let Some((id, x)) = self.overlays[i].change.extras(v) {
-                    let e = self.base.extras.entry(id).or_default();
-                    e.source = x.source.or(e.source.take());
-                    e.muted = x.muted.or(e.muted);
-                }
                 let follow = self.overlays[i].change.follow_ups(v);
                 self.follow_ups.extend(follow);
+                if self.overlays[i].change.structural() {
+                    if self.structural_reply(i, v) {
+                        return;
+                    }
+                    // No report (an engine before Q050-520): its scopes are reread below.
+                    self.stats.structural_rereads += 1;
+                }
                 let o = &mut self.overlays[i];
                 o.reply = Some(v.clone());
                 o.state = OverlayState::Confirmed { mark: next_id, at: Instant::now() };
                 if o.change.scopes().is_empty() {
-                    // Never reported back: what the engine accepted is all anyone will know.
+                    // Answered with the applied value: what the engine accepted is all anyone needs.
                     let o = self.overlays.remove(i);
                     o.change.apply(&mut self.base, o.reply.as_ref());
+                    self.after_journal(&o.change, v, None);
                 } else if o.echoed && o.change.echo().is_some() {
                     // Its echo already put it into the base; a newer event may have changed the
                     // field since, so the late reply must not apply it again.
@@ -586,6 +656,101 @@ impl ProjectStore {
                     self.notices.push(format!("The engine refused {cmd}: {e}. The change was undone in the view."));
                 }
             }
+        }
+    }
+
+    /// A structural edit answered with its `changes` report: apply it to the base and retire the
+    /// overlay now. False if the reply has no usable report (the caller falls back to rereads).
+    fn structural_reply(&mut self, i: usize, v: &Value) -> bool {
+        let report::Found::Report(r) = report::parse(v) else { return false };
+        if r.states_omitted {
+            return false;
+        }
+        let o = self.overlays.remove(i);
+        if o.echoed {
+            // Its event came first and was applied as it stood; nothing newer to add.
+            self.stats.overlays_retired_by_echo += 1;
+        } else {
+            let hints: HashMap<String, (String, String)> = r.created.iter().filter_map(|id| o.change.describe_created(&self.base, id, v).map(|h| (id.clone(), h))).collect();
+            let applied = report::apply(&r, &mut self.base, &|id| hints.get(id).cloned(), o.change.cuts_content());
+            self.read_after_report(&applied);
+            if self.own_reports.len() >= MAX_OWN_REPORTS {
+                self.own_reports.pop_front();
+            }
+            self.own_reports.push_back(o.change.event_key());
+        }
+        let new_track = match &o.change {
+            Change::ClipImport { track: None, .. } => v["track"].as_str().map(String::from),
+            _ => None,
+        };
+        if new_track.is_some() || !r.tracks_created.is_empty() || !r.tracks_removed.is_empty() {
+            // The track list changed: its facts (name, type, channel) are not in the report. The
+            // clips of a track the report created are all in it, so they are not reread.
+            self.known_new_tracks.extend(new_track.into_iter().chain(r.tracks_created.iter().cloned()));
+            self.dirty.insert(Scope::Tracks);
+            self.dirty.insert(Scope::Mixer);
+        }
+        self.after_journal(&o.change, v, Some(&r));
+        self.stats.structural_from_changes += 1;
+        true
+    }
+
+    /// What a report leaves to read: notes of MIDI clips it made or cut, and the facts of clips it
+    /// created that the store could not describe. Never a track's clip list.
+    fn read_after_report(&mut self, a: &report::Applied) {
+        for c in &a.notes {
+            self.dirty.insert(Scope::Notes(c.clone()));
+        }
+        for c in &a.unknown {
+            self.dirty.insert(Scope::ClipState(c.clone()));
+        }
+    }
+
+    /// After an undo or redo: what its report does not state (track, mixer, transport, note and
+    /// clip-state edits) is reread from the edits it was expected to unwind or replay; an unknown
+    /// step means a full resync. A redo the engine answers `redone` while changing none of the
+    /// clips it was expected to is said, not hidden (a known engine defect: a redo after a
+    /// `track.add` redo re-created the track under a new id).
+    fn after_journal(&mut self, change: &Change, v: &Value, r: Option<&report::Report>) {
+        let (hints, redo) = match change {
+            Change::Undo { hints } => (hints, false),
+            Change::Redo { hints } => (hints, true),
+            _ => return,
+        };
+        let did = v["undone"] == true || v["redone"] == true;
+        if !did {
+            return;
+        }
+        let undone = v["undone_command"].as_str().filter(|c| !c.is_empty());
+        if hints.is_empty() && undone.is_none() {
+            self.full_resync("an undo or redo of a step this front end did not make");
+            return;
+        }
+        for h in hints {
+            match h {
+                Change::ClipMute { clip, .. } | Change::ClipRename { clip, .. } | Change::ClipGain { clip, .. } => {
+                    self.dirty.insert(Scope::ClipState(clip.clone()));
+                }
+                // A structural edit's clips are in the report; without one they are reread.
+                h if h.structural() && r.is_some() => {}
+                h => self.dirty.extend(h.scopes()),
+            }
+        }
+        if let Some(cmd) = undone.filter(|c| !hints.iter().any(|h| h.command().0 == *c)) {
+            // A step other than the one expected (another client's): reread what its group touches.
+            match cmd.split('.').next().unwrap_or("") {
+                "track" | "mixer" => self.dirty.extend([Scope::Tracks, Scope::Mixer]),
+                "transport" => self.dirty.extend([Scope::Transport, Scope::Loop]),
+                "clip" if r.is_some() => {
+                    self.dirty.insert(Scope::ClipStates);
+                }
+                _ => self.full_resync("an undo of a step whose effect the store cannot tell"),
+            }
+        }
+        if redo && r.is_some_and(|r| r.is_empty()) && hints.iter().any(|h| h.structural()) {
+            self.stats.empty_redos += 1;
+            let (cmd, _) = hints.iter().find(|h| h.structural()).map(|h| h.command()).unwrap_or(("an edit", Value::Null));
+            self.notices.push(format!("The engine answered that it redid {cmd}, but no clip changed: its redo did nothing (a known engine defect after a redone track.add re-created the track under a new id). The view shows the engine's state."));
         }
     }
 
@@ -683,8 +848,23 @@ impl ProjectStore {
         let covered = |s: &Scope, me: &Self| me.covered.get(s).is_some_and(|c| *c >= seq);
         match classify(ev, &self.base) {
             Effect::Ignore => self.stats.events_ignored += 1,
-            Effect::Full(why) => self.full_resync(&why),
+            Effect::Full(why) => {
+                // The front end's own undo or redo, already applied from its reply: not a resync.
+                let cmd = ev["command"].as_str().unwrap_or("");
+                if matches!(cmd, "control.undo" | "control.redo") && self.take_own_report(cmd, "") {
+                    self.stats.echoes_skipped += 1;
+                    return;
+                }
+                self.full_resync(&why)
+            }
             Effect::Dirty(scopes) => {
+                // A cut report of the front end's own edit: the reply already applied the whole one.
+                let cmd = ev["command"].as_str().unwrap_or("");
+                let key = ev["args"]["clip"].as_str().unwrap_or("");
+                if !key.is_empty() && self.take_own_report(cmd, key) {
+                    self.stats.echoes_skipped += 1;
+                    return;
+                }
                 let mut any = false;
                 for s in scopes {
                     if covered(&s, self) {
@@ -694,6 +874,38 @@ impl ProjectStore {
                     self.dirty.insert(s);
                 }
                 if any { self.stats.events_dirtied += 1 } else { self.stats.events_covered += 1 }
+            }
+            Effect::Changes { report, cmd, key } => {
+                if self.take_own_report(&cmd, &key) {
+                    // Applied from the reply already; a late event must not put back older state.
+                    self.stats.echoes_skipped += 1;
+                    return;
+                }
+                // The front end's own edit whose event came before its reply: apply the event now,
+                // and the reply will not apply it a second time.
+                if let Some(o) = self.overlays.iter_mut().find(|o| o.state == OverlayState::Pending && !o.echoed && o.change.structural() && o.change.event_key().0 == cmd && o.change.event_key().1 == key) {
+                    o.echoed = true;
+                }
+                let tracks = report.tracks(&self.base);
+                if !tracks.is_empty() && tracks.iter().all(|t| covered(&Scope::Clips(t.clone()), self)) {
+                    self.stats.events_covered += 1;
+                    return;
+                }
+                let content = !matches!(cmd.as_str(), "clip.move" | "clip.resize" | "arrangement.nudge");
+                let applied = report::apply(&report, &mut self.base, &|_| None, content);
+                self.read_after_report(&applied);
+                if !report.tracks_created.is_empty() || !report.tracks_removed.is_empty() {
+                    self.known_new_tracks.extend(report.tracks_created.iter().cloned());
+                    self.dirty.insert(Scope::Tracks);
+                    self.dirty.insert(Scope::Mixer);
+                }
+                for t in tracks {
+                    let a = self.applied.entry(Scope::Clips(t)).or_insert(seq);
+                    *a = (*a).max(seq);
+                }
+                self.stats.structural_from_changes += 1;
+                self.stats.events_applied += 1;
+                self.version += 1;
             }
             Effect::Set(field) => {
                 let scope = field.scope();
@@ -723,6 +935,17 @@ impl ProjectStore {
                 self.stats.events_applied += 1;
                 self.version += 1;
             }
+        }
+    }
+
+    /// Remove the oldest remembered own report matching (cmd, key); true if there was one.
+    fn take_own_report(&mut self, cmd: &str, key: &str) -> bool {
+        match self.own_reports.iter().position(|(c, k)| *c == cmd && k == key) {
+            Some(i) => {
+                self.own_reports.remove(i);
+                true
+            }
+            None => false,
         }
     }
 }

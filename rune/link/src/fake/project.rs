@@ -40,6 +40,12 @@ pub struct FClip {
     pub length: i64,
     pub name: String,
     pub kind: String,
+    /// Ticks into the source (the report's `start_offset`).
+    pub offset: i64,
+    pub muted: bool,
+    pub gain_db: f64,
+    /// An audio clip's file.
+    pub path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +72,12 @@ pub struct FProject {
     pub loop_enabled: bool,
     pub loop_start: i64,
     pub loop_end: i64,
+    /// The arranger's modes (`arrangement.modes`): session settings, not saved.
+    pub overlap: String,
+    pub ripple: String,
+    /// The content library `browser.*`, `clip.import_file` and `sample.peaks` serve (not project
+    /// state: it is here so the edits that read it can).
+    pub library: Vec<super::library::LibEntry>,
     next: u64,
     next_ch: u64,
 }
@@ -84,12 +96,17 @@ impl FProject {
     /// A project of instrument tracks, each on a mixer channel of its own, and the master.
     pub fn with_tracks(names: &[String], tempo: i64) -> FProject {
         // The engine's default loop: the first bar, off.
-        let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, ..Default::default() };
+        let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, overlap: "trim".into(), ripple: "off".into(), library: super::library::default_library(), ..Default::default() };
         p.channels.push(FChannel { id: "ch-0".into(), name: "Master".into(), master: true, volume: 1.0, pan: 0.0, muted: false, soloed: false });
         for n in names {
             p.add_track("instrument", n);
         }
         p
+    }
+
+    /// The next id from the engine's one counter (`clip-7`, `note-8`, `trk-9`).
+    pub fn next_id(&mut self, prefix: &str) -> String {
+        self.id(prefix)
     }
 
     fn id(&mut self, prefix: &str) -> String {
@@ -105,7 +122,7 @@ impl FProject {
         id
     }
 
-    fn add_track(&mut self, kind: &str, name: &str) -> String {
+    pub fn add_track(&mut self, kind: &str, name: &str) -> String {
         let id = self.id("trk");
         let channel = matches!(kind, "instrument" | "sample").then(|| self.add_channel(name));
         self.tracks.push(FTrack { id: id.clone(), name: name.into(), kind: kind.into(), channel, muted: false, soloed: false });
@@ -225,19 +242,45 @@ impl FProject {
                 notes.sort_by_key(|n| (n.position, n.key));
                 json!({"clip": c, "count": notes.len(), "notes": notes.into_iter().map(FProject::note_json).collect::<Vec<_>>()})
             }
-            "arrangement.modes" if args.get("overlap").is_none() => json!({"overlap": "trim"}),
-            "browser.query" => json!({"items": []}),
+            "arrangement.modes" if args.get("overlap").is_none() && args.get("ripple").is_none() => json!({"overlap": self.overlap, "ripple": self.ripple}),
+            "arrangement.get_state" => {
+                let clips: Vec<Value> = self.clips.iter().map(|c| super::clips::clip_state(self, c)).collect();
+                json!({"clips": clips, "clip_count": self.clips.len(), "track_count": self.tracks.len(), "tracks": self.tracks.iter().map(|t| json!({"id": t.id, "name": t.name})).collect::<Vec<_>>()})
+            }
+            "clip.get_state" => {
+                let id = args["clip"].as_str().unwrap_or("");
+                match self.clips.iter().find(|c| c.id == id) {
+                    Some(c) => super::clips::clip_state(self, c),
+                    None => return Some(Err(not_found("clip", id))),
+                }
+            }
             _ => return None,
         }))
     }
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        let lib = std::mem::take(&mut self.library);
+        let done = super::clips::edit(self, cmd, a, &lib);
+        self.library = lib;
+        if let Some(r) = done {
+            let r = r?;
+            if cmd != "arrangement.modes" {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
         // As the real engine: the tempo and the session's overlap mode leave `modified` alone.
         let modifies = !matches!(cmd, "transport.set_tempo" | "arrangement.modes");
         let r = match cmd {
             "track.add" => {
                 let kind = a["type"].as_str().unwrap_or("instrument");
+                if let Some(i) = a["instrument"].as_str() {
+                    let known = super::library::plugins()["devices"].as_array().unwrap().iter().any(|d| d["key"] == i && d["loadable"] == true);
+                    if !known {
+                        return Err(("not_found", format!("track.add: no loadable instrument plug-in '{i}'")));
+                    }
+                }
                 let id = self.add_track(kind, a["name"].as_str().unwrap_or("Track"));
                 let t = self.tracks.last().unwrap();
                 json!({"id": id, "track": id, "channel": t.channel.clone().unwrap_or_default(), "name": t.name, "type": t.kind})
@@ -302,7 +345,7 @@ impl FProject {
                     return Err(not_found("track", &t));
                 }
                 let id = self.id("clip");
-                let c = FClip { id: id.clone(), track: t, start: a["position"].as_i64().unwrap_or(0), length: a["length"].as_i64().unwrap_or(192).max(1), name: a["name"].as_str().unwrap_or("").into(), kind: "midi".into() };
+                let c = FClip { id: id.clone(), track: t, start: a["position"].as_i64().unwrap_or(0), length: a["length"].as_i64().unwrap_or(192).max(1), name: a["name"].as_str().unwrap_or("").into(), kind: "midi".into(), offset: 0, muted: false, gain_db: 0.0, path: None };
                 let mut r = FProject::clip_json(&c);
                 r["id"] = json!(id);
                 r["position"] = json!(c.start);
@@ -310,35 +353,6 @@ impl FProject {
                 r["muted"] = json!(false);
                 self.clips.push(c);
                 r
-            }
-            "clip.move" => {
-                let p = a["position"].as_i64().unwrap_or(0).max(0);
-                self.clip_mut(arg_str(a, "clip")?)?.start = p;
-                json!({"clip": a["clip"], "position": p})
-            }
-            "clip.resize" => {
-                let l = a["length"].as_i64().unwrap_or(1).max(1);
-                self.clip_mut(arg_str(a, "clip")?)?.length = l;
-                json!({"clip": a["clip"], "length": l})
-            }
-            "clip.trim" => {
-                let s = a["start"].as_i64().unwrap_or(0);
-                let c = self.clip_mut(arg_str(a, "clip")?)?;
-                let end = c.start + c.length;
-                c.start = s.min(end - 1);
-                c.length = end - c.start;
-                json!({"clip": a["clip"], "start": c.start, "length": c.length})
-            }
-            "clip.delete" => {
-                let c = arg_str(a, "clip")?.to_string();
-                self.clip_mut(&c)?;
-                self.clips.retain(|x| x.id != c);
-                self.notes.retain(|n| n.clip != c);
-                json!({"deleted": c})
-            }
-            "clip.set_mute" | "clip.set_gain" => {
-                self.clip_mut(arg_str(a, "clip")?)?;
-                json!({"clip": a["clip"]})
             }
             "note.add" => {
                 let c = arg_str(a, "clip")?.to_string();
@@ -382,7 +396,21 @@ impl FProject {
                 self.notes.retain(|n| !(n.clip == c && ids.contains(&n.id)));
                 json!({"clip": c, "removed": ids.len()})
             }
-            "arrangement.modes" => json!({"overlap": a["overlap"]}),
+            "arrangement.modes" => {
+                if let Some(o) = a["overlap"].as_str() { self.overlap = o.to_string(); }
+                if let Some(r) = a["ripple"].as_str() { self.ripple = r.to_string(); }
+                json!({"overlap": self.overlap, "ripple": self.ripple})
+            }
+            "browser.load" => {
+                let path = arg_str(a, "path")?.to_string();
+                if !path.ends_with(".xpf") {
+                    return Err(("refused", format!("browser.load: {path}: only presets load onto a new instrument track here")));
+                }
+                let name = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let id = self.add_track("instrument", &name);
+                let ch = self.tracks.last().and_then(|t| t.channel.clone()).unwrap_or_default();
+                json!({"track": id, "id": id, "name": name, "type": "instrument", "channel": ch, "path": path})
+            }
             "transport.loop_set" => {
                 // As the engine: validated before anything is written, never swapped.
                 if a.get("enabled").is_none() && a.get("start_ticks").is_none() && a.get("end_ticks").is_none() {
