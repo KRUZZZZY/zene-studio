@@ -29,6 +29,8 @@ struct Step {
     reqs: Vec<(u64, Change)>,
     /// Engine steps the last undo of this step took (what a redo replays).
     engine_steps: u32,
+    /// The UI's name for it (its Undo label).
+    label: String,
 }
 
 struct Op {
@@ -57,6 +59,8 @@ pub struct History {
     messages: Vec<String>,
     /// Undo and redo requests sent (for the measurements).
     pub journal_requests: u64,
+    /// Undos and redos the engine finished: (token, redo, steps absorbed), for the journal mirror.
+    finished: Vec<(u64, bool, Vec<u64>)>,
 }
 
 impl History {
@@ -98,7 +102,7 @@ impl History {
                 self.undone.remove(&old);
             }
         }
-        self.steps.insert(t, Step { reqs: std::mem::take(&mut self.open), engine_steps: 0 });
+        self.steps.insert(t, Step { reqs: std::mem::take(&mut self.open), engine_steps: 0, label: String::new() });
         self.order.push_back(t);
         t
     }
@@ -106,6 +110,45 @@ impl History {
     /// The UI asked to undo (or redo) step `token` (0: a step this UI did not make).
     pub fn request(&mut self, token: u64, redo: bool, label: &str) {
         self.queue.push_back(Op { token, redo, label: label.to_string(), want: None, done: 0, calls: 0, in_flight: None, first_command: None });
+    }
+
+    pub fn name(&mut self, token: u64, label: &str) {
+        if let Some(s) = self.steps.get_mut(&token) {
+            s.label = label.to_string();
+        }
+    }
+    pub fn label(&self, token: u64) -> Option<&str> {
+        self.steps.get(&token).map(|s| s.label.as_str())
+    }
+    /// The step a request belongs to: `Some(Some(token))`, `Some(None)` while its step is still
+    /// open (a gesture in progress), `None` when it is not this UI's.
+    pub fn token_of(&self, req: u64) -> Option<Option<u64>> {
+        if self.open.iter().any(|(r, _)| *r == req) {
+            return Some(None);
+        }
+        self.steps.iter().find(|(_, s)| s.reqs.iter().any(|(r, _)| *r == req)).map(|(t, _)| Some(*t))
+    }
+    /// Step `token` has not fully reached the engine's journal: a request is unanswered, or an
+    /// accepted one has not been seen (`seen`) as a journal step yet.
+    pub fn unconfirmed(&self, token: u64, seen: impl Fn(u64) -> bool) -> bool {
+        let Some(s) = self.steps.get(&token) else { return false };
+        s.reqs.iter().any(|(id, _)| match self.outcomes.get(id) {
+            None => true,
+            Some(true) => !seen(*id),
+            Some(false) => false,
+        })
+    }
+    /// Every request of step `token` was answered and the engine took none (refused, or changed
+    /// nothing): it is no engine step, and its Undo says so instead of undoing an older one.
+    pub fn empty_step(&self, token: u64) -> bool {
+        self.accepted(token).is_some_and(|v| v.is_empty())
+    }
+    /// The newest step not undone (what the UI's Undo would name if the engine has not seen it yet).
+    pub fn newest(&self) -> Option<u64> {
+        self.order.iter().rev().find(|t| !self.undone.contains(t)).copied()
+    }
+    pub fn take_finished(&mut self) -> Vec<(u64, bool, Vec<u64>)> {
+        std::mem::take(&mut self.finished)
     }
 
     pub fn take_absorbed(&mut self) -> Vec<u64> {
@@ -197,6 +240,7 @@ impl History {
             return; // the next call goes out with the next pump
         }
         let op = self.queue.pop_front().unwrap();
+        let absorbed_before = self.absorbed.len();
         if op.redo {
             self.undone.remove(&op.token);
         } else {
@@ -204,8 +248,9 @@ impl History {
                 s.engine_steps = op.calls;
             }
             self.undone.insert(op.token);
-            self.absorb(op.token, op.done - want);
+            self.absorb(op.token, op.done.saturating_sub(want));
         }
+        self.finished.push((op.token, op.redo, self.absorbed[absorbed_before..].to_vec()));
         let detail = if op.calls > 1 || op.done > 1 { format!(" ({} commands in {} engine steps)", op.done.max(op.calls), op.calls) } else { String::new() };
         let cmd = op.first_command.map(|c| format!(", {c}")).unwrap_or_default();
         self.messages.push(format!("{what} in the engine: {}{cmd}{detail}", op.label));

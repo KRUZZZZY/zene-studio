@@ -146,6 +146,8 @@ pub struct ExitPrompt {
     pub known: bool,
     /// Why the last choice did not go through (a refused save), shown in the dialog.
     pub problem: Option<String>,
+    /// Save As named an existing file: a second press replaces it (the file is named first).
+    pub replace: Option<std::path::PathBuf>,
 }
 
 pub struct App {
@@ -250,6 +252,12 @@ pub struct App {
     pub exit_prompt: Option<ExitPrompt>,
     /// The window may close now (`poll` quits the app).
     pub quit_requested: bool,
+    /// The File commands' open question (Q050-512).
+    pub file_dialog: Option<crate::project_file::FileDialog>,
+    /// The recovery copy already offered (offered once).
+    pub recovery_seen: Option<std::path::PathBuf>,
+    /// The close question's Save As path, for a project that was never saved.
+    pub exit_path: TextEdit,
     /// The last engine-link status the status bar announced.
     pub link_seen: Option<zene_link::Status>,
     /// A notice about the engine (what a crash lost) kept until the engine is ready again, so the
@@ -355,6 +363,9 @@ impl App {
             status: String::new(),
             exit_prompt: None,
             quit_requested: false,
+            file_dialog: None,
+            recovery_seen: None,
+            exit_path: TextEdit::new(""),
             link_seen: None,
             link_notice: None,
             mixer_view: Default::default(),
@@ -442,6 +453,7 @@ impl App {
         if self.engine.owns_history() {
             // Sends the step's edits now and names them, so its undo unwinds exactly those.
             let token = self.engine.mark(&self.project);
+            self.engine.name_step(token, label);
             self.undo.push((history_marker(), label, token));
         } else {
             self.undo.push((before, label, 0));
@@ -451,6 +463,7 @@ impl App {
     /// Record a step the engine carried out itself (an `Intent`): nothing to diff, only its name.
     pub fn record_engine_step(&mut self, label: &'static str) {
         let token = self.engine.mark(&self.project);
+        self.engine.name_step(token, label);
         self.undo.push((history_marker(), label, token));
         self.redo.clear();
     }
@@ -478,15 +491,7 @@ impl App {
     }
     pub fn undo(&mut self) {
         if self.engine.owns_history() {
-            // The engine's journal: the step's own engine edits are unwound; the model follows.
-            let step = self.undo.pop();
-            let (label, token) = step.as_ref().map_or(("", 0), |(_, l, t)| (*l, *t));
-            if let Some(s) = step {
-                self.redo.push(s);
-            }
-            self.engine.journal(token, false, label);
-            self.status = if label.is_empty() { "Undo sent to the engine".into() } else { format!("Undo sent to the engine ({label})") };
-            return;
+            return self.journal_step(false);
         }
         if let Some((p, label, t)) = self.undo.pop() {
             self.redo.push((std::mem::replace(&mut self.project, p), label, t));
@@ -496,19 +501,42 @@ impl App {
     }
     pub fn redo(&mut self) {
         if self.engine.owns_history() {
-            let step = self.redo.pop();
-            let (label, token) = step.as_ref().map_or(("", 0), |(_, l, t)| (*l, *t));
-            if let Some(s) = step {
-                self.undo.push(s);
-            }
-            self.engine.journal(token, true, label);
-            self.status = if label.is_empty() { "Redo sent to the engine".into() } else { format!("Redo sent to the engine ({label})") };
-            return;
+            return self.journal_step(true);
         }
         if let Some((p, label, t)) = self.redo.pop() {
             self.undo.push((std::mem::replace(&mut self.project, p), label, t));
             self.status = format!("Redid: {label}");
             self.after_project_change();
+        }
+    }
+    /// Undo or redo in the engine's journal (Q050-512): the engine says what its next step is. The
+    /// UI's own step is unwound whole (it may be several engine commands); another connection's
+    /// step, or a seek, is one engine step; a save on top is not undone (see `zene_journal.rs`).
+    fn journal_step(&mut self, redo: bool) {
+        use crate::project_file::UndoTarget;
+        let what = if redo { "Redo" } else { "Undo" };
+        let own_top = if redo { self.redo.last() } else { self.undo.last() }.map(|s| s.2);
+        match self.engine.undo_target(redo, own_top) {
+            UndoTarget::Own(token) => {
+                let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+                let label = match from.iter().position(|s| s.2 == token) {
+                    Some(i) => {
+                        let s = from.remove(i);
+                        let l = s.1;
+                        to.push(s);
+                        l
+                    }
+                    None => "",
+                };
+                self.engine.journal(token, redo, label);
+                self.status = format!("{what} sent to the engine ({label})");
+            }
+            UndoTarget::Engine(label) => {
+                self.engine.journal(0, redo, &label);
+                self.status = format!("{what} sent to the engine ({label})");
+            }
+            UndoTarget::Blocked(why) => self.status = why,
+            UndoTarget::Nothing => self.status = format!("Nothing to {} in the engine's history", what.to_lowercase()),
         }
     }
     /// Drop selection and editor targets that no longer exist, and tell the engine what it
@@ -908,13 +936,36 @@ impl App {
             ExitCheck::Clean => match self.engine.stop_if_clean() {
                 Ok(_) => self.quit_requested = true,
                 // It changed between the check and the stop: ask after all.
-                Err(_) => self.exit_prompt = Some(ExitPrompt { file: None, known: false, problem: None }),
+                Err(_) => self.exit_prompt = Some(ExitPrompt { file: None, known: false, problem: None, replace: None }),
             },
             ExitCheck::Unsaved { file, known } => {
                 self.status = "The project has unsaved changes: save, discard or cancel".into();
-                self.exit_prompt = Some(ExitPrompt { file, known, problem: None });
+                self.exit_prompt = Some(ExitPrompt { file, known, problem: None, replace: None });
             }
         }
+    }
+
+    /// "Save As and close" for a project that was never saved: the typed path, with the product's
+    /// extension; an existing file is named and replaced only on a second press.
+    pub fn exit_save_as(&mut self) {
+        use crate::project_file::{typed_path, with_project_extension};
+        let p = match typed_path(&self.exit_path.text).map(with_project_extension) {
+            Ok(p) => p,
+            Err(e) => {
+                if let Some(x) = &mut self.exit_prompt {
+                    x.problem = Some(e);
+                }
+                return;
+            }
+        };
+        if let Some(x) = &mut self.exit_prompt {
+            if p.exists() && x.replace.as_ref() != Some(&p) {
+                x.problem = Some(format!("{} already exists. Press Save As and close again to replace it (the engine keeps the replaced file as {}.rev0).", p.display(), p.display()));
+                x.replace = Some(p);
+                return;
+            }
+        }
+        self.finish_exit(zene_link::ExitChoice::SaveAs(p));
     }
 
     /// Carry out the choice made in the close dialog (or by a script).
@@ -939,7 +990,7 @@ impl App {
                 self.status = problem.clone();
                 match &mut self.exit_prompt {
                     Some(p) => p.problem = Some(problem),
-                    None => self.exit_prompt = Some(ExitPrompt { file: None, known: false, problem: Some(problem) }),
+                    None => self.exit_prompt = Some(ExitPrompt { file: None, known: false, problem: Some(problem), replace: None }),
                 }
             }
         }
@@ -1010,6 +1061,16 @@ impl App {
         }
         if let Some((p, remap)) = self.engine.take_update() {
             self.apply_engine_update(p, &remap);
+            changed = true;
+        }
+        // The engine replaced its project (new, open, revert), or the link may have missed journal
+        // events (a reconnect): the UI's own steps are no longer known to be the engine's.
+        if self.engine.take_history_reset() {
+            self.undo.clear();
+            self.redo.clear();
+            changed = true;
+        }
+        if self.offer_recovery() {
             changed = true;
         }
         for n in self.engine.take_notices() {

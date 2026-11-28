@@ -19,6 +19,8 @@ mod library;
 mod mixer;
 mod mixer_model;
 mod fx_panel;
+mod file_ui;
+mod project_file;
 mod model;
 mod roll;
 mod roll_edit;
@@ -34,9 +36,15 @@ mod zene;
 #[cfg(unix)]
 mod zene_audition;
 #[cfg(unix)]
+mod zene_file;
+#[cfg(unix)]
 mod zene_history;
 #[cfg(unix)]
+mod zene_journal;
+#[cfg(unix)]
 mod zene_library;
+#[cfg(unix)]
+mod zene_recovery;
 #[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
@@ -133,6 +141,13 @@ fn engine_session(args: &[String]) -> Option<zene_link::Session> {
 fn engine_app(args: &[String]) -> Option<App> {
     use engine::Engine;
     let mut engine = zene::ZeneEngine::start(engine_session(args)?);
+    // Recovery copies (Q050-512): `--recovery-dir`, else ZENE_RUNE_RECOVERY_DIR, else inside the
+    // sandbox for --engine-sandbox, else the user's state folder ($XDG_STATE_HOME/zene-rune/recovery).
+    let recovery = arg(args, "--recovery-dir").map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(std::path::PathBuf::from))
+        .or_else(|| args.iter().any(|a| a == "--engine-sandbox").then(|| arg(args, "--engine-log-dir").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("zene-rune-sandbox-{}", std::process::id())).join("recovery")))
+        .or_else(|| std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))).map(|d| d.join("zene-rune/recovery")));
+    engine.files.recovery.configure(recovery);
     let model = engine.take_reload().unwrap_or_else(zene::empty_project);
     let sentence = engine.session.status().sentence();
     let notices = engine.take_notices();
@@ -339,7 +354,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
 pub fn window_title(s: &App) -> String {
     match s.engine.link_status() {
         None => "Zene Studio (Rune prototype, demo project, simulated playback, no audio)".to_string(),
-        Some(st) if st.is_ready() => format!("{} - Zene Studio (Rune prototype, engine connected)", s.project.name),
+        Some(st) if st.is_ready() => format!("{} - Zene Studio (Rune prototype, engine connected)", s.file_title().unwrap_or_else(|| s.project.name.clone())),
         Some(st) => format!("Zene Studio (Rune prototype, engine: {})", st.label()),
     }
 }
@@ -372,6 +387,15 @@ thread_local! {
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
+    }
+    // A file question is modal: Escape cancels, Enter takes the default answer, nothing else edits.
+    if s.file_dialog.is_some() {
+        match ev.key {
+            Key::Escape => s.run(Command::DialogCancel),
+            Key::Enter => s.run(Command::DialogOk),
+            _ => {}
+        }
+        return true;
     }
     if ev.key == Key::Escape && s.menu.is_some() {
         s.run(Command::CloseOverlays);

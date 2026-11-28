@@ -121,6 +121,8 @@ pub trait Engine {
     fn mark(&mut self, _ui: &Project) -> u64 {
         0
     }
+    /// The name the UI gave step `token` (its Undo label).
+    fn name_step(&mut self, _token: u64, _label: &str) {}
     /// Ask the engine to undo (`false`) or redo (`true`) the UI step `token` (0: whatever its journal holds).
     fn journal(&mut self, _token: u64, _redo: bool, _label: &str) {}
     /// UI steps an undo also unwound (the engine had merged them into one journal step).
@@ -210,6 +212,39 @@ pub trait Engine {
     }
     /// Clear every channel's clip light and held peak (meter state: not an undo step).
     fn clear_clips(&mut self) {}
+    /// The project's file and the one dirty rule (Q050-512). `None`: this engine has no project
+    /// files (the demo).
+    fn file_info(&self) -> Option<crate::project_file::FileInfo> {
+        None
+    }
+    /// Queue a file operation in the engine (carried out in order, never waited for). `Err` says
+    /// why it cannot be queued.
+    fn file_op(&mut self, _op: crate::project_file::FileOp) -> Result<(), String> {
+        Err(crate::project_file::NO_FILES.into())
+    }
+    /// The engine's recent projects, as last answered.
+    fn recent(&self) -> Vec<crate::project_file::RecentItem> {
+        Vec::new()
+    }
+    /// The engine's history: what Undo and Redo would do next, and whether they can (`None`: no
+    /// engine journal; the UI's own snapshot steps are the history).
+    fn history(&self) -> Option<crate::project_file::HistoryInfo> {
+        None
+    }
+    /// What Undo (`false`) or Redo (`true`) acts on in the engine's journal now. `own_top` is the
+    /// newest step this UI recorded (its token), which may not have reached the engine yet.
+    fn undo_target(&self, _redo: bool, _own_top: Option<u64>) -> crate::project_file::UndoTarget {
+        crate::project_file::UndoTarget::Nothing
+    }
+    /// The engine replaced its project (new, open, revert, restart): the UI's own history steps
+    /// are gone with it. Returns true once per replacement.
+    fn take_history_reset(&mut self) -> bool {
+        false
+    }
+    /// A recovery copy the UI may offer to open (Q050-512).
+    fn recovery_offer(&self) -> Option<crate::project_file::RecoveryOffer> {
+        None
+    }
     fn reconnect(&mut self) {}
     fn restart(&mut self) {}
     fn as_any(&mut self) -> &mut dyn std::any::Any;

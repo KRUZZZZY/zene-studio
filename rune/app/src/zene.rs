@@ -32,6 +32,7 @@
 //! Nothing here plays sound: the engine decides its audio device. Unix sockets only (Q050-524).
 
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -150,6 +151,14 @@ pub struct ZeneEngine {
     /// held still longer than the engine's 400 ms merge window would split the drag into several
     /// engine undo steps, so its value is sent again (the same value: nothing changes but the run).
     streamed: Vec<(Instant, Change)>,
+    /// Project files and recovery copies (Q050-512).
+    pub files: crate::zene_file::FileLink,
+    /// The engine's journal as Undo and Redo show it (Q050-512).
+    pub journal: crate::zene_journal::Journal,
+    /// The UI's own history steps are no longer the engine's (a replaced project, a reconnect).
+    history_reset: bool,
+    /// Look for a recovery copy once the project's file is known (after a start or a restart).
+    scan_due: bool,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -216,7 +225,12 @@ impl ZeneEngine {
             mixer: Default::default(),
             mixer_built: (u64::MAX, u64::MAX),
             streamed: Vec::new(),
+            files: Default::default(),
+            journal: Default::default(),
+            history_reset: false,
+            scan_due: true,
         };
+        e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
         tele::spawn(sh, Pace::from_env(), telemetry);
         let left = STARTUP_WAIT.saturating_sub(t0.elapsed());
@@ -258,8 +272,17 @@ impl ZeneEngine {
                 // A new engine process (or the first): its project replaces the UI's.
                 self.awaiting_load = true;
                 self.history = History::default();
+                self.journal = Default::default();
                 self.waves = WaveCache::default();
+                self.scan_due = true;
+            } else {
+                // Events may have been missed while away: the journal's order is no longer known.
+                // The engine still has every step; Undo goes one engine step at a time until the
+                // UI records new ones.
+                self.journal.forget();
+                self.history_reset = true;
             }
+            self.files.refresh_recent(&conn);
             self.on_new_connection(&conn);
         }
         let mut other = Vec::new();
@@ -270,12 +293,24 @@ impl ZeneEngine {
         for (id, err) in self.store.take_outcomes() {
             self.history.outcome(id, err.is_none());
             self.library.on_outcome(id, err.as_deref());
+            if err.is_some() {
+                self.journal.refused(id);
+            }
+            self.journal.touch();
         }
         for (parent, id, c) in self.store.take_followed() {
+            let (cmd, args) = c.command();
+            self.journal.sent(id, cmd, &args);
             self.history.followed(parent, id, c);
+        }
+        for ev in &evs {
+            self.journal.on_event(ev, &self.history);
         }
         for (id, r) in self.store.take_journal_results() {
             self.history.on_result(id, &r);
+        }
+        for (token, redo, absorbed) in self.history.take_finished() {
+            self.journal.on_finished(token, redo, &absorbed, &self.history);
         }
         for t in self.history.take_absorbed() {
             self.absorbed.push(t);
@@ -299,8 +334,26 @@ impl ZeneEngine {
             let hold = self.in_gesture && !self.stream_clips;
             deferred = self.sync_with(&conn, ui, hold, self.in_gesture && !self.stream_notes, self.in_gesture && self.stream_notes, self.in_gesture);
             self.keep_run(&conn);
+            let moves = self.history.journal_requests;
             self.history.pump(&mut self.store, &conn);
+            self.journal.moves_sent((self.history.journal_requests - moves) as u32);
         }
+        if !self.awaiting_load {
+            // After the frame's edits, so a Save includes them.
+            let info = self.session.project();
+            self.files.pump(&conn, info.file.as_deref());
+            if self.files.take_replaced() {
+                self.history = History::default();
+                self.history_reset = true;
+            }
+            if self.scan_due && info.known {
+                self.scan_due = false;
+                self.files.recovery.scan(info.file.as_deref());
+            }
+            self.files.recovery.tick(&conn, info.file.as_deref(), info.modified(), self.store.version(), !self.in_gesture);
+        }
+        self.journal.pump(&conn);
+        self.messages.extend(self.files.take_messages());
         self.store.pump(&conn);
         let before = self.library.requests;
         self.library.pump(&conn);
@@ -338,6 +391,8 @@ impl ZeneEngine {
                 self.streamed.retain(|(_, x)| !same(x));
                 self.streamed.push((Instant::now(), c.clone()));
             }
+            let (cmd, args) = c.command();
+            self.journal.sent(id, cmd, &args);
             self.history.sent(id, c);
         }
         let mut log = self.log.lock().unwrap();
@@ -353,6 +408,8 @@ impl ZeneEngine {
     fn send_change(&mut self, conn: &Connection, c: Change) -> Result<u64, String> {
         match self.store.send(conn, c.clone()) {
             Ok(id) => {
+                let (cmd, args) = c.command();
+                self.journal.sent(id, cmd, &args);
                 self.history.sent(id, c);
                 Ok(id)
             }
@@ -389,6 +446,8 @@ impl ZeneEngine {
                 continue;
             }
             if let Ok(id) = self.store.send(conn, c.clone()) {
+                let (cmd, args) = c.command();
+                self.journal.sent(id, cmd, &args);
                 self.history.sent(id, c);
                 self.streamed[i].0 = Instant::now();
             }
@@ -409,6 +468,15 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
+        if self.journal.on_completion(&c) {
+            return;
+        }
+        if let Some(conn) = self.session.connection().cloned() {
+            if self.files.on_completion(&c, &conn) {
+                self.journal.touch();
+                return;
+            }
+        }
         if let Some(m) = self.audition.on_completion(&c) {
             self.messages.push(m);
             return;
@@ -498,7 +566,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy()
+        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -611,6 +679,8 @@ impl Engine for ZeneEngine {
             EngineCommand::Play => self.send_transport(Kind::Play),
             EngineCommand::Stop => self.send_transport(Kind::Stop),
             EngineCommand::Seek(t) => {
+                // A seek is a journal step in the engine (named as a play-head move).
+                self.journal.seek_sent();
                 self.send_transport(Kind::Seek(to_engine(t)));
                 self.snap.position = (to_engine(t) * TICK_SCALE) as f64;
             }
@@ -741,6 +811,50 @@ impl Engine for ZeneEngine {
         self.history.request(token, redo, label);
     }
 
+    fn name_step(&mut self, token: u64, label: &str) {
+        self.history.name(token, label);
+    }
+
+    fn file_info(&self) -> Option<crate::project_file::FileInfo> {
+        let p = self.session.project();
+        Some(crate::project_file::FileInfo {
+            file: p.file.clone(),
+            modified: p.modified(),
+            known: p.known,
+            busy: self.files.busy(),
+            recovered_from: self.files.recovered_from.clone().map(|o| o.unwrap_or_else(|| PathBuf::from("untitled.mmpz"))),
+            read_only: self.files.read_only.clone(),
+            missing: self.files.missing.clone(),
+        })
+    }
+
+    fn file_op(&mut self, op: crate::project_file::FileOp) -> Result<(), String> {
+        if self.session.connection().is_none() {
+            return Err(format!("The engine is not connected: {}", self.session.status().sentence()));
+        }
+        self.files.push(op)
+    }
+
+    fn recent(&self) -> Vec<crate::project_file::RecentItem> {
+        self.files.recent.clone()
+    }
+
+    fn history(&self) -> Option<crate::project_file::HistoryInfo> {
+        Some(self.journal.info(self.history.newest(), &self.history))
+    }
+
+    fn undo_target(&self, redo: bool, own_top: Option<u64>) -> crate::project_file::UndoTarget {
+        self.journal.target(redo, own_top, &self.history)
+    }
+
+    fn take_history_reset(&mut self) -> bool {
+        std::mem::take(&mut self.history_reset)
+    }
+
+    fn recovery_offer(&self) -> Option<crate::project_file::RecoveryOffer> {
+        self.files.recovery.offer.clone()
+    }
+
     fn take_absorbed(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.absorbed)
     }
@@ -856,7 +970,13 @@ impl Engine for ZeneEngine {
     }
 
     fn exit(&mut self, choice: ExitChoice) -> Result<ExitOutcome, LinkError> {
+        let discard = choice == ExitChoice::Discard;
+        let file = self.session.project().file;
         let r = self.session.exit(choice);
+        if discard && r.is_ok() {
+            // The user threw the unsaved changes away: their recovery copy goes with them.
+            self.files.recovery.discarded(file.as_deref());
+        }
         self.notices.extend(self.session.take_notices());
         r
     }

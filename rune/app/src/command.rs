@@ -153,6 +153,25 @@ pub enum Command {
     ExitCancel,
     EngineReconnect,
     EngineRestart,
+    // project files (Q050-512): all on the engine, none waited for (`project_file.rs`)
+    NewProject,
+    /// Ask for a project to open (a path field with the recent list beside it).
+    OpenProject,
+    OpenPath(String),
+    /// The engine's recent project at this index.
+    OpenRecent(usize),
+    SaveProject,
+    /// Ask where to save.
+    SaveAs,
+    SaveAsPath(String),
+    RevertToSaved,
+    OpenRecovery,
+    DiscardRecovery,
+    /// The open question's default answer (Open, Save, Replace, Revert...).
+    DialogOk,
+    /// "Don't Save" in the unsaved-changes question.
+    DialogDiscard,
+    DialogCancel,
 }
 
 /// A key a command is bound to. `primary` is Ctrl (Cmd on macOS).
@@ -252,7 +271,12 @@ use Command as C;
 use MenuId as M;
 
 pub static ACTIONS: &[Action] = &[
-    act("file.reset_demo", "Reset Demo Project", M::File, None, "Throw away every edit and reload the demo project", C::ResetDemo),
+    act("file.new", "New Project", M::File, ctrl('n'), "Start a new project in the engine (its default template). Asks first when the project has unsaved changes", C::NewProject),
+    act("file.open", "Open Project...", M::File, ctrl('o'), "Open a project file in the engine: type its path or pick a recent one. Asks first when the project has unsaved changes", C::OpenProject),
+    act("file.save", "Save", M::File, ctrl('s'), "Save the project to its file (Save As when it has none). The window title says when it is saved", C::SaveProject),
+    act("file.save_as", "Save As...", M::File, ctrl_shift('s'), "Save the project to a new file, which becomes its file. Replacing another file asks first", C::SaveAs),
+    act("file.revert", "Revert to Saved", M::File, None, "Reopen the project's file, dropping the unsaved changes (asks first)", C::RevertToSaved),
+    div(act("file.reset_demo", "Reset Demo Project", M::File, None, "Throw away every edit and reload the demo project", C::ResetDemo)),
     div(act("file.quit", "Quit", M::File, ctrl('q'), "Close Zene. If this window started the engine and the project has unsaved changes, you choose to save, discard or cancel first", C::Quit)),
     act("engine.reconnect", "Reconnect", M::Engine, None, "Connect to the engine again after the connection was lost", C::EngineReconnect),
     act("engine.restart", "Restart Engine", M::Engine, None, "Start the engine again after it stopped; it reopens the project's last saved file", C::EngineRestart),
@@ -356,6 +380,23 @@ pub fn parse(line: &str) -> Result<Command, String> {
     Ok(match id {
         "transport.play" => C::Play,
         "file.quit" => C::Quit,
+        "file.open" if !rest.trim().is_empty() => C::OpenPath(rest.trim().to_string()),
+        "file.save_as" if !rest.trim().is_empty() => C::SaveAsPath(rest.trim().to_string()),
+        "file.open_recent" => C::OpenRecent(n(0)?.max(0) as usize),
+        "file.recover" => C::OpenRecovery,
+        "dialog.ok" => C::DialogOk,
+        "dialog.discard" => C::DialogDiscard,
+        "dialog.cancel" => C::DialogCancel,
+        "menu.open" => C::OpenMenu(match rest.trim() {
+            "file" => MenuId::File,
+            "edit" => MenuId::Edit,
+            "notes" => MenuId::Notes,
+            "view" => MenuId::View,
+            "transport" => MenuId::Transport,
+            "engine" => MenuId::Engine,
+            "help" => MenuId::Help,
+            m => return Err(format!("menu.open: no menu '{m}'")),
+        }),
         "exit.save" => C::ExitSave,
         "exit.save_as" => C::ExitSaveAs(rest.trim().to_string()),
         "exit.discard" => C::ExitDiscard,
@@ -872,6 +913,8 @@ impl App {
             C::ExitDiscard => self.finish_exit(zene_link::ExitChoice::Discard),
             C::ExitCancel => self.finish_exit(zene_link::ExitChoice::Cancel),
             C::EngineReconnect => self.engine.reconnect(),
+            C::NewProject | C::OpenProject | C::OpenPath(_) | C::OpenRecent(_) | C::SaveProject | C::SaveAs | C::SaveAsPath(_) | C::RevertToSaved
+            | C::OpenRecovery | C::DiscardRecovery | C::DialogOk | C::DialogDiscard | C::DialogCancel => self.run_file(command),
             C::EngineRestart => self.engine.restart(),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();

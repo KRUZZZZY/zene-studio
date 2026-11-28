@@ -127,9 +127,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     if let Some(p) = &s.exit_prompt {
         // Modal: the scrim takes presses without closing anything; only a choice ends it.
-        root = root.child(el().key("exit-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().fill(t.scrim)).child(exit_dialog(&t, p));
+        root = root.child(el().key("exit-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().fill(t.scrim)).child(exit_dialog(s, &t, p));
     }
-    root
+    crate::file_ui::layer(root, s, &t)
 }
 
 /// Transport keys while a control other than a text field has focus (S5 defect 4: Space did not
@@ -218,7 +218,9 @@ fn menu_bar(s: &App, t: &Theme) -> El {
             .hover(t.control_hover).child(label(menu_title(m), T_BODY, t.text));
         bar = bar.child(on_cmd(if open { b.fill(t.control) } else { b }, Command::OpenMenu(m)));
     }
-    bar = bar.child(row().grow(1.0).center().child(label(s.project.name.clone(), T_LABEL, t.text_dim)));
+    // The project's file and its saved state in words (Q050-512): never colour alone.
+    let title = s.file_title().unwrap_or_else(|| s.project.name.clone());
+    bar = bar.child(row().grow(1.0).center().child(label(title.clone(), T_LABEL, t.text_dim).key("project-title").label(title)));
     let panel = |ic: &'static Icon, name: &str, on: bool, c: Command, what: &'static str| {
         let b = toggle(t, on, t.control).h(22.0).label(name)
             .child(icon(ic, 14.0).color(if on { t.text } else { t.text_faint }))
@@ -281,8 +283,8 @@ fn transport(s: &App, t: &Theme) -> El {
             s, "Snap to grid (G). Hold Alt while dragging to bypass it once"))
         .child(hint(on_cmd(button(t).key("snap-menu").w(22.0).h(30.0).px(0.0).label("Grid size").expanded(s.menu == Some(MenuId::Snap))
             .child(icon(&icons::CHEVRON_DOWN, 14.0).color(t.text_dim)), Command::OpenMenu(MenuId::Snap)), s, "Choose the grid size"));
-    let undo_name = s.undo.last().map_or("Nothing to undo".to_string(), |u| format!("Undo: {}", u.1));
-    let redo_name = s.redo.last().map_or("Nothing to redo".to_string(), |u| format!("Redo: {}", u.1));
+    let undo_name = history_name(s, false);
+    let redo_name = history_name(s, true);
     let hist = |ic: &'static Icon, name: String, live: bool, c: Command, key: &str| {
         let b = icon_button(t, ic, &name).key(key).h(30.0).disabled(!live);
         if live { on_cmd(b, c) } else { b.opacity(0.4) }
@@ -298,8 +300,8 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(metro_btn)
         .child(snap)
         .child(row().gap(4.0)
-            .child(hist(&icons::UNDO_2, undo_name, !s.undo.is_empty(), Command::Undo, "undo"))
-            .child(hist(&icons::REDO_2, redo_name, !s.redo.is_empty(), Command::Redo, "redo")))
+            .child(hist(&icons::UNDO_2, undo_name, available(s, &Command::Undo), Command::Undo, "undo"))
+            .child(hist(&icons::REDO_2, redo_name, available(s, &Command::Redo), Command::Redo, "redo")))
         .child(el().grow(1.0))
         .child(hint(on_cmd(button(t).key("search-commands").h(30.0).border(1.0, t.line).fill(t.bg)
             .child(icon(&icons::SEARCH, 14.0).color(t.text_dim))
@@ -337,8 +339,27 @@ fn engine_chip(s: &App, t: &Theme) -> El {
     }
 }
 
+/// The Undo or Redo button's name: the engine's next step when an engine keeps the history.
+fn history_name(s: &App, redo: bool) -> String {
+    let what = if redo { "Redo" } else { "Undo" };
+    match s.engine.history() {
+        Some(h) => match (redo, &h.undo_blocked) {
+            (false, Some(why)) => why.clone(),
+            _ => match if redo { (&h.redo_label, h.can_redo) } else { (&h.undo_label, h.can_undo) } {
+                (Some(l), true) => format!("{what}: {l}"),
+                (None, true) => format!("{what}: the engine's last step"),
+                _ => format!("Nothing to {} in the engine", what.to_lowercase()),
+            },
+        },
+        None => match if redo { s.redo.last() } else { s.undo.last() } {
+            Some(u) => format!("{what}: {}", u.1),
+            None => format!("Nothing to {}", what.to_lowercase()),
+        },
+    }
+}
+
 /// The question before closing with unsaved changes in an engine this window started.
-fn exit_dialog(t: &Theme, p: &ExitPrompt) -> El {
+fn exit_dialog(s: &App, t: &Theme, p: &ExitPrompt) -> El {
     let what = match (&p.file, p.known) {
         (Some(f), true) => format!("The project {} has changes that are not saved.", f.display()),
         (None, true) => "This project has never been saved and has changes.".to_string(),
@@ -362,7 +383,17 @@ fn exit_dialog(t: &Theme, p: &ExitPrompt) -> El {
         .child(text(what).font(T_BODY).color(t.text).w_full().wrap())
         .child(text(after).font(T_BODY).color(t.text_dim).w_full().wrap());
     if p.file.is_none() && p.known {
-        body = body.child(text("Save needs a file, and this window has no Save As yet: Cancel and save the project from another control client, or discard.").font(T_SMALL).color(t.text_dim).w_full().wrap());
+        // Never saved: Save As names the file here (Q050-512).
+        let input = text_input(&s.exit_path, T_BODY).key("exit-path").single_line().grow(1.0).color(t.text).caret(t.accent, t.accent.alpha(0.3)).label("Save as path")
+            .placeholder("Full path of the file to save to, e.g. ~/Music/song.mmpz", t.text_faint)
+            .on_edit(|s: &mut App| &mut s.exit_path)
+            .on_submit(|s: &mut App, _tx: &mut Tx| s.exit_save_as());
+        body = body.child(text("Save As needs a file name: type where to save it, then Save As and close.").font(T_SMALL).color(t.text_dim).w_full().wrap())
+            .child(row().center_y().h(32.0).px(8.0).radius(5.0).fill(t.bg).border(1.0, t.line).focus_within_ring(2.0, 0.0, t.accent).child(input));
+        buttons = row().gap(8.0).justify_end().w_full()
+            .child(choice("exit-cancel", "Cancel", Command::ExitCancel, false))
+            .child(choice("exit-discard", "Discard changes and close", Command::ExitDiscard, false))
+            .child(on_do(button(t).key("exit-save-as").h(32.0).px(14.0).label("Save As and close").fill(t.accent).child(label("Save As and close", T_STRONG, t.on_accent)), |s| s.exit_save_as()));
     }
     if let Some(problem) = &p.problem {
         body = body.child(text(problem.clone()).font(T_BODY).color(t.mute).w_full().wrap().key("exit-problem"));
@@ -389,9 +420,14 @@ fn checked(s: &App, c: &Command) -> Option<bool> {
 }
 
 fn available(s: &App, c: &Command) -> bool {
+    let files = s.engine.file_info();
     match c {
-        Command::Undo => !s.undo.is_empty(),
-        Command::Redo => !s.redo.is_empty(),
+        Command::Undo => s.engine.history().map_or(!s.undo.is_empty(), |h| h.can_undo && h.undo_blocked.is_none()),
+        Command::Redo => s.engine.history().map_or(!s.redo.is_empty(), |h| h.can_redo),
+        Command::NewProject | Command::OpenProject | Command::SaveAs => files.is_some(),
+        Command::SaveProject => files.as_ref().is_some_and(|f| f.busy.is_none()),
+        Command::RevertToSaved => files.as_ref().is_some_and(|f| f.file.is_some() && f.modified && f.busy.is_none()),
+        Command::ResetDemo => files.is_none(),
         Command::DuplicateSelection | Command::DeleteSelection | Command::NudgeSelection(_) => s.notes_active() || !s.sel.clips().is_empty(),
         Command::SplitAtPlayhead | Command::ToggleClipMute => !s.sel.clips().is_empty(),
         Command::Transpose(_) | Command::NudgeVelocity(_) | Command::CopyNotes | Command::CutNotes | Command::Quantize | Command::AuditionNote => s.notes_active(),
@@ -408,6 +444,14 @@ fn available(s: &App, c: &Command) -> bool {
 }
 
 fn action_title(s: &App, a: &Action) -> String {
+    if let Some(h) = s.engine.history() {
+        return match &a.command {
+            Command::Undo if h.undo_blocked.is_some() => "Undo (stops at the last save)".to_string(),
+            Command::Undo => h.undo_label.as_ref().filter(|_| h.can_undo).map_or(a.title.to_string(), |l| format!("Undo {l}")),
+            Command::Redo => h.redo_label.as_ref().filter(|_| h.can_redo).map_or(a.title.to_string(), |l| format!("Redo {l}")),
+            _ => a.title.to_string(),
+        };
+    }
     match (&a.command, s.undo.last(), s.redo.last()) {
         (Command::Undo, Some(u), _) => format!("Undo {}", u.1),
         (Command::Redo, _, Some(r)) => format!("Redo {}", r.1),
@@ -453,6 +497,14 @@ fn dropdown(s: &App, t: &Theme, m: MenuId, cx: &Cx<App>) -> El {
         list = list.child(menu_row(s, t, a));
     }
     if m == MenuId::Edit {
+        if let Some(h) = s.engine.history() {
+            // The engine's bound and what it dropped, said plainly (docs/UNDO-BOUNDS.md: 100 steps).
+            let mut info = col().key("history-info").px(8.0).py(4.0).gap(2.0).child(label(h.summary(), T_SMALL, t.text_dim).w(284.0).wrap());
+            if let Some(why) = &h.undo_blocked {
+                info = info.child(label(why.clone(), T_SMALL, t.text_dim).w(284.0).wrap());
+            }
+            list = list.child(info);
+        }
         list = list.child(label("GRID SIZE", T_SECTION, t.text_faint).px(8.0).pt(6.0).pb(2.0));
         for a in ACTIONS.iter().filter(|a| a.menu == MenuId::Snap) {
             list = list.child(menu_row(s, t, a));
