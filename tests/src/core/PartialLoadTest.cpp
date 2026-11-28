@@ -26,6 +26,7 @@
 #include <QtTest>
 
 #include <QByteArray>
+#include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QFile>
@@ -131,6 +132,31 @@ QString readText( const QString& path )
 	return QString::fromUtf8( file.readAll() );
 }
 
+
+//! Loads a whole project, then runs project.save over "existing.mmp" in \a dir
+//! (bytes "live\n") with revision slots \a revs ("" = absent) under the save
+//! fault \a fault. True when the set-up held and the save reported failure.
+bool saveOverRevisionSet( const QTemporaryDir& dir, const QStringList& revs,
+	const char* fault, QString* target )
+{
+	const QString source = dir.filePath( QStringLiteral( "whole.mmp" ) );
+	*target = dir.filePath( QStringLiteral( "existing.mmp" ) );
+	if( !dir.isValid() || !writeText( source, songProject( QString() ) )
+		|| !writeText( *target, QStringLiteral( "live\n" ) ) ) { return false; }
+	for( int r = 0; r < revs.size(); ++r )
+	{
+		const QString rev = *target + QStringLiteral( ".rev%1" ).arg( r );
+		if( !revs[r].isEmpty() && !writeText( rev, revs[r] ) ) { return false; }
+	}
+	loadFresh( source );
+	if( Engine::getSong()->isPartialLoad() ) { return false; }
+	qputenv( "ZENE_TEST_SAVE_FAULT", fault );
+	const ControlResult saved = ControlRegistry::instance()->invoke(
+		QStringLiteral( "project.save" ), QJsonObject{{ QStringLiteral( "path" ), *target }} );
+	qunsetenv( "ZENE_TEST_SAVE_FAULT" );
+	return !saved.ok;
+}
+
 } // namespace
 
 
@@ -192,6 +218,49 @@ private slots:
 		QCOMPARE( readText( rev0 ), QStringLiteral( "oldest\n" ) );
 		QCOMPARE( readText( rev1 ), QStringLiteral( "middle\n" ) );
 		QCOMPARE( readText( rev2 ), QStringLiteral( "newest\n" ) );
+	}
+
+	//! The other half of cluster 5736: a write that fails only AFTER the rotation
+	//! (ZENE_TEST_SAVE_FAULT=after-write: the canonical file is untouched) must
+	//! leave the set as it was. Columns: the revision slots ("" = absent).
+	void aFailedProjectSaveWriteLeavesTheRevisionSetAsItWas_data()
+	{
+		QTest::addColumn<QStringList>( "revs" );
+		QTest::newRow( "full set" ) << QStringList{ "r0\n", "r1\n", "r2\n" };
+		QTest::newRow( "gap at 0" ) << QStringList{ "", "r1\n", "r2\n" };
+		QTest::newRow( "one revision" ) << QStringList{ "r0\n", "", "" };
+	}
+
+	void aFailedProjectSaveWriteLeavesTheRevisionSetAsItWas()
+	{
+		QFETCH( QStringList, revs );
+		QTemporaryDir dir;
+		QString target;
+		QVERIFY( saveOverRevisionSet( dir, revs, "after-write", &target ) );
+		QCOMPARE( readText( target ), QStringLiteral( "live\n" ) );
+		for( int r = 0; r < revs.size(); ++r )
+		{
+			const QString rev = target + QStringLiteral( ".rev%1" ).arg( r );
+			QCOMPARE( QFile::exists( rev ), !revs[r].isEmpty() );
+			if( !revs[r].isEmpty() ) { QCOMPARE( readText( rev ), revs[r] ); }
+		}
+		const QStringList left = QDir( dir.path() ).entryList(
+			{ QStringLiteral( "existing.mmp.rev*" ) }, QDir::Files | QDir::Hidden );
+		QCOMPARE( left.size(), int( revs.size() - revs.count( QString() ) ) );
+	}
+
+	//! The guard on that undo: a write that DID replace the file before failing
+	//! (after-rename) keeps the rotation, because revision 0 is then the only
+	//! copy of the file it replaced.
+	void aFailedSaveThatReplacedTheFileKeepsTheRotation()
+	{
+		QTemporaryDir dir;
+		QString target;
+		QVERIFY( saveOverRevisionSet( dir, { "r0\n", "r1\n", "r2\n" }, "after-rename", &target ) );
+		QVERIFY( readText( target ) != QStringLiteral( "live\n" ) );
+		QCOMPARE( readText( target + QStringLiteral( ".rev0" ) ), QStringLiteral( "live\n" ) );
+		QCOMPARE( readText( target + QStringLiteral( ".rev1" ) ), QStringLiteral( "r0\n" ) );
+		QCOMPARE( readText( target + QStringLiteral( ".rev2" ) ), QStringLiteral( "r1\n" ) );
 	}
 
 	// -----------------------------------------------------------------------
