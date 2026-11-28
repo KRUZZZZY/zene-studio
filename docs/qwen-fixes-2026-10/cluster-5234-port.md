@@ -38,10 +38,11 @@ rule, so the startup prompt and the revision timeline keep sharing one identity 
 - Reproduced this session on the unfixed code: `test-1-red.log`, ctest EXIT=8:
   `FAIL! : ProjectRecoveryTest::aRecoveryRecordedThroughOnePathIsOfferedWhenTheProjectIsOpenedThroughASymlink() 'opened.offered()' returned FALSE. (OtherProject: recovery belongs to 'song.mmp', not to '.../links/song.mmp')`
   and `FAIL! : RevisionTimelineTest::anAutosaveOfTheSameProjectReachedThroughASymlinkIsListed() '!autosave.isEmpty()' returned FALSE.`
-- Not ALREADY-FIXED: `git show HEAD:src/core/ProjectRecovery.cpp` has no
-  `canonicalFilePath` and no `pathsResolveToTheSameFile` (a `grep` for the symbol over
-  the worktree before the edit returned 0 matches). The accepted branch's commits are
-  not ancestors of this branch (`git branch --contains 77b10c1f0a` -> `+ bugs/qwen-5234` only).
+- Not ALREADY-FIXED: the base commit's code (`git show 3f0657056d:src/core/ProjectRecovery.cpp`,
+  lines 48-55 and 116-124, quoted above) has no `canonicalFilePath` and no
+  `pathsResolveToTheSameFile`; a `grep` for that symbol, run over the worktree before
+  this session's edit, returned 0 matches. The accepted branch's commits are not
+  ancestors of this branch (`git branch --contains 77b10c1f0a` -> `+ bugs/qwen-5234` only).
 
 ## The fix
 
@@ -102,7 +103,8 @@ Callers and siblings checked:
 
 ## Commands and EXIT codes
 
-Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/5234-port.r4/logs`.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/5234-port.r4/logs` - written below as
+`logs/` for brevity; every command was run with that absolute path in place of it.
 Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-5234-port`,
 base `3f0657056de962e76055dc1353eeaae9e44bdb69`. Every build is from the worktree;
 every ctest is run from `build/tests`.
@@ -125,7 +127,7 @@ every ctest is run from `build/tests`.
 | Neighbouring revision/recovery tests, built | `cmake --build build --target RevisionRestoreCreatedFileUndoTest ProjectRevisionRestoreStagingTest RevisionsDocsTest DataFileContainerRecoveryTest -j4 > logs/build-5-siblings.log 2>&1` | 0 |
 | Neighbouring revision/recovery tests, first run | `cd build/tests && ctest -R 'Revision\|Recovery' --output-on-failure > logs/test-7-family.log 2>&1` | 8 - 3 of 9 PASSED, 6 `Not Run`: those binaries were not built in this tree yet (`DataFileContainerRecoveryTest`, `ProjectRevisionRestoreStagingTest`, `RevisionRestoreCreatedFileUndoTest`, `RevisionsDocsTest`, `RecordingRecoveryMenuTest`, `AudioAlsaResumeRecoveryTest`) - a build-tree gap, not a test failure |
 | Neighbouring tests, rerun after building four of them | `cd build/tests && ctest -R 'Revision\|Recovery' --output-on-failure > logs/test-8-family-rerun.log 2>&1` | 8 - `DataFileContainerRecoveryTest`, `ProjectRecoveryTest`, `RevisionTimelineTest`, `ProjectRevisionRestoreStagingTest`, `RevisionRestoreCreatedFileUndoTest`, `RevisionsDocsTest`, `ControlRecordingRecovery` PASSED; only the two unbuilt binaries are `Not Run` |
-| Gates | `FEATURE_CHECK_LOG_DIR=logs/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 |
+| Gates | `cd <worktree> && FEATURE_CHECK_LOG_DIR=/home/kruzzzzy/.config/kads/zene/state/runs/5234-port.r4/logs/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > /home/kruzzzzy/.config/kads/zene/state/runs/5234-port.r4/logs/gates-1.log 2>&1` | 0 |
 
 Gate table (`logs/gates-1.log`):
 
@@ -178,13 +180,13 @@ Registration: `include/ProjectRecovery.h`, `src/core/ProjectRecovery.cpp`,
    `aRecoveryWhoseProjectFileIsGoneIsStillOffered` passes). The sidecar format, the
    `MaxRecoveryIdentityBytes` bound, the freshness rule, the verdict names and every
    detail string are untouched, so old projects, old sidecars and upstream-written
-   recoveries load and decided exactly as before (their slots pass unchanged, including
+   recoveries load and are decided exactly as before (their slots pass unchanged, including
    `aRecoveryFileWithNoSidecarIsReadAndOffered` and
    `anOversizedIdentitySidecarIsReadAsAbsent`). No limit or check was added that could
    reject a caller.
 5. **ALREADY-FIXED / FALSE-POSITIVE evidence.**
    Not applicable: the verdict is FIXED. For contrast, the code that shows it was REAL is
-   quoted above (`git show HEAD:src/core/ProjectRecovery.cpp`, `comparablePath()` and
+   quoted above (`git show 3f0657056d:src/core/ProjectRecovery.cpp`, `comparablePath()` and
    `namesAnotherProject()` before the edit) and the accepted fix is on `bugs/qwen-5234`
    only (`git branch --contains 77b10c1f0a`).
 
