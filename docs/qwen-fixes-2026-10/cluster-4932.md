@@ -44,3 +44,11 @@ lands two clips, reads the recorded transaction through `control.transactions`, 
 None.
 
 Delegation: Haiku ran the RED build+test and the GREEN builds+tests and summarised them; I read the tail of the logs myself.
+
+## Self-check
+- RED/GREEN: with the product change reverted (`git apply -R fix.patch`) ctest -R ControlSessionRecordLandUndo EXIT=8 (test-red.log, failing at :179); with it applied EXIT=0 (test-green.log, which also passed ControlSessionRecordLandTest).
+- Deterministic: no clock or sleep; the recorder ticks are injected (`recordStart/recordStop` with fixed ticks 0/96/192/288) and the undo stack is driven through the engine's ProjectJournal.
+- Complete: one `__transaction` site exists for this command (ControlCommandsSessionRecordLand.cpp); clip-arrange siblings already use `control.undo`; nothing else reads the old `clip.delete` inverse or `lands_created`.
+- No collateral damage: only the advertised inverse op/args/mechanism text changed; the land behaviour, results, schema, saved data and undo step (one composite checkpoint) are untouched; no limit added.
+- Not an ALREADY-FIXED/FALSE-POSITIVE verdict.
+- Gates: feature_check.py cannot run in this lane (its baseline `git checkout --detach` is refused by bunny-guard, gates.log); reported as BLOCKED environment issue, not worked around. Change adds no function, branch or file.
