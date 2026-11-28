@@ -329,10 +329,14 @@ the new test is 272).
   existing `tests/src/core/ReversibilityContractTest.cpp:443` assertion) and the reproduction in
   `logs/test-4-red.log`.
 - **The pre-submit check's one remaining FAIL is the gate row, not the work.**
-  `logs/submit-19.log` (EXIT=1) prints `PASS` on commits, clean tree, report, tests added/changed
-  and test registration, and `FAIL gates (feature_check.py)` - the read-only `gate-baselines/`
-  mount explained above (`logs/gate-9-canonical.log` EXIT=1) whose writable-copy run is the full
-  PASS table (`logs/gate-10-wrapper.log` EXIT=0).
+  `logs/submit-19.log` and, on the final tree, `logs/submit-20.log` (both EXIT=1) print `PASS` on
+  commits, clean tree, report, tests added/changed and test registration, and `FAIL gates
+  (feature_check.py)` - the read-only `gate-baselines/` mount explained above
+  (`logs/gate-9-canonical.log` EXIT=1; `touch` on that directory returns "Read-only file system",
+  and the mount line reads `... /zene-bunny-fix type btrfs (ro,...)`), whose writable-copy run is
+  the full PASS table (`logs/gate-10-wrapper.log` EXIT=0). The extra pre-review check passes on
+  the final tree: `kads_submit_extra.py --worktree <worktree>` prints "weakening, registration and
+  ratchet checks pass against base 23cd3568d9", `logs/extra-21.log`, EXIT=0.
 
 ## Other findings (not fixed here)
 
