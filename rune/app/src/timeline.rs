@@ -238,6 +238,26 @@ fn waveform(c: &Clip, x0: f32, w: f32, h: f32, px_per_tick: f64, vis: (f32, f32)
     sh
 }
 
+/// An audio clip's real waveform from the engine's peaks (`zene_wave`): per 2-point column, the
+/// min and max of the buckets under it; only the visible part.
+fn real_waveform(wave: &Wave, x0: f32, w: f32, h: f32, px_per_tick: f64, vis: (f32, f32), gain_db: f32, color: rune::Color) -> Shape {
+    let mut sh = Shape::new();
+    let (from, to) = ((vis.0 - x0).max(0.0), (vis.1 - x0).min(w));
+    let mid = h / 2.0;
+    let gain = 10f32.powf(gain_db / 20.0);
+    let mut x = (from / 2.0).floor() * 2.0;
+    while x < to {
+        let (a, b) = (x as f64 / px_per_tick, (x + 2.0) as f64 / px_per_tick);
+        if let Some((lo, hi)) = wave.range(a, b) {
+            let (top, bot) = ((hi * gain).clamp(-1.0, 1.0), (lo * gain).clamp(-1.0, 1.0));
+            let (y0, y1) = (mid - top * (mid - 1.0), (mid - bot * (mid - 1.0)).max(mid - top * (mid - 1.0) + 0.8));
+            sh = sh.line([x + 1.0, y0], [x + 1.0, y1], 1.5, LineCap::Butt, color);
+        }
+        x += 2.0;
+    }
+    sh
+}
+
 /// A MIDI clip's notes as short bars across its pitch range.
 fn mini_notes(c: &Clip, w: f32, h: f32, px_per_tick: f64, color: rune::Color) -> Shape {
     let mut sh = Shape::new();
@@ -264,6 +284,15 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
     let vis = (0.0, s.lanes_width());
     let pxt = s.px_per_tick();
     let content = match &c.kind {
+        ClipKind::Audio { .. } if s.engine.real_waves() => match s.engine.wave(id, wave_buckets(w)) {
+            Some(wave) => canvas(real_waveform(&wave, x, w, body_h, pxt, vis, c.gain_db, ink)).label(if wave.warped { "waveform (warped: drawn without its warp markers)" } else { "waveform from the engine's peaks" }),
+            // Honest placeholder: no demo art stands in for audio the engine has not described yet.
+            None => {
+                let why = s.engine.wave_failure(id).map_or("Reading waveform...".to_string(), |e| format!("No waveform: {e}"));
+                el().child(el().absolute(0.0, body_h / 2.0).size(w, 1.0).fill(ink.alpha(0.35)))
+                    .child(text(why).font(T_SMALL).color(ink.alpha(0.8)).absolute(4.0, (body_h / 2.0 - 14.0).max(0.0)).w((w - 8.0).max(0.0)).truncate())
+            }
+        },
         ClipKind::Audio { .. } => canvas(waveform(c, x, w, body_h, pxt, vis, ink)),
         ClipKind::Midi { .. } => canvas(mini_notes(c, w, body_h, pxt, ink)),
         ClipKind::Other { kind } => text(format!("{kind} clip (not editable here yet)")).font(T_SMALL).color(ink).truncate().w(w.max(0.0)),

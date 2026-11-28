@@ -604,8 +604,9 @@ mod unix {
         r.until("the event", |r| r.st.stats.structural_from_changes == 1);
         r.fe.release_replies();
         r.settle();
-        assert_eq!(r.st.stats.structural_from_changes, 2, "the reply retired the overlay");
-        assert_eq!(r.st.stats.overlays_retired_by_echo, 1, "without applying the report a second time");
+        assert_eq!(r.st.stats.structural_from_changes, 1, "applied once, from the event");
+        assert_eq!(r.st.stats.overlays_retired_by_echo, 1, "the reply retired the overlay without applying the report a second time");
+        assert_eq!(r.st.overlays_len(), 0);
         assert_eq!(r.st.view().clip(&a).unwrap().start, 600);
     }
 

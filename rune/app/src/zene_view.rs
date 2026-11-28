@@ -89,13 +89,14 @@ pub fn track_kind(t: &str) -> TrackKind {
     }
 }
 
-pub fn flat_peaks(len: i64) -> Peaks {
-    Peaks(vec![0.35f32; (len as usize * PEAKS_PER_BEAT / TPB as usize).max(1)].into())
+/// No synthesised overview for an engine clip: its waveform is the engine's (`zene_wave`), drawn
+/// from the engine's peaks or as a placeholder until they come.
+pub fn no_peaks() -> Peaks {
+    Peaks(Vec::<f32>::new().into())
 }
 
-/// The UI model of `v`. `peaks` are real overviews by engine clip id where known; `next_id` is the
-/// UI's own id counter, kept so a local id is never reused.
-pub fn project(v: &EProject, peaks: &HashMap<String, Peaks>, next_id: u32) -> (Project, ViewMaps) {
+/// The UI model of `v`. `next_id` is the UI's own id counter, kept so a local id is never reused.
+pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
     let mut maps = ViewMaps::default();
     let master = v.channels.iter().find(|c| c.is_master).map(|c| c.id.clone());
     let mut users: HashMap<&str, usize> = HashMap::new();
@@ -176,7 +177,7 @@ pub fn project(v: &EProject, peaks: &HashMap<String, Peaks>, next_id: u32) -> (P
                     .collect();
                 ClipKind::Midi { notes }
             }
-            "audio" => ClipKind::Audio { peaks: peaks.get(&c.id).cloned().unwrap_or_else(|| flat_peaks(len)), offset: 0 },
+            "audio" => ClipKind::Audio { peaks: no_peaks(), offset: state.map_or(0, |x| to_ui(x.offset)) },
             other => ClipKind::Other { kind: if other.is_empty() { "unknown".into() } else { other.to_string() } },
         };
         clips.push(Clip {

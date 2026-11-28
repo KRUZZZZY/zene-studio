@@ -31,7 +31,7 @@
 //! and linear gain there; note velocity is 1..127 here and 0..200 (100 the default) there.
 //! Nothing here plays sound: the engine decides its audio device. Unix sockets only (Q050-524).
 
-use std::collections::{HashMap, HashSet};
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -50,14 +50,13 @@ pub use crate::zene_telemetry::{AutoSource, Telemetry, TelemetrySource};
 use crate::zene_transport::{Kind, TransportLink};
 use crate::zene_history::History;
 use crate::zene_library::LibraryLink;
+use crate::zene_wave::WaveCache;
 use crate::zene_view::{self, ViewMaps, to_engine, ui_id};
 
 /// How long start-up waits for the engine and its first snapshot before the window opens anyway.
 pub const STARTUP_WAIT: Duration = Duration::from_secs(20);
 /// A projection held back (a resync in progress, an edit waiting for an id) is shown after this anyway.
 const MAX_HOLD: Duration = Duration::from_secs(2);
-/// `browser.peaks` requests in flight at most.
-const MAX_PEAK_REQUESTS: usize = 4;
 /// Measurement vectors keep at most this many entries (the oldest half goes).
 const LOG_CAP: usize = 50_000;
 
@@ -114,11 +113,8 @@ pub struct ZeneEngine {
     stop: Arc<AtomicBool>,
     pub log: Arc<Mutex<LinkLog>>,
     snap: EngineSnapshot,
-    /// Real overviews by engine clip id, and the requests for them.
-    peaks: HashMap<String, Peaks>,
-    peaks_version: u64,
-    peak_reqs: HashMap<u64, String>,
-    peak_tried: HashSet<String>,
+    /// Real waveforms of audio clips, from the engine's peaks.
+    pub waves: WaveCache,
     /// The UI's history steps over the engine's journal.
     pub history: History,
     /// The engine's content library behind the browser.
@@ -185,10 +181,7 @@ impl ZeneEngine {
             stop: Arc::new(AtomicBool::new(false)),
             log: Arc::new(Mutex::new(LinkLog::default())),
             snap: EngineSnapshot::default(),
-            peaks: HashMap::new(),
-            peaks_version: 0,
-            peak_reqs: HashMap::new(),
-            peak_tried: HashSet::new(),
+            waves: WaveCache::default(),
             history: History::default(),
             library: LibraryLink::default(),
             own_requests: 0,
@@ -240,8 +233,7 @@ impl ZeneEngine {
                 // A new engine process (or the first): its project replaces the UI's.
                 self.awaiting_load = true;
                 self.history = History::default();
-                self.peaks.clear();
-                self.peak_tried.clear();
+                self.waves = WaveCache::default();
             }
             self.on_new_connection(&conn);
         }
@@ -288,7 +280,6 @@ impl ZeneEngine {
         self.library.pump(&conn);
         self.own_requests += (self.library.requests - before) as u32;
         self.messages.extend(self.library.take_messages());
-        self.request_peaks(&conn);
         self.publish(ui, deferred);
         let sent = (self.store_requests() - store_sent0) as u32 + self.own_requests;
         keep(&mut self.log.lock().unwrap().frame_requests, sent);
@@ -351,11 +342,7 @@ impl ZeneEngine {
         if self.library.on_completion(&c) {
             return;
         }
-        if let Some(eid) = self.peak_reqs.remove(&c.id) {
-            if let Some(p) = c.result.as_ref().ok().and_then(|r| file_peaks(r, self.store.base().transport.tempo)) {
-                self.peaks.insert(eid, p);
-                self.peaks_version += 1;
-            }
+        if self.waves.on_completion(&c, TICK_SCALE as f64) {
             return;
         }
         if let Err(e) = c.result {
@@ -363,25 +350,10 @@ impl ZeneEngine {
         }
     }
 
-    /// Real overviews for audio clips whose source file is known (imported through this link).
-    fn request_peaks(&mut self, conn: &Connection) {
-        if self.peak_reqs.len() >= MAX_PEAK_REQUESTS {
-            return;
-        }
-        let want: Vec<(String, String)> = self.store.base().clip_states.iter().filter(|(id, x)| x.path.is_some() && !self.peak_tried.contains(*id)).map(|(id, x)| (id.clone(), x.path.clone().unwrap())).take(MAX_PEAK_REQUESTS - self.peak_reqs.len()).collect();
-        for (eid, path) in want {
-            self.peak_tried.insert(eid.clone());
-            if let Ok(id) = conn.send("browser.peaks", json!({"path": path, "buckets": 2048})) {
-                self.peak_reqs.insert(id, eid);
-                self.own_requests += 1;
-            }
-        }
-    }
-
     /// Offer the UI a new projection when the store changed (not during a gesture; held while a
     /// resync is being read or an edit waits for an id, at most `MAX_HOLD`).
     fn publish(&mut self, ui: &Project, deferred: usize) {
-        let version = (self.store.version(), self.peaks_version);
+        let version = (self.store.version(), 0);
         if self.store.phase() != Phase::Ready || version == self.published || (self.in_gesture && !self.awaiting_load) {
             return;
         }
@@ -394,7 +366,7 @@ impl ZeneEngine {
         self.held_since = None;
         self.published = version;
         let next_id = ui.next_id.max(self.shadow.next_id);
-        let (p, maps) = zene_view::project(&self.store.view(), &self.peaks, next_id);
+        let (p, maps) = zene_view::project(&self.store.view(), next_id);
         self.maps = maps;
         let remaps: Vec<(u32, u32)> = self.store.take_remaps().into_iter().map(|(l, e)| (l, ui_id(&e))).collect();
         let mut chans: Vec<String> = self.store.base().channels.iter().map(|c| c.id.clone()).collect();
@@ -459,22 +431,6 @@ impl ZeneEngine {
     }
 }
 
-/// Peaks for a whole file from a `browser.peaks` reply, `PEAKS_PER_BEAT` a beat at `tempo`.
-fn file_peaks(r: &Value, tempo: f64) -> Option<Peaks> {
-    let buckets = r["peaks"].as_array()?;
-    let dur = r["duration_seconds"].as_f64()?.max(1e-6);
-    let beats = dur * tempo.max(1.0) / 60.0;
-    let n = ((beats * PEAKS_PER_BEAT as f64).ceil() as usize).max(1);
-    let out: Vec<f32> = (0..n)
-        .map(|i| {
-            let secs = i as f64 / PEAKS_PER_BEAT as f64 * 60.0 / tempo.max(1.0);
-            let b = (secs / dur * buckets.len() as f64) as usize;
-            buckets.get(b).map_or(0.0, |p| p["max"].as_f64().unwrap_or(0.0).abs().max(p["min"].as_f64().unwrap_or(0.0).abs()) as f32).min(1.0)
-        })
-        .collect();
-    Some(Peaks(out.into()))
-}
-
 /// What `reconcile` found: one line per field where the engine and the UI model disagree.
 pub type Mismatches = Vec<String>;
 
@@ -488,7 +444,7 @@ impl ZeneEngine {
             Ok(t) => t,
             Err(e) => return vec![format!("reading the engine failed: {e}")],
         };
-        compare(ui, &zene_view::project(&truth, &self.peaks, ui.next_id).0)
+        compare(ui, &zene_view::project(&truth, ui.next_id).0)
     }
 }
 
@@ -688,6 +644,42 @@ impl Engine for ZeneEngine {
     }
 
     fn owns_overlap(&self) -> bool {
+        true
+    }
+
+    fn wave(&self, clip: ClipId, buckets: u32) -> Option<Wave> {
+        let eid = self.engine_clip(clip)?;
+        let c = self.store.base().clip(eid)?;
+        let off = self.store.base().clip_states.get(eid).map_or(0, |s| s.offset);
+        self.waves.get(eid, (c.start, c.length, off), buckets)
+    }
+
+    fn want_waves(&mut self, wants: &[(ClipId, u32)]) {
+        let Some(conn) = self.session.connection().cloned() else { return };
+        let base = self.store.base();
+        let list: Vec<(String, crate::zene_wave::Geometry, u32)> = wants
+            .iter()
+            .filter_map(|(id, b)| {
+                let eid = self.store.resolved(*id).or_else(|| self.maps.clip(*id).map(|c| c.0))?;
+                let c = base.clip(eid).filter(|c| c.kind == "audio")?;
+                let off = base.clip_states.get(eid).map_or(0, |s| s.offset);
+                Some((eid.to_string(), (c.start, c.length, off), *b))
+            })
+            .collect();
+        let before = self.waves.requests;
+        self.waves.want(&conn, &list);
+        self.own_requests += (self.waves.requests - before) as u32;
+    }
+
+    fn wave_failure(&self, clip: ClipId) -> Option<String> {
+        self.waves.failed.get(self.engine_clip(clip)?).cloned()
+    }
+
+    fn waves_version(&self) -> u64 {
+        self.waves.version
+    }
+
+    fn real_waves(&self) -> bool {
         true
     }
 

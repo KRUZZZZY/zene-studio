@@ -720,7 +720,9 @@ impl ProjectStore {
             self.dirty.insert(Scope::Mixer);
         }
         self.after_journal(&o.change, v, Some(&r));
-        self.stats.structural_from_changes += 1;
+        if !o.applied_by_event {
+            self.stats.structural_from_changes += 1;
+        }
         true
     }
 

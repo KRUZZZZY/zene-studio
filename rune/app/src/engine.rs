@@ -135,6 +135,25 @@ pub trait Engine {
     fn library_preview(&mut self, _path: Option<&str>) {}
     /// Mark an item as failed for a reason found before anything was sent.
     fn library_fail(&mut self, _key: &str, _why: &str) {}
+    /// The engine's waveform for an audio clip, as close to `buckets` as is cached (`None`: not
+    /// read yet, or this engine has none: the demo draws its own synthesised overview).
+    fn wave(&self, _clip: ClipId, _buckets: u32) -> Option<Wave> {
+        None
+    }
+    /// The audio clips on screen and the bucket counts their widths need, once per frame.
+    fn want_waves(&mut self, _wants: &[(ClipId, u32)]) {}
+    /// Why the engine gave no waveform for a clip.
+    fn wave_failure(&self, _clip: ClipId) -> Option<String> {
+        None
+    }
+    /// Bumped when a waveform arrived (the view re-runs).
+    fn waves_version(&self) -> u64 {
+        0
+    }
+    /// This engine draws real waveforms (a clip without one shows a placeholder, never demo art).
+    fn real_waves(&self) -> bool {
+        false
+    }
     /// Where an audio clip's sound comes from (its file), as the engine reports it.
     fn clip_source(&self, _clip: ClipId) -> Option<String> {
         None

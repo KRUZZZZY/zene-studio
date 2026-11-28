@@ -38,6 +38,8 @@ mod zene_telemetry;
 mod zene_transport;
 #[cfg(unix)]
 mod zene_view;
+#[cfg(unix)]
+mod zene_wave;
 
 #[cfg(test)]
 mod tests;
@@ -51,6 +53,8 @@ mod sync_tests;
 mod arrange_tests;
 #[cfg(test)]
 mod browser_tests;
+#[cfg(test)]
+mod wave_tests;
 #[cfg(test)]
 mod transport_tests;
 #[cfg(all(test, unix))]
@@ -204,6 +208,15 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.run(Command::LibQuery);
         changed = true;
     }
+    // Real waveforms: the audio clips on screen and the detail their widths need.
+    if s.engine.real_waves() {
+        let wants = visible_audio(s);
+        s.engine.want_waves(&wants);
+        let v = s.engine.waves_version();
+        if WAVES_SEEN.with(|w| w.replace(v)) != v {
+            changed = true;
+        }
+    }
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -272,7 +285,24 @@ pub fn window_title(s: &App) -> String {
     }
 }
 
+/// (clip, buckets) for the audio clips the lanes show now.
+fn visible_audio(s: &App) -> Vec<(model::ClipId, u32)> {
+    let (w, h, th) = (s.lanes_width(), s.lanes_rect[3], s.track_height());
+    let shown: std::collections::HashSet<model::TrackId> = s.project.lanes().enumerate()
+        .filter(|(i, tr)| tr.kind == model::TrackKind::Audio && *i as f32 * th - s.scroll_y + th >= 0.0 && *i as f32 * th - s.scroll_y <= h)
+        .map(|(_, tr)| tr.id).collect();
+    let mut out = Vec::new();
+    for c in s.project.clips.iter().filter(|c| !c.is_midi() && shown.contains(&c.track)) {
+        let (x, cw) = (s.tick_to_x(c.start as f64), (c.len as f64 * s.px_per_tick()) as f32);
+        if x + cw >= 0.0 && x <= w {
+            out.push((c.id, model::wave_buckets(cw.max(4.0))));
+        }
+    }
+    out
+}
+
 thread_local! {
+    static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };

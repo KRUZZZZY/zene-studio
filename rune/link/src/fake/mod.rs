@@ -662,8 +662,9 @@ mod imp {
             return Err(("invalid_args", format!("the range [{start}, {end}) has no frames")));
         }
         if end - start > 524_288 {
+            // As the engine: a file and a clip's buffer are different sources, each built once.
             let mut asks = sh.peak_asks.lock().unwrap();
-            let k = asks.entry(path.clone()).or_default();
+            let k = asks.entry(clip.map_or(path.clone(), |c| c.id.clone())).or_default();
             *k += 1;
             if *k <= e.building_answers {
                 return Ok(json!({"status": "building", "retry_ms": 20, "task": format!("task-{k}"), "path": path}));

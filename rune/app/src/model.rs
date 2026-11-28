@@ -79,6 +79,50 @@ impl PartialEq for Peaks {
     }
 }
 
+/// One answer, placed on the clip: bucket `i` starts `rel_start + i * ticks_per_bucket` (UI ticks)
+/// after the clip's start; `vals` are min, max pairs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wave {
+    pub vals: Arc<[f32]>,
+    pub rel_start: f64,
+    pub ticks_per_bucket: f64,
+    pub reversed: bool,
+    /// Warp markers exist: the linear mapping does not hold (drawn as such, labelled).
+    pub warped: bool,
+}
+
+impl Wave {
+    pub fn buckets(&self) -> usize {
+        self.vals.len() / 2
+    }
+    /// (min, max) over UI ticks `[a, b)` from the clip's start; `None` where there is no audio.
+    pub fn range(&self, a: f64, b: f64) -> Option<(f32, f32)> {
+        let n = self.buckets();
+        if n == 0 || self.ticks_per_bucket <= 0.0 {
+            return None;
+        }
+        let first = ((a - self.rel_start) / self.ticks_per_bucket).floor().max(0.0) as usize;
+        let last = (((b - self.rel_start) / self.ticks_per_bucket).ceil().max(0.0) as usize).min(n);
+        if first >= last {
+            return None;
+        }
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in first..last {
+            let j = if self.reversed { n - 1 - i } else { i };
+            lo = lo.min(self.vals[2 * j]);
+            hi = hi.max(self.vals[2 * j + 1]);
+        }
+        Some((lo, hi))
+    }
+}
+
+/// The bucket count a clip `px` points wide asks for: one bucket per 2 points, a power of two
+/// (so small zoom changes reuse an answer), 8..8192 (the engine's bound).
+pub fn wave_buckets(px: f32) -> u32 {
+    let want = (px / 2.0).max(8.0) as u32;
+    want.next_power_of_two().clamp(8, 8192)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClipKind {
     /// `offset` is how far into the source the clip starts, in ticks.
