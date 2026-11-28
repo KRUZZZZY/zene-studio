@@ -191,8 +191,20 @@ Worktree `kads-new-p9-91`, logs in `~/.config/kads/zene/state/runs/new-p9-91.r1/
   Old projects load exactly as before. The new test adds no limit and no check.
 * **Verdict evidence (ALREADY-FIXED):** `src/core/ControlStructuralSupport.cpp:640-650`
   (`removeBuiltDevice`), `:762-765` (the removal redo calling it), `:752`/`:755` (`*made = nullptr` on
-  either failed restore), and the ancestry of the fix commit `d3a5b4b89f` (2026-10-08) in HEAD
-  `23cd3568d9`.
+  either failed restore), and the ancestry of the fix commit `d3a5b4b89f` (2026-10-08) in HEAD.
+* **`submit_check.py` FAIL "gates (feature_check.py)" - environmental, not a gate result.**
+  `feature_check.py` aborts before it prints any table, inside `base_listings()`. It runs
+  `git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…`, which the
+  lane guard denies (`bunny-guard: '…' is not allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12)`, then a
+  `CalledProcessError`; `logs/gates-1.log`, SUBMIT_EXIT=1), and the cache file it wants is on a read-only
+  mount (`~/.local/share/zene-bunny-fix` is `ro,nosuid,nodev,noatime,…` per `findmnt -T …/qwen/gate-baselines`;
+  `touch` there answers `Read-only file system`), so a lane can neither run the checkout nor write
+  `gate-baselines/23cd3568d9….json`. The base is the train tip (`FIX-BASE` = `050/m0-train-54`,
+  `git merge-base HEAD 050/m0-train-54` = `23cd3568d9`), so no lane cut from it has a cached baseline and this
+  is not specific to this change. Every gate row was therefore run directly (table above): the six simple
+  gates EXIT=0, file-length EXIT=0, complexity cannot run in this environment (`lizard is not installed`,
+  EXIT=2). The two ratchet rows only judge items in files this change touched - one test file - and an empty
+  baseline can only report more items, never hide one.
 
 ## Other findings
 
