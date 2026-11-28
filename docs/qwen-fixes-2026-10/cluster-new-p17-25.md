@@ -126,7 +126,16 @@ cd build/tests && ctest -R 'ControlSample' --output-on-failure > <logs>/test-11-
 
 `git diff -- <path>` (without `HEAD`) printed 0 lines and `git apply -R` returned 128
 (`No valid patches in input`) because the change was staged; `git diff HEAD -- <path>` is the
-same diff including the index, and that is the form recorded above.
+same diff including the index, and that is the form recorded above. The reverse-apply and the
+re-apply are one ordered pair: the reverse leaves the tree at the pre-fix state and the
+re-apply restores exactly the committed content (`git status --porcelain` empty afterwards).
+
+Final run on the committed tree, after both commits:
+
+```
+cd build/tests && ctest -R '^ControlSampleGenerateArgsTest$' --output-on-failure
+    > <logs>/test-12-final-green.log 2>&1                                 # FINAL_TEST_EXIT=0
+```
 
 ### Determinism
 
