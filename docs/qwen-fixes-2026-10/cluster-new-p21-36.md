@@ -159,9 +159,17 @@ which the lane guard refuses (`bunny-guard: ... is not allowed in a Bunny lane`,
 cached baseline myself would be re-anchoring a gate, so I did not. The eight gate scripts it wraps were run
 directly instead: six PASS at exit 0, `file-length` PASS at exit 0, `complexity` exits 2 because `lizard` is not
 installed in this lane (`logs/gate-complexity.log`). The branch changes one markdown file under `docs/`, which
-neither ratchet can list, so neither ratchet can have a new item in a changed file. The same two limits will
-make `submit_check.py` report `gates (feature_check.py)` as FAIL while the session runs; that FAIL is the
-environment, not this change.
+neither ratchet can list, so neither ratchet can have a new item in a changed file.
+
+The completion check agrees on everything else and leaves exactly that one row red:
+
+| Check | Command | Exit | Result |
+|---|---|---:|---|
+| Completion check | `python3 .../submit_check.py <worktree> new-p21-36 > logs/submit-1.log 2>&1` | 1 | PASS on commits, clean tree, report and claim-only closure; the single `FAIL` is `gates (feature_check.py)`, i.e. the two environment limits above, not a failing gate script. The five ASK items are answered in this section. |
+
+That FAIL is the environment, not this change: the six gate scripts that can run all exit 0, and `file-length`
+exits 0; only the two prerequisites (the guard-blocked baseline checkout and the missing `lizard`) keep the
+wrapper from printing its table.
 
 ## Other findings
 
