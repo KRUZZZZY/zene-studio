@@ -42,16 +42,18 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 94 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 118 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 94: 24 link unit tests (4 of them the project store's pure tests), 12
-deterministic lifecycle tests and 12 deterministic project-store tests against the fake engine
-(`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7 real-engine link tests (`link/tests/real_engine.rs`)
-and 39 UI tests (6 on the link, `app/src/link_tests.rs`; 6 on live engine state, `app/src/sync_tests.rs`;
-1 real-engine sync test, `app/src/real_sync_tests.rs`). The 9 real-engine tests only print `DID NOT RUN`
-unless `ZENE_ENGINE_BIN` is set (below). On Windows the unix-socket tests compile to one test each that
-prints why it was skipped: 49 tests.
+On Linux and macOS the count is 118: 27 link unit tests (5 of them the project store's pure tests, 2 the
+WAV measurements), 13 deterministic lifecycle tests and 13 deterministic project-store tests against the
+fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7 real-engine link tests
+(`link/tests/real_engine.rs`) and 58 UI tests (6 on the link, `app/src/link_tests.rs`; 6 on live engine
+state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 5 play-head rules,
+`app/src/playhead.rs`; 1 real-engine sync test, `app/src/real_sync_tests.rs`; 1 real-engine transport
+test, `app/src/real_transport_tests.rs`). The 10 real-engine tests only print `DID NOT RUN` unless
+`ZENE_ENGINE_BIN` is set (below). On Windows the unix-socket tests compile to one test each that prints
+why it was skipped: 61 tests.
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
 their drivers (`spikes/s1_run.py`, `spikes/s2_run.py`) stay in the prototype and were not imported.
 
@@ -120,8 +122,10 @@ model at the view edge, `app/src/zene_sync.rs` turns the UI's edits back into en
 - **Undo and redo** go to the engine's journal (`control.undo`/`control.redo`); the store rereads what
   changed. The UI's snapshot undo is the demo's only.
 - **Telemetry** (transport, meters) is read on its own thread behind the `TelemetrySource` trait:
-  `transport.get_state` plus one `mixer.strip_get` per channel, every 8 ms while playing and 50 ms while
-  stopped (`ZENE_TELEMETRY_US`, `ZENE_TELEMETRY_IDLE_US`), until the engine's one-call read (Q050-519).
+  `mixer.meters` (Q050-519), one request for every strip and the sub-tick play head, every 8 ms while
+  playing and 50 ms while stopped (`ZENE_TELEMETRY_US`, `ZENE_TELEMETRY_IDLE_US`). An engine that answers
+  `mixer.meters` as an unknown command gets per-strip polling (`transport.get_state` plus one
+  `mixer.strip_get` per channel) and the status says so (Q050-508, below).
 - **Waits that remain**: start-up waits up to 20 s for the engine and its first snapshot (then the
   window opens with a loading status); the close question's fresh read waits up to 2 s, and dropping
   the link restores the overlap mode with one bounded call (exit path only).
@@ -138,9 +142,76 @@ Engine behaviour the link works around (measured on the Q050-517 build, `16111db
 - `clip.list` takes `limit` up to 10000 and has no offset: a track with more clips cannot be read whole.
 - `transport.set_tempo` takes about 43 ms in the engine on a 19-track, 64-clip, 2,048-note project
   (measured on a bare connection), and every other client's request waits behind it.
-- No command reads or sets the arrangement loop, so the UI cannot show or sync it.
+- (Fixed by Q050-521: `transport.loop_get`/`transport.loop_set` read and set the arrangement loop.)
 - `project_changed` events carry the request's arguments, not the applied value (a clamped volume echoes
   the asked value); the store clamps to the documented ranges.
+
+## Transport, loop and playback (Q050-508)
+
+The transport works on the engine's state: every control shows what the engine says, a change made by
+another client shows within two frames of the telemetry read or event that carries it, and an
+optimistic change the engine refuses reverts with its reason in the status line.
+
+- **Play / Stop / seek / metronome** (`app/src/zene_transport.rs`): sent without waiting and shown at
+  once, then held until a telemetry sample read AFTER the reply; from then on the engine's state is shown
+  (another client's stop, an engine that accepted Play but is not playing). Samples read before a seek or
+  a stop never move the play head. The engine has no pause, and reports the metronome only in
+  `transport.set_metronome`'s reply, so the Click button shows `?` until it has been switched from here.
+- **Play head** (`app/src/playhead.rs`): the engine's sub-tick `position`, run on at the tempo for at
+  most one poll period past the newest sample (an engine that stops answering freezes it: tested with a
+  500 ms pause); a sample a little behind what is drawn holds instead of pulling back, a real jump snaps;
+  the run-on wraps in the loop and "behind" is measured round it.
+- **Tempo** is whole BPM in engine mode (the engine refuses 120.5): stepped by 1, typed in the transport
+  bar's field and validated (a fractional or out-of-range value is refused with the reason and the text
+  kept, never rounded), shown without a decimal, "whole bpm" under it and the rule in its tooltip. The
+  demo keeps 0.1 BPM steps (`TempoRule`).
+- **Loop**: project state from `transport.loop_get` (snapshot, resyncs, `transport.loop_set` events),
+  drawn as a band on the ruler's top strip. Set it by dragging that strip (a press near an edge moves the
+  edge; committed once at the drag's end: one `transport.loop_set`, one undo step), by the inspector's
+  typed Start/End fields (bar, bar.beat or bar.beat.tick) or their bar steppers; L or the Loop button
+  turns it on and off. Undo goes to the engine's journal. An engine without `loop_get` shows "No loop"
+  with the reason.
+- **Keys**: Space play/stop, Home return to start, comma/period one bar back/on, L loop, K metronome.
+  They work whenever focus is not in a text field, including a focused fader, pan or the ruler (S5 defect
+  4); text fields keep their keys; a focused button keeps Space as its press. The focused ruler takes
+  Left/Right (a grid step; Shift a bar).
+- **Ruler clicks seek once, at the release**: `transport.seek` is an undo step in the engine.
+
+**Playback evidence, never called audible.** In every test the engine runs on its Dummy device: no sound
+is played. Playback is proven by the engine's position advancing, its meters moving, and an OFFLINE
+render of the same range measured from the WAV (`zene_link::render`, `zene_link::wav`: peak, RMS,
+duration, non-silent 100 ms windows at a -60 dBFS threshold). The developer flag does the same by hand:
+
+```sh
+zene-rune --engine-bin $B --engine-sandbox --project song.mmpz --render-check out.wav --render-range loop
+```
+
+It renders on a connection of its own (the engine answers `render.render` only when the render child
+ends and sends that connection nothing else first) and prints the measurements as JSON.
+
+Measured on the real engine (`real_transport_tests.rs`, 2026-11-28, Dummy device, a 6-track fixture,
+debug build, a loaded 20-core machine): telemetry idle 20 requests/s, 10.6 KB/s in, 1.1 KB/s out;
+playing 124 requests/s, 81 KB/s in, 6.5 KB/s out (one `mixer.meters` per read). Play head against the
+engine at 60 fps, playing: p95 0.60 ticks, max 0.88 (engine ticks, 48 a beat); looping: p95 0.66, max
+0.91. Longest telemetry gap while another connection rendered 4 bars (675 ms): 62 ms; while it saved a
+19-track, 2,064-note project (89 ms): 97 ms (a save holds the engine's control thread for its length;
+expected, not hidden). UI frames stayed under 6 ms throughout. Offline render of the looped bar: 25
+windows, 24 non-silent, peak -2.7 dBFS; the same with the notes track muted: 0 non-silent.
+
+Engine behaviour found here (proposed as engine items, see the Q050-508 report): `transport.seek` is
+journalled and emits `project_changed` (Ctrl+Z after a ruler click undoes the seek; the link no longer
+counts a seek as an unsaved change, since the engine reports `unsaved_changes: none` after one); stop
+returns the play head to where playback started; there is no `transport.pause` and no read of the
+metronome state; `transport.play`/`stop` emit no event, so another client's play is seen by telemetry.
+
+**Terra human-use review: PENDING TERRA, not run** (the owner skipped it on 2026-11-28 while Terra is
+reworked; it is not passed). What it needs: a perf build of this branch, the fixture
+`notes.mmpz` the real-engine test writes (`$ZENE_ENGINE_EVIDENCE/real-transport/notes.mmpz`: Notes, a note
+on every beat of bars 1-4, and Silent, no notes, each on a channel of its own), the launch line
+`zene-rune --engine-bin $B --engine-sandbox --project notes.mmpz --engine-log-dir DIR` (Dummy device; a
+real-device session must be arranged separately and safely), the scenario `rune-q050-508` in
+`plans/rune-review-scenarios.json` (play, seek during playback, change tempo, set a loop, stop), and the
+two reference snapshots made with `--snap` on that fixture (stopped with a loop region; playing).
 
 ### Real-engine tests
 
