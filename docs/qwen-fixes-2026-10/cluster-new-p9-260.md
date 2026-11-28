@@ -64,6 +64,26 @@ pre-fix behaviour is shown by the old code cited above. The test's guard is
 - Gates: BLOCKED by the environment guard (gates-1.log, gates-2.log). This is not a product failure.
 - Registration: no new or changed product files, so there is nothing to register.
 - Realtime, undo and commands: untouched.
+- Completion check (`submit_check.py ... new-p9-260`, logs/submit-1.log): EXIT=1. The only FAIL is
+  `gates (feature_check.py)`, which is the guard refusal described above. Every other item is PASS.
+
+Answers to the check's "?" items:
+- *Does the test fail without the fix and pass with it?* Not run as a RED/GREEN pair this session,
+  because this job has no product change to revert. GREEN is shown: test-1.log, EXIT=0. The fix
+  dates from `ceb84d11ac`, and its pre-fix code (`ceb84d11ac^`, lines 64-75) is cited above.
+- *Is the test deterministic?* The assertions that cover this bug are deterministic. The libasound
+  fakes in the test executable are the seam: `snd_rawmidi_close` samples `g_client->isRunning()`
+  (`MidiAlsaRawShutdownTest.cpp:136`), and `noteUse()` counts calls on closed handles (`:90-93`).
+  The inherited test also has a 500 ms close bound and a `qWait(50)` warm-up (`:267`, `:274`). Those
+  are not from this job, and I did not edit them, because existing tests must not be changed here.
+- *Is the fix at the cause and complete?* The cause is the destructor releasing resources before
+  the join. `~MidiAlsaRaw` (`:160-173`) and `stopInput()` (`include/MidiAlsaRaw.h`) both go
+  through `stopWorker()` (`:178-194`), which joins unconditionally. The output writer is joined by
+  `stopOutput()` before the close too. Sibling backends that still use `terminate()` are listed
+  under Other findings.
+- *Is there collateral damage?* None from this job: it changes no product code and no saved data.
+- *Which code shows the ALREADY-FIXED verdict?* `src/core/midi/MidiAlsaRaw.cpp:160-173`,
+  `:178-194` and `:404`. Commit `ceb84d11ac` is an ancestor of HEAD (merge-base EXIT=0).
 
 Delegation: Haiku ran the build, ctest and gate script and reported exit codes (I checked
 test-1.log and gates-1.log myself). A second Haiku call confirmed the last commit touching
