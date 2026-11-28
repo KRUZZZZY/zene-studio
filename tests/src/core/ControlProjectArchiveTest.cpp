@@ -177,6 +177,25 @@ QByteArray referenceDocument(const QStringList& paths)
 	return xml.toUtf8();
 }
 
+/*! A project whose ONE sample clip carries its media inline: \a src is the path
+ *  the clip stores (empty for an embedded sample - SampleClip::saveSettings
+ *  writes the `data` attribute only then), \a data the stored base64 text. The
+ *  scan hashes that text and never decodes it, so the fixture needs no WAV
+ *  encoding. */
+QByteArray embeddedDocument(const QString& src, const QString& data)
+{
+	QString xml = QStringLiteral(
+		"<?xml version=\"1.0\"?>\n"
+		"<zene-project creator=\"Zene Studio\" version=\"1.0\" type=\"song\" creatorversion=\"0.3.0\">\n"
+		"  <song><trackcontainer type=\"song\"><track name=\"Audio\" type=\"0\">\n"
+		"    <instrumenttrack>\n"
+		"      <sampleclip pos=\"0\" len=\"192\" src=\"%1\" data=\"%2\"/>\n"
+		"    </instrumenttrack>\n"
+		"  </track></trackcontainer></song>\n"
+		"</zene-project>\n").arg(src, data);
+	return xml.toUtf8();
+}
+
 /*! A REAL 16-bit mono PCM WAV. The verbs under test only hash bytes, but the
  *  live half of the collect_media regression has to DECODE its sample, so this
  *  fixture is a file a decoder reads (fakeWave() deliberately is not). */
@@ -553,6 +572,79 @@ private slots:
 		// None of the three names a file, so none is a missing asset either.
 		QCOMPARE(scanned.result.value(QStringLiteral("missing_count")).toInt(), 0);
 		QCOMPARE(scanned.result.value(QStringLiteral("reference_count")).toInt(), 0);
+	}
+	//! Inline media is CONTENT, and the digest has to cover it. `<sampleclip
+	//! src="">` carries the whole sample in its `data` attribute: it names no
+	//! file, so it is never in the reference list, and a digest built only from
+	//! the reference lines gave the same value for two projects whose embedded
+	//! samples differ. `embedded_count` cannot tell them apart either (it is 1
+	//! for both), so only a hash of the inline text can.
+	void embeddedMediaContentIsInTheDigest()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString first = dir.filePath(QStringLiteral("first.mmp"));
+		const QString changed = dir.filePath(QStringLiteral("changed.mmp"));
+		const QString repeated = dir.filePath(QStringLiteral("repeated.mmp"));
+		QVERIFY(writeBytes(first, embeddedDocument(QString(), QStringLiteral("QUJD"))));
+		QVERIFY(writeBytes(changed, embeddedDocument(QString(), QStringLiteral("REVG"))));
+		// The same inline text as `first` under another name: the digest is the
+		// media's, never the project's.
+		QVERIFY(writeBytes(repeated, embeddedDocument(QString(), QStringLiteral("QUJD"))));
+
+		const ControlResult a = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), first}});
+		const ControlResult b = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), changed}});
+		const ControlResult c = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), repeated}});
+		QVERIFY2(a.ok && b.ok && c.ok,
+			qPrintable(a.errorMessage + b.errorMessage + c.errorMessage));
+
+		// The edit moves nothing the surface already measured: no reference, one
+		// inline element and no missing asset - in BOTH projects.
+		for (const ControlResult* scanned : {&a, &b})
+		{
+			QCOMPARE(scanned->result.value(QStringLiteral("reference_count")).toInt(), 0);
+			QCOMPARE(scanned->result.value(QStringLiteral("embedded_count")).toInt(), 1);
+			QCOMPARE(scanned->result.value(QStringLiteral("missing_count")).toInt(), 0);
+		}
+		const QString firstDigest = a.result.value(QStringLiteral("digest")).toString();
+		QCOMPARE(firstDigest, c.result.value(QStringLiteral("digest")).toString());
+		QVERIFY2(firstDigest != b.result.value(QStringLiteral("digest")).toString(),
+			"two projects whose embedded media differ digest the same");
+
+		// The other path into the same digest: project.hash_assets recomputes it
+		// from the same scan, so it must carry the inline media too.
+		const ControlResult hashedA = run(QStringLiteral("project.hash_assets"),
+			QJsonObject{{QStringLiteral("project"), first}});
+		const ControlResult hashedB = run(QStringLiteral("project.hash_assets"),
+			QJsonObject{{QStringLiteral("project"), changed}});
+		QVERIFY2(hashedA.ok && hashedB.ok,
+			qPrintable(hashedA.errorMessage + hashedB.errorMessage));
+		QVERIFY2(hashedA.result.value(QStringLiteral("digest")).toString()
+				!= hashedB.result.value(QStringLiteral("digest")).toString(),
+			"project.hash_assets digests embedded media without its content");
+
+		// The other side of the same gap: a clip that names a file AND embeds
+		// media. That one IS a reference, and an unhashed one, so the digest used
+		// to write the single marker "embedded" whatever the sample was.
+		const QString clip = dir.filePath(QStringLiteral("clip.wav"));
+		QVERIFY(writeBytes(clip, fakeWave(32)));
+		const QString named = dir.filePath(QStringLiteral("named.mmp"));
+		const QString namedChanged = dir.filePath(QStringLiteral("named-changed.mmp"));
+		QVERIFY(writeBytes(named, embeddedDocument(clip, QStringLiteral("QUJD"))));
+		QVERIFY(writeBytes(namedChanged, embeddedDocument(clip, QStringLiteral("REVG"))));
+		const ControlResult namedScan = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), named}});
+		const ControlResult namedChangedScan = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), namedChanged}});
+		QVERIFY2(namedScan.ok && namedChangedScan.ok,
+			qPrintable(namedScan.errorMessage + namedChangedScan.errorMessage));
+		QCOMPARE(namedScan.result.value(QStringLiteral("reference_count")).toInt(), 1);
+		QVERIFY2(namedScan.result.value(QStringLiteral("digest")).toString()
+				!= namedChangedScan.result.value(QStringLiteral("digest")).toString(),
+			"a reference that also embeds media digests without that media");
 	}
 	//! The digest must distinguish "on disk but not hashed" from "not on disk".
 //! `project.missing_assets` does not hash anything, so EVERY present reference is
