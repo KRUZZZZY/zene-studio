@@ -163,7 +163,8 @@ ALREADY-FIXED verdict.
 
 `feature_check.py` aborts before running any gate: its `base_listings()` runs
 `git checkout -q --detach <base>` in the shared baseline worktree, and this session's
-git shim refuses every `checkout --detach` (`gates-1.log`, EXIT 1):
+git shim refuses every `checkout --detach` (`gates-1.log`, EXIT 1). The rerun after
+this report's commit (`gates-12.log`) fails the same way, EXIT 1:
 
 ```
 bunny-guard: 'git -C /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9...' is not allowed in a Bunny lane
