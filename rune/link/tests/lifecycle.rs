@@ -11,7 +11,6 @@ fn lifecycle_tests_skipped_on_this_platform() {
 
 #[cfg(unix)]
 mod unix {
-    use std::os::unix::net::UnixListener;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -63,6 +62,13 @@ mod unix {
         s.connection().expect("ready").call(cmd, args, T).unwrap()
     }
 
+    /// A socket file nobody accepts on, made by a child process that has exited, so no process
+    /// can still hold its listener (see `zene_link::fake::main_with`, `--stale-socket`).
+    fn stale_socket(path: &Path) {
+        let st = Command::new(BIN).arg("--stale-socket").arg(path).status().unwrap();
+        assert!(st.success() && path.exists(), "the stale socket at {} was not made: {st}", path.display());
+    }
+
     fn saved_project(d: &Path, tracks: &[&str]) -> PathBuf {
         let p = d.join("song.json");
         std::fs::write(&p, json!({"tracks": tracks, "tempo": 120}).to_string()).unwrap();
@@ -97,7 +103,7 @@ mod unix {
         assert!(s.status().sentence().contains("Engine > Reconnect"));
         // A socket file nobody accepts on: refused, and said so.
         let stale = d.join("stale.sock");
-        drop(UnixListener::bind(&stale).unwrap());
+        stale_socket(&stale);
         let s = Session::attach(&stale, opts(&d));
         let Status::Disconnected { reason } = s.status().clone() else { panic!("{:?}", s.status()) };
         assert!(reason.contains("connection refused"), "{reason}");
@@ -206,7 +212,7 @@ mod unix {
         // Stale: a socket file nobody accepts on.
         let d = dir();
         std::fs::create_dir_all(d.join("rt")).unwrap();
-        drop(UnixListener::bind(d.join("rt/engine.sock")).unwrap());
+        stale_socket(&d.join("rt/engine.sock"));
         let mut s = Session::supervise(spec(&[], None), opts(&d));
         s.wait_ready(T).unwrap();
         assert!(s.log().contains("removed a stale socket"));

@@ -446,7 +446,22 @@ mod imp {
     /// The `zene-fake-engine` binary's main: `--control-socket PATH [--engine] [--config X] [project]`.
     /// Exits 1 without `--control-socket`, `FAKE_ZENE_EXIT_AT_START=N` exits N before listening,
     /// and a `control.quit` ends it with 0 after removing the socket.
+    ///
+    /// `--stale-socket PATH` binds a socket at PATH and exits at once, leaving a socket file that
+    /// nothing accepts on. Tests make their stale sockets this way: a listener bound and dropped in
+    /// the test process itself can be inherited, for the moment between fork and exec, by a child
+    /// another test is spawning, and that child then accepts the "refused" connect into its backlog
+    /// (measured: 46 of 3,000 connects accepted with spawns running, 0 of 3,000 without).
     pub fn main_with(args: Vec<String>) -> i32 {
+        if let (Some("--stale-socket"), Some(path)) = (args.get(1).map(String::as_str), args.get(2)) {
+            return match UnixListener::bind(path) {
+                Ok(_) => 0,
+                Err(e) => {
+                    eprintln!("fake engine: --stale-socket {path}: {e}");
+                    2
+                }
+            };
+        }
         if let Some(code) = std::env::var("FAKE_ZENE_EXIT_AT_START").ok().and_then(|v| v.parse().ok()) {
             eprintln!("fake engine: exiting at start with {code} as asked");
             return code;
