@@ -54,7 +54,7 @@ behaviour that must stay) and the `FE_INVALID` flag (which is what fails without
 
 ## The fix
 
-`src/core/RemoteControls.cpp:55-70`: the value, both bounds and the span they make must be finite
+`src/core/RemoteControls.cpp:55-72`: the value, both bounds and the span they make must be finite
 before normalising and rounding; anything else reports 0, the same "nothing to show" as a negative
 span. Nothing allocates, locks, waits or logs (three cached floats, `std::isfinite`, one division and
 one multiplication), and no control command is added or changed.
@@ -170,7 +170,7 @@ are the same on every run (the test passed identically in `logs/test-3.log`, `te
 and `test-7.log`).
 
 **ASK: the fix is at the cause and complete; every caller and sibling was checked.**
-Cause: the missing finiteness guard before the division and the rounding, `src/core/RemoteControls.cpp:55-70`.
+Cause: the missing finiteness guard before the division and the rounding, `src/core/RemoteControls.cpp:55-72`.
 Callers: `ccValueOf` has exactly one, `sendPage()` (`src/core/RemoteControls.cpp:187`), which is
 unchanged and now always hands `send` a byte in 0..127. Siblings checked: `applyKnob()` is the write
 direction (no rounding, unchanged); `MidiController::feedbackByte()`
