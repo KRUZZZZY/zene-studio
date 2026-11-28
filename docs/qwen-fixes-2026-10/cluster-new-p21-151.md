@@ -32,9 +32,9 @@ the sequence in the picture: it binds a stack `EnvelopeAndLfoParameters` to a re
 `EnvelopeAndLfoView`, finds the graph widget inside it (`view.findChild<EnvelopeGraph*>()`), sets
 the amount to 0.5, renders the view (`doubledRender`, `:69-73`), sends a real `QTest::mouseClick`
 to the graph, checks that the model is now 1.0, renders again, and then writes the two renders
-side by side with their captions (`saveAmountPair`, `:79-105`). The captures sit between the same
+side by side with their captions (`saveAmountPair`, `:79-104`). The captures sit between the same
 statements that assert the fix: the image cannot show "1.00 after the click" unless the click
-really moved the model, and `QVERIFY(before != after)` (`:149`) additionally requires that the
+really moved the model, and `QVERIFY(before != after)` (`:151`) additionally requires that the
 widget's own drawing changed, not only the model.
 
 What the two halves show: the envelope graph draws its amount as the line colour, interpolated
@@ -109,7 +109,7 @@ All builds ran in the worktree; every `ctest` ran from `build/tests`.
 | Step | Command | EXIT |
 | --- | --- | ---: |
 | capture build | `cmake --build build --target EnvelopeGraphTest -j4` → `build-1-capture.log` | 0 |
-| first capture attempt | `ZENE_ENVELOPE_GRAPH_SHOTS=<worktree>/docs/ui-logs/new-p21-151 ./EnvelopeGraphTest leftClickTurnsPartialAmountOnFully` → `capture-1.log` | 1 (`saveRender(...) returned FALSE` at `:117`: the target directory did not exist) |
+| first capture attempt | `ZENE_ENVELOPE_GRAPH_SHOTS=<worktree>/docs/ui-logs/new-p21-151 ./EnvelopeGraphTest leftClickTurnsPartialAmountOnFully` → `capture-1.log` | 1 (`saveRender(...) returned FALSE` at `:117`, the helper's name at that point: the target directory did not exist) |
 | capture build, after `mkpath` | `cmake --build build --target EnvelopeGraphTest -j4` → `build-2-capture.log` | 0 |
 | capture | same command → `capture-2.log` | 0 (two per-state PNGs written) |
 | family | `ctest -R '^(EnvelopeGraphTest\|LfoGraphTest\|EnvelopeAndLfoParametersTest)$' --output-on-failure` → `test-2-capture-family.log` | 0 (3 of 3) |
