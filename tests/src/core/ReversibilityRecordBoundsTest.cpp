@@ -158,13 +158,27 @@ private slots:
 		measured.mechanism = record.value(QStringLiteral("mechanism")).toString();
 		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), control::serialisedRecordBytes(measured));
 		QCOMPARE(record.value(QStringLiteral("command")).toString(), QStringLiteral("automation.clear"));
+		// The before-state is the informational half and it gave way - TRUNCATED, not
+		// dropped: the bytes that could not be kept are counted in the record, and the
+		// inverse (the way back) is untouched.
 		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
-		QVERIFY2(before.value(QStringLiteral("state_not_retained")).toBool(),
-			qPrintable(QStringLiteral("the oversized before-state was kept, or dropped without saying so: %1")
+		QVERIFY2(before.value(QStringLiteral("state_truncated")).toBool(),
+			qPrintable(QStringLiteral("the oversized before-state was kept whole, or dropped without saying so: %1")
 				.arg(QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact)).left(400))));
+		QVERIFY2(before.value(QStringLiteral("truncated_bytes")).toInt() > 0,
+			qPrintable(QStringLiteral("the truncated before-state does not say how much it lost: %1")
+				.arg(QString::fromUtf8(QJsonDocument(before).toJson(QJsonDocument::Compact)).left(200))));
+		QVERIFY2(!before.value(QStringLiteral("retained_text")).toString().isEmpty(),
+			"the before-state kept nothing at all, so its bytes were discarded rather than truncated");
 		const int requested = before.value(QStringLiteral("requested_bytes")).toInt();
-		QVERIFY2(requested > control::MaxTransactionBytes,
-			qPrintable(QStringLiteral("this fixture recorded %1 bytes, which the cap never had to bound").arg(requested)));
+		QVERIFY2(requested > 0 && requested < control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("this fixture's before-state is %1 bytes; it has to be ONE copy under the "
+				"cap, so that only the sum of the two halves is oversized").arg(requested)));
+		QVERIFY2(!record.value(QStringLiteral("inverse")).toObject()
+				.value(QStringLiteral("state_not_retained")).toBool(),
+			qPrintable(QStringLiteral("the way back was dropped although one copy of the point list fits: %1")
+				.arg(QString::fromUtf8(QJsonDocument(record.value(QStringLiteral("inverse")).toObject())
+					.toJson(QJsonDocument::Compact)).left(300))));
 		QVERIFY2(record.value(QStringLiteral("bytes")).toInt() <= control::MaxTransactionBytes,
 			qPrintable(QStringLiteral("the retained record is %1 bytes, over the %2-byte cap")
 				.arg(record.value(QStringLiteral("bytes")).toInt()).arg(control::MaxTransactionBytes)));
@@ -196,6 +210,125 @@ private slots:
 		bounded.mechanism = record.value(QStringLiteral("mechanism")).toString();
 		QVERIFY(control::serialisedRecordBytes(bounded) <= control::MaxTransactionBytes);
 		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), control::serialisedRecordBytes(bounded));
+	}
+
+	/*! A record whose two halves together are over the cap but whose INVERSE alone
+	 *  fits: the inverse is the way back, so it is kept whole - byte for byte - and
+	 *  the before-state is what gives way, truncated to the bytes that remain. The
+	 *  record says both things (the inverse is intact, the before-state lost
+	 *  `truncated_bytes`), and the retained total stays the sum of what it kept.
+	 */
+	void aBoundaryInverseIsKeptWholeInsteadOfDiscarded()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const int inversePayload = control::MaxTransactionBytes / 3;
+		ControlRegistry::Transaction tx;
+		tx.command = QStringLiteral("a16.boundary_inverse");
+		tx.cls = QStringLiteral("true_inverse");
+		tx.before = QJsonObject{{QStringLiteral("blob"), QString(4 * inversePayload, QLatin1Char('b'))}};
+		tx.inverse = QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
+			{QStringLiteral("applies"), QStringLiteral("command")},
+			{QStringLiteral("blob"), QString(inversePayload, QLatin1Char('x'))}};
+		tx.reversible = true;
+		tx.mechanism = QStringLiteral("snapshot: the recorded revision is restored through the journal");
+		const QJsonObject inverse = tx.inverse;
+		registry->recordTransaction(tx);
+
+		const QJsonObject record = stateOf(tx.command);
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), tx.command);
+		QVERIFY2(record.value(QStringLiteral("inverse")).toObject() == inverse,
+			qPrintable(QStringLiteral("the inverse fitted but was not kept whole: %1")
+				.arg(QString::fromUtf8(QJsonDocument(record.value(QStringLiteral("inverse")).toObject())
+					.toJson(QJsonDocument::Compact)).left(200))));
+		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
+		QVERIFY2(before.value(QStringLiteral("state_truncated")).toBool(),
+			qPrintable(QStringLiteral("the before-state did not give way, so the record cannot fit: %1")
+				.arg(QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact)).left(300))));
+		QVERIFY2(before.value(QStringLiteral("truncated_bytes")).toInt() > 0, "the truncation is not counted");
+		QCOMPARE(record.value(QStringLiteral("reversible")).toBool(), true);
+		QVERIFY2(record.value(QStringLiteral("bytes")).toInt() <= control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("the retained record is %1 bytes, over the %2-byte cap")
+				.arg(record.value(QStringLiteral("bytes")).toInt()).arg(control::MaxTransactionBytes)));
+		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), remeasuredBytes(record));
+
+		// The registry's total is the sum of what it actually kept: a bounded record
+		// must not leave `retained_bytes` counting bytes it no longer holds.
+		const QJsonObject report = run(QStringLiteral("control.transactions")).result;
+		int kept = 0;
+		for (const QJsonValue& value : report.value(QStringLiteral("transactions")).toArray())
+		{
+			kept += value.toObject().value(QStringLiteral("bytes")).toInt();
+		}
+		QCOMPARE(report.value(QStringLiteral("retained_bytes")).toInt(), kept);
+		QVERIFY2(report.value(QStringLiteral("retained_bytes")).toInt() <= control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("retained_bytes is %1, over the %2-byte cap")
+				.arg(report.value(QStringLiteral("retained_bytes")).toInt()).arg(control::MaxTransactionBytes)));
+	}
+
+	/*! The mechanism text is prose the fix itself adds to the record, so it counts
+	 *  too: a record whose mechanism alone is over the cap must come out inside it,
+	 *  with the part that was not kept counted in the prose it DID keep.
+	 */
+	void anOversizedMechanismIsTruncatedAndCounted()
+	{
+		const int mechanismBytes = 2 * control::MaxTransactionBytes;
+		ControlRegistry::Transaction tx;
+		tx.command = QStringLiteral("a16.oversized_mechanism");
+		tx.cls = QStringLiteral("snapshot");
+		tx.before = QJsonObject{{QStringLiteral("target"), QStringLiteral("a16")}};
+		tx.inverse = QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
+			{QStringLiteral("applies"), QStringLiteral("journal")}};
+		tx.reversible = false;
+		tx.mechanism = QString(mechanismBytes, QLatin1Char('m'));
+		ControlRegistry::instance()->recordTransaction(tx);
+
+		const QJsonObject report = run(QStringLiteral("control.transactions")).result;
+		QVERIFY2(report.value(QStringLiteral("retained_bytes")).toInt() <= control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("an oversized mechanism left the record list at %1 bytes against the "
+				"%2-byte cap").arg(report.value(QStringLiteral("retained_bytes")).toInt())
+				.arg(control::MaxTransactionBytes)));
+		const QJsonObject record = stateOf(tx.command);
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), tx.command);
+		const QString mechanism = record.value(QStringLiteral("mechanism")).toString();
+		QVERIFY2(mechanism.contains(QStringLiteral("mechanism_truncated_bytes=")),
+			qPrintable(QStringLiteral("the mechanism was cut without saying so: %1").arg(mechanism.left(200))));
+		QVERIFY2(mechanism.size() < mechanismBytes,
+			"the whole mechanism was kept, so the record cannot be inside the cap");
+		QVERIFY2(record.value(QStringLiteral("bytes")).toInt() <= control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("the retained record is %1 bytes, over the %2-byte cap")
+				.arg(record.value(QStringLiteral("bytes")).toInt()).arg(control::MaxTransactionBytes)));
+		QCOMPARE(record.value(QStringLiteral("bytes")).toInt(), remeasuredBytes(record));
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("target")).toString(),
+			QStringLiteral("a16"));
+	}
+
+	/*! The post-condition: a record that cannot be made to fit at all - here its own
+	 *  command id is over the cap - is REFUSED rather than retained whole. The
+	 *  registry does not append it and counts it, so `retained_bytes` never sits
+	 *  above the cap and a client can tell "bounded" from "not retained at all".
+	 */
+	void aRecordWhoseCommandAloneExceedsTheCapIsRefused()
+	{
+		ControlRegistry::Transaction tx;
+		tx.command = QStringLiteral("a16.") + QString(2 * control::MaxTransactionBytes, QLatin1Char('c'));
+		tx.cls = QStringLiteral("irreversible");
+		tx.before = QJsonObject{{QStringLiteral("target"), QStringLiteral("a16")}};
+		tx.inverse = QJsonObject{{QStringLiteral("op"), QStringLiteral("control.undo")}};
+		tx.mechanism = QStringLiteral("nothing to reverse");
+		const QJsonObject before = run(QStringLiteral("control.transactions")).result;
+		const int countBefore = before.value(QStringLiteral("count")).toInt();
+		const int refusedBefore = before.value(QStringLiteral("refused")).toInt();
+		ControlRegistry::instance()->recordTransaction(tx);
+
+		const QJsonObject report = run(QStringLiteral("control.transactions")).result;
+		QCOMPARE(report.value(QStringLiteral("count")).toInt(), countBefore);
+		QVERIFY2(report.value(QStringLiteral("refused")).toInt() > refusedBefore,
+			qPrintable(QStringLiteral("the unboundable record was not counted as refused: %1")
+				.arg(QString::fromUtf8(QJsonDocument(report).toJson(QJsonDocument::Compact)).left(200))));
+		QVERIFY2(report.value(QStringLiteral("retained_bytes")).toInt() <= control::MaxTransactionBytes,
+			qPrintable(QStringLiteral("retained_bytes is %1 against the %2-byte cap")
+				.arg(report.value(QStringLiteral("retained_bytes")).toInt()).arg(control::MaxTransactionBytes)));
+		QVERIFY2(stateOf(tx.command).isEmpty(), "the record that cannot fit was retained anyway");
 	}
 
 	/*! The other half of the same bound: when even the inverse descriptor is larger
@@ -238,6 +371,18 @@ private slots:
 	}
 
 private:
+	//! The byte count a record claims, re-measured from what `control.transactions`
+	//! reports - the wire copy a client sees, not the registry's internal one.
+	static int remeasuredBytes(const QJsonObject& record)
+	{
+		ControlRegistry::Transaction measured;
+		measured.command = record.value(QStringLiteral("command")).toString();
+		measured.before = record.value(QStringLiteral("before")).toObject();
+		measured.inverse = record.value(QStringLiteral("inverse")).toObject();
+		measured.mechanism = record.value(QStringLiteral("mechanism")).toString();
+		return control::serialisedRecordBytes(measured);
+	}
+
 	//! An instrument track whose instrument is a TripleOscillator COMPILED INTO this
 	//! test (tests/CMakeLists.txt, the MpeSynthExpressionTest shape), not one loaded
 	//! from a plug-in module: a test host cannot load those modules on every platform
