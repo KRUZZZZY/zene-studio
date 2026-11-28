@@ -22,10 +22,13 @@
  *
  */
 
+#include <algorithm>
 #include <cstdlib>
 #include <utility>
 
 #include <QDomElement>
+#include <QObject>
+#include <QVector>
 #include <QSet>
 
 #include "ProjectJournal.h"
@@ -90,6 +93,69 @@ void ProjectJournal::restoreState( SavedObject & saved )
 	}
 }
 
+namespace
+{
+
+//! Whether @a inner is @a outer or lives inside it (its QObject parents): a Track owns its clips and its models,
+//! so reloading the track's capture rewrites theirs.
+bool isWithin( const JournallingObject * inner, const JournallingObject * outer )
+{
+	const auto * outerObject = dynamic_cast<const QObject *>( outer );
+	const auto * object = dynamic_cast<const QObject *>( inner );
+	for( ; object != nullptr && outerObject != nullptr; object = object->parent() )
+	{
+		if( object == outerObject ) { return true; }
+	}
+	return false;
+}
+
+//! The index of the newest capture after @a i whose object contains capture @a i's object, or @a i when none.
+//! A capture whose object is gone (a clip a later step deleted) is treated as contained by every later capture:
+//! one of them may re-create it, and restoring a dead object is otherwise a no-op.
+int newestContainerAfter( const QVector<JournallingObject *> & live, int i )
+{
+	int newest = i;
+	for( int j = i + 1; j < live.size(); ++j )
+	{
+		if( live[i] == nullptr || ( live[j] != nullptr && isWithin( live[i], live[j] ) ) ) { newest = j; }
+	}
+	return newest;
+}
+
+/*! Q050-520: the order a step's captures are restored in. Captures of one step are taken in push order, and a
+ *  container's capture holds the state of everything inside it AT ITS OWN TIME. Two cases follow:
+ *   - the container was captured FIRST (a command that checkpoints its track, then lets each model journal its
+ *     own change: device.external_set): its capture already holds every later-captured member's pre-state, so
+ *     push order restores the container and then members whose values are already right - nothing observable
+ *     happens twice (the old order, kept: ExternalMidiDeviceTest counts the program changes the gear is sent);
+ *   - the container was captured LATER than a member (a coalesced clip.move run: the clip at the first move,
+ *     the track at the move whose overlap rule trimmed a neighbour): reloading the container puts the member
+ *     back at the container's LATER state, so the member is restored AFTER it - which is what undoing the
+ *     merged steps one by one would do (the defect ClipMoveUndoTest reproduces).
+ *  So: push order, but a capture moves to just after the newest later capture that contains it; among captures
+ *  moved behind the same container, the newer goes first (a parent captured between a child and the container
+ *  is restored before the child). Returns indices into @a live. */
+QVector<int> restoreOrder( const QVector<JournallingObject *> & live )
+{
+	struct Slot { int after; bool moved; int index; };
+	QVector<Slot> entries;
+	for( int i = 0; i < live.size(); ++i )
+	{
+		const int after = newestContainerAfter( live, i );
+		entries.append( { after, after != i, i } );
+	}
+	std::stable_sort( entries.begin(), entries.end(), []( const Slot & a, const Slot & b ) {
+		if( a.after != b.after ) { return a.after < b.after; }
+		if( a.moved != b.moved ) { return !a.moved; }
+		return a.moved ? a.index > b.index : a.index < b.index;
+	} );
+	QVector<int> order;
+	for( const Slot & slot : entries ) { order.append( slot.index ); }
+	return order;
+}
+
+} // namespace
+
 //! Restores every live object of \a step in one go (SPEC A16: one agent command
 //! is one undoable step, however many objects it wrote).
 bool ProjectJournal::restoreStep( CheckPoint & step, CheckPoint * redo )
@@ -114,14 +180,11 @@ bool ProjectJournal::restoreStep( CheckPoint & step, CheckPoint * redo )
 		restoredAny = true;
 	}
 	if( !restoredAny ) { return false; }
-	// Q050-520: restore NEWEST capture first. A merged step (a command's own checkpoints, or a coalesced
-	// run) can hold an object's capture AND a later capture of the object that contains it - a dragged
-	// clip from the first move, the track from a later move whose overlap rule trimmed a neighbour - and
-	// reloading the track re-creates the clip at its LATER position. Restoring in reverse push order is
-	// exactly undoing the merged steps one by one: the container comes back first, then the earlier
-	// capture of the clip puts it where the run started. (Push order left the clip at its third
-	// position and brought the neighbour back - the defect ClipMoveUndoTest reproduces.)
-	for( int i = step.objects.size() - 1; i >= 0; --i ) { restoreState( step.objects[i] ); }
+	// Q050-520: the order across objects (restoreOrder above): push order, except that an object captured
+	// BEFORE a later capture of an object that contains it is restored after that container.
+	QVector<JournallingObject*> live;
+	for( const SavedObject & saved : step.objects ) { live.append( m_joIDs.value( saved.joID, nullptr ) ); }
+	for( const int i : restoreOrder( live ) ) { restoreState( step.objects[i] ); }
 	return true;
 }
 
