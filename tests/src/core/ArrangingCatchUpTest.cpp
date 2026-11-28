@@ -233,6 +233,52 @@ private slots:
 		QCOMPARE(clip->length().getTicks(), length);
 	}
 
+	/*! Cluster new-p21-3: trimFrames() reads 'start' through args.value(), which converts a missing key to
+	 *  tick 0 - so the call the finding describes (end/end_frames only, on a clip starting after tick 0)
+	 *  would compare 0 with the clip's start and set hasHead. 'start' is a required argument of clip.trim
+	 *  (ControlCommandsClipTrim.cpp:178) and dispatch validates the args schema before the handler runs
+	 *  (ControlRegistry.cpp:255): that call never reaches trimFrames(), and the clip does not move. */
+	void anEndOnlyFrameTrimWithoutAStartIsRefused()
+	{
+		SampleClip* clip = freshClip();
+		clip->movePosition(TimePos(12));
+		const int length = clip->length().getTicks();
+		const ControlResult trimmed = run(QStringLiteral("clip.trim"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("end"), 40}, {QStringLiteral("end_frames"), 0}, {QStringLiteral("zero_crossing"), false}});
+		QVERIFY(!trimmed.ok);
+		QCOMPARE(trimmed.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(trimmed.errorMessage.contains(QStringLiteral("start")));
+		QCOMPARE(clip->startPosition().getTicks(), 12);
+		QCOMPARE(clip->length().getTicks(), length);
+		QCOMPARE(clip->sampleWindow().sourceIn, f_cnt_t{0});
+	}
+
+	/*! The end-only trim that IS reachable - the clip menu's Trim End sends the clip's own start so only the
+	 *  head the caller asked for moves (src/gui/ClipEditsMenu.cpp:175) - leaves a clip that starts after tick
+	 *  0 where it is, lead and all. This is the behaviour the finding reports as broken: hasHead must depend
+	 *  on the start being the clip's own (the value comparison trimFrames makes), because a presence-only
+	 *  check would re-apply the head on every trim and undo the lead the frame path had put there. */
+	void anEndOnlyFrameTrimKeepsTheStartAndItsLead()
+	{
+		SampleClip* clip = freshClip();
+		const ControlResult head = run(QStringLiteral("clip.trim"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("start"), 10}, {QStringLiteral("start_frames"), 50}, {QStringLiteral("zero_crossing"), false}});
+		QVERIFY2(head.ok, qPrintable(head.errorMessage));
+		const int start = clip->startPosition().getTicks();
+		const int beforeEnd = clip->endPosition().getTicks();
+		const f_cnt_t sourceIn = clip->sampleWindow().sourceIn;
+		const f_cnt_t lead = clip->leadFrames();
+		QVERIFY(lead > 0);  // the clip starts after tick 0 with a sub-tick lead
+		const ControlResult trimmed = run(QStringLiteral("clip.trim"), {{QStringLiteral("clip"), control::clipIdOf(clip)},
+			{QStringLiteral("start"), start}, {QStringLiteral("end"), beforeEnd - 4}, {QStringLiteral("end_frames"), 0},
+			{QStringLiteral("zero_crossing"), false}});
+		QVERIFY2(trimmed.ok, qPrintable(trimmed.errorMessage));
+		QCOMPARE(clip->startPosition().getTicks(), start);
+		QCOMPARE(clip->sampleWindow().sourceIn, sourceIn);
+		QCOMPARE(clip->leadFrames(), lead);
+		QVERIFY(clip->endPosition().getTicks() < beforeEnd);
+	}
+
 	void aTailTrimPastTheSourceEndsWhereTheSourceEnds()
 	{
 		SampleClip* clip = freshClip();
