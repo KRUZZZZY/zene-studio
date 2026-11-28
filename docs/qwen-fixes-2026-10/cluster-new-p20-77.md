@@ -41,3 +41,10 @@ No code change, so there is no regression test to write; the bound is already pi
 None.
 
 Delegation: none. Haiku was unavailable (plan limit) and the one build and test run was small, so I ran it myself.
+
+### ASK items
+- Regression test red/green: not applicable, no product change (FALSE-POSITIVE); `MidiHandoffQueueTest` passes unchanged (test-2.log, EXIT=0).
+- Determinism: no new test added.
+- Fix at cause and complete: no fix needed; all `drainMidi` callers checked (table above).
+- Collateral damage: none, no code changed.
+- Contract showing FALSE-POSITIVE: `include/MidiHandoffQueue.h:653` (required `maxEvents`), `:672` (loop bound), callers listed above.
