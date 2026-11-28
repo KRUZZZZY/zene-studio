@@ -56,3 +56,20 @@ doc-figures, complexity, file-length all PASS; RESULT: PASS. (`tests/fork-source
   (Block note length is up to `span`); not changed here.
 
 Delegation: Haiku ran the RED build+test, the GREEN build+test, and the final clean ctest + feature_check; I read the logs/diff summary back.
+
+## Self-check
+
+- RED/GREEN: with the product patch reversed, `ctest -R ControlChordWriteTest` EXIT=8 (`aClipLocalPositionThatOverflowsIsRefused`
+  fails, `test-red.log`); with it restored, `ctest -R '^ControlChordWriteTest$'` EXIT=0 (`test-green2.log`). The test builds
+  against code on the branch base (only existing commands: chord.set, clip.slip, chord.track_write), so the red is a behaviour failure.
+- Deterministic: fixed injected values (event pos 2147483600, slip -96); no timing, sleeps or threads.
+- Cause and completeness: the only two `tick_t` operations on the origin (sum of start and slip offset, and event.pos minus origin)
+  are now 64-bit; the narrowing cast happens once, after the range check. `chord.progression_generate` takes its positions from the
+  request (`tick`, validated in ChordProgression.cpp:288 ff.) and never uses a clip origin, so it has no such conversion.
+- Collateral: in-range positions (including negative, clamped by `appendNote`) are unchanged, as the existing slip/arrangement tests
+  still pass; the refusal fires only for a position that could not be represented anyway. No saved-data or format change.
+  No other caller legitimately exceeds it, since the value feeds a `TimePos` of `tick_t` width.
+- Verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE item does not apply.
+- Siblings: chord.clear, chord.detect, chord.detect_to_track, chord.follow_set, chord.get_state, chord.progression_list, chord.remove
+  and chord.set do not convert song to clip positions (chord.set/remove edit the song-time chord track; unchanged).
+  chord.progression_generate: see above, unaffected. chord.track_write is the changed command.
