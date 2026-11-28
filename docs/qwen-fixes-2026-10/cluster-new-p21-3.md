@@ -103,6 +103,8 @@ All builds and tests from the worktree; logs as named. No command below is piped
 | 11 | `cd build/tests && ctest -R '^ArrangingCatchUpTest$' --output-on-failure` (final family run) | `test-6-family.log` | 8 (13 passed, 2 failed, 1 skipped) |
 | 12 | `cd build/tests && ./ArrangingCatchUpTest newDocumentsCarryTheirTypesTemplate queuedInstrumentHandlesAreRemovedBeforeTheirTrackCanDie` | `test-7-isolation.log` | 2 (both fail with none of my tests running) |
 | 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 (`RESULT: PASS`, every row PASS) |
+| 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (committed state) | `gates-2.log` | 0 (`RESULT: PASS`, every row PASS) |
+| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-3` | `submit-check-1.log` | 0 (`RESULT: PASS - submit`; no FAIL, the five ASK items are answered below) |
 
 The two failures in the family run are environmental and pre-exist this work; they also
 fail in isolation (row 12), with none of the added tests present in the run:
