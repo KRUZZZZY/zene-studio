@@ -119,6 +119,19 @@ struct Rig {
     frames: u64,
 }
 
+/// A failed test leaves no engine running: the sandboxed engine is told to quit without saving.
+struct QuitOnDrop(PathBuf);
+
+impl Drop for QuitOnDrop {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            if let Ok(c) = Connection::open(&*default_transport(), &self.0, ConnOptions::default()) {
+                let _ = c.call("control.quit", json!({"save": false}), Duration::from_secs(5));
+            }
+        }
+    }
+}
+
 impl Rig {
     fn frame(&mut self) {
         self.rt.frame(1.0 / 60.0);
@@ -167,6 +180,13 @@ impl Rig {
     }
     fn ppt(&self) -> f32 {
         self.rt.state.px_per_tick() as f32
+    }
+    /// A point on clip `id`'s body a quarter of the way in (clear of its resize grip).
+    fn grab(&self, id: ClipId) -> (f32, f32) {
+        let s = &self.rt.state;
+        let c = s.project.clip(id).unwrap();
+        let lane = s.project.lane_index(c.track).unwrap_or(0) as f32;
+        (s.lanes_rect[0] + s.tick_to_x((c.start + c.len / 4) as f64), s.lanes_rect[1] + lane * s.track_height() - s.scroll_y + s.track_height() / 2.0)
     }
     fn items(&self) -> Vec<crate::library::LibItem> {
         self.rt.state.engine.library().map(|l| l.items.clone()).unwrap_or_default()
@@ -222,6 +242,7 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     let mut r = Rig { rt, frames: 0 };
     r.settle();
     let sock = r.link().session.socket_path();
+    let _guard = QuitOnDrop(sock.clone());
     let second = Connection::open(&*default_transport(), &sock, ConnOptions::default()).unwrap();
     let check = |r: &mut Rig, what: &str, steps: &mut Vec<Value>| {
         let diff = compare(&r.rt.state.project, &second);
@@ -270,7 +291,6 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     assert_eq!(previewing.as_deref(), audios[0].path.as_deref(), "browser.preview answered for the file");
 
     // 2. Content: an instrument, two audio files on new tracks, one more onto the first, a MIDI clip.
-    let lists0 = r.link().store.stats.clip_list_reads;
     let resyncs0 = r.link().store.stats.full_resyncs;
     r.run(Command::LibKind(Some(LibKind::Instrument)));
     r.settle();
@@ -322,17 +342,26 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     check(&mut r, "MIDI clip", &mut steps);
     metrics["added"] = json!({"instrument": inst.plugin, "instrument_name": inst.name, "audio": added, "midi_file": midi_file.as_ref().map(|m| m.path.clone())});
 
-    // 3. Arrangement edits through the UI's input.
+    // 3. Arrangement edits through the UI's input (counted from here: no clip list may be reread).
+    let lists0 = r.link().store.stats.clip_list_reads;
+    r.rt.update(|s, _| s.ppb = 96.0);
+    r.frame();
     let mut ack_ms: Vec<f64> = Vec::new();
     let mut converge: Vec<u64> = Vec::new();
     let mut edit = |r: &mut Rig, what: &str, f: &dyn Fn(&mut Rig), steps: &mut Vec<Value>| {
         let sent0 = r.link().store.stats.edits_sent + r.link().store.stats.reads_sent;
+        let calls_before = r.link().log.lock().unwrap().calls.len();
         f(r);
-        let frames = r.settle();
+        // Replies that came while the gesture's own frames ran belong to it too.
+        let early: Vec<f64> = r.link().log.lock().unwrap().calls.get(calls_before..).unwrap_or(&[]).iter().filter(|c| c.0.starts_with("clip.")).map(|c| c.1 as f64).collect();
+        ack_ms.extend(early);
+        let calls0 = r.link().log.lock().unwrap().calls.len();
+        // settle() ends after 3 idle frames: those are not counted as converging.
+        let frames = r.settle().saturating_sub(3);
         converge.push(frames);
-        for (cmd, d) in r.link().store.take_acks() {
+        for (cmd, ms) in r.link().log.lock().unwrap().calls.get(calls0..).unwrap_or(&[]).iter() {
             if cmd.starts_with("clip.") {
-                ack_ms.push(d.as_secs_f64() * 1000.0);
+                ack_ms.push(*ms as f64);
             }
         }
         let sent = r.link().store.stats.edits_sent + r.link().store.stats.reads_sent - sent0;
@@ -343,9 +372,15 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     };
     let clip_a = r.rt.state.project.clips.iter().filter(|c| c.track == ta.id).min_by_key(|c| c.start).unwrap().id;
     r.reveal(clip_a);
+    edit(&mut r, "resize (the right edge, longer)", &|r| {
+        let (x, y) = r.at(&format!("clip-end-{clip_a}"));
+        let to = 2 * TPB - r.rt.state.project.clip(clip_a).unwrap().len;
+        r.drag((x - 2.0, y), (to as f32 * r.ppt() + 1.0, 0.0));
+    }, &mut steps);
+    r.reveal(clip_a);
     edit(&mut r, "move", &|r| {
-        let from = r.at(&format!("clip-{clip_a}"));
-        r.drag(from, (BAR as f32 * r.ppt() + 2.0, 0.0));
+        let from = r.grab(clip_a);
+        r.drag(from, (TPB as f32 * r.ppt() + 2.0, 0.0));
     }, &mut steps);
     edit(&mut r, "move to the other sample track", &|r| {
         r.run(Command::SelectClip(clip_a, false));
@@ -354,9 +389,9 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     }, &mut steps);
     assert_eq!(r.rt.state.project.clip(clip_a).map(|c| c.track), Some(tb.id), "the same clip id on track B");
     r.reveal(clip_a);
-    edit(&mut r, "resize", &|r| {
+    edit(&mut r, "resize (the right edge, shorter)", &|r| {
         let (x, y) = r.at(&format!("clip-end-{clip_a}"));
-        r.drag((x - 2.0, y), (-(TPB as f32) * r.ppt(), 0.0));
+        r.drag((x - 2.0, y), (-(TPB as f32) / 2.0 * r.ppt(), 0.0));
     }, &mut steps);
     edit(&mut r, "duplicate", &|r| {
         r.run(Command::SelectClip(clip_a, false));
@@ -391,10 +426,12 @@ fn real_engine_browser_and_arrangement_composition_flow() {
         call(&second, "arrangement.modes", json!({"overlap": mode}));
         let on_b: Vec<Clip> = r.rt.state.project.clips.iter().filter(|c| c.track == tb.id).cloned().collect();
         let (Some(mover), Some(target)) = (on_b.first(), on_b.get(1)) else { break };
-        let (mid, before) = (mover.id, on_b.len());
+        let mid = mover.id;
+        let geo = |p: &Project| -> Vec<(ClipId, i64, i64)> { let mut v: Vec<_> = p.clips.iter().filter(|c| c.track == tb.id).map(|c| (c.id, c.start / 10, c.len / 10)).collect(); v.sort(); v };
+        let before = geo(&r.rt.state.project);
         let to = target.start + target.len / 4 / TPB * TPB;
         edit(&mut r, &format!("move over a neighbour ({mode})"), &|r| r.run(Command::MoveClip { id: mid, start: to, track: tb.id }), &mut steps);
-        overlap.push(json!({"mode": mode, "clips_on_track_before": before, "after": r.rt.state.project.clips.iter().filter(|c| c.track == tb.id).count()}));
+        overlap.push(json!({"mode": mode, "moved": mid, "to_engine_ticks": to / 10, "track_b_before_engine_ticks": before, "after": geo(&r.rt.state.project)}));
     }
     call(&second, "arrangement.modes", json!({"overlap": "trim"}));
     let st = r.link().store.stats.clone();
@@ -403,7 +440,9 @@ fn real_engine_browser_and_arrangement_composition_flow() {
     assert_eq!(st.clip_list_reads, lists0, "no clip list was reread for a structural edit: {st:#?}");
     metrics["overlap"] = json!(overlap);
     metrics["drag_to_commit_ack_ms"] = json!({"n": ack_ms.len(), "p50": pct(&ack_ms, 0.5), "p95": pct(&ack_ms, 0.95), "max": pct(&ack_ms, 1.0)});
-    metrics["frames_to_converge"] = json!({"p50": pct(&converge.iter().map(|v| *v as f64).collect::<Vec<_>>(), 0.5), "max": converge.iter().max()});
+    metrics["frames_to_converge"] = json!({"what": "60 Hz frames from the end of the gesture until nothing was in flight", "p50": pct(&converge.iter().map(|v| *v as f64).collect::<Vec<_>>(), 0.5), "max": converge.iter().max()});
+    let reqs: Vec<f64> = steps.iter().filter_map(|s| s["requests"].as_f64()).collect();
+    metrics["requests_per_edit"] = json!({"what": "store edits and reads sent per edit step (the edit, its follow-ups, targeted clip-state and note reads)", "p50": pct(&reqs, 0.5), "max": pct(&reqs, 1.0)});
 
     // 4. Undo and redo walks over the edit steps (not the adds), compared at every step.
     let edits_steps = r.rt.state.undo.len().saturating_sub(5);
@@ -431,10 +470,11 @@ fn real_engine_browser_and_arrangement_composition_flow() {
         let c = r.rt.state.project.clip(wave_clip).unwrap().clone();
         let b = wave_buckets((c.len as f64 * r.rt.state.px_per_tick()) as f32);
         let w = r.rt.state.engine.wave(c.id, b).expect("a waveform");
-        let v = call(&second, "sample.peaks", json!({"clip": format!("clip-{}", c.id), "buckets": w.buckets()}));
+        // The same request read independently: the clip, its own source frames, the same buckets.
+        let v = call(&second, "sample.peaks", json!({"clip": format!("clip-{}", c.id), "buckets": w.buckets(), "start_frame": w.frames.0, "end_frame": w.frames.1}));
         let vals = zene_link::b64::decode_f32le(v["base64"].as_str().unwrap_or("")).unwrap_or_default();
         assert_eq!(w.vals.as_ref(), vals.as_slice(), "zoom x{zoom}: the drawn peaks are the engine's");
-        waves.push(json!({"zoom": zoom, "buckets": w.buckets(), "rel_start": w.rel_start, "ticks_per_bucket": w.ticks_per_bucket}));
+        waves.push(json!({"zoom": zoom, "buckets": w.buckets(), "source_frames": [w.frames.0, w.frames.1], "rel_start_ui_ticks": w.rel_start, "ui_ticks_per_bucket": w.ticks_per_bucket, "clip_len_ui_ticks": c.len}));
     }
     // Scroll through the arrangement: requests stay bounded.
     for k in 0..20 {
@@ -462,20 +502,6 @@ fn real_engine_browser_and_arrangement_composition_flow() {
         let _ = s2.stop_if_clean();
     }
 
-    // The engine's redo defect: undo past a track.add and redo; the UI says so if nothing changed.
-    let notices0 = r.link().store.stats.empty_redos;
-    let back = r.rt.state.undo.len();
-    for _ in 0..back {
-        r.ctrl('z', false);
-        r.settle();
-    }
-    for _ in 0..back {
-        r.ctrl('z', true);
-        r.settle();
-    }
-    let empty = r.link().store.stats.empty_redos - notices0;
-    metrics["redo_after_track_add"] = json!({"steps": back, "empty_redos_detected": empty, "status": r.rt.state.status, "differences_after": compare(&r.rt.state.project, &second)});
-
     metrics["store_stats"] = json!(format!("{:#?}", r.link().store.stats));
     metrics["library_requests"] = json!({"requests": r.link().library.requests, "stale_dropped": r.link().library.stale_dropped, "art_bytes": r.link().library.art_bytes});
     std::fs::write(ev.join("steps.json"), serde_json::to_string_pretty(&steps).unwrap()).unwrap();
@@ -495,4 +521,73 @@ const LOCAL_BASE_FOR_TEST: u32 = crate::zene::LOCAL_BASE;
 fn e_model(mut e: ZeneEngine) -> (Project, Box<dyn Engine>) {
     let model = e.take_reload().expect("the first model within the start-up wait");
     (model, Box::new(e))
+}
+
+/// The engine's known redo defect (recorded before this unit): a redo of `track.add` re-creates the
+/// track under a new id, and the redo of a clip edit on it then answers `redone: true` and changes
+/// nothing. Through the UI: add an instrument track, a clip on it, move the clip; undo all three,
+/// redo all three; the UI must say so if a redo changed nothing, and show the engine's state.
+#[test]
+fn real_engine_an_empty_redo_after_a_track_add_is_said() {
+    let Some(bin) = std::env::var_os("ZENE_ENGINE_BIN").map(PathBuf::from) else {
+        eprintln!("DID NOT RUN real_engine_an_empty_redo_after_a_track_add_is_said: set ZENE_ENGINE_BIN (see rune/README.md)");
+        return;
+    };
+    let base = std::env::var_os("ZENE_ENGINE_EVIDENCE").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("zene-rune-real-{}", std::process::id())));
+    let ev = base.join("real-redo");
+    let _ = std::fs::remove_dir_all(&ev);
+    std::fs::create_dir_all(&ev).unwrap();
+    let sb = Sandbox::create(&ev.join("sandbox")).unwrap();
+    let spec = EngineSpec { config: Some(sb.config.clone()), env: sb.env.clone(), cwd: Some(sb.root.clone()), ..EngineSpec::new(&bin) };
+    let o = SessionOptions { runtime_dir: Some(PathBuf::from(format!("/tmp/zrr-{}", std::process::id()))), log_dir: Some(ev.join("ui")), ready_timeout: T, spawn_timeout: T, ..Default::default() };
+    let (model, engine) = e_model(ZeneEngine::start(Session::supervise(spec, o)));
+    let mut app = App::with(model, engine);
+    app.zoom_fit();
+    let mut rt = Runtime::new(app, ui::view, (1366.0, 768.0), Env { system_dark: true, scale: 1.0 });
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    let mut r = Rig { rt, frames: 0 };
+    r.settle();
+    let sock = r.link().session.socket_path();
+    let _guard = QuitOnDrop(sock.clone());
+    let second = Connection::open(&*default_transport(), &sock, ConnOptions::default()).unwrap();
+    // An instrument track (the engine's track.add), a MIDI clip on it, a move of that clip.
+    r.run(Command::LibKind(Some(LibKind::Instrument)));
+    r.settle();
+    let inst = r.items().into_iter().find(|i| i.problem.is_none() && i.name.to_lowercase().contains("tripleosc")).expect("TripleOscillator");
+    r.rt.state.lib_sel = Some(inst.key.clone());
+    r.run(Command::LibAddSelected);
+    r.settle();
+    let track = r.rt.state.project.lanes().filter(|t| t.kind == TrackKind::Instrument).last().unwrap().id;
+    r.run(Command::NewMidiClip { track, tick: 0 });
+    r.settle();
+    let clip = r.rt.state.project.clips.iter().find(|c| c.track == track).unwrap().id;
+    r.run(Command::MoveClip { id: clip, start: BAR, track });
+    r.settle();
+    let mut log = Vec::new();
+    for _ in 0..3 {
+        r.ctrl('z', false);
+        r.settle();
+        log.push(format!("undo: {}", r.rt.state.status));
+    }
+    for _ in 0..3 {
+        r.ctrl('z', true);
+        r.settle();
+        log.push(format!("redo: {}", r.rt.state.status));
+    }
+    let empty = r.link().store.stats.empty_redos;
+    let diff = compare(&r.rt.state.project, &second);
+    let tracks = call(&second, "track.overview", json!({}));
+    let out = json!({"journal": log, "empty_redos_detected": empty, "differences_after": diff, "engine_tracks": tracks["tracks"], "status": r.rt.state.status});
+    std::fs::write(ev.join("metrics.json"), serde_json::to_string_pretty(&out).unwrap()).unwrap();
+    eprintln!("real-redo: {}", serde_json::to_string_pretty(&out).unwrap());
+    assert!(diff.is_empty(), "the UI shows the engine's state whatever the redo did: {diff:#?}");
+    if empty > 0 {
+        assert!(log.iter().any(|l| l.contains("no clip changed")), "an empty redo is said: {log:#?}");
+    }
+    second.close();
+    r.run(Command::Quit);
+    if r.rt.state.exit_prompt.is_some() {
+        r.run(Command::ExitDiscard);
+    }
 }

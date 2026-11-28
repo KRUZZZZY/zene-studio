@@ -607,7 +607,7 @@ impl ProjectStore {
                     }
                     let entry = raw.iter().find(|e| e["id"].as_str().or(e["clip"].as_str()) == Some(id.as_str()));
                     let has = |k: &str| entry.is_some_and(|e| e.get(k).is_some());
-                    let e = self.base.clip_states.entry(id).or_default();
+                    let e = self.base.clip_states.entry(id.clone()).or_default();
                     e.muted = st.muted;
                     e.gain_db = st.gain_db;
                     if has("offset") {
@@ -615,6 +615,9 @@ impl ProjectStore {
                     }
                     if has("path") {
                         e.path = st.path;
+                    }
+                    if let (Some(n), Some(c)) = (entry.and_then(|e| e["name"].as_str()), self.base.clips.iter_mut().find(|c| c.id == id)) {
+                        c.name = n.to_string();
                     }
                 }
             }),
@@ -699,7 +702,10 @@ impl ProjectStore {
                 if !matches!(e, LinkError::Disconnected(_)) {
                     self.stats.edit_errors += 1;
                     let (cmd, _) = o.change.command();
-                    self.notices.push(format!("The engine refused {cmd}: {e}. The change was undone in the view."));
+                    self.notices.push(match o.change {
+                        Change::Undo { .. } | Change::Redo { .. } => format!("The engine refused {cmd}: {e}. Nothing was changed."),
+                        _ => format!("The engine refused {cmd}: {e}. The change was undone in the view."),
+                    });
                 }
             }
         }
@@ -732,6 +738,13 @@ impl ProjectStore {
             Change::ClipImport { track: None, .. } => v["track"].as_str().map(String::from),
             _ => None,
         };
+        // A clip moved to another track is rebuilt there by the engine; facts outside the report
+        // can change with it (measured: a sample clip's name is cleared), so read them once.
+        if let Change::ClipMove { clip, track, to: Some(to), .. } = &o.change {
+            if to != track {
+                self.dirty.insert(Scope::ClipState(clip.clone()));
+            }
+        }
         if new_track.is_some() || !r.tracks_created.is_empty() || !r.tracks_removed.is_empty() {
             // The track list changed: its facts (name, type, channel) are not in the report. The
             // clips of a track the report created are all in it, so they are not reread.
@@ -773,6 +786,12 @@ impl ProjectStore {
             return;
         }
         let undone = v["undone_command"].as_str().filter(|c| !c.is_empty());
+        if r.is_some() {
+            // The journal re-creates clips from checkpoints, and facts outside the report can come
+            // back different (measured: sample clips' names are cleared): every clip's mute and
+            // name in one arrangement.get_state, never a clip list.
+            self.dirty.insert(Scope::ClipStates);
+        }
         if hints.is_empty() && undone.is_none() {
             self.full_resync("an undo or redo of a step this front end did not make");
             return;
