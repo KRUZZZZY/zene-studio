@@ -36,6 +36,7 @@
 #include "AudioStretcher.h"
 #include "Engine.h"
 #include "PatternTrack.h"
+#include "RealtimeScope.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
 
@@ -121,6 +122,13 @@ SamplePlayHandle::SamplePlayHandle( SampleClip* clip ) :
 
 namespace
 {
+
+/*! Cluster new-p15-181: the handles the render path retired, as an intrusive Treiber stack - pushed by the audio
+ *  thread, drained whole by the control thread. The link lives in the handle (m_retiredNext), so a retire is one
+ *  compare-and-swap with no allocation, no lock and no wait; the same shape as MpeStreamSnapshot's list. File
+ *  scope, not a static data member: MSVC rejects thread-relevant static data with a DLL interface on an exported
+ *  class (the note AudioEngine.cpp's LMMS_TESTING block makes about its own counter). */
+std::atomic<SamplePlayHandle*> s_retiredHandles{nullptr};
 
 //! Whether a clip's audio goes through the pitch-keeping stretcher: any
 //! pitch-preserving-mode clip whose rate varies, or (ED-038) a transposed
@@ -498,6 +506,52 @@ SamplePlayHandle::~SamplePlayHandle()
 
 
 
+
+bool SamplePlayHandle::handOverToOwner() noexcept
+{
+	// Nothing heap-backed to hand over: the engine deletes this handle where it always did. That is every
+	// handle of every clip with no comp slip, no pre-fades and no audio loop, so the common path is untouched.
+	if (!ownsHeapBackedState()) { return false; }
+	// Off the render path the caller's delete frees immediately; deferring it buys nothing.
+	if (!RealtimeScope::isActive()) { return false; }
+	return retireSelf();
+}
+
+
+
+
+bool SamplePlayHandle::retireSelf() noexcept
+{
+	SamplePlayHandle* head = s_retiredHandles.load(std::memory_order_relaxed);
+	do
+	{
+		m_retiredNext = head;
+	} while (!s_retiredHandles.compare_exchange_weak(head, this, std::memory_order_release,
+		std::memory_order_relaxed));
+	return true;
+}
+
+
+
+
+std::size_t SamplePlayHandle::reclaimRetired() noexcept
+{
+	// A RealtimeScope never frees: the list waits for a non-realtime thread.
+	if (RealtimeScope::isActive()) { return 0; }
+	SamplePlayHandle* handle = s_retiredHandles.exchange(nullptr, std::memory_order_acquire);
+	std::size_t freed = 0;
+	while (handle != nullptr)
+	{
+		SamplePlayHandle* const next = handle->m_retiredNext;
+		delete handle;
+		++freed;
+		handle = next;
+	}
+	return freed;
+}
+
+
+
 void SamplePlayHandle::armPooledVoice(std::shared_ptr<const SampleBuffer> buffer, int sourceIn, int sourceOut,
 	float amplification, f_cnt_t offset, Track* track) noexcept
 {
@@ -595,6 +649,28 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		workingBuffer += offset();
 		frames -= offset();
 	}
+
+	/* cluster new-p12-222: this period may be longer than the frames the snapshotted
+	 * window has left, and none of the renderers below is told the window:
+	 * `Sample::play` (src/core/Sample.cpp:100) is given the buffer, the cursor and a
+	 * ratio. For a LOOPING clip that is audible - `snapshotAudioLoop` sets the loop
+	 * copy's end frame to the whole buffer and `Loop::On`
+	 * (src/core/ClipAudioLoop.cpp:204-209), so `Sample::render` WRAPS the cursor
+	 * instead of returning short (src/core/Sample.cpp:220-226) and the frames past
+	 * the window are source audio. A non-looping clip hides the same overrun only
+	 * because `render` stops at the clip's end frame and `Sample::play` zero-fills
+	 * the rest. Tell the truth here instead: render the window's remainder, silence
+	 * the rest of the period, and advance by what was rendered so `framesDone()`
+	 * never passes `totalFrames()`. Integer arithmetic and a fill of frames the
+	 * period already owned - no allocation, no lock (I8).
+	 */
+	const f_cnt_t remaining = totalFrames() > framesDone() ? totalFrames() - framesDone() : 0;
+	const f_cnt_t renderFrames = std::min<f_cnt_t>(frames, remaining);
+	if( renderFrames < frames )
+	{
+		zeroSampleFrames(workingBuffer + renderFrames, frames - renderFrames);
+	}
+	frames = renderFrames;
 
 	if( !( m_track && m_track->isMuted() && !m_ignoresTrackMute )
 				&& !(m_patternTrack && m_patternTrack->isMuted()))
