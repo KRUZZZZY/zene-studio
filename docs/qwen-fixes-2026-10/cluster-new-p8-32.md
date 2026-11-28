@@ -108,22 +108,34 @@ from `build/tests`, every build from the worktree root.
 | 4b run restored (must PASS) | `ctest -R '^NoteShapeValidationTest$' -V` | **0** | `test-10-restored2.log` |
 | family + canary build | `cmake --build build -j4 --target zene NoteToolsTest ControlNoteScaleVerbsTest NoteRandomTest NoteEditRangeTest NoteCommandTransactionsTest NoteNoOpEditUndoStepTest ControlNoteNoOpUndoTest NoteSelectionIdentityTest ControlNoteExpressionCommandsTest NoteEditingCommandsTest ReversibilityContractTest ReversibilityUndoTest` | 0 | `build-10-family2.log` |
 | family + canary run (14 tests) | `ctest -R '^(NoteShapeValidationTest\|NoteToolsTest\|ControlNoteScaleVerbsTest\|NoteRandomTest\|NoteEditRangeTest\|NoteCommandTransactionsTest\|NoteNoOpEditUndoStepTest\|ControlNoteNoOpUndoTest\|NoteSelectionIdentityTest\|ControlNoteExpressionCommandsTest\|NoteEditingCommandsTest\|ControlCommandsSnapshot\|ReversibilityContractTest\|ReversibilityUndoTest)$' --output-on-failure` | 0 | `test-11-family-final.log` |
+| complexity ratchet (final code) | `PYTHONPATH=…/pylibs bash tests/complexity-gate.sh --check` | 0 | `gate-complexity-final.log` |
+| file-length ratchet (final code) | `bash tests/file-length-gate.sh --check` | 0 | `gate-file-length-final.log` |
+| gate wrapper | `FEATURE_CHECK_LOG_DIR=LOG/gates python3 …/qwen/feature_check.py <worktree>` | **1** (aborts, see Gates) | `gates-1.log`, `gates-2.log` |
+| pre-submit check | `python3 …/qwen/submit_check.py <worktree> new-p8-32` | **1** (1 FAIL: the wrapper above) | `submit-check-1.log` |
 
 The earlier RED/GREEN round (`build-3`…`test-4`) proved the same behaviour on the first variant of
 the fix; the pair above is the final code (`fix.patch` regenerated from it).
 
 ## Gates
 
-`feature_check.py` cannot print its table in this lane: its base-listing step runs
-`git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach <base>`, which
-the bunny guard refuses (log `gates-1.log`):
+`feature_check.py` cannot print its table in this lane. It runs the six simple gates, then its
+base-listing step runs
+`git -C ~/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout -q --detach 23cd3568d9…`,
+which the bunny guard refuses (logs `gates-1.log`, `gates-2.log`):
 
     bunny-guard: 'git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...' is not
     allowed in a Bunny lane (AGENTS.md rules 1, 2, 11, 12).
     subprocess.CalledProcessError: ... returned non-zero exit status 97.
     feature_check.py EXIT=1
 
-Its base-listing comparison only ever REMOVES entries from the two ratchets' lists (a
+`gates-2.log` is the same run with `lizard` on `PYTHONPATH`, so the abort is the checkout and not
+the missing tool. The wrapper's cache for this base cannot be supplied either: its directory is
+read-only here (`touch .../gate-baselines/.wtest` → `Read-only file system`), as is `~/.local/lib`
+(`pip install --user lizard` → `OSError: [Errno 30] Read-only file system:
+'/home/kruzzzzy/.local/lib'`, `pip-lizard.log`). Nothing was worked around and no gate input was
+written by hand.
+
+The base-listing comparison only ever REMOVES entries from the two ratchets' lists (a
 `REGRESSION:` line is forgiven if it also exists at the base), and neither ratchet printed any
 `REGRESSION:` line at all here, so both ratchet rows are PASS by the wrapper's own rule. Each gate
 was therefore run directly, and each exit code below is the gate's own:
@@ -187,8 +199,23 @@ PASS, 0 stale entries); no new product file and no inherited file was touched, s
   command handler on the control thread, and adds no allocation, lock, wait, log or signal.
 * **Gates.** All eight gates PASS individually (table above). `feature_check.py` itself aborts at
   its base-listing `git checkout --detach`, refused by the bunny guard (exit 97 → wrapper exit 1,
-  `gates-1.log`); it cannot be run inside this lane, and building its base-listing cache by hand
-  would be fabricating a gate input, so it is reported rather than worked around.
+  `gates-1.log` and `gates-2.log`), and its cache for this base cannot be written here (read-only
+  `gate-baselines/` and `~/.local/lib`, logs in the Gates section). Building that cache by hand
+  would be fabricating a gate input, so it is reported rather than worked around. This is the one
+  FAIL the pre-submit check reports (`submit-check-1.log`):
+
+      PASS  commits on the branch
+      PASS  working tree clean
+      PASS  report docs/qwen-fixes-2026-10/cluster-new-p8-32.md
+      PASS  tests added or changed - tests/src/core/NoteShapeValidationTest.cpp
+      FAIL  gates (feature_check.py)
+      RESULT: FAIL - 1 item(s) to fix before submitting
+
+  It is an environment limitation of this lane (guard + read-only jail), not a result of the
+  change: the six simple gates print PASS in the same run's logs (`logs/gates/`), and both
+  ratchets print `PASS (check mode: no regressions; baseline not written)`.
+* **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, with the RED
+  run above as the proof that the code at the finding's lines produced the out-of-range note.
 
 ## Other findings
 
