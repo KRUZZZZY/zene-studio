@@ -104,6 +104,7 @@ Builds and tests ran with `-j4`; ctest from `build/tests`. Logs:
 | gate check-namespace / no-tautology / doc-figures | `tests/scripted/check-namespace`, `bash tests/no-tautology-gate.sh`, `python3 tests/doc-figures-gate.py` | 0 / 0 / 0 | `gate-simple.log` |
 | gate 4 complexity | `bash tests/complexity-gate.sh --check` (with `lizard` 1.26.1 from a scratch venv on PATH) | 0 | `gate-complexity-2.log` (0 REGRESSION lines) |
 | gate 7 file-length | `bash tests/file-length-gate.sh --check` | 0 | `gate-file-length.log` (0 REGRESSION lines) |
+| committed state | `cmake --build build --target zene PluginEditorHostTest Vst3HostTest -j 4`, then `ctest -R '^(PluginEditorHostTest\|Vst3HostTest)$'` | 0, 0 | `build-7-head.log`, `test-7-head.log` (2/2 passed at commit `5d43134e41`) |
 
 The failing runs, quoted from the logs:
 
