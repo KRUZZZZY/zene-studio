@@ -116,5 +116,5 @@ Delegation: Haiku ran every build and ctest run (GREEN, family, RED-with-fix-rev
   `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` is refused (`bunny-guard ... not allowed in a Bunny lane`,
   gates-1.log, EXIT=1), so there is no PASS/FAIL table and `submit_check.py` reports the same gate as FAIL (submit-1.log).
   Not worked around. Verified by hand instead: the one new function (`softTakeoverTransaction`) has no branches (CCN 1); no
-  new file besides this report; both changed product files are already in tests/fork-sources.txt (lines 1748 and the table file's
-  existing entry) so no registration edit was needed.
+  new file besides this report; both changed product files are already in tests/fork-sources.txt (lines 1748 and 2004)
+  so no registration edit was needed.
