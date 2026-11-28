@@ -104,6 +104,8 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 void (*s_frozenTakeLockProbeForTest)() = nullptr;
 //! Test seam for Track::create: called once the new track exists, before it is finished; null in product use.
 void (*s_createFaultProbeForTest)() = nullptr;
+//! Test seam for FrozenTakeWindowBoundsTest: may rewrite a pass's source window before it is narrowed; null in product use.
+void (*s_frozenTakeWindowProbeForTest)(qint64&, qint64&) = nullptr;
 #endif
 
 //! The schema's default for \a attribute (SPEC-ARCH-4 1.7 R6).
@@ -269,6 +271,12 @@ void Track::setCreateFaultProbeForTest(void (*probe)())
 void Track::setFrozenTakeLockProbeForTest(void (*probe)())
 {
 	s_frozenTakeLockProbeForTest = probe;
+}
+
+//! Free function so the seam needs no Track.h change; FrozenTakeWindowBoundsTest declares the same prototype.
+void setFrozenTakeWindowProbeForTest(void (*probe)(qint64&, qint64&))
+{
+	s_frozenTakeWindowProbeForTest = probe;
 }
 #endif
 
@@ -1613,7 +1621,7 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	}
 	// Every pass maps through the one helper, in force or not: its no-tempo-map branch is the widened span, so a
 	// negative take start with a large seek cannot wrap here either.
-	const qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
+	qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
 		static_cast<int>(bufferRate), oneRate);
 	// The take ends where it says it ends, not where its file happens to end: a pass that began
 	// inside the window stops at the source frame the same mapping gives for `endTicks` (cluster
@@ -1624,6 +1632,9 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		sourceOut = std::min(sourceOut, frozenTakeSourceFrame(m_frozenLastMap, globalTempo,
 			m_frozen.startTicks, m_frozen.endTicks, static_cast<int>(bufferRate), oneRate));
 	}
+#ifdef LMMS_TESTING
+	if (s_frozenTakeWindowProbeForTest != nullptr) { s_frozenTakeWindowProbeForTest(sourceIn, sourceOut); }
+#endif
 	// Sample holds int frame indices: a window beyond INT_MAX is cut or refused here, never wrapped.
 	int windowIn = 0;
 	int windowOut = 0;
