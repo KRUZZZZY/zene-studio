@@ -141,6 +141,9 @@ feature-check kads-5020 (base 23cd3568d, 11 changed files; ...)
 RESULT: PASS
 ```
 
+The same table on the final tree (nothing but the report changed after it) is
+`logs/gate-17-final.log`, EXIT=0, `RESULT: PASS` on all eight rows.
+
 The gates were also run one by one in round 2 on the same tree shape (`gate-11`..`gate-18`, all 0
 except `complexity --check` = 2, "lizard is not installed"). The new functions are small by hand
 count (`boundRecord` 8, `beforeWithin` 5, `mechanismWithin` 2, the rest 1 — under the gate's 10),
