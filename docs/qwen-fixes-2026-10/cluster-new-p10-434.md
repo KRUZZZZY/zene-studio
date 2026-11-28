@@ -83,7 +83,8 @@ failure. The red control is therefore exactly the caller behaviour the reviewer 
 Delegation: Sonnet wrote the two production-path tests to my design and checked that the one-period render is safe
 (file:line above). Haiku ran the red/green build and ctest cycles (twice) and the first gate run. DeepSeek built
 FrozenTakeHandoffTest/FrozenTakeRoundTwoTest, ran the family ctest (EXIT=0, 3/3) and found the file-length gate
-failure. Its log directory was read-only, so those logs are in /tmp/new-p10-434.r2/. I added the seam, moved the
+failure. Its log directory was read-only, so it wrote those logs to its own sandbox /tmp, which does not
+exist on this host; the same family result is in test-green-7.log (4/4) and the gate result in gate-3.log. I added the seam, moved the
 tests into the new file, fixed its brace, did the registrations, ran build-5/build-6 and gate-3, and wrote this report.
 
 ## Self-check
