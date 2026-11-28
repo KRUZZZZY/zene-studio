@@ -172,6 +172,24 @@ construction, not by timing.
    audio-path code; nothing allocates, frees, locks, waits or logs on the render path, and
    no control command, snapshot or undo class changed.
 
+## Completion check
+
+`python3 .../qwen/submit_check.py <worktree> 5218` (`submit-check-1.log`, EXIT 1):
+
+```
+PASS  commits on the branch
+PASS  working tree clean
+PASS  report docs/qwen-fixes-2026-10/cluster-5218.md
+PASS  tests added or changed - tests/src/core/PluginEditorHostTest.cpp, tests/src/plugins/Vst3HostTest.cpp
+FAIL  gates (feature_check.py)
+RESULT: FAIL - 1 item(s) to fix before submitting
+```
+
+The one FAIL is the item answered in Self-check 6: `feature_check.py` itself is refused by
+the session guard and crashes before printing its table, so `submit_check.py` has no table
+to read. Its eight gates were run individually and all pass. Nothing in the repo is left
+red by this change.
+
 ## Other findings
 
 - The vendored Carla/JUCE VST3 run loop has the same narrowing -
