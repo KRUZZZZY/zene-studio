@@ -144,7 +144,7 @@ code is the one the log holds.
    | doc-figures | `python3 tests/doc-figures-gate.py` | EXIT=0 (`logs/gate-docfigures.log`) |
    | complexity (ratchet) | `bash tests/complexity-gate.sh --check` | **cannot run here:** `lizard is not installed`, EXIT=2 (`logs/gate-raw-complexity.log`) |
    | file-length (ratchet) | `bash tests/file-length-gate.sh --check` | `PASS (check mode: no regressions; baseline not written)`, EXIT=0 (`logs/gate-raw-file-length.log`) |
-   | `kads_submit_extra.py` (the external check that sent round 1 back) | `python3 …/kads_submit_extra.py --worktree <worktree>` | see Self-check; EXIT and output pasted there from `logs/extra-1.log` |
+   | `kads_submit_extra.py` (the external check that sent round 1 back) | `python3 …/kads_submit_extra.py --worktree <worktree>` | `kads_submit_extra: weakening, registration and ratchet checks pass against base 23cd3568d9`, EXIT=0 (`logs/extra-1.log`) |
 
    The two ratchet rows only judge *new* items in *my* files; my only changed source file is a test file.
    The file-length gate reports no regression, and the complexity gate produces no listing without
@@ -181,8 +181,15 @@ code is the one the log holds.
   bounced for one thing: the new case added `if (!loadableDevice(...)) { QSKIP(...); }`, and
   `kads_submit_extra.py:weakening()` flags any **added** `QSKIP` in a test file as a weakened test. That
   line is gone; the case asserts the prerequisite with `QVERIFY2` (`:552-556`). No assertion was removed
-  from the file (`git diff` of the test file touches only this case), so the same check's
-  `lost = removed - added` is 0. See the command and its exit code in the bullet below.
+  from the file (the test diff touches only this case), so the same check's `lost = removed - added` is 0.
+  Re-run after the fix commit:
+
+  ```
+  python3 …/kads_submit_extra.py --worktree <worktree> > logs/extra-1.log 2>&1      EXTRA_EXIT=0
+  ```
+  `logs/extra-1.log`: `kads_submit_extra: weakening, registration and ratchet checks pass against base
+  23cd3568d9`. (That run also exercises the two ratchet gates in --check mode through its own path, with
+  the same result as the table above.)
 * **The fix is at the cause and complete: every caller and sibling checked.** `removeRecordedEffect()`'s
   remaining callers, and why each is consistent: `journalEffectLoad()`'s undo
   (`ControlStructuralSupport.cpp:775`) and `ControlDeviceMoves.cpp:74` (`recordRecreation`'s undo) and
