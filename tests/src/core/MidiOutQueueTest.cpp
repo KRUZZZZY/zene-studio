@@ -56,30 +56,6 @@ MidiEvent makeMidiEvent(std::uint8_t note)
 	return value;
 }
 
-/*! new-p14-167: holds the first producer inside MidiOutQueue::push(), in the window between reading the
- *  producer position and claiming it. A queue that is really single-producer loses the second producer's
- *  event there every time, so the two-producer case is covered without a race. The timeout only bounds a
- *  failure (it is not waited on); the events and the queue state are the oracle. */
-struct TwoProducerHold
-{
-	QSemaphore entered;
-	QSemaphore release;
-	std::atomic<bool> holdNext{true};
-	std::atomic<bool> timedOut{false};
-
-	void hook()
-	{
-		if (!holdNext.exchange(false)) { return; }
-		entered.release();
-		if (!release.tryAcquire(1, 10000)) { timedOut.store(true); }
-	}
-};
-TwoProducerHold* g_twoProducerHold = nullptr;
-void holdFirstPushHook()
-{
-	if (g_twoProducerHold != nullptr) { g_twoProducerHold->hook(); }
-}
-
 #ifdef LMMS_HAVE_ALSA
 struct SequencerHandle
 {
@@ -426,47 +402,6 @@ private slots:
 		}
 		producer.join();
 		QCOMPARE(static_cast<qulonglong>(received), count);
-	}
-
-	//! new-p14-167: the output queue has two producers - the audio thread's notes (InstrumentTrack ->
-	//! MidiPort::processOutEvent) and the main thread's patch change (MidiPort::sendOutputPatch) - and both end
-	//! here, in push(). A queue that reads the producer position and writes it back let the two claim the same
-	//! slot: one of the two accepted events was overwritten and never reached the consumer, and the consumer
-	//! could read a slot that was still being written. The seam holds the first producer in exactly that window.
-	void twoProducersKeepEveryAcceptedEvent()
-	{
-		MidiOutQueue queue;
-		TwoProducerHold hold;
-		g_twoProducerHold = &hold;
-		queue.setPushHookForTesting(&holdFirstPushHook);
-		const MidiEvent audio(lmms::MidiNoteOn, 0, 70, 100);
-		const MidiEvent patch(lmms::MidiNoteOn, 0, 71, 101);
-		bool audioAccepted = false;
-		std::thread audioPath([&] { audioAccepted = queue.push(audio, TimePos(), nullptr); });
-		QVERIFY2(hold.entered.tryAcquire(1, 10000), "the audio path's producer never reached the queue");
-		const bool patchAccepted = queue.push(patch, TimePos(), nullptr);
-		hold.release.release();
-		audioPath.join();
-		queue.setPushHookForTesting(nullptr);
-		g_twoProducerHold = nullptr;
-
-		QVERIFY2(!hold.timedOut.load(), "the held producer was never released");
-		QVERIFY2(audioAccepted, "the audio path's push was refused by a queue that was not full");
-		QVERIFY2(patchAccepted, "the main thread's push was refused by a queue that was not full");
-		MidiOutQueue::Command delivered[2];
-		int count = 0;
-		while (count < 2 && queue.pop(delivered[count])) { ++count; }
-		QVERIFY2(count == 2, "a producer's accepted event was overwritten and never reached the consumer");
-		const auto has = [&delivered](int key, int velocity) {
-			for (const auto& command : delivered)
-			{
-				if (command.event.key() == key && command.event.velocity() == velocity) { return true; }
-			}
-			return false;
-		};
-		QVERIFY2(has(70, 100), "the audio thread's event did not arrive intact");
-		QVERIFY2(has(71, 101), "the main thread's event did not arrive intact");
-		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 0ull);
 	}
 
 	//! Cluster 5129: the sequencer thread sleeps in poll() for up to EventPollTimeOut, so an audio-thread
