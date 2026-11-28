@@ -51,3 +51,7 @@ The whole `ControlRenderSections` transcript passes with the fix, including the 
 ## Other findings
 
 None new in this session.
+
+## Self-check: sibling commands
+
+Only `render.sections` changed. `render.render` is called by it and is untouched (its failures are still passed through with their own kind). `render.stems` has its own loop and reply (a separate finding if it has the same shape; not changed here). `render.convert`, `render.queue_add`, `render.queue_bounce`, `render.queue_cancel`, `render.queue_clear`, `render.queue_list`, `render.queue_report` and `render.realtime` do not call `render.sections` or share the changed helpers (`writtenFilesNote`, `sectionFileEntry` are in this file's anonymous namespace), so they are not affected.
