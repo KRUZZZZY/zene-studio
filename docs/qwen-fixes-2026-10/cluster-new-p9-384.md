@@ -47,6 +47,11 @@ sized and before the table is written, and leaves the buffers reporting not init
 
 ## Self-check
 
+- Red/green: with the product change reverted the new test fails (ctest EXIT=8, test-3.log); with it restored it passes (EXIT=0, test-4.log).
+- Deterministic: it calls `updateBuffers()` directly with fixed counts (0/2, 2/2, 1/1) and the engine's frame count; no clock, sleep or thread.
+- Complete: the only caller path is `AudioPortsModel::bufferPropertiesChanging()`/`init()`/`activate()` -> `updateBuffers()`; `ConfigurableAudioPorts` forwards to the same function. Dynamic-count users (Vestige, VstEffect) are unaffected. Local-buffer siblings listed under Other findings.
+- No collateral damage: nothing is saved or loaded here; matching static counts (what init()/activate() pass) behave as before, and no limit was added for dynamic configurations.
+- Not an ALREADY-FIXED or FALSE-POSITIVE verdict (REAL, FIXED).
 - Realtime: the new check is two integer compares plus two stores; no allocation, lock, wait or log was added.
   The shared block is no longer allocated for a refused count.
 - Undo/commands: none touched; no control command added.
