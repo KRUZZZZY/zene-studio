@@ -47,3 +47,11 @@ REAL, but narrower than the finding states.
 - `Mixer::resolveLatency` sums latencies in plain `int` with no clamp of its own. I did not check whether the other terms (`fxChain`, `postInserts`) are bounded, and made no change there.
 
 Delegation: Haiku ran the red build/test (build-1/test-1) and the green build/test plus the revert/re-apply proof (build-2..4, test-2..4); I read the logs myself and made all code changes.
+
+## Self-check
+
+- **Fails without the fix, passes with it:** with `src/core/HardwareInsert.cpp` reverted the test failed (ctest EXIT=8, `Actual 2147483647, Expected 16384`, test-3.log); with the fix it passed (EXIT=0, test-4.log). The red run built without any helper the fix adds (build EXIT=0).
+- **Deterministic:** the test builds `<hardwareinsert>` DOM elements with fixed attribute strings and calls `load()` and `latencyFrames()`. It renders no audio, uses no timers, sleeps, threads or clock.
+- **Cause and siblings:** the unbounded figure entered through `load()` (`latency`) and `loadMeasurement` (`measured`), and left through `latencyFrames()`, the single source for `hardwareio::insertLatency` (PDC, `Mixer.cpp:2300`) and the control replies. Capping in `latencyFrames()` covers every entry (load, undo via `setSettings`, ping results); capping in `load()` keeps the saved/reported `latency_override` consistent. The control command already rejects values above `MaxFrames` (`ControlCommandsHardwareInsert.cpp:82`).
+- **No collateral damage:** values up to `MaxFrames` (16384) load and report as before (the test checks 512; existing tests check 123, 300, 512 and `2 * fpp`, all green in test-2.log). Negative values are untouched. The only values that change are those above 16384, which the delay line already clamped to 16384 when delaying. The measured figure a ping can produce is bounded by the 16384-frame input stage (`AudioEngine.h:474`), so no legitimate caller exceeds the cap.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED (the storage/indexing half of the finding is false, see the evidence above).
