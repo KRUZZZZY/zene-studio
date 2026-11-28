@@ -41,6 +41,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QSignalSpy>
 
 #include "../../../plugins/SlicerT/SlicerTWaveform.h"
@@ -548,47 +549,16 @@ private slots:
 		QCOMPARE(Engine::getSong()->tempoMap().map().size(), 0);
 	}
 
-	/*! Cluster new-p15-33: a clip's timeline position is a tick a project file chooses, and
-	 *  SampleClip::loadSettings hands `pos` to Clip::movePosition, which clamps at zero only
-	 *  (src/core/SampleClip.cpp:1087, src/core/Clip.cpp:286). Beat mapping adds a beat offset per
-	 *  hit to that first tick, so a clip near tick_t's maximum used to wrap the sum: undefined
-	 *  behaviour, and a tick the map's own validity rule then had to reject by accident. The
-	 *  mapping is REFUSED by name instead, and the map is not touched. */
-	void aBeatMapPastTheLastTickIsRefused()
-	{
-		SampleClip* audio = test::sampleClipOf(test::burstAudio(200, {10, 58, 106, 154}));
-		audio->movePosition(TimePos(std::numeric_limits<tick_t>::max() - 50));
-		const ControlResult mapped = run(QStringLiteral("transport.tempo_map_from_clip"),
-			{{QStringLiteral("clip"), control::clipIdOf(audio)}});
-		QVERIFY2(!mapped.ok, "a beat map that runs past the last tick is not written");
-		QCOMPARE(mapped.errorKind, ControlErrorKind::Refused);
-		QVERIFY2(mapped.errorMessage.contains(QStringLiteral("past the last tick")),
-			qPrintable(mapped.errorMessage));
-		QVERIFY(Engine::getSong()->tempoMap().map().empty());
-		QVERIFY(!Engine::getSong()->tempoMap().map().active());
-	}
+	/*! Cluster new-p15-33 (beat map tick range): the first hit's own tick past the last tick, a
+	 *  later beat offset past it, and a mapping that fits. Defined in AudioEditingTestParts1.h, which
+	 *  keeps this file under the file-length gate. */
+	void aFirstHitPastTheLastTickIsRefused();
+	void aBeatMapPastTheLastTickIsRefused();
+	void aBeatMapThatFitsTheTickRangeIsWritten();
 
-	/*! The refusal above must not reach a mapping that fits: the same clip far enough back is
-	 *  written, one beat per hit, and one undo takes it back. */
-	void aBeatMapThatFitsTheTickRangeIsWritten()
-	{
-		SampleClip* audio = test::sampleClipOf(test::burstAudio(200, {10, 58, 106, 154}));
-		const int beatTicks = DefaultTicksPerBar
-			/ std::max(1, Engine::getSong()->getTimeSigModel().getDenominator());
-		audio->movePosition(TimePos(std::numeric_limits<tick_t>::max() - 4 * beatTicks - 1000));
-		const ControlResult mapped = run(QStringLiteral("transport.tempo_map_from_clip"),
-			{{QStringLiteral("clip"), control::clipIdOf(audio)}});
-		QVERIFY2(mapped.ok, qPrintable(mapped.errorMessage));
-		const TempoMap& map = Engine::getSong()->tempoMap().map();
-		QCOMPARE(map.size(), 3);
-		for (int i = 0; i < map.size(); ++i)
-		{
-			QCOMPARE(map[i].tick, map[0].tick + i * beatTicks);
-		}
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QCOMPARE(Engine::getSong()->tempoMap().map().size(), 0);
-	}
 };
+
+#include "AudioEditingTestParts1.h"
 
 QTEST_MAIN(AudioEditingTest)
 #include "AudioEditingTest.moc"

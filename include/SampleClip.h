@@ -152,6 +152,17 @@ public:
 	 *  outside the window is clamped to the window's nearest edge. */
 	TimePos timelinePosAt(f_cnt_t sourceFrame) const override;
 
+	/*! The SAME mapping, wide: the tick it means before it is narrowed into a
+	 *  TimePos, so a caller can tell a position outside `tick_t` from a real one.
+	 *
+	 *  The clip's origin is a timeline tick a project file chooses - `pos` goes
+	 *  through SampleClip::loadSettings to Clip::movePosition, which clamps at
+	 *  zero only - and a source frame's offset is added to it. In `tick_t` that
+	 *  sum overflowed for a clip loaded near the last tick, before any caller
+	 *  could see the position was out of range (BUG new-p15-33). timelinePosAt()
+	 *  is this value clamped into `tick_t`; the beat map reads this one. */
+	qint64 timelineTickAt(f_cnt_t sourceFrame) const;
+
 	/*! The clip's own rate: source frames per project tick (#597).
 	 *
 	 *  For a `FollowProject` clip this is exactly `Engine::framesPerTick()`, so
