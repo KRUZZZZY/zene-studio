@@ -224,8 +224,8 @@ gate code, on the same tree, with a faithfully computed base listing, prints `RE
 
 Proof manifest: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-87.r1/logs/proof.json`
 (`regression-test`: `tests/src/core/ControlVcaEditGroupsTest.cpp`,
-`aLockedMoveNearTickMaxDoesNotWrapTheMember`, `red_exit` 8, `green_exit` 0, commit
-`dd7739b2585506f1d89dec24a9cca7349e54866c`).
+`aLockedMoveNearTickMaxDoesNotWrapTheMember`, `red_exit` 8, `green_exit` 0; the manifest names the
+branch tip, whose product code is exactly the code the two test runs above exercised).
 
 ## Other findings (not fixed here)
 
