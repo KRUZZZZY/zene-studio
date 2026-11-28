@@ -234,6 +234,49 @@ mod unix {
     }
 
     #[test]
+    fn own_note_edits_apply_from_their_reply_and_a_no_op_or_early_event_waits_for_nothing() {
+        use zene_link::store::{NOOP_OUTCOME, NoteEdit};
+        let mut r = Rig::new(song(1, 1, 2));
+        r.settle();
+        let clip = r.st.view().clips[0].id.clone();
+        let n0 = r.st.view().notes_of(&clip)[0].clone();
+        let lists = r.fe.count("note.list");
+        // An edit: shown at once, applied from the reply, its own event skipped: no note.list.
+        r.send(Change::NoteEdit { clip: clip.clone(), edits: vec![NoteEdit { note: n0.id.clone(), key: Some(70), ..Default::default() }] });
+        assert_eq!(r.st.view().notes_of(&clip).iter().find(|n| n.id == n0.id).unwrap().key, 70);
+        r.settle();
+        assert_eq!(r.fe.count("note.list"), lists, "{:#?}", r.st.stats);
+        assert_eq!((r.st.stats.notes_from_reply, r.st.stats.echoes_skipped >= 1), (1, true));
+        // An add: the reply names the note; still no reread.
+        r.send(Change::NoteAdd { clip: clip.clone(), notes: vec![(5, NoteData { position: 100, length: 12, key: 72, velocity: 90 })] });
+        r.settle();
+        assert_eq!(r.fe.count("note.list"), lists);
+        assert!(r.st.resolved(5).is_some_and(|id| r.st.view().notes_of(&clip).iter().any(|n| n.id == id)));
+        // A no-op (the note already has key 70): edited 0, no event; the overlay goes at the reply
+        // and its outcome says it made no undo step.
+        r.st.take_outcomes();
+        let seq = r.fe.seq();
+        let id = r.send(Change::NoteEdit { clip: clip.clone(), edits: vec![NoteEdit { note: n0.id.clone(), key: Some(70), ..Default::default() }] });
+        r.until("the reply", |r| r.st.overlays_len() == 0);
+        assert_eq!(r.fe.seq(), seq, "no event");
+        assert_eq!(r.st.stats.note_noops, 1);
+        assert!(r.st.take_outcomes().contains(&(id, Some(NOOP_OUTCOME.to_string()))));
+        // The event before the reply: recognised, not applied twice, nothing reread.
+        r.fe.hold_replies(Some("note.remove"));
+        r.send(Change::NoteRemove { clip: clip.clone(), notes: vec![n0.id.clone()] });
+        r.frames(4);
+        r.fe.release_replies();
+        r.fe.hold_replies(None);
+        r.settle();
+        assert!(r.st.view().notes_of(&clip).iter().all(|n| n.id != n0.id));
+        assert_eq!(r.fe.count("note.list"), lists, "{:#?}", r.st.stats);
+        // Another client's note edit is still read (its arguments are a request, not the result).
+        r.fe.apply("note.edit", json!({"clip": clip, "edits": [{"note": r.st.view().notes_of(&clip)[0].id, "velocity": 10}]})).unwrap();
+        r.settle();
+        assert_eq!(r.fe.count("note.list"), lists + 1);
+    }
+
+    #[test]
     fn the_loop_is_engine_state_set_refused_followed_and_undone() {
         use zene_link::store::model::ELoop;
         let mut r = Rig::new(song(1, 1, 2));
