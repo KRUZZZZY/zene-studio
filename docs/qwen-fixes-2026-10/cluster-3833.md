@@ -82,3 +82,39 @@ restore. It was outside this finding and is listed below.
   `ladspaeffect` plugin and no MIDI import/export filter, so the tests listed above fail here regardless of this change.
 
 Delegation: Haiku ran every build and ctest run (GREEN, family, RED-with-fix-reversed, GREEN again); I wrote the fix, the test, the patch handling and this report.
+
+## Self-check
+
+- **Red without the fix, green with it.** Without the product change the slot fails: `./ControllerSurfaceTest
+  SoftTakeoverChangesAreUndoneByControlUndo` EXIT=1 (test-7-red.log: `'undone.ok' returned FALSE`, undo refused). With it
+  EXIT=0, `Totals: 3 passed, 0 failed` (test-7-green.log). The whole-suite ctest run exits 8 in both states only because of
+  the unrelated, already failing `TemplatesSaveListReadAndApply` (ControllerSurfaceTest.cpp:484; test-4.log vs test-6.log).
+- **Deterministic.** The test drives `ControlRegistry::invoke` in-process on a FloatModel bound through the MIDI-learn path
+  with fixed values (0.6, 0.2); no timers, sleeps, threads or wall-clock values.
+- **Cause and completeness.** The cause was the transaction (reversible=false, no `applies: command`) together with the table
+  row that `stampContract` takes the class from; both are changed. The only writer of the transaction is the
+  `controller.soft_takeover` handler (the one call site of `softTakeoverTransaction`). Other code that sets the flag
+  (`bindTo` in ControlCommandsControllerMap.cpp:88-96, ControllerSurface.cpp:188-196) is part of `controller.map` /
+  template apply, which have their own undo, and does not go through this handler.
+- **Collateral damage.** No project serialization changes (`softtakeover` attribute is written by MidiController::saveSettings,
+  untouched), so old projects load the same. No limit or check was added. Only the recorded transaction and the
+  `control.undo` result for this command change. The inverse is dispatched through the registry like any command, so its own
+  transaction is recorded and a second `control.undo` re-applies the change (asserted in the test). Nothing runs on the audio
+  thread; the handler runs on the control thread as before. No control command was added (ControlCommandsSnapshot passed, test-2.log).
+- **Verdict is REAL**, not ALREADY-FIXED/FALSE-POSITIVE (evidence at the top of this report).
+- **Sibling commands** (ControlCommandsController.cpp, ControlCommandsControllerMap.cpp, ControlCommandsControllerScripts.cpp,
+  ControlCommandsControllerTemplates.cpp): `controller.surface_state` and `controller.template_list` are not mutating
+  (table rows :66, :74), unaffected. `controller.map` / `controller.unmap` are `TrueInverse, true` journal steps
+  (ControlReversibilityTableCustomisation.cpp:62-64) and do not use this handler, unaffected; UndoHonestyTest, which
+  includes the remap-keeps-takeover-target case, passed. `controller.script_start` / `script_state` / `script_stop`
+  are not project writes (ControlCommandsControllerScripts.cpp:99-102), unaffected. `controller.template_save` /
+  `template_apply` / `template_delete` act on files in the user config dir (rows :103-:126), unaffected.
+  `controller.feedback` is the one sibling with the same refusal; it is deliberately left as is because its change also
+  borrows the MIDI port mode, so an `enabled=<was>` inverse would not be exact (see Other findings). `controller.soft_takeover`
+  is the fix itself.
+- **Gates (feature_check.py): BLOCKED by the lane guard**, not by a finding. The script's internal
+  `git -C .../gate-baselines/tree checkout -q --detach 23cd3568d9...` is refused (`bunny-guard ... not allowed in a Bunny lane`,
+  gates-1.log, EXIT=1), so there is no PASS/FAIL table and `submit_check.py` reports the same gate as FAIL (submit-1.log).
+  Not worked around. Verified by hand instead: the one new function (`softTakeoverTransaction`) has no branches (CCN 1); no
+  new file besides this report; both changed product files are already in tests/fork-sources.txt (lines 1748 and the table file's
+  existing entry) so no registration edit was needed.
