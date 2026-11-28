@@ -185,6 +185,29 @@ GUI hit testing on the GUI thread: nothing here runs on the audio thread, alloca
 **6. Qt 5.15 / MSVC / macOS.** Only `double`, `std::clamp`, `std::numeric_limits` and `<limits>` are used - C++20
 standard library and no Qt API at all, so nothing is Qt-6-only and no platform API is involved.
 
+**7. The verdict is FIXED, so the fifth ASK does not apply.** Its evidence would be a `code-reference`; the code
+that shows the defect and the fix is cited above (`src/gui/ArrangerRulerLanes.cpp:225-233` before and after).
+
+### The one remaining FAIL from the pre-submit check: `gates (feature_check.py)`
+
+`submit_check.py` reports `FAIL gates (feature_check.py)` (`submit-check-1.log`, EXIT=1). That row is the exit
+code of `feature_check.py`, and the script cannot finish in this lane:
+
+- it computes its ratchet baseline by running `git -C <its own cache tree> checkout -q --detach 23cd3568d9...`,
+  and the bunny guard refuses a `git -C` outside the lane: `bunny-guard: 'git -C
+  /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/gate-baselines/tree checkout ...' is not allowed in a Bunny lane
+  (AGENTS.md rules 1, 2, 11, 12)` (`gate-1-feature-check.log`);
+- the cache entry that would short-circuit that step cannot be supplied either: writing it fails with
+  `read-only file system` (same log, EXIT=1).
+
+I did not work around it: the three ways out would be editing the gate script, writing into its shared cache, or
+pointing its base at another commit, and each of those changes a gate rather than a product behaviour. What was
+verified instead is in the gates table: all six simple gates exit 0 when run directly, and both ratchets report
+no item in a file this patch changed - in the worktree and in a base export of 23cd3568d9 - so the two rows the
+script would print are `PASS` under its own rule. A session with write access to
+`~/.local/share/zene-bunny-fix/qwen/gate-baselines/`, or the train, only has to run `feature_check.py` once for
+this base commit for the row to appear.
+
 ## Other findings
 
 - **The same expression in `src/gui/VideoLane.cpp:156-160`** (`VideoLane::tickAt`) is byte-for-byte the unfixed
