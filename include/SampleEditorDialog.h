@@ -71,11 +71,15 @@ inline auto representableFrameCount(std::size_t sampleSize) -> std::optional<int
 
 //! The span a zoom by @a factor asks for, of a view of @a viewFrames frames, in a wider type than the
 //! int it is clamped to: the sample editor's waveform draws a source of up to representableFrameCount()
-//! frames, so clamping to that count keeps a zoom-out from narrowing (SampleSelectionView::zoomBy).
+//! frames, so a zoom that asks for more is clamped to that count, never narrowed
+//! (SampleSelectionView::zoomBy).
 inline auto zoomedSpan(int viewFrames, double factor) -> qint64
 {
 	if (viewFrames <= 0 || factor <= 0.0) { return 0; }
-	return static_cast<int>(std::lround(static_cast<double>(viewFrames) / factor));
+	const double raw = static_cast<double>(viewFrames) / factor;
+	// Written so a NaN or an infinity lands here too, rather than in the conversion below.
+	if (!(raw < static_cast<double>(std::numeric_limits<int>::max()))) { return std::numeric_limits<int>::max(); }
+	return std::max<qint64>(1, static_cast<qint64>(std::lround(raw)));
 }
 
 //! Room either side of the selection [@a from, @a to): a twentieth of its span, in a wider type.
@@ -90,8 +94,7 @@ inline auto selectionPad(int from, int to) -> qint64
 inline auto selectionViewSpan(int from, int to) -> qint64
 {
 	if (to <= from) { return 0; }
-	const int pad = (to - from) / 20;
-	return static_cast<qint64>(to - from + 2 * pad);
+	return static_cast<qint64>(to) - from + 2 * selectionPad(from, to);
 }
 
 } // namespace sampleeditor::detail

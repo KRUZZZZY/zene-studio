@@ -498,6 +498,51 @@ private slots:
 		QVERIFY(view->to() > Rate / 2);
 	}
 
+	//! cluster new-p14-280: a source near INT_MAX frames. A zoom that asks for more frames than an int can
+	//! hold must show the whole source, not narrow to a negative span and jump to a frame a pixel.
+	void zoomSpansOfTheLargestSourceStayInsideIt()
+	{
+		const int frames = std::numeric_limits<int>::max();
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 0.8), static_cast<qint64>(frames));  // a notch out of all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 1e-9), static_cast<qint64>(frames));  // far past all of it
+		QCOMPARE(sampleeditor::detail::zoomedSpan(frames, 2.0), qint64{1073741824});  // half, rounded up
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.5), qint64{88200});  // an ordinary zoom out: not clamped here
+		QCOMPARE(sampleeditor::detail::zoomedSpan(0, 0.5), qint64{0});
+		QCOMPARE(sampleeditor::detail::zoomedSpan(44100, 0.0), qint64{0});
+	}
+
+	//! The same through the waveform's own zoom entry point (Ctrl+wheel, Ctrl+Minus and Zoom Out all call
+	//! zoomBy): a factor asking for one frame more than an int holds keeps the whole source, and an
+	//! ordinary zoom in and out still halves and doubles the view.
+	void zoomingOutPastTheSourceKeepsTheWholeView()
+	{
+		SampleSelectionView* view = m_dialog->view();
+		const double pastIntMax = static_cast<double>(view->frames()) / (static_cast<double>(std::numeric_limits<int>::max()) + 1.0);
+		view->zoomBy(pastIntMax, view->width() / 2);
+		QCOMPARE(view->viewFrom(), 0);
+		QCOMPARE(view->viewFrames(), view->frames());
+
+		view->zoomBy(2.0, view->width() / 2);
+		QVERIFY(view->viewFrames() < view->frames());
+		view->zoomBy(0.5, view->width() / 2);
+		QCOMPARE(view->viewFrames(), view->frames());
+	}
+
+	//! Ctrl+A then Zoom to Selection on the largest source: the padded span is wider than an int, so it is
+	//! summed in a wider type; on an ordinary source the pad is still a twentieth either side.
+	void zoomToSelectionPadsInAWiderType()
+	{
+		const int frames = std::numeric_limits<int>::max();
+		const qint64 pad = sampleeditor::detail::selectionPad(0, frames);
+		QCOMPARE(pad, static_cast<qint64>(frames) / 20);
+		const qint64 span = sampleeditor::detail::selectionViewSpan(0, frames);
+		QCOMPARE(span, static_cast<qint64>(frames) + 2 * pad);
+		QVERIFY(span > std::numeric_limits<int>::max());  // the int sum this replaced wrapped negative
+		QCOMPARE(sampleeditor::detail::selectionViewSpan(100, 300), qint64{220});
+		QCOMPARE(sampleeditor::detail::selectionPad(100, 300), qint64{10});
+		QCOMPARE(sampleeditor::detail::selectionViewSpan(7, 7), qint64{0});  // nothing selected: the view stays
+	}
+
 	//! Q050-099: the waveform is a focusable canvas with a cursor, range selection and
 	//! zoom from the keyboard, and an applied range edit is one undo step.
 	void theWaveformTakesKeysForCursorRangeZoomAndEdit()
