@@ -96,6 +96,8 @@ mod real_arrange_tests;
 mod real_mixer_tests;
 #[cfg(all(test, unix))]
 mod real_file_tests;
+#[cfg(all(test, unix))]
+mod real_export_tests;
 
 use std::time::Duration;
 
