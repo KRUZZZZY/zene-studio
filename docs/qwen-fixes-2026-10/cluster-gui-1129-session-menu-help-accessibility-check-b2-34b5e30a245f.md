@@ -57,7 +57,7 @@ All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-menu-hel
 | its ctest family | `ctest -R '^GrooveMenuTest$' --output-on-failure > logs/02-test-groovemenu.log 2>&1` (from `build/tests`) | 0 | `02-test-groovemenu.log` (`100% tests passed out of 1`) |
 | the three Accessibility Check slots, by name | `./GrooveMenuTest aReportFromTheOpenHelpMenuSurvivesTheMenuClosing aMessageOverAMaximizedWindowIsOnScreen aMenuBarCommandsAnswerIsShownOverTheMainWindow > logs/03-test-groovemenu-a11y-slots.log 2>&1` (from `build/tests`) | 0 | `03-test-groovemenu-a11y-slots.log` (`Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted`) |
 | the sweep's launch line, its flip record and the sha256 of the shots it cites | see `05-sweep-evidence.log` (written with `sed -n`/`sha256sum` on `ux-sweep/gui.py`, `m0-train-56/results.jsonl`, `flip/events.jsonl`, `flip/*.png`) | 0 | `05-sweep-evidence.log` |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/04-feature-check.log 2>&1` | 0 | `04-feature-check.log`: `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/04-feature-check.log 2>&1` (re-run on the committed tree as `logs/08-feature-check-final.log`) | 0 and 0 | `04-feature-check.log` and `08-feature-check-final.log`: `RESULT: PASS`, 8/8 both times (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length); the second run sees this report (`1 changed files`) |
 | pre-submit completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-menu-help-accessibility-check-b2-34b5e30a245f > logs/06-submit-check.log 2>&1` | 0 | `06-submit-check.log`: every mechanical item PASS, `RESULT: PASS - submit`; the ASK items are answered in the Self-check below |
 
 ## What I did not verify
@@ -90,7 +90,7 @@ All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-menu-hel
 - **Realtime and undo.** No product change: nothing was added to the audio thread, no undo step, no command, and the
   ControlCommandsSnapshot canary is untouched.
 - **Registration and gates.** No new product file and no inherited file changed, so `tests/fork-sources.txt` and
-  `tests/upstream-modifications.txt` need no entry; the gates pass 8/8 (`04-feature-check.log`, EXIT=0).
+  `tests/upstream-modifications.txt` need no entry; the gates pass 8/8 on the committed tree, this report included (`08-feature-check-final.log`, EXIT=0; first run `04-feature-check.log`).
 
 ## Other findings
 
