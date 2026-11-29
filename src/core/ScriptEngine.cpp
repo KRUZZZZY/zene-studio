@@ -261,20 +261,47 @@ private:
 		return 1;
 	}
 
-	static int print(lua_State* L)
+	//! Converts one `print` argument, as a protected call's body.
+	//!
+	//! Trivially destructible locals only: the caller runs this under
+	//! lua_pcall, so a raise from `__tostring` unwinds to that pcall and skips
+	//! no C++ destructor here.
+	static int tostringArgument(lua_State* L)
 	{
-		ScriptWorker* worker = workerFromState(L);
-		const int count = lua_gettop(L);
+		luaL_tolstring(L, 1, nullptr);
+		return 1;
+	}
+
+	/*! \brief Appends every `print` argument to \a message, up to the cap.
+	 *
+	 * Each conversion is a protected call. `luaL_tolstring` runs the value's
+	 * `__tostring`, which is script code and may raise - and a raise is a
+	 * longjmp, which does not run the destructors of the C++ objects it jumps
+	 * over, so an unprotected conversion would strand \a message's buffer for
+	 * the life of the process. Protected, the raise comes back as a status
+	 * instead, and the caller raises it again once \a message is gone.
+	 *
+	 * \return LUA_OK, or the failed status with the error object left on the
+	 *         top of the stack.
+	 */
+	static int appendArguments(lua_State* L, QString& message, int count)
+	{
 		const qsizetype limit = ScriptConsole::CaptureBuffer::characterLimit();
-		QString message;
 		for (int i = 1; i <= count; ++i)
 		{
 			if (message.size() >= limit)
 			{
 				break;
 			}
+			lua_pushcfunction(L, &ScriptWorker::tostringArgument);
+			lua_pushvalue(L, i);
+			const int status = lua_pcall(L, 1, 1, 0);
+			if (status != LUA_OK)
+			{
+				return status;
+			}
 			std::size_t length = 0;
-			const char* text = luaL_tolstring(L, i, &length);
+			const char* text = lua_tolstring(L, -1, &length);
 			if (i > 1 && message.size() < limit)
 			{
 				message += QLatin1Char('\t');
@@ -284,9 +311,27 @@ private:
 				static_cast<int>(qMin<std::size_t>(length, room)));
 			lua_pop(L, 1);
 		}
-		if (worker != nullptr)
+		return LUA_OK;
+	}
+
+	static int print(lua_State* L)
+	{
+		ScriptWorker* worker = workerFromState(L);
+		const int count = lua_gettop(L);
+		int status = LUA_OK;
 		{
-			worker->m_engine->logMessage(message);
+			// The message owns a Qt allocation, so it must be destroyed before
+			// the raise below: see appendArguments.
+			QString message;
+			status = appendArguments(L, message, count);
+			if (status == LUA_OK && worker != nullptr)
+			{
+				worker->m_engine->logMessage(message);
+			}
+		}
+		if (status != LUA_OK)
+		{
+			return lua_error(L);
 		}
 		return 0;
 	}
