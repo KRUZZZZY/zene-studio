@@ -2,6 +2,13 @@ FIXED
 
 # Cluster gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f
 
+**Round 2, answering the review.** The one send-back was that the GUI capture came from direct selection
+commands (`note.select`) rather than the reported keyboard walk. It is now the opposite: the real `zene` binary runs
+on a virtual X display and `Alt+Right`, `Alt+Up` and `Shift+Right` are delivered as X keyboard events (`xte`), so
+`NoteCanvas::keyPressEvent` runs, and `window.screenshot` captures the cursor ring moving C5 -> E5 -> D5 with the
+selection growing on the last key (see "GUI evidence"). The product code, the regression test and its red/green
+result are unchanged; this round re-ran them (reverse patch, `test-1.log` EXIT 8; restored, `test-2.log` EXIT 0).
+
 The note area's keyboard walk extended its selection only with **Alt+Shift+Arrow**. The reported session pressed
 `Alt+Right`, `Alt+Up`, then plain `Shift+Right` to extend, and the cursor note moved a grid step instead: bare
 `Shift+Left/Right` fell through to `NoteCanvas::nudgeForKey`
