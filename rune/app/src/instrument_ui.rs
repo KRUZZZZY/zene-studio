@@ -4,7 +4,8 @@
 //! the engine's writable port list from `midi.device_list`, read only; choosing a port is the user's
 //! act - no test here opens one), MIDI controller mappings made from automation parameter ids
 //! (`controller.map` / `controller.unmap`, a CC number stepped), and the modulators' formula and
-//! note trigger (`modulator.formula_set`, `modulator.trigger_set`). Reads and acts are the desk's.
+//! note trigger (`modulator.formula_set`, `modulator.trigger_set`). W9 adds the layer rack's key and
+//! velocity zones (`rack.layer_zone_add` / `_remove`, the zone form of `rack_ui.rs`). Reads and acts are the desk's.
 
 use rune::{El, TextEdit, row};
 use serde_json::{Value, json};
@@ -66,8 +67,20 @@ fn layers_col(s: &App, t: &Theme, d: &DeskView, tr: &str, name: &str) -> El {
         let n = p["name"].as_str().unwrap_or(&dev).to_string();
         add = add.child(btn(t, format!("ins-add-{dev}"), &n, format!("Layer {n} on this track"), act("rack.layer_add", json!({"target": tr, "device": dev}), "Add Layer")));
     }
-    let _ = s;
-    c.child(label("Add a layer", T_SMALL, t.text_dim)).child(add)
+    c = c.child(label("Add a layer", T_SMALL, t.text_dim)).child(add);
+    // W9: the key and velocity zones that pick which layers a note plays (the Qt layer rack's Zones).
+    let zones = v["zones"].as_array().cloned().unwrap_or_default();
+    c = c.child(crate::ui::section(t, "Zones")).child(crate::rack_ui::key_map(t, "ins-keymap", &zones, "layer"));
+    for z in &zones {
+        let id = z["zone"].as_str().unwrap_or("").to_string();
+        c = c.child(crate::rack_ui::zone_row(t, format!("ins-zone-rm-{id}"), z, "layer", act("rack.layer_zone_remove", json!({"target": tr, "zone": id}), "Remove Layer Zone")));
+    }
+    if zones.is_empty() {
+        c = c.child(note(t, "No zones: every note plays every layer. A layer left with no zone plays no note once zones exist."));
+    }
+    let owners: Vec<(i64, String)> = v["layers"].as_array().into_iter().flatten().map(|l| (l["index"].as_i64().unwrap_or(0), l["id"].as_str().unwrap_or("").to_string())).collect();
+    let tr2 = tr.to_string();
+    c.child(crate::rack_ui::zone_form(s, t, "ins-zf", &owners, move |o, (lk, hk, lv, hv)| act("rack.layer_zone_add", json!({"target": tr2, "layer": format!("layer-{o}"), "low_key": lk, "high_key": hk, "low_velocity": lv, "high_velocity": hv}), "Add Layer Zone")))
 }
 
 fn midi_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {

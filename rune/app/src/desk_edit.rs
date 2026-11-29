@@ -92,6 +92,12 @@ impl App {
             DeskCmd::Choose { slot, value } => self.desk.choose(&slot, &value),
             DeskCmd::Show(devices) => self.show_tab(if devices { DockTab::Devices } else { DockTab::Routing }),
             DeskCmd::Say(text) => self.status = text,
+            DeskCmd::View(v) => {
+                // Shown, never toggled away (a view's menu item always shows it).
+                self.show_dock = true;
+                self.dock_tab = DockTab::Devices;
+                self.desk.choose("devices-view", v);
+            }
         }
     }
 }

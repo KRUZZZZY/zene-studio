@@ -113,6 +113,8 @@ fn chain_json(target: &str, devices: &[FDevice], inst: Option<&FDevice>) -> Valu
 
 fn target_ok(p: &FProject, t: &str) -> bool {
     p.channels.iter().any(|c| c.id == t) || p.tracks.iter().any(|x| x.id == t && matches!(x.kind.as_str(), "instrument" | "sample"))
+        // W9: an audio clip's own chain (`clip-<n>`), as the engine (the clip effects dialog).
+        || p.clips.iter().any(|c| c.id == t && c.kind == "audio")
 }
 
 /// A read this module answers, or `None`.

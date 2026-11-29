@@ -1456,7 +1456,7 @@
 ],
 "type": "object"
 },
-"description": "Set the CONTEXT's root - the key every later scale.snap_notes and every scale.get_state resolves against when it names no root. Accepts a key index 0..11 or a name (\"C\", \"c\", \"C#\", \"Db\", \"D\u266d\", or the piano roll's \"C# / Db\" spelling; an octave suffix is ignored, because a root here is a pitch class).",
+"description": "Set the CONTEXT's root - the key every later scale.snap_notes and every scale.get_state resolves against when it names no root. Accepts a key index 0..11 or a name (\"C\", \"c\", \"C#\", \"Db\", \"D♭\", or the piano roll's \"C# / Db\" spelling; an octave suffix is ignored, because a root here is a pitch class).",
 "group": "scale",
 "id": "scale.root_set",
 "mutating": true,
@@ -13916,8 +13916,1027 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"crossovers": {
+"type": "array"
+},
+"mode": {
+"enum": [
+"none",
+"bands",
+"mid_side",
+"left_right"
+],
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Feed each chain of a channel's parallel rack a part of the signal: 'mode' bands (chain k gets band k, low to high, of a split at 'crossovers' - up to five frequencies in Hz, spread in octaves when fewer are given), mid_side (chain 0 the mid, chain 1 the side), left_right (chain 0 the left, chain 1 the right) or none (every chain the whole signal). The rack's sum puts the parts back together (the bands are Linkwitz-Riley crossovers that sum flat), so empty chains sound as the channel did. Applies while the rack routes in parallel. With no 'mode' it reports the split. Saved with the rack; one undo step.",
+"group": "rack",
+"id": "rack.split",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chain": {
+"type": "integer"
+},
+"channel": {
+"type": "string"
+},
+"high_key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"high_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"low_key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"low_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"sample": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"chain"
+],
+"type": "object"
+},
+"description": "Add a key/velocity zone to a channel's rack: an inclusive key range (0..127) and an inclusive velocity range (0..200) mapped to one of the rack's chains, with an optional sample reference. A note of an instrument track playing into the channel that falls into the zone (the first matching zone wins) plays on that chain only; with a sample that loads, the note plays the sample there instead of the instrument ('sample_loaded' in zone_state says whether it loaded - a missing file is kept, not refused). Returns its zone-<n> id. Reversible through the ProjectJournal (an action checkpoint removes the zone this command created).",
+"group": "rack",
+"id": "rack.zone_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zone_count": {
+"type": "integer"
+},
+"zone_state": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"zone"
+],
+"type": "object"
+},
+"description": "Drop a zone from a channel's rack. Reversible through the ProjectJournal (the recorded undo step re-inserts the captured zone at its index).",
+"group": "rack",
+"id": "rack.zone_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"removed": {
+"type": "string"
+},
+"zone_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"plugins": {
+"type": "array"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Wrap devices of a channel's own chain into a new chain of its rack, in order and with their settings: 'plugins' (fx-<n> ids) or, left out, every device. Wrapping every device selects the new chain, so the channel sounds as before and more chains can be layered beside it (rack.add_chain, rack.set_selected parallel); wrapping some makes them a parallel layer beside the devices that stay. A device that cannot be re-created stops the rest: the reply then carries 'stopped' (why) and 'not_wrapped' (how many). One undo step.",
+"group": "rack",
+"id": "rack.wrap",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chain": {
+"maximum": 2147483647,
+"minimum": -2147483648,
+"type": "integer"
+},
+"channel": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"chain"
+],
+"type": "object"
+},
+"description": "Drop a parallel chain from a channel's rack. Chain 0 is the channel's own effect chain and is refused. The removed chain's effects and their state are captured in the transaction's before-state. Removing the rack's LAST chain is one undo step that re-creates it with its devices; an inner chain's removal has no automatic undo (the transaction says reversible: false).",
+"group": "rack",
+"id": "rack.remove_chain",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"chain_count": {
+"type": "integer"
+},
+"channel": {
+"type": "string"
+},
+"removed": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"x_macro": {
+"type": "string"
+},
+"x_value": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+},
+"y_macro": {
+"type": "string"
+},
+"y_value": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+}
+},
+"required": [
+"channel",
+"x_macro",
+"x_value",
+"y_macro",
+"y_value"
+],
+"type": "object"
+},
+"description": "Set two macros of a channel's rack at once - the XY pad: 'x_macro' to 'x_value' and 'y_macro' to 'y_value' (0..1 each, two different macro-<n>), each driving its bound parameters as rack.macro_set does. Both macros are checked before either is written, so the pair is set whole or refused whole. ONE undo step; a run of calls on the same pair inside the coalescing window (a drag) stays one step. 'x' and 'y' answer each macro's value, applied/skipped counts and writes.",
+"group": "rack",
+"id": "rack.macro_set_pair",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chain": {
+"maximum": 2147483647,
+"minimum": -2147483648,
+"type": "integer"
+},
+"channel": {
+"type": "string"
+},
+"curve": {
+"type": "number"
+},
+"effect": {
+"maximum": 2147483647,
+"minimum": -2147483648,
+"type": "integer"
+},
+"high": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+},
+"low": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+},
+"macro": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"macro",
+"chain",
+"effect",
+"parameter"
+],
+"type": "object"
+},
+"description": "Bind an existing parameter to a macro: 'chain' and 'effect' address a device in the rack's chains (fx-<n> order), 'parameter' is its display name as plugin.param_get reports it, and 'low'/'high' are the window as a fraction (0..1) of the parameter's own range, 'curve' (-1..1, 0 linear) the response across it. Refused when the parameter does not resolve, so a macro never carries a target that can only fail. Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.macro_target_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"macro": {
+"type": "string"
+},
+"macro_state": {
+"type": "object"
+},
+"target_count": {
+"type": "integer"
+},
+"target_index": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"macro": {
+"type": "string"
+},
+"target": {
+"maximum": 2147483647,
+"minimum": -2147483648,
+"type": "integer"
+}
+},
+"required": [
+"channel",
+"macro",
+"target"
+],
+"type": "object"
+},
+"description": "Unbind one parameter from a macro, by its target index as rack.get_state reports it. Reversible through the ProjectJournal (the recorded undo step re-inserts the captured target at its index).",
+"group": "rack",
+"id": "rack.macro_target_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"macro": {
+"type": "string"
+},
+"removed": {
+"type": "object"
+},
+"target_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"from": {
+"type": "string"
+},
+"level": {
+"type": "number"
+},
+"position": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+},
+"tap_point": {
+"enum": [
+"post_fader",
+"pre_fx",
+"pre_fader",
+"post_fader_no_gain"
+],
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"from"
+],
+"type": "object"
+},
+"description": "Receive another channel's audio inside a channel's chain: a sidechain send from 'from' (tapped at 'tap_point', post_fader when left out; an existing one is kept) and a Receiver device at slot 'position' of 'target''s chain (the end when left out) that mixes it in at 'level' (0..2, 1 when left out). The mixer refuses a cycle; PDC aligns the send to the channel's input. 'target' is a mixer channel (a track's own chain has no sidechain input). One undo step removes both.",
+"group": "chain",
+"id": "chain.receive",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target"
+],
+"type": "object"
+},
+"description": "The patcher node graph of a target's effect chain: every node with the role a patch addresses it by (\"input\", \"effect:<index>\"), its type, its ports, its own parameters and whether it is prepared; the edges in node ids and in roles; the cached topological order the audio thread walks; the output node; and whether the wiring is the DERIVED one (linear, from the effect list) or an AUTHORED patch. Read-only. `editable` reports whether an edit can land at all, with the reason when it cannot.",
+"group": "patcher",
+"id": "patcher.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"editable": {
+"type": "object"
+},
+"effect_count": {
+"maximum": 4096,
+"minimum": 0,
+"type": "integer"
+},
+"effective_wiring": {
+"type": "object"
+},
+"graph": {
+"type": "object"
+},
+"kind": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"patch_dropped": {
+"type": "boolean"
+},
+"routes_through_graph": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+},
+"target_type": {
+"type": "string"
+},
+"wiring": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"edges": {
+"type": "array"
+},
+"output": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target"
+],
+"type": "object"
+},
+"description": "Re-wire a target's effect chain: 'edges' is the whole wiring ({from, to, from_port, to_port} objects whose ends are \"input\" or \"effect:<index>\"), 'output' is the node the host block leaves through (the last effect by default), and an empty or absent edge list restores the DERIVED wiring. The new graph is built off the audio thread and published under the audio engine's model-change guard, so the edit is never concurrent with the render (include/RoutingGraph.h's threading contract) and it survives the next plugin.load - the derived rebuild re-applies it. Refused, typed, with nothing written, when the chain does not render through its graph (see patcher.get_state's `editable`), when an edge would make a cycle, or when the output cannot be reached from the input. Reversible: the previous wiring, derived or authored, is restored by control.undo.",
+"group": "patcher",
+"id": "patcher.set_wiring",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"editable": {
+"type": "object"
+},
+"effect_count": {
+"type": "number"
+},
+"effective_wiring": {
+"type": "object"
+},
+"graph": {
+"type": "object"
+},
+"kind": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"patch_dropped": {
+"type": "boolean"
+},
+"previous": {
+"type": "object"
+},
+"routes_through_graph": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+},
+"target_type": {
+"type": "string"
+},
+"wiring": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"pads": {
+"type": "array"
+}
+},
+"required": [
+"pads"
+],
+"type": "object"
+},
+"description": "Build a drum rack: 'pads' [{sample (a file), key (0..127; 36 upward when left out), name}] - each pad a sampler track playing its sample at its key, inside one folder named 'name', and each playing into a mixer channel of its own (the pad's chain, for its inserts) that sends to one bus channel, the rack's output. Answers the folder, the pad tracks, the bus and the channels. One undo step.",
+"group": "track",
+"id": "track.drum_rack",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Read a drum rack back: 'track' is its folder. Answers the folder, its name, the bus its pads send to and 'pads', each {track, name, sample (absolute path; empty when embedded), key (the trigger key: the note that plays the sample at its own pitch), channel (the pad's own chain), sends_to, playback {amp, start, end, loop_start, loop, reversed, stutter, interpolation, attack (ms), release (ms), voice_limit}, chain (the effects on the pad's channel, in order: [{id (fx-<n>), plugin, display_name, enabled}] - plugin.load / plugin.unload / plugin.bypass with 'target' = the pad's channel edit it), chain_shared (true when anything else plays through that channel - the master, another track, a send into it - so an effect there would not be the pad's alone)} - what the project saves. Writes nothing.",
+"group": "track",
+"id": "track.drum_rack_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"sample": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"sample"
+],
+"type": "object"
+},
+"description": "Add a sample pad to a drum rack: 'track' is the rack's folder, 'sample' a file, 'name' (the file's name when left out), 'key' (0..127; the next after 36 when left out). The pad is a sampler track in the folder with a channel of its own sending to the rack's bus. Answers the pad's state as track.drum_rack_get_state reads it. One undo step.",
+"group": "track",
+"id": "track.drum_rack_pad_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"sample": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Edit a drum-rack pad: 'track' is the pad, and any of 'name', 'key' (the trigger key, 0..127) and 'sample' (a file). Answers the pad's state as track.drum_rack_get_state reads it. One undo step.",
+"group": "track",
+"id": "track.drum_rack_pad_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"high_key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"high_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"layer": {
+"type": "string"
+},
+"low_key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"low_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"layer"
+],
+"type": "object"
+},
+"description": "Add a key/velocity zone to an instrument track's layer rack: notes in the key range (0..127) and velocity range (0..200) play on 'layer' (layer-<n>; layer-0 is the track's own instrument, which plays every note until it has a zone of its own). Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.layer_zone_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"zone"
+],
+"type": "object"
+},
+"description": "Drop a zone (zone-<n>) from an instrument track's layer rack. A layer left with no zone plays no note. Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.layer_zone_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"folded": {
+"type": "boolean"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Fold an effect's card on the Device panel to its header ('folded' true), or open it again; toggles when 'folded' is left out. View only - the sound does not change. Saved with the device; one undo step.",
+"group": "plugin",
+"id": "plugin.fold",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"type": "number"
+},
+"plugin": {
+"type": "string"
+},
+"seed": {
+"type": "integer"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "New settings for a device ('plugin' fx-<n> or inst on 'target'): every parameter moves towards a random value inside its own range by 'amount' (0..1, 0.5 when left out; 1 is fully random). The device's on/off switch, mix and decay stay. 'seed' repeats a result. One undo step.",
+"group": "plugin",
+"id": "plugin.randomise",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"type": "number"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Mix the two settings plugin.ab stored for an effect: every parameter set 'amount' of the way from slot A's value to slot B's (0..1, 0.5 when left out). One undo step.",
+"group": "plugin",
+"id": "plugin.blend",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Re-host ONE device: a fresh client process through the plugin's own reload path, which is what a slot that lost its client needs. Reports the state and the pid before and after. Refused when the family ships no client executable, when the plugin implements no reload, and when that client executable is in a crash loop (the count is in the refusal) - a restart never feeds a crash loop.",
+"group": "oop",
+"id": "oop.restart",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"client": {
+"type": "string"
+},
+"device": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"plugin": {
+"type": "string"
+},
+"process_id_after": {
+"type": "integer"
+},
+"process_id_before": {
+"type": "integer"
+},
+"record": {
+"type": "object"
+},
+"restarted": {
+"type": "boolean"
+},
+"state_after": {
+"type": "string"
+},
+"state_before": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"query": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"query"
+],
+"type": "object"
+},
+"description": "The parameters whose name - or the alias a user gave it - holds 'query' (any case), on 'target' (trk-<n> / ch-<n>: its instrument, its devices and, for a channel, its rack's chains) or, without one, on every track and channel: target, plugin (fx-<n> or inst), device, index, name, alias. At most 200.",
+"group": "plugin",
+"id": "plugin.param_search",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"channel",
+"key",
+"velocity"
+],
+"type": "object"
+},
+"description": "Ask which of a channel's rack zones a note falls into: the first zone, in the order it was added, whose key range and velocity range both contain (key, velocity) - the zone, and so the chain, such a note plays on. Read-only.",
+"group": "rack",
+"id": "rack.zone_resolve",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"key": {
+"type": "integer"
+},
+"matched": {
+"type": "boolean"
+},
+"velocity": {
+"type": "integer"
+},
+"zone": {
+"type": "string"
+},
+"zone_state": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 347,
+"count": 370,
 "proto": 1
 }

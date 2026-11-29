@@ -156,7 +156,10 @@ impl DeskLink {
                 }
             }
         }
-        if !self.wanted.is_empty() && self.schema_gen != Some(generation) && !self.schema_shared {
+        // W9: the Mixer tab's strip tooltips read pdc.report alone, which needs no enumeration: the
+        // catalogue is still read only once a desk panel is shown.
+        let panel = self.wanted.iter().any(|w| w.0 != "pdc.report");
+        if panel && self.schema_gen != Some(generation) && !self.schema_shared {
             // The enumerations, from the engine's catalogue (~0.9 MB) only once a panel is shown. The
             // catalogue is read once, by the generic command surface (W1), and shared: `give_schema`.
             self.schema_shared = true;

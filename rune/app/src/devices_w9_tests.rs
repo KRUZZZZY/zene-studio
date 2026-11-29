@@ -1,0 +1,367 @@
+//! W9: devices and racks, headless against the fake engine (which copies the real engine's answers
+//! and refusals, measured in the W9 probes). Every edit is made from a control (a press, a key, a
+//! pointer drag), and the view shows the engine's read after it. The real-engine versions are in
+//! `real_devices_w9_tests.rs`.
+
+use std::time::Duration;
+
+use rune::{Key, Mods};
+use serde_json::{Value, json};
+use zene_link::fake::mixer::instrument;
+use zene_link::fake::project::FProject;
+
+use crate::arrange_tests::unix::Rig;
+use crate::command::Command;
+use crate::desk::DeskCmd;
+
+/// Bass (TripleOscillator) and Keys, each on a channel of its own; Bass's channel carries an
+/// Amplifier and a BassBooster; an audio track with one clip.
+fn song() -> FProject {
+    let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
+    let mut p = FProject::with_tracks(&names, 120);
+    p.instruments.insert(p.tracks[0].id.clone(), instrument("tripleoscillator"));
+    let ch = p.tracks[0].channel.clone().unwrap();
+    p.edit("plugin.load", &json!({"target": ch, "device": "dev-10"})).unwrap();
+    p.edit("plugin.load", &json!({"target": ch, "device": "dev-11"})).unwrap();
+    let a = p.edit("track.add", &json!({"type": "sample", "name": "Drums"})).unwrap().unwrap()["id"].as_str().unwrap().to_string();
+    p.edit("clip.import_file", &json!({"path": "/fake/factory-samples/Kick Loop.wav", "track": a, "position": 0})).unwrap();
+    p.modified = false;
+    p
+}
+
+fn rig(view: &str) -> Rig {
+    let mut r = Rig::new(song());
+    r.settle();
+    r.run(Command::SelectTrack(r.track("Bass").id));
+    r.run(Command::Desk(DeskCmd::View(crate::devices_w9::VIEWS.iter().find(|v| v.0 == view).unwrap().0)));
+    r.settle();
+    r
+}
+
+fn press(r: &mut Rig, key: &str) {
+    assert!(r.rt.find(key).is_some(), "no control {key}; status {}", r.rt.state.status);
+    let k = key.to_string();
+    r.rt.update(move |_, tx| tx.focus(k, true));
+    r.frames(1);
+    r.key(Key::Text(" ".into()), Mods::default());
+    r.settle();
+}
+
+fn keyon(r: &mut Rig, key: &str, k: Key, mods: Mods) {
+    let f = key.to_string();
+    r.rt.update(move |_, tx| tx.focus(f, true));
+    r.frames(1);
+    r.key(k, mods);
+    r.settle();
+}
+
+fn get(r: &Rig, cmd: &str, args: Value) -> Value {
+    r.rt.state.engine.desk().and_then(|d| d.get(cmd, &args).cloned()).unwrap_or_default()
+}
+
+fn last(r: &Rig, cmd: &str) -> Value {
+    r.fe.requests().into_iter().rfind(|q| q["cmd"] == cmd).map(|q| q["args"].clone()).unwrap_or_default()
+}
+
+fn ch(r: &Rig) -> String {
+    crate::desk_ui::selected_channel(&r.rt.state).unwrap().1
+}
+
+fn depth(r: &Rig) -> usize {
+    r.fe.undo_depth()
+}
+
+fn clean(r: &Rig, what: &str) {
+    let v = crate::a11y_tests::violations(&r.rt, what);
+    assert!(v.is_empty(), "{what}: {v:?}");
+}
+
+#[test]
+fn the_rack_view_routes_splits_wraps_zones_and_binds_macros() {
+    let mut r = rig("rack");
+    let c = ch(&r);
+    let rack = |r: &Rig| get(r, "rack.get_state", json!({"channel": c}));
+    press(&mut r, "rk-split-mid_side");
+    assert_eq!(r.fe.count("rack.split"), 0, "one chain: refused before sending, as the Qt menu disables it");
+    assert!(r.rt.state.status.contains("add a parallel chain first"), "{}", r.rt.state.status);
+    press(&mut r, "rk-add-chain");
+    assert_eq!(rack(&r)["chain_count"], 2);
+    press(&mut r, "rk-route-1");
+    assert_eq!(rack(&r)["selected"], 1);
+    press(&mut r, "rk-route-par");
+    press(&mut r, "rk-split-bands");
+    assert_eq!(rack(&r)["split"]["mode"], "bands");
+    r.rt.update(|s, _| s.desk.rack.crossovers = rune::TextEdit::new("250 Hz, x"));
+    keyon(&mut r, "rk-crossovers", Key::Enter, Mods::default());
+    assert!(r.rt.state.status.contains("not a frequency"), "a bad crossover is refused with the reason");
+    r.rt.update(|s, _| s.desk.rack.crossovers = rune::TextEdit::new("250"));
+    keyon(&mut r, "rk-crossovers", Key::Enter, Mods::default());
+    assert_eq!(rack(&r)["split"]["crossovers"], json!([250.0]));
+    press(&mut r, "rk-wrap");
+    assert_eq!(rack(&r)["chain_count"], 3);
+    press(&mut r, "rk-rm-chain-2");
+    assert_eq!(rack(&r)["chain_count"], 2);
+    // A zone: chain 1, keys C2..B2 (36..47), velocities 0..200.
+    press(&mut r, "rk-zf-owner-1");
+    for _ in 0..3 { press(&mut r, "rk-zf-lk-uu"); }
+    for _ in 0..7 { press(&mut r, "rk-zf-hk-dd"); }
+    for _ in 0..4 { press(&mut r, "rk-zf-hk-u"); }
+    press(&mut r, "rk-zf-add");
+    assert_eq!(last(&r, "rack.zone_add"), json!({"channel": c, "chain": 1, "low_key": 36, "high_key": 47, "low_velocity": 0, "high_velocity": 200}));
+    assert_eq!(rack(&r)["zones"][0]["high_key"], 47);
+    assert!(r.rt.find("rk-keymap").is_some());
+    // An out-of-range zone goes to the engine, which refuses it in its words (the UI never clamps).
+    for _ in 0..3 { press(&mut r, "rk-zf-hv-uu"); }
+    press(&mut r, "rk-zf-add");
+    assert!(r.rt.state.status.contains("above the maximum 200"), "{}", r.rt.state.status);
+    press(&mut r, "rk-zone-rm-zone-0");
+    assert_eq!(rack(&r)["zone_count"], 0);
+    // A macro, bound to an Amplifier's Volume and unbound again (the wrap emptied the channel's own
+    // chain, so one is loaded first).
+    r.run(Command::Desk(DeskCmd::Act { cmd: "plugin.load".into(), args: json!({"target": c, "device": "dev-10"}), label: "Load".into() }));
+    r.settle();
+    press(&mut r, "rack-macro");
+    r.rt.update(|s, _| s.desk.edit = rune::TextEdit::new("Drive"));
+    let k = format!("edit-macro-new:{c}");
+    keyon(&mut r, &k, Key::Enter, Mods::default());
+    let m = rack(&r)["macros"][0]["macro"].as_str().unwrap().to_string();
+    press(&mut r, &format!("rk-bind-{m}"));
+    press(&mut r, &format!("rk-bindp-{m}-0-2"));
+    assert_eq!(rack(&r)["macros"][0]["target_count"], 1, "{}", r.rt.state.status);
+    press(&mut r, &format!("rk-unbind-{m}-0"));
+    assert_eq!(rack(&r)["macros"][0]["target_count"], 0);
+    // Receive Keys's channel here: a Receiver device on this chain and a send.
+    let keys_ch = r.rt.state.engine.mixer_view().unwrap().strip(r.track("Keys").id).unwrap().channel.clone().unwrap();
+    press(&mut r, &format!("rk-recv-{keys_ch}"));
+    assert!(r.fe.project().chains.get(&c).unwrap().iter().any(|d| d.name == "Receiver"));
+    assert!(r.reconcile().is_empty());
+    clean(&r, "rack view");
+}
+
+#[test]
+fn the_xy_pad_moves_two_macros_by_pointer_and_keys_in_one_undo_step() {
+    let mut r = rig("rack");
+    r.fe.manual_merge_clock();
+    let c = ch(&r);
+    assert!(r.rt.find("xy-pad").is_none(), "no pad without macros");
+    for n in ["X", "Y"] {
+        r.run(Command::Desk(DeskCmd::Act { cmd: "rack.macro_add".into(), args: json!({"channel": c, "name": n}), label: "Add Macro".into() }));
+        r.settle();
+    }
+    let macros = |r: &Rig| get(r, "rack.get_state", json!({"channel": c}))["macros"].clone();
+    // Keys: Right 1%, Shift+Up 10%, End = 1.
+    keyon(&mut r, "xy-pad", Key::Right, Mods::default());
+    keyon(&mut r, "xy-pad", Key::Up, Mods { shift: true, ..Mods::default() });
+    assert_eq!(last(&r, "rack.macro_set_pair")["x_value"], 0.01);
+    let m = macros(&r);
+    assert_eq!((m[0]["value"].as_f64(), m[1]["value"].as_f64()), (Some(0.01), Some(0.1)), "{}", r.rt.state.status);
+    // A pointer drag across the pad: values stream, ONE engine undo step.
+    r.fe.advance_merge_clock(Duration::from_secs(1));
+    let d0 = depth(&r);
+    let rect = r.rt.presented("xy-pad").unwrap().0;
+    let (x0, y0) = (rect[0] + 10.0, rect[1] + rect[3] - 10.0);
+    let sent0 = r.fe.count("rack.macro_set_pair");
+    r.drag((x0, y0), (rect[2] * 0.6, -rect[3] * 0.5), false);
+    r.settle();
+    assert!(r.fe.count("rack.macro_set_pair") - sent0 >= 3, "the drag streams");
+    assert_eq!(depth(&r) - d0, 1, "one undo step for the drag");
+    let m = macros(&r);
+    assert!(m[0]["value"].as_f64().unwrap() > 0.5 && m[1]["value"].as_f64().unwrap() > 0.4, "{m}");
+    assert!(r.rt.state.desk.rack.xy.is_none(), "the engine's values are shown after the drag");
+    // Both axes on one macro: rack.macro_set, X only (the engine refuses a pair of one macro).
+    let x = m[0]["macro"].as_str().unwrap().to_string();
+    press(&mut r, &format!("xy-1-{x}"));
+    keyon(&mut r, "xy-pad", Key::Home, Mods::default());
+    assert_eq!(last(&r, "rack.macro_set"), json!({"channel": c, "macro": x, "value": 0.0}));
+    clean(&r, "XY pad");
+}
+
+#[test]
+fn the_chain_canvas_draws_the_wiring_moves_devices_and_refuses_cable_edits_with_the_engines_reason() {
+    let mut r = rig("canvas");
+    let c = ch(&r);
+    assert!(r.rt.find("canvas-node-2").is_some() && r.rt.find("canvas-node-3").is_none(), "Input and two devices");
+    assert!(r.rt.find("canvas-cable-1").is_some(), "the derived wiring: two cables");
+    // A cable by pointer, then by keys: the engine says the chain is not editable; nothing is sent.
+    let from = r.at("canvas-out-0");
+    let to = r.at("canvas-node-2");
+    r.drag(from, (to.0 - from.0 - 40.0, 0.0), false);
+    assert!(r.rt.state.status.contains("cannot be changed here"), "{}", r.rt.state.status);
+    keyon(&mut r, "canvas-node-0", Key::Text("c".into()), Mods::default());
+    keyon(&mut r, "canvas-node-2", Key::Enter, Mods::default());
+    assert!(r.rt.state.status.contains("cannot be changed here"), "{}", r.rt.state.status);
+    keyon(&mut r, "canvas-cable-0", Key::Delete, Mods::default());
+    assert_eq!(r.fe.count("patcher.set_wiring"), 0, "no wiring edit is sent to a chain the engine says is not editable");
+    press(&mut r, "canvas-reset");
+    assert_eq!(last(&r, "patcher.set_wiring"), json!({"target": c}));
+    // Devices: move the BassBooster first, then remove the Amplifier.
+    let ids: Vec<String> = r.fe.project().chains.get(&c).unwrap().iter().map(|d| d.id.clone()).collect();
+    keyon(&mut r, "canvas-node-2", Key::Left, Mods::default());
+    assert_eq!(r.fe.project().chains.get(&c).unwrap()[0].id, ids[1]);
+    keyon(&mut r, "canvas-node-2", Key::Delete, Mods::default());
+    assert_eq!(r.fe.project().chains.get(&c).unwrap().len(), 1);
+    assert!(r.reconcile().is_empty());
+    clean(&r, "chain canvas");
+}
+
+#[test]
+fn device_cards_insert_before_after_move_bypass_fold_and_parallel_chains() {
+    let mut r = rig("chain");
+    let c = ch(&r);
+    let chain = |r: &Rig| r.fe.project().chains.get(&c).unwrap().iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+    let ids: Vec<String> = r.fe.project().chains.get(&c).unwrap().iter().map(|d| d.id.clone()).collect();
+    press(&mut r, &format!("card-before-{}", ids[1]));
+    press(&mut r, "cards-pick-dev-10");
+    assert_eq!(chain(&r), vec!["Amplifier", "Amplifier", "BassBooster"]);
+    assert_eq!(last(&r, "plugin.load")["position"], 1);
+    press(&mut r, &format!("card-after-{}", ids[1]));
+    r.rt.update(|s, _| s.desk.rack.find = rune::TextEdit::new("bass"));
+    r.frames(2);
+    assert!(r.rt.find("cards-pick-dev-10").is_none(), "the filter narrows the list");
+    press(&mut r, "cards-pick-dev-11");
+    assert_eq!(chain(&r), vec!["Amplifier", "Amplifier", "BassBooster", "BassBooster"]);
+    press(&mut r, &format!("card-left-{}", ids[1]));
+    assert_eq!(r.fe.project().chains.get(&c).unwrap()[1].id, ids[1]);
+    press(&mut r, &format!("card-on-{}", ids[0]));
+    assert!(!r.fe.project().chains.get(&c).unwrap()[0].enabled);
+    press(&mut r, &format!("card-fold-{}", ids[0]));
+    assert_eq!(r.fe.project().desk.devices.rackx.folded.len(), 1);
+    press(&mut r, &format!("card-rand-{}", ids[0]));
+    assert_eq!(last(&r, "plugin.randomise")["amount"], 0.25);
+    press(&mut r, &format!("card-blend-{}", ids[0]));
+    assert!(r.rt.state.status.contains("store the two settings"), "the engine's refusal: {}", r.rt.state.status);
+    press(&mut r, &format!("card-rm-{}", ids[0]));
+    assert!(!r.fe.project().chains.get(&c).unwrap().iter().any(|d| d.id == ids[0]));
+    // A parallel chain: its device count and Add.
+    r.run(Command::Desk(DeskCmd::Act { cmd: "rack.add_chain".into(), args: json!({"channel": c}), label: "Add".into() }));
+    r.settle();
+    press(&mut r, "cards-add-chain-1");
+    press(&mut r, "cards-pick-dev-10");
+    assert_eq!(last(&r, "plugin.load"), json!({"target": c, "device": "dev-10", "chain": 1}));
+    assert_eq!(get(&r, "rack.get_state", json!({"channel": c}))["chains"][1]["devices"], 1);
+    // Find Parameter lists matches; each opens its device.
+    r.rt.update(|s, _| s.desk.rack.pfind = rune::TextEdit::new("gain"));
+    keyon(&mut r, "cards-find", Key::Enter, Mods::default());
+    assert!(r.rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("cards-found-"))), "matches listed");
+    assert!(r.reconcile().is_empty());
+    clean(&r, "device cards");
+}
+
+#[test]
+fn the_drum_rack_is_built_its_pads_drawn_renamed_rekeyed_and_given_effects() {
+    let mut r = rig("drums");
+    assert!(r.rt.find("drum-new").is_some(), "Bass is no drum rack: the view offers a new one");
+    r.rt.update(|s, _| s.desk.rack.path = rune::TextEdit::new("/fake/samples/kick.wav"));
+    keyon(&mut r, "drum-path", Key::Enter, Mods::default());
+    press(&mut r, "drum-new");
+    let rack = r.fe.project().desk.devices.rackx.drums[0].clone();
+    let folder = rack.0.clone();
+    r.run(Command::SelectTrack(crate::zene_view::ui_id(&folder)));
+    r.settle();
+    assert!(r.rt.find("drum-pad-0").is_some(), "the pad grid");
+    r.rt.update(|s, _| s.desk.rack.path = rune::TextEdit::new("/fake/samples/snare.wav"));
+    keyon(&mut r, "drum-path", Key::Enter, Mods::default());
+    press(&mut r, "drum-add-pad");
+    let pads = |r: &Rig| get(r, "track.drum_rack_get_state", json!({"track": folder}))["pads"].clone();
+    assert_eq!(pads(&r)[1]["key"], 37, "the next key after the first pad");
+    press(&mut r, "drum-pad-0");
+    r.rt.update(|s, _| s.desk.rack.pad_name = rune::TextEdit::new("Boom"));
+    keyon(&mut r, "drum-name", Key::Enter, Mods::default());
+    press(&mut r, "drum-key+12");
+    assert_eq!((pads(&r)[0]["name"].as_str(), pads(&r)[0]["key"].as_i64()), (Some("Boom"), Some(48)));
+    r.rt.update(|s, _| s.proj.set_text(crate::drum_ui::FILE, "/nope/missing.wav"));
+    press(&mut r, "drum-sample");
+    assert!(r.rt.state.status.contains("no sample file"), "the engine's refusal: {}", r.rt.state.status);
+    press(&mut r, "drum-fx-add-dev-10");
+    let fx = pads(&r)[0]["chain"][0]["id"].as_str().unwrap().to_string();
+    press(&mut r, &format!("drum-fx-on-{fx}"));
+    assert_eq!(pads(&r)[0]["chain"][0]["enabled"], false);
+    press(&mut r, &format!("drum-fx-rm-{fx}"));
+    assert_eq!(pads(&r)[0]["chain"], json!([]));
+    clean(&r, "drum rack");
+}
+
+#[test]
+fn the_instrument_panel_groups_knobs_selectors_and_switches() {
+    let mut r = rig("synth");
+    let t = format!("trk-{}", r.track("Bass").id);
+    assert!(r.rt.find("synth-group-Osc 1").is_some() && r.rt.find("synth-group-Osc 2").is_some(), "grouped by the engine's names");
+    keyon(&mut r, "synth-knob-0", Key::Up, Mods::default());
+    assert_eq!(last(&r, "plugin.param_set"), json!({"target": t, "plugin": "inst", "index": 0, "value": 34.0}));
+    press(&mut r, "synth-sel-3-5");
+    assert_eq!(last(&r, "plugin.param_set")["value"], 5.0, "a wave shape is a row of the engine's values");
+    press(&mut r, "synth-switch-5");
+    assert_eq!(last(&r, "plugin.param_set")["index"], 5);
+    assert!(r.rt.find("synth-ro-6").is_some(), "a read-only value is shown, never a control");
+    // Typed: refused outside the range (never clamped), then sent.
+    keyon(&mut r, "synth-knob-1", Key::Enter, Mods::default());
+    r.rt.update(|s, _| s.plugins.edit = rune::TextEdit::new("500"));
+    keyon(&mut r, "synth-entry", Key::Enter, Mods::default());
+    assert!(r.rt.state.status.to_lowercase().contains("outside") || r.rt.state.status.contains("100"), "{}", r.rt.state.status);
+    r.rt.update(|s, _| s.plugins.edit = rune::TextEdit::new("-20"));
+    keyon(&mut r, "synth-entry", Key::Enter, Mods::default());
+    assert_eq!(last(&r, "plugin.param_set")["value"], -20.0);
+    // A knob drag streams and is one undo step.
+    r.fe.manual_merge_clock();
+    r.fe.advance_merge_clock(Duration::from_secs(1));
+    let d0 = depth(&r);
+    let k = r.at("synth-knob-4");
+    r.drag(k, (0.0, -40.0), false);
+    r.settle();
+    assert_eq!(depth(&r) - d0, 1, "one step for the drag; status {}", r.rt.state.status);
+    assert!(r.fe.project().instruments.get(&t).unwrap().params[4].value > 33.0);
+    clean(&r, "instrument panel");
+}
+
+#[test]
+fn clip_effects_add_move_bypass_and_set_parameters() {
+    let mut r = rig("clipfx");
+    let clip = r.rt.state.project.clips.iter().find(|c| matches!(c.kind, crate::model::ClipKind::Audio { .. })).unwrap().id;
+    r.rt.update(move |s, _| s.sel = crate::state::Selection::Clips(vec![clip]));
+    r.settle();
+    let cid = format!("clip-{clip}");
+    for _ in 0..2 {
+        press(&mut r, "clipfx-add");
+        press(&mut r, "cards-pick-dev-10");
+    }
+    let ids: Vec<String> = r.fe.project().chains.get(&cid).unwrap().iter().map(|d| d.id.clone()).collect();
+    assert_eq!(ids.len(), 2);
+    press(&mut r, &format!("clipfx-down-{}", ids[0]));
+    assert_eq!(r.fe.project().chains.get(&cid).unwrap()[1].id, ids[0]);
+    press(&mut r, &format!("clipfx-on-{}", ids[0]));
+    assert!(!r.fe.project().chains.get(&cid).unwrap()[1].enabled);
+    press(&mut r, &format!("clipfx-open-{}", ids[0]));
+    press(&mut r, &format!("clipfx-p-{}-2-++", ids[0]));
+    assert_eq!(last(&r, "plugin.param_set")["index"], 2);
+    assert!((r.fe.project().chains.get(&cid).unwrap()[1].params[2].value - 101.0).abs() < 1e-6, "Volume up ten steps of 0.1");
+    press(&mut r, &format!("clipfx-rm-{}", ids[1]));
+    assert_eq!(r.fe.project().chains.get(&cid).unwrap().len(), 1);
+    clean(&r, "clip effects");
+}
+
+#[test]
+fn layer_zones_menu_views_and_the_strip_latency_read() {
+    let mut r = rig("instrument");
+    let t = format!("trk-{}", r.track("Bass").id);
+    for _ in 0..4 { press(&mut r, "ins-zf-lk-uu"); }
+    press(&mut r, "ins-zf-add");
+    assert_eq!(last(&r, "rack.layer_zone_add"), json!({"target": t, "layer": "layer-0", "low_key": 48, "high_key": 127, "low_velocity": 0, "high_velocity": 200}));
+    assert_eq!(get(&r, "rack.layers", json!({"target": t}))["zones"][0]["low_key"], 48);
+    press(&mut r, "ins-zone-rm-zone-0");
+    assert_eq!(get(&r, "rack.layers", json!({"target": t}))["zones"], json!([]));
+    clean(&r, "layer zones");
+    // Every wave-3 view is in the View menu (and the palette), and the Clip menu has Clip Effects.
+    for (id, view) in [("view.device_chain", "chain"), ("view.rack", "rack"), ("view.chain_canvas", "canvas"), ("view.drum_rack", "drums"), ("view.instrument_panel", "synth"), ("view.clip_effects", "clipfx"), ("clip.effects", "clipfx")] {
+        let a = crate::command::ACTIONS.iter().find(|a| a.id == id).unwrap();
+        r.run(a.command.clone());
+        r.settle();
+        assert_eq!((r.rt.state.desk.choice("devices-view"), r.rt.state.show_dock), (Some(view), true));
+    }
+    // The Mixer tab reads pdc.report once for the strips' tooltips.
+    r.run(Command::ShowMixer);
+    r.settle();
+    assert!(r.fe.count("pdc.report") >= 1);
+    let bass = r.track("Bass").id;
+    let help = r.rt.elements().iter().find(|e| e.key.as_deref() == Some(&format!("strip-{bass}"))).and_then(|e| e.help.clone());
+    assert_eq!(help.as_deref(), Some("Bass"), "no latency: the name alone, as the Qt strip");
+}

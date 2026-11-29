@@ -89,6 +89,22 @@ mod unix {
         }
     }
 
+    /// W9: every view of the Devices panel (the wave-3 ones included) at the minimum window.
+    #[test]
+    fn every_devices_view_fits_the_minimum_window_at_every_size() {
+        let mut r = rig();
+        let bass = r.rt.state.project.tracks[0].id;
+        r.run(Command::SelectTrack(bass));
+        for z in TEXT_SIZES {
+            look(&mut r, ThemeChoice::HighContrast, *z);
+            for (v, _) in crate::devices_w9::VIEWS {
+                r.run(Command::Desk(crate::desk::DeskCmd::View(v)));
+                r.settle();
+                inside(&r, *z, &format!("Devices {v}"));
+            }
+        }
+    }
+
     #[test]
     fn every_modal_fits_the_minimum_window_at_every_size() {
         let mut r = rig();

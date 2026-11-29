@@ -23,7 +23,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W6: the Preferences window's engine pages go through this one read/act link too.
     "settings", "audio", "app", "crash", "telemetry", "safestart", "feedback",
     // W8: the mixer console's view options, meters and plug-in hosting.
-    "window", "meter", "oop"];
+    "window", "meter", "oop",
+    // W9: the chain canvas's wiring.
+    "patcher"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).
@@ -47,6 +49,8 @@ pub enum DeskCmd {
     Show(bool),
     /// Say why a button does nothing (a value at the edge of the engine's range).
     Say(String),
+    /// W9: show the Devices panel on one of its views (`devices_w9::VIEWS`).
+    View(&'static str),
 }
 
 /// What the UI keeps for the desk panels: typing and choices only.
@@ -59,6 +63,8 @@ pub struct DeskUi {
     pub choices: Vec<(String, String)>,
     /// W8: the Devices panel's Instrument view (`instrument_ui.rs`).
     pub instr: crate::instrument_ui::InstrUi,
+    /// W9: the Rack, Canvas, Drums, Synth and Clip FX views (`rack_ui.rs`).
+    pub rack: crate::rack_ui::RackUi,
 }
 
 impl DeskUi {
@@ -184,6 +190,7 @@ pub fn parse(id: &str, rest: &str) -> Result<DeskCmd, String> {
             DeskCmd::Act { cmd: first.to_string(), args, label: if label.is_empty() { title(first) } else { label.to_string() } }
         }
         "desk.show" => DeskCmd::Show(first == "devices"),
+        "desk.view" => DeskCmd::View(crate::devices_w9::VIEWS.iter().find(|v| v.0 == first).map(|v| v.0).ok_or_else(|| format!("desk.view: no Devices view '{first}'"))?),
         "desk.edit" => DeskCmd::Edit(Some((first.to_string(), tail.trim().to_string()))),
         "desk.submit" => DeskCmd::Submit(first.to_string()),
         "desk.choose" => DeskCmd::Choose { slot: first.to_string(), value: tail.trim().to_string() },

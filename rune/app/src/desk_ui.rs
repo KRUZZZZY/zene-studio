@@ -79,7 +79,10 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             }
             w
         }
+        // W9: the strips' tooltips say each channel's delay compensation (the Qt strip tooltip).
+        DockTab::Mixer => vec![("pdc.report".to_string(), json!({}))],
         DockTab::Devices if s.desk.choice("devices-view") == Some("instrument") => crate::instrument_ui::wants(s),
+        DockTab::Devices if crate::devices_w9::wants(s).is_some() => crate::devices_w9::wants(s).unwrap_or_default(),
         DockTab::Devices => crate::devices_ui::wants(s, ch),
         _ => Vec::new(),
     }
@@ -123,7 +126,7 @@ pub fn view(s: &App, t: &Theme) -> El {
 
 /// The panel's view chooser: one Tab stop, a radio group of the views.
 pub fn views(t: &Theme, slot: &str, on: &str, list: &[(&str, &str)]) -> El {
-    let mut c = col().key(format!("{slot}-chooser")).role("radiogroup").label("Panel view").w(96.0).h_full().padding(6.0).gap(4.0).fill(t.panel);
+    let mut c = col().key(format!("{slot}-chooser")).role("radiogroup").label("Panel view").w(96.0).h_full().min_h(0.0).padding(6.0).gap(4.0).fill(t.panel).scroll(rune::ScrollSpec { stick_bottom: false });
     for (id, name) in list {
         c = c.child(chip(t, format!("{slot}-{id}"), name, format!("Show {name}"), on == *id, Command::Desk(DeskCmd::Choose { slot: slot.to_string(), value: id.to_string() })));
     }

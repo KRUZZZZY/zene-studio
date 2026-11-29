@@ -85,7 +85,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "oop.get_state" => Ok(json!({"chains": p.tracks.iter().filter(|t| t.kind == "instrument").map(|t| json!({"id": t.id, "count": 0, "devices": [], "instrument": {"device": "inst", "hosting": {"can_choose_mode": false, "state": "in-process", "family": {"reason": "'tripleoscillator' is not in this build's out-of-process family table and ships no client executable, so an instance of it runs in this process"}}}})).collect::<Vec<_>>()})),
         "rack.layers" => {
             let t = a["target"].as_str().unwrap_or("");
-            Ok(json!({"target": t, "layers": layers(p, t), "layer_count": x.layers.get(t).map_or(0, |l| l.iter().filter(|y| y["id"] != "layer-0").count()), "max_layers": 8, "zones": []}))
+            Ok(json!({"target": t, "layers": layers(p, t), "layer_count": x.layers.get(t).map_or(0, |l| l.iter().filter(|y| y["id"] != "layer-0").count()), "max_layers": 8, "zones": super::racks::layer_zones(p, t)}))
         }
         "controller.surface_state" => Ok(json!({"count": x.maps.len(), "controls": x.maps.iter().map(|(t, par, cc)| json!({"control": format!("{t}>>{par}"), "controller": cc, "channel": 1})).collect::<Vec<_>>()})),
         _ => return None,

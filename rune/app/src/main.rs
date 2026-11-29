@@ -18,6 +18,15 @@ mod crossfade;
 mod nav_tools;
 mod mixer_extra;
 mod instrument_ui;
+// W9 (wave 3): devices and racks.
+mod rack_ui;
+mod xy_pad;
+mod patcher_ui;
+mod cards_ui;
+mod drum_ui;
+mod synth_ui;
+mod clipfx_ui;
+mod devices_w9;
 mod art;
 mod brand;
 mod browser;
@@ -242,6 +251,10 @@ mod real_launcher_w8_tests;
 mod real_arrange_w8_tests;
 #[cfg(all(test, unix))]
 mod real_mixer_w8_tests;
+#[cfg(all(test, unix))]
+mod devices_w9_tests;
+#[cfg(all(test, unix))]
+mod real_devices_w9_tests;
 
 use std::time::Duration;
 

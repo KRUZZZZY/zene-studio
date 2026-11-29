@@ -36,6 +36,8 @@ pub struct FDevices {
     /// Per channel: (extra chains' device counts, selected, macros (id, name, value)).
     pub racks: Vec<(String, Vec<usize>, i64, Vec<(String, String, f64)>)>,
     pub next_macro: u64,
+    /// W9: zones, split, macro targets, layer zones and drum racks (`racks.rs`).
+    pub rackx: super::racks::FRacks,
 }
 
 fn s(a: &Value, k: &str) -> String {
@@ -78,10 +80,15 @@ fn rack_json(p: &FProject, ch: &str) -> Value {
     let mut chains = vec![json!({"chain": 0, "devices": own})];
     chains.extend(extra.iter().enumerate().map(|(i, n)| json!({"chain": i + 1, "devices": n})));
     let macros: Vec<Value> = r.map(|r| r.3.iter().map(|m| json!({"macro": m.0, "name": m.1, "value": m.2, "target_count": 0, "targets": []})).collect()).unwrap_or_default();
-    json!({"channel": ch, "chain_count": chains.len(), "chains": chains, "selected": r.map_or(-1, |r| r.2), "macro_count": macros.len(), "macros": macros, "zone_count": 0, "zones": []})
+    let mut v = json!({"channel": ch, "chain_count": chains.len(), "chains": chains, "selected": r.map_or(-1, |r| r.2), "macro_count": macros.len(), "macros": macros, "zone_count": 0, "zones": []});
+    super::racks::extend(p, ch, &mut v);
+    v
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::racks::read(p, cmd, a) {
+        return Some(r);
+    }
     let d = &p.desk.devices;
     Some(Ok(match cmd {
         "plugin.preset_list" => match device(p, a) {
@@ -120,6 +127,9 @@ pub fn interface(cmd: &str, a: &Value) -> Option<Reply> {
 }
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::racks::edit(p, cmd, a) {
+        return Some(r);
+    }
     Some(match cmd {
         "plugin.preset_save" => device(p, a).map(|dev| (dev.plugin.clone(), values(dev))).map(|(k, v)| {
             let n = s(a, "name");
