@@ -71,7 +71,18 @@ None.
 
 ## Self-check
 
-(filled after `submit_check.py`; see the end of this file)
+- Red with the fix reverted / green with it: not applicable, no product file changed (FALSE-POSITIVE); the test is a
+  guard that passes on the unmodified code (`test-7.log` EXIT=0). Without the shell shown it fails (`test-2.log`
+  EXIT=8), which is a test-environment condition, not a fix.
+- Deterministic: no sleeps or timing; it waits only through `QTest::qWaitForWindowExposed/Active` and
+  `QTRY_VERIFY`, the prompt is the injected `setNoteTransformPrompt` answer (0.5), selection is set directly.
+  The jitter is random, but the test asserts only that some velocity moved and that all return to 100.
+- Cause/siblings: no product change. Siblings checked: `PianoRoll::keyReleaseEvent` (repaint only), the new
+  NoteEditor's ShortcutOverride filter (does not claim Undo), `PanelShortcuts` router (only acts inside shell panels
+  with a bound key), `MainWindow::undo` (same journal as `control.undo`).
+- Collateral damage: none, no product or save-format change; only test registration files changed.
+- Contract: `src/gui/MainWindow.cpp:398-408,1674-1677` and `src/gui/editors/PianoRoll.cpp:1593-1600` (see Verdict).
+- Gate: `gate-2.log` EXIT=0, RESULT: PASS (after the commit; `gate-1.log` EXIT=1 was the untracked test file).
 
 Delegation: Haiku built and ran the test and the gate twice (the first call hit the configure guard and reported it
 without working around it; the second built, ran PianoRollUndoKeyTest and NoteTransformActionsTest, and ran
