@@ -269,6 +269,7 @@ SET(LMMS_SRCS
 	gui/MidiControllerMenu.cpp
 	gui/ChainPresetMenu.cpp
 	gui/ChannelPickDialog.cpp
+	gui/BrowserSearchRow.cpp
 	gui/BrowserSearchView.cpp
 	gui/BrowserSearchViewMedia.cpp
 	gui/BrowserResults.cpp
