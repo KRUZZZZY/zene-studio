@@ -253,8 +253,16 @@ On `bugs/qwen-new-p10-522`, oldest first:
   (`git show --stat 73bb452fcb`: 4 files, 399 insertions, 3 deletions; the three
   deletions are two lines of the test file's own leading comment and the old
   `llround` line)
-- `cluster new-p10-522: answer submit_check in the report` - this Self-check
-  section and the evidence citations only; no product code
+- `409d4c8dd0` `cluster new-p10-522: answer submit_check in the report` - this
+  Self-check section and the evidence citations only; no product code
+- `f02457bb2b` `cluster new-p10-522: cite the final submit_check run in the
+  report` - the gates table's `submit_check` row and this section's opener; no
+  product code
+- the last commit, `cluster new-p10-522: list the report-only commits`; no
+  product code
+
+`git diff --stat 73bb452fcb HEAD -- src tests` is empty apart from this report's
+own follow-up edits, and `git status --porcelain` is empty.
 
 
 ## Self-check
