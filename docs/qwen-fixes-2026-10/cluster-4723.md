@@ -98,39 +98,55 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/4723.r1/logs/`.
 
 ## Self-check
 
-1. **The regression test FAILS with your product change reverted and PASSES with it.** There
-   is no product change in this commit to revert; the guard was disabled at `:310` instead.
-   RED `test-2-red-guard-removed.log` EXIT=8 (five rows fail at
-   `ControlChainPresetTest.cpp:425`), GREEN `test-3-green-restored.log` EXIT=0. The same test
-   passes on the untouched tree (`test-1-green-baseline.log`, EXIT=0).
-2. **The test is deterministic.** It has no clock, sleep, thread or audio engine. Its seam is
-   the document itself: a fixed `QDomDocument` built from `controlChainPresetDocument`, one
-   attribute rewritten (`value: "2"`), written to
-   `ConfigManager`'s user preset dir, then read back synchronously and removed
-   (`ControlChainPresetTest.cpp:413-425`). The outcome is a pure function of the file bytes.
-3. **The fix is at the cause and complete.** The cause is the reader ignoring `devices`; the
-   guard sits in the single reader (`:310`), and every caller reaches it through
+The five ASKs `submit_check.py 4723` prints (`submit-1.log`, EXIT=0, `RESULT: PASS`), quoted and
+answered:
+
+1. ASK: *"The regression test FAILS with your product change reverted and PASSES with it (exit
+   codes)."* There is no product change in this commit to revert, so the guard itself was
+   disabled at `:310` (`if (false && !checkDeclaredDeviceCount(...))`, `git diff --stat` 1
+   insertion / 1 deletion). RED `test-2-red-guard-removed.log` EXIT=8, five rows fail at
+   `ControlChainPresetTest.cpp:425`; GREEN `test-3-green-restored.log` EXIT=0 after the line
+   was restored (`git diff --stat` empty). The same test also passes on the untouched tree
+   (`test-1-green-baseline.log`, EXIT=0).
+2. ASK: *"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or
+   injected values it uses)."* It has no clock, sleep, thread, socket or audio engine. The seam
+   is the document itself: a fixed `QDomDocument` built by `controlChainPresetDocument`, one
+   attribute injected (`setAttribute("devices", "2")` at `ControlChainPresetTest.cpp:417`),
+   written to the user preset dir, read back synchronously and removed (`:413-425`). The result
+   is a pure function of those bytes.
+3. ASK: *"The fix is at the cause and complete: every caller and sibling of what you changed
+   was checked and stays consistent."* The cause is the reader ignoring `devices`; the guard
+   sits in the single reader (`:310`), and all four call sites reach it through
    `controlReadChainPreset` (`ControlCommandsChain.cpp:97,225`,
-   `ControlCommandsChainEdit.cpp:79,265`). The siblings were checked: the writer's count is
+   `ControlCommandsChainEdit.cpp:79,265`). Siblings checked: the writer's count is
    `devices.size()` at `:264`, and the devices it writes are validated by
    `controlChainPresetIdentity` in `captureDevices` (`ControlCommandsChain.cpp:112-113`)
-   before the document is built, so a preset this build saves always satisfies the guard.
-   `chain.rename` re-reads the renamed file through the same reader (`:265`), so it inherits
-   the check. Nothing was changed, so nothing else can have drifted.
-4. **No collateral damage.** No product file is touched by this commit (`git diff` empty).
-   Every preset this build writes declares exactly the number of `<device>` elements it
-   contains, and empty presets (`devices="0"`) remain valid
-   (`aVersionlessEmptyPresetCannotClearAChain`). No limit or check was added, so no other
-   caller can newly exceed one.
-5. **ALREADY-FIXED evidence.** `src/core/ControlChainPresetSupport.cpp:89-113` (the guard),
-   `:310` (its call in `controlReadChainPreset`), `:264` (the writer's attribute),
+   before the document is built, so a preset this build saves always satisfies the guard;
+   `chain.rename` re-reads the renamed file through the same reader (`:265`) and inherits the
+   check. This job changed no product code, so nothing else can have drifted.
+4. ASK: *"No collateral damage: old projects and saved data still load as before, and any limit
+   or check you added does not hit other callers that legitimately exceed it."* No product file
+   is touched by this commit (`git diff` empty). Every preset this build writes declares
+   exactly the number of `<device>` elements it contains, and empty presets (`devices="0"`)
+   remain valid (`aVersionlessEmptyPresetCannotClearAChain`, `:466-486`, PASS in
+   `test-1-green-baseline.log`). No limit or check was added, so no other caller can newly
+   exceed one.
+5. ASK: *"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the
+   intended contract that shows it."* `src/core/ControlChainPresetSupport.cpp:89-113` (the
+   guard), `:310` (its call in `controlReadChainPreset`), `:264` (the writer's attribute),
    `tests/src/core/ControlChainPresetTest.cpp:400-427` (the regression),
    `docs/bunny-fixes-2026-10-05/presets/takeover.md:60` (the earlier recorded closure), and
-   `git merge-base --is-ancestor 9c7a95196e HEAD` / `09ca261883 HEAD` exit 0.
-6. **No audio-thread, undo or command work was added.** The diff contains no product code, so
-   no allocation, lock, wait or log was added anywhere, no undo step was introduced (undo
-   stays one step per `chain.*` command), and `tools/mcp-zene-control/zene_control/commands_snapshot.json`
-   is unchanged - the ControlCommandsSnapshot canary is untouched.
+   `git merge-base --is-ancestor 9c7a95196e HEAD` / `09ca261883 HEAD`, both EXIT=0.
+
+Additional checks beyond the ASKs:
+
+- **Audio thread, undo and commands.** The diff contains no product code, so no allocation,
+  lock, wait or log was added anywhere; no undo step was introduced (`chain.*` commands keep
+  their one recorded step); `tools/mcp-zene-control/zene_control/commands_snapshot.json` is
+  unchanged, so the ControlCommandsSnapshot canary is untouched.
+- **Family tests.** `ControlChainPresetTest` and `ChainPresetMenuTest` pass together
+  (`test-5-family-production.log`, EXIT=0). `ControlChainPresets` fails on this machine for a
+  missing LADSPA host plugin - see Other findings.
 
 ## Other findings
 
