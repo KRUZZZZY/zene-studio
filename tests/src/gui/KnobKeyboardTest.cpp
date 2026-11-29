@@ -44,7 +44,6 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
-#include <QPainter>
 #include <QProcess>
 #include <QStringList>
 #include <QPixmap>
@@ -954,7 +953,7 @@ private slots:
 	}
 
 	//! Dragging a real fader in a popped-out window reads its value out, changing with the drag, in the float that
-	//! stacks above that window. With ZENE_TEXTFLOAT_SHOT_DIR set, the window with its readout is written there.
+	//! stacks above that window.
 	void aFaderDragReadsOutAboveItsOwnWindow()
 	{
 		FloatModel level(0.5f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Level"));
@@ -972,7 +971,6 @@ private slots:
 
 		QTest::mouseMove(fader, QPoint(10, 30));
 		QVERIFY(readoutText(readout) != atFirst);
-		writeShot(popOut, readout);
 
 		QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 30));
 		QVERIFY(!readout->isVisible());
@@ -990,18 +988,6 @@ private:
 	}
 
 	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
-
-	//! The window as the user sees it: the window's own pixels with the readout drawn where it sits on screen.
-	static void writeShot(QWidget& window, SimpleTextFloat* readout)
-	{
-		const QString dir = qEnvironmentVariable("ZENE_TEXTFLOAT_SHOT_DIR");
-		if (dir.isEmpty()) { return; }
-		QPixmap shot = window.grab();
-		QPainter painter(&shot);
-		painter.drawPixmap(readout->pos() - window.mapToGlobal(QPoint(0, 0)), readout->grab());
-		painter.end();
-		QVERIFY(shot.save(dir + QStringLiteral("/fader-drag-readout.png"), "PNG"));
-	}
 };
 
 QTEST_MAIN(KnobKeyboardTest)
