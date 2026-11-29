@@ -5,7 +5,7 @@ FIXED
 ## The defect (REAL)
 
 `RemotePlugin::toggleUI()` sent `IdToggleUI` and touched nothing else
-(`include/RemotePlugin.h:214-222` before this change):
+(`include/RemotePlugin.h:210-215` at the branch base `34b5e30a2`):
 
 ```cpp
 virtual void toggleUI()
@@ -39,7 +39,7 @@ leaves the cache alone makes the documented value false.
 
 ## The fix
 
-`include/RemotePlugin.h:210-222` — `toggleUI()` now flips the value it last knew, inside the same lock
+`include/RemotePlugin.h:210-221` — `toggleUI()` now flips the value it last knew, inside the same lock
 it sends under:
 
 ```cpp
@@ -161,8 +161,8 @@ No skip, no `QEXPECT_FAIL`, no timing: both tests use the deterministic stand-in
    `VestigeMidiHandoffTest` and `PluginPortsMigrationTest` were rebuilt and run after the header change.
    There is no new control command, no new undo step, and nothing new on the audio thread (item 3).
 5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not claimed: the verdict is `FIXED`, and the pre-fix
-   code is quoted above (`include/RemotePlugin.h:210-215` at the branch base `34b5e30a2`, which the
-   RED runs exercise).
+   code is quoted above (`include/RemotePlugin.h:210-215` at the branch base `34b5e30a2`, verified with
+   `git show HEAD~1:include/RemotePlugin.h`), and the RED runs exercise exactly that code.
 
 ## Other findings (not fixed here)
 
