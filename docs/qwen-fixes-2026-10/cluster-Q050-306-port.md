@@ -139,7 +139,8 @@ FAIL!  : HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate() Compared 
 Totals: 42 passed, 1 failed, 0 skipped
 ```
 
-Gate table (`gates-1.log`), unpiped exit 0:
+Gate table, final tree (`gates-3.log`), unpiped exit 0 - the same eight rows passed in
+`gates-1.log` as well; `gates-2.log` is the run the registration commit fixes (see below):
 
 ```
 feature-check kads-Q050-306-port (base 34b5e30a2, 13 changed files; logs in .../build/feature-check)
@@ -159,7 +160,8 @@ Registration: `tests/src/core/FixedRateAudioDevice.h` (new fork test support) en
 `tests/all-sources.txt` in the same sorted position (both manifests must reproduce: the first
 attempt appended it at the end and the fork-sources gate refused it - `gates-2.log`, both
 manifest rows FAIL; corrected and re-run, `fork-gate-3.log` PASS, `all-sources-1.log` REPRODUCES,
-`gates-3.log` all PASS). `include/Mixer.h` and `src/core/Mixer.cpp` are inherited files, so their
+`gates-3.log` all PASS; the two manifest gates on their own: `fork-gate-3.log` exit 0,
+`all-sources-1.log` exit 0). `include/Mixer.h` and `src/core/Mixer.cpp` are inherited files, so their
 two changes are appended to `tests/upstream-modifications.txt` with a reason. All three lists end
 with a newline. The other changed files were already registered as fork sources.
 
