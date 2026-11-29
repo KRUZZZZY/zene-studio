@@ -220,7 +220,7 @@ is a load through a null `this` (`mov (%rdi),%rax`, "accessing address
 | gate | command | log | EXIT |
 |---|---|---|---|
 | feature_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 |
-| submit_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-522` | `submit-check-1.log`, `submit-check-2.log`, `submit-check-3.log` | 0, 0 and 0; each ends `RESULT: PASS - submit` |
+| submit_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-522` | `submit-check-1.log` .. `submit-check-4.log` | 0 on every run; each ends `RESULT: PASS - submit` |
 
 Table as printed:
 
@@ -271,8 +271,8 @@ the fix commit), and `git status --porcelain` is empty.
 ## Self-check
 
 `submit_check.py <worktree> new-p10-522` printed `RESULT: PASS - submit` on
-every run made this session (`logs/submit-check-1.log`, `-2.log`, `-3.log`, all
-`EXIT=0`; the later runs are after this section was written) and asked five
+every run made this session (`logs/submit-check-1.log` .. `submit-check-4.log`,
+all `EXIT=0`; the later runs are after this section was written) and asked five
 questions. Answers, in the order it asked them:
 
 1. **The regression test fails with the product change reverted and passes with
