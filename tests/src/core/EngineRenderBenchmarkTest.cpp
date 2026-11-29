@@ -155,6 +155,8 @@ private slots:
 		curve->putValue(loopEnd, 1.0f, false);
 		QVERIFY2(curve->sampleAccurate(), "a Linear clip is not sample-accurate by default (R1.2)");
 		song->stop();
+		// Stop can keep the previous position; measure the start of the ramp explicitly.
+		song->setPlayPos(0, Song::PlayMode::Song);
 		song->playSong();
 		// The fader starts at 0.2: the automated session must be audibly quieter at its start.
 		const float automatedPeak = periodPeak();
