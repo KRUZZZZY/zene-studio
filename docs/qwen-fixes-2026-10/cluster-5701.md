@@ -65,7 +65,11 @@ The 4b proof ran in the build tree whose build order was: the reverse run's firs
 concurrently with the revert and was rerun after it; the rerun is the one recorded.
 
 ## Self-check
-(see below)
+- Fails reverted, passes with the fix: reverted tree ctest EXIT=8 (aTruncatedFileIsRefusedNotMeasured mono and stereo fail at MeterMeasureFileShortReadTest.cpp:121, log test-rev.log); fixed tree EXIT=0 (test-reapply.log). The test only calls `control::meterMeasureFile`, which exists on the base, so the red run built and failed on its assertion.
+- Deterministic: the fixture is a FLAC from a fixed LCG (seed 12345) cut to half its byte length with QFile::resize; no clock, sleep, thread or race, and the temp dir is a QTemporaryDir.
+- Complete: one read loop serves the stereo and the mono/wide path, so both are fixed (two test rows). Callers: ControlCommandsMeter.cpp:263 passes the result through unchanged; RenderQueue.cpp:222 already maps a not-ok result to `loudness_error`. ControlMeterCommands, ControlRealtimeExport, RealtimeExportMenuTest, LufsMeterTest, MeterTapTest all pass (test-family-green.log, 11/11).
+- No collateral damage: a complete file takes the same path and returns the same payload (intact rows plus ControlMeterCommands pass); no stored data or project format is read here; nothing is added to the command registry, no limit is introduced.
+- Verdict is FIXED, not ALREADY-FIXED/FALSE-POSITIVE: not applicable.
 
 ## Other findings
 - None outside this finding.
