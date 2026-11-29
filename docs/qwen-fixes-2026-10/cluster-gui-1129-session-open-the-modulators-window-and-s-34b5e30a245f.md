@@ -97,6 +97,10 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-open-the-mod
 - **Verdict evidence** (the ASK for ALREADY-FIXED/FALSE-POSITIVE does not apply): the verdict is REAL and the
   citations are in the section above — `src/gui/ModulatorPanel.cpp:259` (pre-fix last layout row),
   `include/ModulatorPanel.h:49`, `src/gui/ControlCommandsShell.cpp:331-335`.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  gui-1129-session-open-the-modulators-window-and-s-34b5e30a245f` → **exit 0**, `RESULT: PASS - submit`
+  with every mechanical row PASS (commits on the branch, working tree clean, report, tests changed, gates)
+  and these five ASK items answered above (`L/submit-check-01.log`).
 
 ## Other findings (not fixed here)
 
