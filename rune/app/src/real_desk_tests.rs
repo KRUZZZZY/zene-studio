@@ -20,7 +20,7 @@
 //!
 //! Evidence: `$ZENE_ENGINE_EVIDENCE/real-desk/` (`metrics.json`, protocol logs).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rune::{Env, Runtime};
@@ -264,6 +264,7 @@ fn real_engine_desk_routing_groups_and_device_tools() {
     m["requests_sent_by_desk"] = json!(r.link().desk.sent);
     std::fs::write(ev.join("metrics.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
     eprintln!("real-desk: {}", serde_json::to_string(&m).unwrap());
-    let _ = r.link().stop_if_clean();
-    let _ = Path::new("");
+    // Leave no engine behind: the session has unsaved edits, so it is discarded explicitly.
+    let out = r.link().exit(zene_link::ExitChoice::Discard);
+    assert!(out.is_ok(), "the engine stopped: {out:?}");
 }
