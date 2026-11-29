@@ -22,6 +22,7 @@
 #include <ableton/discovery/NetworkByteStreamSerializable.hpp>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace ableton
 {
@@ -33,7 +34,7 @@ struct Beats
   Beats() = default;
 
   explicit Beats(const double beats)
-    : mValue(std::llround(beats * 1e6))
+    : mValue(microBeatsFromFloating(beats))
   {
   }
 
@@ -106,6 +107,36 @@ struct Beats
   }
 
 private:
+  // Convert a floating-point beat count to integer microbeats. std::llround's
+  // result is unspecified when its argument is NaN or outside long long's
+  // range, so such input saturates here instead of storing that value: NaN
+  // becomes 0, and +/-inf and out-of-range magnitudes saturate to
+  // +/-kMaxMicroBeats. Every value that fits keeps exactly llround's result.
+  // The saturation is symmetric so that -beats and abs(beats) of a clamped
+  // value stay inside int64_t too.
+  //
+  // Zene local patch (cluster new-p10-522).
+  static std::int64_t microBeatsFromFloating(const double beats)
+  {
+    // 2^63: the first double above int64_t's maximum, and exactly -2^63.
+    constexpr double kInt64Bound = 9223372036854775808.0;
+    constexpr std::int64_t kMaxMicroBeats = (std::numeric_limits<std::int64_t>::max)();
+    const double microBeats = beats * 1e6;
+    if (std::isnan(microBeats))
+    {
+      return 0;
+    }
+    if (microBeats >= kInt64Bound)
+    {
+      return kMaxMicroBeats;
+    }
+    if (microBeats <= -kInt64Bound)
+    {
+      return -kMaxMicroBeats;
+    }
+    return std::llround(microBeats);
+  }
+
   std::int64_t mValue = 0;
 };
 
