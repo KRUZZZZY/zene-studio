@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 #include <QJsonArray>
@@ -140,10 +141,22 @@ ControlResult speed(const QJsonObject& args)
 	}
 	const ClipEdits before = clip->clipEdits();
 	ClipEdits after = before;
+	const tick_t length = clip->length().getTicks();
 	after.speedFrom = std::clamp(args.value(QStringLiteral("from")).toInt(after.speedFrom), 25, 400);
 	after.speedTo = std::clamp(args.value(QStringLiteral("to")).toInt(args.contains(QStringLiteral("from")) ? after.speedFrom : after.speedTo), 25, 400);
-	after.speedInTicks = std::clamp(args.value(QStringLiteral("fade_in")).toInt(after.speedInTicks), 0, clip->length().getTicks());
-	after.speedOutTicks = std::clamp(args.value(QStringLiteral("fade_out")).toInt(after.speedOutTicks), 0, clip->length().getTicks());
+	after.speedInTicks = std::clamp(args.value(QStringLiteral("fade_in")).toInt(after.speedInTicks), 0, length);
+	after.speedOutTicks = std::clamp(args.value(QStringLiteral("fade_out")).toInt(after.speedOutTicks), 0, length);
+	// The tape start and the tape stop are the clip's two speed ramps: each may be as long as the clip, but the pair
+	// has to fit inside it. Two ramps that overlap leave the clip no stretch playing at the speed asked for and make
+	// its envelope ambiguous - the refusal the gain fades make for the same shape (checkFadesFit), not a clamp (I4).
+	// A pair already stored by a project written before this check is left alone unless the caller sets a fade.
+	const bool setsFade = args.contains(QStringLiteral("fade_in")) || args.contains(QStringLiteral("fade_out"));
+	if (setsFade && static_cast<std::int64_t>(after.speedInTicks) + after.speedOutTicks > length)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("fade_in (%1) + fade_out (%2) do not fit the clip's length (%3 ticks): the tape start and the "
+				"tape stop would overlap. Shorten them.").arg(after.speedInTicks).arg(after.speedOutTicks).arg(length));
+	}
 	if (after.speedFrom != before.speedFrom || after.speedTo != before.speedTo || after.speedInTicks != before.speedInTicks ||
 		after.speedOutTicks != before.speedOutTicks)
 	{

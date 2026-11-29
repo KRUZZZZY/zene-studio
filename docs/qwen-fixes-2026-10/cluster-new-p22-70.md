@@ -1,0 +1,161 @@
+FIXED
+
+# Cluster new-p22-70 — clip speed fades can overlap
+
+`clip.speed` clamped `fade_in` and `fade_out` (the tape start and the tape stop) each to
+`0..length` on its own and never compared the pair, so a caller could store a pair whose sum
+exceeds the clip's length. The handler now refuses that pair (`invalid_args`), which is the
+rule its gain-fade sibling already applies; accepted inputs are unchanged.
+
+## Decision: REAL
+
+Pre-fix code, at the parent commit `34b5e30a2` (`git show 34b5e30a2:src/core/ControlCommandsSampleTools.cpp`),
+lines 145-146; the same two clamps are now 147-148 with the new check at 149-159:
+
+- `src/core/ControlCommandsSampleTools.cpp:145-146` (pre-fix) — `speedInTicks` and `speedOutTicks`
+  were `std::clamp(..., 0, clip->length().getTicks())` independently, and nothing between them and
+  `clip->setClipEdits(after)` compared their sum.
+- What the overlap does: `src/core/SamplePlayHandle.cpp:306-307` clamps each ramp to the clip's
+  frames separately, and `src/core/ClipEdits.cpp:158-167` (`clipSpeedAt`) multiplies BOTH ramps
+  into the rate. With the ramps overlapping the clip never reaches the requested speed anywhere
+  and the product dips to the `1/32` floor, while `include/ClipEdits.h:144-147` documents the
+  envelope as "rises from nothing over the first `speedInTicks` … falls to nothing over the last
+  `speedOutTicks`" — a shape an overlapping pair cannot have.
+- The intended contract, from the sibling command family:
+  `src/core/ControlCommandsClipEdits.cpp:244-264` (`checkFadesFit`) refuses exactly this shape for
+  the gain fades — "a pair that overlaps would make the clip's own envelope ambiguous, and the
+  caller asked for something else" — and its comment names invariant I4 ("the rejected-edit rule
+  and not a clamp"). `clip.set_fade`'s description says "fade_in + fade_out must fit inside the
+  clip" (`src/core/ControlCommandsClipEdits.cpp:438-441`).
+- The user path can produce it: `src/gui/shell/ShellMenuEntries.cpp:69-73` writes Tape Start as
+  `fade_in = min(48, length/2)` and Tape Stop as `fade_out = min(48, length/2)`; on a clip whose
+  length is in `(48, 96)` ticks (or on any clip after a resize) the pair sums past the length.
+- The loader is untouched and still accepts stored values without a new rejection
+  (`src/core/Clip.cpp:451-452`), so projects written before this check load and render exactly
+  as before; the check only fires when the caller itself sets `fade_in`/`fade_out`.
+
+Not by design: no AGENTS.md "Verified facts" entry covers speed fades, and the same shape is
+refused for the gain fades. Not already fixed: the pre-fix clamps above show no sum check.
+
+## The fix
+
+`src/core/ControlCommandsSampleTools.cpp:144-159`:
+
+- the clip length is read once (`const tick_t length`), the two clamps use it;
+- when the caller sets `fade_in` or `fade_out`, the resulting pair is compared as
+  `std::int64_t(speedInTicks) + speedOutTicks > length` and the call fails with
+  `ControlErrorKind::InvalidArgs` and a message naming both values and the length;
+- the comparison is int64 so two `int32` values cannot overflow; the refusal returns before
+  `addJournalCheckPoint()`, `setClipEdits()` and `setModified()`;
+- a pair already stored by an older project is not rejected when the caller only changes the
+  speed ramp (no `fade_in`/`fade_out` in the arguments) — this keeps the `Speed Ramp...` menu
+  entry working on legacy data, and only the caller that sets a fade is asked to make the pair fit;
+- accepted states are unchanged, including one ramp alone still being clamped to the clip's length.
+
+## Regression tests
+
+`tests/src/core/AudioAutomationToolsTest.cpp` (existing area test file; already registered):
+
+- `aSpeedFadePairMustFitTheClip` (lines 130-148): a legal tape start is stored; a pair one tick
+  past the clip is refused `invalid_args` with "overlap" in the message, writes nothing and adds
+  no undo step.
+- `aSpeedFadePairMayFillTheWholeClip` (lines 152-166): a pair that exactly fills the clip is
+  accepted and stored; a single ramp of `3 × length` is still clamped to `length`.
+
+## Test matrix
+
+| Path | Case | Result |
+|---|---|---|
+| normal | one tape start, one tape stop stored and reported | accepted before and after (`aSpeedFadePairMustFitTheClip` first call, `aSpeedFadePairMayFillTheWholeClip` first call) |
+| failure | `fade_in + fade_out > length` | refused `invalid_args`, no write, no undo step — FAILED before the fix (test-1/test-5), PASSES after (test-2/test-6) |
+| boundary | sum exactly `length` | accepted (equal-to-length is a fit; `used <= length` as in `checkFadesFit`) |
+| exhaustion / clamp | one ramp larger than the clip | clamped to `length`, accepted, unchanged from before |
+| reconfiguration | set fades, then change them again / clear a fade with `0` | accepted; the "Normal Speed" menu arguments (`fade_in`/`fade_out` = 0) still fit |
+| undo | refused call | `ProjectJournal::undoDepth()` unchanged; accepted call still one Clip checkpoint |
+| audio thread | nothing added to a render/process path | the handler is a control command ("Handlers always run on the UI thread", `include/ControlRegistry.h:108`); the added code is an integer comparison, and the `QString` message is built only on the refusal path |
+| platforms | Qt 5.15 / Qt 6 / MSVC | `std::int64_t` from `<cstdint>`, `std::clamp`, `QStringLiteral`/`arg`, no platform API, no Qt-6-only call |
+
+## Commands (EXIT codes as printed, unpiped)
+
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-70.r1/logs` (below as `$LOG`).
+Builds ran from the worktree root, ctest from `build/tests`. Each command ended in
+`> $LOG/<file> 2>&1; echo EXIT=$?` and the echoed value is the EXIT shown.
+
+```sh
+cmake --build build --target AudioAutomationToolsTest -j4 > $LOG/build-1.log 2>&1; echo EXIT=$?   # 0, baseline
+cd build/tests && ctest -R AudioAutomationToolsTest --output-on-failure > $LOG/test-0.log 2>&1; echo EXIT=$?   # 0, 1/1 passed
+cmake --build build --target AudioAutomationToolsTest -j4 > $LOG/build-2.log 2>&1; echo EXIT=$?   # 0, new test compiled
+cd build/tests && ctest -R AudioAutomationToolsTest --output-on-failure > $LOG/test-1.log 2>&1; echo EXIT=$?   # 8, RED
+cmake --build build --target zene AudioAutomationToolsTest -j4 > $LOG/build-3.log 2>&1; echo EXIT=$?   # 0, fix compiled
+cd build/tests && ctest -R AudioAutomationToolsTest --output-on-failure > $LOG/test-2.log 2>&1; echo EXIT=$?   # 0, GREEN
+cd build/tests && ctest -R '^(AudioAutomationToolsTest|ClipTransposeTest|ControlCommandsSnapshot)$' --output-on-failure > $LOG/test-3.log 2>&1; echo EXIT=$?   # 8, ClipTransposeTest Not Run (not built yet)
+cmake --build build --target ClipTransposeTest -j4 > $LOG/build-4.log 2>&1; echo EXIT=$?   # 0
+cd build/tests && ctest -R '^(AudioAutomationToolsTest|ClipTransposeTest|ControlCommandsSnapshot)$' --output-on-failure > $LOG/test-4.log 2>&1; echo EXIT=$?   # 0, 3/3 passed
+git diff -- src/core/ControlCommandsSampleTools.cpp > $LOG/fix.patch; echo EXIT=$?   # 0
+git apply -R $LOG/fix.patch; echo EXIT=$?   # 0, product fix removed
+cmake --build build --target zene AudioAutomationToolsTest -j4 > $LOG/build-5.log 2>&1; echo EXIT=$?   # 0
+cd build/tests && ctest -R AudioAutomationToolsTest --output-on-failure > $LOG/test-5.log 2>&1; echo EXIT=$?   # 8, RED again
+git apply $LOG/fix.patch; echo EXIT=$?   # 0, product fix restored
+cmake --build build --target zene AudioAutomationToolsTest -j4 > $LOG/build-6.log 2>&1; echo EXIT=$?   # 0
+cd build/tests && ctest -R AudioAutomationToolsTest --output-on-failure > $LOG/test-6.log 2>&1; echo EXIT=$?   # 0, GREEN
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-70 > $LOG/gate-1.log 2>&1; echo EXIT=$?   # 0, RESULT: PASS
+```
+
+- RED evidence (test-1.log, test-5.log): `FAIL! : AudioAutomationToolsTest::aSpeedFadePairMustFitTheClip()
+  '!overlap.ok' returned FALSE. ()\n   Loc: [../../tests/src/core/AudioAutomationToolsTest.cpp(142)]`
+- GREEN evidence (test-2.log, test-6.log): `AudioAutomationToolsTest … Passed … 100% tests passed out of 1`.
+- test-3.log is the build-tree gap, not a product failure: `ClipTransposeTest … ***Not Run` because its
+  executable had not been built in this tree; `AudioAutomationToolsTest` and `ControlCommandsSnapshot`
+  passed in the same run. After build-4.log the family is green (test-4.log: 3/3 passed).
+- `ControlCommandsSnapshot` passing (test-3.log, test-4.log) is the evidence the command registry did
+  not move: no description, schema or id changed.
+- Gates (gate-1.log): `RESULT: PASS`, all eight items PASS (`fork-sources`, `all-sources-reproduce`,
+  `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`
+  "no new item in your files", `file-length` "no new item in your files").
+- Registration: `src/core/ControlCommandsSampleTools.cpp` is already in `tests/fork-sources.txt:1940`
+  and `tests/src/core/AudioAutomationToolsTest.cpp` in `tests/fork-sources.txt:2782`; the
+  `fork-sources` gate passes, so no list edit was needed.
+
+## Self-check
+
+1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted the
+   product file only with
+   `git apply -R /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-70.r1/logs/fix.patch` (EXIT 0),
+   rebuilt (`build-5.log`, EXIT 0), ran `ctest -R AudioAutomationToolsTest` → EXIT 8 with
+   `FAIL! … '!overlap.ok' returned FALSE` (`test-5.log`). Re-applied with
+   `git apply /home/kruzzzzy/.config/kads/zene/state/runs/new-p22-70.r1/logs/fix.patch` (EXIT 0),
+   rebuilt (`build-6.log`, EXIT 0), reran → EXIT 0 (`test-6.log`). The original RED before any
+   product change is `test-1.log`, EXIT 8, the same assertion at
+   `tests/src/core/AudioAutomationToolsTest.cpp:142`.
+2. **The test is deterministic.** It drives the registry synchronously (`ControlRegistry::setReady(true)`
+   in `initTestCase`) and asserts on return values and `undoDepth()`; no timers, sleeps, threads or
+   wall-clock values. The only inputs are the clip's computed `length()` and integer fade values.
+3. **The fix is at the cause and complete.** `clip.speed` was the only authoring path for
+   `speedInTicks`/`speedOutTicks` (grep: only `Clip.cpp:433-434/451-452` save/load, `SamplePlayHandle.cpp:306-307`
+   and `ClipEdits.cpp` read them). Callers checked: `src/gui/shell/ShellMenuEntries.cpp:68-73` (Speed Ramp,
+   Tape Start, Tape Stop, Normal Speed) — the first three still work for fitting pairs, "Normal Speed"
+   sends zeros, and a refusal is reported through the same command-result path the menu already uses.
+   `src/core/ControlReversibilityTableDevices.cpp:201` still classes `clip.speed` as `TrueInverse` on the
+   Clip journal checkpoint: the refusal returns before the checkpoint, so no undo class changed.
+4. **No collateral damage.** The loader (`src/core/Clip.cpp:451-452`) and the renderer
+   (`src/core/SamplePlayHandle.cpp:306-307`, `src/core/ClipEdits.cpp:158-167`) are untouched, so saved
+   projects load and render exactly as before. A stored legacy pair is only refused when the caller
+   itself sets a fade; a `from`/`to`-only call (the Speed Ramp menu) is still accepted. A pair summing
+   exactly to the clip length is accepted (test above), and one ramp alone is still clamped to the
+   length, so no other caller that legitimately fills the clip is rejected.
+5. **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED.
+6. **Sibling commands in `src/core/ControlCommandsSampleTools.cpp`:** `sample.crop`,
+   `sample.make_unique`, `clip.fade_curve` (same file) and the `clip.*` family. `sample.crop` /
+   `sample.make_unique` replace the source buffer and never touch `ClipEdits`; `clip.fade_curve` is
+   read-only. `clip.set_fade` is the gain-fade sibling and already refuses an overlapping pair
+   (`ControlCommandsClipEdits.cpp:244-264`), so this change makes the two consistent; `clip.resize`,
+   `clip.truncate`, `clip.split` and `clip.move` do not read or write `speedInTicks`/`speedOutTicks`
+   and are unchanged. No command id, description, schema or reversibility row changed
+   (`ControlCommandsSnapshot` passed).
+
+## Other findings
+
+- `src/gui/shell/ShellMenuEntries.cpp:69` computes the Tape Start/Tape Stop length as
+  `min(48, length/2)` per ramp, which is why a clip of 49-96 ticks can no longer be given both
+  ramps; the refusal says why, but a future change could size the second ramp to the room left.
+  Not fixed here: it changes menu behaviour outside the reported defect.
