@@ -163,4 +163,5 @@ cd <worktree> && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_
 
 `submit-1.log`, EXIT=0: `RESULT: PASS - submit` — commits on the branch PASS, working tree clean PASS,
 report PASS, "tests added or changed" PASS (claim-only closure), gates PASS. Every ASK item it printed is
-answered in the Self-check section above.
+answered in the Self-check section above. The same check was run again on the final commit of this
+branch (`7d0065e426` after this line's commit) as `submit-2.log`, EXIT=0, `RESULT: PASS - submit`.
