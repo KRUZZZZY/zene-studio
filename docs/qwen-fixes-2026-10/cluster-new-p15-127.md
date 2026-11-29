@@ -60,9 +60,10 @@ channels differ. The test passes, so the four-argument call is delivering unity 
 - `src/core/HardwareIo.cpp:149` — a cue send: six arguments, `send.level` and `send.pan` passed explicitly, because
   a cue send has its own level and balance.
 
-Both call styles are compiled by the same `zene` target that built in steps 1-2, so the defaults and the explicit
-arguments coexist. There is no fourth call site (searched with the fff grep tool, term `addChannelSignal`, at the
-worktree root).
+Both call styles compile in this tree. `logs/build-4.log` records the forced recompile (mtime touched, no content
+change) of the sibling unit: `[ 12%] Building CXX object src/CMakeFiles/lmmsobjs.dir/core/HardwareIo.cpp.o`,
+`[100%] Linking CXX executable ../zene`, `BUILD_EXIT=0`. There is no fourth call site (searched with the fff grep
+tool, term `addChannelSignal`, at the worktree root).
 
 ## History: the mismatch never existed
 
