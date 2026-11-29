@@ -128,6 +128,26 @@ Answering every ASK item from `submit_check.py` with the evidence above.
   the undo re-arm, 9/9 passed in `test-4-family.log`), `ControlCrashAcknowledgeTest`,
   `CrashReporterArmTest`, `CrashReporterTest`, `CrashReportMenuTest`,
   `CrashReporterFramesTest` and `ControlCommandsSnapshot` - all passed after the fix.
+- **Sibling commands in `crash` (the ASK list), each confirmed consistent:**
+  - `crash.enable` - the fixed command: `armDirectory()` now returns one absolute,
+    cleaned directory and the move check compares in that form.
+  - `crash.disable` - takes no argument and writes no directory of its own; its recorded
+    inverse (`crash.enable` plus the directory it captured before the write) is
+    `clean(directory)`, which is the same absolute string now that `install()` is only
+    ever handed one. Unchanged code; covered by `ControlCrashReporter`.
+  - `crash.list_reports` - publishes `report_directory`/`report_path` from the reporter's
+    remembered directory (`src/core/ControlCommandsCrash.cpp:239` via `crashPaths()`), so
+    it inherits the absolute form the arm writes. Unchanged code; covered by
+    `ControlCrashReporter` and `ControlCrashAcknowledgeTest`.
+  - `crash.acknowledge_report` / `crash.discard_report` - operate on the report and
+    `offered` files under that remembered directory; they never compare or accept a
+    directory argument. Unchanged code; both covered by `ControlCrashReporter` and the
+    two existing cases in `ControlCrashAcknowledgeTest`.
+  - `crash.upload_report` - takes no directory and does not touch the remembered one.
+    Unchanged code; covered by `ControlCrashReporter`.
+  - `submit_check.py` on this branch: **PASS, exit 0** (`submit-2.log`), with only this
+    sibling ASK outstanding, answered above.
+
 - **No collateral damage: old projects and saved data still load as before; no limit
   rejects legitimate callers.** No project, save, load, XML or undo-journal format was
   touched: the crash reporter is process state, not project state (the command's own
