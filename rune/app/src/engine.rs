@@ -245,6 +245,16 @@ pub trait Engine {
     fn recovery_offer(&self) -> Option<crate::project_file::RecoveryOffer> {
         None
     }
+    /// Recording (Q050-514): the input, the armed tracks, a pass and its takes, as the engine reports
+    /// them. `None`: this engine records nothing (the demo).
+    fn recording(&self) -> Option<&crate::record_model::RecordView> {
+        None
+    }
+    /// Ask the engine for a recording operation (sent, not waited for). `Ok`: the status sentence;
+    /// `Err`: why it was refused before anything was sent.
+    fn record_op(&mut self, _ui: &Project, _op: &crate::record_model::RecordOp) -> Result<String, String> {
+        Err(crate::record_model::NO_RECORDING.into())
+    }
     fn reconnect(&mut self) {}
     fn restart(&mut self) {}
     fn as_any(&mut self) -> &mut dyn std::any::Any;

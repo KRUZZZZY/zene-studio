@@ -22,6 +22,8 @@ mod fx_panel;
 mod file_ui;
 mod project_file;
 mod model;
+mod record_model;
+mod record_ui;
 mod roll;
 mod roll_edit;
 // The play head is driven by the engine link (unix sockets only until Q050-524).
@@ -45,6 +47,8 @@ mod zene_journal;
 mod zene_library;
 #[cfg(unix)]
 mod zene_recovery;
+#[cfg(unix)]
+mod zene_record;
 #[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
@@ -92,6 +96,10 @@ mod real_arrange_tests;
 mod real_mixer_tests;
 #[cfg(all(test, unix))]
 mod real_file_tests;
+#[cfg(test)]
+mod record_tests;
+#[cfg(all(test, unix))]
+mod real_record_tests;
 
 use std::time::Duration;
 

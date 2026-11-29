@@ -1,4 +1,4 @@
-//! The bottom dock: two labelled tabs, the mixer and the piano roll.
+//! The bottom dock: labelled tabs for the mixer, the piano roll and recording.
 
 use rune::{Cursor, El, col, icon, row};
 
@@ -19,7 +19,11 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(label(name, if on { T_STRONG } else { T_BODY }, if on { t.text } else { t.text_dim }));
         // The open tab is bold and underlined; colour is not what marks it.
         let b = if on { b.border_sides([0.0, 0.0, 2.0, 0.0], t.accent).fill(t.panel) } else { b.hover(t.control_hover) };
-        on_cmd(b, if which == DockTab::Mixer { Command::ShowMixer } else { Command::ShowPianoRoll })
+        on_cmd(b, match which {
+            DockTab::Mixer => Command::ShowMixer,
+            DockTab::PianoRoll => Command::ShowPianoRoll,
+            DockTab::Record => Command::ShowRecord,
+        })
     };
     let side = match s.dock_tab {
         DockTab::Mixer => label(s.engine.meters_note(), T_SMALL, t.text_faint),
@@ -27,15 +31,18 @@ pub fn view(s: &App, t: &Theme) -> El {
             Some(text) => label(text, T_SMALL, t.text_dim).key("pr-side"),
             None => label("No clip open", T_SMALL, t.text_faint),
         },
+        DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
     };
     let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
         .child(tab("Mixer", &icons::SLIDERS_VERTICAL, DockTab::Mixer, "tab-mixer"))
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
+        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
         .child(on_cmd(icon_button(t, &icons::CHEVRON_DOWN, "Hide the dock").key("dock-hide").h(22.0).fill(rune::Color::TRANSPARENT).mr(6.0), Command::ToggleDock));
     let body = match s.dock_tab {
         DockTab::Mixer => crate::mixer::view(s, t),
         DockTab::PianoRoll => crate::roll::view(s, t),
+        DockTab::Record => crate::record_ui::view(s, t),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }
