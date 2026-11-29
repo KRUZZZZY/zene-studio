@@ -139,3 +139,5 @@ because the build tree needed regenerating; I verified the logs). DeepSeek rebui
 re-applied; I re-ran the test myself to confirm.
 
 Delegation (round 2): Haiku built NewProjectPromptTest/zene and ran the RED, GREEN and final ctest runs (three starts; one build first needed cmake_check_build_system); I checked the logs, screenshots and gate output myself.
+
+Gate note (round 2): `feature_check.py` first passed with the new test untracked (gates-1.log), then failed on the committed tree because `tests/all-sources.txt` lacked `tests/src/gui/NewProjectPromptTest.cpp` (gates-2.log, EXIT=1). After adding it in sorted position: `feature_check.py > gates-3.log` EXIT=0, `RESULT: PASS`.
