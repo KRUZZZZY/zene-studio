@@ -148,7 +148,6 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         ProjView::Exchange => crate::proj_ui2::exchange_wants(s, &mut w),
         ProjView::Reference => w.push(r("reference.get_state", json!({}))),
         ProjView::Render => w.extend([r("export.get_settings", json!({})), r("export.preset_list", json!({})), r("render.queue_list", json!({})), r("range.get", json!({}))]),
-        ProjView::Stems => w.extend([r("stem.get_state", json!({})), r("stem.model_get_state", json!({})), r("stem.job_status", json!({}))]),
         ProjView::Script => w.push(r("script.list", json!({}))),
     }
     w
@@ -180,7 +179,6 @@ pub fn view(s: &App, t: &Theme) -> El {
         ProjView::Exchange => crate::proj_ui2::exchange_view(s, t),
         ProjView::Reference => crate::proj_ui2::reference_view(s, t),
         ProjView::Render => crate::proj_ui3::render_view(s, t),
-        ProjView::Stems => crate::proj_ui3::stems_view(s, t),
         ProjView::Script => crate::proj_ui3::script_view(s, t),
     };
     chooser = chooser.child(btn(t, "proj-refresh".into(), "Refresh", "Read the shown view again (files on disk can change without the engine saying so)".into(), pc(ProjCmd::Refresh)));

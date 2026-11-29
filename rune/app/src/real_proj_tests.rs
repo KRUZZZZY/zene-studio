@@ -401,12 +401,13 @@ fn real_engine_files_and_projects_complete() {
     r.set("sc.memory", "1");
     r.act("sc.memory", "");
     assert!(r.status().contains("outside"), "{}", r.status());
-    r.show(ProjView::Stems);
-    r.same("separator", "stem.get_state", json!({}));
-    r.set("st.source", &moved.join("tone.wav").display().to_string());
-    r.act("st.start", "");
+    // Stem separation is the Audio tools' (W7): Split to Stems on the moved sample, refused without a model.
+    r.run(Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio)));
+    r.run(Command::Tools(crate::tools_ui::TCmd::Set { tool: "stem.job_start", field: "source", value: moved.join("tone.wav").display().to_string() }));
+    r.run(Command::Tools(crate::tools_ui::TCmd::Run("stem.job_start")));
     r.settle();
-    m["separation_without_model"] = json!(format!("{:?}", r.rt.state.engine.surface().unwrap().runs.back().map(|x| x.state.clone())));
+    assert!(r.status().contains("Model file not found"), "the engine's refusal is said: {}", r.status());
+    m["separation_without_model"] = json!(r.status());
 
     // AAF (after the renders: its clips make the song longer): the engine's own fixture (embedded WAV essence), read first, then imported.
     let aaf_src = bin.parent().and_then(|b| b.parent()).map(|t| t.join("tests/data/aaf/PR_WAV_Internal.aaf")).filter(|p| p.exists());

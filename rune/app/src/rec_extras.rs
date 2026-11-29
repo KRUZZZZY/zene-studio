@@ -152,6 +152,16 @@ pub fn act(s: &mut App, c: WCmd) {
             (edit("video.set_offset", json!({"clip": id, "offset": at}), vec![], vec![WKey::Video]), Some("Move Video Clip"))
         }
         WCmd::StemCancel(job) => (plain("stem.job_cancel", json!({"job_id": job}), vec![WKey::StemJobs]), None),
+        WCmd::StemWrite(job) => {
+            s.tools.values.insert(("stem.job_result", "job_id"), job.to_string());
+            let out = s.tools.values.get(&("stem.job_result", "out")).cloned().unwrap_or_default();
+            if out.trim().is_empty() {
+                s.run(Command::Proj(crate::proj::ProjCmd::BrowseTool { tool: "stem.job_result", field: "out", folder: true, then: Some("stem.job_result") }));
+            } else {
+                s.run(Command::Tools(crate::tools_ui::TCmd::Run("stem.job_result")));
+            }
+            return;
+        }
         WCmd::StemDownload => (plain("stem.model_download", json!({}), vec![WKey::Stem, WKey::StemModel]), None),
         WCmd::StemTracks(job) => (edit("stem.tracks_create", json!({"job_id": job}), vec![Scope::Tracks, Scope::Mixer], vec![WKey::StemJobs]), Some("Stems to Tracks")),
         _ => return,

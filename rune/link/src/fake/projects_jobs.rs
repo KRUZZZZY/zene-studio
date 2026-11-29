@@ -92,7 +92,7 @@ pub fn handle(st: &mut State, cmd: &str, a: &Value) -> Option<(Reply, bool)> {
         },
         // The separator's state, model, status, start, cancel and tracks are W7's (`w7_rec.rs`); these two are W5's.
         "stem.model_download" => Err(err("refused", NO_MODEL)),
-        "stem.job_result" => Err(err("not_found", format!("no stem job {}", a["job_id"]))),
+        "stem.job_result" => job_result(st, a),
         _ => return None,
     };
     Some((r, false))
@@ -151,4 +151,21 @@ fn script(a: &Value) -> (Reply, bool) {
         return (Err(err("script_error", "[string \"script\"]:1: syntax error (this fake runs print('...') lines only)")), false);
     }
     (Ok(json!({"ran": true, "log": log, "log_lines": log.len(), "changed_project": false})), true)
+}
+
+/// `stem.job_result`: a completed job (W7's fake jobs) writes `<stem>.wav` for the four stems;
+/// another state is refused naming it, as the engine does.
+fn job_result(st: &State, a: &Value) -> Reply {
+    let id = a["job_id"].as_i64().unwrap_or(-1);
+    let Some(j) = st.project.w7.rec.stem_jobs.iter().find(|j| j["job_id"] == id) else { return Err(err("not_found", format!("no stem job with id {id} was issued by this instance"))) };
+    if j["state"] != "completed" {
+        return Err(err("refused", format!("stem job {id} is {}, not completed", j["state"].as_str().unwrap_or("?"))));
+    }
+    let dir = out_dir(a)?;
+    let files: Vec<Value> = ["drums", "bass", "other", "vocals"].iter().map(|n| {
+        let p = dir.join(format!("{n}.wav"));
+        let _ = std::fs::write(&p, b"RIFF fake stem");
+        json!({"name": format!("{n}.wav"), "path": p.display().to_string()})
+    }).collect();
+    Ok(json!({"job_id": id, "directory": dir.display().to_string(), "files": files}))
 }

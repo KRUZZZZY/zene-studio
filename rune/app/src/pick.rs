@@ -31,9 +31,7 @@ fn spec(key: &str) -> (PickKind, String, Vec<(String, Vec<String>)>) {
         "ex.xml" => (PickKind::Save, "Export MusicXML".into(), f("MusicXML", &["musicxml", "xml"])),
         "re.stems_dir" => folder("Folder for the stems"),
         "re.sections_dir" => folder("Folder for the sections"),
-        "st.out" => folder("Folder for the separated stems"),
         "re.queue_out" | "re.bounce_out" => (PickKind::Save, "Render to".into(), f("Audio", &["wav", "flac", "ogg", "mp3"])),
-        "st.source" => (PickKind::Open, "Audio file to separate".into(), f("Audio", &["wav", "flac", "ogg", "mp3", "aiff"])),
         "sc.path" => (PickKind::Open, "Run a Lua script".into(), f("Lua", &["lua"])),
         k if k.starts_with("media.to:") => (PickKind::Open, "Where is this file now?".into(), Vec::new()),
         _ => (PickKind::Open, "Choose a file".into(), Vec::new()),
@@ -87,6 +85,7 @@ impl App {
                         let text = self.proj.text(&k).to_string();
                         self.run(Command::Proj(ProjCmd::Edit(Some((k, text)))));
                     }
+                    PickFor::Tool { tool, field, .. } => self.run(Command::Tools(crate::tools_ui::TCmd::EditField(Some((tool, field))))),
                 }
                 self.status = why;
                 return;
@@ -98,6 +97,12 @@ impl App {
                 if let Some(d) = &mut self.file_dialog {
                     d.path = rune::TextEdit::new(&text);
                     self.run(Command::DialogOk);
+                }
+            }
+            PickFor::Tool { tool, field, then } => {
+                self.run(Command::Tools(crate::tools_ui::TCmd::Set { tool, field, value: text }));
+                if let Some(form) = then {
+                    self.run(Command::Tools(crate::tools_ui::TCmd::Run(form)));
                 }
             }
             PickFor::Field(k) => {

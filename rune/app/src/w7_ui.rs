@@ -111,6 +111,8 @@ pub enum WCmd {
     StemTracks(i64),
     /// Fetch the separation model the engine names (it refuses when offline; tests never press it).
     StemDownload,
+    /// Write a completed job's four stems into the Write Stems form's folder (integration with W5).
+    StemWrite(i64),
 }
 
 pub fn key(k: WKey) -> ToolKey {

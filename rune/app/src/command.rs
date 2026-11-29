@@ -396,7 +396,6 @@ pub static ACTIONS: &[Action] = &[
     act("window.versions", "Versions and Alternatives", M::Window, None, "The saved file's revisions (compare, restore), Save as New Version, and the project's alternatives", C::Proj(crate::proj::ProjCmd::Menu("menu.versions"))),
     act("window.media", "Media and Missing Files", M::Window, None, "Files the project uses that are missing (relink them), the media in use, unused files and Collect Media", C::Proj(crate::proj::ProjCmd::Menu("menu.media"))),
     act("window.reference", "Reference Project", M::Window, None, "Open another project beside this one and copy its tracks, clips and devices", C::Proj(crate::proj::ProjCmd::Menu("menu.reference"))),
-    act("window.separation", "Stem Separation", M::Window, None, "Separate an audio file into drums, bass, other and vocals (offline), and place the stems", C::Proj(crate::proj::ProjCmd::Menu("menu.separation"))),
     act("window.cpu", "CPU Diagnostics", M::Window, None, "How much of each audio period every channel, instrument and device takes; late periods; the audio device", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Cpu))),
     // ---- W2: the arrangement complete (arrange_cmd.rs) ----
     act("arr.trim_start", "Trim Start to Play Head", M::Clip, key('h'), "Cut the selected clips' heads off at the play head (the end stays, the audio keeps its place): the engine's clip.trim", C::Arr(AC::TrimStart)),

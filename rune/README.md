@@ -1221,8 +1221,8 @@ fake engine, 3 pure) and `real_proj_tests.rs` (1 real-engine test).
   DAWproject export, read back and import; AAF read and import; MusicXML of the selected clip; tempo
   maps as MIDI); Reference (open, browse, copy tracks, clips, devices, close); Render (presets added and
   removed, dither, resampling, loudness report, stems, sections, the render queue, bounce of the time
-  range); Stems (the separator's state and model, jobs started, followed, cancelled, written, placed);
-  Scripts (shipped scripts, a file, a line of Lua, budgets). **Refresh** rereads the shown view (files on
+  range, and a line that opens the Audio tools' stem separation, the one stem UI after the wave-2
+  integration); Scripts (shipped scripts, a file, a line of Lua, budgets). **Refresh** rereads the shown view (files on
   disk change without an event).
 - **File menu**: Start Hub... (Ctrl+Shift+N), New from Template..., Save as New Version, Save as v2
   Container..., Save as Default Template..., Import..., Import / Export Formats..., Export MIDI...

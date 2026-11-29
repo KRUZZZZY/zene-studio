@@ -562,7 +562,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     // W5: the Project panel's reads awaited, or its polled render queue and stem jobs shown.
     if s.show_dock && s.dock_tab == DockTab::Project {
-        let polled = matches!(s.proj.view(), proj::ProjView::Render | proj::ProjView::Stems);
+        let polled = matches!(s.proj.view(), proj::ProjView::Render);
         if polled || !s.engine.idle() {
             tx.wake_after(Duration::from_millis(if polled { 250 } else { 100 }));
         }

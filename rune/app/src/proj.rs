@@ -3,8 +3,8 @@
 //! types, templates, recent), versions (revisions, alternatives), project settings and metadata,
 //! media (missing files and relink, usage and cleanup, collect), interchange (MIDI, DAWproject, AAF,
 //! MusicXML, tempo maps, tracks from another project), the reference project, render extras
-//! (presets, dither, resampling, loudness report, stems, sections, the render queue, range bounce),
-//! stem separation and Lua scripts. No drawing here (`proj_ui*.rs`), no engine I/O (`zene_proj.rs`),
+//! (presets, dither, resampling, loudness report, stems, sections, the render queue, range bounce)
+//! and Lua scripts. Stem separation is the Audio tools' (W7, `audio_view.rs`). No drawing here (`proj_ui*.rs`), no engine I/O (`zene_proj.rs`),
 //! the actions are built in `proj_run.rs`.
 //!
 //! **The engine is the source of truth.** Each view shows the replies of the engine's own reads, as
@@ -33,12 +33,11 @@ pub enum ProjView {
     Exchange,
     Reference,
     Render,
-    Stems,
     Script,
 }
 
 impl ProjView {
-    pub const ALL: [ProjView; 9] = [ProjView::Start, ProjView::Versions, ProjView::Settings, ProjView::Media, ProjView::Exchange, ProjView::Reference, ProjView::Render, ProjView::Stems, ProjView::Script];
+    pub const ALL: [ProjView; 8] = [ProjView::Start, ProjView::Versions, ProjView::Settings, ProjView::Media, ProjView::Exchange, ProjView::Reference, ProjView::Render, ProjView::Script];
     pub fn id(self) -> &'static str {
         match self {
             ProjView::Start => "start",
@@ -48,7 +47,6 @@ impl ProjView {
             ProjView::Exchange => "exchange",
             ProjView::Reference => "reference",
             ProjView::Render => "render",
-            ProjView::Stems => "stems",
             ProjView::Script => "script",
         }
     }
@@ -61,7 +59,6 @@ impl ProjView {
             ProjView::Exchange => "Import / Export",
             ProjView::Reference => "Reference",
             ProjView::Render => "Render",
-            ProjView::Stems => "Stems",
             ProjView::Script => "Scripts",
         }
     }
@@ -77,6 +74,8 @@ pub enum PickFor {
     FileDialog,
     /// A path field of the Project panel.
     Field(String),
+    /// A field of a W4/W7 tool form (`TCmd::Set`), and the form to run once it is filled.
+    Tool { tool: &'static str, field: &'static str, then: Option<&'static str> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +124,8 @@ pub enum ProjCmd {
     Version(bool),
     /// A File or Window menu item (`proj_run::menu_item`).
     Menu(&'static str),
+    /// The system file dialog for a tool form's field (`folder`: a folder), then run `then`.
+    BrowseTool { tool: &'static str, field: &'static str, folder: bool, then: Option<&'static str> },
     /// Read the shown view again (files on disk change without the engine saying so).
     Refresh,
 }

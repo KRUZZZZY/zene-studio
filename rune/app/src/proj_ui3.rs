@@ -1,12 +1,11 @@
-//! The Project panel's Render, Stems and Scripts views (wave 2, W5).
+//! The Project panel's Render and Scripts views (wave 2, W5).
 //!
 //! - **Render**: named render presets (add with the engine's sample-rate window and choices, remove;
 //!   applying one is the render question's, Q050-513), the export options that outlive one render
 //!   (dither, resampling quality, the EBU R128 loudness report), stems (one file per unmuted track),
 //!   the named sections as files, the background render queue (add, follow, cancel, clear) and a bounce
 //!   of the engine's time range onto a new track.
-//! - **Stems**: the offline separator's state and model, separation jobs of an audio file (start,
-//!   follow, cancel), their four stems written to a folder or placed on four new tracks.
+//!   Stem separation is one line here: it opens the Audio tools' Stems section (W7, `audio_view.rs`).
 //! - **Scripts**: the Lua scripts the build ships, a script file or a line of Lua run with an optional
 //!   instruction budget, and the memory budget.
 
@@ -93,59 +92,9 @@ pub fn render_view(s: &App, t: &Theme) -> El {
     };
     jobs = jobs.child(section(t, "Bounce the time range to a new track")).child(note(t, range_words)).child(path_field(s, t, "re.bounce_out", "Bounce file (optional)", 170.0))
         .child(chips(s, t, "re.mute", "Mute the bounced tracks", &["yes".to_string(), "no".to_string()], Some(s.proj.choice("re.mute").unwrap_or("yes")), None))
-        .child(btn(t, "re-bounce".into(), "Bounce range", "Render the range's tracks into one file on a new audio track (one undo step)".into(), act("re.bounce", ""))).child(outcome(s, t, "re"));
+        .child(btn(t, "re-bounce".into(), "Bounce range", "Render the range's tracks into one file on a new audio track (one undo step)".into(), act("re.bounce", ""))).child(outcome(s, t, "re"))
+        .child(btn(t, "re-separation".into(), "Stem separation (Audio tools)...", "Separate an audio clip or file into drums, bass, other and vocals: opens the Audio tools' Stems section".into(), crate::command::Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio))));
     row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(pre).child(opt).child(jobs)
-}
-
-pub fn stems_view(s: &App, t: &Theme) -> El {
-    let cat = s.engine.surface().and_then(|v| v.catalog());
-    let mut st = column(t, "st-state", "Stem separation", Some(360.0));
-    match read(s, "stem.get_state", &json!({})) {
-        Ok(v) => {
-            let ok = v["available"] == true;
-            st = st.child(label(format!("{} ({})", if ok { "Ready to separate" } else { "Not available" }, v["backend"].as_str().unwrap_or("?")), T_SMALL, if ok { t.text } else { t.mute }));
-            if let Some(e) = v["error"].as_str().filter(|e| !e.is_empty()) {
-                st = st.child(note(t, e));
-            }
-            st = st.child(note(t, format!("Offline only: the model needs {} s of look-ahead.", v["lookahead_seconds"])));
-        }
-        Err(e) => st = st.child(note(t, e)),
-    }
-    if let Ok(m) = read(s, "stem.model_get_state", &json!({})) {
-        st = st.child(note(t, format!("Model: {} ({}){}", m["spec"]["name"].as_str().unwrap_or("?"), if m["present"] == true { "present" } else { "missing" }, m["path"].as_str().map_or(String::new(), |p| format!(" at {p}"))))).child(if m["download_allowed"] == true {
-            btn(t, "st-download".into(), "Download the model", "Fetch the pinned model file (checked against its SHA-256)".into(), act("st.download", ""))
-        } else {
-            note(t, format!("Download: {}", m["download_reason"].as_str().unwrap_or("not allowed")))
-        });
-    }
-    st = st.child(section(t, "Separate an audio file")).child(path_field(s, t, "st.source", "Audio file to separate", 200.0))
-        .child(chips(s, t, "st.quality", "Quality", &choices(cat, "stem.job_start", "quality"), None, None))
-        .child(btn(t, "st-start".into(), "Separate", "Queue a four-stem separation (drums, bass, other, vocals)".into(), act("st.start", "")));
-    let mut jobs = column(t, "st-jobs", "Separation jobs", None).child(path_field(s, t, "st.out", "Folder for written stems", 200.0));
-    match read(s, "stem.job_status", &json!({})) {
-        Ok(v) => {
-            let list = v["jobs"].as_array().cloned().unwrap_or_default();
-            if list.is_empty() {
-                jobs = jobs.child(note(t, "No separation jobs in this session."));
-            }
-            for j in &list {
-                let id = j["job_id"].as_i64().or(j["id"].as_i64()).unwrap_or(0).to_string();
-                let state = j["state"].as_str().unwrap_or("?");
-                let words = format!("Job {id}: {state}, {:.0}% - {}", j["progress"].as_f64().unwrap_or(0.0) * 100.0, j["source"].as_str().unwrap_or(""));
-                let mut r = row().key(format!("stjob-{id}")).role("listitem").label(words.clone()).gap(4.0).center_y().w_full().child(label(words, T_SMALL, t.text).grow(1.0).truncate());
-                if matches!(state, "queued" | "running") {
-                    r = r.child(btn(t, format!("st-cancel-{id}"), "Cancel", format!("Cancel job {id}"), act("st.cancel", &id)));
-                }
-                if state == "completed" {
-                    r = r.child(btn(t, format!("st-write-{id}"), "Write files", format!("Write job {id}'s four stems into the folder"), act("st.result", &id)))
-                        .child(btn(t, format!("st-tracks-{id}"), "To tracks", format!("Put job {id}'s stems on four new tracks (one undo step)"), act("st.tracks", &id)));
-                }
-                jobs = jobs.child(r);
-            }
-        }
-        Err(e) => jobs = jobs.child(note(t, e)),
-    }
-    row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(st).child(jobs.child(outcome(s, t, "st")))
 }
 
 pub fn script_view(s: &App, t: &Theme) -> El {

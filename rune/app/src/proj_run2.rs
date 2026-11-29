@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::proj::*;
-use crate::proj_run::{Plan, int_in, job, need, path_of};
+use crate::proj_run::{Plan, int_in, need, path_of};
 use crate::project_file::typed_path;
 use crate::state::*;
 
@@ -67,26 +67,6 @@ impl App {
                     a["out"] = json!(typed_path(&t("re.bounce_out"))?);
                 }
                 Plan::Run("range.bounce", a, "Bounce Range".into())
-            }
-            "st.start" => {
-                let src = path_of(&t("st.source"), "the audio file to separate")?;
-                let mut a = json!({"source": src});
-                if let Some(q) = self.proj.choice("st.quality") {
-                    a["quality"] = json!(q);
-                }
-                Plan::Run("stem.job_start", a, "Start Stem Separation".into())
-            }
-            "st.cancel" => {
-                Plan::Run("stem.job_cancel", json!({"job_id": job(arg)?}), "Cancel Stem Separation".into())
-            }
-            "st.result" => {
-                Plan::Run("stem.job_result", json!({"job_id": job(arg)?, "out": path_of(&t("st.out"), "the folder for the four stems")?}), "Write Stems".into())
-            }
-            "st.tracks" => {
-                Plan::Run("stem.tracks_create", json!({"job_id": job(arg)?}), "Stems to Tracks".into())
-            }
-            "st.download" => {
-                Plan::Run("stem.model_download", json!({}), "Download Stem Model".into())
             }
             "sc.run_file" => {
                 Plan::Run("script.run", self.script_args(json!({"path": path_of(&t("sc.path"), "the Lua script")?}))?, "Run Script".into())

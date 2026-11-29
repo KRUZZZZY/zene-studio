@@ -409,7 +409,7 @@
   },
   "stem.job_cancel": {
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   "window.layout_project_apply": {
    "status": "blocked",
@@ -421,7 +421,7 @@
   },
   "stem.job_result": {
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   "window.layout_save": {
    "status": "blocked",
@@ -433,7 +433,7 @@
   },
   "stem.model_download": {
    "status": "blocked",
-   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed"
+   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; the Audio tools' Stems section offers it only when the engine says download_allowed"
   },
   "app.about": {
    "status": "blocked",
@@ -445,7 +445,7 @@
   },
   "stem.tracks_create": {
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   "window.fullscreen": {
    "status": "blocked",
@@ -455,7 +455,8 @@
    "status": "equivalent",
    "evidence": [
     "test:real_engine_files_and_projects_complete",
-    "rune/app/src/proj_run2.rs:77"
+    "test:stem_separation_is_one_ui_with_browse_and_write_files",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ]
   },
   "view.announcements": {
@@ -2798,7 +2799,7 @@
     "stem"
    ],
    "status": "blocked",
-   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no real job can run (test:real_engine_files_and_projects_complete shows the engine's refusal). Built twice, to be made one: W5's Project > Stems (state, model, start by file, follow, cancel, write, to tracks; test:reference_render_options_presets_stems_sections_queue_and_scripts) and W7: the stem engine's state and model facts in its own words, Split to Stems (stem.job_start, quality from the schema), jobs with progress, Cancel and To tracks, the download offered only when the engine allows it; no model is on this machine (offline sandbox), so a real separation was not run: jobs/Cancel/To tracks are tested against the fake engine only (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines)"
+   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no real job can run; the engine's refusal is shown (test:real_engine_files_and_projects_complete). One UI, the Audio tools' Stems section (W7): the engine's state and model, Split to Stems on the selected clip or a file chosen with the system file dialog, jobs with progress, Cancel, To tracks and Write files (into a folder the dialog chooses), the download offered only when the engine allows it (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines, test:stem_separation_is_one_ui_with_browse_and_write_files); Project > Render has one line that opens it"
   },
   {
    "kind": "qt_workflow",

@@ -457,7 +457,7 @@ mod unix {
     fn w5_actions_are_rebindable_in_the_key_map_and_the_file_questions_controls_answer_their_chords() {
         use crate::command::{Chord, ChordKey};
         let (mut r, _d) = rig(ProjView::Start);
-        let ids = ["file.start_hub", "file.new_from_template", "file.save_version", "file.save_v2", "file.save_template", "file.import", "file.interchange", "file.export_midi", "file.export_stems", "file.render_options", "file.run_script", "file.settings", "file.dialog_browse", "file.version_up", "file.version_down", "window.project", "window.versions", "window.media", "window.reference", "window.separation"];
+        let ids = ["file.start_hub", "file.new_from_template", "file.save_version", "file.save_v2", "file.save_template", "file.import", "file.interchange", "file.export_midi", "file.export_stems", "file.render_options", "file.run_script", "file.settings", "file.dialog_browse", "file.version_up", "file.version_down", "window.project", "window.versions", "window.media", "window.reference"];
         for id in ids {
             assert!(crate::command::action(id).is_some(), "{id} is an action (so the key map and its editor list it)");
         }
@@ -502,6 +502,39 @@ mod unix {
         let sent: Vec<serde_json::Value> = r.fe.requests().into_iter().filter(|q| q["cmd"] == "track.set_midi_arm").map(|q| q["args"]["armed"].clone()).collect();
         assert_eq!(n(&r), n0 + 2, "both presses were sent: {sent:?}");
         assert_eq!(sent[sent.len() - 2..], [json!(true), json!(false)], "armed, then disarmed");
+    }
+
+    /// Stem separation has one UI, the Audio tools' (W7): W5's system file dialog for the file to
+    /// separate and for the stems' folder, and Write files on a completed job, are in it; the Project
+    /// tab keeps one line that opens it.
+    #[test]
+    fn stem_separation_is_one_ui_with_browse_and_write_files() {
+        use crate::tools_ui::{Panel, TCmd};
+        let (mut r, d) = rig(ProjView::Render);
+        press(&mut r, "re-separation");
+        assert_eq!(r.rt.state.dock_tab, crate::state::DockTab::W4(Panel::Audio), "the pointer opened the Audio tools");
+        r.fe.w7(|w| w.rec.stem_jobs = vec![json!({"job_id": 3, "state": "completed", "progress": 1.0})]);
+        let t0 = std::time::Instant::now();
+        while r.rt.find("stem-write-3").is_none() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "job 3 never showed");
+            r.frames(1);
+        }
+        press(&mut r, "stem-browse-source");
+        assert_eq!(r.rt.file_dialog().map(|x| x.0), Some(rune::FileDialogKind::Open));
+        r.rt.resolve_file_dialog(Some(d.join("mix.wav"))).unwrap();
+        r.frames(2);
+        assert_eq!(r.rt.state.tools.values.get(&("stem.job_start", "source")).map(String::as_str), Some(d.join("mix.wav").to_str().unwrap()), "the picked file is Split to Stems' source");
+        // Write files with no folder chosen asks for one, then writes the four stems there.
+        press(&mut r, "stem-write-3");
+        assert_eq!(r.rt.file_dialog().map(|x| x.0), Some(rune::FileDialogKind::Folder));
+        r.rt.resolve_file_dialog(Some(d.join("stems"))).unwrap();
+        r.frames(2);
+        r.settle();
+        for n in ["drums", "bass", "other", "vocals"] {
+            assert!(d.join(format!("stems/{n}.wav")).exists(), "{n}.wav written; status {}", r.rt.state.status);
+        }
+        assert!(!ProjView::ALL.iter().any(|v| v.id() == "stems"), "no Project > Stems view");
+        assert!(crate::command::action("window.separation").is_none());
     }
 
     #[test]

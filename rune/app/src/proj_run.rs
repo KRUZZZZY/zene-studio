@@ -297,7 +297,7 @@ impl App {
     }
 
     pub fn run_proj(&mut self, c: ProjCmd) {
-        if self.engine.surface().is_none() && !matches!(c, ProjCmd::Show(_) | ProjCmd::Edit(_) | ProjCmd::Picked(..)) {
+        if self.engine.surface().is_none() && !matches!(c, ProjCmd::Show(_) | ProjCmd::Edit(_) | ProjCmd::Picked(..) | ProjCmd::BrowseTool { .. }) {
             self.status = NO_PROJ.into();
             return;
         }
@@ -327,6 +327,13 @@ impl App {
             ProjCmd::Choose(slot, value) => self.proj.choose(&slot, &value),
             ProjCmd::Toggle(slot, value) => self.proj.toggle(&slot, &value),
             ProjCmd::Browse(key) => self.ask_pick(&key),
+            ProjCmd::BrowseTool { tool, field, folder, then } => {
+                let kind = if folder { PickKind::Folder } else { PickKind::Open };
+                let title = if folder { "Choose a folder".to_string() } else { "Choose a file".to_string() };
+                let filters = if folder { Vec::new() } else { vec![("Audio".to_string(), ["wav", "flac", "ogg", "mp3", "aiff"].map(String::from).to_vec())] };
+                self.proj.pick = Some(Pick { to: PickFor::Tool { tool, field, then }, kind, title, dir: None, name: None, filters });
+                self.status = "Opening the system file dialog (the typed field works too)".into();
+            }
             ProjCmd::Picked(to, r) => self.picked(to, r),
             ProjCmd::Menu(item) => self.menu_item(item),
             ProjCmd::Refresh => {
@@ -412,7 +419,6 @@ impl App {
             "menu.versions" => (ProjView::Versions, None),
             "menu.media" => (ProjView::Media, None),
             "menu.reference" => (ProjView::Reference, None),
-            "menu.separation" => (ProjView::Stems, None),
             m => {
                 self.status = format!("no Project menu item {m}");
                 return;
@@ -446,10 +452,6 @@ impl App {
         let what = f.replace('_', " ");
         Ok(Plan::Run("project.settings", json!({f: int_in(text, &what, lo, hi)?}), "Project Settings".into()))
     }
-}
-
-pub(crate) fn job(arg: &str) -> Result<i64, String> {
-    arg.parse().map_err(|_| "no such job".to_string())
 }
 
 #[cfg(test)]

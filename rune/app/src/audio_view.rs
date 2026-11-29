@@ -73,6 +73,15 @@ fn stems(s: &App, t: &Theme, mut c: El) -> El {
         }
         None => c = c.child(label(why(s, WKey::Stem), T_SMALL, t.text_faint)),
     }
+    // Integration (W5's Project > Stems merged here): the system file dialog for the file to separate
+    // (empty: the selected clip's) and for the folder written stems go to, and Write files per job.
+    let browse = |key: &str, text: &str, name: &str, field: &'static str, tool: &'static str, folder: bool| {
+        crate::ui::on_cmd(crate::ui::button(t).key(key.to_string()).h(22.0).label(name.to_string()).help(name.to_string()).child(label(text, T_SMALL, t.text)),
+            Command::Proj(crate::proj::ProjCmd::BrowseTool { tool, field, folder, then: None }))
+    };
+    c = c.child(row().gap(6.0).flex_wrap()
+        .child(browse("stem-browse-source", "Audio file...", "Choose the audio file to separate with the system file dialog (Split to Stems' Audio file; empty: the selected clip's)", "source", "stem.job_start", false))
+        .child(browse("stem-browse-out", "Folder for written stems...", "Choose the folder Write Stems writes the four files into", "out", "stem.job_result", true)));
     for j in got(s, WKey::StemJobs).and_then(|v| v["jobs"].as_array()).into_iter().flatten() {
         let id = j["job_id"].as_i64().or(j["id"].as_i64()).unwrap_or(0);
         let state = j["state"].as_str().unwrap_or("?");
@@ -82,7 +91,8 @@ fn stems(s: &App, t: &Theme, mut c: El) -> El {
             r = r.child(small(t, format!("stem-cancel-{id}"), "Cancel", format!("Cancel stem job {id}"), WCmd::StemCancel(id)));
         }
         if state == "completed" {
-            r = r.child(small(t, format!("stem-tracks-{id}"), "To tracks", format!("Put job {id}'s four stems on new audio tracks"), WCmd::StemTracks(id)));
+            r = r.child(small(t, format!("stem-tracks-{id}"), "To tracks", format!("Put job {id}'s four stems on new audio tracks"), WCmd::StemTracks(id)))
+                .child(small(t, format!("stem-write-{id}"), "Write files", format!("Write job {id}'s four stems as WAV files into the folder chosen above (asks for one when none is chosen)"), WCmd::StemWrite(id)));
         }
         c = c.child(r);
     }

@@ -2528,7 +2528,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:140",
-    "rune/app/src/w7_ui.rs:396",
+    "rune/app/src/w7_ui.rs:398",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2548,7 +2548,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:389",
-    "rune/app/src/w7_ui.rs:278",
+    "rune/app/src/w7_ui.rs:280",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3233,7 +3233,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:141",
-    "rune/app/src/w7_ui.rs:396",
+    "rune/app/src/w7_ui.rs:398",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3532,7 +3532,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:252",
+    "rune/app/src/w7_ui.rs:254",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3547,7 +3547,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/takes_view.rs:207",
-    "rune/app/src/w7_ui.rs:234",
+    "rune/app/src/w7_ui.rs:236",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3561,8 +3561,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:220",
-    "rune/app/src/w7_ui.rs:225",
+    "rune/app/src/w7_ui.rs:222",
+    "rune/app/src/w7_ui.rs:227",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3590,7 +3590,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:240",
+    "rune/app/src/w7_ui.rs:242",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3615,7 +3615,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:244",
+    "rune/app/src/w7_ui.rs:246",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3629,7 +3629,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:229",
+    "rune/app/src/w7_ui.rs:231",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3643,7 +3643,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:256",
+    "rune/app/src/w7_ui.rs:258",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3657,7 +3657,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:272",
+    "rune/app/src/w7_ui.rs:274",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3671,7 +3671,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:215",
+    "rune/app/src/w7_ui.rs:217",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3696,7 +3696,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:264",
+    "rune/app/src/w7_ui.rs:266",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3710,7 +3710,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:268",
+    "rune/app/src/w7_ui.rs:270",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -4359,7 +4359,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:150",
-    "rune/app/src/proj_ui3.rs:53",
+    "rune/app/src/proj_ui3.rs:52",
     "test:real_engine_render_export_workflow",
     "test:a_render_preset_is_the_engines_and_a_named_undo_step",
     "test:real_engine_files_and_projects_complete",
@@ -8074,7 +8074,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:138",
-    "rune/app/src/proj_ui.rs:282",
+    "rune/app/src/proj_ui.rs:280",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8336,7 +8336,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run.rs:442",
+    "rune/app/src/proj_run.rs:448",
     "rune/app/src/proj_ui.rs:146",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8399,7 +8399,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_ui.rs:210",
+    "rune/app/src/proj_ui.rs:208",
     "rune/app/src/zene_file.rs:169",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
@@ -8453,7 +8453,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:136",
-    "rune/app/src/proj_ui.rs:227",
+    "rune/app/src/proj_ui.rs:225",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8567,7 +8567,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_run.rs:133",
-    "rune/app/src/proj_ui.rs:332",
+    "rune/app/src/proj_ui.rs:330",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8653,7 +8653,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:146",
-    "rune/app/src/proj_ui.rs:330",
+    "rune/app/src/proj_ui.rs:328",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9008,7 +9008,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:150",
-    "rune/app/src/proj_ui3.rs:89",
+    "rune/app/src/proj_ui3.rs:88",
     "test:real_engine_arrangement_complete_w2",
     "test:the_range_tool_and_range_operations"
    ],
@@ -9667,7 +9667,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:150",
-    "rune/app/src/proj_ui3.rs:70",
+    "rune/app/src/proj_ui3.rs:69",
     "test:real_engine_render_export_workflow",
     "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
     "test:real_engine_files_and_projects_complete",
@@ -9748,7 +9748,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:142",
-    "rune/app/src/proj_ui.rs:274",
+    "rune/app/src/proj_ui.rs:272",
     "test:real_engine_files_and_projects_complete",
     "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
    ],
@@ -9763,7 +9763,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:140",
-    "rune/app/src/proj_ui.rs:254",
+    "rune/app/src/proj_ui.rs:252",
     "test:real_engine_files_and_projects_complete",
     "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
    ],
@@ -9936,7 +9936,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:135",
-    "rune/app/src/w7_ui.rs:371",
+    "rune/app/src/w7_ui.rs:373",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade",
@@ -10227,8 +10227,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_ui.rs:152",
-    "rune/app/src/proj_ui3.rs:153",
+    "rune/app/src/proj_ui.rs:151",
+    "rune/app/src/proj_ui3.rs:102",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10242,8 +10242,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run2.rs:92",
-    "rune/app/src/proj_run2.rs:95",
+    "rune/app/src/proj_run2.rs:72",
+    "rune/app/src/proj_run2.rs:75",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10257,8 +10257,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_run2.rs:101",
-    "rune/app/src/proj_run2.rs:102",
+    "rune/app/src/proj_run2.rs:81",
+    "rune/app/src/proj_run2.rs:82",
     "test:real_engine_files_and_projects_complete",
     "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
@@ -10961,7 +10961,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:136",
-    "rune/app/src/proj_ui.rs:199",
+    "rune/app/src/proj_ui.rs:197",
     "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
     "test:real_engine_preferences_devices_privacy_updates_and_help"
    ],
@@ -11162,8 +11162,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_ui.rs:151",
-    "rune/app/src/proj_ui3.rs:103",
+    "rune/app/src/w7.rs:98",
     "test:real_engine_audio_tools_w7",
     "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
     "test:real_engine_files_and_projects_complete",
@@ -11178,7 +11177,7 @@
    "requires": [],
    "rune_use": "sends",
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   {
    "kind": "command",
@@ -11187,7 +11186,7 @@
    "requires": [],
    "rune_use": "sends",
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   {
    "kind": "command",
@@ -11198,7 +11197,8 @@
    "status": "equivalent",
    "evidence": [
     "test:real_engine_files_and_projects_complete",
-    "rune/app/src/proj_run2.rs:77"
+    "test:stem_separation_is_one_ui_with_browse_and_write_files",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ]
   },
   {
@@ -11209,8 +11209,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_ui.rs:151",
-    "rune/app/src/proj_ui3.rs:125",
+    "rune/app/src/w7.rs:100",
+    "rune/app/src/zene_proj.rs:25",
     "test:real_engine_audio_tools_w7",
     "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
     "test:real_engine_files_and_projects_complete",
@@ -11225,7 +11225,7 @@
    "requires": [],
    "rune_use": "sends",
    "status": "blocked",
-   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed"
+   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; the Audio tools' Stems section offers it only when the engine says download_allowed"
   },
   {
    "kind": "command",
@@ -11235,8 +11235,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/proj_ui.rs:151",
-    "rune/app/src/proj_ui3.rs:114",
+    "rune/app/src/w7.rs:99",
     "test:real_engine_audio_tools_w7",
     "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
     "test:real_engine_files_and_projects_complete",
@@ -11251,7 +11250,7 @@
    "requires": [],
    "rune_use": "sends",
    "status": "blocked",
-   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
   },
   {
    "kind": "command",
@@ -16172,7 +16171,7 @@
     "stem"
    ],
    "status": "blocked",
-   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no real job can run (test:real_engine_files_and_projects_complete shows the engine's refusal). Built twice, to be made one: W5's Project > Stems (state, model, start by file, follow, cancel, write, to tracks; test:reference_render_options_presets_stems_sections_queue_and_scripts) and W7: the stem engine's state and model facts in its own words, Split to Stems (stem.job_start, quality from the schema), jobs with progress, Cancel and To tracks, the download offered only when the engine allows it; no model is on this machine (offline sandbox), so a real separation was not run: jobs/Cancel/To tracks are tested against the fake engine only (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines)"
+   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no real job can run; the engine's refusal is shown (test:real_engine_files_and_projects_complete). One UI, the Audio tools' Stems section (W7): the engine's state and model, Split to Stems on the selected clip or a file chosen with the system file dialog, jobs with progress, Cancel, To tracks and Write files (into a folder the dialog chooses), the download offered only when the engine allows it (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines, test:stem_separation_is_one_ui_with_browse_and_write_files); Project > Render has one line that opens it"
   },
   {
    "kind": "qt_workflow",
