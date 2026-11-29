@@ -149,9 +149,19 @@ bool writeWav(const QString& path, const std::vector<SampleFrame>& mix, int samp
 	// must never open the destination itself - that would destroy the file already there.
 	const QString staged = path + QStringLiteral(".part.")
 		+ QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".wav");
-	SNDFILE* file = sf_open(staged.toLocal8Bit().constData(), SFM_WRITE, &info);
+	// Opened by Qt and handed to libsndfile as a descriptor, like every other writer here: a
+	// narrow toLocal8Bit() copy for sf_open() is lossy on Windows (the ANSI code page) and can
+	// name a different file than the one Qt creates, moves and removes below.
+	QFile stagedFile(staged);
+	if (!stagedFile.open(QIODevice::WriteOnly))
+	{
+		*error = QStringLiteral("cannot write %1: %2").arg(path, stagedFile.errorString());
+		return false;
+	}
+	SNDFILE* file = sf_open_fd(stagedFile.handle(), SFM_WRITE, &info, SF_FALSE);
 	if (file == nullptr)
 	{
+		stagedFile.close();
 		QFile::remove(staged);
 		*error = QStringLiteral("cannot write %1: %2").arg(path, QString::fromLocal8Bit(sf_strerror(nullptr)));
 		return false;
@@ -164,7 +174,9 @@ bool writeWav(const QString& path, const std::vector<SampleFrame>& mix, int samp
 	}
 	const auto frames = static_cast<sf_count_t>(mix.size());
 	const bool written = sf_writef_float(file, interleaved.data(), frames) == frames;
-	const bool closed = sf_close(file) == 0;
+	bool closed = sf_close(file) == 0;
+	stagedFile.close();
+	closed = closed && stagedFile.error() == QFileDevice::NoError;
 	if (!written || !closed)
 	{
 		QFile::remove(staged);

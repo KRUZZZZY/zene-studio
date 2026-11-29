@@ -1,114 +1,124 @@
-BLOCKED
+FIXED
 
 # cluster new-p8-284: Consolidated WAV output can fail for non-ASCII paths
 
-new-p8-284: BLOCKED (the bug is real on Windows only; a local RED is impossible on this Linux/Qt 6 runner)
+new-p8-284: FIXED
 
-## Diagnosis: REAL, Windows only
+Round 2. Round 1 reported BLOCKED: on Linux/Qt 6 the bug cannot happen by itself, and no committed
+test went RED. The submit check sent it back ("no test added or changed"). This round adds a
+deterministic Linux RED that emulates the platform condition inside the test binary, with no seam
+in product code, and applies the fix that round 1 designed.
 
-- `src/core/ClipConsolidate.cpp:152` (in `writeWav`, unchanged on this branch):
+## Diagnosis: REAL (it happens on Windows)
+
+- `src/core/ClipConsolidate.cpp:152` (before the fix), in `writeWav`:
   `SNDFILE* file = sf_open(staged.toLocal8Bit().constData(), SFM_WRITE, &info);`
 - Qt 6 docs, `QString::toLocal8Bit()` (qtcore/qstring.html): "On Unix systems this is equivalent
-  to toUtf8() ... On Windows the system's current code page is used." Characters the code page
+  to toUtf8() ... On Windows the system's current code page is used". Characters the code page
   cannot hold "may be suppressed or replaced".
-- libsndfile `src/file_io.c` on Windows (https://raw.githubusercontent.com/libsndfile/libsndfile/master/src/file_io.c),
-  `psf_open_handle`: the narrow path is converted with `MultiByteToWideChar (CP_UTF8, ...)` and opened
-  with `CreateFileW`. So on Windows the ANSI code-page bytes from `toLocal8Bit()` are read as UTF-8.
-  Any non-ASCII character (even `é`) gives invalid UTF-8 or a different name, and the
-  consolidation fails. Meanwhile `QDir::mkpath` (line 137) and `installWav`'s `QFile::rename`
-  use Qt's wide API and work.
-- Every other WAV writer in the tree already avoids this: it opens with Qt and passes the
-  descriptor, for example `src/core/ControlCommandsSampleStereo.cpp:79`, `src/core/BounceInPlace.cpp:504`,
-  `src/core/LibraryCellAudio.cpp:139`, `src/core/RetroAudioCapture.cpp:314`,
-  `src/core/VideoAudioExtract.cpp:142` and `src/core/audio/AudioFileWave.cpp:149` (all `sf_open_fd`).
-  `ClipConsolidate.cpp` is the only `sf_open(<narrow path>)` writer in `src/` (fff multi_grep for
-  `sf_open_fd`/`sf_wchar_open`).
+- libsndfile `psf_open_handle` on Windows (https://raw.githubusercontent.com/libsndfile/libsndfile/master/src/file_io.c)
+  reads the narrow path with `MultiByteToWideChar (CP_UTF8, ...)` and then calls `CreateFileW`. So the
+  ANSI bytes from `toLocal8Bit()` are read as UTF-8, and a non-ASCII destination fails or names a
+  different file. Meanwhile `QDir::mkpath` (`ClipConsolidate.cpp:137`) and `installWav`'s
+  `QFile::rename` use Qt's wide API and work. This is exactly the finding.
 
-## Why BLOCKED: no runner where the bug is observable
+## Fix (`src/core/ClipConsolidate.cpp`, `writeWav`)
 
-On this box (Linux, Qt 6, per `Qt6Core_DIR` in the build), `toLocal8Bit()` is UTF-8 and
-`QFile::encodeName()` is UTF-8 (Qt docs, qtcore/qfile.html: "On other platforms, this is UTF-8").
-libsndfile's POSIX `open()` takes those same bytes. So the unfixed and fixed code open the same
-file for every QString, and no behavioural test can fail without the fix and pass with it here.
-Missing capability: **a Windows (MSVC) test runner**, where the ANSI code page differs from the
-UTF-8 that libsndfile expects.
+The staged file is now opened by Qt (`QFile stagedFile(staged); stagedFile.open(QIODevice::WriteOnly)`,
+which uses the wide API on Windows). Its descriptor goes to `sf_open_fd(stagedFile.handle(),
+SFM_WRITE, &info, SF_FALSE)`, the pattern the other descriptor-based writers already use
+(`src/core/ControlCommandsSampleStereo.cpp:79`, `src/core/BounceInPlace.cpp:504`,
+`src/core/LibraryCellAudio.cpp:139`, `src/core/RetroAudioCapture.cpp:314`,
+`src/core/VideoAudioExtract.cpp:142`, `src/core/audio/AudioFileWave.cpp:149`). The `QFile` is closed
+after `sf_close`, and a close error counts as a failed write. A failed open reports
+`stagedFile.errorString()`. The staged-then-install design (`installWav`) does not change: the
+destination is still never opened directly, and a failed write still removes the staged file.
 
-I tried one Linux-reachable divergence and it failed in both directions. A destination with an
-embedded NUL: the narrow copy cuts the path short at the NUL, and the unfixed code leaves a stray
-file at the cut-short prefix. Qt's own `QFile::open` cuts the path short the same way, so the test
-also failed with the fix applied:
+Callers and siblings: `writeWav`'s only caller is `ClipConsolidate::render`, which
+`clip.consolidate` calls on the main thread. Nothing here runs on the audio thread, and no
+command, schema or saved-data format changed. Other narrow-path `sf_open` callers in `src/` are
+separate code paths that this finding does not name; they are listed under Other findings and were
+not changed. (Round 1 wrongly said ClipConsolidate was the only one; that search had looked only
+for `sf_open_fd`.)
 
-- RED run (unfixed code, build and ctest run by the DeepSeek delegate; it could not write to the
-  log folder, so it logged to a scratch path that no longer exists, and its output was taken from
-  its reply):
-  `cmake --build build --target zene ClipConsolidateTest -j4` -> EXIT=0;
-  `ctest -R ClipConsolidateTest --output-on-failure` -> EXIT=8,
-  `FAIL! : ClipConsolidateTest::aPathQtCannotOpenIsRefusedNotWrittenElsewhere() '!QFileInfo::exists(prefix)' returned FALSE.`
-- With the proposed fix (logs `03-build-green.log`, `04-test-green.log` in the run's log folder):
-  `cmake --build build --target zene ClipConsolidateTest -j4 > .../logs/03-build-green.log 2>&1` -> EXIT=0;
-  `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > .../logs/04-test-green.log 2>&1` -> EXIT=8,
-  the same FAIL at `tests/src/core/ClipConsolidateTest.cpp(555)`, `Totals: 17 passed, 1 failed`.
-  The other new test, `aNonAsciiDestinationIsWrittenAtThatPath`, PASSED in both runs, which confirms
-  that non-ASCII paths already work on Linux.
+## Regression test
 
-That NUL test therefore checks something Qt itself does not provide, so I discarded it. The
-non-ASCII test can only fail on Windows. Neither is a valid local RED/GREEN, so I committed no
-product or test change. Both diffs are saved in the log folder: `proposed-fix.patch` and
-`discarded-tests.patch`.
+`tests/src/core/ClipConsolidateTest.cpp`, `aNonAsciiDestinationIsWrittenWhereTheNarrowPathApiCannotNameIt`:
+consolidates a clip at level 0.5 to `m_dir/"Ünïcødé 日本語/été 音.wav"`, then checks:
+- `rendered.ok`;
+- the file exists at that exact path;
+- no `*.part.*` file is left behind;
+- loading the file into a new clip gives level 0.5.
 
-## Proposed fix (not applied; for a lane that has a Windows runner)
+The seam lives entirely in the test. On Linux, the test executable defines its own `extern "C"
+sf_open`. The production objects (`lmmsobjs`) are linked into the test binary, so ELF symbol
+resolution uses the executable's definition instead of libsndfile's. It behaves like libsndfile
+(`open()` with libsndfile's flags, then `sf_open_fd(fd, mode, info, SF_TRUE)`). The one difference:
+while a `NarrowPathsAsciiOnly` scope is active, it refuses a non-ASCII narrow path, as a Windows code
+page does. On other platforms the stand-in is not compiled and the real narrow API is what gets
+tested, so on MSVC the same test is the natural regression. It is deterministic: no timing, sleeps
+or threads; the seam is a scoped boolean. It adds no skip.
 
-Open the staged file with `QFile` (Qt's wide API on Windows) and give its descriptor to
-`sf_open_fd(handle, SFM_WRITE, &info, SF_FALSE)`. Close the `QFile` after `sf_close`, and treat a
-`QFile` close error as a failed write. The staged-then-install design (`installWav`) does not
-change. Regression test: `aNonAsciiDestinationIsWrittenAtThatPath`, which consolidates to
-`m_dir/"Ünïcødé 日本語/été 音.wav"` and checks that the file exists at that exact path and plays
-back at the clip's level (0.5). It is RED on MSVC without the fix and GREEN with it; on Linux it is
-GREEN both ways. Not on the audio thread: `ClipConsolidate::render` runs from the
-`clip.consolidate` command on the main thread. No new control commands.
+## Commands and EXIT codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-284.r2/logs`)
 
-## Commands run (EXIT codes as printed)
+- RED, test added and product unchanged:
+  `cmake --build build --target zene ClipConsolidateTest -j4 > logs/01-build-red.log 2>&1` -> EXIT=0;
+  `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > logs/02-test-red.log 2>&1` -> EXIT=8.
+  Output: `FAIL! : ClipConsolidateTest::aNonAsciiDestinationIsWrittenWhereTheNarrowPathApiCannotNameIt() 'rendered.ok' returned FALSE. (cannot write .../Ünïcødé 日本語/été 音.wav: No Error.)`,
+  `Totals: 16 passed, 1 failed, 0 skipped`. The 16 other tests in the file pass, which shows the
+  stand-in `sf_open` forwards correctly.
+- GREEN, fix applied: `cmake --build build --target zene ClipConsolidateTest -j4 > logs/03-build-green.log 2>&1` -> EXIT=0;
+  `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > logs/04-test-green.log 2>&1` -> EXIT=0.
+- 4b, fix reverted:
+  `git diff -- src/core/ClipConsolidate.cpp > logs/fix.patch && git apply -R logs/fix.patch` -> EXIT=0;
+  `cmake --build build --target zene ClipConsolidateTest -j4 > logs/05-build-4b-red.log 2>&1` -> EXIT=0;
+  `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > logs/06-test-4b-red.log 2>&1` -> **EXIT=8**,
+  with the same FAIL line and `Totals: 16 passed, 1 failed`.
+- 4b, fix reapplied: `git apply logs/fix.patch` -> EXIT=0;
+  `cmake --build build --target zene ClipConsolidateTest -j4 > logs/07-build-4b-green.log 2>&1` -> EXIT=0;
+  `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > logs/08-test-4b-green.log 2>&1` -> **EXIT=0**
+  (`100% tests passed out of 1`).
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/09-feature-check.log 2>&1` -> EXIT=0.
+  Every gate PASSES (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
+  no-tautology, doc-figures, complexity, file-length).
 
-- `cmake --build build --target zene ClipConsolidateTest -j4 > logs/03-build-green.log 2>&1; echo EXIT=$?` -> EXIT=0
-- `cd build/tests && ctest -R ClipConsolidateTest --output-on-failure > logs/04-test-green.log 2>&1; echo EXIT=$?` -> EXIT=8 (the discarded NUL test; see above)
-- `git diff -- src/core/ClipConsolidate.cpp > logs/proposed-fix.patch` -> EXIT=0, then
-  `git checkout -- src/core/ClipConsolidate.cpp tests/src/core/ClipConsolidateTest.cpp` (only my own
-  edits reverted; no product or test change remains)
-- Gates and the completion check: see `## Self-check`.
+Registration: `src/core/ClipConsolidate.cpp` is already in `tests/fork-sources.txt`. The test
+file's change is recorded in `tests/upstream-modifications.txt`, following that file's existing
+entries for this test.
 
 ## Self-check
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/05-feature-check.log 2>&1` -> EXIT=0:
-fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
-doc-figures, complexity and file-length all PASS, `RESULT: PASS`.
+- **The regression test FAILS with the product change reverted and PASSES with it:** step 4b above.
+  With the fix reverted, ctest EXIT=8 (`06-test-4b-red.log`); with it reapplied, EXIT=0 (`08-test-4b-green.log`).
+- **Deterministic:** the seam is the test binary's own `sf_open` stand-in, gated by the scoped
+  `NarrowPathsAsciiOnly` boolean. The test uses a fixed path and a synthetic 0.5 take, with no wall
+  clock, sleeps, threads or races.
+- **At the cause and complete:** the narrow `toLocal8Bit()` path was the cause, and the file is now
+  opened by Qt and handed over as a descriptor. `writeWav` has one caller (`ClipConsolidate::render`).
+  Its failure paths (open fails, `sf_open_fd` fails, the write or close fails) all still remove the
+  staged file and leave the destination untouched. The existing
+  `aFailedWriteKeepsTheFileThatWasAtTheDestination` test still passes (ctest EXIT=0). Narrow-path
+  callers in other subsystems are listed below and were not changed; they are separate findings.
+- **No collateral damage:** no project format, saved data, command, schema or limit changed. The
+  output format (stereo float WAV) and the staging/install sequence are unchanged. The whole
+  ClipConsolidateTest family passes.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the bug is real (see Diagnosis).
 
-`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-284 > logs/06-submit-check.log 2>&1` -> EXIT=1:
-commits, clean tree, report and gates PASS. **FAIL "tests added or changed"**: this failure is
-intended, and it is the BLOCKED condition itself. On Linux/Qt 6, no test can be RED without the
-fix (the evidence is above), so adding one would mean committing either a test that passes both
-ways or a faked RED. I left this FAIL standing on purpose; resolving it needs a Windows runner.
-
-- **Test fails with the product change reverted and passes with it:** not achievable here. The
-  only Linux-reachable candidate (embedded NUL) gave EXIT=8 both without the fix (DeepSeek's run)
-  and with it (`04-test-green.log`, FAIL at line 555). The non-ASCII test passed in both runs.
-  No regression test is committed.
-- **Deterministic:** the proposed test `aNonAsciiDestinationIsWrittenAtThatPath` uses a fixed
-  path, a synthetic take at level 0.5, and a level check. It has no timing, sleeps or threads.
-- **Fix at the cause and complete:** not applied. The design covers the single narrow-path writer
-  (`src/core/ClipConsolidate.cpp:152`). Every other `sf_open*` writer in `src/` already uses
-  `sf_open_fd` on a Qt-opened file (the file:line list is above).
-- **No collateral damage:** nothing in product code changed (`git status` is clean; the only
-  commit is this report), so old projects and saved data are unaffected and no new limit exists.
-- **ALREADY-FIXED / FALSE-POSITIVE:** not claimed. The defect is real on Windows (Qt
-  `toLocal8Bit` docs, and libsndfile `psf_open_handle` using `MultiByteToWideChar(CP_UTF8, ...)`).
-
-Delegation: Haiku was unavailable this session (plan limit). DeepSeek ran the first (RED) build and
-ctest and reported the exit codes and the FAIL line. It could not write to the run's log folder (a
-read-only file system in its sandbox), so I ran the later build and test myself so the logs would
-land there. I did not start Sonnet: the only engineering was a 35-line test and a 16-line one-file
-fix, both smaller than a full request, and both were dropped once the platform blocker was clear.
+Delegation: Sonnet and Haiku were unavailable this session (plan limits). I did not use DeepSeek this
+round: in round 1 it could not write to the run's log folder (a read-only file system in its
+sandbox), so I ran the builds and tests myself so that every log lands in the log folder.
 
 ## Other findings
 
-- `src/core/ClipConsolidate.cpp` `writeWav`: `QString::fromLocal8Bit(sf_strerror(nullptr))` reports
-  libsndfile's global last error, not the error for this file. This is cosmetic and was not changed.
+Other product callers that pass a narrow path to `sf_open` (the same Windows non-ASCII risk). They
+are not changed here:
+- `src/core/BounceInPlace.cpp:466`, `:550` (`toLocal8Bit`, read)
+- `src/core/RenderQueue.cpp:139` (`toLocal8Bit`, write)
+- `src/core/BrowserMetadata.cpp:150`, `src/core/BrowserPeakCache.cpp:164` (an encoded narrow path, read)
+- `src/core/ControlCommandsMeterFile.cpp:215`, `src/core/ControlStemSource.cpp:67`,
+  `src/core/MasteringJob.cpp:71`, `src/core/ControlCommandsRenderRealtime.cpp:152`,
+  `src/core/TakeRecorder.cpp:127` (`QFile::encodeName`, which is the ANSI code page on Windows)
+- `src/core/audio/AudioFileFlac.cpp:68`
+
+Also, `writeWav` reports `sf_strerror(nullptr)` (libsndfile's global last error), which can say
+"No Error." for a failed open, as the RED output shows.
