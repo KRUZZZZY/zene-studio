@@ -88,7 +88,12 @@ settled to `Dummy (no sound output)`.
 | audio thread | no render/process/play path touched; the only new call site runs in the `SetupDialog` constructor on the GUI thread | `openOnOfferedBackend` is GUI-only | n/a |
 | supported platforms | Windows/macOS builds do not define `LMMS_HAVE_OSS`/`SNDIO`/`SOUNDIO`, so their selectors were already free of these names; the removed blocks are the only thing deleted and the remaining `#ifdef`s are untouched | read-only review; the ALSA/JACK/etc. blocks in the same function are unchanged | verified by reading |
 
-## Commands and exit codes (all from this session; full text in `logs/commands.txt`)
+## Commands and exit codes
+
+Where the logs are: round 1's files are in the round-1 run folder (`...34b5e30a245f.r1/logs`, names such as
+`build-1-red.log`); round 2's are in the round-2 folder (`...34b5e30a245f.r2/logs`, names such as `test-red.log`).
+Round 1 was run in the previous session and its logs are on disk; every round-2 command below was run in this
+session and its exit code was read here. `logs/commands.txt` (round 2) lists them in one place.
 
 RED — the test exists, the product code is untouched:
 
