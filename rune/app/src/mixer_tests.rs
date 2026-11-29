@@ -299,6 +299,11 @@ mod unix {
         assert_eq!(chain(&mut r)[1], ("Amplifier".to_string(), false));
         // A parameter, stepped within the engine's range.
         r.click(&format!("fx-params-{}", ids[0]), false);
+        // The inspector scrolls (Q050-515: a device's parameters are taller than the window); scroll to
+        // the control as a person would.
+        let k = format!("fx-dec-{}-2", ids[0]);
+        r.rt.update(move |_, tx| tx.scroll_into_view(k));
+        r.frames(2);
         r.click(&format!("fx-dec-{}-2", ids[0]), false);
         r.settle();
         let vol = r.fe.project().chains["ch-2"].iter().find(|d| d.id == ids[0]).unwrap().params[2].value;

@@ -17,7 +17,7 @@ use crate::theme::*;
 use crate::ui::{button, entry, icon_button, label, on_cmd, toggle};
 
 /// The parameter slider's width (the drag's scale: its whole travel is the parameter's range).
-pub const SLIDER_W: f32 = 80.0;
+pub const SLIDER_W: f32 = 150.0;
 /// Past this many parameters the list shows a name filter.
 const FILTER_FROM: usize = 8;
 
@@ -60,7 +60,8 @@ fn param_row(s: &App, t: &Theme, target: &str, d: &DeviceView, p: &ParamView) ->
     let pv = ParamView { value: shown, ..p.clone() };
     let text = param_text(&pv);
     let key = format!("{}-{}-{}", target, d.id, p.index);
-    let mut r = row().key(format!("param-{key}")).center_y().gap(4.0).h(22.0)
+    // Two lines: the name (whole, the inspector is narrow) and its value or switch; then the slider.
+    let r = row().key(format!("param-{key}")).center_y().gap(4.0).h(20.0)
         .child(label(p.name.clone(), T_SMALL, t.text_dim).truncate().grow(1.0).min_w(0.0));
     if p.read_only {
         return r.child(label(format!("{text} (read-only)"), T_NUM_SMALL, t.text_faint).key(format!("param-value-{key}")).label(format!("{} of {}: {text}, read-only (the plug-in reports it)", p.name, d.name)));
@@ -98,17 +99,19 @@ fn param_row(s: &App, t: &Theme, target: &str, d: &DeviceView, p: &ParamView) ->
         });
     // Minus and plus: a single-pointer alternative to the drag, one engine step each.
     let (lo, hi) = (stepped(&pv, -1), stepped(&pv, 1));
-    r = r.child(on_cmd(icon_button(t, &icons::MINUS, &format!("Lower {} of {} (now {text})", p.name, d.name)).key(format!("fx-dec-{}-{}", d.id, p.index)).w(20.0).h(20.0), Command::SetParam { target: target.to_string(), plugin: d.id.clone(), index, value: lo }));
-    r = r.child(slider);
-    r = r.child(on_cmd(icon_button(t, &icons::PLUS, &format!("Raise {} of {} (now {text})", p.name, d.name)).key(format!("fx-inc-{}-{}", d.id, p.index)).w(20.0).h(20.0), Command::SetParam { target: target.to_string(), plugin: d.id.clone(), index, value: hi }));
+    let mut controls = row().center_y().gap(4.0).h(22.0);
+    controls = controls.child(on_cmd(icon_button(t, &icons::MINUS, &format!("Lower {} of {} (now {text})", p.name, d.name)).key(format!("fx-dec-{}-{}", d.id, p.index)).w(20.0).h(20.0), Command::SetParam { target: target.to_string(), plugin: d.id.clone(), index, value: lo }));
+    controls = controls.child(slider);
+    controls = controls.child(on_cmd(icon_button(t, &icons::PLUS, &format!("Raise {} of {} (now {text})", p.name, d.name)).key(format!("fx-inc-{}-{}", d.id, p.index)).w(20.0).h(20.0), Command::SetParam { target: target.to_string(), plugin: d.id.clone(), index, value: hi }));
     let editing = s.plugins.editing.as_ref().is_some_and(|e| e.0 == target && e.1 == d.id && e.2 == p.index);
     if editing {
-        return r.child(entry(t, "param-entry", &format!("Type a value for {} ({} to {})", p.name, crate::plugins::num(p.min), crate::plugins::num(p.max)), 64.0, &s.plugins.edit, edit_field, submit_typed));
+        let e = entry(t, "param-entry", &format!("Type a value for {} ({} to {})", p.name, crate::plugins::num(p.min), crate::plugins::num(p.max)), 72.0, &s.plugins.edit, edit_field, submit_typed);
+        return col().gap(1.0).child(r.child(e)).child(controls);
     }
-    let value = row().key(format!("param-value-{key}")).w(64.0).h(20.0).px(4.0).radius(3.0).center_y().role("button").focusable(true).cursor(Cursor::Text).hover(t.control_hover)
+    let value = row().key(format!("param-value-{key}")).w(72.0).h(20.0).px(4.0).radius(3.0).center_y().role("button").focusable(true).cursor(Cursor::Text).hover(t.control_hover)
         .label(format!("{} of {}: {text}. Press to type a value", p.name, d.name)).help(format!("{} to {}; step {}. Press to type a value", crate::plugins::num(p.min), crate::plugins::num(p.max), crate::plugins::num(p.step)))
         .child(label(text, T_NUM_SMALL, t.text).truncate());
-    r.child(on_cmd(value, cmd(PluginCmd::EditValue(Some((target.to_string(), d.id.clone(), p.index))))))
+    col().gap(1.0).child(r.child(on_cmd(value, cmd(PluginCmd::EditValue(Some((target.to_string(), d.id.clone(), p.index))))))).child(controls)
 }
 
 fn edit_field(s: &mut App) -> &mut rune::TextEdit {
@@ -142,7 +145,9 @@ pub fn params(s: &App, t: &Theme, target: &str, d: &DeviceView) -> El {
     if shown.is_empty() {
         list = list.child(label(format!("No parameter of {} has \"{}\" in its name", d.name, s.plugins.filter.text.trim()), T_SMALL, t.text_faint).wrap());
     }
-    let mut rows = col().gap(2.0).max_h(220.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    // No scroll of its own: the inspector scrolls as a whole (a nested scroll hid rows from
+    // scroll-into-view), and the filter shortens a long list.
+    let mut rows = col().gap(2.0);
     for p in shown {
         rows = rows.child(param_row(s, t, target, d, p));
     }
