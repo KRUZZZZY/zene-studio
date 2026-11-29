@@ -64,6 +64,15 @@ void logHeadlessRefusal(const CommandCall& call, const ControlResult& result)
 	}
 }
 
+//! Tick the entry of @a sub whose value is the one @a current reads, and no other. A choice submenu is
+//! built once with the window (WorkspaceMenus, MenuBarExtras, LibraryCommandMenus), so what it says has
+//! to be read when it is opened - the way the announcements menu marks its level.
+void markCurrentChoice(QMenu* sub, const std::function<QJsonValue()>& current)
+{
+	const QJsonValue now = current();
+	for (QAction* action : sub->actions()) { action->setChecked(action->data().toJsonValue() == now); }
+}
+
 } // namespace
 
 QString schemaType(const QJsonObject& spec)
@@ -147,7 +156,7 @@ QAction* addCommandAction(QMenu* menu, const QString& label, const QString& id, 
 }
 
 QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, const QString& key,
-	std::function<CommandCall()> make)
+	std::function<CommandCall()> make, std::function<QJsonValue()> current)
 {
 	QMenu* sub = menu->addMenu(label);
 	const QJsonObject spec = commandProperties(id).value(key).toObject();
@@ -159,12 +168,20 @@ QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, c
 		const QString text = flag ? (value.toBool() ? QObject::tr("On") : QObject::tr("Off")) : valueText(value);
 		QAction* action = sub->addAction(text);
 		action->setProperty("controlCommand", id);
-		QObject::connect(action, &QAction::triggered, sub, [sub, key, value, make] {
+		action->setData(value);  // what this entry chooses, so the tick can follow the value in force
+		action->setCheckable(current != nullptr);
+		QObject::connect(action, &QAction::triggered, sub, [sub, key, value, make, current] {
 			CommandCall call = make();
 			call.fixed.insert(key, value);
 			call.ask = false;
 			runCommand(hostOf(sub), call);
+			if (current != nullptr) { markCurrentChoice(sub, current); }  // a refused choice leaves the tick in force
 		});
+	}
+	if (current != nullptr)
+	{
+		QObject::connect(sub, &QMenu::aboutToShow, sub, [sub, current] { markCurrentChoice(sub, current); });
+		markCurrentChoice(sub, current);
 	}
 	return sub;
 }

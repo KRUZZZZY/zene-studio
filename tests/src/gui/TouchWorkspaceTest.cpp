@@ -67,6 +67,18 @@ bool reachesTouchMinimum(const QWidget* button)
 		&& button->height() >= appearance::touchTargetSide;
 }
 
+//! The texts of the entries of @a menu that carry the tick - the one choice in force, when the
+//! submenu marks it.
+QStringList tickedTexts(QMenu* menu)
+{
+	QStringList out;
+	for (QAction* action : menu->actions())
+	{
+		if (action->isChecked()) { out.append(action->text().remove(QLatin1Char('&'))); }
+	}
+	return out;
+}
+
 //! The scene engine column @a track is playing, or -1 when it is idle (session.get_state's own reading).
 int playingScene(int track)
 {
@@ -212,6 +224,36 @@ private slots:
 		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
 		// And the choice was written to the user's config now, not only at quit.
 		QCOMPARE(ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("workspace")), QStringLiteral("touch"));
+	}
+
+	//! The submenu says which workspace is chosen: the tick follows the choice, and undo, when the
+	//! submenu is opened - the menu is built once, so it reads the preference as it shows.
+	void theWorkspaceSubmenuTicksTheChoiceInForce()
+	{
+		QMenu menu;
+		populateCustomiseExtras(&menu);
+		QAction* entry = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace")});
+		QVERIFY2(entry != nullptr && entry->menu() != nullptr, "Customise > Theme > Workspace is missing");
+		QMenu* workspace = entry->menu();
+		// This process's config says touch before any menu exists, and the submenu was built then:
+		// opening it says what is in force now, not what was in force when the window was made.
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("touch")});
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+
+		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"),
+			QStringLiteral("standard")});
+		QVERIFY2(standard != nullptr, "the standard choice is missing");
+		QVERIFY2(standard->isCheckable(), "a workspace entry has to be able to show that it is the one in force");
+		standard->trigger();
+		QCOMPARE(appearance::options().workspace, QStringLiteral("standard"));
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("standard")});
+
+		// Set elsewhere - here by undo - the tick still follows the preference, not the last click.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(appearance::options().workspace, QStringLiteral("touch"));
+		QVERIFY(QMetaObject::invokeMethod(workspace, "aboutToShow"));
+		QCOMPARE(tickedTexts(workspace), QStringList{QStringLiteral("touch")});
 	}
 
 	//! 'touch' the density value keeps meaning accessible mode; it does not silently become the workspace.
