@@ -47,6 +47,10 @@ The other tests in the file, including `sortModeArpeggioStillPlaysTheAscendingKe
 
 ## Self-check
 
+- Red/green: test fails with the product change reverted (test-3-red-revert.log, ctest EXIT=8, 1 failed) and passes with it (test-4-green2.log, EXIT=0).
+- Deterministic: the played frame count is injected by setting `m_totalFramesPlayed` on the note (same seam as `sortModeArpeggioStillPlaysTheAscendingKeys`); no sleeps, threads or clocks.
+- Complete: every use of `cur_frame` in `processNote` (lines 486, 494, 510, 527, 536, 609) is now `f_cnt_t`; no other code derives an arp step from the frame count.
+- No collateral: for counters below INT_MAX the values are identical (same division/modulo on non-negative numbers); no limit or saved-data format added or changed.
 - Realtime: no allocation/lock/log added; only integer types changed in the existing loop.
 - Saved data: unchanged; no model, file format or command touched (no control command added).
 - Registration: `InstrumentFunctions.cpp` is an inherited file; the registration gate (`feature_check.py`) passes, test file already registered.
