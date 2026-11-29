@@ -651,3 +651,38 @@ fn the_hosting_mode_is_chosen_where_the_engine_says_a_device_can() {
     assert!(r.rt.find(&format!("card-host-{c}-{id}")).is_some() && r.rt.find(&format!("card-host-{c}-{id}-separate-process")).is_none(), "an effect's hosting is said, with no choice");
     clean(&r, "card hosting");
 }
+
+#[test]
+fn a_layers_instrument_is_opened_from_the_layer_rack_and_its_parameters_stepped() {
+    let mut r = rig("instrument");
+    let t = format!("trk-{}", r.track("Bass").id);
+    // Kicker (dev-2) layered on the Bass; nothing of it is read until it is opened.
+    r.run(Command::Desk(DeskCmd::Act { cmd: "rack.layer_add".into(), args: json!({"target": t, "device": "dev-2"}), label: "Add Layer".into() }));
+    r.settle();
+    assert_eq!(r.fe.count("plugin.param_get"), 0);
+    press(&mut r, "ins-open-layer-1");
+    assert!(r.rt.find("ins-layer").is_some());
+    // No read lists a layer's parameters: indexes are asked until the engine refuses one; then
+    // exactly the four it has are kept fresh.
+    let asked = |r: &Rig| r.fe.requests().iter().filter(|q| q["cmd"] == "plugin.param_get" && q["args"]["plugin"] == "layer-1").filter_map(|q| q["args"]["index"].as_i64()).collect::<Vec<i64>>();
+    assert!(asked(&r).contains(&4), "the index past the last was asked: {:?}", asked(&r));
+    let wanted = crate::layer_ui::wants(&r.rt.state, &t);
+    assert_eq!(wanted.len(), 4, "four parameters: {wanted:?}");
+    assert!(r.rt.find("layer-p-layer-1-0-+").is_some() && r.rt.find("layer-sw-layer-1-3").is_some(), "a row a parameter; a boolean is a switch");
+    let d0 = depth(&r);
+    press(&mut r, "layer-p-layer-1-0-++");
+    assert_eq!(last(&r, "plugin.param_set"), json!({"target": t, "plugin": "layer-1", "index": 0, "value": 160.0}));
+    assert_eq!(depth(&r) - d0, 1);
+    assert_eq!(get(&r, "plugin.param_get", json!({"target": t, "plugin": "layer-1", "index": 0}))["parameter"]["value"], 160.0, "the row shows the engine's value");
+    press(&mut r, "layer-sw-layer-1-3");
+    assert_eq!(last(&r, "plugin.param_set")["value"], 0.0);
+    // The edge of the range is said, not sent.
+    for _ in 0..2 { press(&mut r, "layer-p-layer-1-2---"); }
+    assert!(r.rt.state.status.contains("outside it"), "{}", r.rt.state.status);
+    // The base layer's Open is the instrument panel; a removed layer's column goes.
+    press(&mut r, "ins-rm-layer-1");
+    assert!(r.rt.find("ins-layer").is_none());
+    press(&mut r, "ins-open-layer-0");
+    assert_eq!(r.rt.state.desk.choice("devices-view"), Some("synth"));
+    clean(&r, "layer instrument");
+}

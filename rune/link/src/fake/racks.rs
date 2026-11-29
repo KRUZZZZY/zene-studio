@@ -34,6 +34,8 @@ pub struct FRacks {
     pub options: Vec<super::options::FOptions>,
     pub delays: Vec<(String, i64)>,
     pub files: Vec<(String, String)>,
+    /// Layer instruments whose parameters were set: (track/layer, device) (`layers.rs`).
+    pub layer_devs: Vec<(String, super::mixer::FDevice)>,
     /// Devices whose hosting was chosen: (key, state, client process id) (`hosting.rs`).
     pub hosted: Vec<(String, String, i64)>,
     /// Authored chain wirings (`patcher.rs`).
@@ -428,7 +430,7 @@ fn param_search(p: &FProject, a: &Value) -> Reply {
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    if let Some(r) = super::options::read(p, cmd, a) {
+    if let Some(r) = super::options::read(p, cmd, a).or_else(|| super::layers::read(p, cmd, a)) {
         return Some(r);
     }
     Some(match cmd {
@@ -468,7 +470,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if let Some(r) = device_tools(p, cmd, a) {
         return Some(r);
     }
-    if let Some(r) = super::options::edit(p, cmd, a) {
+    if let Some(r) = super::options::edit(p, cmd, a).or_else(|| super::layers::edit(p, cmd, a)) {
         return Some(r);
     }
     if cmd == "plugin.unload" {

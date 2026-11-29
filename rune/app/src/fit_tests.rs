@@ -24,7 +24,11 @@ mod unix {
 
     fn rig() -> Rig {
         let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
-        let mut r = Rig::new(FProject::with_tracks(&names, 120));
+        rig_of(FProject::with_tracks(&names, 120))
+    }
+
+    fn rig_of(p: FProject) -> Rig {
+        let mut r = Rig::new(p);
         r.settle();
         r.rt = {
             let app = std::mem::replace(&mut r.rt.state, App::new());
@@ -89,12 +93,27 @@ mod unix {
         }
     }
 
-    /// W9: every view of the Devices panel (the wave-3 ones included) at the minimum window.
+    /// W9: every view of the Devices panel (the wave-3 ones included) at the minimum window, with
+    /// content in them: an instrument's panel, device cards with a More section open, a rack with
+    /// macros (the XY pad) and a zone, the chain canvas with a device selected.
     #[test]
     fn every_devices_view_fits_the_minimum_window_at_every_size() {
-        let mut r = rig();
+        let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
+        let mut p = FProject::with_tracks(&names, 120);
+        p.instruments.insert(p.tracks[0].id.clone(), zene_link::fake::mixer::instrument("tripleoscillator"));
+        let ch = p.tracks[0].channel.clone().unwrap();
+        let j = |v: serde_json::Value| v;
+        let fx = p.edit("plugin.load", &j(serde_json::json!({"target": ch, "device": "dev-10"}))).unwrap().unwrap()["id"].as_str().unwrap().to_string();
+        p.edit("plugin.load", &j(serde_json::json!({"target": ch, "device": "dev-15"}))).unwrap();
+        for n in ["X", "Y"] {
+            p.edit("rack.macro_add", &j(serde_json::json!({"channel": ch, "name": n}))).unwrap();
+        }
+        p.edit("rack.add_chain", &j(serde_json::json!({"channel": ch}))).unwrap();
+        p.edit("rack.zone_add", &j(serde_json::json!({"channel": ch, "chain": 1, "low_key": 36, "high_key": 59}))).unwrap();
+        let mut r = rig_of(p);
         let bass = r.rt.state.project.tracks[0].id;
         r.run(Command::SelectTrack(bass));
+        r.rt.update(move |s, _| { s.desk.choose("card-more", &format!("{ch};{fx}")); s.desk.rack.node = Some(1); });
         for z in TEXT_SIZES {
             look(&mut r, ThemeChoice::HighContrast, *z);
             for (v, _) in crate::devices_w9::VIEWS {
@@ -103,6 +122,10 @@ mod unix {
                 inside(&r, *z, &format!("Devices {v}"));
             }
         }
+        assert!(r.rt.find("xy-pad").is_none(), "the last view shown is not the rack");
+        r.run(Command::Desk(crate::desk::DeskCmd::View("rack")));
+        r.settle();
+        assert!(r.rt.find("xy-pad").is_some(), "the views were shown with their content");
     }
 
     #[test]

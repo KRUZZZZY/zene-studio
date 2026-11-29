@@ -123,6 +123,8 @@ pub mod patcher;
 mod options;
 /// W9: plug-in hosting (`oop.*`).
 mod hosting;
+/// W9: a layer instrument's parameters (`plugin.param_*` with plug-in `layer-<n>`).
+mod layers;
 
 #[cfg(unix)]
 pub use imp::*;

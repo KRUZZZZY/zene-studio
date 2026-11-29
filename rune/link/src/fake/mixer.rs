@@ -68,6 +68,8 @@ pub fn instrument(plugin: &str) -> FDevice {
     let (name, params) = match plugin {
         // W9: the Audio File Processor (it opens a sample file: `plugin.open_file`), abridged.
         "audiofileprocessor" => ("AudioFileProcessor", vec![p("Amplify", 100.0, 0.0, 500.0, 1.0, "number", false), p("Start of sample", 0.0, 0.0, 1.0, 0.0000001, "number", false), p("Reverse sample", 0.0, 0.0, 1.0, 1.0, "boolean", false), p("Loop mode", 0.0, 0.0, 2.0, 1.0, "number", false)]),
+        // W9: a second built-in, for a layer (`super::layers`), abridged.
+        "kicker" => ("Kicker", vec![p("Start frequency", 150.0, 5.0, 1000.0, 1.0, "number", false), p("End frequency", 40.0, 5.0, 1000.0, 1.0, "number", false), p("Gain", 1.0, 0.1, 5.0, 0.05, "number", false), p("Start from note", 1.0, 0.0, 1.0, 1.0, "boolean", false)]),
         // W9: the one built-in that can run in a client process (`super::hosting`), abridged.
         "zynaddsubfx" => ("ZynAddSubFX", vec![p("Portamento", 0.0, 0.0, 127.0, 1.0, "number", false), p("Filter frequency", 64.0, 0.0, 127.0, 1.0, "number", false), p("Filter resonance", 64.0, 0.0, 127.0, 1.0, "number", false), p("Run in a separate process", 0.0, 0.0, 1.0, 1.0, "boolean", false)]),
         "vst3instrument" => ("Zene VST3 Test Instrument", vec![p("Level", 0.5, 0.0, 1.0, 0.01, "number", false), p("Meter", 0.0, 0.0, 1.0, 0.01, "number", true)]),
@@ -141,6 +143,8 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
                 json!({"count": chains.len(), "chains": chains})
             }
         },
+        // W9: a layer's instrument is addressed as plug-in `layer-<n>` (`super::layers`).
+        "plugin.param_get" if a["plugin"].as_str().is_some_and(|x| x.starts_with("layer-")) => return super::layers::read(p, cmd, a),
         "plugin.param_get" => {
             let (d, i) = match find(p, a) {
                 Ok(x) => x,
@@ -289,7 +293,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 /// `plugin.param_set` on one device, with the engine's refusals: no such index, read-only, outside
 /// the range, a fraction on a boolean.
-fn set_param(d: &mut FDevice, target: &str, a: &Value) -> Reply {
+pub(super) fn set_param(d: &mut FDevice, target: &str, a: &Value) -> Reply {
     let k = a["index"].as_i64().unwrap_or(-1);
     let v = a["value"].as_f64().unwrap_or(f64::NAN);
     let Some(x) = usize::try_from(k).ok().and_then(|k| d.params.get_mut(k)) else { return Err(("not_found", format!("no parameter {k}"))) };

@@ -10,7 +10,8 @@
 use rune::{El, TextEdit, row};
 use serde_json::{Value, json};
 
-use crate::desk::DeskView;
+use crate::command::Command;
+use crate::desk::{DeskCmd, DeskView};
 use crate::desk_ui::{act, btn, chip, column, note};
 use crate::state::*;
 use crate::theme::*;
@@ -37,6 +38,9 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     w.retain(|x| x.0 != "plugin.list");
     w.push(("plugin.list".into(), json!({"kind": "instrument"})));
     w.extend(crate::track_ui::wants(s));
+    if let Some((t, _)) = track(s) {
+        w.extend(crate::layer_ui::wants(s, &t));
+    }
     w
 }
 
@@ -56,6 +60,11 @@ fn layers_col(s: &App, t: &Theme, d: &DeskView, tr: &str, name: &str) -> El {
         }
         r = r.child(chip(t, format!("ins-mute-{id}"), "M", format!("Mute layer {id}"), l["muted"] == true, act("rack.layer_set", json!({"target": tr, "layer": id, "muted": l["muted"] != true}), "Layer Mute")))
             .child(chip(t, format!("ins-solo-{id}"), "S", format!("Solo layer {id}"), l["solo"] == true, act("rack.layer_set", json!({"target": tr, "layer": id, "solo": l["solo"] != true}), "Layer Solo")));
+        // W9: Open (the Qt layer rack's): a layer's instrument beside the rack, the base layer's panel
+        // in the Synth view.
+        let shown = crate::layer_ui::open(s).as_deref() == Some(id.as_str());
+        let open = if l["base"] == true { Command::Desk(DeskCmd::View("synth")) } else { Command::Desk(DeskCmd::Choose { slot: "ins-layer-open".into(), value: if shown { String::new() } else { id.clone() } }) };
+        r = r.child(chip(t, format!("ins-open-{id}"), "Open", format!("Show the instrument of layer {id}"), shown, open));
         if l["base"] != true {
             r = r.child(btn(t, format!("ins-rm-{id}"), "Remove", format!("Remove layer {id}"), act("rack.layer_remove", json!({"target": tr, "layer": id}), "Remove Layer")));
         }
@@ -130,7 +139,14 @@ fn mod_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {
 pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
     let r = row().grow(1.0).min_w(0.0).h_full().gap(1.0).scroll_x();
     match track(s) {
-        Some((tr, name)) => r.children(crate::track_ui::track_col(s, t, d)).child(layers_col(s, t, d, &tr, &name)).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr)),
+        Some((tr, name)) => {
+            // W9: the open layer's instrument, while the rack still has that layer.
+            let layer = crate::layer_ui::open(s).and_then(|id| {
+                let ls = d.get("rack.layers", &json!({"target": tr}))?["layers"].as_array()?.clone();
+                ls.iter().find(|l| l["id"] == id.as_str()).map(|l| crate::layer_ui::layer_col(s, t, d, &tr, &id, l["display_name"].as_str().unwrap_or("")))
+            });
+            r.children(crate::track_ui::track_col(s, t, d)).child(layers_col(s, t, d, &tr, &name)).children(layer).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr))
+        }
         // W9: a sample track has its own column (the Qt sample track window).
         None => match crate::track_ui::track_col(s, t, d) {
             Some(c) => r.child(c),

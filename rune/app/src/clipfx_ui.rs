@@ -31,8 +31,11 @@ fn num(v: f64) -> String {
     crate::plugins::num(v)
 }
 
-fn params(t: &Theme, c: &str, fx: &str, dn: &str, ps: &[Value]) -> El {
-    let mut col = rune::col().gap(2.0).pl(12.0).key(format!("clipfx-params-{fx}")).role("group").label(format!("Parameters of {dn}"));
+/// A device's parameters as rows of steps (`kp` prefixes the keys; `step_name` names the undo step):
+/// used for a clip effect and for a layer's instrument (`layer_ui.rs`).
+#[allow(clippy::too_many_arguments)]
+pub fn params(t: &Theme, kp: &str, step_name: &'static str, c: &str, fx: &str, dn: &str, ps: &[Value]) -> El {
+    let mut col = rune::col().gap(2.0).pl(12.0).key(format!("{kp}-params-{fx}")).role("group").label(format!("Parameters of {dn}"));
     for p in ps {
         let (ix, n, v) = (p["index"].as_i64().unwrap_or(0), p["name"].as_str().unwrap_or("").to_string(), p["value"].as_f64().unwrap_or(0.0));
         let (lo, hi, st) = (p["min"].as_f64().unwrap_or(0.0), p["max"].as_f64().unwrap_or(1.0), p["step"].as_f64().filter(|x| *x > 0.0).unwrap_or(0.01));
@@ -40,15 +43,15 @@ fn params(t: &Theme, c: &str, fx: &str, dn: &str, ps: &[Value]) -> El {
             if x < lo - 1e-9 || x > hi + 1e-9 {
                 Command::Desk(DeskCmd::Say(format!("{n} is {}..{}: {} is outside it", num(lo), num(hi), num(x))))
             } else {
-                act("plugin.param_set", json!({"target": c, "plugin": fx, "index": ix, "value": (x / st).round() * st}), "Clip Effect Parameter")
+                act("plugin.param_set", json!({"target": c, "plugin": fx, "index": ix, "value": (x / st).round() * st}), step_name)
             }
         };
         let mut r = row().gap(3.0).center_y().role("group").label(format!("{n} of {dn}: {}", num(v))).child(label(n.clone(), T_SMALL, t.text_dim).w(120.0).truncate()).child(label(num(v), T_NUM_SMALL, t.text).w(54.0));
         if p["type"] == "boolean" {
-            r = r.child(chip(t, format!("clipfx-sw-{fx}-{ix}"), if v >= 0.5 { "On" } else { "Off" }, format!("{n} of {dn}"), v >= 0.5, set(if v >= 0.5 { 0.0 } else { 1.0 })));
+            r = r.child(chip(t, format!("{kp}-sw-{fx}-{ix}"), if v >= 0.5 { "On" } else { "Off" }, format!("{n} of {dn}"), v >= 0.5, set(if v >= 0.5 { 0.0 } else { 1.0 })));
         } else {
             for (txt, by) in [("--", -10.0), ("-", -1.0), ("+", 1.0), ("++", 10.0)] {
-                r = r.child(btn(t, format!("clipfx-p-{fx}-{ix}-{txt}"), txt, format!("{n} of {dn} {} {} step(s)", if by < 0.0 { "down" } else { "up" }, (by as f64).abs()), set(v + by * st)));
+                r = r.child(btn(t, format!("{kp}-p-{fx}-{ix}-{txt}"), txt, format!("{n} of {dn} {} {} step(s)", if by < 0.0 { "down" } else { "up" }, (by as f64).abs()), set(v + by * st)));
             }
         }
         col = col.child(r);
@@ -86,7 +89,7 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
             .child(btn(t, format!("clipfx-rm-{fx}"), "Remove", format!("Remove {dn} from the clip"), act("plugin.unload", dev.clone(), "Remove Clip Effect")));
         col = col.child(r);
         if open == fx {
-            col = col.child(params(t, &c, &fx, &dn, dv["parameters"].as_array().map(Vec::as_slice).unwrap_or(&[])));
+            col = col.child(params(t, "clipfx", "Clip Effect Parameter", &c, &fx, &dn, dv["parameters"].as_array().map(Vec::as_slice).unwrap_or(&[])));
         }
     }
     if devs.is_empty() {

@@ -224,6 +224,22 @@ fn real_engine_instrument_panel_layer_zones_and_strip_tooltip() {
     assert_eq!((z[0]["layer"].as_str(), z[0]["low_key"].as_i64(), r.depth() - d0), (Some("layer-0"), Some(36), 1), "{z}");
     r.press("ins-zone-rm-zone-0");
     assert_eq!(r.call("rack.layers", json!({"target": t}))["zones"], json!([]));
+    // A layer's instrument, opened from the rack: its 14 parameters read by index, one stepped.
+    let kicker = r.call("plugin.list", json!({"kind": "instrument"}))["devices"].as_array().unwrap().iter().find(|d| d["name"] == "kicker").unwrap()["id"].as_str().unwrap().to_string();
+    r.call("rack.layer_add", json!({"target": t, "device": kicker}));
+    r.settle();
+    r.press("ins-open-layer-1");
+    for _ in 0..10 {
+        r.settle();
+    }
+    let rows = r.rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("layer-p-layer-1-") && k.ends_with("-+"))).count()
+        + r.rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("layer-sw-layer-1-"))).count();
+    assert_eq!(rows, 14, "every parameter of the layered Kicker has a row");
+    let d0 = r.depth();
+    r.press("layer-p-layer-1-0-+");
+    let lp = r.call("plugin.param_get", json!({"target": t, "plugin": "layer-1", "index": 0}))["parameter"].clone();
+    assert_eq!((lp["name"].as_str(), lp["value"].as_f64(), r.depth() - d0), (Some("Start frequency"), Some(151.0), 1));
+    assert_eq!(desk(&r, "plugin.param_get", json!({"target": t, "plugin": "layer-1", "index": 0}))["parameter"], lp, "the row shows the engine's value");
     // The Mixer tab: each strip's tooltip from pdc.report (no latency here: the name alone).
     r.run(Command::ShowMixer);
     r.settle();
@@ -492,4 +508,54 @@ fn real_engine_hosting_mode_of_the_one_device_that_can_choose() {
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
     r.finish("hosting.mmpz", &json!({"steps": steps, "client_pids": [pid, pid2], "state_back_in_process": back.0}));
+}
+
+#[test]
+fn real_engine_vca_edit_group_moves_locked_clips_as_one_undo_step() {
+    let Some(mut r) = Rig::start("real-devices-w9-edit-group") else { return };
+    // Two audio tracks with a clip each at the start, and a group.
+    let mut tracks = Vec::new();
+    for n in ["Kick In", "Kick Out"] {
+        let t = r.call("track.add", json!({"type": "sample", "name": n}))["id"].as_str().unwrap().to_string();
+        let c = r.call("clip.import_file", json!({"track": t, "path": sample("kick01.ogg"), "position": 0}))["clip"].as_str().unwrap().to_string();
+        tracks.push((t, c));
+    }
+    let g = r.call("vca.create", json!({"name": "Kick"}))["id"].as_str().unwrap().to_string();
+    r.settle();
+    // The Console view: each track into the group's edit set, the phase lock on.
+    r.run(Command::Desk(DeskCmd::Show(false)));
+    r.run(Command::Desk(DeskCmd::Choose { slot: "routing-view".into(), value: "console".into() }));
+    let mut steps = Vec::new();
+    for (t, _) in &tracks {
+        r.run(Command::SelectTrack(crate::zene_view::ui_id(t)));
+        assert_eq!(step(&mut r, &mut steps, &format!("vca-edit-{g}")), 1);
+    }
+    let group = |r: &Rig| r.call("vca.get_state", json!({"group": g}));
+    if group(&r)["phase_locked"] != true {
+        step(&mut r, &mut steps, &format!("vca-lock-{g}"));
+    }
+    let st = group(&r);
+    assert_eq!(st["phase_locked"], true, "{st}");
+    let members: Vec<String> = st["tracks"].as_array().into_iter().flatten().filter_map(|x| x.as_str().or(x["track"].as_str()).or(x["id"].as_str())).map(String::from).collect();
+    assert!(tracks.iter().all(|(t, _)| members.contains(t)), "the edit set: {st}");
+    // The Arrangement panel: the selected clip moved with its group to the play head.
+    r.run(Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel));
+    r.run(Command::SelectClip(crate::zene_view::ui_id(&tracks[0].1), false));
+    r.run(Command::Seek(4 * crate::model::BAR));
+    let at = |r: &Rig, i: usize| {
+        let l = r.call("clip.list", json!({"track": tracks[i].0}));
+        let c = l["clips"].as_array().unwrap().iter().find(|c| c["clip"] == tracks[i].1.as_str() || c["id"] == tracks[i].1.as_str()).cloned().unwrap_or_default();
+        c["start"].as_i64().or(c["position"].as_i64()).unwrap_or(-1)
+    };
+    assert_eq!((at(&r, 0), at(&r, 1)), (0, 0));
+    assert_eq!(step(&mut r, &mut steps, "arr-vca-move"), 1, "one undo step for every locked clip");
+    let moved = (at(&r, 0), at(&r, 1));
+    assert!(moved.0 > 0 && moved.0 == moved.1, "both clips moved by the same delta: {moved:?}; {}", r.rt.state.status);
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.run(Command::Undo);
+    assert_eq!((at(&r, 0), at(&r, 1)), (0, 0), "one Undo puts both back");
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.finish("edit-group.mmpz", &json!({"steps": steps, "group": st, "moved_to": moved.0}));
 }
