@@ -182,3 +182,12 @@ the GUI-harness run of the same binary.
 - `EffectHostingMenuTest::theSubmenuFollowsTheDevicesEntry` still skips on a host whose test plugin
   directory holds no loadable effect module, although `initTestCase` reports 36 LV2 plugins loaded. That
   skip predates this fix and was left untouched.
+
+## Completion check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-effect-hosting-mode-t04-34b5e30a245f`
+-> `logs/submit-check-1.log`, EXIT 0, `RESULT: PASS - submit`, no FAIL item; the five ASK items are the
+bullets of `## Self-check` above. The proof manifest for this run is
+`~/.config/kads/zene/state/runs/gui-1129-session-a-effect-hosting-mode-t04-34b5e30a245f.r1/logs/proof.json`
+(regression-test artifact with `red_exit` 8 / `green_exit` 0, the submenu and shell screenshots with their
+sha256, and the gate log).
