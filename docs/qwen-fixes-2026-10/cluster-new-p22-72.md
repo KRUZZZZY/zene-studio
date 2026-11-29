@@ -48,7 +48,7 @@ would be indistinguishable from the real zero-frame refusal the same function al
    `SampleWindow::clamped(window.sourceIn, window.sourceOut, frames)` with
    `frames = static_cast<f_cnt_t>(m_sample.sampleSize())`, and `SampleWindow` stores `f_cnt_t`
    (`include/SampleWindow.h:49-50`). A window beyond the buffer therefore cannot exist at
-   `resolveBakeTarget`; a trimmed window is refused there on purpose (`:106-115`).
+   `resolveBakeTarget`; a trimmed window is refused there on purpose (`:104-113`).
 
 6. **The sibling resolver tests emptiness on the `size_t` directly, and means the same thing.**
    `src/core/ControlCommandsSampleStereo.cpp:109` — `if (sample->sample().sampleSize() == 0)`.
