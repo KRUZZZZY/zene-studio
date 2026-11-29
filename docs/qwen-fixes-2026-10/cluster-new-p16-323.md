@@ -186,8 +186,9 @@ above, which triggers the real `QAction` (`ClipEditsMenuTest.cpp:262-264`).
    (`INT32_MAX − 48` still enabled, `ClipEditsMenuTest.cpp:268-269`) is the guard proving it
    does not over-reject. Undo: one `clip.slip` call is still one project-journal step; nothing
    new writes.
-5. **Not a claim-only closure** (the verdict is FIXED): the evidence is the code above plus the
-   red/green runs; nothing is closed by citing a contract alone.
+5. **ALREADY-FIXED / FALSE-POSITIVE: not applicable** — the verdict is `FIXED`, and the closure is
+   not claim-only: it rests on the code above plus the red/green runs in this report, not on
+   citing a contract alone.
 
 ## Other findings (not fixed here)
 
