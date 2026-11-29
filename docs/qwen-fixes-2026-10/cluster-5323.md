@@ -11,7 +11,8 @@ plan for a new scene; the table still appears full and the new plan is dropped."
 
 The branch already carries the fix for exactly this defect, committed as
 `46c0e38938 fix(follow): a disabled scene plan consumed its entry of the fixed table`
-(an ancestor of HEAD `34b5e30a2`, which is also the review base `050/m0-train-56`):
+(an ancestor of the review base `050/m0-train-56`, tip `34b5e30a2`, and therefore of this
+branch's HEAD):
 
 - `src/core/SessionSceneFollow.cpp:102-111` - a plan with `enabled == false` now gives its
   entry back (`*target = InstalledScenePlan{}`), instead of the old
@@ -34,7 +35,7 @@ code restored it passes (`EXIT=0`).
 | --- | --- | --- |
 | Normal: arm an enabled scene plan, then disarm it | `aDisabledScenePlanGivesItsEntryBack` (loop over `MaxFollowPlans`), `aSceneChainMovesTheWholeRowOnOneLine` | PASS |
 | Exhaustion: every entry of the fixed table armed and disarmed in turn, then a new scene armed | `aDisabledScenePlanGivesItsEntryBack` (final block: `droppedCommands()` unchanged, `armedFollowScenes() == 1`) | PASS |
-| Failure/no-op: disarm a scene that carries no plan | `installScenePlan` returns `true` without consuming an entry (`src/core/SessionSceneFollow.cpp:101`); exercised by the same test on the first loop iteration | PASS |
+| Failure/no-op: disarm a scene that carries no plan | `installScenePlan` returns `true` without consuming an entry (`src/core/SessionSceneFollow.cpp:101`) - by inspection; no test drives it, and this closure changes no code | by inspection |
 | Reconfiguration: re-arm the same scene (replace in place), scene chain firing after a disable | `aSceneChainMovesTheWholeRowOnOneLine`, `theSceneOverridesTheClip`, `stopEndsTheRowAndAnAbandonedRowEndsItsChainUnfired` | PASS |
 | Audio-thread constraints: no allocation while scene chains fire and while the table is rewritten | `theAudioPathDoesNotAllocateWithASceneChainFiring` (AllocationProbe, 0 allocations over ~20000 periods) | PASS |
 | Audio-thread constraint of the fix itself | `*target = InstalledScenePlan{}` is a plain aggregate assignment of a fixed `std::array` element: no allocation, no lock, no I/O, no logging | by inspection |
