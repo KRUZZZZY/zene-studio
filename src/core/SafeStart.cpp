@@ -98,7 +98,7 @@ struct State
 	//! The session-scoped half of the predicate (safestart.set_skip).
 	bool skipEnabled = true;
 	//! Set once the startup notice offering the normal start is on screen
-	//! (gui::offerSafeStart); safestart.get_state reports it as offer.shown.
+	//! (gui::showSafeStartNotice); safestart.get_state reports it as offer.shown.
 	bool offerShown = false;
 	SessionRecord previous;
 	//! THIS session's own project, recorded in the marker this session writes.

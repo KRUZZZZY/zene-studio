@@ -12,9 +12,9 @@
  * The surface is the ONLY way safe-start mode is OPERATED: accepting the normal
  * start for the next launch, clearing the marker and turning this session's
  * skip off are the three writers in the edit half. The OFFER itself is made to
- * a person as ONE startup prompt since cluster gui-1129 (gui::offerSafeStart,
- * include/SafeStartPrompt.h), and to an unattended run here and on stderr by
- * main().
+ * a person as ONE non-modal startup notice since cluster gui-1129
+ * (gui::showSafeStartNotice, include/SafeStartPrompt.h), on every launch with a
+ * window - an unattended one included - and on stderr by main() when there is none.
  *
  * WHAT THE ENGINE ACTUALLY SUPPORTS, read off the header rather than assumed:
  *   install, isInstalled, workingDirectory, markerPath, acknowledgedPath,
@@ -157,12 +157,12 @@ ControlResult safeStartHandleGetState()
 	// The offer of the normal start, as the state machine actually holds it: the
 	// safe session is the one that can accept it, and accepting it is
 	// safestart.acknowledge. A person is asked the same question by the startup
-	// prompt (gui::offerSafeStart); an unattended run reads it HERE and in the
-	// stderr line main() prints.
+	// notice (gui::showSafeStartNotice); it is also read HERE and, for a launch
+	// with no window, in the stderr line main() prints.
 	QJsonObject offer;
 	offer.insert(QStringLiteral("made"), safeStart);
 	// The offer is a NON-MODAL startup notice when there is a window to carry it
-	// (gui::offerSafeStart); this says whether that notice was actually displayed,
+	// (gui::showSafeStartNotice); this says whether that notice was actually displayed,
 	// so "did the person see it?" is answerable here instead of a claim.
 	offer.insert(QStringLiteral("shown"), offerShown());
 	offer.insert(QStringLiteral("accepted"), acknowledged());

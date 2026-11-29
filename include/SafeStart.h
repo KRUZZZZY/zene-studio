@@ -321,7 +321,7 @@ bool skipEnabled();
 void setSkipEnabled(bool enabled);
 
 //! True once the startup notice that OFFERS the normal start was actually displayed
-//! (gui::offerSafeStart, src/gui/SafeStartPrompt.cpp) - what safestart.get_state
+//! (gui::showSafeStartNotice, src/gui/SafeStartPrompt.cpp) - what safestart.get_state
 //! reports as offer.shown, so "was the offer on screen in this session?" is answerable
 //! over the socket instead of a claim. install()/beginSession() reset it with the rest
 //! of the session context; clear() does not, because the notice really was shown.

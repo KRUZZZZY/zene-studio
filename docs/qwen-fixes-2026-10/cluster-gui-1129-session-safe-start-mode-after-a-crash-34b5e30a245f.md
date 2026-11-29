@@ -9,6 +9,50 @@ startup notice on the main window, with two buttons wired to the same session sw
 Round 3 replaces round 2's modal prompt and its `LMMS_TESTING` answer seam with the design the
 review asked for, and answers its two points.
 
+## Round 4 (this session)
+
+The external check named `offerSafeStart` (CCN 12, `src/gui/SafeStartPrompt.cpp:120-156`). That
+function no longer exists at HEAD: round 3's commit 9b06002db4 had already replaced it with
+`showSafeStartNotice` (`src/gui/SafeStartPrompt.cpp:81`) and the helpers `noticeText()`,
+`declineSafeStart()`, `addAnswers()`. This session re-verified rather than re-wrote it:
+
+- Only change in round 4: comments that still named the deleted `gui::offerSafeStart` now name
+  `gui::showSafeStartNotice` (`include/SafeStart.h:324`, `src/core/SafeStart.cpp:101`,
+  `src/core/ControlCommandsSafeStart.cpp:15,160,165`); no code changed.
+- Logs are in `.../gui-1129-...r4/logs/`.
+
+```
+cmake --build build --target zene SafeStartPromptTest SafeStartTest SafeStartLoadPathTest midiexport -j4
+                                                    -> EXIT=0   build-2.log
+ctest -R SafeStart --output-on-failure              -> EXIT=0, 4/4 passed   test-3.log
+   (SafeStartTest, SafeStartLoadPathTest, SafeStartPromptTest, ControlSafeStartPrompt)
+NEGATIVE CONTROL: line `announceSafeStart( true );` (src/core/main.cpp:1843) replaced by a comment
+cmake --build build --target zene SafeStartTest SafeStartLoadPathTest SafeStartPromptTest midiexport -j4
+                                                    -> EXIT=0   build-3.log
+ctest -R ControlSafeStartPrompt --output-on-failure -> EXIT=8   test-4-negative.log
+   "the notice is on screen (offer.shown)  FAILED - {... 'shown': False, 'made': True ...}"
+   "FAIL: 1 check(s) did not hold: the notice is on screen (offer.shown)"
+call restored (git diff --stat -- src/core/main.cpp empty)
+cmake --build build --target zene SafeStartTest SafeStartLoadPathTest SafeStartPromptTest midiexport -j4
+                                                    -> EXIT=0   build-4.log
+ctest -R SafeStart --output-on-failure              -> EXIT=0, 4/4 passed   test-5-green.log
+python3 tests/control-safe-start-prompt.py build/zene <logs>/evidence --active-window-proof
+                                                    -> EXIT=0   proof-run.log
+python3 .../feature_check.py <worktree>             -> EXIT=0, RESULT: PASS   gates-1.log
+```
+
+The negative control fails on the behaviour assertion (`offer.shown` false) with the test building
+and running; with the call restored it passes. The proof run (vnc QPA, real startup with
+`--control-socket` and a planted `zene-safe-start.marker`) shows the notice is on screen
+(`offer.shown` true), is the active window (500 px wide against the 1600 px arranger), and the
+instance answers while it is up. Screenshot `logs/evidence/crash/safe-start-notice-crash.png`,
+sha256 `8b7e0fc10c1a2700fc5f783254788bef4711558387c514f6d0e74ad2008ccab1`; I read it: the warning
+text naming the crash and project, with buttons "Start in Safe Mode" and "Load Plug-ins Anyway".
+The round-3 digests and log names further down are from that round and are kept as history.
+
+Not run: the full ctest suite, only the `SafeStart` family; the buttons are clicked by the in-process
+`SafeStartPromptTest` (the socket has no widget-click verb and a fix may not add one).
+
 ## The bug, and the evidence it is real
 
 - `src/core/main.cpp:367` (`announceSafeStart`) had no GUI offer at all before round 1; the only
@@ -208,3 +252,7 @@ Answering the six ASK items of `submit_check.py`:
 - The active-window capture cannot be asserted under the offscreen platform (no window is ever
   activated there), which is why the GUI proof is a separate, opt-in run on the `vnc` plugin. If the
   train ever moves GUI proof to a platform with a screen, the check can become the default.
+
+Delegation: Haiku ran the builds and ctest runs (build-1..4, test-1..5) and reported exit codes and
+failing check names; I verified the logs' tails and the negative-control diff myself and made every
+edit.
