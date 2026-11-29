@@ -171,6 +171,10 @@ pass throughout, so nothing else changed.
   `aboutToShow`), and `appearance::options()` only reads `ConfigManager`.
 - **Siblings.** The sibling of the changed helper's parameter is every other `addCommandChoices` call, all
   listed and all still compiling and behaving as before (see the table above and the passing menu tests).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED. The code that showed the
+  defect before this commit is cited above (`src/gui/CommandRun.cpp:149-166`,
+  `src/gui/WorkspaceMenus.cpp:189`), and the RED run (`test-1-red.log`, EXIT=8) is the same defect observed
+  on this branch, not a regression in the test.
 
 ## Other findings (not fixed here)
 
