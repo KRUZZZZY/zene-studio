@@ -110,6 +110,10 @@ fn real_engine_preferences_devices_privacy_updates_and_help() {
     let _ = std::fs::remove_dir_all(&ev);
     std::fs::create_dir_all(&ev).unwrap();
     let sb = Sandbox::create(&ev.join("sandbox")).unwrap();
+    // A crash report left by an "earlier run" (a fixture file: nothing crashes); the engine offers
+    // it at start (writing its `offered` sentinel), so the page shows it already acknowledged.
+    std::fs::create_dir_all(sb.workspace.join("crash-reports")).unwrap();
+    std::fs::write(sb.workspace.join("crash-reports/zene-crash-report.txt"), "Zene Studio crash report\nsignal: SIGSEGV (a W6 test fixture: nothing crashed)\n").unwrap();
     let spec = EngineSpec { config: Some(sb.config.clone()), env: sb.env.clone(), cwd: Some(sb.root.clone()), ..EngineSpec::new(&bin) };
     let o = SessionOptions { runtime_dir: Some(PathBuf::from(format!("/tmp/zrp-{}", std::process::id()))), log_dir: Some(ev.join("ui")), ready_timeout: T, spawn_timeout: T, ..Default::default() };
     let mut e = ZeneEngine::start(Session::supervise(spec, o));
@@ -117,7 +121,7 @@ fn real_engine_preferences_devices_privacy_updates_and_help() {
     let mut rt = Runtime::new(App::with(model, Box::new(e)), ui::view, (1366.0, 768.0), Env { system_dark: true, scale: 1.0 });
     rt.on_key = Some(crate::on_key);
     rt.poll = Some(crate::poll);
-    let rune_file = sb.root.join("home/.config/zene-rune/settings.json");
+    let rune_file = sb.root.join("home/config/zene-rune/settings.json");
     rt.state.prefs.file = Some(rune_file.clone());
     let sock = rt.state.engine.as_any().downcast_mut::<ZeneEngine>().unwrap().session.socket_path();
     let second = Connection::open(&*default_transport(), &sock, ConnOptions::default()).unwrap();
@@ -176,7 +180,12 @@ fn real_engine_preferences_devices_privacy_updates_and_help() {
 
     // ---- Privacy and diagnostics ----
     r.p(PrefsCmd::Open(Page::Privacy));
-    r.same("privacy page", "crash.list_reports", json!({}));
+    let cr = r.same("privacy page", "crash.list_reports", json!({}));
+    assert_eq!(cr["report_count"], 1, "the fixture report is listed");
+    r.step("keep the report (refused: already acknowledged)", 0, |r| r.act("crash.acknowledge_report", json!({})));
+    assert!(r.rt.state.status.contains("ALREADY acknowledged"), "{}", r.rt.state.status);
+    r.step("discard the report", 0, |r| r.act("crash.discard_report", json!({})));
+    assert_eq!(r.same("report discarded", "crash.list_reports", json!({}))["report_count"], 0);
     let tel = r.same("telemetry", "telemetry.status", json!({}));
     assert_eq!(tel["may_send"], false);
     r.same("safe start", "safestart.get_state", json!({}));
@@ -186,6 +195,10 @@ fn real_engine_preferences_devices_privacy_updates_and_help() {
     r.step("safe start skip off", 0, |r| r.act("safestart.set_skip", json!({"enabled": false})));
     r.step("safe start skip on", 0, |r| r.act("safestart.set_skip", json!({"enabled": true})));
     assert_eq!(r.same("skip", "safestart.get_state", json!({}))["skip_enabled"], true);
+    r.step("safe start: start normally (refused: not a safe start)", 0, |r| r.act("safestart.acknowledge", json!({})));
+    assert!(r.rt.state.status.contains("did not start safe"), "{}", r.rt.state.status);
+    r.step("safe start: clear the marker", 0, |r| r.act("safestart.clear", json!({})));
+    assert_eq!(r.same("cleared", "safestart.get_state", json!({}))["marker_present"], false);
 
     // ---- Updates: checks stay off; a check is refused, never made ----
     r.p(PrefsCmd::Open(Page::Updates));

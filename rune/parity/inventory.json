@@ -5,19 +5,19 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone.",
  "summary": {
   "group": {
-   "equivalent": 12,
-   "deferred": 66,
-   "blocked": 0
+   "equivalent": 14,
+   "deferred": 62,
+   "blocked": 2
   },
   "command": {
-   "equivalent": 333,
-   "deferred": 608,
-   "blocked": 7
+   "equivalent": 365,
+   "deferred": 568,
+   "blocked": 15
   },
   "qt_workflow": {
-   "equivalent": 37,
-   "deferred": 120,
-   "blocked": 5
+   "equivalent": 42,
+   "deferred": 111,
+   "blocked": 9
   },
   "advertised": {
    "equivalent": 25,
@@ -34,16 +34,16 @@
   {
    "kind": "group",
    "id": "app",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
-    "equivalent": 2,
-    "deferred": 8,
-    "blocked": 3
+    "equivalent": 9,
+    "deferred": 0,
+    "blocked": 4
    },
    "evidence": [
     "command rows of group app"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -64,8 +64,8 @@
    "id": "audio",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
-    "deferred": 4,
+    "equivalent": 3,
+    "deferred": 3,
     "blocked": 0
    },
    "evidence": [
@@ -245,8 +245,8 @@
    "id": "crash",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 6,
+    "equivalent": 5,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
@@ -339,16 +339,15 @@
   {
    "kind": "group",
    "id": "feedback",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 3,
+    "equivalent": 3,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group feedback"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -492,8 +491,8 @@
    "id": "midi",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 8,
+    "equivalent": 3,
+    "deferred": 5,
     "blocked": 1
    },
    "evidence": [
@@ -795,16 +794,15 @@
   {
    "kind": "group",
    "id": "safestart",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 4,
+    "equivalent": 4,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group safestart"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -894,8 +892,8 @@
    "id": "settings",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 9,
+    "equivalent": 8,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
@@ -909,8 +907,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 0,
-    "deferred": 8,
-    "blocked": 0
+    "deferred": 7,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group shortcuts"
@@ -962,16 +960,16 @@
   {
    "kind": "group",
    "id": "telemetry",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
-    "equivalent": 0,
-    "deferred": 1,
+    "equivalent": 1,
+    "deferred": 0,
     "blocked": 1
    },
    "evidence": [
     "command rows of group telemetry"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -1062,8 +1060,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 0,
-    "deferred": 2,
-    "blocked": 0
+    "deferred": 1,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group view"
@@ -1090,8 +1088,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 0,
-    "deferred": 49,
-    "blocked": 0
+    "deferred": 44,
+    "blocked": 5
    },
    "evidence": [
     "command rows of group window"
@@ -1117,20 +1115,22 @@
    "group": "app",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the engine has no main window); Rune's About (Preferences > Help and About) shows app.version and Rune's own version instead (rune/app/src/prefs_engine_ui.rs:280)"
   },
   {
    "kind": "command",
    "id": "app.ask",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:44",
+    "rune/app/src/prefs_engine_ui.rs:294",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1199,10 +1199,14 @@
    "id": "app.tours",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:42",
+    "rune/app/src/prefs_engine_ui.rs:320",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1210,10 +1214,14 @@
    "id": "app.update_check_get",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:40",
+    "rune/app/src/prefs_engine_ui.rs:261",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1221,10 +1229,13 @@
    "id": "app.update_check_run",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:269",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1232,10 +1243,14 @@
    "id": "app.update_check_set",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:267",
+    "rune/app/src/prefs_engine_ui.rs:268",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1243,10 +1258,14 @@
    "id": "app.version",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:42",
+    "rune/app/src/prefs_engine_ui.rs:282",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1254,10 +1273,14 @@
    "id": "app.whats_new",
    "group": "app",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:42",
+    "rune/app/src/prefs_engine_ui.rs:313",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -1456,9 +1479,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_record.rs:288",
+    "rune/app/src/prefs_engine_ui.rs:38",
+    "rune/app/src/prefs_engine_ui.rs:173",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:a_device_with_no_input_refuses_to_record_and_says_why"
+    "test:a_device_with_no_input_refuses_to_record_and_says_why",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
    ],
    "generic_form": true
   },
@@ -1470,9 +1496,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:180",
     "rune/app/src/zene_record.rs:416",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:a_device_with_no_input_refuses_to_record_and_says_why"
+    "test:a_device_with_no_input_refuses_to_record_and_says_why",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
    ],
    "generic_form": true
   },
@@ -1481,10 +1510,16 @@
    "id": "audio.io_list",
    "group": "audio",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:38",
+    "rune/app/src/prefs_engine_ui.rs:186",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:a_device_with_no_input_refuses_to_record_and_says_why",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -2619,7 +2654,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:175",
+    "rune/app/src/keymap.rs:230",
+    "rune/app/src/keymap.rs:232",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3167,7 +3203,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:174",
+    "rune/app/src/keymap.rs:241",
+    "rune/app/src/keymap.rs:242",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3588,7 +3625,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:886",
+    "rune/link/src/session.rs:889",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ],
@@ -3852,10 +3889,13 @@
    "id": "crash.acknowledge_report",
    "group": "crash",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:236",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -3863,10 +3903,13 @@
    "id": "crash.disable",
    "group": "crash",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:230",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -3874,10 +3917,13 @@
    "id": "crash.discard_report",
    "group": "crash",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:237",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -3885,10 +3931,13 @@
    "id": "crash.enable",
    "group": "crash",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:230",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -3896,10 +3945,14 @@
    "id": "crash.list_reports",
    "group": "crash",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:39",
+    "rune/app/src/prefs_engine_ui.rs:225",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -4090,7 +4143,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:805",
+    "rune/link/src/session.rs:808",
     "rune/link/src/store/mod.rs:523",
     "test:real_engine_ui_follows_live_state_on_a_representative_project"
    ],
@@ -4225,10 +4278,13 @@
    "id": "feedback.disable",
    "group": "feedback",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:217",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -4236,10 +4292,13 @@
    "id": "feedback.enable",
    "group": "feedback",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:217",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -4247,10 +4306,14 @@
    "id": "feedback.get_state",
    "group": "feedback",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:38",
+    "rune/app/src/prefs_engine_ui.rs:214",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -4971,10 +5034,15 @@
    "id": "midi.device_list",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:38",
+    "rune/app/src/prefs_engine_ui.rs:197",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -4991,10 +5059,14 @@
    "id": "midi.reconnect_arm",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:210",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -5013,10 +5085,15 @@
    "id": "midi.reconnect_status",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:38",
+    "rune/app/src/prefs_engine_ui.rs:207",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -5097,7 +5174,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:25",
-    "rune/app/src/desk_ui.rs:72",
+    "rune/app/src/desk_ui.rs:76",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5307,7 +5384,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:247",
+    "rune/app/src/desk_ui.rs:251",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5321,8 +5398,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:240",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:244",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5362,8 +5439,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:238",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:242",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5428,8 +5505,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:151",
-    "rune/app/src/desk_ui.rs:176",
+    "rune/app/src/desk_ui.rs:155",
+    "rune/app/src/desk_ui.rs:180",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5454,7 +5531,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:150",
+    "rune/app/src/desk_ui.rs:154",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5479,8 +5556,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:73",
-    "rune/app/src/desk_ui.rs:131",
+    "rune/app/src/desk_ui.rs:77",
+    "rune/app/src/desk_ui.rs:135",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5506,7 +5583,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:106",
-    "rune/app/src/desk_ui.rs:146",
+    "rune/app/src/desk_ui.rs:150",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5576,8 +5653,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:167",
-    "rune/app/src/desk_ui.rs:186",
+    "rune/app/src/desk_ui.rs:171",
+    "rune/app/src/desk_ui.rs:190",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5591,8 +5668,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:267",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:271",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5606,8 +5683,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:271",
-    "rune/app/src/desk_ui.rs:272",
+    "rune/app/src/desk_ui.rs:275",
+    "rune/app/src/desk_ui.rs:276",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5621,7 +5698,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:273",
+    "rune/app/src/desk_ui.rs:277",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5646,8 +5723,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:236",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:240",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -6870,8 +6947,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:169",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:173",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -7767,7 +7844,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/session.rs:597",
-    "rune/link/src/session.rs:825",
+    "rune/link/src/session.rs:828",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -9116,8 +9193,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:94",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:98",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows"
    ],
@@ -9139,10 +9216,13 @@
    "id": "safestart.acknowledge",
    "group": "safestart",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:253",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -9150,10 +9230,13 @@
    "id": "safestart.clear",
    "group": "safestart",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:254",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -9161,10 +9244,14 @@
    "id": "safestart.get_state",
    "group": "safestart",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:39",
+    "rune/app/src/prefs_engine_ui.rs:248",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -9172,10 +9259,13 @@
    "id": "safestart.set_skip",
    "group": "safestart",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:252",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10162,10 +10252,13 @@
    "id": "settings.export",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_cmd.rs:226",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10184,10 +10277,13 @@
    "id": "settings.import",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_cmd.rs:227",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10195,10 +10291,13 @@
    "id": "settings.preset_apply",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:150",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10206,10 +10305,14 @@
    "id": "settings.preset_list",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:37",
+    "rune/app/src/prefs_engine_ui.rs:140",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10217,10 +10320,13 @@
    "id": "settings.preset_remove",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:151",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10228,10 +10334,13 @@
    "id": "settings.preset_save",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_cmd.rs:223",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10239,10 +10348,14 @@
    "id": "settings.search",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:37",
+    "rune/app/src/prefs_engine_ui.rs:112",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10250,10 +10363,14 @@
    "id": "settings.set",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_cmd.rs:217",
+    "rune/app/src/prefs_engine_ui.rs:102",
+    "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -10295,10 +10412,8 @@
    "group": "shortcuts",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   {
    "kind": "command",
@@ -10495,7 +10610,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/shell_ui.rs:205",
+    "rune/app/src/shell_ui.rs:209",
     "rune/link/src/export.rs:260",
     "test:real_engine_render_export_workflow",
     "test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file"
@@ -10558,10 +10673,14 @@
    "id": "telemetry.status",
    "group": "telemetry",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/prefs_engine_ui.rs:39",
+    "rune/app/src/prefs_engine_ui.rs:243",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help"
+   ],
    "generic_form": true
   },
   {
@@ -11405,7 +11524,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:264",
+    "rune/app/src/main.rs:277",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -11757,7 +11876,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:305",
+    "rune/app/src/desk_ui.rs:309",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11859,8 +11978,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:286",
+    "rune/app/src/desk_ui.rs:74",
+    "rune/app/src/desk_ui.rs:290",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11874,7 +11993,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:298",
+    "rune/app/src/desk_ui.rs:302",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11900,7 +12019,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:34",
-    "rune/app/src/desk_ui.rs:293",
+    "rune/app/src/desk_ui.rs:297",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11925,7 +12044,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:296",
+    "rune/app/src/desk_ui.rs:300",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11961,7 +12080,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:297",
+    "rune/app/src/desk_ui.rs:301",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -11997,7 +12116,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/desk_ui.rs:303",
+    "rune/app/src/desk_ui.rs:307",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -12107,11 +12226,9 @@
    "id": "view.announcements",
    "group": "view",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "follows",
+   "status": "blocked",
+   "blocked_by": "no read of the level: the command's only argument is required and nothing reports it (W6 repro ~/.cache/zene-tmp/rune-w6/probe/repro_gaps.py, gap 3); Rune keeps its own level (Preferences > Accessibility), which its announcements obey"
   },
   {
    "kind": "command",
@@ -12217,7 +12334,7 @@
    "id": "window.appearance",
    "group": "window",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
@@ -12306,10 +12423,8 @@
    "group": "window",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -12383,10 +12498,8 @@
    "group": "window",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -12405,10 +12518,8 @@
    "group": "window",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -12427,10 +12538,8 @@
    "group": "window",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -12449,10 +12558,8 @@
    "group": "window",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
   },
   {
    "kind": "command",
@@ -13211,7 +13318,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
   },
   {
    "kind": "qt_workflow",
@@ -13228,7 +13335,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): MIDI controller reconnect on/off (Preferences > Audio and MIDI, devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed); not built: MPE input, MIDI Clock, Session Tuning toggle, Plugin Quarantine toggle (the quarantine list is in the Devices panel)"
   },
   {
    "kind": "qt_workflow",
@@ -13346,9 +13453,13 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the command palette is built (command-palette row, now with every engine command); deferred: no fullscreen toggle"
+   "status": "equivalent",
+   "note": "View > Full Screen asks Rune's window to toggle full screen (tested headless: the request reaches the window; the effect on a real window was not checked); the palette as before",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "rune/app/src/prefs_cmd.rs:291",
+    "test:the_palette_finds_engine_commands_and_opens_their_form"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -13361,7 +13472,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): settings.set for smooth scroll and note labels; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "the engine's keys (ui/smoothscroll, ui/printnotelabels) are set from Preferences > Settings (W6), but Rune's own editors do not read them: no Rune view toggles smooth scrolling or note labels"
   },
   {
    "kind": "qt_workflow",
@@ -13372,9 +13483,13 @@
    "groups": [
     "view"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): view.announcements; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "Rune's own level (All / Errors only / Off) in Preferences > Accessibility, obeyed by every announcement Rune makes and kept in Rune's settings file; the engine's view.announcements has no read (blocked), so the level is Rune's",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "rune/app/src/prefs_cmd.rs:245",
+    "rune/app/src/prefs.rs:327"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -13615,7 +13730,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Rune has its own layout (F6 moves between its regions, tested by landmarks_let_f6_jump_between_the_regions); the engine's window.layout_* / window.crosshair / window.stay_on_top act on the Qt window and answer requires in serve mode; deferred: Rune has no saved layouts, crosshair or keep-on-top"
+   "note": "built (W6): saved layouts (save/apply/remove, one kept per project file) in Rune's settings file, full screen, F6 between regions (layouts_full_screen_announcements_and_links); not built: the crosshair and keep-on-top (the engine's window.* answer requires in serve mode)"
   },
   {
    "kind": "qt_workflow",
@@ -13628,9 +13743,14 @@
     "window",
     "crash"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Help > Online Help (the product's page, the Qt app's kHelpUrl, opened by the system browser; tests only record it), Help > Keyboard Shortcuts (Rune's key map), Help > Crash Reports and Privacy, About in Preferences > Help and About (the engine's app.version and Rune's version)",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "test:a_key_is_changed_by_pressing_it_a_clash_asks_first_and_the_map_is_kept_exported_and_reset",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "rune/app/src/prefs_engine_ui.rs:280"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -13641,9 +13761,9 @@
    "groups": [
     "telemetry"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "consent cannot be recorded from a client: telemetry.consent requires a display and a person in serve mode and no other command records consent (W6 repro gap 4); Rune shows what telemetry would send (telemetry.status) in Preferences > Privacy"
   },
   {
    "kind": "qt_workflow",
@@ -13656,7 +13776,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Help > Ask searches the manual and the commands (app.ask, offline) and a command answer opens its form; the command reference is Window > Engine Commands. Not built: What's This? and Help for This (no per-control help mode), the manual's sections browsable (app.help requires a display)"
   },
   {
    "kind": "qt_workflow",
@@ -13667,9 +13787,9 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "app.tour requires a display in serve mode and no command reads a tour's steps (app.tours lists names and step counts only; W6 repro gap 4): Rune lists the tours in Preferences > Help and About but cannot play them"
   },
   {
    "kind": "qt_workflow",
@@ -13682,7 +13802,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150% page zoom) in Preferences > Appearance, kept in Rune's settings file (high_contrast_and_the_interface_size_apply_at_once_and_are_kept); not built: the comfortable/touch density and the touch workspace (the engine's window.appearance options are its Qt window's, applied at its next start)"
   },
   {
    "kind": "qt_workflow",
@@ -13696,7 +13816,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Ask (app.ask), What's New (app.whats_new), Check for Updates (app.update_check_*) in Preferences > Help and About / Updates (privacy_updates_and_help_show_the_engine_and_never_reach_the_network); not built: the Accessibility Check (window.accessibility_report)"
   },
   {
    "kind": "qt_workflow",
@@ -13710,7 +13830,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Preferences > Updates: allow checks, pre-releases, Check Now (refused while off, in the engine's words), the last result and the download page link (privacy_updates_and_help_show_the_engine_and_never_reach_the_network, real_engine_preferences_devices_privacy_updates_and_help). Not exercised: a check actually made and its 'newer' answer (the tests never allow a request: no network)"
   },
   {
    "kind": "qt_workflow",
@@ -13807,7 +13927,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): shortcuts.*, workflow.* (Workflows panel built), controller.template_*, window.layout_*, surface.mcu_*, osc.*; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "built (W6): Rune's key map editor (conflicts, import/export, reset), layouts; workflows (W1) and MIDI mapping templates (W3). Not built: Mackie Control, OSC, pop-out panels"
   },
   {
    "kind": "qt_workflow",
@@ -13822,7 +13942,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): theme.*, settings.*; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the engine's settings catalogue with presets and backup; not built: custom theme colours and theme import/export for Rune (the engine's theme.* colour the Qt window, applied at its next start), the touch workspace"
   },
   {
    "kind": "qt_workflow",
@@ -14649,7 +14769,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "no settings dialog; only the audio device and input pair for the engine's next start (Record panel)"
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
   },
   {
    "kind": "qt_workflow",
@@ -14703,9 +14823,13 @@
    "groups": [
     "shortcuts"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Help > Keyboard Shortcuts: every action with its key and menu, found by name or key, changed by pressing the new key (a clash asks Replace or Cancel), no key, default, reset all, export and import (checked whole), kept in Rune's settings file; the engine's shortcuts.* are its Qt window's (shortcuts.list answers requires in serve mode)",
+   "evidence": [
+    "test:a_key_is_changed_by_pressing_it_a_clash_asks_first_and_the_map_is_kept_exported_and_reset",
+    "rune/app/src/prefs_ui.rs:87",
+    "rune/app/src/prefs_cmd.rs:92"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -14732,7 +14856,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Help > Ask (manual and commands search, app.ask) and the command reference (Window > Engine Commands); not built: the manual browsable by section (app.help requires a display)"
   },
   {
    "kind": "qt_workflow",
@@ -14743,9 +14867,9 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "as help-tours: app.tour requires a display; no command reads a tour's steps"
   },
   {
    "kind": "qt_workflow",
@@ -14773,7 +14897,7 @@
    "evidence": [
     "test:tab_reaches_every_control_with_visible_focus_and_no_trap"
    ],
-   "note": "Rune draws a keyboard focus ring whenever the keyboard moves focus; no mode to switch"
+   "note": "Rune draws a keyboard focus ring whenever the keyboard moves focus; no mode to switch; W6: a high-contrast theme, the interface size, Return presses the focused control, Shift+arrow fine steps on faders and pans (enter_presses_a_focused_button_and_shift_arrows_are_fine_steps_on_faders_and_pans)"
   },
   {
    "kind": "qt_workflow",
@@ -14799,7 +14923,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Rune announces tempo changes and where the play head stops, at the chosen level, with a log (Preferences > Accessibility) and Say Play Position (Ctrl+Shift+Y); not built: the Qt app's song-transition announcements"
   },
   {
    "kind": "qt_workflow",
@@ -15113,7 +15237,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing)"
+   "note": "built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing). W6: the status bar now has REC and workflow-recording indicators (the_status_bar_shows_a_take_and_a_workflow_being_recorded); a live task count needs either a task event (the engine has none) or polling while idle, which Rune does not do"
   },
   {
    "kind": "qt_workflow",
@@ -15142,9 +15266,9 @@
    "groups": [
     "telemetry"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "as help-telemetry: telemetry.consent requires display+human; no other command records consent (W6 repro gap 4)"
   },
   {
    "kind": "qt_workflow",
@@ -15155,9 +15279,13 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Preferences > Help and About: the engine's product, version and protocol (app.version), Rune's version and the licence; app.about itself needs the Qt window (blocked)",
+   "evidence": [
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help",
+    "rune/app/src/prefs_engine_ui.rs:280"
+   ]
   },
   {
    "kind": "advertised",

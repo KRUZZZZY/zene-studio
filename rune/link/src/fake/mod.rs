@@ -499,6 +499,10 @@ mod imp {
             f(&mut self.shared.rec.lock().unwrap())
         }
         /// The recorded take of clip `id`: (frames, silent).
+        /// The crash reporter, safe start and MIDI reconnect state (W6), for a test to set or read.
+        pub fn prefs_rt<R>(&self, f: impl FnOnce(&mut super::prefs::FPrefsRt) -> R) -> R {
+            f(&mut self.shared.prefs_rt.lock().unwrap())
+        }
         pub fn take(&self, id: &str) -> Option<(i64, bool)> {
             self.shared.state.lock().unwrap().project.takes.get(id).copied()
         }

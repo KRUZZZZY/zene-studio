@@ -1069,7 +1069,7 @@ impl Drop for Session {
 /// Commands whose `project_changed` events change nothing a project save keeps (W6, measured on
 /// `0.4.0-alpha.8823`: `project.get_state` stays `modified: false` after each).
 pub fn is_preference(cmd: &str) -> bool {
-    let group = cmd.split('.').next().unwrap_or("");
-    matches!(group, "settings" | "theme" | "crash" | "safestart" | "telemetry")
-        || matches!(cmd, "audio.device_set" | "app.update_check_set" | "view.announcements" | "window.appearance" | "midi.reconnect_arm")
+    const GROUPS: &[&str] = &["settings", "theme", "crash", "safestart", "telemetry"];
+    const COMMANDS: &[&str] = &["audio.device_set", "app.update_check_set", "view.announcements", "window.appearance", "midi.reconnect_arm"];
+    GROUPS.contains(&cmd.split('.').next().unwrap_or("")) || COMMANDS.contains(&cmd)
 }

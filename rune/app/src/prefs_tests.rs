@@ -393,12 +393,24 @@ mod unix {
 
     #[test]
     fn privacy_updates_and_help_show_the_engine_and_never_reach_the_network() {
-        let mut r = rig(Page::Privacy);
+        let mut r = Rig::new(FProject::with_tracks(&["Bass".to_string()], 120));
+        r.fe.prefs_rt(|x| x.report = true);
+        r.settle();
+        p(&mut r, PrefsCmd::Open(Page::Privacy));
         names_ok(&r, "privacy page");
+        press(&mut r, "prefs-crash-ack");
+        assert!(r.rt.state.status.contains("ALREADY acknowledged"), "the engine offered it at start: {}", r.rt.state.status);
+        press(&mut r, "prefs-crash-discard");
+        assert!(!r.fe.prefs_rt(|x| x.report), "discarded");
+        assert!(r.rt.find("prefs-crash-discard").is_none(), "the page shows no report now");
         let d0 = r.fe.undo_depth();
         press(&mut r, "chip-prefs-crash");
         assert!(r.fe.requests().iter().any(|q| q["cmd"] == "crash.disable"));
         press(&mut r, "chip-prefs-safeskip");
+        press(&mut r, "prefs-safestart-ack");
+        assert!(r.rt.state.status.contains("did not start safe"), "refused in the engine's words: {}", r.rt.state.status);
+        press(&mut r, "prefs-safestart-clear");
+        assert!(r.fe.requests().iter().any(|q| q["cmd"] == "safestart.clear"));
         assert_eq!(r.fe.undo_depth(), d0, "the crash reporter and safe start make no undo step");
         assert!(r.rt.state.engine.history().is_none_or(|h| h.undo_label.as_deref().is_none_or(|l| !l.contains("Crash"))), "and Undo is not named after them");
         p(&mut r, PrefsCmd::Open(Page::Updates));

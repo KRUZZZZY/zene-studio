@@ -86,11 +86,14 @@ pub struct FPrefsRt {
     pub reconnect: bool,
     pub skip: bool,
     pub marker: bool,
+    /// A crash report left by an earlier run (a test puts one there). The engine offers it at start,
+    /// which writes its `offered` sentinel: it is then already acknowledged (measured).
+    pub report: bool,
 }
 
 impl Default for FPrefsRt {
     fn default() -> Self {
-        FPrefsRt { crash_armed: true, reconnect: true, skip: true, marker: true }
+        FPrefsRt { crash_armed: true, reconnect: true, skip: true, marker: true, report: false }
     }
 }
 
@@ -240,13 +243,19 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
 pub fn interface(rt: &mut FPrefsRt, cmd: &str, a: &Value) -> Option<(Reply, bool)> {
     const REPORT: &str = "/fake/workspace/crash-reports/zene-crash-report.txt";
     Some(match cmd {
-        "crash.list_reports" => (Ok(json!({"agree": true, "armed": rt.crash_armed, "installed": rt.crash_armed, "pending": false, "report_count": 0, "reports": [], "report_path": REPORT,
+        "crash.list_reports" => (Ok(json!({"agree": true, "armed": rt.crash_armed, "installed": rt.crash_armed, "pending": false, "offered": rt.report, "report_count": u8::from(rt.report), "report_path": REPORT,
+            "reports": if rt.report { json!([{"bytes": 80, "exists": true, "modified_unix": 1795928853, "path": REPORT}]) } else { json!([]) },
             "upload": {"supported": false, "note": "this build has no upload: include/CrashReporter.h states that the module has no socket, no DNS, no telemetry and no network code of any kind, and the report is a local text file a human attaches to a bug report by hand. crash.upload_report is registered and refuses, so the absence is answerable rather than a mystery"}})), false),
         "crash.enable" | "crash.disable" => {
             rt.crash_armed = cmd == "crash.enable";
             (Ok(json!({"armed": rt.crash_armed, "enabled": rt.crash_armed, "installed": rt.crash_armed})), true)
         }
+        "crash.acknowledge_report" if rt.report => (Err(("refused", format!("crash.acknowledge_report: the report at {REPORT} is ALREADY acknowledged (its `offered` sentinel exists), so nothing was changed"))), false),
         "crash.acknowledge_report" => (Err(("not_found", format!("crash.acknowledge_report: there is no report to acknowledge at {REPORT}"))), false),
+        "crash.discard_report" if rt.report => {
+            rt.report = false;
+            (Ok(json!({"discarded": true, "offered": false, "pending": false, "removed_count": 2, "report_path": REPORT})), false)
+        }
         "crash.discard_report" => (Err(("not_found", format!("crash.discard_report: there is no crash report to discard at {REPORT} (and no offered sentinel beside it), so nothing was written"))), false),
         "crash.upload_report" => (Err(("refused", "crash.upload_report: this build has NO upload. Nothing was sent and nothing was written.".into())), false),
         "midi.reconnect_status" => (Ok(json!({"assignment_count": 0, "assignments": [], "client": "ALSA-Sequencer (Advanced Linux Sound Architecture)", "enabled": rt.reconnect, "live_count": 0, "lost": 0, "lost_count": 0, "notice": "polled", "persisted": rt.reconnect, "reconnects": 0})), false),
