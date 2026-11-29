@@ -82,7 +82,8 @@ Earlier rounds: round 1 (r1 logs) committed `da03cbc7bf` with the discards and t
 - **Complete at the cause:** every producer goes through the gate, and every path that clears or sets `m_plugin` closes it first. Only a successful load opens it. See "Siblings and callers".
 - **Realtime:** the audio-thread additions are atomics only. The waiting loop is on the GUI thread, and `RtSafetySweep` passes.
 - **Complexity and length:** the gates report no new complexity or file-length item. The new functions are 3-6 statements each.
-- **No control command, undo or saved-data change:** none of those files were touched.
+- **No collateral damage:** old projects and saved data load as before. `loadSettings()` and `saveSettings()` are untouched; `loadSettings()` reaches the gate only through `loadFile()`, which publishes a plug-in that loaded. No limit or check that could refuse other callers was added: the queue capacity and the overflow cuts are unchanged. No control command or undo step was added.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable. The verdict is FIXED, and the red run shows the bug on round 1's code.
 
 ## Other findings
 - `MidiHandoffQueueTest`, `CarlaMidiHandoffTest` and `Lv2MidiHandoffTest` are registered in ctest but not built in this build tree ("Not Run").
