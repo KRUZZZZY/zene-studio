@@ -112,7 +112,8 @@ Round 1's logs are in `...t0-34b5e30a245f.r1/logs/` and are quoted in the round-
 | 4b run with the fix | `ctest -R '^SessionGridViewTest$' --output-on-failure > logs/test-6-reapplied.log` | **0** (1/1 passed) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
 | GUI harness | `cd logs && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<worktree>/tests python3 logs/gui-drive.py <worktree>/build/zene logs/shots <worktree>/tests > logs/gui-1.log` | 0 (7/7 checks ok) |
-| Pre-submit check | `python3 .../submit_check.py <worktree> gui-1129-... > logs/submit-1.log` | see the Self-check (final run) |
+| Gates after the commit | same `feature_check.py` `> logs/gates-2.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
+| Pre-submit check | `python3 .../submit_check.py <worktree> gui-1129-... > logs/submit-1.log` | **0**, `RESULT: PASS - submit` (5 PASS, 0 FAIL; every ASK answered below) |
 
 ## GUI evidence
 
@@ -180,6 +181,12 @@ status `2 tracks, 2 scenes`) and re-sizes it 4 x 3 after emptying, so the launch
   `git status --porcelain -uall` lists only my four files.
 - **ALREADY-FIXED / FALSE-POSITIVE**: not claimed. Both halves were real and are fixed; the round-1 claim that the footer
   half was by design was wrong for this dialog and is withdrawn here.
+- **Proof manifest**: `~/.config/kads/zene/state/runs/gui-1129-session-b-session-land-to-arrangement-t0-34b5e30a245f.r2/logs/proof.json`
+  names unit `gui-1129-session-b-session-land-to-arrangement-t0-34b5e30a245f`, this worktree, this branch's tip commit
+  (the one that carries this report and the product code tested), the `regression-test` artifact for
+  `theGridSizeDialogNamesItselfWithoutTheRawCommandId` (`red_exit` 8, `green_exit` 0), both screenshots with their
+  sha256 (the dialog render and the app's `window.screenshot`), and a `code-reference` to the contract the footer keeps
+  for other forms (`src/gui/CommandForm.cpp:202`).
 
 ## Other findings
 
