@@ -55,6 +55,8 @@ note; with the change restored it passes. No product file of mine changed: the r
 | GREEN, slot | `cd build/tests && ./ArrangeToolsTest aScoreRefusesTicksTooLargeToSnap > <logs>/test-green-slot-2.log 2>&1` | 0 (`PASS`) |
 | GREEN, family | `cd build/tests && ctest -R ArrangeToolsTest --output-on-failure > <logs>/test-green-2.log 2>&1` | 0 (1/1 passed) |
 | gates (before commit) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <logs>/gates-1.log 2>&1` | 0 (`RESULT: PASS`, 8/8 gates) |
+| gates (after commit) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > <logs>/gates-2.log 2>&1` | 0 (`RESULT: PASS`, 8/8 gates, 1 changed file - this report) |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p12-227 > <logs>/submit-1.log 2>&1` | 0 (`RESULT: PASS - submit`) |
 
 `<wt>` is `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p12-227`;
 `<logs>` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p12-227.r1/logs`.
