@@ -151,11 +151,7 @@ ClapInstrument::ClapInstrument(InstrumentTrack* parent,
 		audioPorts().setAllChannelCounts(counts.total, counts.inputs, counts.outputs);
 		m_outputBuses.setLayout(clap::outputBusesOf(m_plugin.ports()));  // MX-114
 
-		if (auto* engine = Engine::audioEngine())
-		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(),
-				&error);
-		}
+		prepareForEngine(Engine::audioEngine());
 		cacheLatency();  // MX-157
 	}
 
@@ -213,6 +209,35 @@ auto ClapInstrument::modelForParam(std::uint32_t id) -> ClapParamModel*
 	return m_params.modelFor(id);
 }
 
+void ClapInstrument::prepareForEngine(AudioEngine* engine)
+{
+	if (engine == nullptr) { return; }
+	const double rate = engine->outputSampleRate();
+	const int frames = static_cast<int>(engine->framesPerPeriod());
+	QString error;
+	const bool ok = m_plugin.prepare(rate, frames, &error);
+	// BUG 11: a refusal is kept, not dropped. The audio thread stops asking for a retry of it, the view
+	// shows it, and poll() waits for a different configuration (retryDue()) or the user's reprepare().
+	const bool changed = ok == m_prepareFailed.load(std::memory_order_relaxed) || m_prepareError != error;
+	m_prepareError = ok ? QString() : error;
+	m_failedSampleRate = ok ? 0.0 : rate;
+	m_failedFrames = ok ? 0 : frames;
+	m_prepareFailed.store(!ok, std::memory_order_relaxed);
+	if (!ok) { qWarning() << "CLAP: prepare failed:" << error; }
+	if (changed) { emit prepareStateChanged(); }
+}
+
+auto ClapInstrument::retryDue() const -> bool
+{
+	if (m_plugin.needsReprepare()) { return true; }
+	if (!m_prepareFailed.load(std::memory_order_relaxed)) { return needsReprepare(); }
+	// A prepare failed: only a configuration it was not tried with is worth another attempt.
+	const auto* engine = Engine::audioEngine();
+	return engine != nullptr
+		&& (engine->outputSampleRate() != m_failedSampleRate
+			|| static_cast<int>(engine->framesPerPeriod()) != m_failedFrames);
+}
+
 void ClapInstrument::reprepare()
 {
 	if (auto* engine = Engine::audioEngine())
@@ -220,13 +245,8 @@ void ClapInstrument::reprepare()
 		// Held off the audio thread: the plug-in can ask for this while it is processing
 		// (review L01-1 #3).
 		engine->requestChangeInModel();
-		QString error;
 		const auto revision = m_plugin.layoutRevision();
-		if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(),
-				&error))
-		{
-			qWarning() << "CLAP: re-prepare failed:" << error;
-		}
+		prepareForEngine(engine);
 		// prepare() re-read a changed port layout: the transport follows it, as the effect host's does.
 		bool layoutChanged = false;
 		if (m_plugin.layoutRevision() != revision)
@@ -324,8 +344,12 @@ auto ClapInstrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	{
 		// Either the plug-in failed to load or the sample rate changed. The
 		// actual re-configuration happens on the GUI thread; this path only
-		// records the request.
-		m_needsReprepare.store(true, std::memory_order_relaxed);
+		// records the request. Not after a failed prepare (BUG 11): asking again
+		// for the same configuration would only fail again, on every GUI tick.
+		if (!m_prepareFailed.load(std::memory_order_relaxed))
+		{
+			m_needsReprepare.store(true, std::memory_order_relaxed);
+		}
 		silenceOutput(out);
 		return lmms::ProcessStatus::Continue;
 	}
@@ -409,7 +433,7 @@ void ClapInstrument::poll()
 	if (!m_plugin.isLoaded()) { return; }
 
 	if (m_plugin.serviceMainThread() && Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
-	if (needsReprepare() || m_plugin.needsReprepare())
+	if (retryDue())
 	{
 		m_plugin.clearNeedsReprepare();
 		reprepare();

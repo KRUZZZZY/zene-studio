@@ -165,6 +165,7 @@ private slots:
 	void cleanupTestCase()
 	{
 		qunsetenv("CLAP_TEST_INSTRUMENT_LAYOUT");
+		qunsetenv("CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL");
 		Engine::getSong()->clearProject();
 		Engine::destroy();
 	}
@@ -347,6 +348,68 @@ private slots:
 		const auto status = processBlock(*fixture->instrument, planes);
 		QVERIFY(status == lmms::ProcessStatus::Continue);
 		verifyEverySample(planes, kFixtureLevel);
+	}
+
+	/*! BUG 11: the fixture's activate() rejects the engine's configuration. The failed initial prepare must
+	 *  not feed a retry loop: the unprepared block is silent but does not ask for another reprepare, the
+	 *  GUI poll does not retry it, and only an explicit reprepare() (the user's retry) brings it back. */
+	void failedInitialPrepareDoesNotRetryUntilAsked()
+	{
+		auto fixture = makeFailedInstrument();
+		QVERIFY(fixture != nullptr);
+		ClapInstrument& instrument = *fixture->instrument;
+		QVERIFY2(instrument.clapPlugin()->isLoaded(), "the CLAP test instrument did not load");
+		QVERIFY(!instrument.clapPlugin()->isPrepared());
+
+		const int frames = static_cast<int>(Engine::audioEngine()->framesPerPeriod());
+		std::array<std::vector<float>, 2> planes{std::vector<float>(frames, kPrefill),
+			std::vector<float>(frames, kPrefill)};
+		processBlock(*fixture->instrument, planes);
+		verifyEverySample(planes, 0.0f);
+		QVERIFY2(!instrument.needsReprepare(), "an unprepared block asked for a retry of a prepare that failed");
+
+		// The plug-in would now accept the configuration, but nothing about the configuration changed:
+		// the GUI timer must leave it alone.
+		qunsetenv("CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL");
+		QVERIFY(QMetaObject::invokeMethod(&instrument, "poll", Qt::DirectConnection));
+		QVERIFY2(!instrument.clapPlugin()->isPrepared(), "the poll retried a failed prepare on its own");
+
+		// The user's retry.
+		instrument.reprepare();
+		QVERIFY(instrument.clapPlugin()->isPrepared());
+		QVERIFY(instrument.handleMidiEvent(MidiEvent{MidiNoteOn, 0, 60, 100}));
+		std::array<std::vector<float>, 2> rendered{std::vector<float>(frames, kPrefill),
+			std::vector<float>(frames, kPrefill)};
+		processBlock(*fixture->instrument, rendered);
+		verifyEverySample(rendered, kFixtureLevel);
+	}
+
+	//! BUG 11: the failure is on the surface, and the surface clears when a retry succeeds.
+	void failedInitialPrepareIsShownAndClearsOnRetry()
+	{
+		auto fixture = makeFailedInstrument();
+		QVERIFY(fixture != nullptr);
+		QWidget parent;
+		const std::unique_ptr<gui::ClapInstrumentView> view{
+			new gui::ClapInstrumentView(fixture->instrument.get(), &parent)};
+		QLabel* status = view->findChild<QLabel*>(QStringLiteral("clapPrepareStatus"));
+		QVERIFY2(status != nullptr, "the instrument view has no prepare-status line");
+		QVERIFY2(!status->isHidden() && !status->text().isEmpty(), "a failed prepare is not shown");
+
+		qunsetenv("CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL");
+		fixture->instrument->reprepare();
+		QVERIFY(fixture->instrument->clapPlugin()->isPrepared());
+		QVERIFY2(status->isHidden(), qPrintable(QStringLiteral("stale failure shown: ") + status->text()));
+	}
+
+private:
+	//! A loaded fixture whose activate() fails; the failure switch is left set for the caller to clear.
+	static std::unique_ptr<TestInstrument> makeFailedInstrument()
+	{
+		const QString module = QStringLiteral(CLAP_TEST_INSTRUMENT_PATH);
+		if (module.isEmpty() || !QFileInfo::exists(module)) { return nullptr; }
+		qputenv("CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL", "1");
+		return makeTestInstrument(module);
 	}
 };
 
