@@ -210,7 +210,7 @@ fn scrim(fill: Option<rune::Color>) -> El {
     }
 }
 
-const MENUS: [(MenuId, &str); 8] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Notes, "menu-notes"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
+const MENUS: [(MenuId, &str); 12] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Clip, "menu-clip"), (MenuId::Track, "menu-track"), (MenuId::Navigate, "menu-navigate"), (MenuId::Range, "menu-range"), (MenuId::Notes, "menu-notes"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
 
 fn menu_bar(s: &App, t: &Theme) -> El {
     let mut bar = row().center_y().w_full().h(MENU_H).px(8.0).gap(2.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
@@ -219,7 +219,8 @@ fn menu_bar(s: &App, t: &Theme) -> El {
             .child(label("Zene", T_STRONG, t.text)));
     for (m, key) in MENUS {
         let open = s.menu == Some(m);
-        let b = row().key(key).center().h(22.0).px(8.0).radius(4.0).role("button").expanded(open).focusable(true).cursor(Cursor::Pointer)
+        // A width from the title, not from measured text: eleven menus no longer drift across scales.
+        let b = row().key(key).center().h(22.0).w((menu_title(m).chars().count() as f32 * 7.6 + 16.0).ceil()).radius(4.0).role("button").expanded(open).focusable(true).cursor(Cursor::Pointer)
             .hover(t.control_hover).child(label(menu_title(m), T_BODY, t.text));
         bar = bar.child(on_cmd(if open { b.fill(t.control) } else { b }, Command::OpenMenu(m)));
     }
@@ -301,7 +302,7 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(readout(t, &s.live.position, "000.0.000", 104.0, "bar . beat . tick"))
         .child(readout(t, &s.live.clock, "00:00.0", 76.0, "min : sec"))
         .child(hint(tempo, s, tempo_help))
-        .child(col().center().w(40.0).h(34.0).child(label("4/4", T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
+        .child(col().center().w(40.0).h(34.0).child(label(crate::arrange_lane::metre(s), T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
         .child(looper)
         .child(metro_btn)
         .child(snap)

@@ -152,6 +152,44 @@ impl Catalog {
         groups.sort();
         Ok(Catalog { commands, groups })
     }
+    /// The catalogue back in the engine's reply shape (id, group, description, argument schemas with
+    /// their types, ranges and enums), for panels that read enumerations from it (W2, W3): the one
+    /// `control.commands_list` read a connection makes is shared, never read again per panel.
+    pub fn to_value(&self) -> Value {
+        fn node(s: &Schema) -> Value {
+            let mut m = Map::new();
+            match s.types.len() {
+                0 => {}
+                1 => {
+                    m.insert("type".into(), Value::String(s.types[0].clone()));
+                }
+                _ => {
+                    m.insert("type".into(), s.types.iter().map(|t| Value::String(t.clone())).collect());
+                }
+            }
+            if !s.choices.is_empty() {
+                m.insert("enum".into(), Value::Array(s.choices.clone()));
+            }
+            for (k, v) in [("minimum", s.min), ("maximum", s.max)] {
+                if let Some(n) = v.and_then(serde_json::Number::from_f64) {
+                    m.insert(k.into(), Value::Number(n));
+                }
+            }
+            if let Some(i) = &s.items {
+                m.insert("items".into(), node(i));
+            }
+            if !s.props.is_empty() {
+                m.insert("properties".into(), Value::Object(s.props.iter().map(|(k, p)| (k.clone(), node(p))).collect()));
+                m.insert("required".into(), s.required.iter().map(|r| Value::String(r.clone())).collect());
+            }
+            if !s.help.is_empty() {
+                m.insert("description".into(), Value::String(s.help.clone()));
+            }
+            Value::Object(m)
+        }
+        let list: Vec<Value> = self.commands.iter().map(|c| serde_json::json!({"id": c.id, "group": c.group, "description": c.description, "mutating": c.mutating, "requires": c.requires, "args_schema": node(&c.args)})).collect();
+        serde_json::json!({"commands": list, "count": self.commands.len()})
+    }
     pub fn get(&self, id: &str) -> Option<&CommandSpec> {
         self.commands.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| &self.commands[i])
     }

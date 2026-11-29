@@ -4,7 +4,9 @@
  "group_tests": {
   "arrangement": [
    "test:real_engine_browser_and_arrangement_composition_flow",
-   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+   "test:real_engine_arrangement_complete_w2",
+   "test:zoom_history_and_clip_stepping"
   ],
   "audio": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
@@ -16,7 +18,9 @@
   ],
   "clip": [
    "test:real_engine_browser_and_arrangement_composition_flow",
-   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+   "test:real_engine_arrangement_complete_w2",
+   "test:clip_menu_edits_are_the_engines_one_undo_step_each"
   ],
   "control": [
    "test:real_engine_project_save_reopen_and_history",
@@ -57,21 +61,28 @@
   ],
   "project": [
    "test:real_engine_project_save_reopen_and_history",
-   "test:real_engine_shipped_projects_errors_crash_and_recovery"
+   "test:real_engine_shipped_projects_errors_crash_and_recovery",
+   "test:tempo_map_and_time_signature_are_typed_and_checked"
   ],
   "record": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
   ],
   "sample": [
-   "test:real_engine_browser_and_arrangement_composition_flow"
+   "test:real_engine_browser_and_arrangement_composition_flow",
+   "test:real_engine_arrangement_complete_w2",
+   "test:links_formants_record_into_clip_and_range_fade"
   ],
   "track": [
    "test:real_engine_ui_follows_live_state_on_a_representative_project",
-   "test:real_engine_mixer_effects_routing_and_offline_renders"
+   "test:real_engine_mixer_effects_routing_and_offline_renders",
+   "test:real_engine_arrangement_complete_w2",
+   "test:track_commands_add_colour_hide_fold_move_and_remove"
   ],
   "transport": [
-   "test:real_engine_transport_loop_meters_and_offline_render"
+   "test:real_engine_transport_loop_meters_and_offline_render",
+   "test:real_engine_arrangement_complete_w2",
+   "test:tempo_map_and_time_signature_are_typed_and_checked"
   ],
   "vca": [
    "test:real_engine_desk_routing_groups_and_device_tools",
@@ -103,6 +114,30 @@
   ],
   "midi": [
    "test:modulators_controllers_latency_scan_cache_and_racks"
+  ],
+  "marker": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+  ],
+  "section": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+  ],
+  "location": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+  ],
+  "selection": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+  ],
+  "range": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:the_range_tool_and_range_operations"
+  ],
+  "automation": [
+   "test:real_engine_arrangement_complete_w2",
+   "test:automation_lanes_points_and_modes_of_the_selected_track"
   ]
  },
  "command_overrides": {
@@ -471,7 +506,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "the tempo map itself is built (row tempo-map-panel); SMF import/export of the map is not"
   },
   {
    "kind": "qt_workflow",
@@ -775,7 +810,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "zoom in, out and fit song are built; zoom back/forward/toggle and fit loop/selection/tracks are not"
+   "note": "zoom in/out, back, forward, toggle, fit song, loop and selection are built (test:zoom_history_and_clip_stepping); fit tracks picks the tallest of Rune's three track heights that fits, where the Qt app sets exact heights (arrangement.fit_tracks, not sent)"
   },
   {
    "kind": "qt_workflow",
@@ -786,9 +821,12 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "nudge left/right (grid and fine) is built (test:clips_and_track_rows_are_focusable_named_objects); next/previous clip is not"
+   "status": "equivalent",
+   "note": "nudge left/right (grid and fine), next/previous clip (W and Y)",
+   "evidence": [
+    "test:zoom_history_and_clip_stepping",
+    "test:clips_and_track_rows_are_focusable_named_objects"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -799,9 +837,12 @@
    "groups": [
     "marker"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "add at the play head (U, named from the panel), next/previous (' and ;) through the engine's marker.jump, list with go and remove in the Arrangement panel, drawn on the ruler",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -814,7 +855,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "select, draw, knife and range tools (1-4), overlap and ripple modes, snap to clip edges and next/previous transient are built (W2 tests); the audition, zoom and smart tools, snap to zero crossings, show transients and the navigator are not"
   },
   {
    "kind": "qt_workflow",
@@ -841,7 +882,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "range by the Range tool, from the loop or the selection; split, delete, delete time, crop, insert time, duplicate, copy/paste (Ctrl+C/X/V on clips), fade and consolidate are built (test:the_range_tool_and_range_operations, test:real_engine_arrangement_complete_w2); bounce and render range are not"
   },
   {
    "kind": "qt_workflow",
@@ -968,9 +1009,12 @@
     "location",
     "selection"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): location.save/recall/remove/list and selection.save/apply/remove/list; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "memory locations saved, recalled (the engine's location.recall moves the play head) and removed; saved selections saved, applied and removed",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1260,9 +1304,14 @@
     "clip",
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "select, move (also across tracks), resize, duplicate, split, mute, delete, rename, loop and zoom are built (test:real_engine_browser_and_arrangement_composition_flow); range selection, marquee and left-edge trim are not"
+   "status": "equivalent",
+   "note": "select (click, Shift, rubber band), move (also across tracks), Ctrl+drag copy (onto the clip's own track: the engine's clip.duplicate), resize and left-edge trim, duplicate, split, knife, mute, delete, rename, range selection, loop and zoom (W2)",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:a_range_drag_and_a_rubber_band_select_what_they_cross",
+    "test:ctrl_drag_copies_the_left_edge_trims_and_the_knife_splits",
+    "test:real_engine_browser_and_arrangement_composition_flow"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1292,7 +1341,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's)"
   },
   {
    "kind": "qt_workflow",
@@ -1307,7 +1356,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "lock/unlock is built (Track menu); the engine reports no lock state, so Rune shows only a lock it set (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP1); flatten, copy to another project and spacers are not"
   },
   {
    "kind": "qt_workflow",
@@ -1320,7 +1369,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "folder tracks: add, put a track in the folder above, take out, collapse/expand (the lanes hide), pin are built (test:track_commands_add_colour_hide_fold_move_and_remove, test:real_engine_arrangement_complete_w2); track role / assign instrument is not"
   },
   {
    "kind": "qt_workflow",
@@ -1333,7 +1382,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "hide a track and show all are built; named visibility sets are not"
   },
   {
    "kind": "qt_workflow",
@@ -1347,7 +1396,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "a right-click opens the Clip menu: move (Shift+Up/Down), duplicate, repeat, time scale, transpose, formants, link/unlink, lock, loop, split at bars/beats/transients/markers, join, consolidate, reverse, polarity are built (W2 tests); VCA edit-group edits and the time-scale amount dialog (x2 and x0.5 only) are not"
   },
   {
    "kind": "qt_workflow",
@@ -1390,9 +1439,14 @@
    "groups": [
     "clip"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "clip gain (inspector), fades with the engine's shapes (menu and typed), trim either edge to the play head, slip (typed), record into clip",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:fades_are_typed_with_the_engines_shapes_and_a_refusal_keeps_the_text",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:links_formants_record_into_clip_and_range_fade"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1418,7 +1472,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Crossfade (two selected overlapping audio clips, the engine's default equal-power over the overlap) is built; the editor dialog with lengths, shapes and the container mode is not"
   },
   {
    "kind": "qt_workflow",
@@ -1537,7 +1591,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "lanes, points typed (position and value, range-checked), point curves, removal, clear and drawn shapes over the range are built as a list in the Arrangement panel (test:automation_lanes_points_and_modes_of_the_selected_track, test:real_engine_arrangement_complete_w2); there is no graphical lane editor and no point move gesture; point curves are not reported by the engine (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP4)"
   },
   {
    "kind": "qt_workflow",
@@ -1548,9 +1602,12 @@
    "groups": [
     "automation"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "the engine's modes (off, read, touch, latch, write) per parameter; runtime state with no undo, as in the engine",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2343,9 +2400,12 @@
    "groups": [
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "events listed, Active switch, add at the play head (tempo, time signature or both, typed and checked), remove, clear; each one engine undo step",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3135,7 +3195,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "folders, clip gain, fades, trim and slip are built (W2: test:real_engine_arrangement_complete_w2); take lanes, visibility sets, freeze and DAWproject are not"
   },
   {
    "kind": "advertised",

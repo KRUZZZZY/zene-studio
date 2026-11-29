@@ -1022,6 +1022,74 @@ its port list is the machine's ALSA sequencer, and the tests touch no MIDI), lou
 options. The matrix clips horizontally when there are many channels. `MIN_TESTS` is 107 on this branch.
 
 **Terra human-use review (W3): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
+## The arrangement complete (W2)
+
+Four menus (**Clip**, **Track**, **Navigate**, **Range**), the dock's **Arrangement** panel (V) and new
+arranger gestures, all on the engine (`app/src/arrange_model.rs` the data, the ops and the requests they
+become; `zene_arrange.rs` the engine side; `arrange_cmd.rs` the commands and view state; `arrange_view.rs`
+the panel; `arrange_lane.rs` the ruler and lane gestures; `link/src/fake/arrange*.rs` the fake engine's
+copy of the real commands). A right-click on a clip opens the Clip menu, on a track header the Track menu.
+
+- **Clip**: trim the start or end to the play head (H, J), repeat (Ctrl+R), join MIDI clips (Ctrl+J),
+  consolidate audio, crossfade two overlapping clips, fades (one beat from the menu; any length and the
+  engine's shapes typed in the panel), transpose, stretch x2 / squeeze x0.5, reverse, polarity, lock
+  (Ctrl+L), loop content, quantise starts, link/unlink, keep formants, record into clip; slip typed in
+  the panel. **Track**: add an instrument, audio, automation, pattern or folder track, remove (Undo
+  brings it back), move up/down, colour (the panel has the eight palette colours; the engine's `#rrggbb`
+  shows as the nearest), icon, lock, hide / show all, put in the folder above / take out, collapse or
+  expand a folder (its tracks leave the lanes; they still play), pin. **Navigate**: markers (U adds at
+  the play head with the panel's Name; `'` and `;` jump through the engine's `marker.jump`), save a
+  memory location or a selection, next/previous clip (W, Y) and transient, zoom back/forward (Ctrl+[ /
+  Ctrl+]), toggle, to loop, to selection (Ctrl+Shift+F), fit tracks, a tempo change at the play head,
+  the tools: Select (a drag on empty lanes is a rubber band), Draw (a click on an instrument lane makes
+  a clip), Knife (a click splits), Range (a drag sets the time range over the tracks it crosses), keys
+  1-4. **Range**: from the loop or the selection, split, delete, Delete Time (Ctrl+Shift+X), Insert Time
+  (Ctrl+Shift+I), Crop (Ctrl+Shift+C), duplicate, fade, consolidate, split at bars/beats/transients/
+  markers, a section from the range, the engine's overlap and ripple modes, snap to clip edges.
+  Ctrl+C/X/V copy, cut and paste clips through the engine's range clipboard when the piano roll is not
+  the target. Ctrl+drag copies clips; the left edge of a clip trims (one `clip.trim` at the drag's end).
+- **The panel**: the selected clip's fades, shapes, transpose, slip, loop, lock and polarity; the
+  selected track's colour, icon, lock and folder state; markers, sections, locations and saved
+  selections with go / range / recall / select and remove; the time signature (typed `3/4`, checked
+  before sending), the tempo map (on/off, add at the play head as `140`, `3/4` or `140 3/4`, remove,
+  clear); the selected track's automation: its parameters (automated ones first), add a lane, points
+  typed as `2.1 50` (range-checked against the parameter), the curve of each point, shapes drawn over
+  the range or the loop, clear, and the per-parameter mode (off/read/touch/latch/write). Every
+  enumeration (track types, modes, curves, shapes, fade shapes, split points) is read from the engine's
+  schema, once per connection and only when a menu or the panel needs it.
+- **Rules**: every edit is one engine undo step through the store (`Change::Op`, reports applied when the
+  reply has one); interface and session requests (`range.set`, `arrangement.modes`, automation modes,
+  jumps, `selection.apply`) go beside the store. A view rereads only on its group's events or this UI's
+  own confirmed edit (bounded at 8 reads in flight; idle, nothing). A jump is a play-head journal step in
+  the engine (measured) and the journal mirror knows it; `automation.mode_set` announces an edit but is
+  no journal step (measured) and the mirror skips it. Refusals are said with the engine's reason.
+
+Engine gaps found (reproduction `~/.cache/zene-tmp/rune-w2/repro_gaps.py`, output `gaps.out`): no read of a
+clip's or a track's lock state (the panel shows only a lock this UI set, and says so); no read of a clip's
+loop length; `automation.mode_set` sends a `project_changed` edit event but makes no journal step; a point's
+own curve (`automation.set_curve`) is not reported back; the fade shapes are named only in prose (Rune
+parses `clip.set_fade`'s description); `arrangement.set_tool`, `zoom`, `nudge`, `select_clip`, `scroll` and
+`navigator` need the engine's window (serve mode refuses them), so the tool and the zoom history are Rune's.
+
+Not built here: the navigator strip, the audition/zoom/smart tools, snap to zero crossings, show
+transients, bounce and render of a range, a graphical automation lane editor (points are a list), point
+moves by gesture, the crossfade editor dialog, visibility sets, track roles, spacers, flatten, track
+presets, exact track heights (`arrangement.fit_tracks`), tempo-map SMF import/export. See the inventory.
+
+Tests: 12 against the fake engine (`app/src/arrange_w2_tests.rs`), 2 pure (`arrange_model.rs`), and
+`real_engine_arrangement_complete_w2` (`app/src/real_arrange_w2_tests.rs`): every group of steps on the real
+engine, the UI model equal to the engine read afresh after each (0 differences), each view equal to the
+engine's own list on a second connection, and the undo walk's names checked; evidence in
+`$ZENE_ENGINE_EVIDENCE/real-arrange-w2/`.
+
+Reference snapshots (real engine, Dummy device) on the project the real-engine test saves (`w2.mmpz`):
+`zene-rune --engine-bin $B --engine-sandbox --project w2.mmpz --commands CMDS --settle-ms 8000 --snap OUT.png
+--size 1366x768 --scale 1`, with `CMDS` = `select.track 11`, `select.clip 31`, `arr.panel`, `arr.range_loop`
+(the panel, markers and the range on the ruler) and `select.clip 10`, `menu.open clip` (the Clip menu). The
+transport's metre readout is the engine's time signature; the grid still draws four beats a bar (the UI
+model has no metre).
+
+**Terra human-use review (W2): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
 
 ## Hosted CI
 

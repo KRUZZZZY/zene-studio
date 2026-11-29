@@ -5,6 +5,10 @@
 //! `--scene NAME` picks a prepared state (`--list-scenes`). `--commands FILE` runs a command
 //! script (one command a line, see `command::parse`) before the first frame.
 
+mod arrange_cmd;
+mod arrange_lane;
+mod arrange_model;
+mod arrange_view;
 mod art;
 mod brand;
 mod browser;
@@ -47,6 +51,8 @@ mod timeline;
 mod ui;
 #[cfg(unix)]
 mod zene;
+#[cfg(unix)]
+mod zene_arrange;
 #[cfg(unix)]
 mod zene_audition;
 #[cfg(unix)]
@@ -138,6 +144,10 @@ mod desk_tests;
 mod real_desk_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
+#[cfg(all(test, unix))]
+mod arrange_w2_tests;
+#[cfg(all(test, unix))]
+mod real_arrange_w2_tests;
 
 use std::time::Duration;
 
@@ -299,6 +309,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         app.follow_link();
         // A command picked before the catalogue was read opens (and its queued entries run) here too (W1).
         crate::shell_ui::sync_watch(app);
+        crate::arrange_lane::follow(app);
         if app.lib_on() && app.search.text != app.lib_filter.text {
             app.run(Command::LibQuery);
         }
@@ -426,6 +437,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         // The command surface and the shell panels (W1): runs answered, reads, the catalogue.
         s.engine.surface().map_or(0, |v| v.version),
         s.engine.desk().map_or(0, |d| d.version),
+        crate::arrange_lane::follow(s),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -508,7 +520,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

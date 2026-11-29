@@ -118,7 +118,7 @@ pub fn violations(rt: &Runtime<App>, stage: &str) -> Vec<String> {
 #[test]
 fn every_action_lives_in_a_menu_with_its_shortcut_shown_and_in_the_palette() {
     let mut rt = demo((1366.0, 768.0), 1.0);
-    let menus = [MenuId::File, MenuId::Edit, MenuId::Notes, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
+    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
     let mut seen = std::collections::BTreeSet::new();
     for m in menus {
         rt.update(move |s, _| s.run(Command::OpenMenu(m)));
@@ -310,6 +310,11 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         ("edit menu", Command::OpenMenu(MenuId::Edit)),
         ("view menu", Command::OpenMenu(MenuId::View)),
         ("snap menu", Command::OpenMenu(MenuId::Snap)),
+        ("clip menu", Command::OpenMenu(MenuId::Clip)),
+        ("track menu", Command::OpenMenu(MenuId::Track)),
+        ("navigate menu", Command::OpenMenu(MenuId::Navigate)),
+        ("range menu", Command::OpenMenu(MenuId::Range)),
+        ("arrangement panel", Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel)),
     ];
     for (stage, c) in stages {
         rt.update(move |s, _| s.run(c));
@@ -319,7 +324,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 5, "{tabs:?}");
+    assert_eq!(tabs.len(), 6, "{tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");
@@ -335,8 +340,8 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
 #[test]
 fn scaling_keeps_controls_inside_the_minimum_window_without_overlap() {
     let chrome = ["menu-file", "menu-help", "play", "rewind", "tempo", "loop", "metronome", "snap", "snap-menu", "undo", "redo", "search-commands",
-        "browser-search", "tab-mixer", "tab-piano-roll", "tab-record", "tab-routing", "tab-devices", "dock-hide", "engine-status"];
-    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices] {
+        "browser-search", "tab-mixer", "tab-piano-roll", "tab-record", "tab-routing", "tab-devices", "tab-arrange", "menu-clip", "menu-range", "menu-window", "dock-hide", "engine-status"];
+    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices, DockTab::Arrange] {
         let mut at_one: Option<Vec<(String, [f32; 4])>> = None;
         for scale in [1.0f32, 1.5, 2.0] {
             let mut rt = demo(MIN, scale);

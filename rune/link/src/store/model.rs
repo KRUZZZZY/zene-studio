@@ -36,6 +36,13 @@ pub struct ETrack {
     /// The track's own mute, apart from any solo (`muted_own`); `None` from an engine that does not
     /// report it (then `muted` is all there is).
     pub muted_own: Option<bool>,
+    /// W2: the arranger's view flags and the header's look, as `track.overview` reports them: hidden
+    /// (`visible: false`; it still plays), the folder it is in (`trk-<n>`, empty at the root), its
+    /// colour (`#rrggbb`, empty for none) and icon name.
+    pub hidden: bool,
+    pub folder: String,
+    pub color: String,
+    pub icon: String,
 }
 
 impl ETrack {
@@ -336,6 +343,10 @@ pub fn parse_tracks(v: &Value) -> Result<Vec<ETrack>, String> {
             index: t["index"].as_i64().unwrap_or(i as i64),
             muted_by_solo: t["muted_by_solo"].as_bool().unwrap_or(false),
             muted_own: t["muted_own"].as_bool(),
+            hidden: t["visible"].as_bool() == Some(false),
+            folder: s(t, "folder"),
+            color: s(t, "color"),
+            icon: s(t, "icon"),
         });
     }
     out.sort_by_key(|t| t.index);

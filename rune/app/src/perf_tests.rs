@@ -20,9 +20,9 @@ pub fn big_project(lanes: usize, clips: usize) -> Project {
     let mut tracks = Vec::new();
     for i in 0..lanes {
         let audio = i % 2 == 0;
-        tracks.push(Track { id: i as u32 + 1, name: format!("Lane {i:03}"), kind: if audio { TrackKind::Audio } else { TrackKind::Instrument }, color: i % 8, volume_db: 0.0, pan: 0.0, mute: false, solo: false, output: None, source: String::new(), strip: true });
+        tracks.push(Track { id: i as u32 + 1, name: format!("Lane {i:03}"), kind: if audio { TrackKind::Audio } else { TrackKind::Instrument }, color: i % 8, volume_db: 0.0, pan: 0.0, mute: false, solo: false, output: None, source: String::new(), strip: true, hidden: false });
     }
-    tracks.push(Track { id: 100_000, name: "Master".into(), kind: TrackKind::Master, color: 7, volume_db: 0.0, pan: 0.0, mute: false, solo: false, output: None, source: String::new(), strip: true });
+    tracks.push(Track { id: 100_000, name: "Master".into(), kind: TrackKind::Master, color: 7, volume_db: 0.0, pan: 0.0, mute: false, solo: false, output: None, source: String::new(), strip: true, hidden: false });
     let per = clips.div_ceil(lanes);
     let mut out = Vec::new();
     let mut next = 200_000u32;

@@ -25,6 +25,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Record => Command::ShowRecord,
             DockTab::Routing => Command::Desk(crate::desk::DeskCmd::Show(false)),
             DockTab::Devices => Command::Desk(crate::desk::DeskCmd::Show(true)),
+            DockTab::Arrange => Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -36,6 +37,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         },
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
         DockTab::Routing | DockTab::Devices => label(crate::desk_ui::side_text(s), T_SMALL, t.text_dim).key("desk-side"),
+        DockTab::Arrange => label(crate::arrange_view::side_text(s), T_SMALL, t.text_dim).key("arrange-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -45,7 +47,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
         .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
         .child(tab("Routing", &icons::SLIDERS_HORIZONTAL, DockTab::Routing, "tab-routing"))
-        .child(tab("Devices", &icons::PIANO, DockTab::Devices, "tab-devices"));
+        .child(tab("Devices", &icons::PIANO, DockTab::Devices, "tab-devices"))
+        .child(tab("Arrangement", &icons::LAYERS, DockTab::Arrange, "tab-arrange"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
@@ -54,6 +57,9 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(tab("Workflows", &icons::REPEAT, DockTab::Workflows, "tab-workflows"))
             .child(tab("CPU", &icons::INFO, DockTab::Cpu, "tab-cpu"));
     }
+    // Thirteen tabs with an engine do not fit a narrow dock: the tab strip scrolls sideways (a focused
+    // tab is scrolled into view; Left/Right reach every tab), the hide button stays in place.
+    let list = list.scroll_x().shrink().min_w(0.0);
     let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
         .child(list)
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
@@ -69,6 +75,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Cpu => crate::shell_ui::cpu_view(s, t),
         DockTab::Routing => crate::desk_ui::view(s, t),
         DockTab::Devices => crate::devices_ui::view(s, t),
+        DockTab::Arrange => crate::arrange_view::view(s, t),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }

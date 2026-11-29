@@ -45,6 +45,8 @@ pub enum DockTab {
     Routing,
     /// Device presets, A/B, chain presets, modulators, controllers, latency, scan cache, racks (W3).
     Devices,
+    /// W2: markers, sections, locations, tempo map, clip edits, track, automation, arranger modes.
+    Arrange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +79,12 @@ pub enum MenuId {
     Notes,
     /// The shell's panels and tools (W1): engine commands, background tasks, undo history, workflows.
     Window,
+    /// W2: the selected clips' commands (also the clip's context menu), the track list's, the
+    /// markers/locations/zoom/clip-step commands and the time range's operations.
+    Clip,
+    Track,
+    Navigate,
+    Range,
 }
 
 /// A context menu opened at a window point.
@@ -277,6 +285,8 @@ pub struct App {
     pub surface_ui: crate::surface_ui::SurfaceUi,
     /// The desk panels' typing and choices (W3).
     pub desk: crate::desk::DeskUi,
+    /// W2: the arranger's tool, range, zoom history and the arrangement panel's entries.
+    pub arr: crate::arrange_cmd::ArrangeUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -391,6 +401,7 @@ impl App {
             plugins: Default::default(),
             surface_ui: Default::default(),
             desk: Default::default(),
+            arr: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

@@ -58,6 +58,10 @@ impl FakeConfig {
 }
 
 #[cfg(unix)]
+pub mod arrange;
+#[cfg(unix)]
+mod arrange_edit;
+#[cfg(unix)]
 pub mod clips;
 #[cfg(unix)]
 pub mod desk;
@@ -751,6 +755,17 @@ mod imp {
         if let Some(r) = library_command(sh, cmd, args) {
             return r;
         }
+        // W2: a jump moves the play head (as a seek; the engine answers with what it jumped to).
+        let jump = {
+            let st = sh.state.lock().unwrap();
+            let at = sh.clock.lock().unwrap().position(&st.project) as i64;
+            super::arrange::jump_target(&st.project, cmd, args, at)
+        };
+        if let Some(j) = jump {
+            let (t, v) = j?;
+            let _ = super::transport::handle(sh.cfg.no_meters, &sh.clock, &sh.state, |st: &State| &st.project, "transport.seek", &json!({"ticks": t}));
+            return Ok(v);
+        }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
             return r;
@@ -758,7 +773,7 @@ mod imp {
         if let Some(r) = st.project.read(cmd, args) {
             return r;
         }
-        let reporting = super::clips::REPORTING.contains(&cmd);
+        let reporting = super::clips::REPORTING.contains(&cmd) || super::arrange::REPORTING.contains(&cmd);
         let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
             "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" => {

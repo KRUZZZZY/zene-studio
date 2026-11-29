@@ -70,6 +70,9 @@ fn ruler(s: &App, t: &Theme) -> El {
     if end < w {
         e = e.child(el().absolute(end.round(), 0.0).size(2.0, RULER_H).fill(t.text_faint).help("End of song"));
     }
+    for m in crate::arrange_lane::ruler_marks(s, t) {
+        e = e.child(m);
+    }
     let head = el().key("playhead-cap").absolute(-5.0, RULER_H - 10.0).size(11.0, 10.0).corners([2.0, 2.0, 6.0, 6.0]).fill(t.accent).live_offset(&s.live.playhead).inert();
     hint(e.child(head), s, "Top strip: drag to set the loop region. Below: click or drag to move the playhead. Focused: Left/Right move it a grid step, Shift a bar")
         .on_drag(ruler_drag)
@@ -246,7 +249,11 @@ fn headers(s: &App, t: &Theme) -> El {
         }
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
-        hint(h, s, "Click (or focus it and press Enter) to select the track. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id)))
+        hint(h, s, "Click (or focus it and press Enter) to select the track; right-click for the Track menu. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id)))
+            .on_secondary_press(move |s: &mut App, _p, _tx: &mut Tx| {
+                s.run(Command::SelectTrack(id));
+                s.run(Command::OpenMenu(MenuId::Track));
+            })
         }));
     }
     e
@@ -385,10 +392,15 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
             }
             tx.instant();
         });
-    hint(e.child(grip), s, "Drag to move (Alt bypasses snap), drag the right edge to resize, double-click a MIDI clip to edit its notes")
+    let e = e.child(crate::arrange_lane::start_grip(s, t, id, h));
+    hint(e.child(grip), s, "Drag to move (Alt bypasses snap, Ctrl copies), drag either edge to trim, double-click a MIDI clip to edit its notes, right-click for the Clip menu")
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
             match d.phase {
                 Phase::Down => {
+                    if crate::arrange_lane::knife(s, id, d.x, tx) {
+                        return;
+                    }
+                    s.arr.copy_drag = tx.mods().ctrl || tx.mods().cmd;
                     let additive = tx.mods().shift;
                     if additive || !s.sel.has_clip(id) {
                         s.select_clip(id, additive);
@@ -408,7 +420,13 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
                 }
                 Phase::Up => {
                     let moved = s.gesture.as_ref().is_some_and(|(before, _)| *before != s.project);
-                    if d.cancelled() { s.cancel_gesture() } else { s.finish_clip_gesture() }
+                    if d.cancelled() {
+                        s.cancel_gesture()
+                    } else if std::mem::take(&mut s.arr.copy_drag) && moved {
+                        crate::arrange_lane::finish_copy_drag(s)
+                    } else {
+                        s.finish_clip_gesture()
+                    }
                     if d.clicks == 2 && !moved {
                         s.run(Command::OpenPianoRoll(id));
                     }
@@ -420,7 +438,7 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
             if !s.sel.has_clip(id) {
                 s.select_clip(id, false);
             }
-            s.status = "Clip commands live in the Edit menu (Duplicate Ctrl+D, Split Ctrl+E, Mute 0, Delete)".into();
+            s.run(Command::OpenMenu(MenuId::Clip));
         })
 }
 
@@ -505,6 +523,9 @@ fn lane_area(s: &App, t: &Theme) -> El {
             .child(icon(&icons::PLUS, 12.0).color(t.text_faint))
             .child(label("Drag a browser item here to add a track", T_SMALL, t.text_faint)));
     }
+    for m in crate::arrange_lane::lane_marks(s, t, h) {
+        e = e.child(m);
+    }
     // The playhead: a live value, so playback never re-runs this view.
     e = e.child(el().key("playhead").absolute(0.0, 0.0).size(1.5, h).fill(t.accent).live_offset(&s.live.playhead).inert());
     // Scroll position indicators (the wheel and middle-drag do the scrolling).
@@ -535,6 +556,9 @@ fn lane_area(s: &App, t: &Theme) -> El {
                     Phase::Up => {}
                 }
                 tx.instant();
+                return;
+            }
+            if crate::arrange_lane::lane_drag(s, d, tx) {
                 return;
             }
             if d.phase != Phase::Down {

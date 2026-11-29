@@ -1894,8 +1894,434 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"auto_fade_ms": {
+"maximum": 50,
+"minimum": 0,
+"type": "integer"
+},
+"automation_follows_clips": {
+"type": "boolean"
+},
+"overlap": {
+"enum": [
+"free",
+"trim",
+"crossfade"
+],
+"type": "string"
+},
+"ripple": {
+"enum": [
+"off",
+"track",
+"all"
+],
+"type": "string"
+},
+"show_transients": {
+"type": "boolean"
+},
+"snap_to_edges": {
+"type": "boolean"
+},
+"snap_to_zero_crossings": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The arranger's editing modes, set and answered: 'ripple' (off, track, all - a deletion closes its gap on the clip's track or on every track), 'overlap' (free, trim, crossfade - what a clip moved onto others does to them; trim by default, and never to a locked clip: such a move is refused), 'snap_to_",
+"group": "arrangement",
+"id": "arrangement.modes",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"auto_fade_ms": {
+"maximum": 50,
+"minimum": 0,
+"type": "integer"
+},
+"automation_follows_clips": {
+"type": "boolean"
+},
+"overlap": {
+"type": "string"
+},
+"ripple": {
+"type": "string"
+},
+"show_transients": {
+"type": "boolean"
+},
+"snap_to_edges": {
+"type": "boolean"
+},
+"snap_to_zero_crossings": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"off",
+"read",
+"touch",
+"latch",
+"write"
+],
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter",
+"mode"
+],
+"type": "object"
+},
+"description": "Set a parameter's automation mode: off (ignore the curve - the manual value stands and nothing is written), read (follow the curve, never write), touch (write while the control is held, then return to reading), latch (write from the first touch until the transport run ends), or write (overwrite the ",
+"group": "automation",
+"id": "automation.mode_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"mode": {
+"type": "string"
+},
+"mode_before": {
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bend": {
+"type": "number"
+},
+"curve": {
+"enum": [
+"clip",
+"hold",
+"linear",
+"smooth",
+"bend"
+],
+"type": "string"
+},
+"parameter": {
+"type": "string"
+},
+"ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter",
+"ticks",
+"curve"
+],
+"type": "object"
+},
+"description": "Give the point at 'ticks' its own curve to the next point: clip (the clip's progression), hold, linear, smooth or bend ('bend' -1..1). One undo step.",
+"group": "automation",
+"id": "automation.set_curve",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"cycles": {
+"maximum": 256,
+"minimum": 1,
+"type": "integer"
+},
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"max": {
+"type": "number"
+},
+"min": {
+"type": "number"
+},
+"parameter": {
+"type": "string"
+},
+"seed": {
+"type": "integer"
+},
+"shape": {
+"enum": [
+"sine",
+"triangle",
+"square",
+"saw",
+"random",
+"adsr"
+],
+"type": "string"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"step": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter",
+"start",
+"end",
+"shape"
+],
+"type": "object"
+},
+"description": "Replace a parameter's points between 'start' and 'end' (song ticks) with a shape - sine, triangle, square, saw, random or adsr - over 'cycles' periods between 'min' and 'max' (the parameter's own units; default its range), a point every 'step' ticks ('seed' repeats random). One undo step.",
+"group": "automation",
+"id": "automation.draw_shape",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"at": {
+"enum": [
+"transients",
+"beats",
+"bars",
+"markers",
+"positions"
+],
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"positions": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"at"
+],
+"type": "object"
+},
+"description": "Cut a clip into pieces: 'at' transients (sample clips), beats, bars, markers or positions ('positions', song ticks); cuts outside the clip are ignored. One undo step (track checkpoint).",
+"group": "clip",
+"id": "clip.split_at",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+}
+},
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_shape": {
+"type": "string"
+},
+"fade_out": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_shape": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Set a clip's fade-in and/or fade-out in ticks, with a shape each (linear, exponential, logarithmic, s_curve, equal_power). An omitted argument keeps its current value; fade_in + fade_out must fit inside the clip. 'fade_in_offset' / 'fade_out_offset' (ticks, default 0) start the fade-in that far after the clip's start / end the fade-out that far before its end; set as a pair, the fade-in starting where the fade-out ends. Reversible through the ProjectJournal (Clip checkpoint).",
+"group": "clip",
+"id": "clip.set_fade",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_shape": {
+"type": "string"
+},
+"fade_out": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_shape": {
+"type": "string"
+},
+"gain_db": {
+"type": "number"
+},
+"inverted": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 44,
+"count": 50,
 "proto": 1
 }

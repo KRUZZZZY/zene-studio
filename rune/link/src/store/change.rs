@@ -108,6 +108,11 @@ pub enum Change {
     /// `changes` report already states; empty means unknown (a full resync follows).
     Undo { hints: Vec<Change> },
     Redo { hints: Vec<Change> },
+    /// An arrangement edit (W2: clip edits, track, marker, section, range, tempo-map and automation
+    /// commands) the front end builds whole: `report` when the engine answers it with a `changes`
+    /// report (applied from the reply), else `scopes` are what the store rereads (often none: the
+    /// arrangement link rereads its own views on the edit's event).
+    Op { cmd: &'static str, args: Value, report: bool, scopes: Vec<Scope> },
 }
 
 /// What a front end's own absolute-set command looks like when the engine echoes it as an event.
@@ -202,6 +207,7 @@ impl Change {
             ParamSet { target, plugin, index, value } => ("plugin.param_set", json!({"target": target, "plugin": plugin, "index": index, "value": value})),
             Undo { .. } => ("control.undo", json!({})),
             Redo { .. } => ("control.redo", json!({})),
+            Op { cmd, args, .. } => (*cmd, args.clone()),
         }
     }
 
@@ -213,7 +219,7 @@ impl Change {
     /// Answered with a `changes` report (Q050-520): applied from the reply, never reread.
     pub fn structural(&self) -> bool {
         use Change::*;
-        matches!(self, ClipAdd { .. } | ClipImport { .. } | ClipMove { .. } | ClipResize { .. } | ClipTrim { .. } | ClipSplit { .. } | ClipDuplicate { .. } | ClipDelete { .. } | Undo { .. } | Redo { .. })
+        matches!(self, ClipAdd { .. } | ClipImport { .. } | ClipMove { .. } | ClipResize { .. } | ClipTrim { .. } | ClipSplit { .. } | ClipDuplicate { .. } | ClipDelete { .. } | Undo { .. } | Redo { .. } | Op { report: true, .. })
     }
 
     /// The parts of the store a reread must cover before this edit's overlay can retire. A
@@ -240,6 +246,7 @@ impl Change {
             NoteAdd { clip, .. } | NoteEdit { clip, .. } | NoteRemove { clip, .. } => vec![Scope::Notes(clip.clone())],
             // What an undo or redo touched beyond its report is decided at its reply (`after_journal`).
             Undo { .. } | Redo { .. } => Vec::new(),
+            Op { scopes, .. } => scopes.clone(),
         }
     }
 
@@ -273,7 +280,7 @@ impl Change {
     /// Whether a modified MIDI clip's notes may have changed (a split or trim cuts them; a move or
     /// resize keeps them; an undo or redo may do anything).
     pub fn cuts_content(&self) -> bool {
-        matches!(self, Change::ClipSplit { .. } | Change::ClipTrim { .. } | Change::Undo { .. } | Change::Redo { .. })
+        matches!(self, Change::ClipSplit { .. } | Change::ClipTrim { .. } | Change::Undo { .. } | Change::Redo { .. } | Change::Op { report: true, .. })
     }
 
     /// For absolute sets: the (command, target) its event will carry.
@@ -510,7 +517,7 @@ impl Change {
                 let device = if plugin == "inst" { p.instruments.get_mut(target) } else { p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)) };
                 if let Some(x) = device.and_then(|d| d.params.iter_mut().find(|x| x.index == *index)) { x.value = v; }
             }
-            Undo { .. } | Redo { .. } => {}
+            Undo { .. } | Redo { .. } | Op { .. } => {}
         }
     }
 

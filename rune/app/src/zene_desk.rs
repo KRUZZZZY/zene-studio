@@ -60,21 +60,6 @@ fn sentence(e: &LinkError) -> String {
     }
 }
 
-/// The enumerations of the desk's commands in the parsed catalogue (the same rule as `enums_of`).
-pub fn enums_from(cat: &crate::surface_model::Catalog) -> Vec<(String, Vec<String>)> {
-    let mut out = Vec::new();
-    for c in cat.commands.iter().filter(|c| GROUPS.contains(&c.group.as_str())) {
-        for (arg, p) in &c.args.props {
-            let list = if p.choices.is_empty() { p.items.as_ref().map_or(&p.choices, |i| &i.choices) } else { &p.choices };
-            let vals: Vec<String> = list.iter().filter_map(|x| x.as_str().map(String::from)).collect();
-            if !vals.is_empty() {
-                out.push((format!("{}.{arg}", c.id), vals));
-            }
-        }
-    }
-    out
-}
-
 /// The enumerations of the desk's commands in a `control.commands_list` answer.
 fn enums_of(v: &Value) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
@@ -201,7 +186,7 @@ impl DeskLink {
     pub fn give_schema(&mut self, cat: Option<&crate::surface_model::Catalog>) {
         self.schema_shared = false;
         match cat {
-            Some(c) => self.view.enums = enums_from(c),
+            Some(c) => self.view.enums = enums_of(&c.to_value()),
             None => self.schema_gen = None,
         }
         self.view.version += 1;
