@@ -6242,3 +6242,4 @@ plugins/DynamicsProcessor/DynamicsProcessorControls.cpp	cluster new-p9-130 (roun
 tests/src/core/ControlServerDrainTest.cpp	Train 55 complexity repair: extract the unchanged EOF receive loop so the test remains within the complexity ratchet.
 tests/src/core/DeviceDspTestParts3.h	Train 55 complexity repair: extract silent-channel checking and delay-history seeding, preserving every assertion and input.
 docs/qwen-fixes-2026-10/sol-train-55-complexity.md	Record the gate failure, behavior-preserving test refactoring and verification for train 55.
+src/core/InlineAutomation.cpp	BUG new-p9-183: InlineAutomation::loadSettings clears the clip on absence (reset on absence), so a model loaded from an element with no <automationclip> drops the curve it had; covered by AutomationTrackTest.
