@@ -58,6 +58,7 @@ All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-menu-hel
 | the three Accessibility Check slots, by name | `./GrooveMenuTest aReportFromTheOpenHelpMenuSurvivesTheMenuClosing aMessageOverAMaximizedWindowIsOnScreen aMenuBarCommandsAnswerIsShownOverTheMainWindow > logs/03-test-groovemenu-a11y-slots.log 2>&1` (from `build/tests`) | 0 | `03-test-groovemenu-a11y-slots.log` (`Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted`) |
 | the sweep's launch line, its flip record and the sha256 of the shots it cites | see `05-sweep-evidence.log` (written with `sed -n`/`sha256sum` on `ux-sweep/gui.py`, `m0-train-56/results.jsonl`, `flip/events.jsonl`, `flip/*.png`) | 0 | `05-sweep-evidence.log` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/04-feature-check.log 2>&1` | 0 | `04-feature-check.log`: `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| pre-submit completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-menu-help-accessibility-check-b2-34b5e30a245f > logs/06-submit-check.log 2>&1` | 0 | `06-submit-check.log`: every mechanical item PASS, `RESULT: PASS - submit`; the ASK items are answered in the Self-check below |
 
 ## What I did not verify
 
