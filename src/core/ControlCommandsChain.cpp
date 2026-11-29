@@ -178,10 +178,11 @@ QJsonObject storeWriteTransaction(const QJsonObject& snapshot, bool existed, con
 {
 	if (existed)
 	{
-		return transactionPayload(snapshot, QStringLiteral("chain.save"),
-			QJsonObject{{QStringLiteral("name"), name},
-				{QStringLiteral("note"), QStringLiteral("re-issue the same capture to rebuild "
-					"this revision")}},
+		// The inverse is the recorded action checkpoint itself (the shape every other
+		// action-checkpoint transaction carries): control.undo takes no arguments and
+		// writes the captured previous bytes back. chain.save could not stand here -
+		// it requires `target`, and re-capturing a chain is not the replaced revision.
+		return transactionPayload(snapshot, QStringLiteral("control.undo"), QJsonObject(),
 			true,
 			QStringLiteral("action checkpoint: the recorded step writes the revision this "
 				"command replaced (before.previous_sha256) back to the preset's own path, so "
