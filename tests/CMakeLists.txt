@@ -1758,6 +1758,8 @@ set(LMMS_TESTS
 	# BUG new-p10-399: painting the step recorder with a zero tick length completes.
 	src/gui/StepRecorderWidgetTest.cpp
 	src/gui/MidiLearnGuiTest.cpp
+	# cluster gui-1129: the Edit > MIDI Learn item must show its armed state, not only hold it.
+	src/gui/MidiLearnMenuTest.cpp
 	# Hydrogen's TinyXML byte-escape compatibility path, including incomplete input.
 	src/plugins/HydrogenImportLocalFileMngTest.cpp
 	# Saved EQ bands must be drawn on the first curve paint.

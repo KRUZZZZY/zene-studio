@@ -6242,3 +6242,5 @@ plugins/DynamicsProcessor/DynamicsProcessorControls.cpp	cluster new-p9-130 (roun
 tests/src/core/ControlServerDrainTest.cpp	Train 55 complexity repair: extract the unchanged EOF receive loop so the test remains within the complexity ratchet.
 tests/src/core/DeviceDspTestParts3.h	Train 55 complexity repair: extract silent-channel checking and delay-history seeding, preserving every assertion and input.
 docs/qwen-fixes-2026-10/sol-train-55-complexity.md	Record the gate failure, behavior-preserving test refactoring and verification for train 55.
+src/gui/MainWindow.cpp	cluster gui-1129: the Edit > MIDI Learn action is added without the static setup_midi icon (a plain tr("MIDI Learn") addAction plus a triggered connect), because this theme paints a checkable item's QMenu::indicator in the icon's column - with the icon the item painted identically armed and idle (0 differing pixels) and the sweep could not see the mode; regression tests/src/gui/MidiLearnMenuTest.cpp.
+tests/CMakeLists.txt	cluster gui-1129: registers MidiLearnMenuTest (the armed MIDI Learn item must repaint). One added test, nothing else.
