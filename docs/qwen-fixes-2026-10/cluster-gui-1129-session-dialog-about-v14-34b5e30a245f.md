@@ -141,8 +141,8 @@ The tests are under `tests/` and need no registration; no product file is new.
   `src/gui/modals/about_dialog.ui` only (`git apply -R`, EXIT 0), rebuilt (`build-10-final-revert.log`,
   EXIT 0), ran `ctest -R '^HelpAccessTest$'` → EXIT 8, `test-12-final-RED.log`, the failure at
   `HelpAccessTest.cpp:634` quoted above. Reapplied (`git apply`, EXIT 0), rebuilt
-  (`build-11-final-reapply.log`, EXIT 0), ran it again → EXIT 0 (`test-13-final-GREEN.log`,
-  24 passed, 0 failed).
+  (`build-11-final-reapply.log`, EXIT 0), ran it again → EXIT 0 (`test-13-final-GREEN.log`:
+  `1/1 Test #649: HelpAccessTest ... Passed`, `100% tests passed out of 1`).
 * **Deterministic.** No wall-clock timing, no sleeps, no injected clocks, no skip or
   `QEXPECT_FAIL`: the test triggers the real Help > About action (synchronous `QAction::trigger()`)
   and reads the geometry and `QFontMetrics` the widget itself has. The temporary probes that used
@@ -155,8 +155,8 @@ The tests are under `tests/` and need no registration; no product file is new.
   variable-length text (`label_2`, `copyrightLabel`, `label_4`) already had `wordWrap`. The
   version format string and its four arguments are unchanged; no other UI string changed.
 * **No collateral damage.** Only three `.ui` properties changed; the dialog keeps 504x286 (measured
-  in `about-final.png` and `test-6-probe-cfg.log`), so layout, tabs, strings and the two entry
-  points are as before. No project, config or save format is touched, no limit or check was added,
+  in `about-final.png` and `test-6-probe-cfg.log`), so layout, tabs, strings and the entry
+  point are as before. No project, config or save format is touched, no limit or check was added,
   no command and no undo entry, and nothing on the audio path. The other 23 cases of
   `HelpAccessTest` pass in the same run: ctest reports `1/1 Test #649: HelpAccessTest ... Passed`,
   `100% tests passed out of 1` (`test-13-final-GREEN.log`).
