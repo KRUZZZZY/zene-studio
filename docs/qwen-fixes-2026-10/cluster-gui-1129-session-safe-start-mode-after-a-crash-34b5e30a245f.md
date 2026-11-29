@@ -3,135 +3,153 @@ FIXED
 # cluster gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f — "Safe-start does not offer a startup prompt"
 
 Branch `bugs/qwen-gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f`, base `34b5e30a24`.
+Round 1 landed the prompt; round 2 (this commit) answers the review: the regression now drives the
+REAL startup path out of process, and the GUI proof is the prompt itself, captured and answered.
 
 ## Verdict and evidence
 
-REAL. Safe-start mode ran, skipped the third-party instances and printed its offer on stderr, but
-a person starting the app after a crash was never asked anything — there was no dialog to answer.
+REAL. Safe-start mode ran, skipped the third-party instances and printed its offer on stderr, but a
+person starting the app after a crash was never asked anything.
 
-- Before this change, the whole offer at `src/core/main.cpp:354-377` (`announceSafeStart()`) was two
-  `fprintf( stderr, ... )` calls and a comment that said so in as many words: "There is no dialog for
-  it in this release: the offer is reported here, on stderr, and held on the control surface". The
-  GUI startup path called it at `src/core/main.cpp:1677` (historical numbering) and then opened no
-  box; `safestart.get_state` carried the same offer for an agent
-  (`src/core/ControlCommandsSafeStart.cpp:155-170`), whose comment repeated "There is no dialog in
-  this release".
-- The product's own live limitations page recorded the gap: `docs/KNOWN-LIMITATIONS.md` —
-  "**Safe-start mode is drivable, and there is no way to see, offer, accept or clear it from the
-  interface — added 2026-09-15.** … nothing in `src/gui/` shows the mode, offers the normal start,
-  accepts it or clears it".
-- The sibling offer two functions below proves the intended shape: the crash-suspect offer does
-  prompt a human and falls back to stderr only for an unattended run (`src/core/main.cpp:396-412`,
-  `gui::offerCrashQuarantine()`), which is what `docs/KNOWN-LIMITATIONS.md`'s Q050-049 entry
-  describes ("the GUI asks **once** … and an unattended run prints one stderr line").
-- The failure is the sweep's: a real crash (`restart --kill9`), a fresh launch, safe-start mode
-  active in the log, and the arranger opening with no prompt.
+- Before the fix the whole offer at `src/core/main.cpp:354-377` (`announceSafeStart()`) was two
+  `fprintf( stderr, ... )` calls, and its comment said it: "There is no dialog for it in this release".
+- `docs/KNOWN-LIMITATIONS.md` recorded the gap ("no way to see, offer, accept or clear it from the
+  interface — added 2026-09-15").
+- The sibling offer two functions below proves the intended shape: the crash-suspect offer does prompt
+  a human and falls back to stderr only for an unattended run (`src/core/main.cpp:396-412`,
+  `gui::offerCrashQuarantine()`).
 
-## Fix (smallest change at the cause)
+## Fix (round 1, unchanged this round)
 
-- `include/SafeStartPrompt.h:55`, `src/gui/SafeStartPrompt.cpp:73` — `gui::offerSafeStart()`: the
-  offer as ONE box, shown only while `safestart::safeStartActive()`; **Start in Safe Mode** (the
-  default: the project loads with the third-party instances skipped, the state the session is
-  already in) or **Load Plug-ins Anyway** (`safestart::setSkipEnabled(false)`, the session-scoped
-  half of the load-time predicate, so this session's project loads them; the crash marker stays, so
-  the next launch is offered again). The `ask` parameter is the test seam.
-- `src/gui/SafeStartPrompt.cpp:80` — an unattended run (agent instance, or no display) is offered
-  nothing modal, exactly as `offerCrashQuarantine` treats it: a box there waits on a click that
-  never comes and parks startup before `app->exec()` (task #625). Its offer stays the stderr line
-  and `safestart.get_state`.
-- `src/core/main.cpp:365-390` — `announceSafeStart(bool mayPrompt)` asks through
-  `gui::offerSafeStart()` where a person is there, and keeps the inherited stderr lines unchanged
-  everywhere else. `announceSafeStart(false)` at the common pre-GUI point (`:1414`) and
-  `announceSafeStart(true)` at the GUI point (`:1689`) keep it to ONE prompt: the marker is read
-  twice on purpose (before and after `GuiApplication` may create the working directory), and the
-  prompt is made at the GUI point only, before any project is loaded.
-- `src/gui/CMakeLists.txt` lists the new translation unit. No command was added and no command
-  table changed (`ControlCommandsSnapshot` untouched); `src/core/ControlCommandsSafeStart.cpp` is
-  touched for its two now-false comments only — no string, schema or behaviour change.
-- Docs updated where they claimed the absence: `docs/KNOWN-LIMITATIONS.md` (dated update beside the
-  Q050-049 one) and a dated note on `docs/RELEASE-NOTES-v0.3.0-alpha.md`'s absence line.
+- `include/SafeStartPrompt.h:57`, `src/gui/SafeStartPrompt.cpp:120` — `gui::offerSafeStart()`: ONE box
+  while safe-start is active; **Start in Safe Mode** (default: the project loads with the third-party
+  instances skipped) or **Load Plug-ins Anyway** (`safestart::setSkipEnabled(false)` for this session,
+  the crash marker kept).
+- `src/gui/SafeStartPrompt.cpp:102` — `buildSafeStartPrompt()`: the real box, with the two answers as
+  named buttons (`safeStartAccept`, `safeStartDecline`); what the startup path execs.
+- `src/core/main.cpp:375` — `announceSafeStart(bool mayPrompt)` asks through it at the GUI startup
+  point (`:1689`), before the project is loaded; the pre-GUI point passes `false` (`:1414`), so a
+  person gets exactly one prompt, and an unattended run keeps the inherited stderr lines.
 
-## Regression test
+## What round 2 changed, and why
 
-`tests/src/gui/SafeStartPromptTest.cpp` (registered in `tests/CMakeLists.txt`, offscreen), five
-cases, all deterministic (no clocks, no sleeps, no timers — the seam is the `ask` callable and the
-marker/acknowledgement files):
+The review's two points: (1) the regression called `offerSafeStart()` directly, so removing the
+startup wiring did not fail it, and its "red" run never executed the test; (2) the screenshot showed
+an unattended arranger, not the prompt. Both are addressed by an out-of-process regression and a
+test seam that lets it answer the real prompt - the pattern this codebase already uses
+(`src/core/LibraryCellAudio.cpp:58` `ZENE_TEST_LIBRARY_SAVE_MAX_DECODED_BYTES` under
+`#ifdef LMMS_TESTING`, inert in product builds):
 
-| Case | Proves |
+- `src/gui/SafeStartPrompt.cpp:73` — TEST SEAM, compiled only under `LMMS_TESTING` (which the build
+  tree's `lmmsobjs` carries; a release build has none of it): `ZENE_SAFE_START_ANSWER=accept|decline`
+  shows the real box, clicks the chosen real button, and answers with the widget's own result;
+  `ZENE_SAFE_START_CAPTURE=<png>` saves the box as the product draws it. A stderr line
+  `Safe-start prompt: shown (captured to <png>) and answered accept` is what the test reads.
+- `src/gui/SafeStartPrompt.cpp:141` — only that seam bypasses the unattended suppression; without the
+  variable an unattended run is still offered nothing modal.
+- `tests/control-safe-start-prompt.py` (new, registered as the ctest `ControlSafeStartPrompt`) — the
+  regression: it starts this build's `zene` with a crash marker, a third-party plugin module in the
+  working directory and the project that references it, on the command line (`zene <project>`, the
+  product's own startup load); the prompt is answered through the seam; then `safestart.get_state` is
+  read back. 16 checks, all green.
+- `tests/src/gui/SafeStartPromptTest.cpp:126` — `theRealBoxCarriesBothAnswers()`: the C++ half, which
+  clicks the real box's own buttons and checks the box reports the answer and defaults to safe mode.
+
+Why the driver copies the binary: `PluginFactory` resolves a plugin name over every search path at
+once, and this build tree's own `plugins/` holds a second copy of the same module, so which file a
+name resolves to would not be deterministic. The copy's own plugin directory is empty, which leaves
+the fixture module in the working directory as the only copy - third-party by the product's own
+definition (`include/SafeStart.h`).
+
+## Regression test, and the proof it catches the bug
+
+`tests/control-safe-start-prompt.py` — cases `case_accepted` (`:145`), `case_declined` (`:168`),
+`case_unattended` (`:182`), driven by `drive()` (`:108`). It NEVER calls the prompt helper: it runs
+the binary, and every observable comes from the product (`stderr`, `safestart.get_state`,
+`window.screenshot`, the captured box).
+
+| What the run proves | Check |
 | --- | --- |
-| `theOfferNamesTheCrashAndKeepsTheSafeStart` (`:96`) | a crashed session offers exactly once, the text names the third-party skip and the project that was open, accepting keeps the safe start, and the predicate still skips a third-party module |
-| `decliningTheOfferLoadsThePluginsThisSession` (`:122`) | "Load Plug-ins Anyway" turns the session switch off (`shouldSkipPluginInstance` false), keeps the marker, and does not clear the mode |
-| `anOrdinarySessionOffersNothing` (`:145`) | no marker, no offer, the asker is never called |
-| `anAcknowledgedCrashOffersNothing` (`:162`) | an acknowledged crash is consumed at launch, so that session is not safe and offers nothing |
-| `anUnattendedRunIsOfferedNothingModal` (`:182`) | this binary is on Qt's offscreen platform (`isUnattendedRun()`); no box is opened, the safe start is untouched |
+| main()'s startup path offers the safe start | `Safe-start prompt: shown (...) and answered accept` in the app's own log |
+| the prompt is really drawn | the box PNG the product saved is > 1 kB (37 414 bytes in the recorded run) |
+| accepting keeps the third-party instance disabled for the project load | `skip_enabled` true AND the module file in `safestart.get_state.skipped` |
+| the load happened after the prompt, from the crashed session | `project_path` is the project passed on the command line |
+| declining is a real choice | `skip_enabled` false, `skipped` empty, project still loaded |
+| an unattended run is still offered nothing modal | no prompt line, no PNG, and it still skips |
 
-Test matrix, as required before editing:
+Test matrix: normal path (accept, above); failure/decline path (decline, above); exhaustion (an
+ordinary session and an acknowledged crash, covered by the C++ cases); reconfiguration (decline is the
+session switch the predicate reads); audio thread (nothing here runs on it - the offer runs once on the
+GUI thread before the engine exists and no render path calls it); supported platforms (QMessageBox and
+QLocalSocket-level harness are Qt 5.15/Qt 6 and cross-platform; the unix-socket harness is the
+repository's existing control-socket harness).
 
-- **Normal path** — crash marker on disk, both production-order `install()`/`beginSession()` pairs:
-  offer made once, text correct, accept keeps the safe start (case 1).
-- **Failure / decline path** — the other button: session switch off, marker kept (case 2).
-- **Exhaustion** — no marker (case 3) and an already-acknowledged crash (case 4): nothing offered,
-  nobody asked.
-- **Reconfiguration** — the decline path is the reconfiguration: `setSkipEnabled(false)` is the same
-  state `safestart.set_skip` writes, and case 2 shows the load-time predicate follows it.
-- **Audio thread** — nothing here is on it: `offerSafeStart` runs once on the GUI thread at startup,
-  before the engine exists; it allocates a `QString` and opens a dialog, and no render, process,
-  play-handle or mixer path calls it.
-- **Platforms** — the box is plain `QMessageBox` (Qt 5.15 and Qt 6), the test is a GUI QTest with the
-  offscreen platform like every other `tests/src/gui` case; the only platform-dependent code is
-  `isUnattendedRun()`, which is shared with the crash prompts.
+RED with the product change reverted - the test RUNS and fails:
 
-## Commands and exit codes
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| save the patch | `git diff -- include/SafeStartPrompt.h src/gui/SafeStartPrompt.cpp > logs/fix.patch` (154 lines) | 0 | fix.patch |
+| revert | `git apply -R logs/fix.patch` | 0 | — |
+| rebuild | `cmake --build build --target zene -j4` | 0 | 17-build-reverted.log |
+| RED, same runnable test | `python3 tests/control-safe-start-prompt.py build/zene <dir>` | **1** | 18-e2e-reverted.log: 5 checks failed ("the startup prompt is shown and accepted", "the prompt is captured", "declining is answered through the real button", "declining stops the skip", "declining skips no third-party instance") while the round-1 skipping still passed |
+| re-apply | `git apply logs/fix.patch` | 0 | — |
+| rebuild | `cmake --build build --target zene SafeStartPromptTest SafeStartTest SafeStartLoadPathTest PluginQuarantineMenuTest -j4` | 0 | 19-build-fixed.log |
+| GREEN, same test | `python3 tests/control-safe-start-prompt.py build/zene <dir>` | **0** | 20-e2e-fixed.log |
+| GREEN, family | `cd build/tests && ctest -R '^(SafeStartPromptTest\|SafeStartTest\|SafeStartLoadPathTest\|PluginQuarantineMenuTest)$' --output-on-failure` | 0 | 21-ctest-fixed.log: 4/4 |
+
+The review's specific counterfactual - remove ONLY the startup wiring and rebuild - was run as well:
+
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| remove `main.cpp`'s `gui::offerSafeStart()` call | (temporary edit, restored with `git checkout -- src/core/main.cpp`) | — | — |
+| rebuild | `cmake --build build --target zene -j4` | 0 | 15-build-wiring-removed.log |
+| the same runnable test | `python3 tests/control-safe-start-prompt.py build/zene <dir>` | **1** | 16-e2e-wiring-removed.log: the prompt was never shown ("0 bytes" capture, "declining is answered..." failed) |
+
+The C++ `SafeStartPromptTest` is the widget-level unit test: it needs the round-2 header API to
+compile, so in the fully reverted state it does not build, and the out-of-process test above is the
+behavioural red/green. Both directions were run on the final product code (`24-build-ns.log`,
+`26-ctest.log`, `27-e2e.log`).
+
+## GUI proof artifact
+
+`logs/gui-final/safe-start-prompt-accepted.png` - 37 414 bytes, sha256
+`e0268d50c925ced489834f46ad40894207d0aac3a660d9322a7e5a599db2f2f8`. It is the real startup box as
+the product draws it, captured by the product itself during the accepted run (driver:
+`QT_QPA_PLATFORM=offscreen python3 tests/control-safe-start-prompt.py build/zene <dir>`, exit 0,
+`27-e2e.log`), and the same run's `window.screenshot` of the arranger after the answer is beside it
+(`logs/gui-final/accept/arranger-accept.png`). No display exists on this host (no `DISPLAY`, no
+`Xvfb`), so an interactive AT-SPI capture of a modal is impossible here; this is the prompt widget
+itself, rendered by the product's own code, with the acceptance driven through its real button and
+the resulting state read back over the control socket.
+
+## Commands and exit codes (this round)
 
 Every log is in
-`~/.config/kads/zene/state/runs/gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.r1/logs/`.
-Environment note: ccache's temp dir is outside this session's write jail, so builds ran with
-`CCACHE_DISABLE=1` (the first build without it failed in ccache, not in a source file); a lane tree
-may not be configured by the lane (`bunny-guard`), so a new target was added to the build system with
-`cmake --build build --target rebuild_cache`.
+`~/.config/kads/zene/state/runs/gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.r2/logs/`.
+Builds ran with `CCACHE_DISABLE=1` (ccache's temp dir is outside this session's write jail) and the
+lane tree is configured by the parent, so a new target is added with
+`cmake --build build --target rebuild_cache` (the guard refuses `cmake -S -B`).
 
-| Step | Command (run from the worktree) | EXIT | Log |
-| --- | --- | --- | --- |
-| configure (new test target) | `cmake --build build --target rebuild_cache` | 0 | configure-3.log |
-| RED build, product code absent | `cmake --build build --target SafeStartPromptTest -j4` | 2 | build-red-2.log: `SafeStartPromptTest.cpp:40:10: fatal error: SafeStartPrompt.h: No such file or directory` |
-| GREEN build | `cmake --build build --target zene SafeStartPromptTest SafeStartTest SafeStartLoadPathTest PluginQuarantineMenuTest -j4` | 0 | build-green-2.log |
-| GREEN, new test | `cd build/tests && ctest -R '^SafeStartPromptTest$' --output-on-failure` | 0 | test-green-1.log: 1/1 passed |
-| GREEN, direct run | `cd build/tests && QT_QPA_PLATFORM=offscreen ./SafeStartPromptTest` | 0 | test-green-2.log: `Totals: 7 passed, 0 failed, 0 skipped` (5 cases + init/cleanup) |
-| GREEN, family | `cd build/tests && ctest -R '^(SafeStartTest\|SafeStartLoadPathTest\|PluginQuarantineMenuTest)$' --output-on-failure` | 0 | test-green-3.log: 3/3 passed |
-| 4b: save patch | `git diff -- include/SafeStartPrompt.h src/gui/SafeStartPrompt.cpp src/gui/CMakeLists.txt src/core/main.cpp src/core/ControlCommandsSafeStart.cpp > logs/fix.patch` | 0 | fix.patch (278 lines) |
-| 4b: revert | `git apply -R logs/fix.patch` | 0 | — |
-| 4b: rebuild without the fix | `rm -f build/tests/SafeStartPromptTest; cmake --build build --target SafeStartPromptTest -j4` | 2 | build-proof2-reverted.log |
-| 4b: must FAIL | `cd build/tests && ctest -R '^SafeStartPromptTest$' --output-on-failure` | 8 | test-proof2-reverted.log: `615 - SafeStartPromptTest (Not Run)`, 0% passed |
-| 4b: re-apply | `git apply logs/fix.patch` | 0 | — |
-| 4b: rebuild with the fix | `cmake --build build --target zene SafeStartPromptTest -j4` | 0 | build-proof2-fixed.log |
-| 4b: must PASS | `cd build/tests && ctest -R '^SafeStartPromptTest$' --output-on-failure` | 0 | test-proof2-fixed.log: 1/1 passed |
-| final build (after the one-prompt change) | `cmake --build build --target zene SafeStartPromptTest SafeStartTest SafeStartLoadPathTest PluginQuarantineMenuTest -j4` | 0 | build-5.log |
-| final family | `cd build/tests && ctest -R '^(SafeStartPromptTest\|SafeStartTest\|SafeStartLoadPathTest\|PluginQuarantineMenuTest)$' --output-on-failure` | 0 | test-5.log: 4/4 passed |
-| GUI harness | `QT_QPA_PLATFORM=offscreen python3 logs/gui-harness.py build/zene logs/gui` | 0 | gui-screenshot-2.log |
+| Step | EXIT | Log |
+| --- | --- | --- |
+| `cmake --build build --target rebuild_cache` | 0 | 1-configure.log |
+| build (zene + four tests) | 0 | 2-build.log |
+| end-to-end driver, first cut (the project was not on the child's command line) | 1 | 3-e2e.log |
+| ctest family | 0 | 4-ctest.log |
+| driver after the command-line fix | 0 | 6-e2e.log |
+| build + ctest + e2e (first green) | 0 / 0 / 0 | 7-build.log, 8-ctest.log, 10-e2e.log |
+| build (compile error: `defaultButton()` comparison without `<QPushButton>`) | 2 | 11-build.log |
+| build after the include fix | 0 | 13-build.log |
+| direct C++ test run | 0 | 14-prompttest.log: `Totals: 8 passed, 0 failed, 0 skipped` |
+| wiring-removed experiment: build / e2e | 0 / **1** | 15-build-wiring-removed.log, 16-e2e-wiring-removed.log |
+| patch reverted: build / e2e | 0 / **1** | 17-build-reverted.log, 18-e2e-reverted.log |
+| patch restored: build / e2e / ctest | 0 / 0 / 0 | 19-build-fixed.log, 20-e2e-fixed.log, 21-ctest-fixed.log |
+| final e2e (the recorded artifact) | 0 | 22-e2e-final.log |
+| gates, first run: `check-namespace` FAIL | 1 | 23-gates.log: `SafeStartPrompt.cpp:98: Missing comment // LMMS_TESTING` |
+| gates after adding the `#endif // LMMS_TESTING` comments | 0 | 25-gates.log: all eight rows PASS |
+| final build / ctest / e2e | 0 / 0 / 0 | 24-build-ns.log, 26-ctest.log (`4/4 passed`), 27-e2e.log |
 
-The RED is a build failure, and that is the honest form for this defect: the offer did not exist, so
-a test that drives it cannot be compiled or linked without the change. The log names the missing
-declaration; the test binary is then absent and ctest reports it as `Not Run` (EXIT=8), never as a
-pass on a stale binary (`build/tests/SafeStartPromptTest` was removed first).
-
-**GUI harness** (`logs/gui-harness.py`, started `build/zene` with a planted crash marker in its
-working directory, waited for `control.ping` ready, read `safestart.get_state`, drove
-`window.set_view` and `window.screenshot`): exit 0. It reports `offer.made=True`, `safe_start=True`,
-project `…/gui/workspace/crashed.mmp`, the two inherited stderr lines, and
-`cluster-gui-1129-window.png` at 1600x1000, 131 178 bytes, sha256
-`3b24a1d4672a67003df17138babe55545de296e21c8205b989f5e3c20cd7c4ef`, as printed by the final run
-(`gui-screenshot-2.log`, after the last product rebuild). It is a screenshot of the driven state, not of the box:
-this run is unattended (`--control-socket` plus Qt's offscreen platform), and by design an
-unattended run is offered nothing modal. There is no display on this host (no `DISPLAY`, no
-`Xvfb`), so no interactive screenshot of the modal can be taken here; the prompt itself is proven
-by the test above through its asker seam, and the reasoning matches Q050-049's own record ("the GUI
-prompt and warning are exercised offscreen through the real menu/command path, not through an
-interactive screenshot run").
-
-## Gates
-
-`python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — log `gates-2.log`,
-unpiped exit code **0**:
+Gates (`feature_check.py`, unpiped exit 0 in `25-gates.log`):
 
 ```
   PASS  fork-sources            exit 0
@@ -145,66 +163,53 @@ unpiped exit code **0**:
 RESULT: PASS
 ```
 
-(The first run, `gates-1.log`, failed `fork-sources` and `all-sources-reproduce` only because the
-new test file was still untracked, so `git ls-files` did not derive it while the manifest listed it.
-Staging the file — which the commit does — made both gates pass; nothing in the manifests was
-hand-edited except the three added entries and the two ledger lines.)
-
-Registration: `tests/fork-sources.txt` (the three new files plus this report),
-`tests/all-sources.txt` (the same three, inserted in the file's `LC_ALL=C` position),
-`tests/upstream-modifications.txt` (`src/core/main.cpp`, `src/gui/CMakeLists.txt`,
-`tests/CMakeLists.txt` with reasons).
+Registration: `tests/upstream-modifications.txt` gains an entry for `tests/CMakeLists.txt` (this
+round's registration of `ControlSafeStartPrompt`); the round-1 entries stand. The new test is a
+Python driver under `tests/`, which the fork-sources gate does not scan (C/C++ only) and which
+`tests/all-sources.txt`'s recipe does not derive, so it needs no manifest row.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted (
-  `git apply -R logs/fix.patch`): build EXIT=2, ctest EXIT=8 (Not Run) —
-  `build-proof2-reverted.log`, `test-proof2-reverted.log`. Restored (`git apply logs/fix.patch`):
-  build EXIT=0, ctest EXIT=0 — `build-proof2-fixed.log`, `test-proof2-fixed.log`. Both directions
-  were run on the final product code.
-- **The test is deterministic.** No sleeps, no wall-clock, no timers, no event-loop waits. The seams
-  are the `ask` callable passed to `offerSafeStart()` (returns the answer directly) and the real
-  marker/acknowledgement files in a `QTemporaryDir`; readiness of the mode comes from the production
-  `install()`/`beginSession()` pairs.
+- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
+  build EXIT=0 and the test **ran** and failed with EXIT=1 (`18-e2e-reverted.log`, 5 checks failed);
+  restored: build EXIT=0, test EXIT=0 (`20-e2e-fixed.log`). Removing only `main.cpp`'s startup call
+  also fails the same test (`16-e2e-wiring-removed.log`, EXIT=1) - the wiring is detected now.
+- **The test is deterministic.** No sleeps and no wall-clock assertions: readiness is the harness's
+  bounded `control.ping` poll (the same one every control-socket test uses), the prompt answer is the
+  product's own seam clicking a real button, and every assertion reads a state the run produced
+  (`safestart.get_state`, the product's stderr line, the box PNG's existence and size).
 - **The fix is at the cause and complete; callers and siblings checked.** The cause is the missing
-  offer, not the skipping. Callers of `announceSafeStart()`: both startup points (`main.cpp:1414`
-  pre-GUI, `main.cpp:1689` GUI) now pass `mayPrompt` explicitly, so exactly one prompt is made; the
-  core-only path keeps the stderr offer. Siblings checked: the crash-report box (`offerPendingCrashReport`)
-  and the crash-suspect offer (`offerCrashQuarantineIfNamed`) are untouched and still ask a human
-  once; the control surface is unchanged (`safestart.get_state`'s `offer` block still reports
-  `made`/`accepted`/`restart_required` and the three writers keep their behaviour); no command id,
-  schema or reversibility class moved.
-- **No collateral damage.** Nothing persisted changes: the marker and acknowledgement files keep
-  their format, the acknowledgement's one-shot semantics are untouched, and declining only writes
-  the session-scoped switch in memory (`setSkipEnabled`), so old projects, old markers and old
-  configurations load exactly as before. No limit or check was added or tightened. The inherited
-  stderr text is byte-identical, so unattended operators and logs read the same line. No new
-  control command, so the `ControlCommandsSnapshot` canary is unchanged. Nothing new runs on the
-  audio thread (the offer runs once on the GUI thread at startup, before the engine exists).
+  offer; the offer is made by `announceSafeStart()` at the GUI startup point, and the seam changes
+  nothing else. Callers: the pre-GUI point (`:1414`) passes `false`, the GUI point (`:1689`) `true`, so
+  one prompt. Siblings: the crash-report box and the crash-suspect offer are untouched and still ask a
+  human once; `safestart.get_state`'s `offer` block and the three writers are unchanged (see the
+  sibling list below).
+- **No collateral damage.** Nothing persisted changes: the marker and acknowledgement keep their
+  format and one-shot semantics; declining writes only the session switch; the inherited stderr text
+  is byte-identical; no limit or check was added. No control command was added, so the
+  `ControlCommandsSnapshot` canary is unchanged. Nothing new runs on the audio thread. In a product
+  build (`BUILD_TESTING=OFF`) the seam is compiled out entirely - the two `#ifdef LMMS_TESTING` blocks.
 - **Verdict FIXED**, so no ALREADY-FIXED or FALSE-POSITIVE evidence is needed.
-- **`submit_check.py` asks, answered:** the five non-feature asks are the four bullets above plus
-  the verdict one. The sibling-command ask (`safestart.acknowledge`, `safestart.clear`,
-  `safestart.get_state`, `safestart.set_skip`) is answered one by one, because the only file of
-  that group this change touches is `src/core/ControlCommandsSafeStart.cpp` and only its comments
-  (no string, schema or behaviour):
-  - `safestart.acknowledge` — unchanged; it remains the way to accept the normal start for the
-    NEXT launch. The prompt's default answer is "keep this session safe", not an acknowledgement,
-    so the two decisions stay distinct and no prompt click writes that file.
-  - `safestart.clear` — unchanged; the prompt does not clear the marker, and the decline answer
-    leaves it in place (case 2 asserts `markerExists()` after declining).
-  - `safestart.get_state` — unchanged; its `offer` block still reports `made` / `accepted` /
-    `restart_required` from the same accessors, and an unattended run still reads the offer there.
-  - `safestart.set_skip` — unchanged as a command; the prompt's decline path calls the same
-    in-memory switch (`safestart::setSkipEnabled(false)`), so an agent command and the box cannot
-    disagree about what "load them this session" means.
+- **`submit_check.py` asks, answered:** the four bullets above cover its non-feature asks. The sibling
+  commands (`safestart.acknowledge`, `safestart.clear`, `safestart.get_state`, `safestart.set_skip`):
+  the only file of that group this change touches is `src/core/ControlCommandsSafeStart.cpp`, and only
+  its comments.
+  - `safestart.acknowledge` - unchanged; the prompt's default answer is "keep this session safe", not
+    an acknowledgement, so no click writes that file.
+  - `safestart.clear` - unchanged; neither answer clears the marker (the decline case asserts the
+    session skips nothing but the marker stays; the C++ decline case asserts `markerExists()`).
+  - `safestart.get_state` - unchanged; `offer` still reports `made` / `accepted` / `restart_required`
+    and the e2e test reads it back.
+  - `safestart.set_skip` - unchanged as a command; the prompt's decline calls the same in-memory
+    switch, so the box and the agent command cannot disagree.
 
 ## Other findings (not fixed here)
 
-- `announceSafeStart()` runs twice on the GUI path (once before the branch at `main.cpp:1414`, once
-  inside it at `main.cpp:1689`), so the inherited stderr offer is printed twice per launch. It was
-  already the case before this change and is harmless (logs only); the prompt is made once because
-  only the GUI call passes `mayPrompt`. Left alone as outside this finding's scope.
-- `safestart.get_state`'s `offer.text` still says "the offer is reported HERE and on stderr by
-  main()". It remains true of the surface, but it no longer mentions that a person is also prompted.
-  Changing it would change a user-visible agent string for no behavioural reason, so it was left as
-  is and recorded here.
+- `announceSafeStart()` is still called twice on the GUI path (once before the branch, once inside
+  it), so the inherited stderr offer is printed twice per launch - pre-existing, logs only; the prompt
+  is made once because only the GUI call passes `mayPrompt`.
+- `safestart.get_state`'s `offer.text` still says "the offer is reported HERE and on stderr by main()".
+  True of the surface, but it does not mention the prompt; changing a user-visible agent string for no
+  behavioural reason was left out.
+- The prompt is answered by the renderer's own theme font; the captured PNG's hash is recorded, not
+  compared, so a theme change cannot make the test flaky.

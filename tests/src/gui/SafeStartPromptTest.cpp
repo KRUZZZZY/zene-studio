@@ -33,7 +33,11 @@
 
 #include <QtTest>
 
+#include <QAbstractButton>
 #include <QFile>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScopedPointer>
 #include <QTemporaryDir>
 
 #include "SafeStart.h"
@@ -114,6 +118,28 @@ private slots:
 		QVERIFY(safestart::markerExists());
 		QVERIFY2(safestart::shouldSkipPluginInstance("ThirdParty",
 			thirdPartyModule(work).toStdString()), "the accepted safe start still skips the third-party instance");
+		safestart::endSession();
+	}
+
+	// The box the startup path execs, driven through its own controls: two real buttons, and the
+	// box reports the one that was clicked (the C++ half of the out-of-process regression).
+	void theRealBoxCarriesBothAnswers()
+	{
+		QTemporaryDir work;
+		QVERIFY(work.isValid());
+		QVERIFY(plantCrashMarker(work, work.filePath(QStringLiteral("crashed.mmp"))));
+		QVERIFY(beginSafeSession(work));
+
+		QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
+		QAbstractButton* safely = box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
+		QAbstractButton* anyway = box->findChild<QAbstractButton*>(QStringLiteral("safeStartDecline"));
+		QVERIFY(safely != nullptr);
+		QVERIFY(anyway != nullptr);
+		QVERIFY2(box->text().contains(QStringLiteral("third-party plug-ins disabled")), qPrintable(box->text()));
+		QVERIFY2(box->defaultButton() == safely, "safe mode must be the default answer");
+
+		anyway->click();
+		QVERIFY2(box->clickedButton() == anyway, "the box must report the answer that was clicked");
 		safestart::endSession();
 	}
 

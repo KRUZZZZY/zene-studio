@@ -31,6 +31,8 @@
 
 #include "lmms_export.h"
 
+class QMessageBox;
+
 namespace lmms::gui
 {
 
@@ -53,6 +55,13 @@ namespace lmms::gui
  *  so a person starting after a crash was never shown it (docs/KNOWN-LIMITATIONS.md carried the
  *  absence). */
 LMMS_EXPORT bool offerSafeStart(const std::function<bool(const QString&)>& ask = {});
+
+/*! The box offerSafeStart() shows, built from the crashed session's own record: the title, the
+ *  question, "Start in Safe Mode" (default, object name `safeStartAccept`) and "Load Plug-ins
+ *  Anyway" (object name `safeStartDecline`). The CALLER owns it. It is public so a test can drive
+ *  the real controls (click the buttons, grab the box) instead of an injectable answer, and it is
+ *  what offerSafeStart() execs in a person's run. */
+LMMS_EXPORT QMessageBox* buildSafeStartPrompt();
 
 } // namespace lmms::gui
 

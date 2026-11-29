@@ -7879,6 +7879,19 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
+	# cluster gui-1129: the safe-start prompt at the REAL startup - main()'s offer is made and
+	# answered through the product's own test seam, acceptance keeps the third-party skip for the
+	# project load that follows, declining stops it, and an unattended run is still offered
+	# nothing modal. It starts the real binary with a crash marker, a third-party module and the
+	# project that references it.
+	add_test(NAME ControlSafeStartPrompt
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-safe-start-prompt.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlSafeStartPrompt PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
 	# The note editor over the socket: window.note_editor_set opens a clip and sets the view,
 	# note.edit's batch and its single undo, its whole-batch refusal, the lanes' commands, and
 	# the Edit view rendered with the editor in the centre (docs/NOTE-EDITOR.md).

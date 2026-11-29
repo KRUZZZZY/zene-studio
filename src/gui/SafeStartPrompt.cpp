@@ -27,6 +27,10 @@
 #include <QAbstractButton>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopedPointer>
+
+#include <cstdio>
+#include <string>
 
 #include "SafeStart.h"
 #include "UnattendedRun.h"
@@ -52,23 +56,66 @@ QString promptText()
 	return text;
 }
 
-//! The box itself: no answer other than the two offered, and safe mode is the default.
-bool askWithBox(const QString& text)
+//! The modal offer a person answers: no answer other than the two offered, safe mode the default.
+bool askWithBox()
 {
-	QMessageBox box;
-	box.setWindowTitle(QMessageBox::tr("Safe start"));
-	box.setIcon(QMessageBox::Warning);
-	box.setTextFormat(Qt::PlainText);
-	box.setText(text);
-	QAbstractButton* safely = box.addButton(QMessageBox::tr("Start in Safe Mode"),
-		QMessageBox::AcceptRole);
-	box.addButton(QMessageBox::tr("Load Plug-ins Anyway"), QMessageBox::DestructiveRole);
-	box.setDefaultButton(qobject_cast<QPushButton*>(safely));
-	box.exec();
-	return box.clickedButton() == safely;
+	QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
+	box->exec();
+	return box->clickedButton() == box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
 }
 
+#ifdef LMMS_TESTING
+//! TEST SEAM, compiled only under LMMS_TESTING and inert unless its variables are set, so an
+//! out-of-process regression can drive the REAL startup path (main() -> announceSafeStart() ->
+//! offerSafeStart()): ZENE_SAFE_START_ANSWER=accept|decline answers the prompt, and
+//! ZENE_SAFE_START_CAPTURE=<png> saves the box as the product draws it. The answer is taken from
+//! the real buttons - the chosen one is clicked, so the result is the widget's own answer.
+bool answerFromTestEnvironment(const QString& answer)
+{
+	QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
+	box->show();
+	const QString capture = qEnvironmentVariable("ZENE_SAFE_START_CAPTURE");
+	const bool captured = capture.isEmpty() || box->grab().save(capture);
+	QAbstractButton* safely = box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
+	QAbstractButton* anyway = box->findChild<QAbstractButton*>(QStringLiteral("safeStartDecline"));
+	if (safely == nullptr || anyway == nullptr)
+	{
+		fprintf(stderr, "Safe-start prompt: shown but has no answer buttons\n");
+		fflush(stderr);
+		return false;
+	}
+	(answer == QLatin1String("decline") ? anyway : safely)->click();
+	const bool startSafely = box->clickedButton() == safely;
+	box->hide();
+	const std::string where = capture.isEmpty() ? std::string()
+		: (captured ? std::string(" (captured to ") + capture.toStdString() + ")"
+			: std::string(" (capture failed)"));
+	fprintf(stderr, "Safe-start prompt: shown%s and answered %s\n", where.c_str(),
+		startSafely ? "accept" : "decline");
+	fflush(stderr);
+	return startSafely;
+}
+#endif // LMMS_TESTING
+
 } // namespace
+
+QMessageBox* buildSafeStartPrompt()
+{
+	auto* box = new QMessageBox;
+	box->setObjectName(QStringLiteral("SafeStartPrompt"));
+	box->setWindowTitle(QMessageBox::tr("Safe start"));
+	box->setIcon(QMessageBox::Warning);
+	box->setTextFormat(Qt::PlainText);
+	box->setText(promptText());
+	QAbstractButton* safely = box->addButton(QMessageBox::tr("Start in Safe Mode"),
+		QMessageBox::AcceptRole);
+	safely->setObjectName(QStringLiteral("safeStartAccept"));
+	QAbstractButton* anyway = box->addButton(QMessageBox::tr("Load Plug-ins Anyway"),
+		QMessageBox::DestructiveRole);
+	anyway->setObjectName(QStringLiteral("safeStartDecline"));
+	box->setDefaultButton(qobject_cast<QPushButton*>(safely));
+	return box;
+}
 
 bool offerSafeStart(const std::function<bool(const QString&)>& ask)
 {
@@ -77,13 +124,27 @@ bool offerSafeStart(const std::function<bool(const QString&)>& ask)
 		// An ordinary session: safe-start has nothing to offer and nothing to ask.
 		return false;
 	}
-	if (!ask && isUnattendedRun())
+#ifdef LMMS_TESTING
+	const QString testAnswer = qEnvironmentVariable("ZENE_SAFE_START_ANSWER").trimmed().toLower();
+	const bool drivenByTest = testAnswer == QLatin1String("accept") || testAnswer == QLatin1String("decline");
+#else
+	const bool drivenByTest = false;
+#endif // LMMS_TESTING
+	if (!ask && !drivenByTest && isUnattendedRun())
 	{
 		// Nobody can click it: main() prints the same offer on stderr and
-		// safestart.get_state holds it for an agent (task #625).
+		// safestart.get_state holds it for an agent (task #625). A test that sets the
+		// answer variable above stands in for that person, which is why it is exempt.
 		return false;
 	}
-	const bool startSafely = ask ? ask(promptText()) : askWithBox(promptText());
+	bool startSafely = true;
+#ifdef LMMS_TESTING
+	if (drivenByTest && !ask) { startSafely = answerFromTestEnvironment(testAnswer); }
+	else
+#endif // LMMS_TESTING
+	{
+		startSafely = ask ? ask(promptText()) : askWithBox();
+	}
 	if (!startSafely)
 	{
 		// "Load them anyway" is THIS session's answer only: it is the
