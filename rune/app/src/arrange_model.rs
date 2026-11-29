@@ -279,6 +279,13 @@ pub enum ArrOp {
     SplitAt { clip: ClipId, at: String },
     Quantize { clips: Vec<ClipId>, grid: i64 },
     Reverse { clip: ClipId },
+    /// Link `clips` to `clip` (they share its notes, name and colour); unlink one.
+    Link { clip: ClipId, clips: Vec<ClipId> },
+    Unlink { clip: ClipId },
+    /// A sample clip's formants held while it is transposed (Rubber Band).
+    Formants { clip: ClipId, keep: bool },
+    /// Arm an audio clip to take the input on the next recording pass.
+    RecordInto { clip: ClipId, on: bool },
     AddTrack { kind: String, name: String },
     RemoveTrack { track: TrackId },
     MoveTrack { track: TrackId, index: i64 },
@@ -389,6 +396,19 @@ pub fn request(op: &ArrOp, clip: &dyn Fn(ClipId) -> Result<String, String>, trac
         }
         AddTrack { kind, name } => one(Req { scopes: vec![Scope::Tracks, Scope::Mixer], ..edit("track.add", json!({"type": kind, "name": name}), "Add Track") }),
         RemoveTrack { track: t } => one(Req { scopes: vec![Scope::Tracks, Scope::Mixer], ..edit("track.remove", json!({"track": track(*t)?}), "Remove Track") }),
+        Link { clip: c, clips } => {
+            // The members adopt the source's notes and name (measured): theirs are read again.
+            let members = clips.iter().map(|x| clip(*x)).collect::<Result<Vec<_>, _>>()?;
+            let mut scopes: Vec<Scope> = members.iter().map(|m| Scope::Notes(m.clone())).collect();
+            scopes.push(Scope::ClipStates);
+            one(Req { scopes, ..edit("clip.link_create", json!({"clip": clip(*c)?, "clips": members}), "Link Clips") })
+        }
+        Unlink { clip: c } => one(edit("clip.link_remove", json!({"clip": clip(*c)?}), "Unlink Clip")),
+        Formants { clip: c, keep } => one(edit("clip.set_formant", json!({"clip": clip(*c)?, "keep": keep}), "Keep Formants")),
+        RecordInto { clip: c, on } => {
+            let id = clip(*c)?;
+            one(Req { scopes: vec![Scope::ClipState(id.clone())], ..edit("clip.set_record", json!({"clip": id, "record": on}), if *on { "Record into Clip" } else { "Stop Recording into Clip" }) })
+        }
         MoveTrack { track: t, index } => one(tracks("track.move", json!({"track": track(*t)?, "index": index}), "Move Track")),
         Color { track: t, color } => one(tracks("track.set_color", json!({"track": track(*t)?, "color": color}), "Track Colour")),
         Icon { track: t, icon } => one(tracks("track.set_icon", json!({"track": track(*t)?, "icon": icon}), "Track Icon")),

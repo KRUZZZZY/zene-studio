@@ -386,3 +386,26 @@ fn zoom_history_and_clip_stepping() {
     r.key(Key::Text("y".into()), Mods::default());
     assert_eq!(r.rt.state.sel.clips(), [r.clip_at("A", 0).id]);
 }
+
+#[test]
+fn links_formants_record_into_clip_and_range_fade() {
+    let mut r = ready();
+    let (a0, a1) = (r.clip_at("A", 0).id, r.clip_at("A", BAR).id);
+    r.run(Command::SelectClip(a0, false));
+    r.run(Command::SelectClip(a1, true));
+    arr(&mut r, ArrCmd::Link);
+    let q = r.fe.requests().into_iter().rfind(|q| q["cmd"] == "clip.link_create").unwrap();
+    assert_eq!((q["args"]["clip"].clone(), q["args"]["clips"].clone()), (json!(format!("clip-{a0}")), json!([format!("clip-{a1}")])));
+    r.run(Command::SelectClip(a1, false));
+    arr(&mut r, ArrCmd::Unlink);
+    arr(&mut r, ArrCmd::Unlink);
+    assert!(r.rt.state.status.contains("not linked"), "the engine's refusal: {}", r.rt.state.status);
+    arr(&mut r, ArrCmd::Formants(true));
+    arr(&mut r, ArrCmd::RecordInto(true));
+    assert_eq!(r.fe.count("clip.set_formant") + r.fe.count("clip.set_record"), 2);
+    arr(&mut r, ArrCmd::RangeFromLoop);
+    let n = r.rt.state.undo.len();
+    arr(&mut r, ArrCmd::RangeOp("fade"));
+    assert_eq!(r.fe.count("range.fade"), 1);
+    assert_eq!(r.rt.state.undo.len(), n + 1, "one step");
+}

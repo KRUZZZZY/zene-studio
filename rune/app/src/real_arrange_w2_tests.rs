@@ -214,6 +214,28 @@ fn real_engine_arrangement_complete_w2() {
     assert!(r.rt.state.status.contains("locked"), "{}", r.rt.state.status);
     r.ctrl('l', false);
     check(&mut r, "fades, slip, polarity, lock");
+    // Formants, record into clip (armed then disarmed), a range fade over the audio clip.
+    r.arr(ArrCmd::Formants(true));
+    facts["formants"] = json!(r.rt.state.status);
+    r.arr(ArrCmd::RecordInto(true));
+    facts["record_into"] = json!(r.rt.state.status);
+    r.arr(ArrCmd::RecordInto(false));
+    r.rt.update(|s, _| s.arr.range = Some(Range { start: 0, end: TPB, tracks: Vec::new() }));
+    r.arr(ArrCmd::RangeOp("fade"));
+    facts["range_fade"] = json!({"status": r.rt.state.status, "clip": call(&c2, "clip.get_state", json!({"clip": imp["clip"]}))});
+    // Link the MIDI clip and its repeat, then unlink.
+    let midi: Vec<ClipId> = r.rt.state.project.clips.iter().filter(|c| c.is_midi()).map(|c| c.id).collect();
+    r.run(Command::Deselect);
+    for c in &midi {
+        r.run(Command::SelectClip(*c, true));
+    }
+    r.arr(ArrCmd::Link);
+    let groups = call(&c2, "clip.link_get_state", json!({}));
+    facts["link"] = json!({"status": r.rt.state.status, "groups": groups});
+    assert!(groups["count"].as_i64().unwrap_or(0) >= 1, "a link group: {groups}");
+    r.run(Command::SelectClip(midi[0], false));
+    r.arr(ArrCmd::Unlink);
+    check(&mut r, "formants, record into clip, range fade, link");
 
     // 2. Tracks.
     r.arr(ArrCmd::AddTrack("folder"));

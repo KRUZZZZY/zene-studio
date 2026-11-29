@@ -121,6 +121,10 @@ pub enum ArrCmd {
     Param(Option<String>),
     /// The shape the next fade edit takes (the engine's names).
     FadeShape(Option<String>),
+    Link,
+    Unlink,
+    Formants(bool),
+    RecordInto(bool),
 }
 
 fn num<T: std::str::FromStr>(id: &str, s: Option<&str>) -> Result<T, String> {
@@ -435,6 +439,13 @@ impl App {
             }
             A::ShowPanel => { self.show_dock = true; self.dock_tab = DockTab::Arrange; }
             A::Param(p) => self.arr.param = p,
+            A::Link => {
+                let ids = self.sel.clips().to_vec();
+                if ids.len() < 2 { self.status = "Select the clip to share (first) and the clips to link to it".into() } else { self.arr_op(ArrOp::Link { clip: ids[0], clips: ids[1..].to_vec() }); }
+            }
+            A::Unlink => self.each_clip(|c| Some(ArrOp::Unlink { clip: c.id })),
+            A::Formants(k) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::Formants { clip: c.id, keep: k })),
+            A::RecordInto(on) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::RecordInto { clip: c.id, on })),
             A::FadeShape(sh) => {
                 self.status = format!("Fade shape for the next fade: {}", sh.as_deref().unwrap_or("the clip's own"));
                 self.arr.shape = sh;

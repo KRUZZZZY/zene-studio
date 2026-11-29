@@ -22,6 +22,9 @@ pub struct FClipX {
     pub locked: bool,
     pub inverted: bool,
     pub loop_len: i64,
+    /// Link group (0: none) and the formant hold.
+    pub link: u64,
+    pub formants: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,7 +59,7 @@ pub struct FArrange {
 }
 
 /// Commands whose replies and events carry `changes`.
-pub const REPORTING: &[&str] = &["clip.slip", "clip.repeat", "clip.time_scale", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize", "range.split", "range.delete", "range.crop", "range.insert_time", "range.duplicate", "range.paste"];
+pub const REPORTING: &[&str] = &["range.fade", "clip.slip", "clip.repeat", "clip.time_scale", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize", "range.split", "range.delete", "range.crop", "range.insert_time", "range.duplicate", "range.paste"];
 /// Interface or session state: answered, never journalled or announced.
 pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "automation.mode_set", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient"];
 const FADE_SHAPES: &[&str] = &["linear", "exponential", "logarithmic", "s_curve", "equal_power"];
@@ -366,6 +369,9 @@ fn clip_idx(p: &FProject, a: &Value) -> Result<usize, (&'static str, String)> {
 }
 
 fn clip_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
+    if let Some(r) = link_edit(p, cmd, a) {
+        return Some(r);
+    }
     let known = ["clip.set_fade", "clip.slip", "clip.repeat", "clip.time_scale", "clip.set_transpose", "clip.set_locked", "clip.set_loop", "clip.set_polarity", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize"];
     if !known.contains(&cmd) {
         return None;
@@ -469,6 +475,40 @@ fn clip_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
     })())
 }
 
+/// `clip.link_create`, `clip.link_remove`, `clip.set_formant` (shapes from the engine's schema).
+fn link_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
+    if !matches!(cmd, "clip.link_create" | "clip.link_remove" | "clip.set_formant") {
+        return None;
+    }
+    Some((|| -> R {
+        let i = clip_idx(p, a)?;
+        let id = p.clips[i].id.clone();
+        match cmd {
+            "clip.link_create" => {
+                let members: Vec<String> = a["clips"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
+                if members.is_empty() { return Err(("invalid_args", "'clips' names at least one clip to link".into())); }
+                let g = match p.arr.clips.get(&id).map(|x| x.link).filter(|g| *g > 0) { Some(g) => g, None => { p.arr.next += 1; p.arr.next } };
+                for m in members.iter().chain(std::iter::once(&id)) {
+                    if !p.clips.iter().any(|c| &c.id == m) { return Err(nf("clip", m)); }
+                    p.arr.clips.entry(m.clone()).or_default().link = g;
+                }
+                Ok(json!({"group": g, "members": members}))
+            }
+            "clip.link_remove" => {
+                let x = p.arr.clips.entry(id.clone()).or_default();
+                if x.link == 0 { return Err(("invalid_args", format!("{id} is not linked"))); }
+                x.link = 0;
+                Ok(json!({"removed": id}))
+            }
+            _ => {
+                if p.clips[i].kind != "audio" { return Err(("refused", "formants are a sample clip's".into())); }
+                p.arr.clips.entry(id.clone()).or_default().formants = a["keep"].as_bool().unwrap_or(false);
+                Ok(json!({"clip": id, "keep": a["keep"]}))
+            }
+        }
+    })())
+}
+
 fn clips_many(p: &mut FProject, cmd: &str, a: &Value) -> R {
     let ids: Vec<String> = a["clips"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
     let mut cs: Vec<FClip> = ids.iter().filter_map(|id| p.clips.iter().find(|c| &c.id == id).cloned()).collect();
@@ -556,6 +596,16 @@ fn range_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
     };
     Some(Ok(match cmd {
         "range.split" => { split_at(p, st); split_at(p, en); json!({"split": true}) }
+        "range.fade" => {
+            let ids: Vec<String> = p.clips.iter().filter(|c| on(c) && c.kind == "audio" && c.start < en && st < c.start + c.length).map(|c| c.id.clone()).collect();
+            for id in &ids {
+                let c = p.clips.iter().find(|x| &x.id == id).cloned().unwrap();
+                let x = p.arr.clips.entry(id.clone()).or_default();
+                if c.start >= st { x.fade_in = (en.min(c.start + c.length) - c.start).min(c.length / 2); }
+                if c.start + c.length <= en { x.fade_out = (c.start + c.length - st.max(c.start)).min(c.length / 2); }
+            }
+            json!({"faded": ids.len()})
+        }
         "range.delete" | "range.crop" => {
             split_at(p, st);
             split_at(p, en);
