@@ -31,10 +31,8 @@ registered command whose required args are all supplied, that it is `control.und
 and asserts the preset file bytes equal the pre-overwrite bytes.
 
 The test needs a loadable effect, so the `amplifier` and `tripleoscillator` plugin modules had to be built
-(`cmake --build build --target amplifier tripleoscillator`, EXIT=0). Without any plugin module the test
-returns early with a `qWarning("... UNEXERCISED ...")` (the same pattern the file already uses for the
-boolean-parameter check); it has no skip. On a host that cannot load modules the case is unexercised, not
-skipped; I observed that outcome before building the modules (`test-red-direct.log`).
+(`cmake --build build --target amplifier tripleoscillator`, EXIT=0). The QA follow-up makes the test
+fail explicitly if it cannot create a track or load an effect, rather than reporting an unexercised pass.
 
 ## Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/3823.r1/logs)
 

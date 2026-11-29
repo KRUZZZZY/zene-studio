@@ -686,11 +686,8 @@ private slots:
 	{
 		const QString source = addInstrumentTrack();
 		QStringList ids;
-		if (source.isEmpty() || loadEffects(source, 1, &ids) != 1)
-		{
-			qWarning("no loadable instrument/effect: the overwrite inverse is UNEXERCISED here");
-			return;
-		}
+		QVERIFY2(!source.isEmpty(), "could not create an instrument track");
+		QVERIFY2(loadEffects(source, 1, &ids) == 1, "could not load an effect");
 		QVERIFY2(savePreset(source, kPreset).ok, "the first capture failed");
 		const QString path = controlChainPresetDir() + kPreset + QStringLiteral(".zcp");
 		const QByteArray previous = readBytes(path);
