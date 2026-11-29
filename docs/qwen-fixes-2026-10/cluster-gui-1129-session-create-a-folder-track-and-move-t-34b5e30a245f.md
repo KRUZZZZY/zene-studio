@@ -165,6 +165,7 @@ The click handler itself is exercised by the Qt test (`arrow->click()` folds and
 - No collateral damage: no save format, schema or control command change; plain-row drags and passing a folder are unchanged
   (`draggingPastAFolderOnlyReorders`); folder tests TrackFolderTest, FolderSummaryLaneTest, MixerSendsOnFadersTest pass.
 - Realtime: GUI thread only; nothing new on the audio thread (`moveTrackToIndex` -> `TrackContainer::moveTrack` is the product's own reorder path).
+- ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable, the verdict is FIXED (REAL: see "Decision" sections).
 - Skips: none added (no QSKIP/QEXPECT_FAIL).
 - Complexity / file length: gates `complexity` and `file-length` PASS (no new item in my files).
 - Registration: all changed files already registered; `fork-sources` PASS. TrackFolderMenu.h/.cpp end identical to their base.
