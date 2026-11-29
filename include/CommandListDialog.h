@@ -56,6 +56,15 @@ struct RowAction
 	bool confirm = false;  //!< ask "are you sure" first, naming the row (on a screen; never headless)
 	bool showResult = false;  //!< show the reply (a comparison, an analysis)
 	QString caution;  //!< what the "are you sure" question adds (what is lost)
+	//! argument key -> row field, PREFILLED into the form: the row's own values are where the user starts from,
+	//! which is what makes an action that asks for them an edit of them rather than a blank second entry.
+	QHash<QString, QString> prefill;
+	//! A second command run after this one succeeds, in the SAME undo step (gui-1129): the command set has no
+	//! single verb for "give this row other values" where a row is created with its values rather than set (a
+	//! layer zone), so the edit is "make the wanted one, drop the old one" - one Ctrl+Z, one redo, no half-edit.
+	QString then;
+	QHash<QString, QString> thenFromRow;  //!< argument key -> row field, for @a then
+	QJsonObject thenFixed;                //!< arguments @a then always takes
 };
 
 //! A button under the list that is not about one row (Add, Collect, Refresh...).
@@ -143,6 +152,9 @@ private:
 	//! A declined "are you sure": reported, and answered Refused.
 	ControlResult cancelled(const QString& label);
 	ControlResult dispatch(const QString& label, const CommandCall& call);
+	//! dispatch() for a composed action (@a then non-empty): the second command runs as ONE undo step with the
+	//! first, whether the first ran at once or through its form.
+	ControlResult dispatchPair(const QString& label, const CommandCall& call, const CommandCall& then);
 
 	ListSpec m_spec;
 	QJsonObject m_listed;

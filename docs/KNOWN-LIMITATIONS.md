@@ -2865,7 +2865,11 @@ Fleshed out, because both halves of that sentence hide something real:
   track's volume) and no Remove or Open there (its own window and device card do that). A layer's mute
   and solo are a gain of 0 on its bus: a muted layer still runs its notes (CPU), it is just not heard.
   A plug-in layer opens the host's view of it, not the plug-in's own editor (plugin.editor_open does
-  not address a layer).
+  not address a layer). Layer Zones lists the rack's zones and edits one from its row: Edit... (the row's
+  own action, so Enter or a double-click on a row does it) starts from the values the row shows and sets the
+  key and velocity range; a zone carries the values it was created with and there is no zone setter command,
+  so the edit re-creates the zone with the wanted range and drops the old one in ONE undo step - the edited
+  zone therefore moves to the end of the list, which only matters where zones overlap (first match wins).
 - Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the modulators
   (make one per-voice on the track's notes or not, bind it to a parameter of the track's instrument,
   remove it, create one) and the modulation assignments (change a depth, remove one). The modulation

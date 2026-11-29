@@ -37,7 +37,9 @@
 
 #include "AccessibleWidgets.h"
 #include "CommandMetadata.h"
+#include "Engine.h"
 #include "ListTable.h"
+#include "ProjectJournal.h"
 
 namespace lmms::gui
 {
@@ -106,6 +108,19 @@ QString replyLines(const ControlResult& result)
 	if (!result.ok) { return QString(); }
 	QString lines = resultSummary(result.result, MaxResultLines);
 	return lines.isEmpty() ? lines : QStringLiteral("\n    ") + lines.replace(QLatin1Char('\n'), QStringLiteral("\n    "));
+}
+
+//! gui-1129: the SECOND verb of a composed row action, run so that it and the verb before it are ONE undo step.
+//! A zone carries the values it was created with (no zone setter exists), so editing one is "make the wanted
+//! zone, drop the old one"; two steps would cost the user two Ctrl+Z for one edit. The two are merged only when
+//! the window since @a mark holds exactly them - a step another edit pushed while the form was open is never
+//! swallowed into this one, and a second verb that changed nothing leaves the first as its own step.
+ControlResult secondStep(const CommandCall& call, ProjectJournal* journal, int depth, quint64 mark)
+{
+	const ControlResult second = ControlRegistry::instance()->invoke(call.id, call.fixed);
+	if (!second.ok) { return second; }
+	if (journal != nullptr && journal->undoDepth() == depth + 2) { journal->mergeCheckpointsSince(mark); }
+	return second;
 }
 
 } // namespace
@@ -259,12 +274,21 @@ ControlResult CommandListDialog::runAction(int index, int action)
 	// A form asking for a track or a clip starts from the selected one.
 	CommandCall call{spec.id, spec.fixed, selectionContext(spec.id), spec.label, spec.ask, spec.showResult};
 	for (auto it = spec.fromRow.begin(); it != spec.fromRow.end(); ++it) { call.fixed.insert(it.key(), item.value(it.value())); }
+	// The row's own values are what an edit starts from (gui-1129): a field the list already shows is filled in.
+	for (auto it = spec.prefill.begin(); it != spec.prefill.end(); ++it)
+	{
+		const QJsonValue shown = item.value(it.value());
+		if (!shown.isUndefined()) { call.defaults.insert(it.key(), shown); }
+	}
 	QString caution = spec.caution;
 	if (needsConfirm(spec.confirm, spec.id, &caution) && !confirmAction(this, spec.label, rowName(item, m_spec.columns), caution))
 	{
 		return cancelled(spec.label);
 	}
-	return dispatch(spec.label, call);
+	if (spec.then.isEmpty()) { return dispatch(spec.label, call); }
+	CommandCall second{spec.then, spec.thenFixed, QJsonObject(), spec.label, false};
+	for (auto it = spec.thenFromRow.begin(); it != spec.thenFromRow.end(); ++it) { second.fixed.insert(it.key(), item.value(it.value())); }
+	return dispatchPair(spec.label, call, second);
 }
 
 ControlResult CommandListDialog::activateRow(int index)
@@ -366,6 +390,30 @@ ControlResult CommandListDialog::dispatch(const QString& label, const CommandCal
 	}
 	report(label, result);
 	refresh();
+	return result;
+}
+
+ControlResult CommandListDialog::dispatchPair(const QString& label, const CommandCall& call, const CommandCall& then)
+{
+	ProjectJournal* journal = Engine::projectJournal();
+	const int depth = journal != nullptr ? journal->undoDepth() : 0;
+	const quint64 mark = journal != nullptr ? journal->topStepSerial() : 0;
+	CommandForm* form = nullptr;
+	const ControlResult result = runCommand(this, call, &form);
+	if (form == nullptr)
+	{
+		const ControlResult whole = result.ok ? secondStep(then, journal, depth, mark) : result;
+		report(label, whole);
+		refresh();
+		return whole;
+	}
+	connect(form, &CommandForm::ran, this, [this, label, then, journal, depth, mark](const ControlResult& ran) {
+		const ControlResult whole = ran.ok ? secondStep(then, journal, depth, mark) : ran;
+		report(label, whole);
+		refresh();
+	});
+	connect(form, &QDialog::rejected, this, [this, label] { cancelled(label); });
+	m_status->setText(tr("%1: fill in the form").arg(label));
 	return result;
 }
 

@@ -36,11 +36,13 @@
 #include <cmath>
 
 #include <QApplication>
+#include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QPointer>
+#include <QPixmap>
 #include <QJsonArray>
 #include <QMenu>
 #include <QTextStream>
@@ -77,6 +79,7 @@
 #include "Song.h"
 #include "Mixer.h"
 #include "PluginFactory.h"
+#include "ProjectJournal.h"
 #include "RackZones.h"
 #include "ShellCommandMenus.h"
 #include "ShellSelection.h"
@@ -180,6 +183,16 @@ ControlResult fillAndRun(QWidget* dialog, const QJsonObject& fields)
 	}
 	form->accept();
 	return form->result();
+}
+
+//! gui-1129 evidence: with ZENE_UI_SHOT_DIR set, write @a widget's rendering to <dir>/<name>. The control
+//! socket's window.screenshot captures the shell or the focused top-level window, and no command opens a list
+//! dialog, so the picture of the driven edit is taken where the edit is driven. Inert when the variable is unset.
+void captureInteraction(QWidget* widget, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_UI_SHOT_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	widget->grab().save(QDir(dir).filePath(name));
 }
 
 const RackZone* partOf(const QString& track, int index)
@@ -447,6 +460,86 @@ private slots:
 				qPrintable(QStringLiteral("an undeclared button: ") + button->text()));
 		}
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	//! gui-1129: a layer zone's key and velocity ranges are edited from the row that shows them. The row's
+	//! primary action (Enter, a double-click) is that edit rather than a removal, the form starts from the
+	//! row's own values, and the two verbs the edit composes are ONE undo step - and one redo.
+	void layerZoneRangesAreEditedFromTheRow()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY2(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}, {QStringLiteral("low_velocity"), 0},
+			{QStringLiteral("high_velocity"), 200}}).ok, "rack.layer_zone_add refused the fixture zone");
+		RackZones& zones = trackOf(track)->layers().zones();
+		QCOMPARE(zones.zoneCount(), 1);
+
+		const ListSpec spec = CommandLists::layerZones(track);
+		CommandListDialog dialog(spec);
+		QCOMPARE(dialog.rowCount(), 1);
+		const int edit = actionIndex(spec, QStringLiteral("Edit..."));
+		QVERIFY2(edit >= 0, "the Layer Zones list has no action that edits a row's ranges");
+		QCOMPARE(edit, 0);  // Enter and a double-click edit the row; dropping the zone stays a chosen action
+
+		QCOMPARE(dialog.runAction(0, edit).errorKind, ControlErrorKind::Busy);  // a form is open
+		const QList<CommandForm*> forms = dialog.findChildren<CommandForm*>();
+		QVERIFY2(!forms.isEmpty(), "Edit... opened no form");
+		QJsonObject prefilled;
+		QString prefillError;
+		QVERIFY2(forms.last()->collect(&prefilled, &prefillError), qPrintable(prefillError));
+		QCOMPARE(prefilled.value(QStringLiteral("low_key")).toInt(), 0);  // the row's values are the start
+		QCOMPARE(prefilled.value(QStringLiteral("high_key")).toInt(), 127);
+		captureInteraction(forms.last(), QStringLiteral("gui-1129-edit-zone-form.png"));
+
+		const ControlResult edited = fillAndRun(&dialog, {{QStringLiteral("low_key"), 36},
+			{QStringLiteral("high_key"), 60}, {QStringLiteral("low_velocity"), 10},
+			{QStringLiteral("high_velocity"), 100}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		QCOMPARE(zones.zoneCount(), 1);  // re-created with the wanted ranges, not a second zone
+		QCOMPARE(zones.zone(0)->lowKey, 36);
+		QCOMPARE(zones.zone(0)->highKey, 60);
+		QCOMPARE(zones.zone(0)->lowVelocity, 10);
+		QCOMPARE(zones.zone(0)->highVelocity, 100);
+		dialog.refresh();
+		QCOMPARE(dialog.row(0).value(QStringLiteral("low_key")).toInt(), 36);  // the row shows what was set
+		QCOMPARE(dialog.row(0).value(QStringLiteral("high_key")).toInt(), 60);
+		captureInteraction(&dialog, QStringLiteral("gui-1129-zone-row-after-edit.png"));
+
+		REV_UNDO_OR_FAIL();  // ONE step, though the edit runs two verbs
+		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zone(0)->lowKey, 0);
+		QCOMPARE(zones.zone(0)->highKey, 127);
+		QCOMPARE(zones.zone(0)->lowVelocity, 0);
+		QCOMPARE(zones.zone(0)->highVelocity, 200);
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(zones.zone(0)->lowKey, 36);
+		QCOMPARE(zones.zone(0)->highVelocity, 100);
+	}
+
+	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack
+	//! as they were - the second verb never runs, so no half-edit is left behind.
+	void layerZoneEditRefusesARangeItCannotTake()
+	{
+		const QString track = revtest::addTrack();
+		QVERIFY(!track.isEmpty());
+		QVERIFY(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
+			{QStringLiteral("high_key"), 127}}).ok);
+		RackZones& zones = trackOf(track)->layers().zones();
+		const int depth = Engine::projectJournal()->undoDepth();
+		const ListSpec spec = CommandLists::layerZones(track);
+		CommandListDialog dialog(spec);
+		const int edit = actionIndex(spec, QStringLiteral("Edit..."));
+		QVERIFY2(edit >= 0, "the Layer Zones list has no action that edits a row's ranges");
+		QCOMPARE(dialog.runAction(0, edit).errorKind, ControlErrorKind::Busy);
+		QVERIFY(!fillAndRun(&dialog, {{QStringLiteral("low_key"), 90}, {QStringLiteral("high_key"), 10}}).ok);
+		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zone(0)->lowKey, 0);
+		QCOMPARE(zones.zone(0)->highKey, 127);
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);  // no half-edit on the stack
 	}
 
 	//! A held live note follows the same layer when the undo of a layer removal inserts the removed
