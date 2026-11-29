@@ -87,7 +87,12 @@ Every log is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-20.r1/logs`
 | The three cited functions | `cd .../build/tests && ./HelpAccessTest theFocusedControlHasHelpWithoutHovering theReferenceIsTheRegistry theHelpCenterIsActivatedOverOpenDialogs > .../logs/test-2-single-functions.log 2>&1; echo EXIT=$? >> .../logs/test-2-single-functions.log` | 0 |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py .../kads-new-p21-20 > .../logs/gates-1.log 2>&1; echo EXIT=$? >> .../logs/gates-1.log` | 0 |
 | Pre-submit baseline | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py .../kads-new-p21-20 new-p21-20 > .../logs/submit-0-baseline.log 2>&1; echo EXIT=$?` | 1 (report missing, as expected before this file existed) |
-| Pre-submit final | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py .../kads-new-p21-20 new-p21-20 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | see the report commit note below |
+| Pre-submit final | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py .../kads-new-p21-20 new-p21-20 > .../logs/submit-1.log 2>&1; echo EXIT=$? >> .../logs/submit-1.log` | 0 |
+
+`submit-1.log`: every mechanical item PASS (`commits on the branch`, `working tree clean`, `report ...`,
+`tests added or changed - claim-only closure: independent QA must verify its cited code/contract`,
+`gates (feature_check.py)`), `RESULT: PASS - submit`, `EXIT=0`. This row and the commit that carries it are the only
+change after that run; the product sources are untouched, as the whole evidence chain requires.
 
 `test-1.log`: `1/1 Test #649: HelpAccessTest ... Passed 3.85 sec`, `100% tests passed out of 1`, `EXIT=0`.
 `test-2-single-functions.log`: `PASS : HelpAccessTest::theFocusedControlHasHelpWithoutHovering()`,
