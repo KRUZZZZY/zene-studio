@@ -30,7 +30,7 @@ is saved or recorded. No product code changed.
   precise message for a branch this command cannot reach.
 * The "empty means no module" reading is the honest one in the reachable case: when the worker cannot
   host the module the device puts its previous module back and does not write the new path
-  (`plugins/WasmEffect/WasmEffect.cpp:118-128`, `:140-146`), which is exactly what `:372-375` reports.
+  (`plugins/WasmEffect/WasmEffect.cpp:120-128`, `:145-146`), which is exactly what `:372-375` reports.
 * The tag searched and the element restored are the same one: `kDeviceControls` is `wasmeffectcontrols`
   (`:303`) and `WasmEffectControls::nodeName()` is asserted to be that string in
   `tests/src/wasm/WasmSandboxTest.cpp:900`, which is the element `controlRestoreEffectState` finds
@@ -53,8 +53,10 @@ worktree (fetching it is out of bounds for this lane).
 Test matrix I checked against, for the record: normal path (a `wasm_effect` device takes a module —
 `tests/control-wasm-device.py:92`, not runnable here); failure path (probe refusal —
 `tests/control-wasm-device.py:101`, `:105`, `:111`); exhaustion (worker pool full → the `:370` refusal);
-reconfiguration (undo restores the previous settings document, `:331-337`); audio thread — none of this
-runs there: the handler and the whole read-back are control-thread code, `status()`/QDom included.
+reconfiguration (undo restores the previous settings document, `:331-337`); audio thread — nothing here
+runs there: both functions are file-static in this translation unit's anonymous namespace (`:66`) and
+`deviceModule` has exactly one caller (`:370`), so the device's render path
+(`WasmEffect::processImpl`/`WasmWorker`) cannot reach this QDom work at all.
 
 ## Commands and exits
 
