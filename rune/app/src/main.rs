@@ -177,6 +177,8 @@ mod wave_edit;
 mod w7_tests;
 #[cfg(all(test, unix))]
 mod real_w7_tests;
+#[cfg(all(test, unix))]
+mod real_w7b_tests;
 
 use std::time::Duration;
 

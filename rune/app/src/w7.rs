@@ -130,7 +130,7 @@ pub static W7_TOOLS: &[Tool] = &[
     plain(t("record.retro_capture_to_take", "Write the Retained Audio", "Capture", Project, &[f("file", "WAV file", Text, "")], "Write what retrospective capture has held (the take you did not press record for) to a new 24-bit WAV file")),
     t("midi.retro_capture_to_clip", "Capture MIDI into a Clip", "Capture", SelTrack, &[f("length", "Length (empty: all)", Ticks, "")], "Write the MIDI retrospective capture holds into a new clip on the selected instrument track. One undo step"),
     plain(t("record.sampler_capture", "Sampler Capture", "Capture", SelTrack, &[f("seconds", "Seconds (max 30)", Num, "2")], "Record the input straight into the selected track's AudioFileProcessor or SlicerT (bounded; Stop ends it early, Land keeps it)")),
-    plain(t("record.sampler_capture_land", "Land Sampler Take", "Capture", Project, &[f("file", "WAV file (empty: Recordings)", Text, "")], "Keep the finished sampler take as a WAV file")),
+    t("record.sampler_capture_land", "Land Sampler Take", "Capture", Project, &[f("file", "WAV file (empty: Recordings)", Text, "")], "Keep the finished sampler take as a WAV file (the engine journals it: one undo step, measured)"),
     // ---- the Audio panel ----
     t("clip.time_scale", "Time Scale", "Clip audio", AudioClip, &[f("factor", "Factor 0.125..8", Num, "2")], "Scale the selected clip's content in time (2 = twice as long; pitch kept when its stretch mode keeps it)"),
     t("clip.speed", "Speed (Varispeed)", "Clip audio", AudioClip, &[f("from", "From %", Int, "100"), f("to", "To %", Int, ""), f("fade_in", "Tape start", Ticks, ""), f("fade_out", "Tape stop", Ticks, "")], "The clip's speed with the pitch going with it, ramped from one percentage to another"),

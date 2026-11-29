@@ -54,6 +54,8 @@ pub(crate) struct Rig {
     pub ev: PathBuf,
     pub steps: Vec<Value>,
     pub d: i64,
+    /// The last control pressed and when: a second press of it waits out the double-click time.
+    last: Option<(String, Instant)>,
     _guard: QuitOnDrop,
 }
 
@@ -86,9 +88,21 @@ impl Rig {
     }
     /// Press a control (focused first, which scrolls a panel to it).
     pub fn click(&mut self, key: &str) {
-        let k = key.to_string();
-        self.rt.update(move |_, tx| tx.focus(&k, true));
-        self.frame();
+        while self.last.as_ref().is_some_and(|(k, t)| k == key && t.elapsed() < Duration::from_millis(700)) {
+            self.frame();
+        }
+        self.last = Some((key.to_string(), Instant::now()));
+        // A control below its scrolling column's edge: the wheel over the column brings it into view.
+        for _ in 0..40 {
+            let (x, y) = self.rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
+            let hit = self.rt.element_at(x, y).is_some_and(|p| format!("{p:?}").contains(key));
+            if hit {
+                break;
+            }
+            let dy = if y > 600.0 { -60.0 } else { 60.0 };
+            self.rt.wheel_event(rune::WheelEvent::new(0.0, dy).at(x, y.clamp(530.0, 740.0)));
+            self.frame();
+        }
         let (x, y) = self.rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
         self.rt.pointer_move(x, y);
         self.rt.pointer_down(x, y);
@@ -185,7 +199,7 @@ pub(crate) fn start(test: &str, loopback: bool) -> Option<Rig> {
     rt.poll = Some(crate::poll);
     let sock = rt.state.engine.as_any().downcast_mut::<ZeneEngine>().unwrap().session.socket_path();
     let second = Connection::open(&*default_transport(), &sock, ConnOptions::default()).unwrap();
-    let mut r = Rig { rt, d: 0, second, ev, steps: Vec::new(), _guard: QuitOnDrop(sock) };
+    let mut r = Rig { rt, d: 0, second, ev, steps: Vec::new(), last: None, _guard: QuitOnDrop(sock) };
     r.settle();
     r.d = depth(&r.second);
     Some(r)
@@ -195,8 +209,9 @@ pub(crate) fn start(test: &str, loopback: bool) -> Option<Rig> {
 pub(crate) fn audio_track(r: &mut Rig, name: &str, clips: &[(&str, i64, i64, f64)]) -> (String, Vec<String>) {
     let t = call(&r.second, "track.add", json!({"type": "sample", "name": name}))["track"].as_str().unwrap().to_string();
     let ids: Vec<String> = clips.iter().map(|(kind, pos, len, amp)| call(&r.second, "sample.generate", json!({"track": t, "position": pos, "length": len, "kind": kind, "frequency": 220, "amplitude": amp}))["clip"].as_str().unwrap().to_string()).collect();
-    let last: ClipId = ids.last().unwrap().trim_start_matches("clip-").parse().unwrap();
-    r.until("the clips reach the UI", |r| r.rt.state.project.clip(last).is_some());
+    let last: Option<ClipId> = ids.last().map(|l| l.trim_start_matches("clip-").parse().unwrap());
+    let tid = uid(&t);
+    r.until("the track and its clips reach the UI", |r| r.rt.state.project.track(tid).is_some() && last.is_none_or(|l| r.rt.state.project.clip(l).is_some()));
     r.settle();
     r.d = depth(&r.second);
     (t, ids)
