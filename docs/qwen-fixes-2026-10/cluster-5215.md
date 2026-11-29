@@ -13,11 +13,11 @@ authored output was silently dropped. The fix makes `isEmpty()` require both, an
 
 * `include/PatchWiring.h:138` — now `auto isEmpty() const -> bool { return m_edges.empty() && !m_output.isSet(); }`.
   Before the fix it was `return m_edges.empty();`, ignoring `m_output`.
-* The intended contract, in the same file: `include/PatchWiring.h:126-130` ("An EMPTY wiring ...
+* The intended contract, in the same file: `include/PatchWiring.h:119-125` ("An EMPTY wiring ...
   means 'the derived wiring'") and `include/PatchWiring.h:148-154` (`linear()`: "Empty (no edges,
   no output) for a chain with no effects"). The empty state is documented as *both* conditions.
 * The state is reachable from the agent surface: `control::wiringFromArgs`
-  (`src/core/ControlCommandsPatcherEdit.cpp:307-346`) accepts `edges: []` plus
+  (`src/core/ControlCommandsPatcherEdit.cpp:304-346`) accepts `edges: []` plus
   `output: "input"`, and `control::validateWiring` (`src/core/ControlCommandsPatcherEdit.cpp:273`)
   short-circuited it as "the derived wiring is always valid".
 * What the bug did with that state, all in the same session's reads:
@@ -28,7 +28,8 @@ authored output was silently dropped. The fix makes `isEmpty()` require both, an
   * `include/EffectChain.h:138` — `patchActive()` is `!m_patch.isEmpty()`, so
     `patcher.get_state` (`src/core/ControlCommandsPatcher.cpp:251`) answered `wiring: "derived"`.
   * `src/core/PatchWiring.cpp:259` — `saveXml()` returned early, so the output never reached the
-    project file, and `src/core/PatchWiring.cpp:293` would have dropped it on load anyway.
+    project file, and the pre-fix guard at `src/core/PatchWiring.cpp:293` would have dropped it on
+    load anyway.
 
 ### The fix
 
@@ -60,11 +61,11 @@ still refused, and a chain with no authored wiring still writes no element
    checks that already existed (refs, output, ports, DAG, reachability). Deliberate consequence:
    `patcher.set_wiring {edges: [], output: "effect:0"}` is now REFUSED as "renders silence" where it
    used to answer `ok` and be ignored — the same rule the non-empty case already enforces
-   (`tests/src/core/PatcherCommandsTest.cpp:481-486`). No code change.
+   (`tests/src/core/PatcherCommandsTest.cpp:480-486`). No code change.
 6. `EffectChain::patchActive()`, `control::effectiveWiring()` and `patcherStateJson()`
    (`src/core/ControlCommandsPatcher.cpp:249-272`) — now report the output-only wiring as authored.
    No change needed.
-7. `setWiring()`'s A16 inverse (`src/core/ControlCommandsPatcherEdit.cpp:409-414`) — records
+7. `setWiring()`'s A16 inverse (`src/core/ControlCommandsPatcherEdit.cpp:412-415`) — records
    `output` whenever the previous wiring was authored, so the inverse of an output-only set is the
    same output-only wiring. No change needed.
 8. `PatchWiring::clear()`, `linear()` and `equals()` — unchanged; `linear(0)` and a default
@@ -137,7 +138,7 @@ logs in `/home/kruzzzzy/.config/kads/zene/state/runs/5215.r1/logs/`. ctest runs 
    symmetric. The one caller whose observable result changes for an output-only wiring with an
    unreachable output is `patcher.set_wiring`: it now refuses instead of answering `ok` and doing
    nothing, which is the rule that call already applied to a non-empty edge list
-   (`tests/src/core/PatcherCommandsTest.cpp:481-486`, still passing).
+   (`tests/src/core/PatcherCommandsTest.cpp:480-486`, still passing).
 4. **No collateral damage.** Old projects: the element was never written for a derived chain
    (`derivedChainSavesNoWiringElement` passes), a missing element still means the derivation
    (`loadingXmlWithoutWiringRestoresDerivation` passes), a malformed one still falls back
@@ -151,7 +152,7 @@ logs in `/home/kruzzzzy/.config/kads/zene/state/runs/5215.r1/logs/`. ctest runs 
 
 ## Other findings
 
-* `patcher.get_state`'s `note` (`src/core/ControlCommandsPatcher.cpp:262-267`) still says "The
+* `patcher.get_state`'s `note` (`src/core/ControlCommandsPatcher.cpp:262`) still says "The
   wiring is session state: it is not written into `<fxchain>` yet", which the persistence feature
   (`PatcherWiringPersistenceTest`) already contradicts. Stale documentation, not touched here.
 * `patcher.set_wiring {edges: [], output: "effect:<n>"}` (an output no cable can reach) changes from
