@@ -41,7 +41,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     let v = s.desk.choice("devices-view").unwrap_or("device").to_string();
     let cols = row().grow(1.0).min_w(0.0).h_full().gap(1.0);
     let cols = if v == "control" { cols.child(control_column(s, t, d)).child(system_column(s, t, d)) } else { cols.child(device_column(s, t, d)).child(modulator_column(s, t, d)) };
-    body.child(crate::desk_ui::views(t, "devices-view", &v, &[("device", "Device and modulators"), ("control", "Controllers, rack, latency, plug-ins")])).child(cols)
+    body.child(crate::desk_ui::views(t, "devices-view", &v, &[("device", "Device"), ("control", "Control")])).child(cols)
 }
 
 fn device_column(s: &App, t: &Theme, d: &DeskView) -> El {
@@ -82,13 +82,13 @@ fn device_column(s: &App, t: &Theme, d: &DeskView) -> El {
         c = c.child(value(s, t, format!("preset:{tg}:{p}"), "Preset name", String::new(), String::new(), 200.0));
     }
     c = c.child(section(t, "Replace with"));
-    let mut rp = row().w_full().wrap().gap(3.0);
+    let mut rp = row().w_full().flex_wrap().gap(3.0);
     for e in s.engine.mixer_view().map(|m| m.catalog.clone()).unwrap_or_default().iter().filter(|e| e.problem.is_none()).take(12) {
         rp = rp.child(btn(t, format!("replace-{}", e.device), &e.name, format!("Replace {name} with {}", e.name), act("plugin.replace", with(json!({"device": e.device})), "Replace Device")));
     }
     c = c.child(rp).child(section(t, "Copy device to"));
-    let mut cp = row().w_full().wrap().gap(3.0);
-    let mut chain = row().w_full().wrap().gap(3.0);
+    let mut cp = row().w_full().flex_wrap().gap(3.0);
+    let mut chain = row().w_full().flex_wrap().gap(3.0);
     for (id, n) in s.engine.mixer_view().map(|m| m.channels.clone()).unwrap_or_default().into_iter().filter(|x| x.0 != tg) {
         cp = cp.child(btn(t, format!("copy-{id}"), &n, format!("Copy {name} to the end of {n}'s chain"), act("plugin.copy", with(json!({"to": id})), "Copy Device")));
         chain = chain.child(btn(t, format!("chain-copy-{id}"), &n, format!("Copy this whole chain to {n}, replacing its devices"), act("chain.copy", json!({"target": tg, "to": id, "replace": true}), "Copy Chain")));
@@ -128,7 +128,7 @@ fn modulator_column(s: &App, t: &Theme, d: &DeskView) -> El {
             .child(value(s, t, format!("mod-rate:{id}:{lo}:{hi}"), &format!("{n} rate in Hz ({lo}..{hi})"), format!("{rate} Hz"), format!("{rate}"), 64.0))
             .child(btn(t, format!("mod-faster-{id}"), "+", format!("{n} faster (twice the rate)"), act("modulator.rate_set", json!({"modulator": id, "rate": (rate * 2.0).min(hi)}), "Modulator Rate")))
             .child(btn(t, format!("mod-remove-{id}"), "x", format!("Remove modulator {n} and its routes"), act("modulator.remove", json!({"modulator": id}), "Remove Modulator"))));
-        let mut sh = row().w_full().wrap().gap(2.0).key(format!("mod-shape-{id}")).role("radiogroup").label(format!("{n} shape"));
+        let mut sh = row().w_full().flex_wrap().gap(2.0).key(format!("mod-shape-{id}")).role("radiogroup").label(format!("{n} shape"));
         for x in shapes.iter().filter(|x| !matches!(x.as_str(), "steps" | "formula")) {
             sh = sh.child(chip(t, format!("mod-shape-{id}-{x}"), x, format!("{n} shape {x}"), shape == x, act("modulator.rate_set", json!({"modulator": id, "shape": x}), "Modulator Shape")));
         }
@@ -147,7 +147,7 @@ fn modulator_column(s: &App, t: &Theme, d: &DeskView) -> El {
             let mv = s.engine.mixer_view();
             let fx = mv.and_then(|m| m.strips.values().flat_map(|x| x.chains.iter()).find(|ch| ch.target == *tg)).and_then(|ch| ch.devices.iter().position(|x| x.id == *p));
             let params = mv.and_then(|m| m.device(tg, p)).map(|x| x.params.clone()).unwrap_or_default();
-            let mut b = row().w_full().wrap().gap(2.0).child(label(format!("Bind to {dn}:"), T_SMALL, t.text_dim));
+            let mut b = row().w_full().flex_wrap().gap(2.0).child(label(format!("Bind to {dn}:"), T_SMALL, t.text_dim));
             for pa in params.iter().filter(|x| !x.boolean && !x.read_only).take(6) {
                 b = b.child(btn(t, format!("mod-bind-{id}-{}", pa.index), &pa.name, format!("Let {n} drive {dn} {} (depth 0.5)", pa.name), act("modulator.target_set", json!({"modulator": id, "channel": tg, "effect": fx.unwrap_or(0), "parameter": pa.name, "depth": 0.5}), "Bind Modulator")));
             }
@@ -193,7 +193,7 @@ fn control_column(s: &App, t: &Theme, d: &DeskView) -> El {
         c = c.child(section(t, &format!("Rack of {name}")));
         if let Some(r) = d.get("rack.get_state", &json!({"channel": ch})) {
             let sel = r["selected"].as_i64().unwrap_or(-1);
-            let mut chips = row().w_full().wrap().gap(2.0).key("rack-chains").role("radiogroup").label("Rack chain routing")
+            let mut chips = row().w_full().flex_wrap().gap(2.0).key("rack-chains").role("radiogroup").label("Rack chain routing")
                 .child(chip(t, "rack-sel-par".into(), "Parallel", "Every chain runs and the outputs sum".into(), sel == -1, act("rack.set_selected", json!({"channel": ch, "chain": -1}), "Rack Chain")));
             for k in r["chains"].as_array().into_iter().flatten() {
                 let n = k["chain"].as_i64().unwrap_or(0);

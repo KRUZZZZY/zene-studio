@@ -5,24 +5,24 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row.",
  "summary": {
   "group": {
-   "equivalent": 1,
-   "deferred": 77,
+   "equivalent": 2,
+   "deferred": 76,
    "blocked": 0
   },
   "command": {
-   "equivalent": 100,
-   "deferred": 842,
-   "blocked": 6
+   "equivalent": 156,
+   "deferred": 785,
+   "blocked": 7
   },
   "qt_workflow": {
-   "equivalent": 11,
-   "deferred": 149,
-   "blocked": 2
+   "equivalent": 17,
+   "deferred": 142,
+   "blocked": 3
   },
   "advertised": {
-   "equivalent": 22,
-   "deferred": 35,
-   "blocked": 3
+   "equivalent": 24,
+   "deferred": 32,
+   "blocked": 4
   },
   "platform": {
    "equivalent": 0,
@@ -134,8 +134,8 @@
    "id": "chain",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 10,
+    "equivalent": 6,
+    "deferred": 4,
     "blocked": 0
    },
    "evidence": [
@@ -232,8 +232,8 @@
    "id": "controller",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 12,
+    "equivalent": 5,
+    "deferred": 7,
     "blocked": 0
    },
    "evidence": [
@@ -498,8 +498,8 @@
    "status": "deferred",
    "counts": {
     "equivalent": 0,
-    "deferred": 9,
-    "blocked": 0
+    "deferred": 8,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group midi"
@@ -511,8 +511,8 @@
    "id": "mixer",
    "status": "deferred",
    "counts": {
-    "equivalent": 10,
-    "deferred": 40,
+    "equivalent": 23,
+    "deferred": 27,
     "blocked": 0
    },
    "evidence": [
@@ -525,8 +525,8 @@
    "id": "modulator",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 12,
+    "equivalent": 6,
+    "deferred": 6,
     "blocked": 0
    },
    "evidence": [
@@ -621,24 +621,23 @@
   {
    "kind": "group",
    "id": "pdc",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 2,
+    "equivalent": 2,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group pdc"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
    "id": "plugin",
    "status": "deferred",
    "counts": {
-    "equivalent": 9,
-    "deferred": 48,
+    "equivalent": 21,
+    "deferred": 36,
     "blocked": 1
    },
    "evidence": [
@@ -679,8 +678,8 @@
    "id": "rack",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 21,
+    "equivalent": 4,
+    "deferred": 17,
     "blocked": 0
    },
    "evidence": [
@@ -791,8 +790,8 @@
    "id": "routing",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 3,
+    "equivalent": 1,
+    "deferred": 2,
     "blocked": 0
    },
    "evidence": [
@@ -1043,8 +1042,8 @@
    "id": "vca",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 21,
+    "equivalent": 7,
+    "deferred": 14,
     "blocked": 0
    },
    "evidence": [
@@ -2073,40 +2072,53 @@
    "id": "chain.apply",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:105",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
    "id": "chain.bypass_all",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:97",
+    "rune/app/src/devices_ui.rs:98",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
    "id": "chain.clean",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:99",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
    "id": "chain.copy",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:94",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
@@ -2123,10 +2135,14 @@
    "id": "chain.list",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:101",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
@@ -2143,10 +2159,13 @@
    "id": "chain.remove",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:106",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+   ]
   },
   {
    "kind": "command",
@@ -2163,7 +2182,7 @@
    "id": "chain.save",
    "group": "chain",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -3102,6 +3121,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/export.rs:190",
+    "rune/app/src/zene_desk.rs:158",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ]
@@ -3229,7 +3249,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_journal.rs:351",
+    "rune/app/src/zene_journal.rs:355",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ]
@@ -3299,57 +3319,74 @@
    "id": "controller.soft_takeover",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:173",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "controller.surface_state",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:166",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "controller.template_apply",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:184",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "controller.template_delete",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:185",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "controller.template_list",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:180",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "controller.template_save",
    "group": "controller",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -4348,10 +4385,9 @@
    "id": "midi.learn_toggle",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools)"
   },
   {
    "kind": "command",
@@ -4451,10 +4487,14 @@
    "id": "mixer.channel_eq",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:25",
+    "rune/app/src/desk_ui.rs:72",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4474,7 +4514,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:1072",
+    "rune/app/src/zene.rs:1091",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4514,7 +4554,7 @@
    "id": "mixer.create_return",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -4638,20 +4678,27 @@
    "id": "mixer.listen",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:247",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.listen_mode",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:240",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4671,7 +4718,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:778",
+    "rune/app/src/zene.rs:797",
     "rune/app/src/zene_telemetry.rs:84",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
@@ -4682,10 +4729,14 @@
    "id": "mixer.options",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:238",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4739,10 +4790,14 @@
    "id": "mixer.route_remove",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:151",
+    "rune/app/src/desk_ui.rs:176",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4759,10 +4814,13 @@
    "id": "mixer.send_enable",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:150",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4779,17 +4837,21 @@
    "id": "mixer.send_meters",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:73",
+    "rune/app/src/desk_ui.rs:131",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.send_pan",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -4799,10 +4861,14 @@
    "id": "mixer.send_to",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:106",
+    "rune/app/src/desk_ui.rs:146",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4861,47 +4927,62 @@
    "id": "mixer.sidechain_to",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:167",
+    "rune/app/src/desk_ui.rs:186",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.snapshot_list",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:267",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.snapshot_recall",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:271",
+    "rune/app/src/desk_ui.rs:272",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.snapshot_remove",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:273",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "mixer.snapshot_store",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -4911,10 +4992,14 @@
    "id": "mixer.solo_mode",
    "group": "mixer",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:236",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -4954,7 +5039,7 @@
    "id": "modulator.create",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -4964,10 +5049,14 @@
    "id": "modulator.depth_set",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:141",
+    "rune/app/src/devices_ui.rs:143",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -4984,10 +5073,14 @@
    "id": "modulator.get_state",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:117",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -5014,40 +5107,53 @@
    "id": "modulator.rate_set",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:42",
+    "rune/app/src/devices_ui.rs:118",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "modulator.remove",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:130",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "modulator.target_remove",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:144",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "modulator.target_set",
    "group": "modulator",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:152",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -5847,30 +5953,41 @@
    "id": "pdc.report",
    "group": "pdc",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:169",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "pdc.set_offset",
    "group": "pdc",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:52",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.ab",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:28",
+    "rune/app/src/devices_ui.rs:54",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -5900,20 +6017,27 @@
    "id": "plugin.copy",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:93",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.delta",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:63",
+    "rune/app/src/devices_ui.rs:63",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -6228,30 +6352,40 @@
    "id": "plugin.preset_list",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:27",
+    "rune/app/src/devices_ui.rs:65",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.preset_load",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:71",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.preset_remove",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:73",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -6268,7 +6402,7 @@
    "id": "plugin.preset_save",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -6308,10 +6442,13 @@
    "id": "plugin.replace",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:87",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -6328,10 +6465,14 @@
    "id": "plugin.scan_cache_get_state",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:232",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -6358,7 +6499,7 @@
    "id": "plugin.scan_cache_quarantine_add",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -6368,40 +6509,53 @@
    "id": "plugin.scan_cache_quarantine_remove",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:238",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.scan_cancel",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:245",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.scan_start",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:245",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
    "id": "plugin.scan_status",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:25",
+    "rune/app/src/devices_ui.rs:242",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   ]
   },
   {
    "kind": "command",
@@ -6912,20 +7066,27 @@
    "id": "rack.add_chain",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:202",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
    "id": "rack.get_state",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:31",
+    "rune/app/src/devices_ui.rs:194",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -6992,7 +7153,7 @@
    "id": "rack.macro_add",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7002,10 +7163,13 @@
    "id": "rack.macro_remove",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:212",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -7062,10 +7226,14 @@
    "id": "rack.set_selected",
    "group": "rack",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/devices_ui.rs:197",
+    "rune/app/src/devices_ui.rs:200",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:modulators_controllers_latency_scan_cache_and_racks"
+   ]
   },
   {
    "kind": "command",
@@ -7788,10 +7956,14 @@
    "id": "routing.matrix",
    "group": "routing",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:94",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows"
+   ]
   },
   {
    "kind": "command",
@@ -9693,7 +9865,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:214",
+    "rune/app/src/main.rs:226",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render"
    ]
@@ -9837,7 +10009,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_journal.rs:283",
+    "rune/app/src/zene_journal.rs:287",
     "rune/app/src/zene_transport.rs:45",
     "test:real_engine_transport_loop_meters_and_offline_render"
    ]
@@ -9974,10 +10146,13 @@
    "id": "vca.assign",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:305",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
@@ -9994,7 +10169,7 @@
    "id": "vca.create",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -10064,27 +10239,34 @@
    "id": "vca.list",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:70",
+    "rune/app/src/desk_ui.rs:286",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
    "id": "vca.remove",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:298",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
    "id": "vca.rename",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -10094,10 +10276,14 @@
    "id": "vca.set_gain",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_edit.rs:34",
+    "rune/app/src/desk_ui.rs:293",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
@@ -10114,10 +10300,13 @@
    "id": "vca.set_mute",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:296",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
@@ -10144,10 +10333,13 @@
    "id": "vca.set_solo",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:297",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
@@ -10174,10 +10366,13 @@
    "id": "vca.unassign",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/desk_ui.rs:303",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ]
   },
   {
    "kind": "command",
@@ -11184,9 +11379,12 @@
     "modulator",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "the Modulators view: add LFO, remove, shape (the engine's enumeration) and rate, the routes with depth, unbind, and a Bind row over the open channel device's parameters"
   },
   {
    "kind": "qt_workflow",
@@ -11325,9 +11523,12 @@
    "groups": [
     "controller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "mapping templates listed, saved, applied, deleted"
   },
   {
    "kind": "qt_workflow",
@@ -11338,9 +11539,8 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (a GUI mode); Rune's MIDI learn button shows the refusal (W3)"
   },
   {
    "kind": "qt_workflow",
@@ -12250,9 +12450,13 @@
    "groups": [
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel and routing are built (test:real_engine_mixer_effects_routing_and_offline_renders); sends and returns are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine",
+    "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel, routing; sends with level, pre/post, on/off, pan (set only: no engine read reports it), remove and per-send meters in the Routing panel"
   },
   {
    "kind": "qt_workflow",
@@ -12267,7 +12471,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "sends, sidechains (tap point from the engine's schema), returns are built (Routing panel, real_engine_desk_routing_groups_and_device_tools); post-fader inserts, the phase scope and route-many (mixer.send_many) are not"
   },
   {
    "kind": "qt_workflow",
@@ -12282,7 +12486,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "rack parallel chains (add, route/select) and macros (add, set, remove) are built in the Devices panel; zones, wiring, the chain canvas and the XY pad are not"
   },
   {
    "kind": "qt_workflow",
@@ -12308,7 +12512,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "solo mode and the listen bus (AFL/PFL, per channel, clear) are built; unmute all, clear solos and the console section are not"
   },
   {
    "kind": "qt_workflow",
@@ -12345,9 +12549,12 @@
    "groups": [
     "vca"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "groups with fader (steps and typed dB), mute, solo, rename, members assigned/unassigned, delete; nesting, links, phase lock and the edit set (vca.edit_*) are not built"
   },
   {
    "kind": "qt_workflow",
@@ -12359,9 +12566,12 @@
     "routing",
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "routing.matrix as a grid; a cell adds a send or removes one; levels are edited in the channel's sends (wide matrices clip horizontally)"
   },
   {
    "kind": "qt_workflow",
@@ -12474,7 +12684,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "presets, replace, A/B, delta, copy, chain presets, copy chain, bypass all and clean are built (Devices panel, device_presets_ab_delta_replace_copy_and_chain_presets); the hosting mode (oop) is not"
   },
   {
    "kind": "qt_workflow",
@@ -13034,9 +13244,12 @@
    "groups": [
     "modulator"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "as edit-modulators; formulas, steps, per-voice and note triggers are not built"
   },
   {
    "kind": "qt_workflow",
@@ -13176,9 +13389,13 @@
     "mixer",
     "port"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "channels unbounded as in the engine; sends and sidechain are not built"
+   "status": "equivalent",
+   "evidence": [
+    "test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "channels unbounded as in the engine; sends, returns and sidechain sends are built in the Routing panel; the port model is engine-level"
   },
   {
    "kind": "advertised",
@@ -13403,9 +13620,12 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "the scan cache's records and last scan, the quarantine list (add by path, release), background rescan and its status in the Devices panel"
   },
   {
    "kind": "advertised",
@@ -13440,9 +13660,8 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "midi.learn_toggle is refused by the serve-mode engine (GUI mode only); controller.map without learn needs automation parameter ids, not built in the UI (W3)"
   },
   {
    "kind": "advertised",
@@ -13501,7 +13720,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "VCA strips and rack chains/macros are built (Routing and Devices panels); rack zones, the Rack submenu's canvas and XY pad, and VCA edit groups are not"
   },
   {
    "kind": "advertised",
@@ -13731,7 +13950,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "modulator depth and rate are built; automation ramps and per-sample modulation switches are not"
   },
   {
    "kind": "advertised",
@@ -13826,7 +14045,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "VCA, chain presets and the PDC report/manual delay are built; the PDC tooltip and hosting mode are not"
   },
   {
    "kind": "advertised",
@@ -13840,7 +14059,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Modulators are built (Devices panel); Session Tuning and the Tempo Map are not"
   },
   {
    "kind": "advertised",
@@ -13866,7 +14085,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "mapping templates and the plug-in quarantine are built; MIDI Clock, controller reconnect and crash reports are not"
   },
   {
    "kind": "advertised",

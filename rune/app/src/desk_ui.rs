@@ -154,7 +154,7 @@ fn sends_column(s: &App, t: &Theme, d: &DeskView, chs: &[(String, String, Vec<Va
     }
     c = c.child(note(t, "The engine reports no send pan (only sets it): the pan field takes a typed value."));
     let present: Vec<String> = sends.iter().filter_map(|x| x["to"].as_str().map(String::from)).collect();
-    let mut add = row().w_full().wrap().gap(3.0);
+    let mut add = row().w_full().flex_wrap().gap(3.0);
     for (id, n, _) in chs.iter().filter(|x| x.0 != ch && !present.contains(&x.0)) {
         add = add.child(btn(t, format!("send-add-{id}"), n, format!("Add a send from {name} to {n}"), act("mixer.send_to", json!({"channel": ch, "to": id}), "Add Send")));
     }
@@ -175,11 +175,11 @@ fn sends_column(s: &App, t: &Theme, d: &DeskView, chs: &[(String, String, Vec<Va
             .child(label(format!("{tn} ({}, {})", db_text(r["amount"].as_f64().unwrap_or(0.0)), r["tap_point"].as_str().unwrap_or("")), T_SMALL, t.text).grow(1.0))
             .child(btn(t, format!("sc-remove-{to}"), "x", format!("Remove the sidechain to {tn}"), act("mixer.route_remove", json!({"channel": ch, "to": to, "sidechain": true}), "Remove Sidechain"))));
     }
-    let mut tp = row().w_full().wrap().gap(3.0).child(label("Tap:", T_SMALL, t.text_dim));
+    let mut tp = row().w_full().flex_wrap().gap(3.0).child(label("Tap:", T_SMALL, t.text_dim));
     for x in &taps {
         tp = tp.child(chip(t, format!("tap-{x}"), x, format!("Tap the sidechain {x}"), tap.as_deref() == Some(x.as_str()), Command::Desk(DeskCmd::Choose { slot: "tap".into(), value: x.clone() })));
     }
-    let mut to = row().w_full().wrap().gap(3.0).child(label("Sidechain to:", T_SMALL, t.text_dim));
+    let mut to = row().w_full().flex_wrap().gap(3.0).child(label("Sidechain to:", T_SMALL, t.text_dim));
     for (id, n, _) in chs.iter().filter(|x| x.0 != ch) {
         let mut a = json!({"channel": ch, "to": id});
         if let Some(tap) = &tap { a["tap_point"] = json!(tap); }
@@ -224,7 +224,7 @@ fn matrix_column(t: &Theme, d: &DeskView, chs: &[(String, String, Vec<Value>)]) 
 }
 
 fn chips_for(t: &Theme, d: &DeskView, cmd: &str, arg: &str, current: Option<&str>, key: &str, what: &str, label_: &str) -> El {
-    let mut r = row().w_full().wrap().gap(3.0).key(format!("{key}-group")).role("radiogroup").label(what.to_string()).child(label(format!("{what}:"), T_SMALL, t.text_dim));
+    let mut r = row().w_full().flex_wrap().gap(3.0).key(format!("{key}-group")).role("radiogroup").label(what.to_string()).child(label(format!("{what}:"), T_SMALL, t.text_dim));
     for x in d.choices(cmd, arg) {
         r = r.child(chip(t, format!("{key}-{x}"), &x, format!("{what}: {x}"), current == Some(x.as_str()), act(cmd, json!({ arg: x }), label_)));
     }

@@ -9,11 +9,11 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 
 | rows | equivalent | deferred (none owner-accepted) | blocked |
 |---|---|---|---|
-| advertised | 22 | 35 | 3 |
-| command | 100 | 842 | 6 |
-| group | 1 | 77 | 0 |
+| advertised | 24 | 32 | 4 |
+| command | 156 | 785 | 7 |
+| group | 2 | 76 | 0 |
 | platform | 0 | 0 | 8 |
-| qt_workflow | 11 | 149 | 2 |
+| qt_workflow | 17 | 142 | 3 |
 
 ## Platforms (8)
 
@@ -33,7 +33,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | id | status | what | source | evidence / blocked by / note |
 |---|---|---|---|---|
 | lmms-core-editors | deferred | Piano Roll, Song Editor and Beat/Bassline editor | README.md:49 | piano roll and arrangement are built in part; the Beat/Bassline editor is not (owner_accepted: false) |
-| mixer-multichannel | deferred | Mixer with multi-channel port model, sidechain sends, no fixed channel limit | README.md:49 | channels unbounded as in the engine; sends and sidechain are not built (owner_accepted: false) |
+| mixer-multichannel | equivalent | Mixer with multi-channel port model, sidechain sends, no fixed channel limit | README.md:49 | test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups; test:real_engine_desk_routing_groups_and_device_tools |
 | builtin-synths | deferred | 15+ built-in synthesizers | README.md:51 | instruments are added from the library and their parameters edited generically; the synths' own panels are not built (owner_accepted: false) |
 | inherited-formats | deferred | SoundFont2, VST2 (Vestige), LADSPA, LV2, GUS patches | README.md:51 | not built in Rune (owner_accepted: false) |
 | midi-import-export | deferred | Full MIDI import/export | README.md:53 | a MIDI file dropped from the browser becomes a clip (fake engine only: the factory library has no MIDI files); no MIDI export (owner_accepted: false) |
@@ -50,14 +50,14 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | ai-dsp | deferred | RNNoise noise suppression and NAM neural amp modelling | README.md:115 | not built in Rune (owner_accepted: false) |
 | crash-reporter | deferred | Offline local crash reporter, opt-in sending | README.md:117 | not built in Rune (owner_accepted: false) |
 | autosave-recovery | equivalent | Autosave recovery gated on project identity and recency | README.md:120 | test:a_recovery_copy_changes_nothing_in_the_session_and_is_offered_to_a_later_session |
-| plugin-scan-cache | deferred | Plugin scan cache with quarantine list and its GUI | README.md:126 | not built in Rune (owner_accepted: false) |
+| plugin-scan-cache | equivalent | Plugin scan cache with quarantine list and its GUI | README.md:126 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
 | loudness-meter | deferred | Offline BS.1770-4 loudness meter and report | README.md:133 | not built in Rune (owner_accepted: false) |
 | stem-export-cli | deferred | Stem export from the command line (zene exportstems) | README.md:136 | not built in Rune (owner_accepted: false) |
-| midi-learn | deferred | MIDI learn, binding saved in project | README.md:138 | not built in Rune (owner_accepted: false) |
+| midi-learn | blocked | MIDI learn, binding saved in project | README.md:138 | midi.learn_toggle is refused by the serve-mode engine (GUI mode only); controller.map without learn needs automation parameter ids, not built in the UI (W3) |
 | warp-engine | equivalent | Warp markers, pitch-preserving stretch; socket-only | README.md:139 | README.md:139 |
 | note-probability | equivalent | Seeded note probability, velocity jitter, note transform API; no UI | README.md:142 | README.md:142 |
 | mpe-expression | equivalent | Per-note MPE expression on playback; no expression editor | README.md:144 | README.md:144 |
-| racks-vca | deferred | Racks and VCA / edit groups, Rack submenu and VCA strip | README.md:147 | not built in Rune (owner_accepted: false) |
+| racks-vca | deferred | Racks and VCA / edit groups, Rack submenu and VCA strip | README.md:147 | VCA strips and rack chains/macros are built (Routing and Devices panels); rack zones, the Rack submenu's canvas and XY pad, and VCA edit groups are not (owner_accepted: false) |
 | auto-mastering-cli | deferred | Auto-mastering on the CLI (zene master) | README.md:154 | not built in Rune (owner_accepted: false) |
 | reproducible-render | equivalent | Reproducible single-thread export render | README.md:156 | test:real_engine_render_export_workflow |
 | stability-fixes | equivalent | Mixer concurrency, save/load integrity, teardown fixes | README.md:160 | README.md:160 |
@@ -74,17 +74,17 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rn040-contract | equivalent | Result-schema checking of the control surface | docs/RELEASE-NOTES-v0.4.0-alpha.md:23 | test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | rn040-recording | deferred | Input monitoring In/Auto/Off, latency-compensated recording, punch | docs/RELEASE-NOTES-v0.4.0-alpha.md:35 | monitoring Off/Auto/In is built (test:arm_and_monitoring_are_the_engines_from_every_path); punch and latency measurement are not; no real input device was used (owner_accepted: false) |
 | rn040-comping | deferred | Take lanes play back, consolidate, MIDI comping | docs/RELEASE-NOTES-v0.4.0-alpha.md:38 | not built in Rune (owner_accepted: false) |
-| rn040-automation-mod | deferred | Automation ramps, per-sample modulation | docs/RELEASE-NOTES-v0.4.0-alpha.md:39 | not built in Rune (owner_accepted: false) |
+| rn040-automation-mod | deferred | Automation ramps, per-sample modulation | docs/RELEASE-NOTES-v0.4.0-alpha.md:39 | modulator depth and rate are built; automation ramps and per-sample modulation switches are not (owner_accepted: false) |
 | rn040-edit-groups-scenes | deferred | Edit groups, scene Follow Actions, clip-launch grid | docs/RELEASE-NOTES-v0.4.0-alpha.md:40 | not built in Rune (owner_accepted: false) |
 | rn040-plugin-editors | blocked | Plug-in editor embedding VST3/CLAP | docs/RELEASE-NOTES-v0.4.0-alpha.md:41 | Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation |
 | rn040-engine-misc | deferred | Rubber Band, dither, MTS-ESP/Scala, livecode clock, waveform generator | docs/RELEASE-NOTES-v0.4.0-alpha.md:51 | not built in Rune (owner_accepted: false) |
 | rn040-ui-recording | deferred | UI: record into clip, monitor button, punch, MIDI capture, Recover Recordings | docs/RELEASE-NOTES-v0.4.0-alpha.md:61 | not built in Rune (owner_accepted: false) |
 | rn040-ui-arranging | deferred | UI: take lanes, folders, visibility sets, clip gain/fades/trim/slip, freeze, DAWproject | docs/RELEASE-NOTES-v0.4.0-alpha.md:63 | not built in Rune (owner_accepted: false) |
 | rn040-ui-session | deferred | UI: clip-launch grid and transport bar | docs/RELEASE-NOTES-v0.4.0-alpha.md:66 | not built in Rune (owner_accepted: false) |
-| rn040-ui-mixing | deferred | UI: VCA, channel pan, PDC tooltip, Rack menu, chain presets, hosting mode | docs/RELEASE-NOTES-v0.4.0-alpha.md:67 | not built in Rune (owner_accepted: false) |
-| rn040-ui-modulation-tuning | deferred | UI: Modulators, Session Tuning, Tempo Map with SMF | docs/RELEASE-NOTES-v0.4.0-alpha.md:70 | not built in Rune (owner_accepted: false) |
+| rn040-ui-mixing | deferred | UI: VCA, channel pan, PDC tooltip, Rack menu, chain presets, hosting mode | docs/RELEASE-NOTES-v0.4.0-alpha.md:67 | VCA, chain presets and the PDC report/manual delay are built; the PDC tooltip and hosting mode are not (owner_accepted: false) |
+| rn040-ui-modulation-tuning | deferred | UI: Modulators, Session Tuning, Tempo Map with SMF | docs/RELEASE-NOTES-v0.4.0-alpha.md:70 | Modulators are built (Devices panel); Session Tuning and the Tempo Map are not (owner_accepted: false) |
 | rn040-ui-rendering | deferred | UI: Render Presets, export dither and resampling | docs/RELEASE-NOTES-v0.4.0-alpha.md:72 | not built in Rune (owner_accepted: false) |
-| rn040-ui-hardware | deferred | UI: MIDI Clock, controller reconnect, templates, Quarantine, Crash Reports | docs/RELEASE-NOTES-v0.4.0-alpha.md:73 | not built in Rune (owner_accepted: false) |
+| rn040-ui-hardware | deferred | UI: MIDI Clock, controller reconnect, templates, Quarantine, Crash Reports | docs/RELEASE-NOTES-v0.4.0-alpha.md:73 | mapping templates and the plug-in quarantine are built; MIDI Clock, controller reconnect and crash reports are not (owner_accepted: false) |
 | rn040-ui-shell | deferred | UI: Focus Desk, command palette, shortcuts page, start hub, undo history, accessibility pass (WCAG AA contrast) | docs/RELEASE-NOTES-v0.4.0-alpha.md:75 | command palette and accessibility checks are built (a11y_tests.rs); shortcuts page, start hub and undo history panel are not (owner_accepted: false) |
 | rn040-no-rubberband-arm | equivalent | Linux aarch64 package has no Rubber Band mode | docs/RELEASE-NOTES-v0.4.0-alpha.md:88 | docs/RELEASE-NOTES-v0.4.0-alpha.md:88 |
 | rn040-socket-only | equivalent | Socket-only: rack zones, telemetry transport policy, per-note tuning edits | docs/RELEASE-NOTES-v0.4.0-alpha.md:93 | docs/RELEASE-NOTES-v0.4.0-alpha.md:93 |
@@ -114,7 +114,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | file-quit | equivalent | Quit, asking about unsaved work | src/gui/MainWindow.cpp:387 | test:real_engine_exit_paths_save_and_discard; test:quitting_never_discards_unsaved_changes_without_an_explicit_choice |
 | edit-undo-redo | equivalent | Undo / redo the shared journal | src/gui/MainWindow.cpp:398 | test:real_engine_project_save_reopen_and_history; test:an_empty_redo_is_said_to_the_user |
 | edit-tempo-map | deferred | Tempo Map panel (tempo changes, SMF import/export) | src/gui/MainWindow.cpp:409 | not built in Rune (owner_accepted: false) |
-| edit-modulators | deferred | Modulators panel (LFOs/envelopes routed to parameters) | src/gui/MainWindow.cpp:411 | not built in Rune (owner_accepted: false) |
+| edit-modulators | equivalent | Modulators panel (LFOs/envelopes routed to parameters) | src/gui/MainWindow.cpp:411 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
 | edit-progression | deferred | Chord Progression panel | src/gui/MainWindow.cpp:413 | not built in Rune (owner_accepted: false) |
 | edit-step-grid | deferred | Melodic step grid on the selected MIDI clip | src/gui/MainWindow.cpp:416 | not built in Rune (owner_accepted: false) |
 | edit-livecode | deferred | Live Code panel (scheduled Lua) | src/gui/MainWindow.cpp:419 | not built in Rune (owner_accepted: false) |
@@ -124,8 +124,8 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | edit-settings | deferred | Settings dialog | src/gui/MainWindow.cpp:428 | not built in Rune (owner_accepted: false) |
 | edit-hardware-toggles | deferred | MPE input, MIDI controller reconnect, MIDI Clock, Session Tuning, Plugin Quarantine | src/gui/MainWindow.cpp:432 | not built in Rune (owner_accepted: false) |
 | edit-loop-warp | deferred | Remembered loop/warp mode for dropped audio loops | src/gui/MainWindow.cpp:439 | not built in Rune (owner_accepted: false) |
-| edit-controller-templates | deferred | Apply / save MIDI mapping templates | src/gui/MainWindow.cpp:442 | not built in Rune (owner_accepted: false) |
-| edit-midi-learn | deferred | Global MIDI learn | src/gui/MainWindow.cpp:446 | not built in Rune (owner_accepted: false) |
+| edit-controller-templates | equivalent | Apply / save MIDI mapping templates | src/gui/MainWindow.cpp:442 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
+| edit-midi-learn | blocked | Global MIDI learn | src/gui/MainWindow.cpp:446 | the engine refuses midi.learn_toggle in serve mode (a GUI mode); Rune's MIDI learn button shows the refusal (W3) |
 | edit-retro-midi-capture | deferred | Arm MIDI Capture and Capture MIDI into a clip | src/gui/MainWindow.cpp:468 | not built in Rune (owner_accepted: false) |
 | view-views-panels | deferred | Arrange/Mix/Edit views and panels, float/dock focused panel | src/gui/MainWindow.cpp:1406 | not built in Rune (owner_accepted: false) |
 | view-shell-panels-list | deferred | Arranger, Clip Launcher, Mixer, Note Editor, Devices, Automation, Pattern Editor, Inspector, Browser panels | src/gui/shell/ShellLayout.cpp:76 | not built in Rune (owner_accepted: false) |
@@ -191,15 +191,15 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | step-recorder | deferred | Step recording | src/gui/editors/StepRecorderWidget.cpp:32 | not built in Rune (owner_accepted: false) |
 | automation-editor | deferred | Automation points, curves, fades | src/gui/editors/AutomationEditor.cpp:70 | not built in Rune (owner_accepted: false) |
 | automation-mode-menu | deferred | Per-parameter automation mode | src/gui/AutomationModeMenu.cpp:40 | not built in Rune (owner_accepted: false) |
-| mixer-view | deferred | Mixer strips: volume, mute/solo, sends, inserts, meters | src/gui/MixerView.cpp:94 | faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel and routing are built (test:real_engine_mixer_effects_routing_and_offline_renders); sends and returns are not (owner_accepted: false) |
-| mixer-channel-menu | deferred | Sends, sidechain, returns, post inserts, phase scope, route many | src/gui/shell/ShellCommandMenus.cpp:413 | not built in Rune (owner_accepted: false) |
-| mixer-rack-menu | deferred | Racks: zones, wiring, chain canvas, XY pad | src/gui/shell/ShellCommandMenus.cpp:448 | not built in Rune (owner_accepted: false) |
+| mixer-view | equivalent | Mixer strips: volume, mute/solo, sends, inserts, meters | src/gui/MixerView.cpp:94 | test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine; test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows; test:real_engine_desk_routing_groups_and_device_tools |
+| mixer-channel-menu | deferred | Sends, sidechain, returns, post inserts, phase scope, route many | src/gui/shell/ShellCommandMenus.cpp:413 | sends, sidechains (tap point from the engine's schema), returns are built (Routing panel, real_engine_desk_routing_groups_and_device_tools); post-fader inserts, the phase scope and route-many (mixer.send_many) are not (owner_accepted: false) |
+| mixer-rack-menu | deferred | Racks: zones, wiring, chain canvas, XY pad | src/gui/shell/ShellCommandMenus.cpp:448 | rack parallel chains (add, route/select) and macros (add, set, remove) are built in the Devices panel; zones, wiring, the chain canvas and the XY pad are not (owner_accepted: false) |
 | mixer-view-options | deferred | Mixer view options | src/gui/shell/ShellCommandMenus.cpp:384 | not built in Rune (owner_accepted: false) |
-| mixer-solo-console-listen | deferred | Unmute all, clear solos, solo mode, console, listen bus | src/gui/shell/ShellCommandMenus.cpp:474 | not built in Rune (owner_accepted: false) |
+| mixer-solo-console-listen | deferred | Unmute all, clear solos, solo mode, console, listen bus | src/gui/shell/ShellCommandMenus.cpp:474 | solo mode and the listen bus (AFL/PFL, per channel, clear) are built; unmute all, clear solos and the console section are not (owner_accepted: false) |
 | mixer-hardware-surround | deferred | Hardware insert/output, surround panner | src/gui/MixerHardwareMenu.cpp:131 | not built in Rune (owner_accepted: false) |
 | mixer-bus-freeze | deferred | Freeze a bus | src/gui/MixerBusFreezeMenu.cpp:38 | not built in Rune (owner_accepted: false) |
-| vca-strip | deferred | VCA group strip | src/gui/VcaStripView.cpp:45 | not built in Rune (owner_accepted: false) |
-| routing-matrix | deferred | Routing matrix window | src/gui/MixerRoutingMatrix.cpp:212 | not built in Rune (owner_accepted: false) |
+| vca-strip | equivalent | VCA group strip | src/gui/VcaStripView.cpp:45 | test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups; test:real_engine_desk_routing_groups_and_device_tools |
+| routing-matrix | equivalent | Routing matrix window | src/gui/MixerRoutingMatrix.cpp:212 | test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows; test:real_engine_desk_routing_groups_and_device_tools |
 | masking-report | deferred | Frequency masking report | src/gui/MixerMaskingReport.cpp:218 | not built in Rune (owner_accepted: false) |
 | phase-scope | deferred | Per-channel phase scope | src/gui/PhaseScopeView.cpp:67 | not built in Rune (owner_accepted: false) |
 | patcher-canvas | deferred | Chain canvas: nodes and cables | src/gui/PatcherCanvas.cpp:57 | not built in Rune (owner_accepted: false) |
@@ -207,7 +207,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | effect-rack | equivalent | Effect chain on a channel/track: insert, reorder, bypass, remove | src/gui/EffectRackView.cpp:46 | test:effects_insert_reorder_bypass_remove_fail_and_undo; test:real_engine_mixer_effects_routing_and_offline_renders |
 | device-panel | deferred | Device cards, parallel chains, insert before/after | src/gui/shell/DevicePanel.cpp:123 | not built in Rune (owner_accepted: false) |
 | device-picker | equivalent | Device picker / effect select dialog | src/gui/shell/DevicePicker.cpp:121 | test:effects_insert_reorder_bypass_remove_fail_and_undo |
-| effect-device-menu | deferred | Effect menu: parameters, replace, A/B, copy, hosting mode, chain presets | src/gui/EffectDeviceMenu.cpp:271 | not built in Rune (owner_accepted: false) |
+| effect-device-menu | deferred | Effect menu: parameters, replace, A/B, copy, hosting mode, chain presets | src/gui/EffectDeviceMenu.cpp:271 | presets, replace, A/B, delta, copy, chain presets, copy chain, bypass all and clean are built (Devices panel, device_presets_ab_delta_replace_copy_and_chain_presets); the hosting mode (oop) is not (owner_accepted: false) |
 | plugin-native-editor | blocked | Hosted plug-in's native editor | src/gui/PluginNativeEditor.cpp:218 | Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation |
 | parameter-grid | equivalent | Generated parameter grid | src/gui/ParameterGridDialog.cpp:76 | test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_built_in_instruments_parameters_are_read_stepped_typed_and_switched |
 | instrument-window | deferred | Instrument track window (envelopes, MIDI I/O, tuning, functions) | src/gui/instrument/InstrumentTrackWindow.cpp:81 | not built in Rune (owner_accepted: false) |
@@ -249,7 +249,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | microtuner | deferred | Microtuner config | src/gui/MicrotunerConfig.cpp:58 | not built in Rune (owner_accepted: false) |
 | undo-history-panel | deferred | Undo history panel | src/gui/UndoHistoryPanel.cpp:174 | not built in Rune (owner_accepted: false) |
 | tempo-map-panel | deferred | Tempo map panel | src/gui/TempoMapPanel.cpp:183 | not built in Rune (owner_accepted: false) |
-| modulator-panel | deferred | Modulator panel | src/gui/ModulatorPanel.cpp:149 | not built in Rune (owner_accepted: false) |
+| modulator-panel | equivalent | Modulator panel | src/gui/ModulatorPanel.cpp:149 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
 | chord-progression | deferred | Chord progression panel | src/gui/ChordProgressionPanel.cpp:91 | not built in Rune (owner_accepted: false) |
 | livecode-panel | deferred | Live code panel | src/gui/LivecodePanel.cpp:63 | not built in Rune (owner_accepted: false) |
 | reference-project | deferred | Reference project panel | src/gui/ReferenceProjectPanel.cpp:104 | not built in Rune (owner_accepted: false) |
@@ -271,14 +271,14 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | bounce | deferred | 0 / 2 / 0 |
 | browser | deferred | 6 / 23 / 0 |
 | bus | deferred | 0 / 3 / 0 |
-| chain | deferred | 0 / 10 / 0 |
+| chain | deferred | 6 / 4 / 0 |
 | chord | deferred | 0 / 10 / 0 |
 | clip | deferred | 15 / 36 / 0 |
 | clock | deferred | 0 / 3 / 0 |
 | collab | deferred | 0 / 9 / 0 |
 | comp | deferred | 0 / 14 / 0 |
 | control | deferred | 6 / 7 / 0 |
-| controller | deferred | 0 / 12 / 0 |
+| controller | deferred | 5 / 7 / 0 |
 | crash | deferred | 0 / 6 / 0 |
 | dawproject | deferred | 0 / 4 / 0 |
 | detect | deferred | 0 / 3 / 0 |
@@ -297,20 +297,20 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | marker | deferred | 0 / 5 / 0 |
 | mastering | deferred | 0 / 8 / 0 |
 | meter | deferred | 1 / 7 / 0 |
-| midi | deferred | 0 / 9 / 0 |
-| mixer | deferred | 10 / 40 / 0 |
-| modulator | deferred | 0 / 12 / 0 |
+| midi | deferred | 0 / 8 / 1 |
+| mixer | deferred | 23 / 27 / 0 |
+| modulator | deferred | 6 / 6 / 0 |
 | monitor | deferred | 0 / 1 / 0 |
 | mts | deferred | 0 / 7 / 0 |
 | note | deferred | 6 / 52 / 0 |
 | oop | deferred | 0 / 5 / 0 |
 | osc | deferred | 0 / 3 / 0 |
 | patcher | deferred | 0 / 2 / 0 |
-| pdc | deferred | 0 / 2 / 0 |
-| plugin | deferred | 9 / 48 / 1 |
+| pdc | equivalent | 2 / 0 / 0 |
+| plugin | deferred | 21 / 36 / 1 |
 | port | deferred | 0 / 3 / 0 |
 | project | deferred | 6 / 31 / 1 |
-| rack | deferred | 0 / 21 / 0 |
+| rack | deferred | 4 / 17 / 0 |
 | range | deferred | 0 / 13 / 0 |
 | record | deferred | 7 / 17 / 0 |
 | reference | deferred | 0 / 6 / 0 |
@@ -318,7 +318,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | render | deferred | 1 / 10 / 0 |
 | revisions | deferred | 0 / 3 / 0 |
 | roll | deferred | 0 / 1 / 0 |
-| routing | deferred | 0 / 3 / 0 |
+| routing | deferred | 1 / 2 / 0 |
 | safestart | deferred | 0 / 4 / 0 |
 | sample | deferred | 1 / 12 / 0 |
 | scale | deferred | 0 / 9 / 0 |
@@ -336,14 +336,14 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | track | deferred | 10 / 46 / 0 |
 | transport | deferred | 11 / 17 / 0 |
 | tuner | deferred | 0 / 2 / 0 |
-| vca | deferred | 0 / 21 / 0 |
+| vca | deferred | 7 / 14 / 0 |
 | video | deferred | 0 / 9 / 0 |
 | view | deferred | 0 / 2 / 0 |
 | warp | deferred | 0 / 7 / 0 |
 | window | deferred | 0 / 49 / 0 |
 | workflow | deferred | 0 / 9 / 0 |
 
-## Commands the Rune UI drives or that are blocked (106; the other commands are deferred)
+## Commands the Rune UI drives or that are blocked (163; the other commands are deferred)
 
 | command | Rune | status | evidence / blocked by |
 |---|---|---|---|
@@ -360,6 +360,12 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | browser.query | sends | equivalent | rune/app/src/zene_library.rs:135; rune/app/src/zene_library.rs:164; test:the_browser_shows_the_engines_library_and_its_filters_narrow_it; test:real_engine_browser_and_arrangement_composition_flow |
 | browser.roots | sends | equivalent | rune/app/src/zene_library.rs:113; test:the_browser_shows_the_engines_library_and_its_filters_narrow_it; test:real_engine_browser_and_arrangement_composition_flow |
 | browser.tags | sends | equivalent | rune/app/src/zene_library.rs:114; test:the_browser_shows_the_engines_library_and_its_filters_narrow_it; test:real_engine_browser_and_arrangement_composition_flow |
+| chain.apply | sends | equivalent | rune/app/src/devices_ui.rs:105; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
+| chain.bypass_all | sends | equivalent | rune/app/src/devices_ui.rs:97; rune/app/src/devices_ui.rs:98; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
+| chain.clean | sends | equivalent | rune/app/src/devices_ui.rs:99; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
+| chain.copy | sends | equivalent | rune/app/src/devices_ui.rs:94; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
+| chain.list | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:101; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
+| chain.remove | sends | equivalent | rune/app/src/devices_ui.rs:106; test:real_engine_desk_routing_groups_and_device_tools; test:device_presets_ab_delta_replace_copy_and_chain_presets |
 | clip.add | sends | equivalent | rune/app/src/zene_record.rs:480; rune/link/src/store/change.rs:151; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.consolidate | sends | equivalent | rune/app/src/zene_record.rs:509; rune/app/src/zene_record.rs:866; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.delete | sends | equivalent | rune/app/src/zene_record.rs:575; rune/link/src/store/change.rs:167; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
@@ -375,35 +381,65 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | clip.set_record | sends | equivalent | rune/app/src/zene_record.rs:744; rune/link/src/store/change.rs:171; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.split | sends | equivalent | rune/link/src/store/change.rs:165; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.trim | sends | equivalent | rune/link/src/store/change.rs:164; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| control.commands_list | sends | equivalent | rune/app/src/export.rs:190; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
+| control.commands_list | sends | equivalent | rune/app/src/export.rs:190; rune/app/src/zene_desk.rs:158; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.ping | sends | equivalent | rune/link/src/conn.rs:384; rune/link/src/conn.rs:505; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.quit | sends | equivalent | rune/link/src/session.rs:886; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.redo | sends | equivalent | rune/link/src/store/change.rs:204; rune/link/src/store/mod.rs:1010; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.undo | sends | equivalent | rune/link/src/store/change.rs:203; rune/link/src/store/mod.rs:1010; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
-| control.undo_depth | sends | equivalent | rune/app/src/zene_journal.rs:351; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
+| control.undo_depth | sends | equivalent | rune/app/src/zene_journal.rs:355; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
+| controller.soft_takeover | sends | equivalent | rune/app/src/devices_ui.rs:173; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| controller.surface_state | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:166; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| controller.template_apply | sends | equivalent | rune/app/src/devices_ui.rs:184; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| controller.template_delete | sends | equivalent | rune/app/src/devices_ui.rs:185; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| controller.template_list | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:180; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | dsp.get_state | sends | equivalent | rune/link/src/store/mod.rs:87; rune/link/src/store/mod.rs:88; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:effects_insert_reorder_bypass_remove_fail_and_undo |
 | events.get_state | sends | equivalent | rune/link/src/session.rs:805; rune/link/src/store/mod.rs:501; test:real_engine_ui_follows_live_state_on_a_representative_project |
 | events.subscribe | sends | equivalent | rune/link/src/session.rs:560; test:real_engine_ui_follows_live_state_on_a_representative_project |
 | export.preset_apply | sends | equivalent | rune/app/src/export.rs:207; rune/app/src/export.rs:210; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
 | export.preset_list | sends | equivalent | rune/app/src/export.rs:196; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
 | meter.inputs | sends | equivalent | rune/app/src/zene_record.rs:313; rune/app/src/zene_record.rs:319; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
+| midi.learn_toggle | sends | blocked | the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools) |
 | mixer.add_channel | sends | equivalent | rune/link/src/store/change.rs:195; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1072; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.channel_eq | sends | equivalent | rune/app/src/desk_edit.rs:25; rune/app/src/desk_ui.rs:72; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1091; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.get_state | sends | equivalent | rune/link/src/store/mod.rs:82; rune/link/src/store/model.rs:272; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.meters | sends | equivalent | rune/app/src/zene.rs:778; rune/app/src/zene_telemetry.rs:84; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.listen | sends | equivalent | rune/app/src/desk_ui.rs:247; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.listen_mode | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:240; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.meters | sends | equivalent | rune/app/src/zene.rs:797; rune/app/src/zene_telemetry.rs:84; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.options | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:238; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.remove_channel | sends | equivalent | rune/link/src/store/change.rs:196; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.rename_channel | sends | equivalent | rune/link/src/store/change.rs:137; rune/link/src/store/change.rs:287; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.route_remove | sends | equivalent | rune/app/src/desk_ui.rs:151; rune/app/src/desk_ui.rs:176; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.send_enable | sends | equivalent | rune/app/src/desk_ui.rs:150; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.send_meters | sends | equivalent | rune/app/src/desk_ui.rs:73; rune/app/src/desk_ui.rs:131; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.send_to | sends | equivalent | rune/app/src/desk_edit.rs:106; rune/app/src/desk_ui.rs:146; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.set_many | sends | equivalent | rune/link/src/store/change.rs:140; rune/link/src/store/change.rs:141; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.set_pan | sends | equivalent | rune/link/src/store/change.rs:139; rune/link/src/store/change.rs:289; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.set_volume | sends | equivalent | rune/link/src/store/change.rs:138; rune/link/src/store/change.rs:288; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.sidechain_to | sends | equivalent | rune/app/src/desk_ui.rs:167; rune/app/src/desk_ui.rs:186; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.snapshot_list | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:267; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.snapshot_recall | sends | equivalent | rune/app/src/desk_ui.rs:271; rune/app/src/desk_ui.rs:272; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.snapshot_remove | sends | equivalent | rune/app/src/desk_ui.rs:273; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.solo_mode | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:236; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.strip_get | sends | equivalent | rune/app/src/zene_telemetry.rs:118; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| modulator.depth_set | sends | equivalent | rune/app/src/devices_ui.rs:141; rune/app/src/devices_ui.rs:143; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| modulator.get_state | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:117; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| modulator.rate_set | sends | equivalent | rune/app/src/desk_edit.rs:42; rune/app/src/devices_ui.rs:118; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| modulator.remove | sends | equivalent | rune/app/src/devices_ui.rs:130; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| modulator.target_remove | sends | equivalent | rune/app/src/devices_ui.rs:144; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| modulator.target_set | sends | equivalent | rune/app/src/devices_ui.rs:152; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | note.add | sends | equivalent | rune/link/src/store/change.rs:176; test:real_engine_piano_roll_note_editing |
 | note.add_many | sends | equivalent | rune/link/src/store/change.rs:178; test:real_engine_piano_roll_note_editing |
 | note.edit | sends | equivalent | rune/link/src/store/change.rs:191; test:real_engine_piano_roll_note_editing |
 | note.list | sends | equivalent | rune/link/src/store/mod.rs:84; rune/link/src/store/model.rs:276; test:real_engine_piano_roll_note_editing |
 | note.remove | sends | equivalent | rune/link/src/store/change.rs:193; test:real_engine_piano_roll_note_editing |
 | note.remove_many | sends | equivalent | rune/link/src/store/change.rs:194; test:real_engine_piano_roll_note_editing |
+| pdc.report | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:169; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| pdc.set_offset | sends | equivalent | rune/app/src/desk_edit.rs:52; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| plugin.ab | sends | equivalent | rune/app/src/devices_ui.rs:28; rune/app/src/devices_ui.rs:54; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.bypass | sends | equivalent | rune/link/src/store/change.rs:200; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.copy | sends | equivalent | rune/app/src/devices_ui.rs:93; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.delta | sends | equivalent | rune/app/src/desk_edit.rs:63; rune/app/src/devices_ui.rs:63; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.editor_close | sends | equivalent | rune/app/src/zene_plugins.rs:169; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.editor_get_state | sends | equivalent | rune/app/src/zene_plugins.rs:90; rune/app/src/zene_plugins.rs:175; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.editor_open | sends | equivalent | rune/app/src/zene_plugins.rs:127; rune/app/src/zene_plugins.rs:215; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
@@ -411,6 +447,15 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | plugin.load | sends | equivalent | rune/link/src/store/change.rs:198; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.move | sends | equivalent | rune/link/src/store/change.rs:201; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.param_set | sends | equivalent | rune/link/src/store/change.rs:202; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.preset_list | sends | equivalent | rune/app/src/devices_ui.rs:27; rune/app/src/devices_ui.rs:65; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.preset_load | sends | equivalent | rune/app/src/devices_ui.rs:71; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.preset_remove | sends | equivalent | rune/app/src/devices_ui.rs:73; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.replace | sends | equivalent | rune/app/src/devices_ui.rs:87; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.scan_cache_get_state | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:232; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.scan_cache_quarantine_remove | sends | equivalent | rune/app/src/devices_ui.rs:238; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.scan_cancel | sends | equivalent | rune/app/src/devices_ui.rs:245; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.scan_start | sends | equivalent | rune/app/src/devices_ui.rs:245; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
+| plugin.scan_status | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:242; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | plugin.selected_editor_open | none | blocked | the engine's serve mode (no interface) answers this command `requires: display` |
 | plugin.unload | sends | equivalent | rune/link/src/store/change.rs:199; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | project.get_state | sends | equivalent | rune/link/src/session.rs:597; rune/link/src/session.rs:825; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
@@ -420,6 +465,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | project.open | sends | equivalent | rune/app/src/zene_file.rs:150; rune/app/src/zene_file.rs:152; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
 | project.recent | sends | blocked | the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects |
 | project.save | sends | equivalent | rune/app/src/zene_file.rs:156; rune/app/src/zene_file.rs:159; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| rack.add_chain | sends | equivalent | rune/app/src/devices_ui.rs:202; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| rack.get_state | sends | equivalent | rune/app/src/devices_ui.rs:31; rune/app/src/devices_ui.rs:194; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| rack.macro_remove | sends | equivalent | rune/app/src/devices_ui.rs:212; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| rack.set_selected | sends | equivalent | rune/app/src/devices_ui.rs:197; rune/app/src/devices_ui.rs:200; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | record.get_state | sends | equivalent | rune/app/src/zene_record.rs:290; rune/app/src/zene_record.rs:323; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.input_get_state | sends | equivalent | rune/app/src/zene_record.rs:289; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.input_set | sends | equivalent | rune/app/src/zene_record.rs:420; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
@@ -428,6 +477,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | record.recovery_place | sends | equivalent | rune/app/src/zene_record.rs:424; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.remaining | sends | equivalent | rune/app/src/zene_record.rs:326; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | render.render | sends | equivalent | rune/app/src/export.rs:244; rune/link/src/export.rs:328; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
+| routing.matrix | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:94; test:real_engine_desk_routing_groups_and_device_tools; test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows |
 | sample.peaks | sends | equivalent | rune/app/src/zene_library.rs:231; rune/app/src/zene_record.rs:803; test:real_engine_browser_and_arrangement_composition_flow |
 | task.cancel | sends | equivalent | rune/link/src/export.rs:260; test:real_engine_render_export_workflow; test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file |
 | task.list | sends | equivalent | rune/link/src/export.rs:267; test:real_engine_render_export_workflow; test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file |
@@ -445,11 +495,18 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | transport.audition_start | sends | equivalent | rune/app/src/zene_audition.rs:22; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.audition_stop | sends | equivalent | rune/app/src/zene_audition.rs:23; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.get_state | sends | equivalent | rune/app/src/zene_record.rs:309; rune/app/src/zene_telemetry.rs:114; test:real_engine_transport_loop_meters_and_offline_render |
-| transport.loop_get | sends | equivalent | rune/app/src/main.rs:214; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render |
+| transport.loop_get | sends | equivalent | rune/app/src/main.rs:226; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.loop_set | sends | equivalent | rune/link/src/store/change.rs:133; rune/link/src/store/change.rs:285; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.play | sends | equivalent | rune/app/src/zene_transport.rs:43; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.record | sends | equivalent | rune/app/src/zene_record.rs:761; test:real_engine_transport_loop_meters_and_offline_render |
-| transport.seek | sends | equivalent | rune/app/src/zene_journal.rs:283; rune/app/src/zene_transport.rs:45; test:real_engine_transport_loop_meters_and_offline_render |
+| transport.seek | sends | equivalent | rune/app/src/zene_journal.rs:287; rune/app/src/zene_transport.rs:45; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.set_metronome | sends | equivalent | rune/app/src/zene_transport.rs:46; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.set_tempo | sends | equivalent | rune/link/src/store/change.rs:132; rune/link/src/store/change.rs:284; test:real_engine_transport_loop_meters_and_offline_render |
 | transport.stop | sends | equivalent | rune/app/src/zene_transport.rs:44; test:real_engine_transport_loop_meters_and_offline_render |
+| vca.assign | sends | equivalent | rune/app/src/desk_ui.rs:305; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.list | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:286; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.remove | sends | equivalent | rune/app/src/desk_ui.rs:298; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_gain | sends | equivalent | rune/app/src/desk_edit.rs:34; rune/app/src/desk_ui.rs:293; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_mute | sends | equivalent | rune/app/src/desk_ui.rs:296; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_solo | sends | equivalent | rune/app/src/desk_ui.rs:297; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.unassign | sends | equivalent | rune/app/src/desk_ui.rs:303; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |

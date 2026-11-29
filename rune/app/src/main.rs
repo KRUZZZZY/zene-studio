@@ -283,6 +283,8 @@ fn settle(app: &mut App, limit: std::time::Duration) {
     let mut quiet = 0;
     while t0.elapsed() < limit && quiet < 5 {
         let now = t0.elapsed().as_secs_f64();
+        let wants = crate::desk_ui::wants(app);
+        app.engine.desk_want(&wants);
         app.engine.advance(now, &app.project);
         app.follow_link();
         if app.lib_on() && app.search.text != app.lib_filter.text {
