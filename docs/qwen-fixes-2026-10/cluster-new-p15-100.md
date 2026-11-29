@@ -111,45 +111,68 @@ helpers until `bash tests/file-length-gate.sh --check` reported PASS at 500 code
 
 ## Self-check
 
-1. **The regression test fails without the product change and passes with it.** Reversed:
-   `test-10.log` EXIT=8, `FAIL! : ... 'payload.size() <= PeerReceiveBytes' returned FALSE.
-   (the announcement is 4331 bytes, ...)`. Restored: `test-11.log` EXIT=0. The same slot is the
-   only failure in the pre-fix run `test-3.log` (17 passed, 1 failed, 1 skipped) and passes in
-   `test-9.log`/`test-11.log`.
-2. **Deterministic.** No sleeps, threads, sockets or clocks. The slot sets a fixed session
-   tempo (`setSessionTempo(120.0)`), stamps the packet with a fixed send time
-   (`buildPacket(1000000)` in `announcementFrom`), truncates the payload with
-   `QByteArray::left(2048)` - the same cut `recv()` performs - and decodes synchronously. The
-   transport is not started, so no timer or notifier can interleave.
-3. **Cause and completeness.** Every path that writes the label: the public setter
-   (`src/core/LinkSync.cpp:251`) and the constructor's default (`:173`) now share
-   `boundedInstanceName`. The model's own producer `buildPacket` (`src/core/LinkSyncWire.cpp:160`)
-   reads only `m_name`, so no other field of this instance can carry a caller-supplied string
-   into the packet; the codec stays a pure projection and still round-trips a longer name that
-   a hand-built `LinkPeerPacket` carries (unchanged behaviour). The receiver's limit and the
-   publisher's budget are now the same constant, used by both `drain()` and `measureLoopback`
-   (`src/core/LinkUdpTransport.cpp:87, 268, 332`).
-4. **No collateral damage.** A name of 12 characters is carried verbatim (asserted). Nothing is
-   persisted: `m_name` is not part of any project, config or undo record (no serialiser reads
-   it), so saved data and old projects load exactly as before. No command was added or changed,
-   no undo step moved, no audio-thread code touched. The bound is a truncation, not a refusal,
-   and it has no in-tree caller that could legitimately exceed it.
-5. **Not ALREADY-FIXED or FALSE-POSITIVE.** The base code is quoted above
-   (`include/LinkSync.h:241` unbounded setter, 2048-byte receive buffer) and the reversed-fix run
-   shows the same slot failing at 4331 bytes, so the defect exists on this branch.
-6. **Registration and gates.** All four changed files were already registered in
-   `tests/fork-sources.txt` (`include/LinkSync.h`, `src/core/LinkSync.cpp`,
-   `src/core/LinkUdpTransport.cpp`, `tests/src/core/ControlLinkCommandsTest.cpp`), so no list
-   entry was added; no new product file exists. `feature_check.py` reports `RESULT: PASS` with
-   `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`,
-   `no-tautology`, `doc-figures`, `complexity` and `file-length` all PASS (`gates-2.log`,
-   exit 0).
-7. **Realtime, undo, commands.** Nothing new on the audio thread (all of this is UI-thread code
-   in `LinkSync.cpp`/`LinkUdpTransport.cpp`); no allocation, lock or log was added to any
-   process path. Undo is untouched. No control command was added, so the
-   `ControlCommandsSnapshot` canary is unchanged.
-8. **File-length.** `tests/src/core/ControlLinkCommandsTest.cpp` is at exactly 500 code lines
-   (`bash tests/file-length-gate.sh --check` prints PASS); the limit is "over 500 fails".
+Answers to the pre-submit ASK items (`logs/submit-1.log`), in their order.
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+   Same binary target, same command, only `fix.patch` reversed and restored:
+   - reverted: `git apply -R .../fix.patch` (exit 0) -> `cmake --build build --target
+     ControlLinkCommandsTest -j4` (`build-8.log`, exit 0) -> `ctest -R
+     '^ControlLinkCommandsTest$' --output-on-failure` = **EXIT 8** (`test-10.log`), `FAIL! :
+     ControlLinkCommandsTest::longInstanceNameStillAnnouncesReadablePacket() 'payload.size() <=
+     PeerReceiveBytes' returned FALSE. (the announcement is 4331 bytes, so a peer's 2048-byte
+     receive buffer truncates it into unparseable JSON)`;
+   - restored: `git apply .../fix.patch` (exit 0) -> build (`build-9.log`, exit 0) -> same ctest =
+     **EXIT 0** (`test-11.log`).
+   The independent first RED run, product code untouched and only the test added, is
+   `test-3.log` EXIT=8 ("the announcement is 4327 bytes").
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** The seam is the model's
+   own codec: the slot calls `setSessionTempo(120.0)` (a fixed value, no Song read), stamps the
+   packet with an injected send time (`LinkSyncEngine::buildPacket(1000000)` inside
+   `announcementFrom`, `tests/src/core/ControlLinkCommandsTest.cpp:156`), cuts the payload with
+   `QByteArray::left(PeerReceiveBytes)` - exactly what `recv()` does with its buffer - and decodes
+   synchronously. The transport is never started (no `setEnabled`), so no timer, socket notifier
+   or service tick can interleave; `announcedName` (`:163`) is the same decode with the injected
+   cut. Nothing reads the clock.
+3. **The fix is at the cause and complete: every caller and sibling checked, and consistent.**
+   Writers of `m_name`: the public setter (`src/core/LinkSync.cpp:251-254`) and the constructor's
+   default (`:173`) - both now go through `boundedInstanceName` (`:83-100`), and no other code
+   assigns `m_name` (`grep setInstanceName`/`instanceName` returns only the header declaration,
+   the report projection `src/core/LinkSyncWire.cpp:187` and the command projection
+   `src/core/ControlCommandsLink.cpp:136`). Readers of the label: `buildPacket`
+   (`src/core/LinkSyncWire.cpp:160`) feeds only `m_name`, so no other field of this instance can
+   carry a caller-supplied string into the packet. The receiver's limit and the model's budget are
+   one constant: `link::MaxDatagramBytes` (`include/LinkSync.h:115`) is used for both socket
+   buffers (`src/core/LinkUdpTransport.cpp:87, 268, 332`). The codec stays a pure projection, so a
+   hand-built `LinkPeerPacket` with a long name still round-trips exactly as before (no behaviour
+   change for non-model producers). The header declaration and its definition changed together.
+4. **No collateral damage: old projects and saved data load as before, and the limit does not hit
+   a legitimate caller.** `m_name` is not serialised anywhere - `LinkSyncEngine` has no
+   save/load path and no project, config or undo record reads it - so loading is untouched, and
+   the project format is unchanged. The bound is a truncation at the model's own entry point, not
+   a refusal: a name of 12 characters is carried verbatim (asserted in the slot), and the only
+   in-tree writers are the constructor's `<host>#<pid>` (~30 characters) and this public API,
+   which had no caller before the change. A host name longer than 64 characters is now cut to 64
+   in the label only; nothing else about the instance changes.
+5. **ALREADY-FIXED or FALSE-POSITIVE evidence: not applicable, the verdict is FIXED.** For
+   completeness, the base code that made it real is quoted above: the unbounded setter
+   (`include/LinkSync.h:241` on base `34b5e30a2`), the 2048-byte receive buffer
+   (`src/core/LinkUdpTransport.cpp:84`) and `::recv` into it (`:332`), and the reversed-fix run
+   `test-10.log` shows the same slot failing at 4331 bytes on that code.
+
+Two further checks the same procedure requires:
+
+6. **Registration and gates.** All four changed files were already in `tests/fork-sources.txt`
+   (`include/LinkSync.h`, `src/core/LinkSync.cpp`, `src/core/LinkUdpTransport.cpp`,
+   `tests/src/core/ControlLinkCommandsTest.cpp`); no new product file exists, so no list entry was
+   added. `python3 .../feature_check.py <worktree>` prints `RESULT: PASS` with all eight rows PASS
+   (`gates-3.log`, exit 0; the earlier `gates-1.log` exit 1 was my own test file at 511 code lines,
+   fixed by compacting the test, not by touching the gate or its baseline).
+7. **Realtime, undo, commands.** All changed code is UI-thread (`include/LinkSync.h` states the
+   facade and the fallback transport are UI-thread only): no allocation, lock, wait or log was
+   added to any process, render or play-handle path. Undo is untouched (no new step, no coalescing
+   change). No control command was added, so the `ControlCommandsSnapshot` canary is unchanged.
+   `tests/src/core/ControlLinkCommandsTest.cpp` sits at exactly 500 code lines, which the
+   file-length gate accepts ("over 500" fails).
 
 ## Other findings
 
