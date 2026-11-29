@@ -53,6 +53,7 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -70,6 +71,7 @@
 #include "CommandForm.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "DesignTokens.h"
 #include "DevicePanel.h"
 #include "DevicePicker.h"
 #include "Effect.h"
@@ -152,15 +154,36 @@ bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 	return true;
 }
 
-ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+//! The notes section's field captioned @a caption (its Key, Start, Length or Velocity), the one shown now.
+ReadoutField* notesField(InspectorPanel& inspector, const QString& caption)
 {
 	for (ReadoutField* candidate : inspector.findChildren<ReadoutField*>())
 	{
-		if (candidate->caption() == QStringLiteral("Length")
-			&& candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
+		if (candidate->caption() == caption && candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
 			&& candidate->isVisibleTo(&inspector)) { return candidate; }
 	}
 	return nullptr;
+}
+
+ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+{
+	return notesField(inspector, QStringLiteral("Length"));
+}
+
+//! Empty when @a field paints its value elided to the room it has - the same field bound to the elided text
+//! renders the same pixels; before the fix it painted the whole value, cut off at the field's edge. Otherwise
+//! what the field does wrong (gui-1129).
+QString whyNotElided(ReadoutField* field)
+{
+	const int room = field->rect().adjusted(tokens::space::md, tokens::space::xs, -tokens::space::md,
+		-tokens::space::xs).width();
+	const QString full = field->valueText();
+	const QString elided = QFontMetrics(tokens::font(tokens::TextRole::Display)).elidedText(full, Qt::ElideRight, room);
+	if (elided == full) { return QStringLiteral("\"%1\" fits in %2 px; the panel is not narrow enough").arg(full).arg(room); }
+	const QImage cut = field->grab().toImage();
+	field->bindText([elided] { return elided; });
+	if (cut == field->grab().toImage()) { return QString(); }
+	return QStringLiteral("\"%1\" is cut off instead of elided to \"%2\" in %3 px").arg(full, elided).arg(room);
 }
 
 bool typeReadout(ReadoutField* field, const QString& text)
@@ -883,6 +906,32 @@ private slots:
 			const QString evidence = QStringLiteral("shown length: %1; note.edit dispatched: %2")
 				.arg(shownLength).arg(dispatched);
 			QVERIFY2(shownLength == QStringLiteral("out of range") && !dispatched, qPrintable(evidence));
+		}
+	}
+
+	//! gui-1129: a value too long for its readout ends in an ellipsis, never a silent cut - the notes
+	//! fields' "no notes selected" in a panel dragged narrow enough that it does not fit.
+	void theInspectorElidesAValueTooLongForItsField()
+	{
+		auto* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		ClearInspectorTrack cleanup{track};
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		QVERIFY(clip->addNote(Note(TimePos(48), TimePos(0), 60, 100), false) != nullptr);
+		clip->rearrangeAllNotes();  // one note, none of it selected: every field says "no notes selected"
+		InspectorPanel inspector;
+		inspector.resize(tokens::size::inspectorWidth - 60, 900);
+		inspector.show();
+		ShellSelection::instance()->setClip(clip);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+		for (const QString& caption : {QStringLiteral("Key"), QStringLiteral("Start"), QStringLiteral("Length"),
+			QStringLiteral("Velocity")})
+		{
+			ReadoutField* field = notesField(inspector, caption);
+			QVERIFY2(field != nullptr, qPrintable(caption + QStringLiteral(": no notes field")));
+			const QString wrong = whyNotElided(field);
+			QVERIFY2(wrong.isEmpty(), qPrintable(caption + QStringLiteral(": ") + wrong));
 		}
 	}
 
