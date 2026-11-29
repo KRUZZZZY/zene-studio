@@ -12,10 +12,10 @@ attached and the restored note disagreed with its element.
   `else`. `m_detuning` is only ever non-null after `createDetuning()` or a copy
   (`src/core/Note.cpp:199,224,260`; `include/Note.h:403,405`), and `InlineAutomation::loadSettings`
   does nothing when the `<automationclip><detuning>` child is absent
-  (`src/core/InlineAutomation.cpp:44-58`). A curve is written only when it has points
+  (`src/core/InlineAutomation.cpp:47-60`). A curve is written only when it has points
   (`src/core/InlineAutomation.cpp:33-41`, called from `src/core/Note.cpp:657-660`), so an element
   saved before the curve has no children at all - and loading it left the live curve in place.
-- **`restoreState()` is `loadSettings()`.** `src/core/SerializingObject.cpp:69-77` (public API);
+- **`restoreState()` is `loadSettings()`.** `src/core/SerializingObject.cpp:70-77` (public API);
   the repo's own note-curve test uses exactly that pair as the model of a note-state restore
   (`tests/src/core/NoteCurvesAcrossTest.cpp:133-136`).
 - **The intended contract is reset-on-absence, stated in this repo's code.**
@@ -28,7 +28,7 @@ attached and the restored note disagreed with its element.
   (`src/core/AutomationClip.cpp:1267-1281`, `clearObjects()`/`clear()`), `ChordTrack::loadSettings`
   (`tests/src/core/ChordTrackTest.cpp:329-345`, `loadSettingsClearsFirst`).
 - **Which callers are affected, and which are not.** Project load is *not* affected: every live
-  loader constructs a fresh `Note` per element (`src/tracks/MidiClip.cpp:517-527` clears the note
+  loader constructs a fresh `Note` per element (`src/tracks/MidiClip.cpp:526-535` clears the note
   list then `new Note` + `restoreState`; `src/gui/editors/PianoRoll.cpp:646-648` ghost notes;
   `src/gui/editors/PianoRoll.cpp:4931-4934` paste). The disagreement was reachable through the
   public `Note::restoreState` state-load contract - the same element-restore the repo uses to model
@@ -123,6 +123,8 @@ feature-check kads-new-p20-92 (base 34b5e30a2, 3 changed files; logs in .../logs
 RESULT: PASS
 ```
 
+Re-run after this report was committed (`gates-2.log`, 4 changed files): `RESULT: PASS`, unpiped `EXIT=0`, same eight PASS rows.
+
 `gates/complexity.log` says `complexity-gate: lizard is not installed — run: pip install lizard`,
 so the CCN ratchet could not measure in this environment: it reported no new item and the row
 passed, which is what this gate's output allows, but it is not a positive CCN measurement. The only
@@ -180,5 +182,5 @@ new function is the test itself (no branches), and the product change adds an `e
   curve. That is the codebase's existing definition of "carries detuning info" and is outside this
   finding's scope, so it was left alone; a stricter predicate would change behaviour for elements
   with unrelated children.
-- `Note::parameterCurve()` (`src/core/Note.cpp:797-808`) falls through to `return nullptr` for the
+- `Note::parameterCurve()` (`src/core/Note.cpp:797-809`) falls through to `return nullptr` for the
   detuning case with no curve; harmless, not touched.
