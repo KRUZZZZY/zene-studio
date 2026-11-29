@@ -31,39 +31,60 @@ header declaration is unchanged (`include/Song.h:485`), so no other target neede
 file, runs one `sendPostedEvents()` (what the event loop does before the next click) and asserts the project is not modified.
 No timing or sleeps: queued delivery is driven explicitly. It uses only API present on the base, so the red run builds.
 
-## Commands (from the logs in the log folder)
+## Commands
+
+Round 1 logs (`...r1/logs`): RED build 0 / ctest 8, GREEN build 0 / ctest 0, 4b revert build 0 / ctest 8, reapply build 0 / ctest 0,
+`feature_check.py` EXIT 0 (RESULT: PASS, 8 gates). Round 2 re-ran the whole proof in a fresh log folder (`...r2/logs`), one step at
+a time, with the product code unchanged since commit `63309b0f43`:
 
 | Step | Command | EXIT |
 |---|---|---|
-| RED build | `cmake --build build --target ProjectOpenIntegrityTest -j4 > logs/build-1.log` | 0 |
-| RED test | `cd build/tests && ctest -R ProjectOpenIntegrityTest --output-on-failure > logs/test-1.log` | 8 (`newProjectFromTemplateIsNotModifiedAfterDeferredWork`: `'!song->isModified()' returned FALSE`, line 512; 10 passed, 1 failed) |
-| GREEN build | same target, `logs/build-2.log` | 0 |
-| GREEN test | same ctest, `logs/test-2.log` | 0 |
-| 4b revert | `git diff -- src/core/Song.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b build / test without fix | `logs/build-3.log` / `logs/test-3.log` | 0 / 8 (same single failure) |
-| 4b reapply | `git apply logs/fix.patch` | 0 |
-| 4b build / test with fix | `logs/build-4.log` / `logs/test-4.log` | 0 / 0 (`100% tests passed`) |
-| Gates | `python3 .../feature_check.py <worktree> > logs/gates-1.log` | 0, RESULT: PASS (all 8 gates) |
+| fixed build | `cmake --build build --target ProjectOpenIntegrityTest -j4 > logs/build-1.log` | 0 |
+| fixed test | `cd build/tests && ctest -R ProjectOpenIntegrityTest --output-on-failure > logs/test-1.log` | 0 |
+| revert | `git diff 34b5e30a24 HEAD -- src/core/Song.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 (patch 21 lines) |
+| reversed build | same target, `logs/build-2.log` | 0 |
+| reversed test | same ctest, `logs/test-2.log` | 8: only `newProjectFromTemplateIsNotModifiedAfterDeferredWork` fails, `'!song->isModified()' returned FALSE` at `ProjectOpenIntegrityTest.cpp:512` (10 passed, 1 failed) |
+| reapply | `git apply logs/fix.patch` | 0 |
+| fixed again build / test | `logs/build-3.log` / `logs/test-3.log` | 0 / 0 (`100% tests passed`) |
 
-Note: in step 4b the delegate started the revert-run build and ctest in parallel; the failing test shows the unfixed binary
-was the one tested, and build-4/test-4 timestamps show the rebuilt binary ran for the final pass (binary mtime 04:36:34, test 04:36:36).
+`git status --short` and `git diff --stat` were empty after the reapply.
 
 ## State sequence (Song.cpp changed)
 
-1. `clearProject()`: not modified. 2. `createNewProjectFromTemplate(template)` returns: `loadProject` has reset the flag, a queued
-`setModified()` is pending. 3. `sendPostedEvents()` delivers it: before the fix `isModified()` is true, after the fix it is false
-(the function drained it and reset the flag). 4. `projectFileName()` is empty (template cannot be overwritten).
+The test (`newProjectFromTemplateIsNotModifiedAfterDeferredWork`) drives these states. The two runs differ only at the step marked.
+
+Both runs:
+1. `clearProject()` and `setLoadOnLaunch(false)`: the project is not modified.
+2. A queued connection from `projectFileNameChanged` to `setModified()` is registered, then
+   `createNewProjectFromTemplate(template)` is called (`ProjectOpenIntegrityTest.cpp:507`). Each `projectFileNameChanged` emission
+   (the load setting the template's name at `Song.cpp:2078`, and the function's own clear) queues one `setModified()` call.
+
+Fixed run (ctest 0):
+3. Inside `createNewProjectFromTemplate`, `sendPostedEvents()` delivers the queued `setModified()` calls (`sendPostedEvents()` at `Song.cpp:2013`) and `setModified(false)`
+   then clears the flag. The function returns with nothing pending.
+4. The test's own `sendPostedEvents()` (line 511) therefore delivers nothing, and `isModified()` is false at line 512.
+
+Reversed run (ctest 8):
+3. `createNewProjectFromTemplate` returns with the queued `setModified()` calls still pending.
+4. The test's `sendPostedEvents()` (line 511) delivers them, `isModified()` is true, and the assertion at line 512 fails.
 
 ## Self-check
 
-- Test fails without the fix, passes with it: test-3.log EXIT 8 vs test-4.log EXIT 0.
-- No skips added; the new test function is small (CCN 1); complexity gate PASS.
-- No control command added; no audio-thread code touched.
-- `tests/upstream-modifications.txt` already lists `src/core/Song.cpp`; the registration gate passed.
-- Not verified: the GUI flow itself (Ctrl+N then Ctrl+O prompt); no GUI harness was run. The core test models the deferred event.
+- Test fails without the fix, passes with it: round 2 `test-2.log` EXIT 8 (reversed) vs `test-1.log` / `test-3.log` EXIT 0 (fixed).
+  The test uses only API present on the base, so the reversed build succeeds (build-2.log EXIT 0) and the failure is the behaviour assertion.
+- Deterministic: the seam is a `Qt::QueuedConnection` on `Song::projectFileNameChanged` and explicit `QCoreApplication::sendPostedEvents()`
+  calls; no timers, sleeps or wall-clock values.
+- Fix at the cause, callers and siblings: `createNewProjectFromTemplate` is called only from `createNewProject()` (`Song.cpp:1936,1944`);
+  the built-in-default sibling path already drains and resets (`Song.cpp:1986-1988`); the header is unchanged.
+- No collateral damage: `loadProject` and the save format are untouched, so old projects load as before. A refused load returns early
+  (`m_loadRefusal` non-empty) so the previous project's unsaved edits keep their marker. No limit or check was added that other callers could hit.
+- Not an ALREADY-FIXED/FALSE-POSITIVE verdict: the evidence for REAL is the red run above.
+- No skips added; the new test function is small; complexity gate PASS. No control command added; no audio-thread code touched.
+- Not verified: the GUI shortcut flow (Ctrl+N then Ctrl+O prompt). No GUI harness was run; the test injects a queued `setModified()` to model the deferred UI work.
+- The untracked `Testing/` directory the review mentioned is not present in this worktree (`git status --short` is empty).
 
-Delegation: Haiku ran the RED build+test and the GREEN / revert / reapply build+test sequence (two starts); I wrote the test,
-fix, report and read the logs.
+Delegation: Haiku ran the round 2 fixed / reversed / fixed build+test sequence (one start; round 1 used two); I rewrote the test-sequence
+description, the report and the manifest, and read the logs.
 
 ## Other findings
 
