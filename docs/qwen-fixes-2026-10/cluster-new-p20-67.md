@@ -80,6 +80,8 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p20-67.r1/logs`
 | frame-count read of the three output directories (`python3`) `> …/logs/measure-3-cli-frames.log 2>&1` | 0 |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-1.log 2>&1` | 0 |
 | `git checkout -- tests/src/core/StemExportTest.cpp` (revert the measurement case) | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-2.log 2>&1` (after the report commit) | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-67 > …/logs/submit-check-1.log 2>&1` | 0 |
 
 There is no `fix.patch` red/green pair: no product file changed, so there is nothing to reverse
 (`git diff -- src/ include/` is empty).
@@ -88,8 +90,9 @@ There is no `fix.patch` red/green pair: no product file changed, so there is not
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
   Not applicable and deliberately so: the verdict is FALSE-POSITIVE, no product file is touched
-  (`git status --porcelain` is empty before the report commit; the report commit changes one
-  `.md`). Adding a test that passes without any change would prove nothing, and the brief's own
+  (`git status --porcelain` is empty before the report commit, and the commits on this branch
+  change this one report `.md` and nothing else: `git diff --name-only 34b5e30a2..HEAD` lists
+  `docs/qwen-fixes-2026-10/cluster-new-p20-67.md`). Adding a test that passes without any change would prove nothing, and the brief's own
   rule ("a test that passes without the fix is a wrong test") forbids shipping it. The claim is
   instead disproved by the code path above and by the measured frames (`measure-3-cli-frames.log`).
 - **The test is deterministic: no wall-clock timing, sleeps or races.**
