@@ -134,7 +134,13 @@ void Timeline::loadSettings(const QDomElement& element)
 		static_cast<TimePos>(element.attribute("lp1pos").toInt())
 	);
 	setLoopEnabled(static_cast<bool>(element.attribute("lpstate").toInt()));
-	setStopBehaviour(static_cast<StopBehaviour>(element.attribute("stopbehaviour", "1").toInt()));
+	// gui-1129: a <timeline> that stores no stop behaviour - the shipped factory template a new
+	// project is loaded from, a user template written before the attribute existed, and every
+	// project older than it - takes the timeline's own default, the same one a fresh Song starts
+	// with. A value a save wrote is honoured exactly as before, so a project saved with
+	// BackToStart still rewinds.
+	setStopBehaviour(static_cast<StopBehaviour>(element.attribute("stopbehaviour",
+		QString::number(static_cast<int>(DefaultStopBehaviour))).toInt()));
 	// RESET ON ABSENCE. The punch attributes are written only for a non-default
 	// region, so a restore of a checkpoint that predates the first punch call
 	// carries no punch attribute at all - and without this clear the region
