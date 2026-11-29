@@ -13,6 +13,10 @@
  *    of that claim is measured by the rt-safety sweep, which now declares
  *    VestigeInstrument::handleMidiEvent and VestigeInstrument::processImpl
  *    (tests/rt-safety-scope.txt).
+ *  - MIDI that is pending while no plug-in is loaded, or for a plug-in that is
+ *    being closed, is discarded and never reaches the plug-in that is loaded
+ *    next (cluster new-p15-232): processImpl() without a plug-in and
+ *    closePlugin() both have to empty the hand-off queue and the overflow cuts.
  *
  * The plug-in's own sources are compiled into this test (the SlicerT and Vibed
  * tests' shape), so the code under test is the shipping one, and the button is
@@ -241,6 +245,39 @@ private slots:
 		QVERIFY(cut.due);
 	}
 
+	//! A note that arrives while no plug-in is loaded must not wait for the next plug-in: the period that
+	//! finds no plug-in discards it.
+	void aNoteQueuedWithoutAPluginIsDiscarded()
+	{
+		static_cast<void>(drain());
+		QVERIFY(m_instrument->m_plugin == nullptr);
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 2, 61, 100), TimePos(0)));
+		QVERIFY2(m_instrument->m_midiHandoff.enqueued() > m_instrument->m_midiHandoff.consumed(),
+			"the note was not queued");
+
+		processOnePeriod();
+
+		const auto delivered = drain();
+		QVERIFY2(delivered.events.empty() && delivered.cuts.empty(),
+			"a note queued while no plug-in is loaded is kept for the next plug-in");
+	}
+
+	//! Closing a plug-in drops what is still pending for it: queued notes and the cuts of an overflowed queue.
+	void closingThePluginDiscardsPendingMidi()
+	{
+		static_cast<void>(drain());
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 4, 62, 100), TimePos(0)));
+		overflowTheQueueOnChannel(7);
+
+		m_instrument->closePlugin();
+
+		const auto delivered = drain();
+		QVERIFY2(delivered.events.empty() && delivered.cuts.empty(),
+			"pending MIDI of a closed plug-in reaches its replacement");
+	}
+
 private:
 	//! Presses the instrument view's "Turn off all notes" button.
 	void clickTurnOffAllNotes()
@@ -294,6 +331,25 @@ private:
 			result[static_cast<std::size_t>(channel)].allNotesOff = true;
 		}
 		return result;
+	}
+
+	//! One processed period of the instrument; processImpl() ignores the buffers.
+	void processOnePeriod()
+	{
+		const PlanarBufferView<const float> in{nullptr, ch_cnt_t{0}, f_cnt_t{0}};
+		const PlanarBufferView<float> out{nullptr, ch_cnt_t{0}, f_cnt_t{0}};
+		static_cast<void>(m_instrument->processImpl(in, out));
+	}
+
+	//! Queues one more note-on than the queue holds, so the last one is refused and its channel is recorded.
+	void overflowTheQueueOnChannel(int channel)
+	{
+		const auto capacity = m_instrument->m_midiHandoff.capacity();
+		for (std::size_t i = 0; i <= capacity; ++i)
+		{
+			m_instrument->handleMidiEvent(
+				MidiEvent(MidiNoteOn, static_cast<int8_t>(channel), 40, 100), TimePos(0));
+		}
 	}
 
 	//! The events the plug-in receives in one period, drained the way

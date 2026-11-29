@@ -115,6 +115,8 @@ private:
 	void processUnlock() override;
 
 	void closePlugin();
+	//! Drops the queued MIDI and the cuts owed for refused events. The caller holds m_pluginMutex.
+	void discardPendingMidi();
 
 
 	VstPlugin * m_plugin;

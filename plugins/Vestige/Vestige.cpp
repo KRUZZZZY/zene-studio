@@ -360,6 +360,8 @@ void VestigeInstrument::loadFile( const QString & _file )
 	}
 
 	m_pluginMutex.lock();
+	// MIDI queued while no plug-in was loaded is not for the new one.
+	discardPendingMidi();
 	m_plugin = new VstInstrumentPlugin( m_pluginDLL, audioPorts().controller() );
 	if( m_plugin->failed() )
 	{
@@ -397,6 +399,8 @@ auto VestigeInstrument::processImpl(PlanarBufferView<const float> in, PlanarBuff
 {
 	if (!m_plugin)
 	{
+		// Nothing owns the queued MIDI: it is dropped, so it never reaches the next plug-in that is loaded.
+		discardPendingMidi();
 		return ProcessStatus::Continue;
 	}
 
@@ -507,7 +511,21 @@ void VestigeInstrument::closePlugin( void )
 	m_pluginMutex.lock();
 	delete m_plugin;
 	m_plugin = nullptr;
+	// What is still pending was meant for the closed plug-in; its replacement must not receive it.
+	discardPendingMidi();
 	m_pluginMutex.unlock();
+}
+
+
+
+
+void VestigeInstrument::discardPendingMidi()
+{
+	// The caller holds m_pluginMutex, which makes it the queue's single consumer (processImpl() drains it under
+	// processLock()). Realtime: a bounded drain with no allocation, lock or logging.
+	drainMidi(m_midiHandoff, m_midiOverflow, m_midiHandoff.capacity(),
+		[](const HandoffMidiEvent&) -> bool { return true; },
+		[](int) -> bool { return true; });
 }
 
 
