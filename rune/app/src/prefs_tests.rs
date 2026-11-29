@@ -319,6 +319,49 @@ mod unix {
         names_ok(&r, "settings page (engine)");
     }
 
+    /// The status bar's indicators: a take being recorded (REC) and a workflow being recorded,
+    /// which goes out when another client stops the recording, with the Workflows panel hidden.
+    #[test]
+    fn the_status_bar_shows_a_take_and_a_workflow_being_recorded() {
+        use std::time::{Duration, Instant};
+        use zene_link::fake::record::InputSim;
+        let mut p = FProject::with_tracks(&["Keys".to_string()], 120);
+        p.add_track("sample", "Vox");
+        p.modified = false;
+        let mut r = Rig::new(p);
+        r.run(Command::ShowRecord);
+        r.settle();
+        let wait = |r: &mut Rig, what: &str, f: &dyn Fn(&Rig) -> bool| {
+            let t0 = Instant::now();
+            while !f(r) {
+                assert!(t0.elapsed() < Duration::from_secs(10), "timed out waiting for {what}; status {}", r.rt.state.status);
+                r.frames(1);
+            }
+        };
+        r.fe.recorder(|x| x.input = InputSim { capable: false, open: false, reason: String::new(), delivering: true });
+        r.run(Command::Record(crate::record_model::RecordOp::Pair(0, 1)));
+        r.settle();
+        let vox = r.track("Vox").id;
+        r.click(&format!("arm-{vox}"), false);
+        wait(&mut r, "Vox armed", &|r| r.rt.state.engine.recording().is_some_and(|v| v.armed_track(vox).is_some()));
+        assert!(r.rt.find("status-rec").is_none());
+        r.run(Command::Record(crate::record_model::RecordOp::Record { at: 0 }));
+        wait(&mut r, "REC", &|r| r.rt.find("status-rec").is_some());
+        r.run(Command::Record(crate::record_model::RecordOp::Record { at: 0 }));
+        wait(&mut r, "REC out", &|r| r.rt.find("status-rec").is_none());
+        // A workflow recorded from the Workflows panel; the panel hidden; another client stops it.
+        r.run(Command::Surface(crate::surface_ui::SurfaceCmd::Show(crate::state::DockTab::Workflows)));
+        r.settle();
+        r.run(Command::Surface(crate::surface_ui::SurfaceCmd::Action("workflow.record_start".into(), json!({"name": "Rough mix"}), "Record".into())));
+        wait(&mut r, "the workflow indicator", &|r| r.rt.find("status-workflow-rec").is_some());
+        r.run(Command::ShowMixer);
+        r.settle();
+        assert!(r.rt.find("status-workflow-rec").is_some(), "it stays with the panel hidden");
+        r.fe.apply("workflow.record_stop", json!({})).unwrap();
+        wait(&mut r, "the workflow indicator out", &|r| r.rt.find("status-workflow-rec").is_none());
+        names_ok(&r, "status indicators");
+    }
+
     fn names_ok(r: &Rig, stage: &str) {
         let v = crate::a11y_tests::violations(&r.rt, stage);
         assert!(v.is_empty(), "{v:#?}");
@@ -379,4 +422,40 @@ mod unix {
         assert_eq!(r.rt.state.prefs.open, None, "the window closes to show the command's form");
         assert!(r.fe.requests().iter().any(|q| q["cmd"] == "control.commands_list"), "a command answer opens its form (the catalogue)");
     }
+}
+
+/// Q050-516's open keyboard items: Enter presses a focused button; Shift+arrows step a focused
+/// fader by 0.1 dB and a pan by 1 (plain arrows stay 1 dB and 5).
+#[test]
+fn enter_presses_a_focused_button_and_shift_arrows_are_fine_steps_on_faders_and_pans() {
+    let mut rt = demo();
+    let tempo = rt.state.project.tempo;
+    rt.update(|_, tx| tx.focus("tempo-up", true));
+    frames(&mut rt, 2);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    frames(&mut rt, 3);
+    assert!(rt.state.project.tempo > tempo, "Enter pressed the focused Tempo up button");
+    rt.update(|s, _| {
+        s.show_dock = true;
+        s.dock_tab = crate::state::DockTab::Mixer;
+    });
+    frames(&mut rt, 3);
+    let id = rt.state.project.tracks.iter().find(|t| t.kind == crate::model::TrackKind::Instrument).map(|t| t.id).unwrap();
+    let db = rt.state.project.track(id).unwrap().volume_db;
+    rt.update(move |_, tx| tx.focus(format!("fader-{id}"), true));
+    frames(&mut rt, 2);
+    rt.key(KeyEvent { key: Key::Up, mods: Mods { shift: true, ..Mods::default() } });
+    frames(&mut rt, 2);
+    let fine = rt.state.project.track(id).unwrap().volume_db;
+    assert!((fine - db - 0.1).abs() < 1e-3, "Shift+Up: 0.1 dB ({db} -> {fine})");
+    rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+    frames(&mut rt, 2);
+    assert!((rt.state.project.track(id).unwrap().volume_db - fine - 1.0).abs() < 1e-3, "Up: still 1 dB");
+    let pan = rt.state.project.track(id).unwrap().pan;
+    rt.update(move |_, tx| tx.focus(format!("pan-{id}"), true));
+    frames(&mut rt, 2);
+    rt.key(KeyEvent { key: Key::Left, mods: Mods { shift: true, ..Mods::default() } });
+    frames(&mut rt, 2);
+    assert!((rt.state.project.track(id).unwrap().pan - (pan - 0.01)).abs() < 1e-4, "Shift+Left: one step of 100 on the pan");
+    assert!(rt.state.sel_notes.is_empty(), "the selection was not nudged instead");
 }

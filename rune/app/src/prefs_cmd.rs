@@ -343,7 +343,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         escape(s);
         return true;
     }
-    false
+    crate::access::enter_presses(ev, _tx)
 }
 
 /// Escape (or the modal's own dismiss): cancel the key capture, the clash question or the typing

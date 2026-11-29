@@ -61,7 +61,9 @@ mod harmony;
 mod note_tools;
 mod roll_extras;
 // W6: preferences, devices, Rune's key map, appearance, layouts, accessibility, help.
+mod access;
 mod appearance;
+mod indicators;
 mod keymap;
 mod prefs;
 mod prefs_cmd;
@@ -472,6 +474,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.sync_live();
     // W6: full screen, links and announcements the window's commands asked for.
     changed |= crate::prefs::poll(s, tx);
+    crate::access::frame();
     // S5 proposal: the readouts are live values the accessibility tree does not follow, so speak
     // what changed: the tempo, and where the playhead is when it stops or is moved while stopped.
     let pos = s.engine.snapshot().position;
@@ -598,6 +601,14 @@ thread_local! {
 const ARROW_GROUPS: &[&str] = &["tab-", "chip-", "root-", "tag-", "record-mon-", "color-", "render-format-", "render-range-", "render-preset-", "mi-", "pal-"];
 
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // W6: the Space a Return was sent on as reached the app: no control took it; it never plays.
+    if access::swallow_sent_space(ev) {
+        return true;
+    }
+    // W6: Shift+arrows are a focused fader's or pan's fine steps (Rune hands them to the app).
+    if s.prefs.open.is_none() && s.menu.is_none() && access::fine_step(s, tx.focused(), ev) {
+        return true;
+    }
     if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) && tx.focused().is_some_and(|k| ARROW_GROUPS.iter().any(|p| k.starts_with(p))) {
         return false;
     }
@@ -627,6 +638,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             _ => {}
         }
+        return true;
+    }
+    // W6: Return presses the focused control (it goes on as Space), as on Windows and the web.
+    if s.menu.is_none() && access::enter_presses(ev, tx) {
         return true;
     }
     if s.menu.is_some() {

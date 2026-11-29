@@ -330,6 +330,7 @@ fn status(s: &App, t: &Theme) -> El {
         .child(icon(&icons::INFO, 13.0).color(t.text_faint))
         .child(text(IDLE_HINT).live_text(&s.live.hint).font(T_LABEL).color(t.text_dim).w(560.0).h(16.0))
         .child(row().grow(1.0).min_w(0.0).justify_end().child(label(s.status.clone(), T_LABEL, t.text).key("status").truncate()))
+        .child(crate::indicators::view(s, t))
         .child(engine_chip(s, t))
 }
 
