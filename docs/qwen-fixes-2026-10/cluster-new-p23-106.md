@@ -43,7 +43,7 @@ channel is used by `Mallets.cpp:348`, `Vestige.cpp:369`, `VstEffect.cpp:147`,
   (`gigLoadFailureMessage`, `:95`) from the file's base name plus libgig's reason and
   reports it through `collectErrorForUI` (`:442`).
 - The reason is kept for the view in `GigInstrument::lastLoadFailure()`
-  (`plugins/GigPlayer/GigPlayer.h:435`, member `m_loadFailure` at `:488`).
+  (`plugins/GigPlayer/GigPlayer.h:435`, member `m_loadFailure` at `:489`).
 - UI, both paths of the finding:
   - `GigInstrumentView::updateFilename()` (`plugins/GigPlayer/GigPlayer.cpp:1933-1945`)
     shows "load failed" in the file label and the full reason as its tooltip, instead
