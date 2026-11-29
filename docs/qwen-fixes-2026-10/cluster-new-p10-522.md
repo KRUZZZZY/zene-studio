@@ -246,15 +246,75 @@ newline (`tail -c 1 | od -c` → `\n`). No new product file was added, so
 
 On `bugs/qwen-new-p10-522`, oldest first:
 
-- the fix commit named `cluster new-p10-522` (product fix in `Beats.hpp`, the
-  three regression slots, the registration line, this report)
-- a follow-up report-only commit if `submit_check.py` asks for changes; see
-  `## Self-check`
+- `73bb452fcb` `cluster new-p10-522: make Beats(double) saturate instead of
+  taking llround's unspecified result` - the vendored-header fix, the three
+  regression slots, the `tests/upstream-modifications.txt` line and this report
+  (`git show --stat 73bb452fcb`: 4 files, 399 insertions, 3 deletions; the three
+  deletions are two lines of the test file's own leading comment and the old
+  `llround` line)
+- `cluster new-p10-522: answer submit_check in the report` - this Self-check
+  section and the evidence citations only; no product code
+
 
 ## Self-check
 
-Answers to `submit_check.py` are given below once the check has run; see the
-final section of this file.
+`submit_check.py <worktree> new-p10-522` printed `RESULT: PASS - submit`
+(`logs/submit-check-1.log`, `EXIT=0`) and asked five questions. Answers, in the
+order it asked them:
+
+1. **The regression test fails with the product change reverted and passes with
+   it.** Reverted with `git diff -- src/3rdparty/ableton-link/link/include/ableton/link/Beats.hpp > logs/fix.patch && git apply -R logs/fix.patch`
+   (`EXIT=0`), rebuilt (`build-4-red.log`, `EXIT=0`), ran
+   `cd build/tests && ctest -R AbletonLinkAllocatorTest --output-on-failure -V`
+   -> **`EXIT=8`**, `Totals: 8 passed, 2 failed`, `Actual (microBeatsOf(std::numeric_limits<double>::quiet_NaN())): -9223372036854775808`
+   (`test-red-2.log`). Restored with `git apply logs/fix.patch` (`EXIT=0`),
+   rebuilt (`build-5-green.log`, `EXIT=0`), ran the same ctest -> **`EXIT=0`**,
+   `Totals: 10 passed, 0 failed` (`test-green-2.log`).
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** It
+   constructs `Beats` from literal doubles and compares `microBeats()`; there is
+   no clock, thread, timer, socket, file or `qWait`, and no seam is needed
+   because `Beats(double)` is a pure function of its argument. The inputs are
+   IEEE-754 constants (`NaN`, `+/-inf`, `DBL_MAX`, `DBL_LOWEST`, `1e300`,
+   `+/-9.3e12`, `+/-3.5`, `1e9`, `6e-7`, `4e-7`, `-6e-7`) and every expected value
+   is an exact integer. The two pre-fix runs agree (`test-red-1.log`,
+   `test-red-2.log`: same two slots, same actual values) and the three post-fix
+   runs agree (`test-green-verbose-1.log` and `test-green-2.log`:
+   `Totals: 10 passed, 0 failed`; `test-green-1.log`: `100% tests passed out
+   of 1`).
+3. **The fix is at the cause and complete.** The cause is the unguarded
+   `std::llround` line (`Beats.hpp:36` at base), the only product line removed;
+   the constructor now delegates to a new private helper in the same header and
+   one `#include <limits>` was added there. Every other `Beats` member is
+   untouched. Siblings checked: the `int64_t` constructor (`Beats.hpp:41-44`),
+   `operator-()` / `abs()` (`:50`, `:52`), the arithmetic and comparison
+   operators, and `fromNetworkByteStream` (`:101-107`). Callers checked:
+   `Link.ipp:215`, `:223`, `:232`, `:243`, `:268`, `:275` and Zene's
+   `AbletonLinkSession.cpp:92-93`, `:114`; `Tempo::microsPerBeat()`
+   (`Tempo.hpp:47-50`) is the same shape but is bounded by `clampTempo`
+   (`ClientSessionTimelines.hpp:33-46`) and is a different conversion, so it is
+   reported under Other findings rather than changed here. The full list is the
+   "Callers and siblings checked" section above.
+4. **No collateral damage.** `beatsFromOrdinaryDoublesAreUnchanged` pins that
+   every in-range value keeps exactly `llround`'s result, and it **passed with
+   the pre-fix header too** (`test-red-1.log`: `PASS : ... beatsFromOrdinaryDoublesAreUnchanged()`),
+   so the fix adds nothing but saturation. No project format, save path, control
+   command, undo step or registration file other than the one
+   `tests/upstream-modifications.txt` line changed; nothing rejects a legitimate
+   value, since the largest in-range beat count is 9.22e12 beats (about 2.4e13
+   years at 120 BPM). The vendored-Link family stays green except the
+   pre-existing `AbletonLinkSessionTest` segfault (`test-family-green-1.log`):
+   5 of 6 pass, including `AbletonLinkInteropTest`, which runs a real Link
+   session against a peer built from Link's own API.
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is
+   FIXED. The evidence that it was real is `Beats.hpp:35-36` on the base commit
+   (unguarded `std::llround`), the measured `-9223372036854775808` the pre-fix
+   header stores for `NaN` and `1e300`, and C++ `[c.math.llround]`: the result is
+   unspecified when the value is not representable as `long long`.
+
+No test was skipped or weakened: the regression file's diff deletes two lines of
+its own leading comment and adds the three slots, the helper `microBeatsOf()`
+and `kMaxMicroBeats`; every existing assertion is byte-identical
+(`git show 73bb452fcb -- tests/src/core/AbletonLinkAllocatorTest.cpp`).
 
 ## Other findings
 
