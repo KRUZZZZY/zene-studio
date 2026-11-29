@@ -1397,6 +1397,7 @@ include/RetroMidiCapture.h
 include/RetroMidiCaptureSettings.h
 include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
+include/RevisionComparisonText.h
 include/RevisionTimeline.h
 include/RoutingChainNodes.h
 include/RoutingGraph.h
@@ -3472,6 +3473,7 @@ docs/qwen-fixes-2026-10/cluster-new-p11-81-port.md
 # Selection / Export Sections, and the render.sections batch verb (fork-NEW sources).
 include/RenderRangeMenu.h
 src/gui/RenderRangeMenu.cpp
+src/gui/RevisionComparisonText.cpp
 src/core/ControlCommandsRenderSections.cpp
 tests/src/gui/RenderRangeMenuTest.cpp
 tests/src/gui/RenderMenuQueueTest.cpp

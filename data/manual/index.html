@@ -920,15 +920,22 @@ three saves the keep-3 policy holds before overwriting the project, 8 MiB each),
 <code>recover.mmp.bak</code> when present, timed by its file timestamp) and, where the project lives in a git
 repository, <b>git</b> - the newest ten
 commits that touched it; git is optional and bounded, skipped when you turn <i>include_git</i> off or no
-git is installed, and the list says which. <b>Compare With Now</b> compares the selected revision with the
-file on disk and reports each document's element counts and the tags that differ - a structural summary,
-not a musical diff. <b>Restore</b> asks first, replaces the file on disk and keeps the file it replaced in
-the rotation so the restore can be undone; it does not reload the session already open, which keeps the
-state it had until you reopen the project. Numbered saves (<b>File &gt; Save as New Version</b>) and named
+git is installed, and the list says which. The list also shows the project file as it is now, with the id
+<code>live</code> and the source <b>project</b>: the entry the older revisions are compared with (the first
+save of a project has nothing before it, so after two saves the list holds the older saved state and this
+one). <b>Compare With Now</b> compares the selected revision with the file on disk and says, in plain
+lines, which two were compared, whether the bytes are the same, the sizes, the element counts and the tags
+that differ - a structural summary, not a musical diff, so a change inside an element (a mute, a value) is
+reported as a difference inside elements rather than as a tag. <b>Restore</b> asks first, replaces the file
+on disk, keeps the file it replaced in the rotation, and reloads the open session from the restored file, so
+the project on screen is the revision; one Undo puts back both the file and the session you had, unsaved
+changes included. The <code>live</code> row is what is already there, so Restore refuses it. Numbered saves (<b>File &gt; Save as New Version</b>) and named
 <b>Alternatives</b> are separate: they change which file the session works on, and they are not sources in
 this list. An agent gets the same ids from <code>revisions.list</code> and runs the same
-<code>revisions.compare</code> or <code>revisions.restore</code>; a restore changes the file on disk, so
-the agent reopens the project with <code>project.open</code> to work with the restored bytes.</p>
+<code>revisions.compare</code> or <code>revisions.restore</code>; by default a restore changes the file on
+disk and does not reload the session, so the agent reopens the project with <code>project.open</code> - or
+passes <code>reload: true</code>, which is what the Restore button does - and <code>include_current: true</code>
+to <code>revisions.list</code> adds the <code>live</code> row the list shows.</p>
 <p>Collect Media copies every file a project uses beside it; Project &gt; Hand Off writes a folder someone
 else can open with a list of the devices to install first. Collect Media also repoints the project you
 have open at those copies, so saving afterwards keeps the collection (it asks you to save first if the

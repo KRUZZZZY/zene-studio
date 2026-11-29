@@ -240,12 +240,23 @@ private slots:
 			&& note.contains(QStringLiteral("UTC")) && note.contains(QStringLiteral("size")),
 			"KNOWN-LIMITATIONS does not describe the list's id/source/UTC/size fields");
 
-		// Compare is structural; restore changes the file but not the open session.
+		// Compare is structural; Restore reloads the open session (the command alone does not), and the
+		// project as it is now is a row of its own.
 		QVERIFY2(page.contains(QStringLiteral("structural")), "the manual does not call Compare a structural summary");
 		QVERIFY2(page.contains(QStringLiteral("not a musical diff")), "the manual does not deny that Compare is a musical diff");
-		QVERIFY2(page.contains(QStringLiteral("does not reload")), "the manual does not say Restore leaves the session alone");
+		QVERIFY2(page.contains(QStringLiteral("does not reload the session")),
+			"the manual does not say a plain revisions.restore leaves the session alone");
+		QVERIFY2(page.contains(QStringLiteral("reloads the open session from the restored file")),
+			"the manual does not say the Restore button reloads the open session");
+		QVERIFY2(page.contains(QStringLiteral("live")) && page.contains(QStringLiteral("include_current")),
+			"the manual does not name the live row");
 		QVERIFY2(note.contains(QStringLiteral("not a semantic diff")), "KNOWN-LIMITATIONS lost the structural-comparison limit");
-		QVERIFY2(note.contains(QStringLiteral("does not reload")), "KNOWN-LIMITATIONS does not say Restore leaves the session alone");
+		QVERIFY2(note.contains(QStringLiteral("does not reload the session by default")),
+			"KNOWN-LIMITATIONS does not say a plain revisions.restore leaves the session alone");
+		QVERIFY2(note.contains(QStringLiteral("reloads the open session from the restored file")),
+			"KNOWN-LIMITATIONS does not say the Restore button reloads the open session");
+		QVERIFY2(note.contains(QStringLiteral("`live` row")) && note.contains(QStringLiteral("include_current")),
+			"KNOWN-LIMITATIONS does not name the live row");
 	}
 
 	//! The menu entry opens the live list, and its columns, actions and sources are the documented ones.
@@ -258,10 +269,12 @@ private slots:
 		QCOMPARE(spec.columns, QStringList({QStringLiteral("id"), QStringLiteral("source"),
 			QStringLiteral("timestamp"), QStringLiteral("bytes")}));
 		QVERIFY(spec.listArgs.value(QStringLiteral("include_git")).toBool());
+		QVERIFY(spec.listArgs.value(QStringLiteral("include_current")).toBool());
 		QCOMPARE(spec.actions.size(), 2);
 		QCOMPARE(spec.actions[0].label, QStringLiteral("Restore"));
 		QCOMPARE(spec.actions[0].id, QStringLiteral("revisions.restore"));
 		QVERIFY(spec.actions[0].confirm);
+		QVERIFY(spec.actions[0].fixed.value(QStringLiteral("reload")).toBool());
 		QCOMPARE(spec.actions[1].label, QStringLiteral("Compare With Now"));
 		QCOMPARE(spec.actions[1].id, QStringLiteral("revisions.compare"));
 		QVERIFY(spec.actions[1].showResult);
