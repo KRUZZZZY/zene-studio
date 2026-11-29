@@ -116,14 +116,44 @@ builds its own triple oscillator.
 
 ## Self-check
 
-- **REAL vs not** — cited above with file:line, plus a reproduction from the real binary and the RED test.
-- **Deterministic test** — one widget construction over real models; no wall clock, no sleep, no
-  synchronisation hook needed. Two runs of the RED state and two of the GREEN state gave the same result.
-- **Cause and completeness** — one function, four callers, all fixed; the function is deleted, not
-  bypassed; the sibling caption surfaces were checked and already draw whole names.
-- **No collateral damage** — no header, no model, no save format, no command, no undo step touched. The
-  cell minimum width is unchanged for short names; a long caption widens its own column and the card (the
-  panel scrolls horizontally when the row is full, as it already did for many cards).
+The submit check asked five questions; each is answered here with the evidence above.
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Yes — `test-4-red-after-revert.log`: `git apply -R .../logs/fix.patch` (REVERT_EXIT=0), rebuild
+   (BUILD_EXIT=0), `./DevicePanelTest aParameterCaptionIsTheWholeName` -> `TEST_EXIT=1`, `FAIL! ... (Osc 1
+   panni…)`, `Totals: 2 passed, 1 failed`. `test-5-green-restored.log`: `git apply .../logs/fix.patch`
+   (APPLY_EXIT=0), rebuild (BUILD_EXIT=0), same test -> `TEST_EXIT=0`, `PASS`, `Totals: 3 passed, 0 failed`.
+   The test file is byte-identical in both runs (`git status --short` after the revert listed only
+   `tests/src/gui/DevicePanelTest.cpp`), and the first RED run (`test-1-red.log`, ctest EXIT=8) was on the
+   untouched tree before any fix existed.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values
+   it uses)."** No clock, no sleep, no `processEvents` polling loop. The test builds the widget tree
+   directly (`DevicePanel` + `rebuild()`, the same seam every other test in the file uses) and reads the
+   captions the controls were constructed with (`Knob::getLabel()`, `LedCheckBox::text()`,
+   `ReadoutField::caption()`, the buddy label's text). The only "injected" values are the model's own
+   display names, which are static for a build's module. RED reproduced identically in two separate runs
+   (`test-1-red.log`, `test-4-red-after-revert.log`); GREEN in three (`test-2`, `test-5`, `test-9`).
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and
+   stays consistent."** One function `shortLabel()` had exactly four callers — a Bool caption, a Knob
+   label, a ReadoutField caption and a menu cell's caption label (`src/gui/shell/DeviceCard.cpp:122, 129,
+   137, 101`) — all four now pass the whole name, and the function is deleted (no wrapper, no `_unused`
+   parameter). Siblings checked: `ModulatorCard`'s captions (`src/gui/shell/ModulatorCard.cpp:82,99`) and
+   `DevicePanel::addSection`'s heading are untouched and already either whole or a fixed-width heading;
+   no other file in the tree called `shortLabel` (it was file-local in an anonymous namespace).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you
+   added does not hit other callers that legitimately exceed it."** Nothing serialised changes: no model,
+   no `saveSettings`/`loadSettings`, no project-format, no command schema, no undo entry is touched — the
+   diff is two GUI construction sites and one deleted helper. No limit or check was added; the cell
+   *minimum* width (`DeviceCard::CellWidth = 76`, `include/DevicePanel.h:86`) is unchanged, so short names
+   lay out exactly as before and a long name widens only its own column. Old projects render the same
+   widgets with the same models; only the caption's text is no longer pre-cut.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract
+   that shows it."** Not applicable: the verdict is FIXED. The pre-fix code that produced the defect is
+   `src/gui/shell/DeviceCard.cpp:85` at base `34b5e30a24`
+   (`elidedText(name, Qt::ElideRight, kCellWidth - 4)`), and the fix removes it.
+
+Also checked for this job's own gates:
+
 - **Realtime / undo / commands** — GUI construction only; nothing added to the audio thread, no command
   added (the ControlCommandsSnapshot canary is untouched, `control-commands-snapshot.py` is not in the
   changed set and `tests/control-devices.py` still passes).
