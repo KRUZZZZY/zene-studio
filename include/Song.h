@@ -225,6 +225,12 @@ public:
 	//! The same publish against one pinned AutomationLatency snapshot; an audio period passes its own.
 	void buildAutomationRamps(const TrackList& trackList, const TimePos& blockStart,
 		f_cnt_t frames, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
+	/*! new-p11-66: a transport jump (a loop wrap, or a seek made since the period started) landed at
+	 *  @a atFrame of the period, so the play position is no longer @a expectedTicks. Rebuilds the ramps buildAutomationRamps() published for the
+	 *  period from that frame on, at the position jumped to; returns at once when nothing jumped. The
+	 *  same realtime contract as buildAutomationRamps(): no allocation, and no clip lock waited for. */
+	void rebaseAutomationRampsAfterJump(const TrackList& trackList, tick_t expectedTicks, f_cnt_t atFrame,
+		f_cnt_t framesPerPeriod, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
 
 	inline int getLoadingTrackCount() const
 	{

@@ -134,6 +134,9 @@ set(LMMS_TESTS
 	# makes the measurement non-vacuous - plus a zero-allocation probe over 64
 	# blocks of the ramp path and the ramp's own fixed-capacity refusals.
 	src/core/SampleAccurateAutomationTest.cpp
+	# cluster new-p11-66: a loop wrap inside a block rebuilds the published ramps for
+	# the frames after it, rendered through Song::processNextBuffer().
+	src/core/AutomationRampJumpTest.cpp
 	# The browser's engine half (W8 tag/metadata search + the waveform peak
 	# cache): the metadata probe against a byte-written RIFF/WAVE, the tag
 	# store's round-trip through its file, and the peak cache's hit/miss
@@ -4150,6 +4153,10 @@ set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest Instrument
 set_tests_properties(ModulationLayerValueTest ModulationLayerTest ModulationAudioViewTest
 	ControlModulatorCommandsTest ControlNoteExpressionCommandsTest
 	ModulationLayerProjectRoundTripTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# AutomationRampJumpTest (new-p11-66) builds a full Engine and renders periods through
+# Song::processNextBuffer(), so it needs the headless Qt platform.
+set_tests_properties(AutomationRampJumpTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # SampleAccurateAutomationTest (feature row 9) builds a full Engine and the rack
 # fixture's real Mixer channel, renders real audio periods through

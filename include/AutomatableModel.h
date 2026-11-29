@@ -272,6 +272,15 @@ public:
 	 *  a fixed-size copy, no allocation, no lock. */
 	void publishAutomationRamp(const AutomationRamp& ramp) noexcept;
 
+	/*! new-p11-66: the transport jumped at @a frame of the period being
+	 *  rendered (a loop wrap). The ramp published for this period keeps its
+	 *  frames before the jump; from @a frame on it follows @a tail (a ramp
+	 *  built at the position jumped to, frame 0 = @a frame) or, for nullptr,
+	 *  holds the value it had on the frame before the jump. A model with no
+	 *  ramp for this period is left on its ordinary path. Audio thread; a
+	 *  fixed-size edit, no allocation, no lock. */
+	void rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept;
+
 	/*! The ramp published for the period being rendered, or nullptr when this
 	 *  parameter is not sample-accurately automated right now. */
 	const AutomationRamp* automationRamp() const noexcept;

@@ -1065,6 +1065,15 @@ void AutomatableModel::publishAutomationRamp(const AutomationRamp& ramp) noexcep
 }
 
 
+void AutomatableModel::rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept
+{
+	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0) { return; }
+	if (tail != nullptr) { m_automationRamp.spliceFrom(frame, *tail); }
+	else { m_automationRamp.holdFrom(frame); }
+	invalidateValueBufferCache();
+}
+
+
 const AutomationRamp* AutomatableModel::automationRamp() const noexcept
 {
 	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0)

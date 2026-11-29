@@ -583,6 +583,10 @@ void Song::processNextBuffer()
 	// whose latency compensation needs the frame offset that per-tick reads lose.
 	buildAutomationRamps(trackList, getPlayPos(), framesPerPeriod,
 		static_cast<int>(timeline.frameOffset()), latencySnapshot);
+	// new-p11-66: the position the published ramps assume, advanced with every tick the loop below
+	// counts. A play position that differs from it at a tick boundary was JUMPED - a loop wrap there,
+	// or a seek made since - and the ramps are rebuilt for the frames left.
+	tick_t rampTicks = getPlayPos().getTicks();
 
 	f_cnt_t frameOffsetInPeriod = 0;
 
@@ -598,6 +602,7 @@ void Song::processNextBuffer()
 			frameOffsetInTick -= elapsedTicks * framesPerTick;
 			timeline.incrementTicks(elapsedTicks);
 			timeline.setFrameOffset(frameOffsetInTick);
+			rampTicks += elapsedTicks;
 
 			// If we are playing a pattern track, or a MIDI clip with no loop enabled,
 			// loop back to the beginning when we reach the end
@@ -627,6 +632,11 @@ void Song::processNextBuffer()
 			{
 				m_vstSyncController.stopCycle();
 			}
+			// A jump landed inside this block: the ramps built for its start would carry the old
+			// position's curve over the frames left (new-p11-66).
+			rebaseAutomationRampsAfterJump(trackList, rampTicks, frameOffsetInPeriod, framesPerPeriod,
+				static_cast<int>(frameOffsetInTick), latencySnapshot);
+			rampTicks = getPlayPos().getTicks();
 		}
 
 		const f_cnt_t framesUntilNextPeriod = framesPerPeriod - frameOffsetInPeriod;
@@ -1618,6 +1628,140 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	buildAutomationRamps(trackList, blockStart, frames, frameOffsetInTick, latencySnapshot);
 }
 
+namespace
+{
+
+//! How a clip's ramp reaches its targets: published for the whole period, or (new-p11-66)
+//! spliced into the ramp each target already has for it, from the frame a transport jump landed on.
+struct RampDelivery
+{
+	bool rebase = false;
+	f_cnt_t atFrame = 0;
+};
+
+//! The block-level guards every ramp pass shares: a usable tick length and the song-wide read switch
+//! (ED-200), which gates the ramp exactly as it gates the per-tick apply in processAutomations().
+bool rampsReadable(double framesPerTick)
+{
+	return std::isfinite(framesPerTick) && framesPerTick > 0.0 && AutomationSwitches::instance().reads();
+}
+
+bool isPlayingAutomationTrack(const Track* track)
+{
+	const auto type = track->type();
+	return (type == Track::Type::Automation || type == Track::Type::HiddenAutomation) && !track->isMuted();
+}
+
+//! Whether @a clip publishes a ramp at all, wherever the block is (its start position is tested apart,
+//! against the latency-shifted block start). One curve read cannot serve mixed target latencies.
+bool clipPublishesRamp(const AutomationClip* clip, const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	if (clip == nullptr || latencySnapshot.latencyFrames(clip) < 0) { return false; }
+	const bool latencyNeedsRamp = clip->rampSetting() == AutomationClip::RampSetting::Default
+		&& latencySnapshot.enabled() && latencySnapshot.latencyFrames(clip) > 0;
+	return (clip->sampleAccurate() || latencyNeedsRamp) && clip->hasAutomation() && !clip->isMuted();
+}
+
+//! Calls @a visit for every clip of @a trackList that publishes a ramp. A template, not a
+//! std::function: the render thread builds nothing to walk the tracks.
+template<class Visit>
+void forEachRampClip(const TrackContainer::TrackList& trackList, const AutomationLatency::ReadSnapshot& latencySnapshot,
+	Visit&& visit)
+{
+	for (Track* track : trackList)
+	{
+		if (!isPlayingAutomationTrack(track)) { continue; }
+		for (Clip* clip : track->getClips())
+		{
+			auto* automationClip = dynamic_cast<AutomationClip*>(clip);
+			if (clipPublishesRamp(automationClip, latencySnapshot)) { visit(automationClip); }
+		}
+	}
+}
+
+//! A control in Off IGNORES its written automation - the manual value stands - and a publish is a
+//! WRITE to the model, so it obeys the same gate the per-tick apply pass obeys (processAutomations).
+bool targetTakesRamp(const AutomatableModel* model)
+{
+	return model != nullptr && model->automationMode() != AutomatableModel::AutomationMode::Off;
+}
+
+const AutomatableModel* firstLiveTarget(const AutomationClip::objectVector& targets)
+{
+	for (const QPointer<AutomatableModel>& candidate : targets)
+	{
+		if (candidate != nullptr) { return candidate; }
+	}
+	return nullptr;
+}
+
+void deliverRamp(AutomatableModel* model, const AutomationRamp& ramp, const RampDelivery& delivery)
+{
+	if (delivery.rebase) { model->rebaseAutomationRamp(delivery.atFrame, &ramp); }
+	else { model->publishAutomationRamp(ramp); }
+}
+
+//! Q050-037: the shared ramp to every target, except that a target whose authored initial value differs
+//! gets a COPY with only the pre-first knots overridden, never a second rebuild.
+void deliverToTargets(const AutomationClip::objectVector& targets, const AutomationRamp& ramp,
+	f_cnt_t firstNodeFrame, float basePreFirst, const RampDelivery& delivery)
+{
+	for (const QPointer<AutomatableModel>& model : targets)
+	{
+		if (!targetTakesRamp(model)) { continue; }
+		const float targetPreFirst = model->inverseScaledValue(model->initValue<float>());
+		// The first node at or before the block puts every frame on the curve: all targets share it.
+		if (firstNodeFrame == 0 || targetPreFirst == basePreFirst)
+		{
+			deliverRamp(model, ramp, delivery);
+			continue;
+		}
+		AutomationRamp own = ramp;
+		own.setValueBefore(firstNodeFrame, targetPreFirst);
+		deliverRamp(model, own, delivery);
+	}
+}
+
+/*! Builds @a clip's ramp for @a frames frames from @a blockStart and hands it to the clip's targets.
+ *  The clip's mutex is ASKED for once (new-p12-248): a clip a control thread is editing is left out of
+ *  this block, never waited for. */
+void deliverClipRamp(AutomationClip* clip, const TimePos& blockStart, f_cnt_t frames, double framesPerTick,
+	int frameOffsetInTick, const RampDelivery& delivery, const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	// 0.5.0 MX-160: the block as the latent audio sees it - the same start unless the project turned
+	// latency-compensated automation on (moved before the song's start, it reads nothing).
+	TimePos readStart = blockStart;
+	int readOffsetInTick = frameOffsetInTick;
+	AutomationLatency::instance().shiftBlock(clip, framesPerTick, &readStart, &readOffsetInTick, latencySnapshot);
+	if (clip->startPosition() > readStart) { return; }
+	const AutomationClip::RenderLock clipLock(clip);
+	if (!clipLock.owns()) { return; }
+
+	const AutomationClip::objectVector& targets = clip->objects();
+	const AutomatableModel* baseTarget = firstLiveTarget(targets);
+	const float basePreFirst = baseTarget == nullptr ? 0.0f
+		: baseTarget->inverseScaledValue(baseTarget->initValue<float>());
+	AutomationRamp ramp;
+	f_cnt_t firstNodeFrame = 0;
+	clip->writeBlockRamp(ramp, readStart, frames, framesPerTick, readOffsetInTick, baseTarget, &firstNodeFrame);
+	deliverToTargets(targets, ramp, firstNodeFrame, basePreFirst, delivery);
+}
+
+//! new-p11-66: every ramp this period published to @a clip's targets stops following the old position's
+//! curve at @a atFrame. A clip the jump took the transport out of has nothing to say there, so its targets
+//! hold, which is what the per-tick path does for a control no clip covers.
+void holdClipTargets(AutomationClip* clip, f_cnt_t atFrame)
+{
+	const AutomationClip::RenderLock clipLock(clip);
+	if (!clipLock.owns()) { return; }
+	for (const QPointer<AutomatableModel>& model : clip->objects())
+	{
+		if (targetTakesRamp(model)) { model->rebaseAutomationRamp(atFrame, nullptr); }
+	}
+}
+
+} // namespace
+
 void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & blockStart,
 	f_cnt_t frames, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot )
 {
@@ -1644,101 +1788,33 @@ void Song::buildAutomationRamps( const TrackList & trackList, const TimePos & bl
 	 *     nothing grows with tempo or block size.
 	 */
 	const double framesPerTick = Engine::framesPerTick();
-	// The song-wide read switch (ED-200) gates the ramp exactly as it gates the per-tick apply in
-	// processAutomations(): with reads off, every control keeps its manual value, so nothing is published.
-	if( frames == 0 || !std::isfinite( framesPerTick ) || framesPerTick <= 0.0 || !AutomationSwitches::instance().reads() )
-	{
-		return;
-	}
+	if( frames == 0 || !rampsReadable( framesPerTick ) ) { return; }
+	forEachRampClip(trackList, latencySnapshot, [&](AutomationClip* clip) {
+		deliverClipRamp(clip, blockStart, frames, framesPerTick, frameOffsetInTick, RampDelivery{},
+			latencySnapshot);
+	});
+}
 
-	for( Track* track : trackList )
-	{
-		const auto type = track->type();
-		if( type != Track::Type::Automation && type != Track::Type::HiddenAutomation )
-		{
-			continue;
-		}
-		if( track->isMuted() )
-		{
-			continue;
-		}
-		for( Clip* clip : track->getClips() )
-		{
-			auto* automationClip = dynamic_cast<AutomationClip*>( clip );
-			// Do not publish one sample-accurate curve at the wrong time to mixed-latency targets.
-			if( automationClip != nullptr && latencySnapshot.latencyFrames(automationClip) < 0 )
-			{
-				continue;
-			}
-			const bool latencyNeedsRamp = automationClip != nullptr
-				&& automationClip->rampSetting() == AutomationClip::RampSetting::Default
-				&& latencySnapshot.enabled() && latencySnapshot.latencyFrames(automationClip) > 0;
-			// 0.5.0 MX-160: the block as the latent audio sees it - the same start unless the project
-			// turned latency-compensated automation on (moved before the song's start, it reads nothing).
-			TimePos readStart = blockStart;
-			int readOffsetInTick = frameOffsetInTick;
-			AutomationLatency::instance().shiftBlock(automationClip, framesPerTick, &readStart,
-				&readOffsetInTick, latencySnapshot);
-			if( automationClip == nullptr || (!automationClip->sampleAccurate() && !latencyNeedsRamp)
-				|| !automationClip->hasAutomation() || automationClip->isMuted()
-				|| automationClip->startPosition() > readStart )
-			{
-				continue;
-			}
-			// new-p12-248: a clip a control thread is editing is left out of this block, never waited for.
-			const AutomationClip::RenderLock clipLock( automationClip );
-			if( !clipLock.owns() ) { continue; }
-
-			// The clip's targets, read once through the existing accessor. The
-			// ramp is then built under ONE clip lock, as before: a target whose
-			// authored initial value differs gets a COPY of the ramp with only
-			// the pre-first knots overridden, never a second rebuild.
-			const AutomationClip::objectVector& targets = automationClip->objects();
-			const AutomatableModel* baseTarget = nullptr;
-			for( const QPointer<AutomatableModel>& candidate : targets )
-			{
-				if( candidate != nullptr ) { baseTarget = candidate; break; }
-			}
-			const float basePreFirst = baseTarget == nullptr ? 0.0f
-				: baseTarget->inverseScaledValue( baseTarget->initValue<float>() );
-
-			AutomationRamp ramp;
-			f_cnt_t firstNodeFrame = 0;
-			automationClip->writeBlockRamp( ramp, readStart, frames, framesPerTick,
-				readOffsetInTick, baseTarget, &firstNodeFrame );
-			for( const QPointer<AutomatableModel>& model : targets )
-			{
-				// Automation modes: a control in Off IGNORES its written
-				// automation - the manual value stands - and this publish is a
-				// WRITE to the model, so it must obey the same gate the per-tick
-				// apply pass obeys (Song::processAutomations). Without it the
-				// ramp reaches an Off parameter before the apply pass can skip
-				// it, and that is the one place the two features meet.
-				if( model == nullptr
-					|| model->automationMode() == AutomatableModel::AutomationMode::Off )
-				{
-					continue;
-				}
-				if( firstNodeFrame == 0 )
-				{
-					// The first node is at or before the block: every frame is
-					// on the curve, so all targets share this ramp.
-					model->publishAutomationRamp( ramp );
-					continue;
-				}
-				const float targetPreFirst =
-					model->inverseScaledValue( model->initValue<float>() );
-				if( targetPreFirst == basePreFirst )
-				{
-					model->publishAutomationRamp( ramp );
-					continue;
-				}
-				AutomationRamp own = ramp;
-				own.setValueBefore( firstNodeFrame, targetPreFirst );
-				model->publishAutomationRamp( own );
-			}
-		}
-	}
+void Song::rebaseAutomationRampsAfterJump(const TrackList& trackList, tick_t expectedTicks,
+	f_cnt_t atFrame, f_cnt_t framesPerPeriod, int frameOffsetInTick,
+	const AutomationLatency::ReadSnapshot& latencySnapshot)
+{
+	/*! new-p11-66: the ramps were built once, before the tick loop, for the block's start position. A
+	 *  loop wrap (or a seek made since the block started) moved the transport, so from @a atFrame on each published ramp would
+	 *  follow the OLD position's curve. Every ramp holds from there first (a clip the jump left has
+	 *  nothing to say for the rest of the block), then every clip that covers the new position splices
+	 *  its own curve for the frames left. The same bounded work as one block's build: stack ramps, the
+	 *  clip lock asked for and never waited on, nothing allocated. */
+	if (getPlayPos().getTicks() == expectedTicks || atFrame >= framesPerPeriod) { return; }
+	const double framesPerTick = Engine::framesPerTick();
+	if (!rampsReadable(framesPerTick)) { return; }
+	forEachRampClip(trackList, latencySnapshot, [atFrame](AutomationClip* clip) { holdClipTargets(clip, atFrame); });
+	const TimePos jumpedTo = getPlayPos();
+	const RampDelivery splice{true, atFrame};
+	forEachRampClip(trackList, latencySnapshot, [&](AutomationClip* clip) {
+		deliverClipRamp(clip, jumpedTo, framesPerPeriod - atFrame, framesPerTick, frameOffsetInTick, splice,
+			latencySnapshot);
+	});
 }
 
 

@@ -70,9 +70,12 @@
  *      it: the block then interpolates over the knot it did keep. The count is
  *      reported per parameter (`refused_knots` in automation.ramp_get) so the
  *      fallback is observable, never silent;
- *   5. a transport jump - loop wrap or seek - that lands inside a block is read
- *      with the ramp built for the block's start, so that block's remaining
- *      frames follow the old position's curve. The next block is exact again.
+ *   5. a loop wrap that lands inside a block is NOT a limit any more
+ *      (new-p11-66): Song::rebaseAutomationRampsAfterJump() splices the curve at
+ *      the loop start into the block's ramp from the frame the wrap lands on,
+ *      and a clip the wrap leaves holds its value from there. A seek made
+ *      while the block renders is rebased the same way from the first tick
+ *      boundary after it.
  */
 namespace lmms
 {

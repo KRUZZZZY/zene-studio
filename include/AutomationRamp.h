@@ -104,6 +104,18 @@ public:
 	 *  lock. Bounded by MaxKnots; no allocation, no lock. */
 	void setValueBefore(f_cnt_t frameExclusive, float value) noexcept;
 
+	/*! new-p11-66: a transport jump at @a frame inside the block. Every frame
+	 *  before it keeps this ramp's curve, and from @a frame on the value HOLDS
+	 *  the one the curve had on the frame before the jump (frame 0 holds the
+	 *  ramp's first value). Bounded by MaxKnots; no allocation, no lock. */
+	void holdFrom(f_cnt_t frame) noexcept;
+
+	/*! new-p11-66: the frames from @a frame on follow @a tail - a ramp built for
+	 *  the position the transport jumped to, whose frame 0 is this block's
+	 *  @a frame - and every frame before it keeps this ramp's curve. A tail
+	 *  knot that does not fit is refused and counted like any other. */
+	void spliceFrom(f_cnt_t frame, const AutomationRamp& tail) noexcept;
+
 	//! One knot at frame 0: the block-quantised behaviour, for comparison.
 	void setBlockValue(float value) noexcept;
 

@@ -62,6 +62,35 @@ void AutomationRamp::setValueBefore(f_cnt_t frameExclusive, float value) noexcep
 	}
 }
 
+void AutomationRamp::holdFrom(f_cnt_t frame) noexcept
+{
+	if (m_knotCount == 0) { return; }
+	const f_cnt_t last = frame > 0 ? frame - 1 : 0;
+	const float held = valueAt(last);
+	int kept = 0;
+	while (kept < m_knotCount && m_knots[kept].frame < frame) { ++kept; }
+	m_knotCount = kept;
+	// The frame before the jump carries the value the old curve had there, so the
+	// frames up to it stay exact and everything after it holds that value.
+	if (kept == 0 || m_knots[kept - 1].frame != last) { addKnot(last, held); }
+}
+
+void AutomationRamp::spliceFrom(f_cnt_t frame, const AutomationRamp& tail) noexcept
+{
+	if (frame <= 0)
+	{
+		*this = tail;
+		return;
+	}
+	holdFrom(frame);
+	for (int i = 0; i < tail.m_knotCount; ++i)
+	{
+		addKnot(frame + tail.m_knots[i].frame, tail.m_knots[i].value);
+	}
+	m_frames = frame + tail.m_frames;
+	m_refusals += tail.m_refusals;
+}
+
 void AutomationRamp::setBlockValue(float value) noexcept
 {
 	reset(m_frames);
