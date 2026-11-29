@@ -1,0 +1,5801 @@
+{
+ "schema": 1,
+ "captured_at": "2026-11-29T01:50:44+00:00",
+ "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
+ "engine_binary": "zene",
+ "engine_version": "0.4.0-alpha.8823+a400ea3",
+ "interface": "none",
+ "proto": 1,
+ "count": 948,
+ "group_count": 78,
+ "groups": {
+  "app": 13,
+  "arrangement": 15,
+  "audio": 6,
+  "automation": 23,
+  "bounce": 2,
+  "browser": 29,
+  "bus": 3,
+  "chain": 10,
+  "chord": 10,
+  "clip": 51,
+  "clock": 3,
+  "collab": 9,
+  "comp": 14,
+  "control": 13,
+  "controller": 12,
+  "crash": 6,
+  "dawproject": 4,
+  "detect": 3,
+  "device": 7,
+  "dsp": 1,
+  "events": 3,
+  "export": 8,
+  "feedback": 3,
+  "freeze": 6,
+  "groove": 7,
+  "interchange": 7,
+  "key_names": 3,
+  "link": 7,
+  "livecode": 4,
+  "location": 4,
+  "marker": 5,
+  "mastering": 8,
+  "meter": 8,
+  "midi": 9,
+  "mixer": 50,
+  "modulator": 12,
+  "monitor": 1,
+  "mts": 7,
+  "note": 58,
+  "oop": 5,
+  "osc": 3,
+  "patcher": 2,
+  "pdc": 2,
+  "plugin": 58,
+  "port": 3,
+  "project": 38,
+  "rack": 21,
+  "range": 13,
+  "record": 24,
+  "reference": 6,
+  "remote": 5,
+  "render": 11,
+  "revisions": 3,
+  "roll": 1,
+  "routing": 3,
+  "safestart": 4,
+  "sample": 13,
+  "scale": 9,
+  "script": 3,
+  "section": 6,
+  "selection": 4,
+  "session": 43,
+  "settings": 9,
+  "shortcuts": 8,
+  "stem": 8,
+  "surface": 5,
+  "task": 4,
+  "telemetry": 2,
+  "theme": 5,
+  "track": 56,
+  "transport": 28,
+  "tuner": 2,
+  "vca": 21,
+  "video": 9,
+  "view": 2,
+  "warp": 7,
+  "window": 49,
+  "workflow": 9
+ },
+ "commands": [
+  {
+   "id": "app.about",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.ask",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.help",
+   "group": "app",
+   "mutating": false,
+   "requires": [
+    "display"
+   ]
+  },
+  {
+   "id": "app.online_help",
+   "group": "app",
+   "mutating": false,
+   "requires": [
+    "display",
+    "human"
+   ]
+  },
+  {
+   "id": "app.task_cancel",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.tasks",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.tour",
+   "group": "app",
+   "mutating": false,
+   "requires": [
+    "display"
+   ]
+  },
+  {
+   "id": "app.tours",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.update_check_get",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.update_check_run",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.update_check_set",
+   "group": "app",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "app.version",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "app.whats_new",
+   "group": "app",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.fit_tracks",
+   "group": "arrangement",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "arrangement.get_state",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.modes",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.modifier_tools",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.navigator",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.next_transient",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.nudge",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.ruler_lanes",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.scroll",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.select_clip",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.set_tool",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.zoom",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.zoom_back",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.zoom_forward",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "arrangement.zoom_toggle",
+   "group": "arrangement",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "audio.device_list",
+   "group": "audio",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "audio.device_set",
+   "group": "audio",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "audio.io_list",
+   "group": "audio",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "audio.io_setup",
+   "group": "audio",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "audio.test_tone",
+   "group": "audio",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "audio.test_tone_stop",
+   "group": "audio",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.add_point",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.add_trim",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.clear",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.draw_shape",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.editor_mode",
+   "group": "automation",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.get_state",
+   "group": "automation",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.lane_add",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.lanes_set_collapsed",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.last_touched",
+   "group": "automation",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.latency_compensation",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.mode_set",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.move_point",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.ramp_get",
+   "group": "automation",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.ramp_set",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.record_mode_set",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.remove_point",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.set_curve",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.switches",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.thin",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.transform",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.trim_get",
+   "group": "automation",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "automation.trim_set",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "automation.write_to_end",
+   "group": "automation",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "bounce.in_place",
+   "group": "bounce",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "bounce.land",
+   "group": "bounce",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.browse",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.categories",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.category.clear",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.category.set",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.collection_remove",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.collection_run",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.collection_save",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.collections",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.history",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.history_go",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.index_query",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.index_status",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.load",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.peaks",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.peaks_start",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.preview",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.preview_output",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.preview_stop",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.query",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.reindex",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.remember_source",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.roots",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.save_clip",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.similar",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.sources",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.tag.add",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.tag.remove",
+   "group": "browser",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "browser.tags",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.thumbnail",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "bus.create",
+   "group": "bus",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "bus.list",
+   "group": "bus",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "bus.remove",
+   "group": "bus",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.apply",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.bypass_all",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.clean",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.copy",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.get_state",
+   "group": "chain",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "chain.list",
+   "group": "chain",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "chain.receive",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.remove",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.rename",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chain.save",
+   "group": "chain",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.clear",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.detect",
+   "group": "chord",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "chord.detect_to_track",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.follow_set",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.get_state",
+   "group": "chord",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "chord.progression_generate",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.progression_list",
+   "group": "chord",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "chord.remove",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.set",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "chord.track_write",
+   "group": "chord",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.add",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.audio_to_midi",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.consolidate",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.controllers_from_automation",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.controllers_get",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.controllers_set",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.controllers_to_automation",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.crossfade",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.delete",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.duplicate",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.export_musicxml",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.fade_curve",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.gain_envelope_get",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.gain_envelope_set",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.get_state",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.import_file",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.join",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.link_create",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.link_get_state",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.link_make_unique",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.link_remove",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.link_sync",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.list",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.move",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.pre_fade",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.process",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.quantize",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.remove_silence",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.rename",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.repeat",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.resize",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.select",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.set_fade",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_formant",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_gain",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_locked",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_loop",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_mute",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_polarity",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_record",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_snap_point",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.set_transpose",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.slice_to_instrument",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.slip",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.source_get_state",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.speed",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.split",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.split_at",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.time_scale",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clip.transients",
+   "group": "clip",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clip.trim",
+   "group": "clip",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clock.get_state",
+   "group": "clock",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "clock.master_set",
+   "group": "clock",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "clock.slave_set",
+   "group": "clock",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "collab.get_state",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.host",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.invite",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.join",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.leave",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.resync",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.set_role",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.show_panel",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "collab.stop",
+   "group": "collab",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "comp.assign",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.audition",
+   "group": "comp",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "comp.cycle",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.get_state",
+   "group": "comp",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "comp.lane_add",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.lane_list",
+   "group": "comp",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "comp.lane_remove",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.move_edge",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.play_all_takes",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.rebuild",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.select",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.select_group",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.split_passes",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "comp.take_select",
+   "group": "comp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "control.commands_list",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.history_jump",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.id_contract",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.ping",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.quit",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.redo",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.set_undo_coalescing",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.set_undo_depth",
+   "group": "control",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "control.surface_report",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.transactions",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.undo",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.undo_depth",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "control.version",
+   "group": "control",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.feedback",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.map",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.script_start",
+   "group": "controller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.script_state",
+   "group": "controller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.script_stop",
+   "group": "controller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.soft_takeover",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.surface_state",
+   "group": "controller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.template_apply",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.template_delete",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.template_list",
+   "group": "controller",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "controller.template_save",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "controller.unmap",
+   "group": "controller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "crash.acknowledge_report",
+   "group": "crash",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "crash.disable",
+   "group": "crash",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "crash.discard_report",
+   "group": "crash",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "crash.enable",
+   "group": "crash",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "crash.list_reports",
+   "group": "crash",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "crash.upload_report",
+   "group": "crash",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "dawproject.convention",
+   "group": "dawproject",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "dawproject.export",
+   "group": "dawproject",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "dawproject.import",
+   "group": "dawproject",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "dawproject.read",
+   "group": "dawproject",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "detect.analyze",
+   "group": "detect",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "detect.apply",
+   "group": "detect",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "detect.get_state",
+   "group": "detect",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "device.external_get_state",
+   "group": "device",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "device.external_preset_recall",
+   "group": "device",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "device.external_preset_remove",
+   "group": "device",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "device.external_preset_save",
+   "group": "device",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "device.external_set",
+   "group": "device",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "device.mpe_get_state",
+   "group": "device",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "device.mpe_set",
+   "group": "device",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "dsp.get_state",
+   "group": "dsp",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "events.get_state",
+   "group": "events",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "events.subscribe",
+   "group": "events",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "events.unsubscribe",
+   "group": "events",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "export.get_settings",
+   "group": "export",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "export.preset_add",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.preset_apply",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.preset_list",
+   "group": "export",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "export.preset_remove",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.set_dither",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.set_loudness_report",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "export.set_src_quality",
+   "group": "export",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "feedback.disable",
+   "group": "feedback",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "feedback.enable",
+   "group": "feedback",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "feedback.get_state",
+   "group": "feedback",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "freeze.bus",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "freeze.region",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "freeze.track",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "freeze.tracks",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "freeze.unfreeze",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "freeze.unfreeze_bus",
+   "group": "freeze",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.apply",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.extract",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.list",
+   "group": "groove",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "groove.quantize",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.remove",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.rename",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "groove.set",
+   "group": "groove",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "interchange.aaf_convention",
+   "group": "interchange",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interchange.aaf_import",
+   "group": "interchange",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "interchange.aaf_read",
+   "group": "interchange",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interchange.smf_convention",
+   "group": "interchange",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interchange.smf_export",
+   "group": "interchange",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interchange.smf_import",
+   "group": "interchange",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "interchange.smf_read",
+   "group": "interchange",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "key_names.get",
+   "group": "key_names",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "key_names.preset",
+   "group": "key_names",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "key_names.set",
+   "group": "key_names",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "link.audio_get_state",
+   "group": "link",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "link.audio_set_enabled",
+   "group": "link",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "link.get_state",
+   "group": "link",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "link.set_enabled",
+   "group": "link",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "link.set_quantum",
+   "group": "link",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "link.set_session_tempo",
+   "group": "link",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "link.set_start_stop_sync",
+   "group": "link",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "livecode.get_source",
+   "group": "livecode",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "livecode.get_state",
+   "group": "livecode",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "livecode.schedule",
+   "group": "livecode",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "livecode.unschedule",
+   "group": "livecode",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "location.list",
+   "group": "location",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "location.recall",
+   "group": "location",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "location.remove",
+   "group": "location",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "location.save",
+   "group": "location",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "marker.add",
+   "group": "marker",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "marker.jump",
+   "group": "marker",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "marker.list",
+   "group": "marker",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "marker.remove",
+   "group": "marker",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "marker.set",
+   "group": "marker",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mastering.get_state",
+   "group": "mastering",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mastering.list_candidates",
+   "group": "mastering",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mastering.run",
+   "group": "mastering",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mastering.sequence_list",
+   "group": "mastering",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mastering.song_add",
+   "group": "mastering",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mastering.song_move",
+   "group": "mastering",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mastering.song_remove",
+   "group": "mastering",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mastering.song_set",
+   "group": "mastering",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "meter.arm",
+   "group": "meter",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "meter.get_state",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "meter.input",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "meter.inputs",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "meter.measure_file",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "meter.set_peak_watch",
+   "group": "meter",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "meter.set_reference",
+   "group": "meter",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "meter.speak",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.clients_list",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.device_list",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.learn_toggle",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.reconnect_arm",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.reconnect_set",
+   "group": "midi",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "midi.reconnect_status",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.retro_capture_arm",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.retro_capture_status",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.retro_capture_to_clip",
+   "group": "midi",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.add_channel",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.adjust",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.apply_masking_proposal",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.channel_eq",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.channel_format",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.clear_clips",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.console_apply",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.console_strip",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.cpu_load",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.create_return",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.crossfader",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.cue_master",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.cue_send",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.downmix_options",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.eq_compare",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.find",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.get_state",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.hardware_get",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.hardware_insert",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.hardware_insert_ping",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.hardware_output",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.listen",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.listen_mode",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.masking_report",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.meters",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.options",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.order_by_tracks",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.post_inserts",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.remove_channel",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.rename_channel",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.route_remove",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.route_to",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.send_enable",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.send_many",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.send_meters",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.send_pan",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.send_to",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.set_many",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.set_pan",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.set_strip",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.set_volume",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.sidechain_to",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.snapshot_list",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.snapshot_recall",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.snapshot_remove",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.snapshot_store",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.solo_mode",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mixer.strip_get",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.surround_get",
+   "group": "mixer",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mixer.surround_pan",
+   "group": "mixer",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.create",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.depth_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.formula_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.get_state",
+   "group": "modulator",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "modulator.instrument_target_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.per_sample_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.rate_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.remove",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.target_remove",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.target_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.trigger_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "modulator.voice_set",
+   "group": "modulator",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "monitor.control_room",
+   "group": "monitor",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mts.get_state",
+   "group": "mts",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "mts.load_keymap",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mts.load_scale",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mts.master_set",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mts.reset",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mts.set_note",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "mts.set_tuning",
+   "group": "mts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.across",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.add",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.add_many",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.arpeggiate",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.copy",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.cut",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.duplicate",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.edit",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.expression_clear",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.expression_get",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.expression_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.expression_stream_get",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.expression_stream_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.flam",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.follow_chords",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.generate",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.generate_melody",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.group",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.invert",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.list",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.lyrics",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.move",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.move_to_track",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.paste",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.pitch_curve_get",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.pitch_curve_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.probability_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.random_seed_get",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.random_seed_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.randomize",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.ratchet",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.record_end",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.record_off",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.record_on",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.remove",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.remove_many",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.repeat",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.resize",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.restore_timing",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.rotate",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.scale",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.select",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.select_where",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.slice",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.slide_clear",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.slide_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.split_by_pitch",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.step_fill",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.step_get_state",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.step_input",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.step_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.transform_where",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.transpose",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.transpose_in_key",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.ungroup",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.velocity_offset",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.velocity_scale",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.velocity_set",
+   "group": "note",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "oop.get_state",
+   "group": "oop",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "oop.list_families",
+   "group": "oop",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "oop.reset_crashes",
+   "group": "oop",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "oop.restart",
+   "group": "oop",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "oop.set_mode",
+   "group": "oop",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "osc.get_state",
+   "group": "osc",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "osc.start",
+   "group": "osc",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "osc.stop",
+   "group": "osc",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "patcher.get_state",
+   "group": "patcher",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "patcher.set_wiring",
+   "group": "patcher",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "pdc.report",
+   "group": "pdc",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "pdc.set_offset",
+   "group": "pdc",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.ab",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.blend",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.bypass",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.copy",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.delta",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.editor_close",
+   "group": "plugin",
+   "mutating": false,
+   "requires": [
+    "display"
+   ]
+  },
+  {
+   "id": "plugin.editor_get_state",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.editor_open",
+   "group": "plugin",
+   "mutating": false,
+   "requires": [
+    "display"
+   ]
+  },
+  {
+   "id": "plugin.fold",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.host_chunking",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.host_notes",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.impulse_load",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.list",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.load",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.midi_part_add",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.midi_part_remove",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.midi_part_set",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.midi_parts",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.move",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.open_file",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.options",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.organisation",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.organise",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.output_bus_route",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.output_buses",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.output_buses_create_channels",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.param_get",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.param_rename",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.param_search",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.param_set",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.paths_get",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.paths_set",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.prefer_format",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.preset_list",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.preset_load",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.preset_remove",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.preset_rename",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.preset_save",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.randomise",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.record",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.recorder_land",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.replace",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.rescan",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cache_get_state",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cache_list",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cache_lookup",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cache_quarantine_add",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cache_quarantine_remove",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_cancel",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_start",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.scan_status",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.selected_editor_open",
+   "group": "plugin",
+   "mutating": false,
+   "requires": [
+    "display"
+   ]
+  },
+  {
+   "id": "plugin.selected_load",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.slice_get",
+   "group": "plugin",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "plugin.slice_set",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.state_load",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.state_save",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "plugin.unload",
+   "group": "plugin",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "port.get_state",
+   "group": "port",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "port.set_pin",
+   "group": "port",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "port.set_pins",
+   "group": "port",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.alternative_remove",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.alternative_save",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.alternative_switch",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.alternatives",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.audible_diff",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.collect_media",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.conflicts",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.copy_tracks",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.diff",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.export_midi",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.get_state",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.handoff",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.hash_assets",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.import",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.import_tracks",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.locks",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.media_cleanup",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.media_usage",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.merge",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.metadata",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.missing_assets",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.new",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.new_document",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.open",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.paste_tracks",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.recent",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.relink",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.restore_revision",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.save",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.save_as_template",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.save_version",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.set_undo_history",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.settings",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.subproject_add",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.subproject_refresh",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.subprojects",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "project.switch",
+   "group": "project",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "project.undo_history",
+   "group": "project",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "rack.add_chain",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.get_state",
+   "group": "rack",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_add",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_set",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_zone_add",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layer_zone_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.layers",
+   "group": "rack",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_add",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_set",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_set_pair",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_target_add",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.macro_target_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.remove_chain",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.set_selected",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.split",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.wrap",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.zone_add",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.zone_remove",
+   "group": "rack",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "rack.zone_resolve",
+   "group": "rack",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.bounce",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.clear",
+   "group": "range",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.consolidate",
+   "group": "range",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.copy",
+   "group": "range",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.crop",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.delete",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.duplicate",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.fade",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.get",
+   "group": "range",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.insert_time",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.paste",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "range.set",
+   "group": "range",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "range.split",
+   "group": "range",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.arm_track",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.disarm_all",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.disarm_track",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.get_state",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.input_get_state",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.input_set",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.journal_begin",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.journal_finish",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.journal_update",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.midi_capture_commit",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.midi_capture_status",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.recovery_discard",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.recovery_get_state",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.recovery_place",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.recovery_restore",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.remaining",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.retro_capture_arm",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.retro_capture_status",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.retro_capture_to_take",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.route_source",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.sampler_capture",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.sampler_capture_land",
+   "group": "record",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "record.sampler_capture_status",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "record.sampler_capture_stop",
+   "group": "record",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "reference.close",
+   "group": "reference",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "reference.copy_clips",
+   "group": "reference",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "reference.copy_devices",
+   "group": "reference",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "reference.copy_tracks",
+   "group": "reference",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "reference.get_state",
+   "group": "reference",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "reference.open",
+   "group": "reference",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "remote.connect",
+   "group": "remote",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "remote.disconnect",
+   "group": "remote",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "remote.page",
+   "group": "remote",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "remote.state",
+   "group": "remote",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "remote.target",
+   "group": "remote",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.convert",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.queue_add",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.queue_bounce",
+   "group": "render",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "render.queue_cancel",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.queue_clear",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.queue_list",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.queue_report",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.realtime",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.render",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.sections",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "render.stems",
+   "group": "render",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "revisions.compare",
+   "group": "revisions",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "revisions.list",
+   "group": "revisions",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "revisions.restore",
+   "group": "revisions",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "roll.get_state",
+   "group": "roll",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "routing.get_state",
+   "group": "routing",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "routing.matrix",
+   "group": "routing",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "routing.usage",
+   "group": "routing",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "safestart.acknowledge",
+   "group": "safestart",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "safestart.clear",
+   "group": "safestart",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "safestart.get_state",
+   "group": "safestart",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "safestart.set_skip",
+   "group": "safestart",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.amplify",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.crop",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.edit_range",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.fade",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.generate",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.make_unique",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.normalize",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.peaks",
+   "group": "sample",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "sample.read",
+   "group": "sample",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "sample.release",
+   "group": "sample",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "sample.reverse",
+   "group": "sample",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "sample.spectrogram",
+   "group": "sample",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "sample.split_stereo",
+   "group": "sample",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "scale.custom",
+   "group": "scale",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "scale.define",
+   "group": "scale",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "scale.detect",
+   "group": "scale",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "scale.from_detected_key",
+   "group": "scale",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "scale.get_state",
+   "group": "scale",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "scale.list",
+   "group": "scale",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "scale.root_set",
+   "group": "scale",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "scale.set",
+   "group": "scale",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "scale.snap_notes",
+   "group": "scale",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "script.list",
+   "group": "script",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "script.run",
+   "group": "script",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "script.set_memory_budget",
+   "group": "script",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "section.add",
+   "group": "section",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "section.list",
+   "group": "section",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "section.move",
+   "group": "section",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "section.remove",
+   "group": "section",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "section.select",
+   "group": "section",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "section.set",
+   "group": "section",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "selection.apply",
+   "group": "selection",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "selection.list",
+   "group": "selection",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "selection.remove",
+   "group": "selection",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "selection.save",
+   "group": "selection",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.arrangement_record_arm",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.arrangement_record_land",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.arrangement_record_status",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.back_to_arrangement",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.bind",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.bind_command",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.bind_learn",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.bindings",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.bindings_connect",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.capture_scene",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.capture_to_slot",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.clear",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.clear_slot",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.command_bindings",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.follow_get_state",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.follow_set",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.get_state",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.jump_slot",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.launch_group",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.launch_scene",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.launch_slot",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.pattern_list",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.record_slot",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.record_slot_land",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.record_slot_status",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.release_slot",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.scene_follow_set",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.set_follow_actions",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.set_grid",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.set_playlist",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.set_quantisation",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.set_scene",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.set_slot",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.setlist",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.setlist_go",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.stop_all",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.stop_slot",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.subscene_create",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.subscene_delete",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.subscene_launch",
+   "group": "session",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "session.subscene_rename",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.unbind",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "session.unbind_command",
+   "group": "session",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "settings.export",
+   "group": "settings",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "settings.get",
+   "group": "settings",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "settings.import",
+   "group": "settings",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "settings.preset_apply",
+   "group": "settings",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "settings.preset_list",
+   "group": "settings",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "settings.preset_remove",
+   "group": "settings",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "settings.preset_save",
+   "group": "settings",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "settings.search",
+   "group": "settings",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "settings.set",
+   "group": "settings",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.bind_plugin",
+   "group": "shortcuts",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.export",
+   "group": "shortcuts",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.import",
+   "group": "shortcuts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.list",
+   "group": "shortcuts",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.preset_apply",
+   "group": "shortcuts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.preset_list",
+   "group": "shortcuts",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.reset",
+   "group": "shortcuts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "shortcuts.set",
+   "group": "shortcuts",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "stem.get_state",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.job_cancel",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.job_result",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.job_start",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.job_status",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.model_download",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.model_get_state",
+   "group": "stem",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "stem.tracks_create",
+   "group": "stem",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "surface.mcu_bank",
+   "group": "surface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "surface.mcu_connect",
+   "group": "surface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "surface.mcu_disconnect",
+   "group": "surface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "surface.mcu_ports",
+   "group": "surface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "surface.mcu_state",
+   "group": "surface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "task.cancel",
+   "group": "task",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "task.clear_finished",
+   "group": "task",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "task.list",
+   "group": "task",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "task.show",
+   "group": "task",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "telemetry.consent",
+   "group": "telemetry",
+   "mutating": false,
+   "requires": [
+    "display",
+    "human"
+   ]
+  },
+  {
+   "id": "telemetry.status",
+   "group": "telemetry",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "theme.export",
+   "group": "theme",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "theme.get",
+   "group": "theme",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "theme.import",
+   "group": "theme",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "theme.reset",
+   "group": "theme",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "theme.set_token",
+   "group": "theme",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.add",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.add_to_new_bus",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.articulations",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.articulations_set",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.drum_rack",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.drum_rack_get_state",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.drum_rack_pad_add",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.drum_rack_pad_set",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.flatten",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_get_state",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.folder_move",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_set_collapsed",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_span_delete",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_span_move",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_span_resize",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_span_select",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.folder_span_split",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.folder_spans",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.get_state",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.input_transform_get",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.input_transform_set",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.list",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.midi_out",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.move",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.overview",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.preset_load",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.preset_save",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.remove",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.rename",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_arm",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_arm_many",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_color",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_delay",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_folder",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_icon",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_locked",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_midi_arm",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.set_mixer_channel",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_monitor",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_mute",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_pinned",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_role",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_routing",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_solo",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_spacer",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.set_visible",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.spacers",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.version_list",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.version_remove",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.version_save",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.version_switch",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.visibility_set_apply",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.visibility_set_list",
+   "group": "track",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "track.visibility_set_remove",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.visibility_set_save",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "track.visibility_show_all",
+   "group": "track",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.audition_start",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.audition_stop",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.get_state",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.groove",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.loop_get",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.loop_set",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.low_latency",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.metronome_options",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.midi_options",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.panic",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.play",
+   "group": "transport",
+   "mutating": false,
+   "requires": [
+    "device"
+   ]
+  },
+  {
+   "id": "transport.punch_clear",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.punch_get_state",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.punch_here",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.punch_set",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.record",
+   "group": "transport",
+   "mutating": false,
+   "requires": [
+    "device"
+   ]
+  },
+  {
+   "id": "transport.record_options",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.seek",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.set_metronome",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.set_tempo",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.stop",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_add",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_clear",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_from_clip",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_get",
+   "group": "transport",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_remove",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.tempo_map_set_active",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "transport.time_format",
+   "group": "transport",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "tuner.get_state",
+   "group": "tuner",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "tuner.set",
+   "group": "tuner",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "vca.assign",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.color_members",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.create",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.edit_fade",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.edit_move",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.edit_slip",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.edit_split",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.edit_trim",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.get_state",
+   "group": "vca",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "vca.list",
+   "group": "vca",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "vca.remove",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.rename",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_gain",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_links",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_mute",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_parent",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_phase_lock",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.set_solo",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.track_add",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.track_remove",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "vca.unassign",
+   "group": "vca",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.attach",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.clip_add",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.clip_remove",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.detach",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.extract_audio",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.get_state",
+   "group": "video",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "video.render_frames",
+   "group": "video",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "video.set_offset",
+   "group": "video",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "video.window_show",
+   "group": "video",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "view.announcements",
+   "group": "view",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "view.crosshair",
+   "group": "view",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.add",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.list",
+   "group": "warp",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "warp.move",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.quantize",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.remove",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.set",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "warp.stretch",
+   "group": "warp",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.accessibility_report",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.appearance",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.ask",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.attach",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.attach_all",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.command_palette",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.detach",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.detach_all",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.focus_panel",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.fullscreen",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.get_state",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.header_get",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.header_set",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.input_meters",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.item_list",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.large_clock",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.layout_apply",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.layout_list",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.layout_project_apply",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.layout_project_clear",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.layout_project_save",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.layout_remove",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.layout_save",
+   "group": "window",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "window.livecode",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.mixer_view",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.mixer_zones",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.modulators",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.note_editor_set",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.phase_scope",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.pin",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.progression",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.sample_editor",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.screenshot",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.select",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.set_view",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.settings",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.shortcuts",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.start_hub",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.stay_on_top",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.step_grid",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.tempo_map",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.tidy",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.toggle",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.tool_menu",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.tuner",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.undo_history",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.update_check",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.update_download_page",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "window.whats_new",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "workflow.list",
+   "group": "workflow",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "workflow.record_start",
+   "group": "workflow",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "workflow.record_stop",
+   "group": "workflow",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "workflow.remove",
+   "group": "workflow",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "workflow.resume",
+   "group": "workflow",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "workflow.run",
+   "group": "workflow",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "workflow.save",
+   "group": "workflow",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "workflow.set_scope",
+   "group": "workflow",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "workflow.status",
+   "group": "workflow",
+   "mutating": false,
+   "requires": []
+  }
+ ]
+}

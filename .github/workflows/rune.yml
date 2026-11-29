@@ -85,6 +85,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Q050-516: the parity inventory names every command of the live control surface, every group
+      # and every command the Rune sources send, and each row is equivalent (with evidence that
+      # resolves), deferred (owner_accepted false) or blocked (with its blocker). Not continue-on-error:
+      # a stale or broken inventory fails the job. The self-test proves the check rejects broken copies.
+      - name: Parity inventory is complete and consistent (rune/parity/inventory.py)
+        run: |
+          python -I parity/inventory.py check
+          python -I parity/inventory.py selftest
+
       - name: Fetch Rune at the pinned revision (rune/fetch-rune.sh)
         run: |
           mkdir -p ci-out

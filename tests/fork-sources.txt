@@ -4242,6 +4242,9 @@ rune/ci/editor_check.py
 rune/ci/summarize.py
 rune/ci/window_check.py
 rune/fetch-rune.sh
+# Q050-516 (2026-11-29): the Rune parity inventory's surface capture and its build/check tool (fork-NEW).
+rune/parity/capture_surface.py
+rune/parity/inventory.py
 .github/workflows/rune.yml
 include/EngineServe.h
 src/core/EngineServe.cpp

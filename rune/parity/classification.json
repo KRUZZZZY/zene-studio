@@ -1,0 +1,3183 @@
+{
+ "schema": 1,
+ "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row.",
+ "group_tests": {
+  "arrangement": [
+   "test:real_engine_browser_and_arrangement_composition_flow",
+   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+  ],
+  "audio": [
+   "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+   "test:a_device_with_no_input_refuses_to_record_and_says_why"
+  ],
+  "browser": [
+   "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+   "test:real_engine_browser_and_arrangement_composition_flow"
+  ],
+  "clip": [
+   "test:real_engine_browser_and_arrangement_composition_flow",
+   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+  ],
+  "control": [
+   "test:real_engine_project_save_reopen_and_history",
+   "test:real_engine_supervised_start_reaches_ready_with_no_interface"
+  ],
+  "dsp": [
+   "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+   "test:effects_insert_reorder_bypass_remove_fail_and_undo"
+  ],
+  "plugin": [
+   "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+   "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+  ],
+  "events": [
+   "test:real_engine_ui_follows_live_state_on_a_representative_project"
+  ],
+  "export": [
+   "test:real_engine_render_export_workflow",
+   "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+  ],
+  "render": [
+   "test:real_engine_render_export_workflow",
+   "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked"
+  ],
+  "task": [
+   "test:real_engine_render_export_workflow",
+   "test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file"
+  ],
+  "meter": [
+   "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take"
+  ],
+  "mixer": [
+   "test:real_engine_mixer_effects_routing_and_offline_renders",
+   "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
+  ],
+  "note": [
+   "test:real_engine_piano_roll_note_editing"
+  ],
+  "project": [
+   "test:real_engine_project_save_reopen_and_history",
+   "test:real_engine_shipped_projects_errors_crash_and_recovery"
+  ],
+  "record": [
+   "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+   "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+  ],
+  "sample": [
+   "test:real_engine_browser_and_arrangement_composition_flow"
+  ],
+  "track": [
+   "test:real_engine_ui_follows_live_state_on_a_representative_project",
+   "test:real_engine_mixer_effects_routing_and_offline_renders"
+  ],
+  "transport": [
+   "test:real_engine_transport_loop_meters_and_offline_render"
+  ]
+ },
+ "command_overrides": {
+  "project.recent": {
+   "status": "blocked",
+   "blocked_by": "the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects"
+  }
+ },
+ "rows": [
+  {
+   "kind": "qt_workflow",
+   "id": "file-new",
+   "area": "File menu",
+   "title": "Create a new empty project (Ctrl+N)",
+   "source": "src/gui/MainWindow.cpp:322",
+   "groups": [
+    "project"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_project_save_reopen_and_history"
+   ],
+   "note": "New asks Save / Don't Save / Cancel first when there are unsaved changes"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-templates",
+   "area": "File menu",
+   "title": "Start a new project from a template (Templates submenu)",
+   "source": "src/gui/MainWindow.cpp:325",
+   "groups": [
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-start-hub",
+   "area": "File menu",
+   "title": "Open the Start Hub (new, templates, recent, Learn)",
+   "source": "src/gui/MainWindow.cpp:328",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-open-recent",
+   "area": "File menu",
+   "title": "Open a project or pick one from Recent Projects",
+   "source": "src/gui/MainWindow.cpp:331",
+   "groups": [
+    "project"
+   ],
+   "status": "blocked",
+   "blocked_by": "Open by typed path works (test:real_engine_shipped_projects_errors_crash_and_recovery); Recent Projects is empty in serve mode (engine gap, Q050-512 #4); no native file dialog (needs Rune's native-file-dialog feature and a lock-file change)"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-save-family",
+   "area": "File menu",
+   "title": "Save, Save As, Save as v2 Container, Save as New Version, Save as default template",
+   "source": "src/gui/MainWindow.cpp:336",
+   "groups": [
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Save and Save As are built (test:real_engine_project_save_reopen_and_history); Save as v2 Container, Save as New Version and Save as default template are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-import",
+   "area": "File menu",
+   "title": "Import a project or file (MIDI etc.)",
+   "source": "src/gui/MainWindow.cpp:356",
+   "groups": [
+    "project",
+    "interchange"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-run-script",
+   "area": "File menu",
+   "title": "Run a Lua script and set the script memory budget",
+   "source": "src/gui/MainWindow.cpp:362",
+   "groups": [
+    "script"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-export-audio",
+   "area": "File menu",
+   "title": "Export the song to audio through the export dialog",
+   "source": "src/gui/MainWindow.cpp:367",
+   "groups": [
+    "render",
+    "export"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Render/Export of song, loop or bars to WAV/FLAC/Ogg/MP3 with the engine's presets is built (test:real_engine_render_export_workflow); dither, SRC quality, loudness report, stems, sections and queues are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-export-tracks",
+   "area": "File menu",
+   "title": "Export each track as a separate file (stems)",
+   "source": "src/gui/MainWindow.cpp:370",
+   "groups": [
+    "render"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-export-midi",
+   "area": "File menu",
+   "title": "Export the project as a MIDI file",
+   "source": "src/gui/MainWindow.cpp:373",
+   "groups": [
+    "project",
+    "interchange"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-dawproject",
+   "area": "File menu",
+   "title": "Import / export DAWproject files",
+   "source": "src/gui/TrackRenderMenu.cpp:230",
+   "groups": [
+    "dawproject"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-aaf-import",
+   "area": "File menu",
+   "title": "Import an AAF session",
+   "source": "src/gui/AafImportMenu.cpp:40",
+   "groups": [
+    "interchange"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-render-presets",
+   "area": "File menu",
+   "title": "Pick or manage named render presets",
+   "source": "src/gui/MainWindow.cpp:379",
+   "groups": [
+    "export"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "applying the engine's render presets is built (test:a_render_preset_is_the_engines_and_a_named_undo_step); creating or managing them is not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-recover-recordings",
+   "area": "File menu",
+   "title": "Recover recordings left by an abnormal exit",
+   "source": "src/gui/RecordingRecoveryMenu.cpp:177",
+   "groups": [
+    "record"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take"
+   ],
+   "note": "interrupted captures are offered in the Record panel"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-quit",
+   "area": "File menu",
+   "title": "Quit, asking about unsaved work",
+   "source": "src/gui/MainWindow.cpp:387",
+   "groups": [
+    "control"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_exit_paths_save_and_discard",
+    "test:quitting_never_discards_unsaved_changes_without_an_explicit_choice"
+   ]
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-undo-redo",
+   "area": "Edit menu",
+   "title": "Undo / redo the shared journal",
+   "source": "src/gui/MainWindow.cpp:398",
+   "groups": [
+    "control"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_project_save_reopen_and_history",
+    "test:an_empty_redo_is_said_to_the_user"
+   ],
+   "note": "Rune never sends Undo across a save (engine gaps Q050-512 #1-2)"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-tempo-map",
+   "area": "Edit menu",
+   "title": "Tempo Map panel (tempo changes, SMF import/export)",
+   "source": "src/gui/MainWindow.cpp:409",
+   "groups": [
+    "window",
+    "transport",
+    "interchange"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-modulators",
+   "area": "Edit menu",
+   "title": "Modulators panel (LFOs/envelopes routed to parameters)",
+   "source": "src/gui/MainWindow.cpp:411",
+   "groups": [
+    "modulator",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-progression",
+   "area": "Edit menu",
+   "title": "Chord Progression panel",
+   "source": "src/gui/MainWindow.cpp:413",
+   "groups": [
+    "chord",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-step-grid",
+   "area": "Edit menu",
+   "title": "Melodic step grid on the selected MIDI clip",
+   "source": "src/gui/MainWindow.cpp:416",
+   "groups": [
+    "note",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-livecode",
+   "area": "Edit menu",
+   "title": "Live Code panel (scheduled Lua)",
+   "source": "src/gui/MainWindow.cpp:419",
+   "groups": [
+    "livecode",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-undo-history",
+   "area": "Edit menu",
+   "title": "Undo History panel and jump in history",
+   "source": "src/gui/MainWindow.cpp:421",
+   "groups": [
+    "window",
+    "control"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-collaborate",
+   "area": "Edit menu",
+   "title": "Collaborate panel",
+   "source": "src/gui/MainWindow.cpp:423",
+   "groups": [
+    "collab"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-scales-keymaps",
+   "area": "Edit menu",
+   "title": "Scales and keymaps (microtuner) window",
+   "source": "src/gui/MainWindow.cpp:427",
+   "groups": [
+    "mts",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-settings",
+   "area": "Edit menu",
+   "title": "Settings dialog",
+   "source": "src/gui/MainWindow.cpp:428",
+   "groups": [
+    "settings",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-hardware-toggles",
+   "area": "Edit menu",
+   "title": "MPE input, MIDI controller reconnect, MIDI Clock, Session Tuning, Plugin Quarantine",
+   "source": "src/gui/MainWindow.cpp:432",
+   "groups": [
+    "device",
+    "midi",
+    "clock",
+    "mts",
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-loop-warp",
+   "area": "Edit menu",
+   "title": "Remembered loop/warp mode for dropped audio loops",
+   "source": "src/gui/MainWindow.cpp:439",
+   "groups": [
+    "settings",
+    "warp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-controller-templates",
+   "area": "Edit menu",
+   "title": "Apply / save MIDI mapping templates",
+   "source": "src/gui/MainWindow.cpp:442",
+   "groups": [
+    "controller"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-midi-learn",
+   "area": "Edit menu",
+   "title": "Global MIDI learn",
+   "source": "src/gui/MainWindow.cpp:446",
+   "groups": [
+    "midi"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "edit-retro-midi-capture",
+   "area": "Edit menu",
+   "title": "Arm MIDI Capture and Capture MIDI into a clip",
+   "source": "src/gui/MainWindow.cpp:468",
+   "groups": [
+    "midi"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-views-panels",
+   "area": "View menu",
+   "title": "Arrange/Mix/Edit views and panels, float/dock focused panel",
+   "source": "src/gui/MainWindow.cpp:1406",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-shell-panels-list",
+   "area": "Shell panels",
+   "title": "Arranger, Clip Launcher, Mixer, Note Editor, Devices, Automation, Pattern Editor, Inspector, Browser panels",
+   "source": "src/gui/shell/ShellLayout.cpp:76",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-floating-windows",
+   "area": "View menu",
+   "title": "Floating tool windows",
+   "source": "src/gui/MainWindow.cpp:1411",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-video",
+   "area": "View menu",
+   "title": "Video Window and video clip at the play position",
+   "source": "src/gui/MainWindow.cpp:1418",
+   "groups": [
+    "video"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-fullscreen-palette",
+   "area": "View menu",
+   "title": "Fullscreen and Command Palette",
+   "source": "src/gui/MainWindow.cpp:1426",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-ui-toggles",
+   "area": "View menu",
+   "title": "Smooth scroll and piano-roll note label toggles",
+   "source": "src/gui/MainWindow.cpp:1440",
+   "groups": [
+    "settings"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "view-announcements",
+   "area": "View menu",
+   "title": "Screen reader announcement level (All / Errors Only / Off)",
+   "source": "src/gui/MenuBarExtras.cpp:152",
+   "groups": [
+    "view"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "tools-menu",
+   "area": "Tools menu",
+   "title": "Tool plug-ins",
+   "source": "src/gui/MainWindow.cpp:1833",
+   "groups": [],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-zoom-fit",
+   "area": "Navigate menu",
+   "title": "Zoom in/out/back/forward/toggle; fit song, loop, selection, tracks",
+   "source": "src/gui/MenuBarExtras.cpp:73",
+   "groups": [
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "zoom in, out and fit song are built; zoom back/forward/toggle and fit loop/selection/tracks are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-nudge-select",
+   "area": "Navigate menu",
+   "title": "Nudge clip left/right, next/previous clip",
+   "source": "src/gui/MenuBarExtras.cpp:85",
+   "groups": [
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "nudge left/right (grid and fine) is built (test:clips_and_track_rows_are_focusable_named_objects); next/previous clip is not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-markers",
+   "area": "Navigate menu",
+   "title": "Markers: add, jump next/previous, list",
+   "source": "src/gui/MenuBarExtras.cpp:93",
+   "groups": [
+    "marker"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-tools-modes",
+   "area": "Navigate menu",
+   "title": "Arranger tool, ripple, overlap, snap to edges/zero crossings, transients, navigator",
+   "source": "src/gui/MenuBarExtras.cpp:103",
+   "groups": [
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-autofade-zoompresets",
+   "area": "Navigate menu",
+   "title": "Automatic fade length and zoom presets",
+   "source": "src/gui/MenuBarExtras.cpp:114",
+   "groups": [
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-range",
+   "area": "Navigate menu",
+   "title": "Range: split, delete, fade, crop, insert time, copy/paste, duplicate, consolidate, bounce, render range",
+   "source": "src/gui/MenuBarExtras.cpp:126",
+   "groups": [
+    "range",
+    "render"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "nav-tool-menu",
+   "area": "Navigate menu",
+   "title": "Tool menu at pointer",
+   "source": "src/gui/MenuBarExtras.cpp:150",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "record-menu-core",
+   "area": "Record menu",
+   "title": "Record, count-in/pre-roll, metronome options, input level, record source, punch in/out",
+   "source": "src/gui/RecordLaunchMenus.cpp:130",
+   "groups": [
+    "transport",
+    "record",
+    "meter"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "record, metronome, input level and input device are built (test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take); count-in, pre-roll, punch, record modes and per-track input channel are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "record-mode",
+   "area": "Record menu",
+   "title": "Record mode",
+   "source": "src/gui/RecordLaunchMenus.cpp:101",
+   "groups": [
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "record-arm-takes",
+   "area": "Record menu",
+   "title": "Arm all audio tracks, disarm all, next/previous take",
+   "source": "src/gui/RecordLaunchMenus.cpp:142",
+   "groups": [
+    "track",
+    "record",
+    "comp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "arming per track is built; arm all/disarm all, takes and comping are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "launcher-menu",
+   "area": "Launcher menu",
+   "title": "Launch scenes, stop all clips, capture to cell, Perform Mode",
+   "source": "src/gui/RecordLaunchMenus.cpp:191",
+   "groups": [
+    "session",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "launcher-controller-bind",
+   "area": "Launcher menu",
+   "title": "Controller bindings for launcher",
+   "source": "src/gui/RecordLaunchMenus.cpp:204",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "workflows-menu",
+   "area": "Workflows menu",
+   "title": "Run/record/resume saved workflows",
+   "source": "src/gui/MacroMenu.cpp:64",
+   "groups": [
+    "workflow"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "window-menu-tools",
+   "area": "Window menu",
+   "title": "Track Manager, Channel Load, Large Clock, Tuner, Undo History",
+   "source": "src/gui/WorkspaceMenus.cpp:132",
+   "groups": [
+    "window",
+    "mixer",
+    "tuner"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "window-memories",
+   "area": "Window menu",
+   "title": "Memory locations and saved selections",
+   "source": "src/gui/WorkspaceMenus.cpp:114",
+   "groups": [
+    "location",
+    "selection"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "window-layouts-focus",
+   "area": "Window menu",
+   "title": "Layouts, focus next/previous panel (F6), crosshair, keep on top",
+   "source": "src/gui/WorkspaceMenus.cpp:153",
+   "groups": [
+    "window",
+    "view"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "F6 moves between named regions (test:landmarks_let_f6_jump_between_the_regions); layouts, crosshair and keep-on-top are not built"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-online-shortcuts-about",
+   "area": "Help menu",
+   "title": "Online Help, Keyboard Shortcuts page, Crash Reports, About",
+   "source": "src/gui/MainWindow.cpp:536",
+   "groups": [
+    "app",
+    "window",
+    "crash"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-telemetry",
+   "area": "Help menu",
+   "title": "Telemetry consent screen",
+   "source": "src/gui/MainWindow.cpp:560",
+   "groups": [
+    "telemetry"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-whatsthis-manual",
+   "area": "Help menu",
+   "title": "What's This?, Help for This, Manual, Command Reference",
+   "source": "src/gui/HelpCenter.cpp:471",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-tours",
+   "area": "Help menu",
+   "title": "Guided tours",
+   "source": "src/gui/HelpCenter.cpp:484",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-appearance",
+   "area": "Help menu",
+   "title": "Appearance dialog",
+   "source": "src/gui/HelpCenter.cpp:493",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-ask-whatsnew-a11y",
+   "area": "Help menu",
+   "title": "Ask..., What's New, Check for Updates, Accessibility Check",
+   "source": "src/gui/WorkspaceMenus.cpp:160",
+   "groups": [
+    "window",
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-update-check",
+   "area": "Help menu",
+   "title": "Check for Updates dialogs",
+   "source": "src/gui/UpdateCheckWindows.cpp:201",
+   "groups": [
+    "app",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-revisions-files",
+   "area": "Project tools menu",
+   "title": "Revisions, clip list, sections, transients, project files, collect media, templates, import tracks, hand off",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:491",
+   "groups": [
+    "revisions",
+    "project",
+    "section",
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-options",
+   "area": "Project tools menu",
+   "title": "Low-latency monitoring, swing, pan law, automation switches, control room, chase notes, MIDI offset",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:506",
+   "groups": [
+    "transport",
+    "mixer",
+    "automation",
+    "monitor"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-plugins",
+   "area": "Project tools menu",
+   "title": "Plug-in Manager, preferred format, scan cache/quarantine, Groups, Grooves",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:519",
+   "groups": [
+    "plugin",
+    "vca",
+    "groove"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-mastering",
+   "area": "Project tools menu",
+   "title": "Mastering, Auto-Master, loudness meter, Safe Start",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:526",
+   "groups": [
+    "mastering",
+    "meter",
+    "record",
+    "safestart"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-library",
+   "area": "Project tools menu",
+   "title": "Project settings/info, locks, render queue, background tasks, alternatives, subprojects",
+   "source": "src/gui/LibraryCommandMenus.cpp:229",
+   "groups": [
+    "plugin",
+    "project",
+    "render",
+    "task"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-customise",
+   "area": "Project tools > Customise",
+   "title": "Shortcuts, workflows, MIDI mappings, layouts, Mackie Control, OSC, pop-out panels",
+   "source": "src/gui/shell/ShellCommandMenusCustomise.cpp:42",
+   "groups": [
+    "shortcuts",
+    "workflow",
+    "controller",
+    "surface",
+    "osc",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "projtools-theme-settings",
+   "area": "Project tools > Customise",
+   "title": "Theme palette, workspace, interface zoom, Accessible Mode, theme import/export, settings catalogue",
+   "source": "src/gui/WorkspaceMenus.cpp:182",
+   "groups": [
+    "theme",
+    "window",
+    "settings"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "header-tools-button",
+   "area": "Shell header",
+   "title": "Tools button: controller rack, notes, scales, tempo map, live code, modulators, clock, tuner, video, collaboration",
+   "source": "src/gui/shell/ShellToolsMenu.cpp:71",
+   "groups": [
+    "window",
+    "video",
+    "collab"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "header-project-buttons",
+   "area": "Shell header",
+   "title": "New/open(recent)/save/export buttons and metronome toggle",
+   "source": "src/gui/MainWindow.cpp:592",
+   "groups": [
+    "project",
+    "render",
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "New/Open/Save/Render are menu and keyboard commands, the metronome a transport toggle; there are no header buttons for the file commands"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "transport-readouts",
+   "area": "Transport",
+   "title": "Transport readouts (position, tempo, remaining time)",
+   "source": "src/gui/shell/TransportReadouts.cpp:367",
+   "groups": [
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "position, clock and tempo readouts are built (test:real_engine_transport_loop_meters_and_offline_render); remaining time is not; tempo is whole BPM only (engine)"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "link-sync-toggle",
+   "area": "Arranger toolbar",
+   "title": "Ableton Link Sync toggle",
+   "source": "src/gui/SessionSyncAction.cpp:86",
+   "groups": [
+    "link"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "song-editor",
+   "area": "Song editor / arranger",
+   "title": "Arrange clips on tracks, timeline, loop, zoom",
+   "source": "src/gui/editors/SongEditor.cpp:100",
+   "groups": [
+    "arrangement",
+    "clip",
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "select, move (also across tracks), resize, duplicate, split, mute, delete, rename, loop and zoom are built (test:real_engine_browser_and_arrangement_composition_flow); range selection, marquee and left-edge trim are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "arranger-navigator",
+   "area": "Song editor / arranger",
+   "title": "Overview navigator strip",
+   "source": "src/gui/ArrangerNavigator.cpp:428",
+   "groups": [
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "track-context-menu",
+   "area": "Track context menu",
+   "title": "Record, input transform, articulations, automation lanes, takes, render/freeze, track presets",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:252",
+   "groups": [
+    "track",
+    "automation",
+    "comp",
+    "render",
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "track-library-entries",
+   "area": "Track context menu",
+   "title": "Lock, flatten, copy to another project, spacers",
+   "source": "src/gui/LibraryCommandMenus.cpp:258",
+   "groups": [
+    "track",
+    "render",
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "track-folder-role",
+   "area": "Track context menu",
+   "title": "Folder tracks, track role/assign instrument",
+   "source": "src/gui/TrackFolderMenu.cpp:94",
+   "groups": [
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "visibility-sets",
+   "area": "Track context menu",
+   "title": "Track visibility sets",
+   "source": "src/gui/VisibilitySetMenu.cpp:92",
+   "groups": [
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-context-menu",
+   "area": "Clip context menu",
+   "title": "Move, duplicate/repeat, time scale, transpose, formants, linked clips",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:302",
+   "groups": [
+    "clip",
+    "vca"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-audio-menu",
+   "area": "Clip context menu",
+   "title": "Audio clip: warp, slice, detect tempo/key, process, crossfade",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:189",
+   "groups": [
+    "warp",
+    "clip",
+    "sample",
+    "detect"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-midi-menu",
+   "area": "Clip context menu",
+   "title": "MIDI clip: fit to scale, detect chords, progression, groove",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:234",
+   "groups": [
+    "scale",
+    "chord",
+    "groove",
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-edits-menu",
+   "area": "Clip context menu",
+   "title": "Clip gain, fades, trim to playhead, slip, record into clip",
+   "source": "src/gui/ClipEditsMenu.cpp:227",
+   "groups": [
+    "clip"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-effects-dialog",
+   "area": "Clip context menu",
+   "title": "Clip effects dialog",
+   "source": "src/gui/ClipEffectsDialog.cpp:320",
+   "groups": [
+    "clip"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "crossfade-editor",
+   "area": "Clip editing",
+   "title": "Crossfade editor dialog",
+   "source": "src/gui/CrossfadeEditorDialog.cpp:145",
+   "groups": [
+    "clip"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "piano-roll-classic",
+   "area": "Piano roll",
+   "title": "Classic piano roll note editing",
+   "source": "src/gui/editors/PianoRoll.cpp:162",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "add, select, move, resize, delete, velocity, cut/copy/paste, quantise, transpose are built (test:real_engine_piano_roll_note_editing); range selection, note context menu, MPE/probability fields, single-note audition are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "note-editor",
+   "area": "Note editor",
+   "title": "Shell note editor: notes, lanes, step input, properties",
+   "source": "src/gui/noteeditor/NoteEditor.cpp:88",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "the Rune piano roll covers basic note editing (test:real_engine_piano_roll_note_editing); lanes beyond velocity, step input and note properties are not built"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "note-transforms",
+   "area": "Note editor",
+   "title": "Note transforms (velocity, timing, expression)",
+   "source": "src/gui/NoteTransformActions.cpp:191",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "controller-lanes",
+   "area": "Note editor",
+   "title": "Controller/velocity lanes under notes",
+   "source": "src/gui/noteeditor/ControllerLaneView.cpp:45",
+   "groups": [
+    "note",
+    "clip"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "articulation-editor",
+   "area": "Note editor",
+   "title": "Articulation map editor",
+   "source": "src/gui/noteeditor/ArticulationMapEditor.cpp:97",
+   "groups": [
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "step-grid-panel",
+   "area": "Step grid",
+   "title": "Melodic step grid panel",
+   "source": "src/gui/noteeditor/StepGridPanel.cpp:100",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "pattern-editor",
+   "area": "Pattern/beat editor",
+   "title": "Beat/bassline pattern editing",
+   "source": "src/gui/editors/PatternEditor.cpp:53",
+   "groups": [
+    "note",
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "step-recorder",
+   "area": "Piano roll",
+   "title": "Step recording",
+   "source": "src/gui/editors/StepRecorderWidget.cpp:32",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "automation-editor",
+   "area": "Automation editor",
+   "title": "Automation points, curves, fades",
+   "source": "src/gui/editors/AutomationEditor.cpp:70",
+   "groups": [
+    "automation"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "automation-mode-menu",
+   "area": "Automation",
+   "title": "Per-parameter automation mode",
+   "source": "src/gui/AutomationModeMenu.cpp:40",
+   "groups": [
+    "automation"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-view",
+   "area": "Mixer",
+   "title": "Mixer strips: volume, mute/solo, sends, inserts, meters",
+   "source": "src/gui/MixerView.cpp:94",
+   "groups": [
+    "mixer"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel and routing are built (test:real_engine_mixer_effects_routing_and_offline_renders); sends and returns are not"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-channel-menu",
+   "area": "Mixer channel menu",
+   "title": "Sends, sidechain, returns, post inserts, phase scope, route many",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:413",
+   "groups": [
+    "mixer",
+    "chain",
+    "bus"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-rack-menu",
+   "area": "Mixer channel menu",
+   "title": "Racks: zones, wiring, chain canvas, XY pad",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:448",
+   "groups": [
+    "rack",
+    "patcher",
+    "chain"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-view-options",
+   "area": "Mixer channel menu",
+   "title": "Mixer view options",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:384",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-solo-console-listen",
+   "area": "Mixer channel menu",
+   "title": "Unmute all, clear solos, solo mode, console, listen bus",
+   "source": "src/gui/shell/ShellCommandMenus.cpp:474",
+   "groups": [
+    "mixer"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-hardware-surround",
+   "area": "Mixer channel menu",
+   "title": "Hardware insert/output, surround panner",
+   "source": "src/gui/MixerHardwareMenu.cpp:131",
+   "groups": [
+    "mixer"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "mixer-bus-freeze",
+   "area": "Mixer channel menu",
+   "title": "Freeze a bus",
+   "source": "src/gui/MixerBusFreezeMenu.cpp:38",
+   "groups": [
+    "freeze"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "vca-strip",
+   "area": "Mixer",
+   "title": "VCA group strip",
+   "source": "src/gui/VcaStripView.cpp:45",
+   "groups": [
+    "vca"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "routing-matrix",
+   "area": "Mixer",
+   "title": "Routing matrix window",
+   "source": "src/gui/MixerRoutingMatrix.cpp:212",
+   "groups": [
+    "routing",
+    "mixer"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "masking-report",
+   "area": "Mixer",
+   "title": "Frequency masking report",
+   "source": "src/gui/MixerMaskingReport.cpp:218",
+   "groups": [
+    "mixer"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "phase-scope",
+   "area": "Mixer",
+   "title": "Per-channel phase scope",
+   "source": "src/gui/PhaseScopeView.cpp:67",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "patcher-canvas",
+   "area": "Rack",
+   "title": "Chain canvas: nodes and cables",
+   "source": "src/gui/PatcherCanvas.cpp:57",
+   "groups": [
+    "patcher"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "xy-pad",
+   "area": "Rack",
+   "title": "XY pad driving rack macros",
+   "source": "src/gui/XyPad.cpp:265",
+   "groups": [
+    "rack"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "effect-rack",
+   "area": "Effect racks",
+   "title": "Effect chain on a channel/track: insert, reorder, bypass, remove",
+   "source": "src/gui/EffectRackView.cpp:46",
+   "groups": [
+    "plugin",
+    "chain"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:effects_insert_reorder_bypass_remove_fail_and_undo",
+    "test:real_engine_mixer_effects_routing_and_offline_renders"
+   ],
+   "note": "insert, reorder, bypass, remove and stepped parameters; presets and racks are not built"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "device-panel",
+   "area": "Devices panel",
+   "title": "Device cards, parallel chains, insert before/after",
+   "source": "src/gui/shell/DevicePanel.cpp:123",
+   "groups": [
+    "plugin",
+    "rack"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "device-picker",
+   "area": "Devices panel",
+   "title": "Device picker / effect select dialog",
+   "source": "src/gui/shell/DevicePicker.cpp:121",
+   "groups": [
+    "plugin"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:effects_insert_reorder_bypass_remove_fail_and_undo"
+   ],
+   "note": "the engine's effect list, unloadable entries shown with the reason"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "effect-device-menu",
+   "area": "Effect racks",
+   "title": "Effect menu: parameters, replace, A/B, copy, hosting mode, chain presets",
+   "source": "src/gui/EffectDeviceMenu.cpp:271",
+   "groups": [
+    "plugin",
+    "chain",
+    "oop"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "plugin-native-editor",
+   "area": "Plug-in editors",
+   "title": "Hosted plug-in's native editor",
+   "source": "src/gui/PluginNativeEditor.cpp:218",
+   "groups": [
+    "plugin"
+   ],
+   "status": "blocked",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
+   "evidence": [
+    "test:an_editor_opens_beside_rune_comes_to_the_front_and_closes_every_way"
+   ]
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "parameter-grid",
+   "area": "Plug-in editors",
+   "title": "Generated parameter grid",
+   "source": "src/gui/ParameterGridDialog.cpp:76",
+   "groups": [
+    "plugin"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_built_in_instruments_parameters_are_read_stepped_typed_and_switched"
+   ],
+   "note": "generic parameters of built-in devices; parameter display text, units and choice names are missing in the engine"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "instrument-window",
+   "area": "Instrument windows",
+   "title": "Instrument track window (envelopes, MIDI I/O, tuning, functions)",
+   "source": "src/gui/instrument/InstrumentTrackWindow.cpp:81",
+   "groups": [
+    "track",
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "drum-rack",
+   "area": "Instrument windows",
+   "title": "Drum rack panel",
+   "source": "src/gui/DrumRackPanel.cpp:68",
+   "groups": [
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "layer-rack",
+   "area": "Instrument windows",
+   "title": "Layer rack panel",
+   "source": "src/gui/LayerRackPanel.cpp:71",
+   "groups": [
+    "rack"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "sample-track-window",
+   "area": "Sample tracks",
+   "title": "Sample track window",
+   "source": "src/gui/SampleTrackWindow.cpp:50",
+   "groups": [
+    "track"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "sample-editor",
+   "area": "Sample editor",
+   "title": "Destructive sample editing on a range",
+   "source": "src/gui/SampleEditorDialog.cpp:106",
+   "groups": [
+    "sample"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "take-lanes",
+   "area": "Recording / takes",
+   "title": "Take lanes with audition and consolidate",
+   "source": "src/gui/TakeLanesPanel.cpp:92",
+   "groups": [
+    "comp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "comp-swipe",
+   "area": "Recording / takes",
+   "title": "Swipe comping strip",
+   "source": "src/gui/CompSwipeStrip.cpp:110",
+   "groups": [
+    "comp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "browser-panel",
+   "area": "Browser",
+   "title": "Browser: search, tags, categories, preview",
+   "source": "src/gui/shell/BrowserPanel.cpp:99",
+   "groups": [
+    "browser"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow"
+   ],
+   "note": "search, kind chips, roots, tags, preview, add by drag or Enter"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "file-browser",
+   "area": "Browser",
+   "title": "Classic file browser",
+   "source": "src/gui/FileBrowser.cpp:87",
+   "groups": [
+    "browser"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "plugin-browser",
+   "area": "Browser",
+   "title": "Instrument plug-in browser",
+   "source": "src/gui/PluginBrowser.cpp:89",
+   "groups": [
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "inspector-panel",
+   "area": "Inspector",
+   "title": "Inspector for the selected track/clip/channel",
+   "source": "src/gui/shell/InspectorPanel.cpp:253",
+   "groups": [
+    "track",
+    "clip",
+    "mixer"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:the_inspector_follows_the_selection_and_edits_it"
+   ],
+   "note": "track, clip and channel facts with typed entries and steppers"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "settings-dialog",
+   "area": "Preferences",
+   "title": "Settings dialog (audio, MIDI, paths, UI)",
+   "source": "src/gui/modals/SetupDialog.cpp:97",
+   "groups": [
+    "settings",
+    "audio",
+    "midi"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "no settings dialog; only the audio device and input pair for the engine's next start (Record panel)"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "export-dialog",
+   "area": "Export/render",
+   "title": "Export dialog with dither and resampling",
+   "source": "src/gui/modals/ExportProjectDialog.cpp:73",
+   "groups": [
+    "render",
+    "export"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Rune's render question has format, range, the engine's presets, destination and overwrite (test:real_engine_render_export_workflow); dither and resampling controls are not built"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "versioned-save",
+   "area": "Projects",
+   "title": "Versioned save dialog",
+   "source": "src/gui/modals/VersionedSaveDialog.cpp:74",
+   "groups": [
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "command-palette",
+   "area": "Command palette",
+   "title": "Search and run any command",
+   "source": "src/gui/CommandPalette.cpp:305",
+   "groups": [
+    "window"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:the_palette_finds_commands_and_runs_them",
+    "test:the_palette_is_a_modal_with_a_named_field_and_selectable_options"
+   ]
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "shortcuts-page",
+   "area": "Help",
+   "title": "Keyboard shortcuts page",
+   "source": "src/gui/ShortcutsPage.cpp:86",
+   "groups": [
+    "shortcuts"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "start-hub",
+   "area": "Start hub",
+   "title": "New, templates, recent, Learn",
+   "source": "src/gui/StartHub.cpp:56",
+   "groups": [
+    "project",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "help-center",
+   "area": "Help",
+   "title": "Manual and command reference",
+   "source": "src/gui/HelpCenter.cpp:103",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "guided-tour",
+   "area": "Tours",
+   "title": "Guided tour overlay",
+   "source": "src/gui/HelpCenter.cpp:338",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "context-help",
+   "area": "Help",
+   "title": "Context help for the focused control",
+   "source": "src/gui/ContextHelp.cpp:69",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-mode",
+   "area": "Accessibility",
+   "title": "Accessible Mode focus ring",
+   "source": "src/gui/AccessibleMode.cpp:184",
+   "groups": [
+    "window"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:tab_reaches_every_control_with_visible_focus_and_no_trap"
+   ],
+   "note": "Rune draws a keyboard focus ring whenever the keyboard moves focus; no mode to switch"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-audit",
+   "area": "Accessibility",
+   "title": "Accessibility audit of nameless widgets",
+   "source": "src/gui/AccessibilityAudit.cpp:284",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-announcements",
+   "area": "Accessibility",
+   "title": "Spoken song transition announcements",
+   "source": "src/gui/AccessibleAnnouncements.cpp:198",
+   "groups": [
+    "view"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-session-announce",
+   "area": "Accessibility",
+   "title": "Launcher scene/slot announcements",
+   "source": "src/gui/SessionAnnouncements.cpp:52",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-meter-speech",
+   "area": "Accessibility",
+   "title": "Spoken meter peak crossings",
+   "source": "src/gui/MeterSpeech.cpp:119",
+   "groups": [
+    "meter"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "a11y-canvas",
+   "area": "Accessibility",
+   "title": "Accessible canvas descriptions and key cursor",
+   "source": "src/gui/AccessibleCanvas.cpp:72",
+   "groups": [],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "touch-input",
+   "area": "Touch",
+   "title": "Single-touch and multi-contact piano input",
+   "source": "src/gui/TouchInput.cpp:195",
+   "groups": [],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "clip-launcher-grid",
+   "area": "Clip launcher",
+   "title": "Clip-launch grid of slots and scenes",
+   "source": "src/gui/SessionGridView.cpp:72",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "session-transport-bar",
+   "area": "Clip launcher",
+   "title": "Launcher transport bar",
+   "source": "src/gui/SessionTransportBar.cpp:67",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "follow-action-editor",
+   "area": "Clip launcher",
+   "title": "Follow action editor",
+   "source": "src/gui/FollowActionEditor.cpp:139",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "perform-view",
+   "area": "Clip launcher",
+   "title": "Perform mode window",
+   "source": "src/gui/PerformView.cpp:98",
+   "groups": [
+    "session",
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "collab-panel",
+   "area": "Collab",
+   "title": "Host, invites, peers",
+   "source": "src/gui/CollabPanel.cpp:91",
+   "groups": [
+    "collab"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "video-window",
+   "area": "Video",
+   "title": "Floating video window",
+   "source": "src/gui/VideoWindow.cpp:82",
+   "groups": [
+    "video"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "video-lane",
+   "area": "Video",
+   "title": "Arranger video lane",
+   "source": "src/gui/VideoLane.cpp:67",
+   "groups": [
+    "video"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "controller-rack",
+   "area": "Controllers",
+   "title": "Controller rack (LFO/peak controllers)",
+   "source": "src/gui/ControllerRackView.cpp:49",
+   "groups": [
+    "controller"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "project-notes",
+   "area": "Projects",
+   "title": "Project notes window",
+   "source": "src/gui/ProjectNotes.cpp:52",
+   "groups": [],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "microtuner",
+   "area": "Tuning",
+   "title": "Microtuner config",
+   "source": "src/gui/MicrotunerConfig.cpp:58",
+   "groups": [
+    "mts"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "undo-history-panel",
+   "area": "Undo",
+   "title": "Undo history panel",
+   "source": "src/gui/UndoHistoryPanel.cpp:174",
+   "groups": [
+    "control"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "tempo-map-panel",
+   "area": "Tempo",
+   "title": "Tempo map panel",
+   "source": "src/gui/TempoMapPanel.cpp:183",
+   "groups": [
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "modulator-panel",
+   "area": "Modulation",
+   "title": "Modulator panel",
+   "source": "src/gui/ModulatorPanel.cpp:149",
+   "groups": [
+    "modulator"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "chord-progression",
+   "area": "Harmony",
+   "title": "Chord progression panel",
+   "source": "src/gui/ChordProgressionPanel.cpp:91",
+   "groups": [
+    "chord"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "livecode-panel",
+   "area": "Live code",
+   "title": "Live code panel",
+   "source": "src/gui/LivecodePanel.cpp:63",
+   "groups": [
+    "livecode"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "reference-project",
+   "area": "Projects",
+   "title": "Reference project panel",
+   "source": "src/gui/ReferenceProjectPanel.cpp:104",
+   "groups": [
+    "reference"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "stem-split",
+   "area": "Stems",
+   "title": "Stem separation",
+   "source": "src/gui/StemSplitController.cpp:70",
+   "groups": [
+    "stem"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "item-list-panel",
+   "area": "Lists",
+   "title": "Generic item list panel (clip list, markers)",
+   "source": "src/gui/ItemListPanel.cpp:245",
+   "groups": [],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "task-indicator",
+   "area": "Background tasks",
+   "title": "Background task indicator",
+   "source": "src/gui/TaskIndicator.cpp:284",
+   "groups": [
+    "task"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "cpu-diagnostics",
+   "area": "Diagnostics",
+   "title": "CPU diagnostics dialog",
+   "source": "src/gui/shell/CpuDiagnosticsDialog.cpp:101",
+   "groups": [
+    "mixer",
+    "dsp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "telemetry-consent",
+   "area": "Privacy",
+   "title": "Telemetry consent dialog",
+   "source": "src/gui/TelemetryConsentDialog.cpp:38",
+   "groups": [
+    "telemetry"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "qt_workflow",
+   "id": "about-dialog",
+   "area": "Help",
+   "title": "About dialog",
+   "source": "src/gui/modals/AboutDialog.cpp:35",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "lmms-core-editors",
+   "title": "Piano Roll, Song Editor and Beat/Bassline editor",
+   "source": "README.md:49",
+   "groups": [
+    "note",
+    "arrangement"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "piano roll and arrangement are built in part; the Beat/Bassline editor is not"
+  },
+  {
+   "kind": "advertised",
+   "id": "mixer-multichannel",
+   "title": "Mixer with multi-channel port model, sidechain sends, no fixed channel limit",
+   "source": "README.md:49",
+   "groups": [
+    "mixer",
+    "port"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "channels unbounded as in the engine; sends and sidechain are not built"
+  },
+  {
+   "kind": "advertised",
+   "id": "builtin-synths",
+   "title": "15+ built-in synthesizers",
+   "source": "README.md:51",
+   "groups": [
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "instruments are added from the library and their parameters edited generically; the synths' own panels are not built"
+  },
+  {
+   "kind": "advertised",
+   "id": "inherited-formats",
+   "title": "SoundFont2, VST2 (Vestige), LADSPA, LV2, GUS patches",
+   "source": "README.md:51",
+   "groups": [
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "midi-import-export",
+   "title": "Full MIDI import/export",
+   "source": "README.md:53",
+   "groups": [
+    "interchange",
+    "project"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "a MIDI file dropped from the browser becomes a clip (fake engine only: the factory library has no MIDI files); no MIDI export"
+  },
+  {
+   "kind": "advertised",
+   "id": "lua-scripting",
+   "title": "Lua 5.4 scripting",
+   "source": "README.md:54",
+   "groups": [
+    "script"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "slide-notes",
+   "title": "Slide notes",
+   "source": "README.md:54",
+   "groups": [
+    "note"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "hidpi",
+   "title": "HiDPI scaling",
+   "source": "README.md:54",
+   "groups": [
+    "window"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:scaling_keeps_controls_inside_the_minimum_window_without_overlap"
+   ],
+   "note": "display scaling 1x/1.5x/2x checked headless; no real HiDPI display was used; no in-app text-size preference"
+  },
+  {
+   "kind": "advertised",
+   "id": "xml-project-files",
+   "title": "Self-contained XML .mmp/.mmpz project files",
+   "source": "README.md:55",
+   "groups": [
+    "project"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+   ],
+   "note": "engine-level: the engine reads and writes the files; shipped projects open in Rune with 0 differences"
+  },
+  {
+   "kind": "advertised",
+   "id": "control-socket",
+   "title": "Agent control surface over --control-socket, JSON schemas, shared undo",
+   "source": "README.md:58",
+   "groups": [
+    "control"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_supervised_start_reaches_ready_with_no_interface"
+   ],
+   "note": "engine-level: Rune is a client of the same control surface"
+  },
+  {
+   "kind": "advertised",
+   "id": "mixer-set-pan-refuses",
+   "title": "mixer.set_pan registered but refuses every call",
+   "source": "README.md:69",
+   "groups": [
+    "mixer"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:69"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "vst3-hosting",
+   "title": "VST3 effects and instruments (X11-only editor, output buses, latency)",
+   "source": "README.md:74",
+   "groups": [
+    "plugin"
+   ],
+   "status": "blocked",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
+   "evidence": [
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle"
+   ]
+  },
+  {
+   "kind": "advertised",
+   "id": "vst3-missing",
+   "title": "VST3 preset/program lists not read; no out-of-process hosting",
+   "source": "README.md:85",
+   "groups": [
+    "plugin"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:85"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "clap-hosting",
+   "title": "CLAP effect hosting; CLAP instrument with own X11 editor",
+   "source": "README.md:93",
+   "groups": [
+    "plugin"
+   ],
+   "status": "blocked",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
+   "evidence": [
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle"
+   ]
+  },
+  {
+   "kind": "advertised",
+   "id": "plugin-compat-claims",
+   "title": "No Wine/yabridge, no Kontakt runtime",
+   "source": "README.md:100",
+   "groups": [
+    "plugin"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:100"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "ai-dsp",
+   "title": "RNNoise noise suppression and NAM neural amp modelling",
+   "source": "README.md:115",
+   "groups": [
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "crash-reporter",
+   "title": "Offline local crash reporter, opt-in sending",
+   "source": "README.md:117",
+   "groups": [
+    "crash"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "autosave-recovery",
+   "title": "Autosave recovery gated on project identity and recency",
+   "source": "README.md:120",
+   "groups": [
+    "project"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:a_recovery_copy_changes_nothing_in_the_session_and_is_offered_to_a_later_session"
+   ],
+   "note": "Rune's own recovery copies (project.handoff every 120 s while dirty): serve mode has no autosave"
+  },
+  {
+   "kind": "advertised",
+   "id": "plugin-scan-cache",
+   "title": "Plugin scan cache with quarantine list and its GUI",
+   "source": "README.md:126",
+   "groups": [
+    "plugin"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "loudness-meter",
+   "title": "Offline BS.1770-4 loudness meter and report",
+   "source": "README.md:133",
+   "groups": [
+    "meter",
+    "export"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "stem-export-cli",
+   "title": "Stem export from the command line (zene exportstems)",
+   "source": "README.md:136",
+   "groups": [
+    "render"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "midi-learn",
+   "title": "MIDI learn, binding saved in project",
+   "source": "README.md:138",
+   "groups": [
+    "midi"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "warp-engine",
+   "title": "Warp markers, pitch-preserving stretch; socket-only",
+   "source": "README.md:139",
+   "groups": [
+    "warp"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:139"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "note-probability",
+   "title": "Seeded note probability, velocity jitter, note transform API; no UI",
+   "source": "README.md:142",
+   "groups": [
+    "note"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:142"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "mpe-expression",
+   "title": "Per-note MPE expression on playback; no expression editor",
+   "source": "README.md:144",
+   "groups": [
+    "note",
+    "device"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:144"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "racks-vca",
+   "title": "Racks and VCA / edit groups, Rack submenu and VCA strip",
+   "source": "README.md:147",
+   "groups": [
+    "rack",
+    "vca"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "auto-mastering-cli",
+   "title": "Auto-mastering on the CLI (zene master)",
+   "source": "README.md:154",
+   "groups": [
+    "mastering"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "reproducible-render",
+   "title": "Reproducible single-thread export render",
+   "source": "README.md:156",
+   "groups": [
+    "render"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_render_export_workflow"
+   ],
+   "note": "engine-level: Rune asks the same render.render"
+  },
+  {
+   "kind": "advertised",
+   "id": "stability-fixes",
+   "title": "Mixer concurrency, save/load integrity, teardown fixes",
+   "source": "README.md:160",
+   "groups": [],
+   "status": "equivalent",
+   "evidence": [
+    "README.md:160"
+   ],
+   "note": "engine-level: the same engine serves both front ends"
+  },
+  {
+   "kind": "advertised",
+   "id": "recording-prototype",
+   "title": "Two-track recording prototype",
+   "source": "README.md:162",
+   "groups": [
+    "record"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Rune records audio takes on armed tracks on the Dummy device's loopback test fixture only; no real input proof (needs hardware)"
+  },
+  {
+   "kind": "advertised",
+   "id": "lua-api-mmpz-git",
+   "title": "Versioned Lua API and console; tools/mmpz-git",
+   "source": "README.md:164",
+   "groups": [
+    "script"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "session-view-absent",
+   "title": "Session View / clip launcher absent from the UI",
+   "source": "README.md:171",
+   "groups": [
+    "session"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:171"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "stem-separation",
+   "title": "Offline HTDemucs stem separation",
+   "source": "README.md:175",
+   "groups": [
+    "stem"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:175"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "wasm-sandbox",
+   "title": "WASM DSP sandbox compiled out",
+   "source": "README.md:179",
+   "groups": [
+    "wasm"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:179"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "patcher-limits",
+   "title": "Patcher canvas edits cables only where routed",
+   "source": "README.md:181",
+   "groups": [
+    "patcher"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:181"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "ableton-link",
+   "title": "Ableton Link toggle syncs tempo, phase, start/stop",
+   "source": "README.md:182",
+   "groups": [
+    "link"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "socket-only-list",
+   "title": "Socket-only features with no UI (automation modes, fades, comping, punch, freeze, ...)",
+   "source": "README.md:186",
+   "groups": [
+    "automation",
+    "clip",
+    "comp"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "README.md:186"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-focus-desk",
+   "title": "Focus Desk workspace on by default",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:11",
+   "groups": [
+    "window"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-z-sections",
+   "title": "Project file z: sections, atomic writes",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:14",
+   "groups": [
+    "project"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+   ],
+   "note": "engine-level: a save from Rune keeps content Rune cannot edit (project.diff)"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-contract",
+   "title": "Result-schema checking of the control surface",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:23",
+   "groups": [
+    "control"
+   ],
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_supervised_start_reaches_ready_with_no_interface"
+   ],
+   "note": "engine-level"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-recording",
+   "title": "Input monitoring In/Auto/Off, latency-compensated recording, punch",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:35",
+   "groups": [
+    "record",
+    "track",
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "monitoring Off/Auto/In is built (test:arm_and_monitoring_are_the_engines_from_every_path); punch and latency measurement are not; no real input device was used"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-comping",
+   "title": "Take lanes play back, consolidate, MIDI comping",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:38",
+   "groups": [
+    "comp"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-automation-mod",
+   "title": "Automation ramps, per-sample modulation",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:39",
+   "groups": [
+    "automation",
+    "modulator"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-edit-groups-scenes",
+   "title": "Edit groups, scene Follow Actions, clip-launch grid",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:40",
+   "groups": [
+    "vca",
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-plugin-editors",
+   "title": "Plug-in editor embedding VST3/CLAP",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:41",
+   "groups": [
+    "plugin"
+   ],
+   "status": "blocked",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
+   "evidence": [
+    "test:an_editor_opens_beside_rune_comes_to_the_front_and_closes_every_way"
+   ]
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-engine-misc",
+   "title": "Rubber Band, dither, MTS-ESP/Scala, livecode clock, waveform generator",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:51",
+   "groups": [
+    "warp",
+    "export",
+    "mts"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-recording",
+   "title": "UI: record into clip, monitor button, punch, MIDI capture, Recover Recordings",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:61",
+   "groups": [
+    "clip",
+    "record",
+    "midi"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-arranging",
+   "title": "UI: take lanes, folders, visibility sets, clip gain/fades/trim/slip, freeze, DAWproject",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:63",
+   "groups": [
+    "comp",
+    "track",
+    "clip"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-session",
+   "title": "UI: clip-launch grid and transport bar",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:66",
+   "groups": [
+    "session"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-mixing",
+   "title": "UI: VCA, channel pan, PDC tooltip, Rack menu, chain presets, hosting mode",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:67",
+   "groups": [
+    "vca",
+    "mixer",
+    "rack"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-modulation-tuning",
+   "title": "UI: Modulators, Session Tuning, Tempo Map with SMF",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:70",
+   "groups": [
+    "modulator",
+    "mts",
+    "transport"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-rendering",
+   "title": "UI: Render Presets, export dither and resampling",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:72",
+   "groups": [
+    "export"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-hardware",
+   "title": "UI: MIDI Clock, controller reconnect, templates, Quarantine, Crash Reports",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:73",
+   "groups": [
+    "clock",
+    "midi",
+    "controller"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-ui-shell",
+   "title": "UI: Focus Desk, command palette, shortcuts page, start hub, undo history, accessibility pass (WCAG AA contrast)",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:75",
+   "groups": [
+    "window",
+    "shortcuts"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "command palette and accessibility checks are built (a11y_tests.rs); shortcuts page, start hub and undo history panel are not"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-no-rubberband-arm",
+   "title": "Linux aarch64 package has no Rubber Band mode",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:88",
+   "groups": [
+    "warp"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "docs/RELEASE-NOTES-v0.4.0-alpha.md:88"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-socket-only",
+   "title": "Socket-only: rack zones, telemetry transport policy, per-note tuning edits",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:93",
+   "groups": [
+    "rack",
+    "telemetry",
+    "mts"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "docs/RELEASE-NOTES-v0.4.0-alpha.md:93"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "rn040-cue-mixes",
+   "title": "Cue mixes not in this release",
+   "source": "docs/RELEASE-NOTES-v0.4.0-alpha.md:95",
+   "groups": [
+    "mixer"
+   ],
+   "status": "equivalent",
+   "basis": "absent-in-both",
+   "evidence": [
+    "docs/RELEASE-NOTES-v0.4.0-alpha.md:95"
+   ],
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "manual-quickstart",
+   "title": "In-app manual: quick start guides",
+   "source": "data/manual/index.html:51",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "manual-sections",
+   "title": "In-app manual sections",
+   "source": "data/manual/index.html:105",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "advertised",
+   "id": "manual-access",
+   "title": "Accessibility feedback route in Help > Manual > Access",
+   "source": "README.md:259",
+   "groups": [
+    "app"
+   ],
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "not built in Rune"
+  },
+  {
+   "kind": "platform",
+   "id": "linux-x86_64",
+   "title": "Linux x86_64: AppImage release package",
+   "source": "README.md:22",
+   "status": "blocked",
+   "blocked_by": "no Rune package, installer or signed build exists; Rune builds and passes its tests on hosted ubuntu and runs against a real serve-mode engine locally (CachyOS, X11/XWayland and headless)",
+   "evidence": [
+    "ci:https://github.com/KRUZZZZY/zene-studio/actions/runs/46211321232"
+   ]
+  },
+  {
+   "kind": "platform",
+   "id": "linux-aarch64",
+   "title": "Linux aarch64: AppImage release package (no Rubber Band)",
+   "source": "README.md:22",
+   "status": "blocked",
+   "blocked_by": "Rune was never built or tested on aarch64; no Rune package, installer or signed build exists"
+  },
+  {
+   "kind": "platform",
+   "id": "macos-arm64",
+   "title": "macOS Apple Silicon: .dmg",
+   "source": "README.md:23",
+   "status": "blocked",
+   "blocked_by": "hosted build and headless tests only; the engine link never ran against an engine on macOS (serve mode unverified there, Q050-524); plug-in editors on-top only, never run; no Rune package, installer or signed build exists",
+   "evidence": [
+    "ci:https://github.com/KRUZZZZY/zene-studio/actions/runs/46211321232"
+   ]
+  },
+  {
+   "kind": "platform",
+   "id": "macos-x86_64",
+   "title": "macOS Intel: .dmg; floor macOS 10.13",
+   "source": "README.md:29",
+   "status": "blocked",
+   "blocked_by": "not built (the hosted macOS runner is arm64); no Rune package, installer or signed build exists"
+  },
+  {
+   "kind": "platform",
+   "id": "windows-x64",
+   "title": "Windows x64: msvc-x64 and mingw64 .exe artifacts",
+   "source": "docs/RELEASING.md:158",
+   "status": "blocked",
+   "blocked_by": "the engine link needs the named-pipe transport (Q050-524): on Windows Rune shows the demo project only; MSVC hosted build and tests pass; mingw64 not built; no Rune package, installer or signed build exists",
+   "evidence": [
+    "ci:https://github.com/KRUZZZZY/zene-studio/actions/runs/46211321232"
+   ]
+  },
+  {
+   "kind": "platform",
+   "id": "windows-arm64",
+   "title": "Windows Arm64: clangarm64 .exe artifact",
+   "source": "docs/RELEASING.md:160",
+   "status": "blocked",
+   "blocked_by": "never built; no Rune package, installer or signed build exists"
+  },
+  {
+   "kind": "platform",
+   "id": "all-unsigned",
+   "title": "All: Builds unsigned; packages from the GitHub release page",
+   "source": "README.md:38",
+   "status": "blocked",
+   "blocked_by": "no Rune package, installer or signed build exists"
+  },
+  {
+   "kind": "platform",
+   "id": "all-manual-install",
+   "title": "All: Installation manual; no auto-update",
+   "source": "docs/KNOWN-LIMITATIONS.md:3367",
+   "status": "blocked",
+   "blocked_by": "no Rune package, installer or signed build exists"
+  }
+ ]
+}
