@@ -109,6 +109,19 @@ void LOMMEffect::changeSampleRate()
 	m_rms = m_gainResult = m_displayIn = m_displayOut = m_prevOut = m_yL;
 	m_crestPeakVal[0] = m_crestPeakVal[1] = LOMM_MIN_FLOOR;
 	m_crestRmsVal = m_crestFactorVal = m_crestPeakVal;
+	publishMeters();
+}
+
+void LOMMEffect::publishMeters()
+{
+	for (int j = 0; j < 3; ++j)
+	{
+		for (int i = 0; i < 2; ++i)
+		{
+			m_publishedIn[j][i].store(m_displayIn[j][i], std::memory_order_relaxed);
+			m_publishedOut[j][i].store(m_displayOut[j][i], std::memory_order_relaxed);
+		}
+	}
 }
 
 
@@ -430,6 +443,7 @@ ProcessStatus LOMMEffect::processImpl(InterleavedBufferView<float, 2> inOut)
 		frame[1] = d * frame[1] + w * s[1];
 	}
 
+	publishMeters();
 	return ProcessStatus::ContinueIfNotQuiet;
 }
 

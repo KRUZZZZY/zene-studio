@@ -26,6 +26,9 @@
 #ifndef LMMS_LOMM_H
 #define LMMS_LOMM_H
 
+#include <array>
+#include <atomic>
+
 #include "AudioPlugin.h"
 #include "LOMMControls.h"
 
@@ -55,6 +58,17 @@ public:
 		return (ms == 0) ? 0 : std::exp(m_coeffPrecalc / ms);
 	}
 
+	//! The meter levels the control dialog draws (dBFS) for a band and a channel, as the
+	//! audio thread published them at the end of its last period. Safe from any thread.
+	float displayIn(int band, int channel) const
+	{
+		return m_publishedIn[band][channel].load(std::memory_order_relaxed);
+	}
+	float displayOut(int band, int channel) const
+	{
+		return m_publishedOut[band][channel].load(std::memory_order_relaxed);
+	}
+
 private slots:
 	void changeSampleRate();
 
@@ -80,8 +94,19 @@ private:
 	std::array<std::array<float, 2>, 3> m_rms;
 	std::array<std::array<float, 2>, 3> m_gainResult;
 	
+	// The audio thread's working meter levels. Only processImpl() and the sample-rate handler
+	// (which runs while processing is stopped) touch them; other threads read the snapshot.
 	std::array<std::array<float, 2>, 3> m_displayIn;
 	std::array<std::array<float, 2>, 3> m_displayOut;
+
+	// Cluster new-p9-239: the snapshot the control dialog reads. The dialog used to read the
+	// working levels above while the audio thread wrote them, a data race. publishMeters()
+	// copies them here once per period; relaxed atomics suffice because each level is drawn
+	// on its own and nothing else is published with it.
+	static_assert(std::atomic<float>::is_always_lock_free, "meter publication must not lock");
+	std::array<std::array<std::atomic<float>, 2>, 3> m_publishedIn;
+	std::array<std::array<std::atomic<float>, 2>, 3> m_publishedOut;
+	void publishMeters();
 	
 	std::array<float, 2> m_crestPeakVal;
 	std::array<float, 2> m_crestRmsVal;
@@ -97,7 +122,6 @@ private:
 	int m_lookBufLength = 0;
 	
 	friend class LOMMControls;
-	friend class gui::LOMMControlDialog;
 };
 
 

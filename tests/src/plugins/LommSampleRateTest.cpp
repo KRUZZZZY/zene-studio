@@ -53,8 +53,10 @@
 //! translation units and the link are unaffected.
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <type_traits>
 #include <vector>
 
 #include <QtTest>
@@ -173,6 +175,74 @@ struct RestoreEngineRate
 	~RestoreEngineRate() { setEngineRate(engine, rate); }
 };
 
+//! Cluster new-p9-239: the control dialog's paintEvent() read m_displayIn and
+//! m_displayOut, plain floats that processImpl() writes on every sample: a data
+//! race. The fix publishes them as atomic levels once per period and the dialog
+//! reads that snapshot through displayIn()/displayOut(). The detection compiles
+//! against the old header too: the members do not exist there, so the
+//! substitution fails and the trait is false. No thread and no clock is needed;
+//! the race is ruled out by the types, and the hand-off is checked by value.
+template <typename T, typename = void>
+struct PublishesAtomicMeters : std::false_type
+{
+};
+
+template <typename T>
+struct PublishesAtomicMeters<T, std::void_t<
+	decltype(std::declval<const T&>().displayIn(0, 0)),
+	decltype(std::declval<const T&>().displayOut(0, 0)),
+	decltype(std::declval<T&>().m_publishedIn[0][0]),
+	decltype(std::declval<T&>().m_publishedOut[0][0])>>
+	: std::bool_constant<
+		std::is_same_v<std::remove_cvref_t<decltype(std::declval<T&>().m_publishedIn[0][0])>, std::atomic<float>>
+		&& std::is_same_v<std::remove_cvref_t<decltype(std::declval<T&>().m_publishedOut[0][0])>, std::atomic<float>>
+		&& std::atomic<float>::is_always_lock_free>
+{
+};
+
+//! Levels (of the twelve) whose published value differs from the audio
+//! thread's working value at the end of a period; all twelve without a snapshot.
+template <typename T>
+int unpublishedLevels(const T& effect)
+{
+	if constexpr (PublishesAtomicMeters<T>::value)
+	{
+		int count = 0;
+		for (int band = 0; band < 3; ++band)
+		{
+			for (int channel = 0; channel < 2; ++channel)
+			{
+				count += effect.displayIn(band, channel) != effect.m_displayIn[band][channel] ? 1 : 0;
+				count += effect.displayOut(band, channel) != effect.m_displayOut[band][channel] ? 1 : 0;
+			}
+		}
+		return count;
+	}
+	else
+	{
+		return 12;
+	}
+}
+
+//! Writes the working levels the way the audio thread does mid-period and
+//! reports whether what the dialog reads stayed at the published values.
+template <typename T>
+bool snapshotIgnoresWorkingWrites(T& effect)
+{
+	if constexpr (PublishesAtomicMeters<T>::value)
+	{
+		const float publishedIn = effect.displayIn(1, 0);
+		const float publishedOut = effect.displayOut(1, 0);
+		effect.m_displayIn[1][0] = publishedIn + 6.f;
+		effect.m_displayOut[1][0] = publishedOut - 6.f;
+		return effect.displayIn(1, 0) == publishedIn && effect.displayOut(1, 0) == publishedOut;
+	}
+	else
+	{
+		return false;
+	}
+}
+
 } // namespace
 
 class LommSampleRateTest : public QObject
@@ -186,6 +256,9 @@ private slots:
 	void theRingsCarryNoOldRateAudioAcrossTheChange();
 	void theCursorStaysInsideTheGrownRingsWhenTheRateRises();
 	void processingDoesNotResizeTheRings();
+	void theMeterSnapshotIsAtomic();
+	void aPeriodPublishesItsFinalMeterLevels();
+	void theSnapshotIsNotTheWorkingState();
 };
 
 void LommSampleRateTest::initTestCase()
@@ -323,6 +396,41 @@ void LommSampleRateTest::processingDoesNotResizeTheRings()
 			++entry;
 		}
 	}
+}
+
+void LommSampleRateTest::theMeterSnapshotIsAtomic()
+{
+	QVERIFY2(PublishesAtomicMeters<lmms::LOMMEffect>::value,
+		"the control dialog reads the meter levels while the audio thread writes them: "
+		"they must be published as lock-free atomics, not shared as plain floats");
+}
+
+void LommSampleRateTest::aPeriodPublishesItsFinalMeterLevels()
+{
+	auto* const engine = lmms::Engine::audioEngine();
+	const RestoreEngineRate restore{engine, engine->outputSampleRate()};
+
+	setEngineRate(engine, 48000);
+	lmms::LOMMEffect effect(nullptr, nullptr);
+	render(effect, ShortBlock);
+
+	// The period moved the working levels off their reset value, so the
+	// comparison below is not satisfied by two untouched resets.
+	QVERIFY2(effect.m_displayIn[0][0] != lmms::LOMM_MIN_FLOOR, "the period left the meters at their reset value");
+	QCOMPARE(unpublishedLevels(effect), 0);
+}
+
+void LommSampleRateTest::theSnapshotIsNotTheWorkingState()
+{
+	auto* const engine = lmms::Engine::audioEngine();
+	const RestoreEngineRate restore{engine, engine->outputSampleRate()};
+
+	setEngineRate(engine, 48000);
+	lmms::LOMMEffect effect(nullptr, nullptr);
+	render(effect, ShortBlock);
+
+	QVERIFY2(snapshotIgnoresWorkingWrites(effect),
+		"what the dialog draws must not alias the levels the audio thread is writing");
 }
 
 QTEST_MAIN( LommSampleRateTest )
