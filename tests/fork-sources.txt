@@ -4241,3 +4241,9 @@ docs/qwen-fixes-2026-10/cluster-new-p8-212.md
 # cluster new-p14-51 (2026-11): a queued region freeze whose take cannot be opened refuses before any cut (fork-NEW regression).
 tests/src/core/RenderQueueFreezeRefusalTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-51.md
+# cluster gui-1129 (2026-11): the safe-start prompt after a crash - offered to a person, not only
+# printed on stderr - with its header, its GUI translation unit and its regression.
+include/SafeStartPrompt.h
+src/gui/SafeStartPrompt.cpp
+tests/src/gui/SafeStartPromptTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-34b5e30a245f.md

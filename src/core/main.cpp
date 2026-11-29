@@ -75,6 +75,7 @@
 #include "ImportFilter.h"
 #include "MainWindow.h"
 #include "PluginQuarantineMenu.h"
+#include "SafeStartPrompt.h"
 #include "MainWindowGeometry.h"
 #include "MixHelpers.h"
 #include "Mixer.h"
@@ -353,14 +354,25 @@ int noInputFileError()
 
 // Safe-start mode (docs/FEATURE-LIST-0.3.0.md row 77, board task #666): after a
 // session that did not exit cleanly, the next launch loads with THIRD-PARTY
-// plugin instances skipped, and this is the OFFER of the normal start. There is
-// no dialog for it in this release: the offer is reported here, on stderr, and
-// held on the control surface (safestart.get_state carries it, and
-// safestart.acknowledge accepts it) - the absence docs/KNOWN-LIMITATIONS.md and
-// docs/RELEASE-NOTES-v0.3.0-alpha.md both state.
-void announceSafeStart()
+// plugin instances skipped, and this is the OFFER of the normal start. A person
+// is offered it as ONE prompt (gui::offerSafeStart), made here - before any
+// project is loaded, so the answer is in effect for that load. An unattended run
+// (--control-socket, or no display: nobody can answer a modal before
+// app->exec()) gets the same offer on stderr, where the log and the operator can
+// see it, and it is held on the control surface too (safestart.get_state carries
+// it, and safestart.acknowledge accepts the normal start). GUI SWEEP gui-1129:
+// before this, the stderr line was the only offer a person ever got.
+void announceSafeStart( bool mayPrompt )
 {
 	if( !lmms::safestart::safeStartActive() )
+	{
+		return;
+	}
+	// The prompt IS the offer where a person is there to answer it; the lines
+	// below are the offer everywhere else. Only the GUI startup point asks: the
+	// marker is read twice on purpose (before and after GuiApplication may create
+	// the working directory), and ONE prompt is the contract.
+	if( mayPrompt && lmms::gui::getGUI() != nullptr && lmms::gui::offerSafeStart() )
 	{
 		return;
 	}
@@ -1399,7 +1411,7 @@ int main( int argc, char * * argv )
 	// be on disk before anything can die (feature row 77, board task #666).
 	safestart::install( ConfigManager::inst()->workingDir().toStdString() );
 	safestart::beginSession();
-	announceSafeStart();
+	announceSafeStart( false );
 	// Core-only runs have no later GUI startup point, so make their offer here.
 	// GUI runs keep the suspect latched and offer once after GuiApplication exists.
 	if( coreOnly )
@@ -1674,7 +1686,7 @@ int main( int argc, char * * argv )
 		// session's own marker (feature row 77, board task #666).
 		safestart::install( ConfigManager::inst()->workingDir().toStdString() );
 		safestart::beginSession();
-		announceSafeStart();
+		announceSafeStart( true );
 
 		// Offer a crash report written by a previous session, if one is
 		// pending - the box only where a human can answer it (see

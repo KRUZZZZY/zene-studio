@@ -9,10 +9,12 @@
  * and the two halves' shared vocabulary (ControlCommandsSafeStartShared.h). The
  * group's three WRITERS are in ControlCommandsSafeStartEdit.cpp.
  *
- * The surface is the ONLY way safe-start mode is operated in this release: there
- * is no dialog, no banner and no toolbar button for it (docs/KNOWN-LIMITATIONS.md
- * and docs/RELEASE-NOTES-v0.3.0-alpha.md carry the absence line), and the offer
- * of a normal start is reported here and printed on stderr by main().
+ * The surface is the ONLY way safe-start mode is OPERATED: accepting the normal
+ * start for the next launch, clearing the marker and turning this session's
+ * skip off are the three writers in the edit half. The OFFER itself is made to
+ * a person as ONE startup prompt since cluster gui-1129 (gui::offerSafeStart,
+ * include/SafeStartPrompt.h), and to an unattended run here and on stderr by
+ * main().
  *
  * WHAT THE ENGINE ACTUALLY SUPPORTS, read off the header rather than assumed:
  *   install, isInstalled, workingDirectory, markerPath, acknowledgedPath,
@@ -154,8 +156,9 @@ ControlResult safeStartHandleGetState()
 
 	// The offer of the normal start, as the state machine actually holds it: the
 	// safe session is the one that can accept it, and accepting it is
-	// safestart.acknowledge. There is no dialog in this release - the offer is
-	// reported HERE and on stderr by main().
+	// safestart.acknowledge. A person is asked the same question by the startup
+	// prompt (gui::offerSafeStart); an unattended run reads it HERE and in the
+	// stderr line main() prints.
 	QJsonObject offer;
 	offer.insert(QStringLiteral("made"), safeStart);
 	offer.insert(QStringLiteral("accepted"), acknowledged());

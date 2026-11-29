@@ -1533,9 +1533,10 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   third-party classification treats as this build's own, and the offer), the offer is accepted with
   `safestart.acknowledge` (the NEXT launch loads the plugins; the acknowledgement is consumed by that launch),
   the marker is dropped now with `safestart.clear`, and the session-scoped half of the predicate is
-  `safestart.set_skip` — but **nothing in `src/gui/` shows the mode, offers the normal start, accepts it or
-  clears it**: the offer is printed on stderr by `main()` and held on the control surface, and there is no
-  dialog, banner, menu item or toolbar button for any of it. All three writers are `irreversible` and each
+  `safestart.set_skip` — but **as of 2026-09-15 nothing in `src/gui/` showed the mode, offered the normal
+  start, accepted it or cleared it**: the offer was printed on stderr by `main()` and held on the control
+  surface, and there was no dialog, banner, menu item or toolbar button for any of it (the dated update
+  below changes exactly one of those: the OFFER is a prompt now; the rest is still absent). All three writers are `irreversible` and each
   names its fallback (the acknowledgement's file, the report the crash reporter still holds, or loading the
   project again with `safestart.set_skip` off); `safestart.set_skip` is session-scoped process state and no
   `JournallingObject` checkpoint describes it. "Third-party" is a definition rather than a guess — a module
@@ -1543,6 +1544,17 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
  `tests/src/core/SafeStartTest.cpp`, which raises a real signal in a forked child before asserting the next
  launch, and `tests/src/core/SafeStartLoadPathTest.cpp`, which drives the real `Plugin::instantiate()`
  against a third-party module copy — and the surface half is the `safestart.*` group in the first of them.
+- *(Updated 2026-11-29, cluster gui-1129.)* **The normal start is offered as ONE prompt.** After an unclean
+  exit the next launch shows a box before any project is loaded (`gui::offerSafeStart`,
+  `include/SafeStartPrompt.h`): **Start in Safe Mode** (the default - the project loads with the third-party
+  plug-in instances skipped, which is the state the session is already in) or **Load Plug-ins Anyway** (this
+  session's `safestart.set_skip` off, the crash marker kept, so the next launch is offered again). An
+  unattended run - `--control-socket`, or no display - is offered nothing modal, because a box there waits on
+  a click that never comes (task #625): its offer stays the stderr line `main()` prints and
+  `safestart.get_state`. Still absent from the interface: nothing shows the mode elsewhere, accepts the
+  normal start for the NEXT launch (`safestart.acknowledge`) or clears the marker (`safestart.clear`) - those
+  remain socket-only. Proven by `tests/src/gui/SafeStartPromptTest.cpp`: the offer is made once, both answers
+  are honoured, and an ordinary session, an already-acknowledged crash and an unattended run offer nothing.
 - *(Updated 2026-10-12, Q050-049.)* **The crash marker now names the plug-in that was active, and the next start
   offers to quarantine exactly that file.** Before this, the marker recorded only the pid, time and project, so
   nothing could say which third-party plug-in killed the run. While `PluginFactory` dlopens a module (phase

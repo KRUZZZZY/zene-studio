@@ -6269,3 +6269,6 @@ tests/CMakeLists.txt	cluster new-p8-212: register SampleClipWarpCrossingTest, th
 src/core/CMakeLists.txt	Luna cluster 5736 (2026-11-27): lists the fork-NEW core/ProjectRevisionUndo.cpp (project.save takes its revision rotation back when the write fails). One added source path, nothing else.
 include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Track::freezeToAudio() so a region freeze opens its take before it cuts any clip.
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
+src/core/main.cpp	cluster gui-1129: announceSafeStart() offers the safe start to a person through gui::offerSafeStart() (ONE prompt, before any project is loaded) and keeps the stderr offer for unattended runs, where a modal would wait on a click that never comes; the inherited stderr text is unchanged.
+src/gui/CMakeLists.txt	cluster gui-1129: lists the fork-NEW gui/SafeStartPrompt.cpp (the safe-start offer and its box). One added source path, nothing else.
+tests/CMakeLists.txt	cluster gui-1129: registers SafeStartPromptTest (GUI, offscreen) in LMMS_TESTS and gives it the offscreen Qt platform; no existing test changes.
