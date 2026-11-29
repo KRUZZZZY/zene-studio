@@ -7,9 +7,9 @@ FIXED
 The finding is that Help ▸ Crash Reports answered a user who asked to *read the reports* with
 a status line and nothing else. On this branch that was true:
 
-- `src/gui/CrashReportMenu.cpp:206-215` (before the fix) built the submenu with exactly five
-  items: `Report Crashes`, a disabled status line, `Show Report Folder`, `Stop Offering the
-  Report`, `Delete the Report...`. Nothing opened a list.
+- `src/gui/CrashReportMenu.cpp:122-130` at the branch's base (`34b5e30a2`, before the fix) built the
+  submenu with exactly five items: `Report Crashes`, a disabled status line, `Show Report Folder`,
+  `Stop Offering the Report`, `Delete the Report...`. Nothing opened a list.
 - The status line only ever printed a COUNT: `crashReportStatusText`
   (`src/gui/CrashReportMenu.cpp:150-167`) formats `report_count` and `pending`. So with one
   report on disk the user saw "Armed, one report not yet offered" and **could not see which
