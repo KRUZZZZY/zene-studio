@@ -84,6 +84,19 @@ QAction* slipItem(QMenu& menu, Clip* clip, const QString& text)
 	return item(&menu, text);
 }
 
+/*! Renders @a menu as the interface shows it to <ZENE_CLIP_MENU_SHOT_DIR>/<name>.png when that directory
+ *  is named, and does nothing otherwise. The slip items' enabled state IS the fix, and a QMenu popup can
+ *  be neither opened nor captured over the control socket (`window.tool_menu` is headless by design), so
+ *  this GUI harness is what a reviewer can look at. */
+void captureMenu(QMenu& menu, const QString& name)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_CLIP_MENU_SHOT_DIR"));
+	if (dir.isEmpty()) { return; }
+	menu.ensurePolished();
+	menu.adjustSize();
+	menu.grab().save(dir + QLatin1Char('/') + name + QStringLiteral(".png"), "PNG");
+}
+
 } // namespace
 
 class ClipEditsMenuTest : public QObject
@@ -261,12 +274,18 @@ private slots:
 		clip->setStartTimeOffset(TimePos(highest));
 		QAction* up = slipItem(menu, clip, QStringLiteral("Slip content +1 beat"));
 		QVERIFY(up != nullptr && !up->isEnabled());
+		captureMenu(menu, QStringLiteral("clip-slip-menu-at-the-limit"));
+		qInfo("offset %d: 'Slip content +1 beat' is %s", clip->startTimeOffset().getTicks(),
+			up->isEnabled() ? "enabled" : "disabled");
 		up->trigger();
 		QCOMPARE(clip->startTimeOffset().getTicks(), highest);
+		qInfo("after triggering it: offset %d", clip->startTimeOffset().getTicks());
 
 		// The last offset a beat still fits onto keeps its item: the guard rejects only what cannot fit.
 		clip->setStartTimeOffset(TimePos(highest - beat));
 		QVERIFY(slipItem(menu, clip, QStringLiteral("Slip content +1 beat"))->isEnabled());
+		captureMenu(menu, QStringLiteral("clip-slip-menu-last-fit"));
+		qInfo("offset %d: 'Slip content +1 beat' is enabled", clip->startTimeOffset().getTicks());
 
 		// The bottom edge, the other direction.
 		clip->setStartTimeOffset(TimePos(lowest));
