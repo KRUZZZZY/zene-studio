@@ -89,12 +89,44 @@ my own wrong relative path (`build/tests/../tests/...` does not exist), fixed in
 
 ## Self-check
 
-* **"Each new test FAILS with your product change reverted, then PASSES restored."** No product file
-  is changed, so there is no revert step: the verdict rests on committed tests that already encode
-  the behaviour (`SampleClipWarpModeMenuTest:173-191`, `SampleClipStretchTest:465-469`,
-  `SampleClipWarpModesTest:289-296`) and on the live transcript. Those tests are the regression
-  guard for this contract, and they pass on this commit (commands 2 and 3, EXIT 0). I added no test,
-  because a test asserting the *opposite* of a documented contract would be a false regression.
+The five items `submit_check.py` printed are answered 1-5 in its own order; the rest of the batch's
+questions follow.
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   No product file is changed, so there is no revert step to run: the verdict rests on committed
+   tests that already encode the behaviour (`SampleClipWarpModeMenuTest:173-191`,
+   `SampleClipStretchTest:465-469`, `SampleClipWarpModesTest:289-296`) and on the live transcript,
+   all green on this commit (commands 2 and 3, EXIT 0). I added no test, because the only test that
+   could fail here would assert the *opposite* of a documented contract, which is a false regression.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+   values)."** The three tests that carry the verdict inject their state and never wait:
+   `SampleClipWarpModeMenuTest` builds the clip with `setWarpMarkers({{0,0},{88200,96}})` (`:104-105`)
+   and re-drives the menu synchronously per gesture (`:141-163`); `SampleClipWarpModesTest` injects
+   `warp.set` markers `{0,0}` / `{88200,96}` (`:301-305`); `SampleClipStretchTest:465-469` reads only
+   the command reply. No `QTest::qWait`, no timer, no thread. The live transcript's only waiting is
+   `control_socket_harness.wait_ready`, which polls `control.ping` until the engine reports ready;
+   every assertion after it is on a synchronous command reply, and ctest sets
+   `QT_QPA_PLATFORM=offscreen` for the menu test (`tests/CMakeLists.txt:4516`).
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked
+   and stays consistent."** Nothing was changed, so no caller moved. For completeness: the only
+   product caller of the refusal is `addClipWarpModeMenu` (`src/gui/ClipEditsMenu.cpp:191-221`),
+   whose items all carry `warp.stretch` and route through `run()`; the sibling verbs of the group
+   (`warp.add`, `warp.move`, `warp.remove`, `warp.set`, `warp.list`, and the transient modes'
+   `rate_division` / `rate_ms`) are untouched and were exercised or read this session
+   (`ControlWarpSupport.h`; the transcript calls `warp.set`, `warp.list`, `warp.stretch`,
+   `control.transactions`).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check
+   you added does not hit other callers that legitimately exceed it."** No limit or check was added,
+   and no product file changed, so no legacy behaviour can move: the on-disk format is untouched
+   (`warp.stretch` still writes only the `stretch` attribute of the clip's `<warp>` element, absent
+   still means varispeed — `docs/PITCH-STRETCH.md:63-65`, `:368-372`).
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+   contract that shows it."** The table at the top: `src/core/ControlCommandsWarpEdit.cpp:329-334`,
+   `:425-431`, `:592-595`; `src/core/SamplePlayHandle.cpp:137-141`; `docs/PITCH-STRETCH.md:66-69`,
+   `:89-90`; `docs/KNOWN-LIMITATIONS.md:898-900`; and the tests that already assert it
+   (`SampleClipWarpModeMenuTest.cpp:173-191`, `SampleClipStretchTest.cpp:465-469`,
+   `SampleClipWarpModesTest.cpp:289-296`), with `WarpDocsAgree` gating the wording
+   (`tests/warp-docs-agree.py:75`).
 * **"Every acceptance criterion proven by a test you ran yourself."** Criterion 1, "the submenu lists
   six modes": `SampleClipWarpModeMenuTest:111-117` (test #595, EXIT 0). Criterion 2, "the checked
   mark moves to the chosen mode": `:157-163` (EXIT 0). Criterion 3, "the clip plays with the selected
@@ -110,10 +142,8 @@ my own wrong relative path (`build/tests/../tests/...` does not exist), fixed in
   committed file is this report. The invocation chain I exercised
   (`warp.stretch` -> `SampleClip::setWarpStretchMode` -> the clip's journal checkpoint) is the
   existing control-thread path, unchanged.
-* **"Old projects still load and render exactly as before; new data round-trips."** No product file
-  changed, so the on-disk format is untouched: `warp.stretch` still writes only the `stretch`
-  attribute of the clip's `<warp>` element, and absent still means varispeed
-  (`docs/PITCH-STRETCH.md:63-65`, `:368-372`).
+* **"Old projects still load and render exactly as before; new data round-trips."** See item 4: no
+  product file changed, so the format and every legacy render are the ones already shipped.
 * **"Completeness: the real user path and the agent path, and the edge case tried."** Agent path: the
   transcript above (refused -> markers -> accepted -> undo). User path: the menu test triggers the
   real `QAction` of the submenu and reads the model through `SampleClip::warpStretchMode()`. Edge
@@ -126,13 +156,6 @@ my own wrong relative path (`build/tests/../tests/...` does not exist), fixed in
   `warp.stretch` (`:117`), and unwinds through the registry's `control.undo` (`:167`).
 * **"Qt 5.15 / MSVC / macOS portability."** No code was added; the cited code uses `QStringLiteral`,
   `QActionGroup` and `std::span`/`std::array`, all already in this file.
-* **"If your verdict is FALSE-POSITIVE: the code or the intended contract."** The table at the top:
-  `src/core/ControlCommandsWarpEdit.cpp:329-334`, `:425-431`, `:592-595`;
-  `src/core/SamplePlayHandle.cpp:137-141`; `docs/PITCH-STRETCH.md:66-69`, `:89-90`;
-  `docs/KNOWN-LIMITATIONS.md:898-900`; and the tests that already assert it
-  (`SampleClipWarpModeMenuTest.cpp:173-191`, `SampleClipStretchTest.cpp:465-469`,
-  `SampleClipWarpModesTest.cpp:289-296`), with `WarpDocsAgree` gating the wording
-  (`tests/warp-docs-agree.py:75`).
 
 ## Why I did not "fix" it instead
 
