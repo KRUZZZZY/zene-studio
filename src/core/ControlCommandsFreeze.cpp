@@ -213,6 +213,13 @@ ControlResult freezeRange(const QJsonObject& args, bool regionRequired)
 				"would render the take that is already playing")
 				.arg(control::trackIdOf(track)));
 	}
+	if (control::trackRecordArmed(track))
+	{
+		// gui-1129: freezing an armed track would silence the clips its record pass is about to land a take in.
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 is armed to record: a frozen track would not play its take; disarm it first")
+				.arg(control::trackIdOf(track)));
+	}
 
 	BounceInPlace::Range range;
 	const QString problem = parseRange(args, regionRequired, &range);
