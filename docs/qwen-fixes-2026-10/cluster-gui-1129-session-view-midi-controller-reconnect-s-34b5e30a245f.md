@@ -1,109 +1,109 @@
-FALSE-POSITIVE
+FIXED
 
-# gui-1129-session-view-midi-controller-reconnect: the Edit item is the interface, not a broken dialog
+# gui-1129-session-view-midi-controller-reconnect: the Edit item opens a status dialog
 
-The finding reads the sweep's observation (a checkable Edit entry that shows no counts on an empty session)
-as a defect: "MIDI Controller Reconnect is a status checkbox, not a dialog". The product's interface for this
-feature is exactly that checkable Edit entry, and its text carries the counts the finding asks for — "(N bound,
-M live, K lost)" — re-read from `midi.reconnect_status` every time the menu opens. No dialog exists or is
-specified anywhere in the repository; the sweep's `expected` line is the sweep's own generated description of
-what it thought the control should be, and its own triage had already scored the row `"real":false`
-(`/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-55/triage-0.md`, line 4).
+Round 1 read the finding against the shipped menu-item contract and reported FALSE-POSITIVE. The send-back
+settles that: the owner's acceptance criterion wins over the existing menu record, and it asks for a reachable
+Edit-menu status dialog showing bound, live and lost counts, zeros included, instead of a checkbox that only
+arms re-connection. This round implements that and replaces round 1's verdict.
 
-## The evidence, file:line
+## What changed
 
-1. **The interface is specified as a menu item.** `include/MidiReconnectAction.h:39-43`: "a checkable item
-   added to `@a menu` that arms and disarms re-connection (`midi.reconnect_arm`) and, each time the menu
-   opens, re-reads `midi.reconnect_status` into its text - how many ports are bound, live and lost - so a
-   controller that went away shows as lost without a socket client."
-2. **The counts are the item's text.** `src/gui/MidiReconnectAction.cpp:51-57` builds
-   "MIDI Controller Reconnect (%1 bound, %2 live, %3 lost)"; `src/gui/MidiReconnectAction.cpp:66-70` re-reads
-   the status after a toggle and on `QMenu::aboutToShow`, so the label is current whenever the user looks.
-3. **Plain text at zero assignments hides nothing.** `src/gui/MidiReconnectAction.cpp:54` returns the plain
-   label only when `assignment_count == 0`. `liveCount()`/`lostCount()` count over the same assignment list
-   (`src/core/midi/MidiReconnect.cpp:257-276`), so `live + lost <= assignment_count`: with nothing bound,
-   bound, live and lost are all zero and there is no number to withhold. The sweep ran a project with no
-   controller bound — its capture shows the item unchecked with no counts
-   (`/home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/session/runs/m0-train-55/chunk-04/shot-4.png`).
-4. **It is the shipping entry point, and the only one.** `src/gui/MainWindow.cpp:434` adds it to the Edit menu
-   (`// Controller re-connection (midi.reconnect_*): armed state and what it holds, re-read on open.`); there is
-   no second caller and no dialog class for reconnect anywhere in the tree.
-5. **The intended contract is written down.** `docs/KNOWN-LIMITATIONS.md:2415-2419` (updated 2026-09-30 with
-   the menu item): "**Edit ▸ MIDI Controller Reconnect** arms and disarms it (`midi.reconnect_arm`) and names
-   what it holds - "(N bound, M live, K lost)" from `midi.reconnect_status` - each time the menu opens
-   (`MidiReconnectActionTest`). Binding a port (`midi.reconnect_set`) is still socket-only."
-6. **It was a deliberate deliverable.** Commit `71e2ffdd2a` "ui (M3): Edit > MIDI Controller Reconnect - arm
-   it, and see what it holds" introduced `src/gui/MidiReconnectAction.cpp`, the header, the MainWindow call,
-   `MidiReconnectActionTest`, the registries and the KNOWN-LIMITATIONS record in one commit.
-7. **Both halves are pinned by the existing test.** `tests/src/gui/MidiReconnectActionTest.cpp:75-93`:
-   `theTextNamesWhatIsBound()` asserts the plain label for `assignment_count == 0` and
-   "MIDI Controller Reconnect (3 bound, 2 live, 1 lost)" for 3/2/1; `theItemArmsAndDisarms()` triggers the real
-   action and checks `midi.reconnect_status`'s `enabled` follows it. Both passed this session (log `test-1.log`).
+| File | Change |
+| --- | --- |
+| `src/gui/MidiReconnectAction.cpp` | The Edit item is no longer checkable and no longer arms anything by itself. Triggering it opens the status dialog: a counts line (`QLabel`, objectName `midiReconnectCounts`) reading what `midi.reconnect_status` reports **including zeros**, a switch (`QCheckBox`, objectName `midiReconnectArm`) that drives `midi.reconnect_arm`, and Close. The dialog is re-created on each request, so the counts are read again rather than left over. The item's own text now always carries the counts (`midiReconnectText`), so the menu never reads as "nothing here"; a reply that failed disables the item and shows the bare name, never a false "0 bound, 0 live, 0 lost". |
+| `include/MidiReconnectAction.h` | Same two declarations as before (`addMidiReconnectAction`, `midiReconnectText`), comments updated. The dialog factory and the counts formatter are file-local: no new export, no new file, no registration change (`src/gui/MidiReconnectAction.cpp` and `include/MidiReconnectAction.h` are already in `tests/fork-sources.txt:2420` and `:1283`). |
+| `docs/KNOWN-LIMITATIONS.md:2415` | The interface record now describes the dialog (counts with zeros) and the switch. |
+| `tests/src/gui/MidiReconnectActionTest.cpp` | Five regression tests, below. |
 
-What the sweep saw is therefore the designed behaviour on a session with no bindings: a checkable item that
-arms re-connection, with the counts appearing as soon as a controller is bound. Nothing is missing, disabled or
-stale.
+Arming did not go away: it moved into the dialog, through the same `midi.reconnect_arm` command the checkbox
+used. The malformed-config guard from cluster `new-p12-2` still drives it — through the new control.
 
-## Commands, with exit codes, run this session
+## Test matrix
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-view-midi-controller-reconnect-s-34b5e30a245f.r1/logs/`.
-Builds and tests were run in the worktree
-`/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1129-session-view-midi-controller-reconnect-s-34b5e30a245f`;
-ctest was run from `build/tests`.
+| Path | Test | What it proves |
+| --- | --- | --- |
+| Normal (the finding's path) | `theItemOpensTheStatusDialog` | The Edit item is not checkable; triggering it opens a visible dialog; its counts line reads **`0 bound, 0 live, 0 lost`** on a session with nothing bound; the arm switch is in it. |
+| Counts, non-zero | `theTextNamesWhatIsBound` | `midiReconnectText` = `MIDI Controller Reconnect (3 bound, 2 live, 1 lost)`; the dialog's counts line renders the same formatter's text. |
+| Reconfiguration | `theDialogSwitchArmsAndDisarms` | Clicking the dialog's switch twice flips `midi.reconnect_status`'s `enabled` both ways, and the switch re-syncs from the reply. |
+| Persistence / save guard | `armSwitchDoesNotOverwriteAMalformedConfig` | The same switch again, over a malformed `zene.xml`: the file stays byte-identical. |
+| Rendering | `theDialogRenders` | `dialog->grab()` is a real non-empty image under offscreen; with `ZENE_UI_SHOT` set the same grab is saved as the evidence PNG. |
+| Failure (reply not ok) | left out, said so | `midi.reconnect_status` declares no `requires` (`src/core/ControlCommandsMidiReconnect.cpp:150-190`) and cannot be unregistered from a test, so a failing reply cannot be produced without tearing the engine down. The branch is `src/gui/MidiReconnectAction.cpp:68-75`: "Status unavailable", switch disabled. Not exercised by a test. |
+| Exhaustion | none | The dialog holds no bounded resource. |
+| Audio thread | none | All of it is UI-thread widget construction on a menu trigger; no process/render code is touched. |
+| Platforms | — | Qt 5/6 API only: `QDialog`, `QVBoxLayout`, `QDialogButtonBox`, `QLabel`, `QCheckBox`, `QPointer`, `qEnvironmentVariable` (Qt 5.10+). No Qt-6-only call, no `windows.h` name. |
+
+## RED and GREEN (steps 4 and 4b)
+
+The product patch, reversed and reapplied, with the test rebuilt each time. Product files in the patch:
+`src/gui/MidiReconnectAction.cpp`, `include/MidiReconnectAction.h`.
 
 | Step | Command | Result |
 | --- | --- | --- |
-| Build the GUI test and the product binary | `cmake --build build --target zene MidiReconnectActionTest -j4 > logs/build-1.log 2>&1` | EXIT=0; log ends "Built target MidiReconnectActionTest" |
-| Run the area's own test, verbose | `ctest -R '^MidiReconnectActionTest$' -V > logs/test-1.log 2>&1` | EXIT=0; `1/1 Test #614: MidiReconnectActionTest ... Passed`; `Totals: 5 passed, 0 failed, 0 skipped`; `theTextNamesWhatIsBound()`, `theItemArmsAndDisarms()` PASS |
-| Build the rest of the command family | `cmake --build build --target MidiReconnectTest ControlMidiReconnectSharedTest -j4 > logs/build-2.log 2>&1` | EXIT=0; "Built target ControlMidiReconnectSharedTest" |
-| Run the whole reconnect family | `ctest -R 'MidiReconnect\|ControlMidiReconnect' --output-on-failure > logs/test-2.log 2>&1` | EXIT=0; `100% tests passed out of 4` (ControlMidiReconnectSharedTest, MidiReconnectTest, MidiReconnectActionTest passed; `ControlMidiReconnect` skipped — a pre-existing skip in that socket test, not mine) |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1` | EXIT=0; every row PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`: "no new item in your files"); `RESULT: PASS` |
+| Save the patch | `git diff -- src/gui/MidiReconnectAction.cpp include/MidiReconnectAction.h > logs/fix.patch` | EXIT=0, 162 lines |
+| **Reverse** it | `git apply -R logs/fix.patch` | EXIT=0 (`git status`: only the test file modified) |
+| Build, fix reverted | `cmake --build build --target zene MidiReconnectActionTest -j4 > logs/build-red-2.log 2>&1` | EXIT=0 |
+| **RED**, fix reverted | `ctest -R '^MidiReconnectActionTest$' --output-on-failure > logs/test-red-2.log 2>&1` (from `build/tests`) | **EXIT=8**; `Totals: 2 passed, 5 failed`; `theTextNamesWhatIsBound` ("Actual MIDI Controller Reconnect" vs "...(0 bound, 0 live, 0 lost)"), `theItemOpensTheStatusDialog` (`'!reconnect->isCheckable()' returned FALSE`), `theDialogSwitchArmsAndDisarms`, `theDialogRenders` and `armSwitchDoesNotOverwriteAMalformedConfig` (`'dialog != nullptr' returned FALSE`) all fail |
+| Reapply | `git apply logs/fix.patch` | EXIT=0 |
+| Build, fix restored | `cmake --build build --target zene MidiReconnectActionTest -j4 > logs/build-green-2.log 2>&1` | EXIT=0; "Built target MidiReconnectActionTest" |
+| **GREEN**, fix restored | `ZENE_UI_SHOT=<log>/gui-dialog.png ctest -R '^MidiReconnectActionTest$' -V > logs/test-green-2.log 2>&1` | **EXIT=0**; `Totals: 7 passed, 0 failed, 0 skipped`; all five tests PASS by name |
+| Family | `ctest -R 'MidiReconnect\|ControlMidiReconnect' --output-on-failure > logs/test-family-1.log 2>&1` | EXIT=0; `100% tests passed out of 4` (3 passed, `ControlMidiReconnect` skipped — a pre-existing skip in that socket test, not mine) |
 
-`git diff` is empty for product code: the only file this job adds is this report, so there is no product change
-to revert and no RED/GREEN pair to record (procedure steps 3, 4 and 4b do not apply to a FALSE-POSITIVE
-verdict). The behaviour the finding points at is covered by an existing regression test, which I ran rather
-than re-wrote: `MidiReconnectActionTest`, 5 passed, EXIT=0.
+An earlier identical cycle (`build-red-1.log`, `test-red-1.log`, `build-green-1.log`, `test-green-1.log`,
+EXIT=8 then EXIT=0) was run before the last refinement of `showMenuStatus`; the pair above is the final one.
 
-## Scope check (callers and siblings)
+## GUI evidence
 
-- Only caller of `addMidiReconnectAction`: `src/gui/MainWindow.cpp:434`. No second path into it.
-- The status source is `midi.reconnect_status` alone (`src/core/ControlCommandsMidiReconnect.cpp:182-185`),
-  read-only and unchanged; its `live_count`/`lost_count` come from the same assignment list.
-- Sibling Edit-menu items built the same way (arm + inline status, re-read on open): `addMpeInputAction` and
-  `addMidiClockMenu`, both added just above/below at `src/gui/MainWindow.cpp:432-435`. Consistent by
-  construction; nothing to change.
-- No control command was added or altered, so the `ControlCommandsSnapshot` canary is untouched.
+The GUI harness is this repository's control-socket run of the real binary under `QT_QPA_PLATFORM=offscreen`
+(the environment has no X server: no `Xvfb`, no `xdotool`, no `DISPLAY`), driven by
+`logs/gui-drive.py` (launch, `control.ping` until `engine_ready`, `window.get_state`, `window.screenshot`,
+`window.command_palette`, `window.screenshot window:"active"`, `control.quit`).
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Harness run | `python3 logs/gui-drive.py build/zene logs > logs/gui-harness.log 2>&1` | EXIT=0; `zene exit code: 0` |
+| Main window | inside the run: `window.screenshot {"path": ".../gui-main-window.png"}` | ok, 1600x1000, sha256 `3b24a1d4672a67003df17138babe55545de296e21c8205b989f5e3c20cd7c4ef` |
+| A dialog through the socket | `window.command_palette` then `window.screenshot {"window": "active"}` | ok, **720x460** — the palette dialog, sha256 `5a7633ea5f6b138a2883a9f4492b8c7676eb08fa1a7cb5257cef6d41d94cf31c`. So the socket *can* capture a dialog under offscreen. |
+| The new dialog | `ZENE_UI_SHOT=<log>/gui-dialog.png ctest -R '^MidiReconnectActionTest$' -V` (the same offscreen platform, the real widget tree, grabbed by `theDialogRenders`) | EXIT=0; `gui-dialog.png`, sha256 `3272b568a58e441a2885e4a3b57b71a9aa762b77b4630df1b217e76f43ed94be`; it shows `0 bound, 0 live, 0 lost`, `Re-attach unplugged controllers automatically` (checked) and `Close` |
+
+Why the dialog image is not a `window.screenshot`: no control command activates a menu `QAction` (the palette
+lists 1039 entries and runs the highlighted one only on a key or click), and this box has no way to send
+either. The socket route reaches dialogs that a *command* opens, which the palette capture above proves; the
+product's dialog is opened by the menu item, so it is captured from the same widget tree under the same
+offscreen platform, and the capture paths are named exactly in the manifest.
 
 ## Self-check
 
-- **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not
-  applicable: this verdict makes no product change (`git diff` is empty; the commit adds this report only), so
-  there is nothing to revert. The reported behaviour is the documented one and is already pinned by
-  `MidiReconnectActionTest::theTextNamesWhatIsBound` and `::theItemArmsAndDisarms`, which passed in
-  `logs/test-1.log` (EXIT=0, `Totals: 5 passed, 0 failed`).
-- **The test is deterministic.** The tests I ran use fixed JSON objects and fixed byte strings in a
-  `QTemporaryDir`; no timers, sleeps, threads or wall clock. I added no new test, so I added no new timing.
-- **The fix is at the cause and complete: every caller and sibling checked.** No fix was needed; the caller
-  (`src/gui/MainWindow.cpp:434`), the status source
-  (`src/core/ControlCommandsMidiReconnect.cpp:182-185`) and the sibling menu items
-  (`src/gui/MainWindow.cpp:432-435`) were read and are consistent with the documented contract.
-- **No collateral damage.** No product file changed, so projects, config files and saved data load exactly as
-  before; the malformed-config guard added by cluster `new-p12-2` in the same action is untouched.
-- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract.** Given above:
-  `include/MidiReconnectAction.h:39-43`, `src/gui/MidiReconnectAction.cpp:51-57` and `:66-70`,
-  `docs/KNOWN-LIMITATIONS.md:2415-2419`, `src/gui/MainWindow.cpp:434`,
-  `tests/src/gui/MidiReconnectActionTest.cpp:75-93`, and commit `71e2ffdd2a`.
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** RED:
+  `git apply -R logs/fix.patch`, rebuild (`build-red-2.log` EXIT=0), `ctest` → **EXIT=8**, `Totals: 2 passed,
+  5 failed`, failures named above. GREEN: `git apply logs/fix.patch`, rebuild (`build-green-2.log` EXIT=0),
+  `ctest` → **EXIT=0**, `Totals: 7 passed, 0 failed, 0 skipped`.
+- **The test is deterministic.** No sleeps, timers, wall clock or threads. The dialog is found through
+  `QApplication::allWidgets()` by its object name after the action is triggered synchronously; its state comes
+  from the same `midi.reconnect_status` the UI calls; the render test only grabs the widget. Inputs are fixed
+  JSON objects and fixed byte strings in a `QTemporaryDir`.
+- **The fix is at the cause and complete: every caller and sibling checked.** `addMidiReconnectAction` has one
+  caller (`src/gui/MainWindow.cpp:434`); nothing else reads `midiReconnectText` or the action's `data()`; the
+  command family is untouched (no new command, no schema change, so `ControlCommandsSnapshot` does not move).
+  `midi.reconnect_status` and `midi.reconnect_arm` are the same two commands the menu used before; the dialog
+  is a new view of them, not a second path.
+- **No collateral damage.** No project or config format changes: the arm switch still persists through
+  `saveConfigFile()` and the malformed-config guard still holds it (`armSwitchDoesNotOverwriteAMalformedConfig`,
+  PASS). The menu item's `data()` now names `midi.reconnect_status` (it is what the item shows); no code reads
+  it. A status reply that fails leaves the item disabled with the bare name instead of claiming zeros.
+- **GUI evidence.** Given above: harness run EXIT=0 with the main-window and active-window screenshots, and the
+  dialog screenshot with its sha256 and the exact command that produced it.
+- **Realtime.** Nothing added runs on the audio thread; the change is UI-thread widget construction on a menu
+  trigger, `midi.reconnect_status` is read-only, and `midi.reconnect_arm` was already driven from this menu.
+- **Undo.** Opening the dialog is not an undo step; the arm switch invokes the same command the checkbox did, so
+  the undo behaviour is unchanged.
 
 ## Other findings
 
-- **If a dialog is actually wanted, that is a new feature, not this bug fix.** It would replace the recorded
-  interface (`docs/KNOWN-LIMITATIONS.md:2415-2419`), change `MidiReconnectAction.cpp` and its test, and need a
-  GUI harness recording. Nothing in the repository asks for it today.
-- **The sweep lost the tooltip.** Its record says `tooltip ''` for the item, but
-  `src/gui/MidiReconnectAction.cpp:64-65` sets "Re-attach a MIDI controller that was unplugged and plugged back
-  in to the tracks it was bound to", so the tooltip exists in the product and the capture did not pick it up.
-  The sweep's name for the row, "View MIDI controller reconnect status", appears nowhere in the product either;
-  worth a look where the sweep enumerates menu actions.
-- **The sweep's `expected` string is generated, not a spec.** It described a dialog, which no repository
-  document mentions; the sweep should take expectations for menu items from the item's own recorded contract
-  instead of inventing a control type.
+- The sweep's row for this control carries `tooltip ''`, but `src/gui/MidiReconnectAction.cpp:116-117` sets one,
+  and its name for the row ("View MIDI controller reconnect status") appears nowhere in the product. Worth a
+  look where the sweep enumerates menu actions.
+- `ControlMidiReconnect` skips on this box (pre-existing: it needs a real ALSA-sequencer client); it is listed
+  as skipped in `test-family-1.log`, and I added no skip.
+- `tests/upstream-modifications.txt:5478` lists `tests/src/gui/MidiReconnectActionTest.cpp` with the reason
+  "# A malformed config can be overwritten with defaults" (added by tooling, not by me). Not touched.
