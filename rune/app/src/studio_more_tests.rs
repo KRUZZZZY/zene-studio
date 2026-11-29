@@ -294,3 +294,53 @@ fn a_newer_release_is_shown_with_its_notes_and_download_page_and_nothing_is_open
     assert!(!r.rt.state.prefs.open_links, "and outside the binary nothing opens a browser");
     names_ok(&r, "updates");
 }
+
+/// `a11y-canvas`: the drawn editors (the timeline, the piano roll, the arrangement panel's lanes, the
+/// launcher grid, the step grid, take lanes, the sample editor) checked with the accessibility check
+/// itself on a project with clips and notes: every drawn item that takes a click has a name, a role
+/// that says what it is, and is reached by Tab.
+#[test]
+fn the_drawn_editors_pass_the_accessibility_check() {
+    use crate::state::DockTab;
+    use crate::tools_ui::Panel;
+    let mut p = arrangement();
+    p.edit("session.set_grid", &json!({"scenes": 2, "tracks": 2})).unwrap();
+    p.edit("session.set_slot", &json!({"track": 0, "scene": 0, "type": "midi", "pattern": 0})).unwrap();
+    p.edit("transport.tempo_map_add", &json!({"tick": 192, "bpm": 140})).unwrap();
+    let mut r = Rig::new(p);
+    r.settle();
+    let riff = r.clip_at("Keys", 0).id;
+    r.run(Command::SelectClip(riff, false));
+    r.run(Command::OpenPianoRoll(riff));
+    r.settle();
+    let mut report = Vec::new();
+    for tab in [DockTab::PianoRoll, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::Mixer] {
+        r.rt.update(move |s, _| {
+            s.show_dock = true;
+            s.dock_tab = tab;
+        });
+        r.settle();
+        r.frames(3);
+        let rep = crate::audit::check(&r.rt.accessibility_json());
+        assert!(rep.controls > 30, "{tab:?}: {}", rep.summary());
+        // The drawn items themselves are nodes a screen reader lists and the keyboard focuses.
+        let tree = r.rt.accessibility_json();
+        let mut all = Vec::new();
+        crate::arrange_tests::unix::collect(&tree, &mut all);
+        let node = |key: &str| all.iter().find(|n| n["key"] == key && n["actions"].as_array().is_some_and(|a| a.iter().any(|x| x == "focus"))).and_then(|n| n["name"].as_str()).map(String::from);
+        assert_eq!(node(&format!("clip-{riff}")).as_deref(), Some("MIDI clip riff, on Keys, bar 1 beat 1, 1 bar, selected"), "{tab:?}: a timeline clip");
+        let own: &[(&str, &str)] = match tab {
+            DockTab::PianoRoll => &[("note-8", "Note C4 at bar 1 beat 1"), ("note-9", "Note E4 at bar 1 beat 3")],
+            DockTab::Arrange => &[("tempo-pt-0", "Tempo event at 2.1.000: 140 bpm")],
+            DockTab::W4(Panel::Launcher) => &[("cell-0-0", "Cell column 1 scene 1: Pattern 0")],
+            _ => &[],
+        };
+        for (key, name) in own {
+            assert_eq!(node(key).as_deref(), Some(*name), "{tab:?}: {key}");
+        }
+        if rep.nameless + rep.roleless + rep.stateless + rep.unreachable > 0 {
+            report.push(format!("{tab:?}: {} {:#?}", rep.summary(), rep.findings.iter().take(8).collect::<Vec<_>>()));
+        }
+    }
+    assert!(report.is_empty(), "{report:#?}");
+}
