@@ -607,8 +607,16 @@ mod unix {
         let lists = r.st.stats.clip_list_reads;
         let states = r.st.stats.clip_state_reads;
         r.fe.apply("clip.move", json!({"clip": a, "position": 96})).unwrap();
-        r.frames(2);
-        assert_eq!(r.st.view().clip(&b).map(|c| (c.start, c.length)), Some((288, 96)), "within two frames, from the event's report");
+        // The event reaches the store in the first frame after the session's reader has it (on a loaded
+        // machine that can take longer than two 2 ms frames: seen at --test-threads=16). The frame that
+        // applies it must already show the result: no reread, no further frame (the report is applied).
+        let (seq, t0) = (r.fe.seq() as i64, Instant::now());
+        while r.st.last_seq().is_none_or(|s| s < seq) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "the event never reached the store");
+            r.frame();
+        }
+        assert_eq!(r.st.view().clip(&b).map(|c| (c.start, c.length)), Some((288, 96)), "in the frame the event arrived, from the event's report");
+        assert_eq!(r.st.reads_in_flight(), 0, "nothing was reread for it");
         // A clip the store could not describe: its facts from one clip.get_state, not a clip list.
         let tb = track_id(&r, "B");
         r.fe.apply("clip.import_file", json!({"path": "/fake/factory-samples/Snare Hit.wav", "track": tb, "position": 0})).unwrap();
