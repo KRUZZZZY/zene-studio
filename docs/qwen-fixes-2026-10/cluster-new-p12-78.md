@@ -129,9 +129,10 @@ is left to the file's owner.
   change and no patch to reverse. Evidence instead is the code and the contract above.
   No test file was added or changed on this branch (`git diff --name-only` from the
   merge-base with `050/m0-train-56` lists only this report).
-- **"The test is deterministic: no wall-clock timing, sleeps or races."** Not
-  applicable — no test was added. The tests I ran are the branch's own; they read
-  in-memory XML and assert parse results, with no timing or concurrency.
+- **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or
+  injected values it uses)."** Not applicable — no test was added. The tests I ran are
+  the branch's own; they read in-memory XML and assert parse results, with no timing,
+  sleeps or concurrency to seed.
 - **"The fix is at the cause and complete: every caller and sibling of what you changed
   was checked and stays consistent."** No fix. The siblings were checked against the
   verdict: `vel` (`DawProjectReadTracks.cpp:146`) is optional in the same schema lines
@@ -152,6 +153,27 @@ is left to the file's owner.
   engine default, not invented data, is `src/core/DawProjectSession.cpp:294-302` with
   `include/Note.h:470` and `src/core/Note.cpp:297`, `:614`. All are listed under
   Evidence.
+
+## Gates and completion check (run after the report commit)
+
+| # | Command | Exit |
+| --- | --- | --- |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-78 > $LOGS/check-1-submit.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` — PASS on commits on the branch, working tree clean, report, tests (claim-only closure) and gates; the five ASK items are the Self-check above |
+| 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOGS/gate-2-feature-check.log 2>&1; echo EXIT=$? >> $LOGS/gate-2-feature-check.log` | EXIT=0, `RESULT: PASS` on the committed tree |
+
+`feature_check.py` output on the committed tree (`gate-2-feature-check.log`):
+
+```
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
 
 ## Other findings
 
