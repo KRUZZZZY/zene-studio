@@ -91,7 +91,7 @@ keep the argument keys and the route the agent surface needs — and the snapsho
 | 4b build, restored | `cmake --build build --target CommandFormTest CommandPaletteTest DevicePanelTest zene -j4` | `build-4b-restored.log` | 0 |
 | **4b run, restored** | `cd build/tests && ctest -R '^(CommandFormTest\|CommandPaletteTest\|DevicePanelTest\|ControlRegistryTest)$' --output-on-failure` | `test-4b-restored.log` | **0** (4/4) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 — `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length), 7 changed files |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-1.log` | see Self-check |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-1.log` | 0 — `RESULT: PASS - submit`, five PASS lines, no FAIL; its five ASK items are answered in Self-check below |
 
 The test is deterministic: it builds a `QMenu` with the product's own populate function, triggers the `QAction`
 the way a click does, and reads label text. No sleeps, no timers, no wall clock, no ordering assumptions — the
