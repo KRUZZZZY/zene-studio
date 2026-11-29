@@ -79,3 +79,27 @@ diff and spot-checked the log tails (test-4 FAILED, test-5 and test-3 passed, ga
 ## Other findings
 - The test file is now exactly 500 lines, at the file-length limit. The next addition to UnmuteChaseTest.cpp
   needs to go in a new file.
+
+## Self-check
+- Red/green: with the product change reverted (`git apply -R fix.patch`, rebuild build-5.log EXIT=0) the
+  test exits 8 (test-4.log: `deletedClipsHandleDoesNotSuppressNewClipAtItsAddress` fails at
+  UnmuteChaseTest.cpp:393, handle count 1 vs {60, 60}). With it reapplied (`git apply fix.patch`, build-6.log
+  EXIT=0) it exits 0 (test-5.log: 100% tests passed out of 1).
+- Deterministic: no wall clock, sleeps, threads or races. Audio periods are rendered by hand
+  (`renderNextPeriod`, device stopped). The repeated id is injected with `ProjectIds::observe(INT_MAX)`. The
+  address reuse is forced by placement new into one raw `::operator new(sizeof(MidiClip))` block, and the
+  test asserts `clipB == raw`.
+- At the cause and complete: the chase identity is the one place that compares a handle's clip
+  (`InstrumentTrackNotes.cpp:212`). `NotePlayHandle::setClip` has one caller (`InstrumentTrackNotes.cpp:292`,
+  live clip on the audio thread). `clip()` has no remaining readers. Both MidiClip constructors (normal and
+  copy) get a fresh serial through the default member initializer. Handles that come from no clip keep
+  serial 0, and `originatesFrom(nullptr)` is false, which matches the old `nullptr != clip` result because
+  `noteIsAlreadySounding` is only called with a clip. The pooled NotePlayHandle placement-constructs, so the
+  default member initializers reset `m_clipSerial` on reuse.
+- No collateral damage: the serial is runtime-only. It is never saved or loaded, so project files and
+  save/load behaviour are unchanged. No limit or check was added. Chase for live clips behaves as before:
+  the same clip has the same serial, so the existing UnmuteChaseTest slots, including the overlapping-clip
+  and twin-note dedup ones, pass (test-2.log, test-5.log EXIT=0). MidiClip, MPE and controller-load
+  neighbours pass (test-3.log EXIT=0). Gates PASS (gates-1.log EXIT=0).
+- ALREADY-FIXED / FALSE-POSITIVE: not applicable. The verdict is FIXED, and round 1's FALSE-POSITIVE is withdrawn
+  (see "Verdict and cause").
