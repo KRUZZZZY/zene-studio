@@ -62,6 +62,11 @@ None that build or test. Evidence was gathered by reading the files cited above.
 
 ## Self-check
 
+- Regression test fails without the fix / passes with it: not applicable, no product change (FALSE-POSITIVE); no exit codes to report.
+- Determinism: no test added, so no timing or races.
+- Fix at the cause, callers and siblings: nothing changed. I read the `revisions.restore` handler (`ControlCommandsRevisions.cpp:402-470`), the Restore/Compare row actions (`src/gui/CommandLists.cpp:32-44`) and `project.open` (`ControlCommandsProjectFiles.cpp:520-624`) to confirm the contract holds on each path.
+- Collateral damage: none; no file under `src/`, `include/` or `tests/` changed.
+- Contract that shows the verdict: `ControlCommandsRevisions.cpp:385-386`, `:310-317`, `include/ProjectRevisions.h:63-68`, `docs/KNOWN-LIMITATIONS.md:2252-2254`, `:2269-2270`, pinned by `tests/src/gui/RevisionsDocsTest.cpp:246-248`.
 - Verdict is FALSE-POSITIVE with file:line evidence for each of the three observations (above).
 - No test was added: no product change, so nothing to fail without a fix. No skip, `QSKIP` or
   `QEXPECT_FAIL` was added.
