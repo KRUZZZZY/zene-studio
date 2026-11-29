@@ -194,9 +194,11 @@ own API, 20.1 s), `AbletonLinkEsp32RunnerTest`, `AbletonLinkWorkDispatcherTest`,
 then `Received signal 11 (SIGSEGV)` inside `lmms::AbletonLinkSession::numPeers()`.
 That is the pre-existing `joinBoth()`-`QSKIP`-in-a-helper defect documented in
 `docs/qwen-fixes-2026-10/cluster-new-p10-26.md:290-295` and
-`docs/qwen-fixes-2026-10/cluster-new-p14-150.md:164-168`; this report does not
-change that test file (`git status` lists three files, none of them it), and the
-faulting instruction is a null `this` load (`mov (%rdi),%rax`, `rdi = 0`).
+`docs/qwen-fixes-2026-10/cluster-new-p14-150.md:164-168`. This cluster does not
+touch that test file (`git show --stat 73bb452fcb` lists `Beats.hpp`, the
+allocator test, the registry line and this report), and the faulting instruction
+is a load through a null `this` (`mov (%rdi),%rax`, "accessing address
+0x0000000000000000").
 
 ## The test catches the bug (step 4b)
 
