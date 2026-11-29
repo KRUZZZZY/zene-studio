@@ -4241,3 +4241,6 @@ docs/qwen-fixes-2026-10/cluster-new-p8-212.md
 # cluster new-p14-51 (2026-11): a queued region freeze whose take cannot be opened refuses before any cut (fork-NEW regression).
 tests/src/core/RenderQueueFreezeRefusalTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-51.md
+
+# gui-1129 (2026-11): the arrangement clip muted from its own context menu repaints muted and the undo paints it back (fork-NEW regression).
+tests/src/gui/ClipMuteRepaintTest.cpp
