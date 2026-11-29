@@ -72,59 +72,82 @@ absolute worst case), an order of magnitude inside the 2048-byte budget.
 | Undo and commands | No control command added; no undo step added or moved; `ControlCommandsLink.cpp` is untouched, so the `ControlCommandsSnapshot` canary is unaffected |
 | Supported platforms | Only a header constant and an out-of-line member definition; the `<QChar>` surrogate test is Qt 5 and Qt 6 API; the Windows stub of the transport is untouched and does not use the buffer |
 
+## State sequence (proof-manifest artifact)
+
+`src/core/LinkUdpTransport.cpp` matches the manifest rule's `src/core/*Transport*` pattern, so
+the proof carries a `state-sequence` artifact. Round 1's manifest omitted it and was sent back
+for exactly that; the artifact now names the test below and its ordered states. It names one test,
+`ControlLinkCommandsTest::longInstanceNameStillAnnouncesReadablePacket`, and the states that
+test drives in order (the slot is `tests/src/core/ControlLinkCommandsTest.cpp:677`):
+
+1. **No session, constructor label.** The engine exists with its own default label
+   (`<host>#<pid>`) and the transport has never been started - nothing is joined and nothing is
+   announced.
+2. **Session tempo declared.** `setSessionTempo(120.0)` makes the model's tempo a value every
+   reader accepts, so a decoded announcement cannot be refused for its tempo.
+3. **Runaway label.** `setInstanceName(<4096 x's>)` leaves the label bounded; the announcement
+   the model would publish is at most `PeerReceiveBytes` (2048) bytes, decodes after the
+   receiver's own cut, and the label a peer reads equals `instanceName()` - the same value
+   `link.get_state` reports.
+4. **Ordinary label.** `setInstanceName("Studio Mac#7")` is carried verbatim by the announcement
+   and by `link.get_state` - a name a person writes is not cut.
+5. **Reconfiguration.** `setInstanceName("Studio Mac#8")` replaces the previous label in the
+   next announcement, so a rename reaches peers instead of the old label sticking.
+6. **Restore.** The fixture's original label is put back, so no later slot sees a renamed engine.
+
+States 3-5 are the assertions; state 1-2 are the setup the slot establishes explicitly, and
+state 6 is fixture hygiene. Nothing in the sequence reads a clock, a socket or another thread.
+
 ## Commands and exit codes
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-100.r1/logs/`. Every EXIT is the
-last line of the named log. Builds ran with `-j4`; ctest ran from `build/tests`.
+Log folder for this round: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-100.r2/logs/`.
+Every EXIT is the last line of the named log. Builds ran with `-j4`; ctest ran from
+`build/tests`. The product code is unchanged from round 1 (commits `89ec76cce6` and
+`08f0b15440`); this round re-ran the proof and re-gated after the review asked for the
+`state-sequence` artifact.
 
 | Command | Log | EXIT |
 |---|---|---|
-| `cmake --build build --target ControlLinkCommandsTest -j4` (baseline, before any edit) | build-1.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (baseline, before any edit) | test-1.log | 0 |
-| `cmake --build build --target ControlLinkCommandsTest -j4` (test added, product code unchanged) | build-3.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (RED: `'payload.size() <= PeerReceiveBytes' returned FALSE. (the announcement is 4327 bytes, ...)`) | test-3.log | 8 |
-| `cmake --build build --target zene ControlLinkCommandsTest AbletonLinkInteropTest AbletonLinkSessionTest LinkPhaseLockTest -j4` (fix applied) | build-4.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (GREEN) | test-4.log | 0 |
-| `ctest -R "Link" --output-on-failure` (wider family: 5 ran and passed, 17 "Not Run" because those binaries are not built in this tree, 1 pre-existing segfault - see Other findings) | test-5.log | 8 |
-| `ctest -R '^AbletonLinkSessionTest$'` with the fix REVERSED (same segfault before the fix, so it is not this change) | test-6b.log | 8 |
-| `cmake --build build --target ControlLinkCommandsTest -j4` (final test, product fix in place) | build-7.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (final test GREEN) | test-9.log | 0 |
-| `git diff -- include/LinkSync.h src/core/LinkSync.cpp src/core/LinkUdpTransport.cpp > .../fix.patch` | apply-2.log | 0 (123-line patch) |
-| `git apply -R .../fix.patch` | apply-2.log | 0 |
-| `cmake --build build --target ControlLinkCommandsTest -j4` with the fix reversed | build-8.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` with the fix reversed (RED: `the announcement is 4331 bytes, so a peer's 2048-byte receive buffer truncates it`) | test-10.log | 8 |
-| `git apply .../fix.patch` (restore) | apply-2.log | 0 |
-| `cmake --build build --target zene ControlLinkCommandsTest AbletonLinkInteropTest AbletonLinkSessionTest LinkPhaseLockTest -j4` (fix restored) | build-9.log | 0 |
-| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (fix restored, GREEN) | test-11.log | 0 |
-| `ctest -R "ControlLink" --output-on-failure` (family: ControlLinkCommandsTest passed; ControlLinkSync and ControlLinkInterop skipped by their own SKIP_RETURN_CODE 77 because this host delivers no multicast datagram) | test-12.log | 0 |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (first run: `FAIL file-length NEW: new file over 500 lines: tests/src/core/ControlLinkCommandsTest.cpp (511)`) | gates-1.log | 1 |
-| same, after compacting the new test/helpers to 500 code lines (limit is `> 500`) | gates-2.log | 0 (`RESULT: PASS`, all 8 rows) |
+| `cmake --build build --target zene ControlLinkCommandsTest -j4` (fix in place, before the proof) | build-1.log | 0 |
+| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` (GREEN with the fix) | test-1.log | 0 |
+| `git diff 34b5e30a24 HEAD -- include/LinkSync.h src/core/LinkSync.cpp src/core/LinkUdpTransport.cpp > .../fix.patch` (123 lines, the three product files) | apply-1.log | 0 |
+| `git apply -R .../fix.patch` (product hunk reversed; the test file is NOT part of it) | apply-1.log | 0 |
+| `cmake --build build --target zene ControlLinkCommandsTest -j4` with the fix reversed | build-2.log | 0 |
+| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` with the fix reversed (RED: `the announcement is 4323 bytes, so a peer's 2048-byte receive buffer truncates it into unparseable JSON`) | test-2.log | 8 |
+| `git apply .../fix.patch` (restore) | apply-1.log | 0 |
+| `cmake --build build --target zene ControlLinkCommandsTest -j4` with the fix restored | build-3.log | 0 |
+| `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` with the fix restored (GREEN) | test-3.log | 0 |
+| `ctest -R "ControlLink" --output-on-failure` (family: ControlLinkCommandsTest passed; ControlLinkSync and ControlLinkInterop skipped by their own SKIP_RETURN_CODE 77 because this host delivers no multicast datagram) | test-4.log | 0 |
+| `git status --short` after the restore | status-1.log | 0 (empty output: clean) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | 0 (`RESULT: PASS`, all eight rows) |
 
-The 4b pair is the proof that the test catches the bug: same binary target, same command,
-`test-10.log` EXIT=8 with the product hunk reversed and `test-11.log` EXIT=0 with it restored.
-`fix.patch` holds only the three product files; the test file was never part of it.
+One discarded attempt is recorded in `apply-1.log`: the first `git diff -- <product files>` was
+empty (exit 0, no hunks) because the product change is already committed, so `git apply -R`
+refused it with exit 128. The patch used above is the base-to-HEAD form shown in the table.
 
-The first gate run failed on my own new test code (511 code lines against a 500-line limit).
-I did not touch the gate or its baseline: I compacted the test into one slot plus three small
-helpers until `bash tests/file-length-gate.sh --check` reported PASS at 500 code lines
-(`gates-2.log`).
+The round-1 logs (`.../new-p15-100.r1/logs/`) hold the first RED/GREEN pair, the intermediate
+binary-state run of the test before it was compacted to fit the file-length gate, and the
+`ctest -R "Link"` run that also matched clip-link tests whose binaries are not built here. They
+are history; every EXIT above was produced in this round.
 
 ## Self-check
 
-Answers to the pre-submit ASK items (`logs/submit-1.log`), in their order.
+Answers to the pre-submit ASK items (round-1 log `submit-1.log`, round-2 log `submit-1.log`
+under `.../new-p15-100.r2/logs/`), in their order.
 
 1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-   Same binary target, same command, only `fix.patch` reversed and restored:
-   - reverted: `git apply -R .../fix.patch` (exit 0) -> `cmake --build build --target
-     ControlLinkCommandsTest -j4` (`build-8.log`, exit 0) -> `ctest -R
-     '^ControlLinkCommandsTest$' --output-on-failure` = **EXIT 8** (`test-10.log`), `FAIL! :
+   Same binary target, same command, only `fix.patch` (base-to-HEAD, three product files) reversed
+   and restored, all in this round:
+   - reverted: `git apply -R .../fix.patch` (exit 0) -> `cmake --build build --target zene
+     ControlLinkCommandsTest -j4` (`build-2.log`, exit 0) -> `ctest -R
+     '^ControlLinkCommandsTest$' --output-on-failure` = **EXIT 8** (`test-2.log`), `FAIL! :
      ControlLinkCommandsTest::longInstanceNameStillAnnouncesReadablePacket() 'payload.size() <=
-     PeerReceiveBytes' returned FALSE. (the announcement is 4331 bytes, so a peer's 2048-byte
+     PeerReceiveBytes' returned FALSE. (the announcement is 4323 bytes, so a peer's 2048-byte
      receive buffer truncates it into unparseable JSON)`;
-   - restored: `git apply .../fix.patch` (exit 0) -> build (`build-9.log`, exit 0) -> same ctest =
-     **EXIT 0** (`test-11.log`).
-   The independent first RED run, product code untouched and only the test added, is
-   `test-3.log` EXIT=8 ("the announcement is 4327 bytes").
+   - restored: `git apply .../fix.patch` (exit 0) -> build (`build-3.log`, exit 0) -> same ctest =
+     **EXIT 0** (`test-3.log`).
+   The independent first RED run of round 1, product code untouched and only the test added, is
+   `.../new-p15-100.r1/logs/test-3.log` EXIT=8 ("the announcement is 4327 bytes").
 2. **The test is deterministic: no wall-clock timing, sleeps or races.** The seam is the model's
    own codec: the slot calls `setSessionTempo(120.0)` (a fixed value, no Song read), stamps the
    packet with an injected send time (`LinkSyncEngine::buildPacket(1000000)` inside
