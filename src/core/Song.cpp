@@ -2002,6 +2002,16 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	setProjectFileName("");
 	// update window title
 	m_loadOnLaunch = false;
+
+	// gui-1129 (B17): loadProject() left the document clean, but work it
+	// deferred (queued slots from the load and from the file-name change above)
+	// would still run later and mark the NEW, untouched project modified, so
+	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
+	// as the fallback path in createNewProject() does. A refused load leaves the
+	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
+	if( !m_loadRefusal.isEmpty() ) { return; }
+	QCoreApplication::sendPostedEvents();
+	setModified(false);
 }
 
 
