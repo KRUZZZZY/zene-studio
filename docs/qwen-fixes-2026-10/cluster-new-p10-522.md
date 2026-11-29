@@ -258,11 +258,12 @@ On `bugs/qwen-new-p10-522`, oldest first:
 - `f02457bb2b` `cluster new-p10-522: cite the final submit_check run in the
   report` - the gates table's `submit_check` row and this section's opener; no
   product code
-- the last commit, `cluster new-p10-522: list the report-only commits`; no
-  product code
+- `9ee2045bf0` `cluster new-p10-522: list the report-only commits`; no product
+  code
 
-`git diff --stat 73bb452fcb HEAD -- src tests` is empty apart from this report's
-own follow-up edits, and `git status --porcelain` is empty.
+Every commit after `73bb452fcb` touches this report only. `git diff --stat
+73bb452fcb HEAD -- src tests` prints nothing (no product or test change after
+the fix commit), and `git status --porcelain` is empty.
 
 
 ## Self-check
