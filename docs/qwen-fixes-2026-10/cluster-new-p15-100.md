@@ -119,7 +119,8 @@ Every EXIT is the last line of the named log. Builds ran with `-j4`; ctest ran f
 | `ctest -R '^ControlLinkCommandsTest$' --output-on-failure` with the fix restored (GREEN) | test-3.log | 0 |
 | `ctest -R "ControlLink" --output-on-failure` (family: ControlLinkCommandsTest passed; ControlLinkSync and ControlLinkInterop skipped by their own SKIP_RETURN_CODE 77 because this host delivers no multicast datagram) | test-4.log | 0 |
 | `git status --short` after the restore | status-1.log | 0 (empty output: clean) |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | 0 (`RESULT: PASS`, all eight rows) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the report commit) | gates-1.log | 0 (`RESULT: PASS`, all eight rows) |
+| same, on the committed tree with the report and this round's state-sequence section in place | gates-2.log | 0 (`RESULT: PASS`, all eight rows) |
 
 One discarded attempt is recorded in `apply-1.log`: the first `git diff -- <product files>` was
 empty (exit 0, no hunks) because the product change is already committed, so `git apply -R`
