@@ -16,7 +16,9 @@
   ],
   "browser": [
    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-   "test:real_engine_browser_and_arrangement_composition_flow"
+   "test:real_engine_browser_and_arrangement_composition_flow",
+   "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+   "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
   ],
   "clip": [
    "test:real_engine_browser_and_arrangement_composition_flow",
@@ -37,7 +39,8 @@
   ],
   "plugin": [
    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-   "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+   "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+   "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
   ],
   "events": [
    "test:real_engine_ui_follows_live_state_on_a_representative_project"
@@ -270,6 +273,10 @@
   "script": [
    "test:real_engine_files_and_projects_complete",
    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+  ],
+  "view": [
+   "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
+   "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
   ]
  },
  "command_overrides": {
@@ -454,6 +461,38 @@
   "stem.job_cancel": {
    "status": "blocked",
    "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
+  },
+  "browser.tag.add": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:295",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
+  },
+  "browser.tag.remove": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:179",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
+  },
+  "browser.category.set": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:300",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
+  },
+  "browser.category.clear": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:187",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
   }
  },
  "rows": [
@@ -982,7 +1021,7 @@
     "window"
    ],
    "status": "blocked",
-   "note": "deferred: Rune has no floating tool windows",
+   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer",
    "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out)). Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built"
   },
   {
@@ -1162,8 +1201,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart; test:the_tool_menu_the_clock_and_the_note_labels_toggle); not done: the note editor's tools (Rune's piano roll has no tool modes), and the menu opens at a fixed place, not at the pointer"
+   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart) and opens at the pointer last seen over the arranger, kept inside it (test:the_tool_menu_the_clock_and_the_note_labels_toggle, test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it); not done: the note editor's tools (Rune's piano roll has no tool modes), and with the pointer outside the arranger the menu opens at a fixed place",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1316,9 +1355,16 @@
     "window",
     "view"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built: layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland); not built: the crosshair cursor (the engine's view.crosshair has no read: each call without an argument toggles and journals, reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "equivalent",
+   "note": "layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland) and W10's Window > Crosshair Cursor: the engine's view.crosshair, always sent with its value and read back through settings.get ui/crosshair, a vertical and a horizontal guide through the pointer across the arranger (live values: a pointer move re-runs no view). Cascade and Tile arrange the Qt app's several tool windows; Rune floats one panel in the window, so they have nothing to arrange. Engine defect reported: view.crosshair with the value it already has still journals an undo step (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out))",
+   "evidence": [
+    "test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it",
+    "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+    "test:layouts_full_screen_announcements_and_links",
+    "test:landmarks_let_f6_jump_between_the_regions",
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1547,9 +1593,9 @@
     "video",
     "collab"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built as a Tools button; its windows: Undo History, Large Clock, Tuner, Modulators (Devices > Control), Tempo Map (Arrangement panel), Scales and Keymaps (Harmony), Video (Audio panel) are reachable from menus; Live Code, Progression and Collaboration have no dedicated Rune panel; Project Notes has no engine command (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "blocked",
+   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Not built: Live Code and Collaboration have no dedicated Rune panel (the entries open the engine's livecode / collab command forms in the Commands panel); Project Notes says why it is missing",
+   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "qt_workflow",
@@ -1675,7 +1721,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form W10: not changed this wave."
+   "note": "folder tracks (W2: move into a folder, no folder, collapse, pin) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8). W10: the track manager's Role column switches the picked row and gives a neutral row an instrument of the build from a filtered list, each refusal in the engine's words (test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10). Not built: Route children through the folder and Drum Rack Pads... (reachable only through the generic form)"
   },
   {
    "kind": "qt_workflow",
@@ -2355,9 +2401,9 @@
    "groups": [
     "browser"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built this wave: Rune's browser is the engine library's (Q050-509: roots, kinds, tags, search, preview, add); the classic tree's per-root tabs, favourites, hidden content, reveal in file manager and the Send to... menu are not"
+   "status": "blocked",
+   "note": "W10 built the dock's Library tab (Window > Library Browser): the Qt browser's sources (Devices, Search, Presets, Samples, Projects, My Computer as a typed absolute folder), remembered per view (browser.remember_source / browser.sources); each source's places from browser.roots with the User content and Factory content filters; a place's folders and files (drill-down with Up, derived from the engine's recursive browser.query, all pages); Back and Forward through the engine's browser history (browser.browse, browser.history, browser.history_go); a file's tags (browser.tag.add/remove) and category; search by text, tag and category, optionally over the index (browser.index_query); smart collections (save, run, remove); the index (status, Reindex) and Find similar (browser.similar); Send to new instrument track (Enter), new sample track (Shift+Enter), the selected track's instrument (plugin.open_file); silent preview on the Dummy device; Show in file manager (the folder handed to the system; tests only record it). Tests: test:the_library_lists_places_folders_and_walks_the_engines_browser_history, test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10. Not built: Send to new SlicerT instance; the Pattern Editor's Send to entries (the pattern container is unreachable, see lmms-core-editors); the folders are a drill-down list, not an expandable tree",
+   "blocked_by": "two parts of the Qt file browser have no engine command: file and folder favourites (Add/Remove favorite, the Favorites source: a list in the Qt ConfigManager that no command reads or writes) and the Hidden content filter (browser.query never lists dot-files and has no argument for them); reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out)"
   },
   {
    "kind": "qt_workflow",
@@ -2368,9 +2414,13 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built this wave: instruments are listed and added from Rune's browser (plugin.list, track.add); the favourites/folders tree (plugin.organise) and its context menu are not"
+   "status": "equivalent",
+   "note": "W10: the Library tab's Devices source lists the engine's instrument plug-ins (plugin.list) with a search field, a Favourites group, the user's own folders as groups, hidden entries left out unless Show hidden is on (plugin.organise favourite / hidden / folder, read back from plugin.organisation, one undo step each), and Add: Send to new instrument track (track.add with the plug-in). Dragging an instrument onto the arranger is the side browser's (Q050-509)",
+   "evidence": [
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2880,7 +2930,7 @@
    "groups": [],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built (window.item_list belongs to the Qt window; the lists' edits are other panels' commands)"
+   "note": "not built: the Qt panel is an editable table beside a canvas for six surfaces (notes, controller points, XY pad, comp segments, clips, automation points; window.item_list belongs to the Qt window). Rune edits the same items on its drawn editors and through the track manager, but has no table view of them"
   },
   {
    "kind": "qt_workflow",

@@ -173,7 +173,7 @@ fn picked(s: &App, t: &Theme, l: &Option<Listing>) -> El {
     let Some(it) = it else { return index_part(s, t, c.child(note(t, "Pick a file to tag it, set its category or send it to a track."))) };
     let path = it["path"].as_str().unwrap_or("").to_string();
     let audio = it["kind"] == "audio";
-    c = c.child(label(it["name"].as_str().unwrap_or("?").to_string(), T_STRONG, t.text).truncate()).child(note(t, path.clone()));
+    c = c.child(label(it["name"].as_str().unwrap_or("?").to_string(), T_STRONG, t.text).truncate()).child(label(path.clone(), T_SMALL, t.text_faint).key("lib-picked-path").truncate().w_full().help(path.clone()));
     let mut tags = row().gap(4.0).flex_wrap();
     for tag in it["tags"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
         tags = tags.child(btn(t, format!("lib-untag-{tag}"), &format!("#{tag} x"), format!("Remove the tag {tag}"), act("browser.tag.remove", json!({"path": path, "tag": tag}), "Remove tag")));

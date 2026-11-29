@@ -6,18 +6,18 @@
  "summary": {
   "group": {
    "equivalent": 24,
-   "deferred": 51,
-   "blocked": 3
+   "deferred": 50,
+   "blocked": 4
   },
   "command": {
-   "equivalent": 552,
-   "deferred": 378,
+   "equivalent": 574,
+   "deferred": 356,
    "blocked": 18
   },
   "qt_workflow": {
-   "equivalent": 86,
-   "deferred": 55,
-   "blocked": 21
+   "equivalent": 88,
+   "deferred": 51,
+   "blocked": 23
   },
   "advertised": {
    "equivalent": 32,
@@ -105,8 +105,8 @@
    "id": "browser",
    "status": "deferred",
    "counts": {
-    "equivalent": 6,
-    "deferred": 23,
+    "equivalent": 24,
+    "deferred": 5,
     "blocked": 0
    },
    "evidence": [
@@ -626,8 +626,8 @@
    "id": "plugin",
    "status": "deferred",
    "counts": {
-    "equivalent": 21,
-    "deferred": 36,
+    "equivalent": 24,
+    "deferred": 33,
     "blocked": 1
    },
    "evidence": [
@@ -1048,16 +1048,16 @@
   {
    "kind": "group",
    "id": "view",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
-    "equivalent": 0,
-    "deferred": 1,
+    "equivalent": 1,
+    "deferred": 0,
     "blocked": 1
    },
    "evidence": [
     "command rows of group view"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -1871,10 +1871,15 @@
    "id": "browser.browse",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:257",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1882,10 +1887,16 @@
    "id": "browser.categories",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:173",
+    "rune/app/src/w10_lib_ui.rs:86",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1894,10 +1905,12 @@
    "group": "browser",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:187",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
   },
   {
    "kind": "command",
@@ -1905,20 +1918,27 @@
    "group": "browser",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:300",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
   },
   {
    "kind": "command",
    "id": "browser.collection_remove",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:67",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1926,10 +1946,15 @@
    "id": "browser.collection_run",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:66",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1937,10 +1962,15 @@
    "id": "browser.collection_save",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:312",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1948,10 +1978,16 @@
    "id": "browser.collections",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:173",
+    "rune/app/src/w10_lib_ui.rs:62",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1959,10 +1995,16 @@
    "id": "browser.history",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:119",
+    "rune/app/src/w10_lib.rs:173",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1970,10 +2012,15 @@
    "id": "browser.history_go",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:258",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1981,10 +2028,15 @@
    "id": "browser.index_query",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:269",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -1992,10 +2044,16 @@
    "id": "browser.index_status",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:173",
+    "rune/app/src/w10_lib_ui.rs:208",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -2006,9 +2064,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:159",
+    "rune/app/src/w10_lib_ui.rs:122",
+    "rune/app/src/w10_lib_ui.rs:189",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -2042,9 +2103,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w10_lib_ui.rs:198",
     "rune/app/src/zene_library.rs:169",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -2067,9 +2131,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w10_lib_ui.rs:199",
     "rune/app/src/zene_library.rs:170",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -2081,10 +2148,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_library.rs:135",
-    "rune/app/src/zene_library.rs:164",
+    "rune/app/src/w10_lib.rs:190",
+    "rune/app/src/w10_lib.rs:269",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -2093,10 +2162,15 @@
    "id": "browser.reindex",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:215",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -2104,10 +2178,15 @@
    "id": "browser.remember_source",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:254",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -2118,9 +2197,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_library.rs:113",
+    "rune/app/src/w10_lib.rs:173",
+    "rune/app/src/w10_lib.rs:215",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -2140,10 +2222,16 @@
    "id": "browser.similar",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:129",
+    "rune/app/src/w10_lib.rs:160",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -2151,10 +2239,15 @@
    "id": "browser.sources",
    "group": "browser",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:173",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -2163,10 +2256,12 @@
    "group": "browser",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:295",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
   },
   {
    "kind": "command",
@@ -2174,10 +2269,12 @@
    "group": "browser",
    "requires": [],
    "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:179",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ]
   },
   {
    "kind": "command",
@@ -2187,9 +2284,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_library.rs:114",
+    "rune/app/src/w10_lib.rs:173",
+    "rune/app/src/w10_lib_ui.rs:82",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
    ],
    "generic_form": true
   },
@@ -7332,7 +7432,8 @@
     "rune/app/src/devices_ui.rs:28",
     "rune/app/src/devices_ui.rs:54",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7357,7 +7458,8 @@
    "evidence": [
     "rune/link/src/store/change.rs:209",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7371,7 +7473,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:93",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7386,7 +7489,8 @@
     "rune/app/src/desk_edit.rs:63",
     "rune/app/src/devices_ui.rs:63",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7402,7 +7506,8 @@
    "evidence": [
     "rune/app/src/zene_plugins.rs:169",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7417,7 +7522,8 @@
     "rune/app/src/zene_plugins.rs:90",
     "rune/app/src/zene_plugins.rs:175",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7434,7 +7540,8 @@
     "rune/app/src/zene_plugins.rs:127",
     "rune/app/src/zene_plugins.rs:215",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7493,7 +7600,8 @@
     "rune/app/src/instrument_ui.rs:31",
     "rune/app/src/instrument_ui.rs:36",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7507,7 +7615,8 @@
    "evidence": [
     "rune/link/src/store/change.rs:207",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7565,7 +7674,8 @@
    "evidence": [
     "rune/link/src/store/change.rs:210",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7574,10 +7684,14 @@
    "id": "plugin.open_file",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib_ui.rs:194",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7596,10 +7710,15 @@
    "id": "plugin.organisation",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:176",
+    "rune/app/src/w10_lib_ui.rs:265",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7607,10 +7726,15 @@
    "id": "plugin.organise",
    "group": "plugin",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_lib.rs:317",
+    "rune/app/src/w10_lib_ui.rs:249",
+    "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
+   ],
    "generic_form": true
   },
   {
@@ -7689,7 +7813,8 @@
    "evidence": [
     "rune/link/src/store/change.rs:211",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7737,7 +7862,8 @@
     "rune/app/src/devices_ui.rs:27",
     "rune/app/src/devices_ui.rs:65",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7751,7 +7877,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:71",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7765,7 +7892,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:73",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7834,7 +7962,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:87",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7860,7 +7989,8 @@
     "rune/app/src/devices_ui.rs:25",
     "rune/app/src/devices_ui.rs:232",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7907,7 +8037,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:238",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7921,7 +8052,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:245",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7935,7 +8067,8 @@
    "evidence": [
     "rune/app/src/devices_ui.rs:245",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -7950,7 +8083,8 @@
     "rune/app/src/devices_ui.rs:25",
     "rune/app/src/devices_ui.rs:242",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -8032,7 +8166,8 @@
     "rune/app/src/mixer_extra.rs:95",
     "rune/link/src/store/change.rs:208",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
-    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
+    "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step",
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine"
    ],
    "generic_form": true
   },
@@ -9376,8 +9511,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10.rs:158",
-    "rune/app/src/w10_ui.rs:279",
+    "rune/app/src/w10.rs:161",
+    "rune/app/src/w10_ui.rs:290",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
     "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
     "test:real_engine_record_options_and_captures_w7",
@@ -11459,7 +11594,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/surface.rs:48",
-    "rune/app/src/w10.rs:161",
+    "rune/app/src/w10.rs:166",
     "test:real_engine_render_export_workflow",
     "test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file"
    ],
@@ -11895,7 +12030,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:437",
-    "rune/app/src/w10_ui.rs:183",
+    "rune/app/src/w10_ui.rs:185",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11913,8 +12048,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10.rs:165",
-    "rune/app/src/w10_ui.rs:44",
+    "rune/app/src/w10.rs:170",
+    "rune/app/src/w10_ui.rs:46",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11969,7 +12104,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:423",
-    "rune/app/src/w10_ui.rs:159",
+    "rune/app/src/w10_ui.rs:161",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11987,7 +12122,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10_ui.rs:182",
+    "rune/app/src/w10_ui.rs:184",
     "rune/link/src/store/change.rs:143",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -12182,7 +12317,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/surface_model.rs:101",
-    "rune/app/src/w10_ui.rs:156",
+    "rune/app/src/w10_ui.rs:158",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12219,6 +12354,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_extra.rs:106",
+    "rune/app/src/w10_more.rs:204",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12247,7 +12383,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10_ui.rs:157",
+    "rune/app/src/w10_ui.rs:159",
     "rune/link/src/store/change.rs:145",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -12285,7 +12421,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:441",
-    "rune/app/src/w10_ui.rs:158",
+    "rune/app/src/w10_ui.rs:160",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12438,7 +12574,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:442",
-    "rune/app/src/w10_ui.rs:188",
+    "rune/app/src/w10_ui.rs:190",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12519,7 +12655,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:348",
+    "rune/app/src/main.rs:356",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -12899,8 +13035,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w10.rs:158",
-    "rune/app/src/w10.rs:187",
+    "rune/app/src/w10.rs:161",
+    "rune/app/src/w10.rs:196",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -13363,10 +13499,13 @@
    "id": "view.crosshair",
    "group": "view",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10_more.rs:142",
+    "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10"
+   ],
    "generic_form": true
   },
   {
@@ -14633,7 +14772,7 @@
     "window"
    ],
    "status": "blocked",
-   "note": "deferred: Rune has no floating tool windows",
+   "note": "W10: the footer's Tools button lists the tool windows; any dock panel floats in an in-window layer",
    "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out)). Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built"
   },
   {
@@ -14813,8 +14952,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart; test:the_tool_menu_the_clock_and_the_note_labels_toggle); not done: the note editor's tools (Rune's piano roll has no tool modes), and the menu opens at a fixed place, not at the pointer"
+   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart) and opens at the pointer last seen over the arranger, kept inside it (test:the_tool_menu_the_clock_and_the_note_labels_toggle, test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it); not done: the note editor's tools (Rune's piano roll has no tool modes), and with the pointer outside the arranger the menu opens at a fixed place",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -14967,9 +15106,16 @@
     "window",
     "view"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built: layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland); not built: the crosshair cursor (the engine's view.crosshair has no read: each call without an argument toggles and journals, reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "equivalent",
+   "note": "layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland) and W10's Window > Crosshair Cursor: the engine's view.crosshair, always sent with its value and read back through settings.get ui/crosshair, a vertical and a horizontal guide through the pointer across the arranger (live values: a pointer move re-runs no view). Cascade and Tile arrange the Qt app's several tool windows; Rune floats one panel in the window, so they have nothing to arrange. Engine defect reported: view.crosshair with the value it already has still journals an undo step (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out))",
+   "evidence": [
+    "test:the_crosshair_follows_the_pointer_and_the_tool_menu_opens_at_it",
+    "test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+    "test:layouts_full_screen_announcements_and_links",
+    "test:landmarks_let_f6_jump_between_the_regions",
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -15198,9 +15344,9 @@
     "video",
     "collab"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built as a Tools button; its windows: Undo History, Large Clock, Tuner, Modulators (Devices > Control), Tempo Map (Arrangement panel), Scales and Keymaps (Harmony), Video (Audio panel) are reachable from menus; Live Code, Progression and Collaboration have no dedicated Rune panel; Project Notes has no engine command (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
+   "status": "blocked",
+   "note": "W10 built the footer's Tools button (and Window > Tools): the Qt Tools menu's thirteen entries in its order, each opening where the tool lives in Rune: Controller Rack and Modulators (Devices), Scales and Keymaps, Progression and Tuner (Harmony), Classic Piano Roll, Undo History, Tempo Map (Arrangement), Large Clock, Video (Audio panel) (test:the_tools_button_lists_the_qt_tools_and_opens_their_panels). Not built: Live Code and Collaboration have no dedicated Rune panel (the entries open the engine's livecode / collab command forms in the Commands panel); Project Notes says why it is missing",
+   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "qt_workflow",
@@ -15326,7 +15472,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form W10: not changed this wave."
+   "note": "folder tracks (W2: move into a folder, no folder, collapse, pin) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8). W10: the track manager's Role column switches the picked row and gives a neutral row an instrument of the build from a filtered list, each refusal in the engine's words (test:the_track_manager_switches_roles_and_the_crosshair_is_the_engines, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10). Not built: Route children through the folder and Drum Rack Pads... (reachable only through the generic form)"
   },
   {
    "kind": "qt_workflow",
@@ -16006,9 +16152,9 @@
    "groups": [
     "browser"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built this wave: Rune's browser is the engine library's (Q050-509: roots, kinds, tags, search, preview, add); the classic tree's per-root tabs, favourites, hidden content, reveal in file manager and the Send to... menu are not"
+   "status": "blocked",
+   "note": "W10 built the dock's Library tab (Window > Library Browser): the Qt browser's sources (Devices, Search, Presets, Samples, Projects, My Computer as a typed absolute folder), remembered per view (browser.remember_source / browser.sources); each source's places from browser.roots with the User content and Factory content filters; a place's folders and files (drill-down with Up, derived from the engine's recursive browser.query, all pages); Back and Forward through the engine's browser history (browser.browse, browser.history, browser.history_go); a file's tags (browser.tag.add/remove) and category; search by text, tag and category, optionally over the index (browser.index_query); smart collections (save, run, remove); the index (status, Reindex) and Find similar (browser.similar); Send to new instrument track (Enter), new sample track (Shift+Enter), the selected track's instrument (plugin.open_file); silent preview on the Dummy device; Show in file manager (the folder handed to the system; tests only record it). Tests: test:the_library_lists_places_folders_and_walks_the_engines_browser_history, test:a_file_is_tagged_categorised_collected_found_similar_and_sent_to_tracks, test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10. Not built: Send to new SlicerT instance; the Pattern Editor's Send to entries (the pattern container is unreachable, see lmms-core-editors); the folders are a drill-down list, not an expandable tree",
+   "blocked_by": "two parts of the Qt file browser have no engine command: file and folder favourites (Add/Remove favorite, the Favorites source: a list in the Qt ConfigManager that no command reads or writes) and the Hidden content filter (browser.query never lists dot-files and has no argument for them); reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps2.py (output gaps2.out)"
   },
   {
    "kind": "qt_workflow",
@@ -16019,9 +16165,13 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built this wave: instruments are listed and added from Rune's browser (plugin.list, track.add); the favourites/folders tree (plugin.organise) and its context menu are not"
+   "status": "equivalent",
+   "note": "W10: the Library tab's Devices source lists the engine's instrument plug-ins (plugin.list) with a search field, a Favourites group, the user's own folders as groups, hidden entries left out unless Show hidden is on (plugin.organise favourite / hidden / folder, read back from plugin.organisation, one undo step each), and Add: Send to new instrument track (track.add with the plug-in). Dragging an instrument onto the arranger is the side browser's (Q050-509)",
+   "evidence": [
+    "test:the_plugin_browser_keeps_favourites_folders_and_hidden_entries_in_the_engine",
+    "test:real_engine_library_tags_collections_history_plugins_roles_and_crosshair_w10",
+    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16531,7 +16681,7 @@
    "groups": [],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built (window.item_list belongs to the Qt window; the lists' edits are other panels' commands)"
+   "note": "not built: the Qt panel is an editable table beside a canvas for six surfaces (notes, controller points, XY pad, comp segments, clips, automation points; window.item_list belongs to the Qt window). Rune edits the same items on its drawn editors and through the track manager, but has no table view of them"
   },
   {
    "kind": "qt_workflow",

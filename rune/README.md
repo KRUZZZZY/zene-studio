@@ -1597,16 +1597,69 @@ Reads go through the desk link (one read/act mechanism; `w10::wants`, merged in 
 not make it read the catalogue (`w10::PLAIN`). Engine gaps (`~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py`,
 output `gaps.out`, on `0.4.0-alpha.8831`): the pattern container's tracks are unreachable (Pattern Editor and
 Beat/Bassline editor blocked); no command reads or writes project notes; `app.help` needs the Qt window;
-`view.crosshair` has no read (a call without an argument toggles and journals), so the crosshair was not built.
+`view.crosshair` without an argument toggles and journals (its state is read through `settings.get ui/crosshair`).
 Fractional tempo stays refused by the engine (`bpm: expected integer`); the Qt header's tempo is an integer too.
-Not built: the classic file browser's tree and the plug-in browser's favourites/folders, the Tools button, item
-lists, the crosshair, the note editor's tools in the tool menu, the remaining track-menu items. See the inventory.
+Not built: item lists, the note editor's tools in the tool menu, the remaining track-menu items. See the inventory.
 
 Measured on the real engine (`real_w10_tests.rs`, `0.4.0-alpha.8831`, Dummy device; evidence
 `$ZENE_ENGINE_EVIDENCE/real-w10/`): the manual's `track.add` opened its form; the time format was one undo step
 and the readout equalled the engine's `position_ticks`; both ui keys read back; the track manager's overview
 equalled the engine's, a mute was one step; `control.undo_depth` reported the 32 MB cap; the saved-history
 setting, the task count and the record folder equalled a second connection's reads.
+
+### The Library panel, plug-in browser, Tools, cross-hair and roles (W10, second part)
+
+`app/src/w10_lib.rs` (state, reads, commands, script lines `lib.*`), `w10_lib_ui.rs` (the panel), `w10_more.rs`
+(Tools menu, cross-hair, pointer, roles); fake engine `link/src/fake/browse.rs` (answers measured on
+`0.4.0-alpha.8831`: `probe/probe4.out` .. `probe6.out`); tests `app/src/w10_lib_tests.rs` (2 on the demo app, every
+platform; 4 against the fake engine), 1 pure test in `w10_lib.rs`, `app/src/real_w10_lib_tests.rs` (1 real-engine walk).
+
+- **Library** (Window > Library Browser; dock tab Library, with an engine): the Qt browser's sources - Devices,
+  Search, Presets, Samples, Projects, My Computer (a typed absolute folder). Picking one is remembered for the
+  view (`browser.remember_source`) and comes back with it (`browser.sources`). A file source lists its places
+  (`browser.roots`; User content / Factory content filters); a place opens as folders and files (the engine's
+  recursive `browser.query {path}`, read in pages of 500 up to the engine's scan limit and split by folder
+  here: a drill-down with Up, not an expandable tree). **The list is the engine's browser history entry**: opening a
+  place, a folder, a search, a collection or Find similar is `browser.browse`; Back and Forward are
+  `browser.history_go`; what is shown is `browser.history`'s entry at its position, run again as a plain read. Nothing
+  about where the browser stands is kept in Rune.
+- **A picked file**: tags (`browser.tag.add` / `.remove`) and category (`browser.category.set` / `.clear`) from the
+  engine's answer, a second identical edit refused in the engine's words; Send to new instrument track (Enter),
+  new sample track (Shift+Enter) (`browser.load`, one undo step each), the selected track's instrument
+  (`plugin.open_file`); Preview / Stop (`browser.preview`: session audio, silent on the Dummy device); Find
+  similar (`browser.similar`, needs the index); Show in file manager (the folder as a `file://` link; tests record
+  it and open nothing). **Search**: text, tag and category chips from the engine's vocabularies, optionally over the
+  index (`browser.index_query`); a search is saved as a smart collection, run again, removed. **Index**: status and
+  Reindex; `browser.index_status` is read again each second only while a scan runs.
+- **Devices** (the Qt plug-in browser): the engine's instruments (`plugin.list`), a search field, Favourites,
+  the user's folders as groups, hidden entries left out unless Show hidden (`plugin.organise`, read back from
+  `plugin.organisation`; the engine's list is not filtered, the pickers are), Add: Send to new instrument track.
+- **Tools** (the footer's TOOLS button, Window > Tools): the Qt Tools menu's thirteen entries in its order, each
+  opening where the tool lives in Rune. Project Notes says the engine has no command for it; Live Code and
+  Collaboration open the engine's `livecode` / `collab` command forms (no dedicated panel).
+- **Crosshair Cursor** (Window menu): `view.crosshair`, always sent with its value (the bare call toggles), read back
+  from `settings.get ui/crosshair`; two guides through the pointer across the arranger, moved as live values (a
+  pointer move runs no view). **Tool Menu at Pointer** opens at the pointer last seen over the arranger.
+- **Track Manager > Role**: an instrument row to a neutral row and back, a neutral row given an instrument of the
+  build from a filtered list (`track.set_role`), each refusal in the engine's words.
+
+Undo: every edit above is the engine's step, undone with Edit > Undo. A tag or category edit is undone by the
+engine's paired command and leaves `control.undo_depth`'s `depth` unchanged (measured; the fake journals it as a
+step and says so). Session commands sent as acts (`browser.browse`, `history_go`, `remember_source`, `reindex`,
+`preview`, `preview_stop`) are in `step_rules::NO_STEP`.
+
+Engine gaps (`probe/repro_gaps2.py`, output `gaps2.out`): file and folder favourites have no command; hidden
+(dot) files are never listed and no argument asks for them; `view.crosshair` with the value it already has journals
+a step; observations: `browser.remember_source` accepts any name, `plugin.organise` by `key` answers an empty name.
+
+Measured on the real engine (`real_w10_lib_tests.rs`, `0.4.0-alpha.8831`, Dummy device, two tones written into the
+sandbox's samples folder; evidence `$ZENE_ENGINE_EVIDENCE/real-w10-lib/`): the source was remembered; the place,
+its folder and Back were the engine's history; a tag was added, refused twice, undone by Edit > Undo; a search by
+text, tag and category equalled the engine's query and was saved and run as a collection (one step); the index
+was built and Find similar equalled the engine's order; two Send to actions made two tracks in two steps; the
+preview was accepted; favourite, folder and hidden were the engine's organisation; roles and the cross-hair read
+back from the engine. Reference snapshots (real engine, Dummy device, `--commands` scripts beside them):
+`~/.cache/zene-tmp/rune-w10/snap/*.png`.
 
 **Terra human-use review (W10): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
