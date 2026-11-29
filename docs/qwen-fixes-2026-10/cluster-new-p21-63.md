@@ -107,7 +107,7 @@ omission.
 | --- | --- | --- |
 | normal — every optional field omitted | accepted, defaults applied | proved: probe row 1, `SessionCommandArgsTest:189-192`, `:209` |
 | normal — every field present and well typed | accepted, values stored | `SessionCommandArgsTest::aWrongTypedActionFieldIsRefused` tail, `FollowActionEditor` path writes all five |
-| failure — present, wrong JSON type | `InvalidArgs` | `SessionCommandArgsTest:137-193`, green |
+| failure — present, wrong JSON type | `InvalidArgs` | `SessionCommandArgsTest:140-193`, green |
 | failure — present, explicit `null` | `InvalidArgs` (deliberate; see above) | measured, probe row 2 |
 | failure — number out of range (`chance`, `time_bars`, `jump_to`) | `InvalidArgs` | `:169-183`, `:199-203`; pinned by the same test |
 | exhaustion — chain longer than `MaxFollowChainEntries` | refused, never truncated | `:248-253`, untouched |
@@ -165,6 +165,21 @@ not move. `feature_check.py` on the branch tip: `RESULT: PASS` (exit 0, `logs/ga
   probe (`logs/probe-qt-json.log`), and the code at
   `src/core/ControlCommandsSessionFollow.cpp:103`/`:118`/`:134` with the acceptance already
   pinned at `tests/src/core/SessionCommandArgsTest.cpp:189-192` and `:209`.
+
+## Completion check
+
+`python3 .../qwen/submit_check.py <worktree> new-p21-63` (`logs/submit-check-1.log`), EXIT=0:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-63.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+Its five ASK items are answered in the Self-check section below.
 
 ## Other findings
 
