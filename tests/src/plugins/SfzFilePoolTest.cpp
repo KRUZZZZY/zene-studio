@@ -14,6 +14,8 @@
 #include <cmath>
 #include <future>
 #include <initializer_list>
+#include <string>
+#include <utility>
 
 #include "sfizz/FilePool.h"
 
@@ -22,10 +24,15 @@ namespace sfz
 
 struct FilePoolTestAccess
 {
+	static FileData* addMappedFile(FilePool& pool, const std::string& name)
+	{
+		auto [it, inserted] = pool.preloadedFiles.try_emplace(FileId(name));
+		return inserted ? &it->second : nullptr;
+	}
+
 	static FileData* addMappedFile(FilePool& pool)
 	{
-		auto [it, inserted] = pool.preloadedFiles.try_emplace(FileId("queued.wav"));
-		return inserted ? &it->second : nullptr;
+		return addMappedFile(pool, "queued.wav");
 	}
 
 	static bool queueMappedFile(FilePool& pool, FileData* data)
@@ -161,6 +168,52 @@ private slots:
 		QVERIFY(deferredLoadCompleted.load());
 		QVERIFY(deferredLoadSawLiveData.load());
 		QCOMPARE(pool.getNumPreloadedSamples(), size_t(0));
+	}
+
+	// Cluster new-p21-163: move assignment used to overwrite the held pointer without
+	// releasing it, so the previous file's reader count never came back to zero and the
+	// garbage collector (FilePool.cpp:677) kept its streaming buffer forever.
+	void moveAssignmentReleasesPreviouslyHeldHandle()
+	{
+		sfz::FilePool pool;
+		sfz::FileData* first = sfz::FilePoolTestAccess::addMappedFile(pool, "first.wav");
+		sfz::FileData* second = sfz::FilePoolTestAccess::addMappedFile(pool, "second.wav");
+		QVERIFY(first);
+		QVERIFY(second);
+		QVERIFY(first != second);
+
+		{
+			sfz::FileDataHolder held(first);
+			sfz::FileDataHolder replacement(second);
+			QCOMPARE(first->readerCount.load(), 1);
+			QCOMPARE(second->readerCount.load(), 1);
+
+			held = std::move(replacement);
+
+			QVERIFY(!replacement);
+			QCOMPARE(&*held, second);
+			QCOMPARE(first->readerCount.load(), 0);
+			QCOMPARE(second->readerCount.load(), 1);
+		}
+
+		QCOMPARE(second->readerCount.load(), 0);
+	}
+
+	void moveAssignmentFromEmptyHolderReleasesPreviouslyHeldHandle()
+	{
+		sfz::FilePool pool;
+		sfz::FileData* first = sfz::FilePoolTestAccess::addMappedFile(pool, "first.wav");
+		QVERIFY(first);
+
+		{
+			sfz::FileDataHolder held(first);
+			QCOMPARE(first->readerCount.load(), 1);
+
+			held = sfz::FileDataHolder();
+
+			QVERIFY(!held);
+			QCOMPARE(first->readerCount.load(), 0);
+		}
 	}
 
 };
