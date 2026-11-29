@@ -88,6 +88,7 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-72.r1/logs/`.
 | Build the bake tests | `cd <worktree> && cmake --build build -j 4 --target ControlSampleOperatorTest ControlSampleBakeGuardTest` | 0 | `build-1.log` |
 | Run them | `cd <worktree>/build/tests && ctest -R 'ControlSampleOperatorTest\|ControlSampleBakeGuardTest' --output-on-failure` | 0 | `test-1.log` — `2/2 Test … Passed`, `100% tests passed out of 2` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` — all eight rows PASS, `RESULT: PASS` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-72` | 0 | `submit-1.log` — five PASS rows, five ASK items (answered under Self-check), `RESULT: PASS - submit` |
 
 The two tests above are the existing coverage of the code the finding names; they were built from
 this branch at `34b5e30a24` and both passed. I did not run the whole suite.
