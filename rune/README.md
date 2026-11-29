@@ -627,13 +627,16 @@ it was made while the render ran, UI frames p50 7.5 / p95 12.2 / max 22 ms durin
 muted tracks: 0 of 40 windows with sound, said; preset "Hi 48k" chosen in the UI gave a 48,000 Hz file,
 and Undo restored 44.1 kHz.
 
-Engine behaviour found here (reproductions in the Q050-513 report): a render to a file in a READ-ONLY
-folder makes the render child crash (`corrupted double-linked list`, exit 6, after 4.7 s) and one to
-`/proc/x.wav` exits 11, instead of failing cleanly as a missing folder does (exit 1, 0.2 s); the engine
-writes the asked format whatever the file name says (FLAC bytes in `x.wav`); a name without an extension
-gets none; `export.preset_apply` is journalled as a project edit; `task.list` keeps finished renders (with
-their titles) and a render's `progress` is always -1; `control.commands_list` has no filter (0.86 MB to
-learn one enum). Rune's own checks keep users away from the first two.
+Engine behaviour found here (reproductions in the Q050-513 report): the render child is started without
+the engine's `--config` (`controlRenderCliArguments`), so a sandboxed engine's renders read the build
+tree's `.zenestudio.xml` and wrote safe-start, session and crash-report markers into the user's real
+`~/Documents/Zene Studio` (seen: a later child reported "Safe-start mode" from such a marker); once, a
+render to a read-only folder crashed the child (`corrupted double-linked list`, exit 6, 4.7 s) and one to
+`/proc/x.wav` exited 11, where five later runs failed cleanly (exit 1, 0.25 s); the engine writes the asked
+format whatever the file name says (FLAC bytes in `x.wav`) and gives a name without an extension none;
+`export.preset_apply` is journalled as a project edit; `task.list` keeps finished renders and a render's
+`progress` is always -1; `control.commands_list` has no filter (0.86 MB to learn one enum). Rune checks
+the destination itself, so users do not reach the unwritable-folder and extension cases.
 
 **Terra human-use review (Q050-513): PENDING TERRA (skipped by owner 2026-11-28)**, not run and not passed.
 What it needs: a perf build of this branch; the fixture `export.mmpz` the real-engine test saves
