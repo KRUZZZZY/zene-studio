@@ -4967,8 +4967,936 @@
 "id": "tuner.set",
 "mutating": false,
 "requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"type": "integer"
+},
+"out": {
+"type": "string"
+},
+"start": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Render one track's own output - its devices, fader, pan and sends, which is what a stem is - to a WAV file and return the file, its frame count and its sha256. With 'start' and 'end' (ticks) the file covers that region instead of the whole track. The session is NOT modified: the render runs in a chi",
+"group": "bounce",
+"id": "bounce.in_place",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"type": "integer"
+},
+"out": {
+"type": "string"
+},
+"start": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Bounce a track in place, the way a DAW's 'bounce to audio' does: render its own output (as bounce.in_place does, the whole track or 'start'/'end' ticks) and put the render on a NEW audio track at the range's start, named '<track> (bounce)', with the source track muted. Reversible: one control.undo r",
+"group": "bounce",
+"id": "bounce.land",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Find the notes of a monophonic line in an audio clip (a voice, a bass, a lead; YIN pitch tracking - a strong harmonic can read an octave out) and write them, with their loudness as velocity, onto a new instrument track where the audio sits. One undo step removes the track.",
+"group": "clip",
+"id": "clip.audio_to_midi",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chain": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"from": {
+"type": "string"
+},
+"tail": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"from"
+],
+"type": "object"
+},
+"description": "Print an audio clip through the devices of a chain - 'from' (trk-<n> / ch-<n>; 'chain' n for a rack's parallel chain) - with their settings: the clip's source is replaced by the processed audio (resampled to the engine's rate), the chain itself is untouched; 'tail' seconds (0..30) of silence are pro",
+"group": "clip",
+"id": "clip.process",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"min_length": {
+"maximum": 12288,
+"minimum": 1,
+"type": "integer"
+},
+"threshold_db": {
+"type": "number"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Cut out of an audio clip every stretch quieter than 'threshold_db' (-50 when left out) for at least 'min_length' ticks (48, a beat): the clip is split around each and the quiet pieces deleted. One undo step.",
+"group": "clip",
+"id": "clip.remove_silence",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"at": {
+"enum": [
+"transients",
+"beats"
+],
+"type": "string"
+},
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Slice a sample clip's audio into a new SlicerT track - cut 'at' its transients (default) or every beat - with a MIDI clip at the same place that plays each slice where it sat, so the loop sounds as before and can be re-sequenced (at most 69 slices, so every slice has a MIDI key - 'capped' says the r",
+"group": "clip",
+"id": "clip.slice_to_instrument",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"type": "integer"
+},
+"fade_out": {
+"type": "integer"
+},
+"from": {
+"type": "integer"
+},
+"to": {
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "An audio clip's speed, the pitch going with it (a tape): it ramps from 'from' to 'to' percent (25..400; 'to' follows 'from' when only 'from' is given - a fixed varispeed) across the clip, rises from nothing over the first 'fade_in' ticks (a tape start) and falls to nothing over the last 'fade_out' t",
+"group": "clip",
+"id": "clip.speed",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"factor": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"factor"
+],
+"type": "object"
+},
+"description": "Scale a clip's content in time by 'factor' (0.125..8; 2 = twice as long): a MIDI clip's note positions and lengths scale with it; a sample clip leads with a source tempo of the project tempo times the factor, so it plays at 1/factor speed (pitch kept when its stretch mode keeps it). The clip's lengt",
+"group": "clip",
+"id": "clip.time_scale",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"max_seconds": {
+"type": "number"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Analyse an audio file the importer can read and report what it implies: the tempo (BPM) over the declared 40..240 BPM band, the FIRST transient (in seconds and frames), and the key as a tonic pitch class plus a scale name from the pre-existing scale vocabulary - each with the detector's own score an",
+"group": "detect",
+"id": "detect.analyze",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "boolean"
+},
+"max_seconds": {
+"type": "number"
+},
+"path": {
+"type": "string"
+},
+"tempo": {
+"type": "boolean"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Analyse an audio file and WRITE the result into the project's own fields: the detected tempo becomes a tempo-map event at tick 0 (the map is switched on, and the whole BPM is the map's integer - the exact estimate is reported back beside it), and the detected key is stored in the project's `<detecte",
+"group": "detect",
+"id": "detect.apply",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"out": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Freeze a mixer bus (channel, ch-<n>, must be a bus): its output - every input routed to it, through its trim, devices, VCA and pan, i.e. the signal just before its fader - is rendered to a 32-bit float WAV ('out', or a new file beside the project) and, while the transport plays, the bus plays that t",
+"group": "freeze",
+"id": "freeze.bus",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"type": "integer"
+},
+"out": {
+"type": "string"
+},
+"start": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"start",
+"end"
+],
+"type": "object"
+},
+"description": "Freeze one tick range of a track: the region is rendered and the take plays inside it, while the source keeps playing outside it. Clips that CROSS the region's edges are first cut at those edges (listed in 'overlapping_clips', as they were), then the pieces inside the region are muted (and recorded,",
+"group": "freeze",
+"id": "freeze.region",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"out": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Bounce a track and make it PLAY THE RENDER instead of its clips: the engine queues the take for every pass inside its window and schedules none of the track's own playback, so the source is disabled for as long as this holds. The take carries the track's devices, fader, pan and sends, so it is summe",
+"group": "freeze",
+"id": "freeze.track",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Drop a track's frozen take: the track plays its own clips again, and the clips the freeze muted (freeze.region) are unmuted - exactly those, so a clip the user had muted themselves stays muted. The rendered file is left on disk: this is not a delete. Reversible through the ProjectJournal (Track chec",
+"group": "freeze",
+"id": "freeze.unfreeze",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Drop a frozen bus's take: the bus plays its live inputs through its own devices again. Its routing, devices and fader were never changed by the freeze. The take's file stays on disk (not a delete), and one control.undo puts the same take back.",
+"group": "freeze",
+"id": "freeze.unfreeze_bus",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Write the events retrospective MIDI capture has retained into a NEW MIDI clip on 'track', and return its clip-<n> id. Without 'track', the track of the clip selected in the control surface is used; with nothing selected, the track the MIDI input is monitored on (the one the auto-assigned device foll",
+"group": "midi",
+"id": "midi.retro_capture_to_clip",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"offset_samples": {
+"maximum": 8192,
+"minimum": -8192,
+"type": "integer"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target"
+],
+"type": "object"
+},
+"description": "Q050-339: the manual delay of 'target' - an audio track or an instrument track (trk-<n>), or a mixer channel (ch-<n>, not the master) - as 'offset_samples', a whole number of samples at the engine's rate (-8192..8192): positive plays it later, negative earlier. It is added to the automatic delay com",
+"group": "pdc",
+"id": "pdc.set_offset",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Write the retained window to a 24-bit STEREO WAV - the take that was already played when this command ran. The window is copied under the ring's publication handshake, so the copy is never torn even with the engine running, and the file is written off the audio thread. Refused, typed, when the windo",
+"group": "record",
+"id": "record.retro_capture_to_take",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"route": {
+"maximum": 1024,
+"minimum": 0,
+"type": "integer"
+},
+"side": {
+"enum": [
+"left",
+"right"
+],
+"type": "string"
+},
+"source": {
+"enum": [
+"input",
+"master",
+"channel"
+],
+"type": "string"
+},
+"tap": {
+"enum": [
+"post_fader",
+"pre_fx",
+"pre_fader"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Where record route 'route' takes its audio from: 'source' input (the engine's input, its input channel - the default), master (the mix, resampling) or channel (mixer channel 'channel' at 'tap' pre_fx, pre_fader or post_fader); 'side' left or right (a route records one channel). Interface state, not ",
+"group": "record",
+"id": "record.route_source",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"cancel": {
+"type": "boolean"
+},
+"seconds": {
+"type": "number"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Record the engine's configured stereo input straight into an AudioFileProcessor or SlicerT on instrument track 'track'. The take is bounded: it ends when 'seconds' (default 2, at most 30) of input have been taken, or when record.sampler_capture_stop ends it early. The first frames (the recording rou",
+"group": "record",
+"id": "record.sampler_capture",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Land a finished sampler take as a 24-bit stereo WAV. Optional 'file' must be an absolute path that does not exist; without it, a new take is saved in the user's Recordings folder. Load it into the device it was recorded for through the instrument's own loader - AudioFileProcessor shows and plays it,",
+"group": "record",
+"id": "record.sampler_capture_land",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"wav"
+],
+"type": "string"
+},
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+},
+"out": {
+"type": "string"
+}
+},
+"required": [
+"job_id",
+"out"
+],
+"type": "object"
+},
+"description": "Write the four stems of a COMPLETED job into an absolute directory as `<stem>.wav` (drums, bass, other, vocals - the model contract's fixed order), float32 RIFF/WAVE, and report each file's name, frames, seconds, bytes and sha256. Refuses a job that is not completed, naming its state (a failed job's",
+"group": "stem",
+"id": "stem.job_result",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"quality": {
+"enum": [
+"fast",
+"standard",
+"high"
+],
+"type": "string"
+},
+"segment_frames": {
+"maximum": 26460000,
+"minimum": 1,
+"type": "integer"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [
+"source"
+],
+"type": "object"
+},
+"description": "Queue one offline 4-stem separation of an absolute audio FILE (drums, bass, other, vocals) and return its job id immediately - the engine runs on its own worker thread, which also decodes and resamples the source, so the control surface keeps answering while the job runs; app.tasks lists it as 'task",
+"group": "stem",
+"id": "stem.job_start",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"job_id"
+],
+"type": "object"
+},
+"description": "Materialise the four stems of a COMPLETED job (drums, bass, other, vocals - the model contract's fixed order) as four SampleTracks, each carrying a clip of its stem at `position` (ticks, default 0) and named `name - <stem>`. This is the user-facing 'Split to stems' result and the SAME command the GU",
+"group": "stem",
+"id": "stem.tracks_create",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+},
+"file": {
+"type": "string"
+},
+"input_channel": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"armed"
+],
+"type": "object"
+},
+"description": "Arm or disarm a song track for recording. Arming starts a capture on the record route the track's position in the song maps to: the interleaved input channel named by 'input_channel' (default: the route's own index) is written to a 24-bit WAV and the take is journalled beside it, so a crash mid-take",
+"group": "track",
+"id": "track.set_arm",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"accent": {
+"type": "boolean"
+},
+"level": {
+"type": "number"
+},
+"record_only": {
+"type": "boolean"
+},
+"sound": {
+"enum": [
+"classic",
+"rim",
+"clave",
+"stick"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How the metronome clicks: 'level' (0..2), 'accent' (the bar's first beat accented), 'sound' (classic, rim, clave or stick) and 'record_only' (click only while recording; a count-in clicks either way). transport.set_metronome switches it on. Preferences, kept in the config file. With no arguments it ",
+"group": "transport",
+"id": "transport.metronome_options",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"end": {
+"type": "integer"
+},
+"start": {
+"type": "integer"
+}
+},
+"required": [
+"start",
+"end"
+],
+"type": "object"
+},
+"description": "Set the transport's punch region - the tick range [start, end) that recording captures inside - and arm it (pass \"enabled\": false to set the range without arming it). An empty range is refused. The region is project state: it is written with the timeline (`punch0pos`/`punch1pos`/`punchstate` on the ",
+"group": "transport",
+"id": "transport.punch_set",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"count_in_bars": {
+"maximum": 4,
+"minimum": 0,
+"type": "integer"
+},
+"mode": {
+"enum": [
+"overdub",
+"replace",
+"keep_history"
+],
+"type": "string"
+},
+"pre_roll_bars": {
+"maximum": 8,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How a recording pass starts and what it keeps: 'count_in_bars' (0..4 - the metronome clicks them before the play position, on or not), 'pre_roll_bars' (0..8 - played without the click), so the transport starts that many bars early and audio is captured only from the play position; 'mode' - the same ",
+"group": "transport",
+"id": "transport.record_options",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"offset": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Attach the video file 'path' to the project, replacing the whole video track with this one clip (the legacy one-video behaviour; use video.clip_add to add another clip), its first frame shown at song tick 'offset' (0 when left out). FFmpeg reads its frame rate, length, size and whether it has sound.",
+"group": "video",
+"id": "video.attach",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"offset": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Add a video clip to the project's one video track: file 'path', its first frame at song tick 'offset' (0 when left out). Every clip keeps its own stable 'id', so two files can be placed at different song ticks and addressed independently. The reply returns the new clip and the whole track state. One",
+"group": "video",
+"id": "video.clip_add",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Take every video clip off the project (the files are left alone). One undo step.",
+"group": "video",
+"id": "video.detach",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"background": {
+"type": "boolean"
+},
+"clip": {
+"type": "string"
+},
+"out": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Decode the sound of clip 'clip' (the first clip when left out) to a 32-bit float stereo WAV - 'out', or '<video>-audio.wav' next to the project (next to the video while the project is unsaved), numbered when taken - and put it on a new audio track at that clip's offset. Runs to the end before it ans",
+"group": "video",
+"id": "video.extract_audio",
+"mutating": true,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"fps": {
+"type": "number"
+},
+"from": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"height": {
+"type": "integer"
+},
+"out": {
+"type": "string"
+},
+"to": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"width": {
+"type": "integer"
+}
+},
+"required": [
+"from",
+"to",
+"out"
+],
+"type": "object"
+},
+"description": "Render the project's video track over the song range 'from'..'to' (ticks, 'to' excluded) as PNG images 'frame-<n>.png' in the folder 'out': one image per 1/'fps' second of song time (25 when left out), so the sampled ticks follow the tempo map. Each image is the frame of the clip active at that tick",
+"group": "video",
+"id": "video.render_frames",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"shown": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Show the video window ('shown' false hides it; it toggles when left out): the project's video, following play, seeks and loops - frames are dropped rather than late when decoding falls behind - with its timecode (HH:MM:SS:FF). Decoding runs on its own thread. Interface state.",
+"group": "video",
+"id": "video.window_show",
+"mutating": false,
+"requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"mode": {
+"enum": [
+"re_pitch",
+"beats",
+"tones",
+"texture",
+"complex",
+"preserve_pitch",
+"repeat",
+"gate",
+"resample",
+"rubberband"
+],
+"type": "string"
+},
+"rate_division": {
+"enum": [
+"1/1",
+"1/2",
+"1/4",
+"1/8",
+"1/16",
+"1/32"
+],
+"type": "string"
+},
+"rate_ms": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"mode"
+],
+"type": "object"
+},
+"description": "Choose how a warped sample clip renders its rate change: 're_pitch' (the default, and what the engine has always done - the rate goes to the resampler and the pitch moves with it, so a 2x warp is an octave up; the old name 'resample' is accepted), 'preserve_pitch' (the same rate is rendered by the W",
+"group": "warp",
+"id": "warp.stretch",
+"mutating": true,
+"requires": []
 }
 ],
-"count": 136,
+"count": 171,
 "proto": 1
 }

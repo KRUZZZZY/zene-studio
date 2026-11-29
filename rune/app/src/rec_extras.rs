@@ -172,7 +172,7 @@ fn options(s: &App, t: &Theme, mut c: El) -> El {
 }
 
 fn midi(s: &App, t: &Theme, mut c: El) -> El {
-    c = c.child(section(t, "MIDI recording"));
+    c = c.child(label("MIDI recording: arm an instrument track, then Record captures what is played into it.", T_SMALL, t.text_faint).wrap());
     let st = got(s, WKey::MidiCapture);
     let armed: Vec<String> = st.and_then(|v| v["armed_tracks"].as_array()).map(|a| a.iter().filter_map(|x| x["track"].as_str().map(String::from)).collect()).unwrap_or_default();
     for tr in s.project.tracks.iter().filter(|t| t.kind == TrackKind::Instrument) {
@@ -192,7 +192,7 @@ fn midi(s: &App, t: &Theme, mut c: El) -> El {
 }
 
 fn retro(s: &App, t: &Theme, mut c: El) -> El {
-    c = c.child(label("Retrospective capture keeps what was played without Record pressed.", T_SMALL, t.text_faint).wrap());
+    c = c.child(section(t, "Retrospective capture")).child(label("Keeps what was played without Record pressed.", T_SMALL, t.text_faint).wrap());
     if let Some(v) = got(s, WKey::Retro) {
         let on = v["armed"] == true;
         c = c.child(row().gap(6.0).center_y().child(on_cmd(toggle(t, on, t.accent).key("rec-retro-arm").h(20.0).label(format!("Retrospective audio capture: {}", if on { "armed" } else { "off" })).child(label("Audio", T_SMALL, if on { t.on_accent } else { t.text_dim })), cmd(WCmd::RetroArm(!on))))
@@ -213,7 +213,6 @@ fn retro(s: &App, t: &Theme, mut c: El) -> El {
 }
 
 fn input(s: &App, t: &Theme, mut c: El) -> El {
-    c = c.child(section(t, "Input level and latency"));
     if let Some(v) = got(s, WKey::MeterInput) {
         let (l, r) = (v["peak_left_db"].as_f64().unwrap_or(-120.0), v["peak_right_db"].as_f64().unwrap_or(-120.0));
         let words = |d: f64| if d <= -119.0 { "no signal".to_string() } else { format!("{d:.1} dBFS") };
@@ -250,8 +249,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         return body.child(col().grow(1.0).h_full().padding(14.0).fill(t.panel).child(label(crate::tools::NO_TOOLS, T_BODY, t.text_dim).wrap()));
     }
     let colm = |k: &str, title: &str| col().key(k.to_string()).grow(1.0).min_w(0.0).h_full().min_h(0.0).padding(10.0).gap(6.0).fill(t.panel).scroll(rune::ScrollSpec { stick_bottom: false }).child(section(t, title));
-    let a = midi(s, t, options(s, t, colm("capture-options", "Record options")));
-    let b = input(s, t, retro(s, t, colm("capture-captures", "Captures")));
-    let c = colm("capture-forms", "Settings").child(crate::tool_form::groups(s, t, RECORD_GROUPS));
+    let a = options(s, t, colm("capture-options", "Record options"));
+    let b = retro(s, t, midi(s, t, colm("capture-captures", "Captures")));
+    let c = input(s, t, colm("capture-forms", "Input")).child(crate::tool_form::groups(s, t, RECORD_GROUPS));
     body.child(a).child(b).child(c)
 }
