@@ -123,6 +123,16 @@ bool setClip(int track, int scene, const QString& name)
 		{QStringLiteral("name"), name}}).ok;
 }
 
+/*! gui-1129: what an empty grid's status line has to say. It names the empty grid, it names where
+ *  a person sizes it (the Grid... button's Grid Size... entry), and it never names the raw command
+ *  id a script would call (session.set_grid) - an id is not a name the interface speaks. */
+void verifyEmptyGridText(const QString& line)
+{
+	QVERIFY2(line.contains(QStringLiteral("empty")), qPrintable(line));
+	QVERIFY2(!line.contains(QStringLiteral("session.set_grid")), qPrintable(line));
+	QVERIFY2(line.contains(QStringLiteral("Grid Size...")), qPrintable(line));
+}
+
 } // namespace
 
 using lmms::test::leafActions;
@@ -597,6 +607,26 @@ private slots:
 
 		run(QStringLiteral("session.stop_all"));
 		QTRY_COMPARE_WITH_TIMEOUT(playingScene(DRAWN), -1, 3000);
+	}
+
+	/*! gui-1129: an empty Session View (no columns, or no scenes) says so in a person's words, and a
+	 *  raw command id (session.set_grid) never reaches the status line. Both ways into the empty
+	 *  state - session.set_grid with no tracks and with no scenes - say the same thing. */
+	void anEmptyGridSaysWhereToSizeItNotTheCommandId()
+	{
+		GridRestorer restore{};
+		SessionGridView view;
+		for (const auto& [tracks, scenes] : {std::pair{0, 2}, std::pair{2, 0}})
+		{
+			QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), tracks}, {QStringLiteral("scenes"), scenes}}).ok);
+			view.refresh();
+			QVERIFY2(view.cellButton(0, 0) == nullptr, "an empty grid draws no cell");
+			verifyEmptyGridText(view.statusLine());
+		}
+		// The fixture initTestCase leaves behind (a shrink drops the cells it no longer holds).
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(setClip(0, 0, QStringLiteral("kick")));
+		QVERIFY(setClip(1, 0, QStringLiteral("bass")));
 	}
 
 };
