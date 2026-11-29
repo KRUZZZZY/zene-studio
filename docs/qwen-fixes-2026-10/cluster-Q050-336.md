@@ -50,8 +50,8 @@ histogram needed no update; the brief's `snapshot_live.py` path does not exist i
 The external check on round 1 found one regression: `check_bounds` in
 `tests/alsa-capture-docs-agree.py` measured CCN 11 (target 10). The two nested loops with their
 `bound is None or claimed is None` tests are now `check_bounds` (two loops, CCN 3) driving
-`check_one_bound` (one constant against one page, CCN 4); the highest function in the file is
-`main` at CCN 6. Verified with the real tool, not an estimate: `PATH=/tmp/lzvenv/bin:$PATH bash
+`check_one_bound` (one constant against one page, CCN 4); every function in the file is at or
+under CCN 6 (`main` and `check_forbidden` measure 6). Verified with the real tool, not an estimate: `PATH=/tmp/lzvenv/bin:$PATH bash
 tests/complexity-gate.sh --check` exited **0** with lizard installed in a throwaway venv
 (`complexity-2.log`). The default PATH here has no lizard, so that gate exits 2
 (`complexity-1.log`) and the local `feature_check.py` complexity row cannot measure it; the
