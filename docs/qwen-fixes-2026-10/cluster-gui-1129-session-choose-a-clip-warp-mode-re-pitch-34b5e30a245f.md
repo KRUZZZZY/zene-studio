@@ -81,6 +81,8 @@ Run from the worktree unless noted. Logs in
 | 3 | `env QT_QPA_PLATFORM=offscreen python3 ../../tests/control-pitch-stretch-transcript.py ../zene` (from `build/tests`) — the live reproduction above | `test-2-transcript.log` | 0 |
 | 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — RESULT: PASS | `gates-1.log` | 0 |
 | 5 | `ctest -R "Warp\|Stretch" -N` (from `build/tests`) — 15 tests, `WarpDocsAgree` #1041 among them | (terminal) | 0 |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` after the report commit — RESULT: PASS | `gates-3.log` | 0 |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f` — `RESULT: PASS - submit` | `submit-check-2.log` | 0 |
 
 An earlier `ctest` run (`test-1.log`, EXIT 8) failed only because the four QtTest binaries had not
 been built yet in this fresh build tree ("Could not find executable"); command 1 built them and
