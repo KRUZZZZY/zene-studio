@@ -6288,3 +6288,6 @@ src/core/RenderQueue.cpp	Rune engine gaps (2026-11-29, W5): the render child sta
 src/core/ProjectJournal.cpp	Rune engine gaps (2026-11-29, W6/W4): session-only steps (a preference's undo/redo leaves the project's modified flag alone; merges and-ed) and withdrawTopStep (a no-op edit takes its checkpoint back).
 include/ProjectJournal.h	Rune engine gaps (2026-11-29): CheckPoint::sessionOnly, markTopStepSessionOnly, withdrawTopStep.
 src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1/W6): adds core/ControlInterfaceRequirement.cpp (requires: interface).
+src/core/SampleClip.cpp	Rune engine gaps (2026-11-29, Q050-514 gap 4): acceptRecordedTake publishes the take_landed interface event (main thread).
+include/SampleClip.h	Rune engine gaps (2026-11-29): declares SampleClip::publishTakeLanded.
+src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1): adds core/ControlTransportEvents.cpp (the transport event).

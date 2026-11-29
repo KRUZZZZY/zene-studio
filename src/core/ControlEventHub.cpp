@@ -34,6 +34,7 @@
 
 #include "ControlChangeReport.h"
 #include "ControlRegistry.h"
+#include "ControlTransportEvents.h"
 #include "ProjectJournal.h"
 
 namespace lmms::control
@@ -235,6 +236,7 @@ ControlEventHub::SubscribeResult ControlEventHub::subscribe(int eventLimit)
 		return out;
 	}
 	if (m_subscribers.contains(s_currentConnection->key)) { return out; }
+	ensureTransportEvents();  // Rune W1: the `transport` event (ControlTransportEvents.h)
 	Subscriber subscriber;
 	subscriber.id = QStringLiteral("sub-%1").arg(m_nextSubscription++);
 	subscriber.connection = *s_currentConnection;

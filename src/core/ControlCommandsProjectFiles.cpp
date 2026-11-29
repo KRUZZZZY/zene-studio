@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 
 #include "ControlReversibility.h"
@@ -302,6 +303,9 @@ void registerProjectSave(ControlRegistry& registry)
 		// get_state still said modified:true with no file name and the bare save
 		// and control.quit {save:true} then refused (BUG-SAVE-01).
 		song->noteProjectSaved(written);
+		// Rune Q050-512 gap 4: a saved file is a recent project, as the interface's own save records it - in serve
+		// mode, where nothing else saves, project.recent stayed empty.
+		ConfigManager::inst()->addRecentlyOpenedProject(written);
 		song->setContainerV2Project(song->lastSavedFormat() == Song::SaveFormat::V2Container);
 
 		QJsonObject result;

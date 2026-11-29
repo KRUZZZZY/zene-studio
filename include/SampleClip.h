@@ -342,6 +342,8 @@ private:
 	std::atomic<std::uint64_t> m_lastTakeDroppedFrames{0};
 	//! Main thread: build the missing takes into m_preparedRecord / m_spareRecord.
 	void releaseRecordTakes();
+	//! Main thread: the `take_landed` interface event for the take acceptRecordedTake was handed.
+	void publishTakeLanded(qint64 frames, std::uint64_t droppedFrames, bool continues, bool earlierArming) const;
 	//! Main thread, at the arm: one journal step, a checkpoint of the track as it was before the arm.
 	void journalArmStep();
 	//! Main thread: an armed clip's take on a new take lane; \a newestIsActive makes it the active

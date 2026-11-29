@@ -468,8 +468,8 @@ CHECKS = [
     ("settings-undo-clean", check_settings_undo_clean),
     ("channel-eq-refuses", check_channel_eq_refuses),
     ("mode-set-undo", check_mode_set_undo),
-    # P6-PENDING ("events-take-transport", check_events_take_transport),
-    # P6-PENDING ("recent-after-save", check_recent_after_save),
+    ("events-take-transport", check_events_take_transport),
+    ("recent-after-save", check_recent_after_save),
     ("groove-noop", check_groove_noop),
 ]
 

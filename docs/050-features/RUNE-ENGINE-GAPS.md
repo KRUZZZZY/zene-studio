@@ -167,3 +167,22 @@ before too: it is the evidence the declaration is right).
   checkpoint is pushed before the change is known, so a no-op still empties the redo stack (as any edit
   does); that is the one remaining difference from a call that never ran. Test: `groove-noop`.
 
+## 7. Events instead of polling (Q050-514 gap 4, Q050-512 gap 4, W1)
+
+- **`take_landed`** (interface event, to every subscriber): `clip`, `track`, `frames`, `dropped_frames`,
+  `lane` (the take went to a take lane: a loop pass, or a take of an earlier arming), `recording_continues`.
+  Published on the main thread from `SampleClip::acceptRecordedTake` - the audio path is untouched.
+- **`transport`**: `state` (`playing`, `paused`, `stopped`), `recording`, `mode` (`song`, `pattern`,
+  `clip`, `automation_clip`, `none`), `ticks`. A 50 ms timer on the UI thread, started by the first
+  `events.subscribe`, compares the song's flags with the last ones it saw; a seek alone is not an event.
+  Realtime rule: nothing is added to the audio thread (no signal from it is connected).
+- **`project.recent` in serve mode:** a `project.save` now records the file as a recent project, as the
+  interface's own save does; in serve mode nothing else saved, so the list stayed empty (an opened file
+  was recorded already, and the list leaves out the session's own file by design).
+
+**Not done:** parameter-change events from a plug-in's own editor or from automation playback (no
+rate-limited, audio-thread-free source exists yet; a poll of every parameter on the UI thread was judged too
+costly for this pass); MIDI learn without the Qt window (`midi.learn_toggle` drives the GUI's learn mode,
+which lives in the knob widgets).
+
+**Tests:** `events-take-transport`, `recent-after-save` (red before, green after).

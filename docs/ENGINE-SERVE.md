@@ -23,10 +23,19 @@ only interface there is. Added by Q050-517 (Rune engine item E1). The Qt applica
 - a command that declares `requires: display` is refused with the typed `requires` error by the
   registry's existing check, before its handler runs;
 - `window.*` commands that need the main window answer `requires` ("this instance has no main
-  window"); the ones that only read stored state (`window.layout_list`, `window.appearance`) answer;
+  window"); the ones that only read stored state (`window.layout_list`, `window.appearance`) answer.
+  Since 2026-11-29 every command that needs the main window DECLARES it - `requires: ["interface"]` in
+  `control.commands_list` (67 commands: the `window.*` views, `app.about`, `app.help`, `shortcuts.*`,
+  `task.show`, the arranger's tool / zoom / nudge verbs, ...) - and the registry refuses it up front with
+  the same message (`docs/050-features/RUNE-ENGINE-GAPS.md` section 6);
 - no code path can open a dialog: every prompt in the core is already gated on `isUnattendedRun()`.
 
 `control.ping` reports `interface`: `"none"` in serve mode, `"qt"` in the application.
+
+Events a subscribed connection receives without polling (`events.subscribe`; interface events, no `seq`):
+`transport` (`state` playing / paused / stopped, `recording`, `mode`, `ticks`; watched on the UI thread every
+50 ms, never from the audio thread) and `take_landed` (`clip`, `track`, `frames`, `dropped_frames`, `lane`,
+`recording_continues`), beside `plugin_editor`.
 
 ## Plug-in editors in serve mode (`--editors`, Q050-522)
 

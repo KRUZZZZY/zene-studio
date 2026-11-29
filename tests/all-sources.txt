@@ -370,6 +370,7 @@ include/ControlTrackCreation.h
 include/ControlTrackRole.h
 include/ControlTrackRoleLinks.h
 include/ControlTrackRouting.h
+include/ControlTransportEvents.h
 include/ControlTransportFrame.h
 include/ControlUndoCoalescing.h
 include/ControlUndoRefusal.h
@@ -2067,6 +2068,7 @@ src/core/ControlTrackCreation.cpp
 src/core/ControlTrackRoleLinks.cpp
 src/core/ControlTrackRouting.cpp
 src/core/ControlTransactions.cpp
+src/core/ControlTransportEvents.cpp
 src/core/ControlUndoCoalescing.cpp
 src/core/ControlUndoRefusal.cpp
 src/core/ControlVocabulary.cpp

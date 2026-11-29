@@ -32,10 +32,12 @@
 
 #include <QDomElement>
 #include <QFileInfo>
+#include <QJsonObject>
 
 #include "AudioEngine.h"
 #include "ClipTransients.h"
 #include "ControlEdit.h"
+#include "ControlEventHub.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "LoopImportWarp.h"
@@ -304,6 +306,9 @@ private:
 void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, std::uint64_t droppedFrames, bool continues,
 	std::uint64_t generation)
 {
+	// Rune Q050-514 gap 4: a take landing is an event a subscribed client hears, instead of polling the clip.
+	// Main thread (the reaper's queued call), so publishing allocates nowhere near the audio path.
+	publishTakeLanded(take ? static_cast<qint64>(take->size()) : 0, droppedFrames, continues, generation != m_armGeneration);
 	m_lastTakeDroppedFrames.store(droppedFrames, std::memory_order_relaxed);
 	if (droppedFrames > 0) { Engine::getSong()->reportRecordTakeDropped(droppedFrames); }
 	// A take of an earlier arming (the clip was re-armed before its take was installed) keeps
@@ -331,6 +336,18 @@ void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, st
 		if (m_armEndWitness) { *std::exchange(m_armEndWitness, nullptr) = true; }
 		setRecord(false);  // not journalled: the arm's step is the recording's undo step
 	}
+}
+
+void SampleClip::publishTakeLanded(qint64 frames, std::uint64_t droppedFrames, bool continues, bool earlierArming) const
+{
+	const Track* track = getTrack();
+	control::ControlEventHub::publishInterfaceEvent(QStringLiteral("take_landed"), QJsonObject{
+		{QStringLiteral("clip"), QStringLiteral("clip-%1").arg(id())},
+		{QStringLiteral("track"), track != nullptr ? QStringLiteral("trk-%1").arg(track->id()) : QString()},
+		{QStringLiteral("frames"), frames}, {QStringLiteral("dropped_frames"), static_cast<qint64>(droppedFrames)},
+		// a loop pass that goes on recording lands as a lane take; so does a take of an earlier arming
+		{QStringLiteral("lane"), continues || m_recordPasses > 0 || earlierArming},
+		{QStringLiteral("recording_continues"), continues}});
 }
 
 void SampleClip::installFirstPass(std::shared_ptr<const SampleBuffer> take)
