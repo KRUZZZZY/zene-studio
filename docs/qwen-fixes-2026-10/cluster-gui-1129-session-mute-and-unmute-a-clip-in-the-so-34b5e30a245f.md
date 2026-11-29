@@ -225,6 +225,25 @@ in a 30x16 px status corner at x 794..824, y 56..72). 5380 pixels change.
 * **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED, on the code and
   measurements above.
 
+## Completion check
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
+                                                               # gates-3.log (on the commit), GATES_EXIT=0, RESULT: PASS
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> \
+    gui-1129-session-mute-and-unmute-a-clip-in-the-so-34b5e30a245f
+                                                               # submit-1.log, SUBMIT_EXIT=0
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1129-…md
+  PASS  tests added or changed - tests/src/gui/ClipMuteRepaintTest.cpp
+  PASS  new test files registered in tests/CMakeLists.txt
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items above are the five the check prints, answered in this section.
+
 ## Other findings
 
 * `MidiClipView::paintEvent` paints a *step* clip (`MidiClip::Type::BeatClip`) with
