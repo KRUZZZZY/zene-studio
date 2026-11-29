@@ -111,6 +111,11 @@ public:
 	 *  of clicking into the new device. */
 	void requestPing();
 
+	/*! Interface thread: ask for a ping at @a rate - the rate the device runs at when the request
+	 *  is made. A device reset changes it, and a ping requested at the old rate must not fire its
+	 *  click into the new device. */
+	void requestPingAt(sample_rate_t rate);
+
 	/*! Interface thread: call off a ping - a measurement nobody is waiting for any more.
 	 *  The click may already be on its way, so this only means the answer is dropped:
 	 *  a ping the user undid must not land a measured latency afterwards. The state machine is
@@ -149,11 +154,6 @@ private:
 	static constexpr int PingStateBits = 3;
 	static constexpr PingWord PingStateMask = (PingWord{1} << PingStateBits) - 1;
 	static_assert(sizeof(int) == sizeof(std::uint32_t), "hardware insert measurements use 32-bit ints");
-
-	/*! Interface thread: ask for a ping at @a rate - the rate the device runs at when the request
-	 *  is made. A device reset changes it, and a ping requested at the old rate must not fire its
-	 *  click into the new device. */
-	void requestPingAt(sample_rate_t rate);
 
 	static PingWord packPing(int measured, PingState state) noexcept
 	{

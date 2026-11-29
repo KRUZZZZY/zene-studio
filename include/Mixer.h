@@ -668,6 +668,13 @@ public:
 		return m_mixerChannels[_ch];
 	}
 
+	/*! Call off every channel's hardware insert ping. A device install replaces the loop a ping in
+	 *  flight was measuring, and a replacement that keeps the sample rate is invisible to the period
+	 *  (HardwareInsert::process()'s rate guard sees a rate change only), so the swap itself has to
+	 *  drop the request or the wait. Runs on the thread that installs the device, through
+	 *  AudioEngine::sampleRateChanged. */
+	void cancelPendingHardwareInsertPings();
+
 #ifdef LMMS_TESTING
 	//! Test seam (cluster new-p14-29): a mixerChannel() call that names no channel is refused and counted here,
 	//! before the channel vector is read. Compiled out of the shipping product; no member is added.

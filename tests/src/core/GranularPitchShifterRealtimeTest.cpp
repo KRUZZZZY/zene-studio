@@ -42,6 +42,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Effect.h"
+#include "FixedRateAudioDevice.h"
 #include "GranularPitchShifterEffect.h"
 #include "Plugin.h"
 #include "RealtimeScope.h"
@@ -59,20 +60,6 @@ constexpr std::size_t CaptureFrames = 24000;
 constexpr std::size_t IgnoreFrames = 2400;
 constexpr double InputFrequency = 440.0;
 constexpr double ExpectedShiftedFrequency = InputFrequency * 1.0594630943592953;
-
-class FixedRateAudioDevice final : public AudioDevice
-{
-public:
-	FixedRateAudioDevice(AudioEngine* engine, sample_rate_t sampleRate) :
-		AudioDevice(DEFAULT_CHANNELS, engine)
-	{
-		setSampleRateForTesting(sampleRate);
-	}
-
-private:
-	void startProcessingImpl() override {}
-	void stopProcessingImpl() override {}
-};
 
 struct RenderState
 {
@@ -178,7 +165,7 @@ void GranularPitchShifterRealtimeTest::initTestCase()
 	Engine::init(true);
 	Engine::audioEngine()->audioDev()->stopProcessing();
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
 
 	m_plugin.setFileName(QStringLiteral(GRANULAR_PLUGIN_PATH));
 	m_plugin.setLoadHints(QLibrary::PreventUnloadHint);
@@ -210,7 +197,7 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffDoesNotAllocateAndKeepsP
 	const bool warmed = state.blocksProcessed.load(std::memory_order_acquire) >= 32;
 
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
 	state.inputRate.store(ChangedRate, std::memory_order_release);
 	QCoreApplication::processEvents();
 	// Changing the persisted range invokes the same control path as a UI change.
@@ -262,7 +249,7 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffCompletesBeforeTheNextBl
 	// injected and the blocks are rendered by hand, so a handoff that only reaches the effect
 	// through a queued call is still pending when the first new-rate block runs.
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
 	QCOMPARE(Engine::audioEngine()->outputSampleRate(), InitialRate);
 
 	auto effect = std::unique_ptr<Effect>(
@@ -281,7 +268,7 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffCompletesBeforeTheNextBl
 	// (src/core/AudioEngine.cpp:1420-1429 and :1446-1456); that is why every slot connected
 	// to sampleRateChanged must run in the emitting thread (src/core/ProjectRenderer.cpp:265).
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
 	QCOMPARE(Engine::audioEngine()->outputSampleRate(), ChangedRate);
 
 	// The first block after the announce is already governed by the new rate: the grain
@@ -295,9 +282,9 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffCompletesBeforeTheNextBl
 	// Reconfiguration: two announces before the next block.  The pending state is replaced,
 	// not dropped, so the block still runs at the newest rate.
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
 	renderOneBlock(granular, samples);
 	QCOMPARE(granular->m_sampleRate, static_cast<float>(ChangedRate));
 	QCOMPARE(granular->m_ringBuf.size(),
@@ -305,7 +292,7 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffCompletesBeforeTheNextBl
 
 	// Leave the shared device at the rate the other slots set up.
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
 	renderOneBlock(granular, samples);
 	QCOMPARE(granular->m_sampleRate, static_cast<float>(InitialRate));
 }

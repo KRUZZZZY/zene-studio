@@ -4241,3 +4241,6 @@ docs/qwen-fixes-2026-10/cluster-new-p8-212.md
 # cluster new-p14-51 (2026-11): a queued region freeze whose take cannot be opened refuses before any cut (fork-NEW regression).
 tests/src/core/RenderQueueFreezeRefusalTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p14-51.md
+# cluster Q050-306-port (2026-11): the shared test double that installs a device at a chosen rate, so a
+# same-rate device replacement can be driven without a backend (fork-NEW test support).
+tests/src/core/FixedRateAudioDevice.h

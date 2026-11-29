@@ -1073,6 +1073,28 @@ Mixer::Mixer() :
 {
 	// create master channel
 	createChannel();
+	// Q050-306: a device install or a rate change replaces the loop a hardware insert's ping is
+	// measuring, and a replacement that keeps the sample rate cannot be inferred from the rate. The
+	// engine emits this from initDevices(), setAudioDevice() and restoreAudioDevice() - after the
+	// device has been stopped and before it is started again - so the pings are called off before
+	// any period runs on the new device.
+	if (AudioEngine* const engine = Engine::audioEngine())
+	{
+		connect(engine, &AudioEngine::sampleRateChanged, this, &Mixer::cancelPendingHardwareInsertPings,
+			Qt::DirectConnection);
+	}
+}
+
+
+void Mixer::cancelPendingHardwareInsertPings()
+{
+	// The cancel is the ping's own compare-and-swap (HardwareInsert::cancelPing), so it allocates
+	// nothing, takes no lock and waits for nothing. The measured figure is kept: a measurement is
+	// bound to the rate and the route, which the replacement may well have left alone.
+	for (MixerChannel* const channel : m_mixerChannels)
+	{
+		if (channel != nullptr) { channel->m_hardwareIo.insert.cancelPing(); }
+	}
 }
 
 

@@ -5,158 +5,144 @@ FIXED
 IMPLEMENTED - Q050-306-port: the finding is a bug fix (FIXED, line 1); the ported subset of the
 accepted Q050-306 feature line is recorded in `docs/050-features/Q050-306-port.md`.
 
-## The finding
+## Round 3: the review point that was not fixed, and what closes it
 
-```json
-{"cluster": "Q050-306-port", "title": "Port: Make hardware ping cancellation reset-safe"}
-```
+The round-2 review rejected the fix as incomplete:
 
-"Reset-safe" is the hardware insert's latency ping across the two resets a device can go
-through: a **device reset** (the backend comes back at another sample rate) and a **project
-reset** (`ChannelHardwareIo::clear`, `src/core/HardwareIo.cpp:200`, which puts the default
-settings back through `setSettings`). The ping's cancellation was made a compare-and-swap
-before this session (cluster review-2bc56f391, `src/core/HardwareInsert.cpp:187`), so a cancel
-wins against a period already on its way. What was still not reset-safe is the **rate**: a ping
-requested just before a device reset fired its click into the device that came back, and waited
-for a loop measured at the rate the device no longer ran at.
+> [not-fixed] A pending or waiting hardware insert ping survives a device replacement at the same
+> sample rate and can click or continue measuring across the reset. - src/core/AudioEngine.cpp:1422
+> swaps the device without cancelling inserts; src/core/HardwareInsert.cpp:239 cancels only when the
+> recorded rate differs.
 
-## Verdict: REAL
+That is correct, and it was the missing half of "reset-safe". The round-2 guard lives in the
+period: `HardwareInsert::process()` compares the rate the ping recorded with the period's rate
+(`src/core/HardwareInsert.cpp:238-239`). A device replacement that keeps the sample rate leaves
+those two equal, so nothing in the period can see the swap, and the ping stays `Requested` (its
+click goes out into the new device) or `Waiting` (the next answer is measured against a loop that
+is gone). Reproduced before the fix, on this tree: `test-1-red.log`, exit 8, both new tests
+failing at the swap assertion.
 
-The port source is branch `feat/050-Q050-306-oc`, which carries the upstream fix for this
-finding:
+The fix is at the swap, not inferred from the rate:
 
-```
-$ git log --all --oneline --grep='Q050-306' -i
-359da34e98 docs(mixer): record hardware insert ping cancellation (Q050-306)
-261e3a88bd feat(mixer): document hardware insert ping cancellation (Q050-306)
-0e3a684714 feat(mixer): cancel an insert latency ping from the Hardware I/O menu (Q050-306)
-9f0041dfe9 feat(mixer): word the ping cancel's in-flight click honestly (Q050-306)
-8202b11a68 feat(mixer): add mixer.hardware_insert_ping_cancel for the agent surface (Q050-306)
-7abccd006c feat(mixer): read the ping's rate after the state it was published with (Q050-306)
-8c9200562a feat(mixer): a device reset drops a requested ping instead of clicking (Q050-306)
-2138c5eeaa feat(mixer): pin hardware insert ping cancellation against device and project resets (Q050-306)
-$ git merge-base --is-ancestor 2138c5eeaa HEAD && echo YES || echo NO
-NO
-```
+* `Mixer::cancelPendingHardwareInsertPings()` (`include/Mixer.h:671-676`,
+  `src/core/Mixer.cpp:1089-1098`): one pass over `m_mixerChannels` calling the channel insert's
+  `cancelPing()`. That is the ping's own compare-and-swap - no allocation, no lock, no wait, no
+  logging - so it is safe on the thread that installs the device.
+* It is connected **once**, in `Mixer::Mixer()` (`src/core/Mixer.cpp:1076-1086`), to
+  `AudioEngine::sampleRateChanged` with `Qt::DirectConnection`, guarded for a mixer built without
+  an engine. The signal is emitted only from the three device-install points -
+  `AudioEngine::initDevices()` (`src/core/AudioEngine.cpp:814`), `setAudioDevice()`
+  (`:1424-1429`) and `restoreAudioDevice()` (`:1452-1456`) - and both swap paths call
+  `stopProcessing()` before the emission and start again after it, so the cancel lands with no
+  render in flight and the state is `Idle` before any period runs on the new device.
+* The rate guard in `process()` is untouched: it stays the second line for a rate renegotiation
+  that is not a device install (a backend that reports a new rate live).
+* `requestPingAt()` is now public (`include/HardwareInsert.h:114-117`), so
+  `aDeviceResetDropsAPingRequestedAtTheOldRate` drives it instead of writing `m_pingSampleRate`
+  (`tests/src/core/HardwareIoTestParts2.h:283`). No test writes a field the product reads any more
+  (`m_pingSampleRate` appears only in `include/HardwareInsert.h` and `src/core/HardwareInsert.cpp`).
 
-Three of those commits are the bug fix (`2138c5eeaa`, `8c9200562a`, `7abccd006c`); the rest
-add the user-facing cancel command and the menu item, which this job does not port (the brief
-forbids adding a control command for a bug fix - it moves the `ControlCommandsSnapshot`
-canary). `git diff HEAD..359da34e98 -- include/HardwareInsert.h src/core/HardwareInsert.cpp`
-shows exactly the product change this report describes and nothing else.
+The test double the review asked for was extracted: `FixedRateAudioDevice` moved out of
+`tests/src/core/GranularPitchShifterRealtimeTest.cpp` into
+`tests/src/core/FixedRateAudioDevice.h:39` (the pitch-shifter test now includes it and uses
+`test::FixedRateAudioDevice`, seven sites), and `HardwareIoTest` grew an RAII
+`DeviceReplacement` guard (`tests/src/core/HardwareIoTest.cpp:148-172`: `storeAudioDevice()` in
+its constructor, `restoreAudioDevice()` plus a re-stop of the clock device in its destructor, so
+an early `QVERIFY` return cannot leave the shared engine on the wrong device).
 
-What was wrong on this branch before the fix (line numbers are those of the base,
-`git show HEAD:...`):
+Also checked, because the review reported it: there is **no** untracked `Testing/` directory in
+this worktree - `git status --porcelain` prints nothing and `ls -d Testing` finds nothing. The
+earlier review file the brief mentions was not available to me; this section works from the
+brief's checkpoint only.
 
-* `src/core/HardwareInsert.cpp:177-180` - `requestPing()` only moved the state to `Requested`
-  and recorded no rate, so the request carried no memory of the device it was made against.
-* `src/core/HardwareInsert.cpp:225-227` - `process()` dropped a ping at another rate **only
-  while it was `Waiting`** (`if (state == PingState::Waiting && m_pingSampleRate != rate)`).
-  A ping still `Requested` ran into the claim (`src/core/HardwareInsert.cpp:331`) and sent its
-  click, on a period that had never been asked to measure that loop.
-* `src/core/HardwareInsert.cpp:330` - `claimPing()` then stored the *current* rate, so once the
-  click was out the stale request had become a claim at the new rate and could not be told
-  apart from a good one. That is the reset hole: the reset is invisible between the request and
-  the period after it.
-* `include/HardwareInsert.h:201` - `sample_rate_t m_pingSampleRate = 0;` was a plain member
-  written on the audio thread (`claimPing`, `src/core/HardwareInsert.cpp:330`) and read on the
-  interface thread (`setSettings`, `src/core/HardwareInsert.cpp:157`). The fix makes the
-  interface thread write it too (at request time), so it has to be an atomic.
+## The regression tests (round 3)
 
-## The fix
+Both live in `tests/src/core/HardwareIoTestParts2.h` with their slots in
+`tests/src/core/HardwareIoTest.cpp:283` and `:288`, and both are deterministic: no thread, no
+clock, no sleep, no wait.
 
-Product files only (`include/HardwareInsert.h`, `src/core/HardwareInsert.cpp`):
+* `HardwareIoTest::aDeviceReplacementCancelsARequestedPing`
+  (`HardwareIoTestParts2.h:326`): an insert on channel 2 requests a ping, then the engine's device
+  is replaced by a `FixedRateAudioDevice` **at the same rate** (`replacement.replaceAt(rate)`,
+  `engine->outputSampleRate()` re-checked to prove the rate did not change). Asserts the ping is
+  `Idle` immediately after the swap and `measured == -1`, then runs one period and asserts the send
+  equals the channel's input block frame for frame (`sendCarries`, `HardwareIoTest.cpp:138-147`) -
+  no click, no blanked period.
+* `HardwareIoTest::aDeviceReplacementCancelsAWaitingPing`
+  (`HardwareIoTestParts2.h:361`): the insert on channel 1 is configured with a send pair and the
+  return on inputs 1/2, the ping is claimed by a rendered period (state `Waiting`), the device is
+  replaced at the same rate (`Idle` asserted), and only then is an answer above `PingThreshold`
+  staged and rendered in. The cancelled ping must stay `Idle` and `measured` must stay `-1`: the
+  answer cannot be published for a device that is gone.
 
-* `requestPing()` now asks at the rate the device runs at
-  (`src/core/HardwareInsert.cpp:178-181`), through a private `requestPingAt()`
-  (`src/core/HardwareInsert.cpp:183-187`, declared at `include/HardwareInsert.h:156`) that
-  stores the rate before the state moves to `Requested`.
-* `process()` loads that rate after the acquiring load of the ping word
-  (`src/core/HardwareInsert.cpp:238`, comment at `:234-237`) and drops the ping **before the
-  claim** when the word says `Requested` or `Waiting` and the rate no longer matches
-  (`src/core/HardwareInsert.cpp:239`). No click goes out; the ping goes to `Idle` through the
-  same compare-and-swap `cancelPing()` uses, so a period already on its way cannot revive it.
-* `m_pingSampleRate` is `std::atomic<sample_rate_t>` (`include/HardwareInsert.h:209`), written
-  relaxed on both threads (`src/core/HardwareInsert.cpp:185`, `:342`) and read where the
-  release compare-and-swap of the state word orders it (`:158`, `:238`). The type was already
-  asserted lock-free for `m_measurementRate` (`src/core/HardwareInsert.cpp:42-46`), which is the
-  same `std::atomic<sample_rate_t>`.
-* `requestPing()`'s documented contract now says a reset in between drops the request
-  (`include/HardwareInsert.h:109-112`).
+The round-2 rate test stays as its own case (`aDeviceResetDropsAPingRequestedAtTheOldRate`,
+`HardwareIoTestParts2.h:283`): a ping requested at another rate is dropped before its click, and a
+request at the running rate still clicks - so the new cancellation did not over-reject the normal
+ping.
 
-Realtime: the new code on the audio path is one relaxed atomic load and the existing bounded
-compare-and-swap. Nothing allocates, frees, locks, waits or logs; the unchanged static asserts
-keep both atomics lock-free. Undo paths, settings, save/load and the control commands are
-untouched - the undo cancel still takes the change lock and still checks in as one step
-(`src/core/ControlCommandsHardwareInsert.cpp:65-76`).
-
-## The regression
-
-`tests/src/core/HardwareIoTest.cpp:238` (slot) and
-`tests/src/core/HardwareIoTestParts2.h:283`
-`HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate`.
-
-Deterministic: no thread, no clock, no sleep. The device reset is injected as the rate the
-request carries - the field a request writes and a period reads
-(`insert.m_pingSampleRate = engine->outputSampleRate() + 1`), because no test backend can
-restart at another rate. The test compiles against both the fixed and the unfixed header on
-purpose (it never calls `requestPingAt`), so the "without the fix" run is a real test failure
-and not a build failure.
-
-Test matrix:
+## Test matrix
 
 | path | what the test drives | expectation |
 |---|---|---|
-| normal | `requestPing()` at the current rate, then a period | click on the send, state `Waiting` |
-| failure (the bug) | request recorded at another rate, then a period | state `Idle`, no click, `measured` stays -1 |
-| waiting across a reset | claimed at one rate, recorded rate changed, next period | state `Idle`, nothing published |
-| reconfiguration | a new request after the drop | still clicks and waits |
-| audio thread | the added work per period | one relaxed load + a CAS; no allocation/lock/wait/log |
-| platform | header/source | `std::atomic<std::uint32_t>` only; no Qt or platform API added |
+| normal | request at the running rate, next period | click on frame 0, then `Waiting` (rate test, second half) |
+| failure, rate | request recorded at another rate, next period | `Idle`, no click, `measured` stays -1 (round-2 case) |
+| failure, same-rate swap | request before a same-rate device replacement | `Idle` after the swap, send equals the block (new) |
+| failure, same-rate swap while waiting | claimed ping, swap, answer arrives after | `Idle`, `measured` stays -1 (new) |
+| reconfiguration | a fresh request after the swap / rate drop | still clicks (both tests' last phase / rate test) |
+| existing cancellation | disable, route change, undo, cancel-vs-period race | unchanged tests still pass |
+| audio thread | the added per-period work | nothing - the cancel runs on the installing thread; the period code is unchanged since round 2 |
+| platform | header/source | `std::atomic`, Qt signal/slot (Qt 5 and Qt 6), no platform API |
 
 ## Commands and exit codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-306-port.r2/logs`.
-Builds and tests ran from the worktree root and from `build/tests`, as stated.
+All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/Q050-306-port.r3/logs`.
+Builds ran from the worktree root, ctest from `build/tests`.
 
 | Phase | Exact command | Exit | Log |
 |---|---|---:|---|
-| RED build - the test against the unfixed product | `cmake --build build --target HardwareIoTest -j4` | 0 | `build-1.log` |
-| **RED** | from `build/tests`: `ctest -R '^HardwareIoTest$' --output-on-failure` | **8** | `test-1-red.log` |
-| Fix build (header changed: every target that includes it) | `cmake --build build --target zene HardwareIoTest -j4` | 0 | `build-2.log` |
-| **GREEN** | from `build/tests`: `ctest -R '^HardwareIoTest$' --output-on-failure` | **0** | `test-2-green.log` |
-| Qt case count | from `build/tests`: `./HardwareIoTest` | 0 | `test-2-green-direct.log` |
-| Sibling targets that include the header | `cmake --build build --target HardwareOutputBusTest MixerInsertLatencyTest -j4` | 0 | `build-3.log` |
-| The `ctest -R` family | from `build/tests`: `ctest -R 'HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest' --output-on-failure` | **0** | `test-3-family.log` |
-| 4b: save the product patch | `git diff -- include/HardwareInsert.h src/core/HardwareInsert.cpp > .../logs/fix.patch` | 0 | `fix.patch` (87 lines) |
+| RED build - the new tests against the unfixed product | `cmake --build build --target HardwareIoTest GranularPitchShifterRealtimeTest -j4` | 0 | `build-1.log` |
+| **RED** | `ctest -R '^(HardwareIoTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | **8** | `test-1-red.log` |
+| Fix build (`Mixer.h`/`Mixer.cpp`; every target that includes them) | `cmake --build build --target zene HardwareIoTest GranularPitchShifterRealtimeTest -j4` | 0 | `build-2.log` |
+| GREEN | `ctest -R '^(HardwareIoTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | **0** | `test-2-green.log` |
+| Sibling headers rebuilt (`requestPingAt` public, device header) | `cmake --build build --target zene HardwareIoTest HardwareOutputBusTest MixerInsertLatencyTest GranularPitchShifterRealtimeTest -j4` | 0 | `build-3.log` |
+| Family | `ctest -R '^(HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | **0** | `test-3-family.log` (4/4) |
+| Qt case count | `./HardwareIoTest` | 0 | `test-3-green-direct.log` (43 passed, 0 failed, 0 skipped) |
+| 4b: save the product patch | `git diff -- include/Mixer.h src/core/Mixer.cpp > .../logs/fix.patch` | 0 | `fix.patch`, 51 lines |
 | 4b: reverse it | `git apply -R .../logs/fix.patch` | 0 | `apply-reverse.log` |
-| 4b: rebuild without the fix | `cmake --build build --target HardwareIoTest -j4` | 0 | `build-3-red.log` |
-| **4b RED** | from `build/tests`: `ctest -R '^HardwareIoTest$' --output-on-failure` | **8** | `test-3-red-without-fix.log` |
-| 4b: restore the fix | `git apply .../logs/fix.patch` | 0 | `apply-forward.log` |
-| 4b: rebuild with the fix | `cmake --build build --target zene HardwareIoTest HardwareOutputBusTest MixerInsertLatencyTest -j4` | 0 | `build-4.log` |
-| **4b GREEN** | from `build/tests`: `ctest -R 'HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest' --output-on-failure` | **0** | `test-4-green.log` |
+| 4b: rebuild without it | `cmake --build build --target zene HardwareIoTest -j4` | 0 | `build-4-red.log` |
+| **4b RED** | `ctest -R '^(HardwareIoTest)$' --output-on-failure` | **8** | `test-4b-red.log` |
+| 4b: restore it | `git apply .../logs/fix.patch` | 0 | `apply-forward.log` |
+| 4b: rebuild with it | `cmake --build build --target zene HardwareIoTest HardwareOutputBusTest MixerInsertLatencyTest GranularPitchShifterRealtimeTest -j4` | 0 | `build-5-green.log` |
+| **4b GREEN** | `ctest -R '^(HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | **0** | `test-5-green.log` (4/4) |
+| Rate guard reverted (temporary edit, captured as a patch) | `git diff -- src/core/HardwareInsert.cpp > .../logs/rate-guard.patch` | 0 | `rate-guard.patch`, 18 lines |
+| Rate guard RED | `cmake --build build --target HardwareIoTest -j4`; `ctest -R '^(HardwareIoTest)$' --output-on-failure` | 0; **8** | `build-6-rate-red.log`, `test-6-rate-red.log` |
+| Rate guard restored | `git apply -R .../logs/rate-guard.patch` | 0 | `apply-rate-back.log` |
+| Rate guard GREEN | `cmake --build build --target zene HardwareIoTest -j4`; `ctest -R '^(HardwareIoTest\|HardwareOutputBusTest\|MixerInsertLatencyTest\|GranularPitchShifterRealtimeTest)$' --output-on-failure` | 0; **0** | `build-7-rate-green.log`, `test-7-green.log` (4/4) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
 
-The failure, verbatim from `test-1-red.log` and `test-3-red-without-fix.log` (identical):
+The failures, verbatim. Round-3 RED and 4b RED (`test-1-red.log`, `test-4b-red.log`):
+
+```
+FAIL!  : HardwareIoTest::aDeviceReplacementCancelsARequestedPing() 'insert.pingState() == HardwareInsert::PingState::Idle' returned FALSE. (a ping requested before the device was replaced survived the swap)
+   Loc: [../../tests/src/core/HardwareIoTestParts2.h(346)]
+FAIL!  : HardwareIoTest::aDeviceReplacementCancelsAWaitingPing() 'insert.pingState() == HardwareInsert::PingState::Idle' returned FALSE. (a ping already waiting for its answer survived the swap)
+   Loc: [../../tests/src/core/HardwareIoTestParts2.h(381)]
+Totals: 41 passed, 2 failed, 0 skipped
+```
+
+The rate guard's own RED (`test-6-rate-red.log`) - the new cancellation present, only the
+`process()` guard reverted:
 
 ```
 FAIL!  : HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate() Compared values are not the same
-   Actual   (static_cast<int>(insert.pingState()))             : 2
-   Expected (static_cast<int>(HardwareInsert::PingState::Idle)): 0
    Loc: [../../tests/src/core/HardwareIoTestParts2.h(302)]
-Totals: 40 passed, 1 failed, 0 skipped, 0 blacklisted, 585ms
+Totals: 42 passed, 1 failed, 0 skipped
 ```
 
-State 2 is `Waiting`: the unfixed period claimed the stale request (and sent its click) instead
-of dropping it. With the fix, `test-2-green-direct.log` reads
-`PASS   : HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate()` and
-`Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 517ms`.
-
-Gate table, final tree, unpiped exit 0 (`gates-3.log`; the same eight rows passed in `gates-1.log`
-before the two documents were added and in `gates-2.log` after the first commit):
+Gate table (`gates-1.log`), unpiped exit 0:
 
 ```
-feature-check kads-Q050-306-port (base 34b5e30a2, 6 changed files; logs in .../build/feature-check)
+feature-check kads-Q050-306-port (base 34b5e30a2, 13 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -168,116 +154,115 @@ feature-check kads-Q050-306-port (base 34b5e30a2, 6 changed files; logs in .../b
 RESULT: PASS
 ```
 
-Pre-submit check: `python3 .../submit_check.py <worktree> Q050-306-port` - `RESULT: PASS - submit`,
-exit 0 (`submit-2.log`); the four rows it leaves at WARN are the GUI path, the GUI test, an agent
-command and the manual for a *new user-facing action*, which this bug-fix port deliberately does
-not add (see `docs/050-features/Q050-306-port.md`), and the first run's two FAILs (the feature
-verdict word and the missing feature record) are fixed in the second commit (`submit-1.log`,
-`submit-2.log`).
+Registration: `tests/src/core/FixedRateAudioDevice.h` (new fork test support) is appended to
+`tests/fork-sources.txt`; `include/Mixer.h` and `src/core/Mixer.cpp` are inherited files, so their
+two changes are appended to `tests/upstream-modifications.txt` with a reason. Both lists end with
+a newline. The other changed files were already registered as fork sources.
 
-Registration: all the changed files are already fork sources
-(`tests/fork-sources.txt`: `include/HardwareInsert.h`, `src/core/HardwareInsert.cpp`,
-`tests/src/core/HardwareIoTest.cpp`, `tests/src/core/HardwareIoTestParts2.h`); no inherited
-file was changed, so `tests/upstream-modifications.txt` is untouched.
+## Round 2 (kept for the record): the rate guard
 
-## Collateral damage check
+The finding's first half was ported in round 2 from `feat/050-Q050-306-oc` (`2138c5eeaa`,
+`8c9200562a`, `7abccd006c`): `requestPing()` records the rate the device runs at when the request
+is made (`src/core/HardwareInsert.cpp:178-187`), `process()` reads it after the acquiring load of
+the ping word (`:238`) and drops a `Requested` **or** `Waiting` ping whose rate differs before the
+claim (`:239`), and `m_pingSampleRate` is an atomic because the interface thread writes it
+(`include/HardwareInsert.h:208-209`). Its evidence is in
+`/home/kruzzzzy/.config/kads/zene/state/runs/Q050-306-port.r2/logs/` (`test-1-red.log` exit 8,
+`test-2-green.log` exit 0, `test-3-red-without-fix.log` exit 8, `test-4-green.log` exit 0,
+`gates-1.log`..`gates-3.log` exit 0), and it is re-proved this round by `test-6-rate-red.log`
+(exit 8) and `test-7-green.log` (exit 0).
 
-* Old projects: the saved `<hardwareinsert>` element and `loadMeasurement()` are unchanged; the
-  measurement's own rate binding (`normalizeMeasurementContext`, `m_measurementRate`) is
-  untouched.
-* `setSettings()` behaves as before for every state it already handled: it still drops a
-  `Waiting` ping whose claim rate differs (`src/core/HardwareInsert.cpp:157-159`), still drops
-  on a route change or a disable.
-* The four existing ping tests (`aPingMeasuresTheLoopAndFeedsDelayCompensation`,
-  `disablingAnInsertCancelsAnInProgressPing`, `changingAnInsertRouteCancelsAnInProgressPing`,
-  `aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest`) and the GUI latency test
-  (`MixerInsertLatencyTest`) pass unchanged.
-* No control command, no undo step, no saved-data format change.
+## Collateral damage and realtime
+
+* Old projects: the saved `<hardwareinsert>` element, `loadMeasurement()` and the `Settings`
+  struct are untouched; a replacement that keeps the rate keeps the measured figure (the cancel is
+  `cancelPing()`, which keeps the figure - only an in-flight ping is dropped), so delay
+  compensation reads exactly what it read before.
+* The new code runs on the interface thread (the thread that installs the device), never on the
+  audio thread: one loop over the mixer channels and one CAS per insert. Nothing allocates, frees,
+  locks, waits, does I/O or emits a signal; the per-period code is unchanged since round 2.
+* The connection is context-bound to the `Mixer`, made once in its constructor, and the sender is
+  the engine: `Engine::destroy()` deletes both, so no slot outlives its receiver. `Mixer` built
+  without an engine (a few unit tests) simply makes no connection.
+* Undo, commands and formats: nothing added or changed. `ControlCommandsSnapshot` is untouched.
+* The pitch-shifter test still passes with the extracted device (`test-1-red.log`,
+  `GranularPitchShifterRealtimeTest`), so the extraction changed no behaviour.
 
 ## Self-check
 
-This unit's id starts with `Q050-`, so `submit_check.py` reads it as a feature unit and asks the
-feature questions. Each is answered below with the evidence from this session.
+This unit's id starts with `Q050-`, so `submit_check.py` asks the feature questions; each is
+answered with the evidence of this session.
 
-* **1. Each new test FAILS with the product change reverted, then PASSES restored.** Yes - step
-  4b, in this order: `git diff -- include/HardwareInsert.h src/core/HardwareInsert.cpp >
-  .../logs/fix.patch` (exit 0), `git apply -R .../logs/fix.patch` (exit 0), `cmake --build build
-  --target HardwareIoTest -j4` (exit 0, `build-3-red.log`), `ctest -R '^HardwareIoTest$'
-  --output-on-failure` from `build/tests` -> **exit 8** (`test-3-red-without-fix.log`), then
-  `git apply .../logs/fix.patch` (exit 0), rebuild (exit 0, `build-4.log`), `ctest -R
-  'HardwareIoTest|HardwareOutputBusTest|MixerInsertLatencyTest'` -> **exit 0**
-  (`test-4-green.log`). The same test had already failed before the fix existed at all:
-  `test-1-red.log`, exit 8.
-* **2. Every acceptance criterion is proven by a test I ran.** The one product criterion this
-  port carries - "a ping requested at the old device rate is dropped by a device reset instead
-  of clicking into the new device" (the accepted record's criterion 1,
-  `docs/050-features/Q050-306.md` on `feat/050-Q050-306-oc`) - is proven by
-  `HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate`: PASS in `test-2-green.log`
-  (exit 0) and `test-4-green.log` (exit 0), FAIL at `HardwareIoTestParts2.h(302)` in
-  `test-1-red.log` and `test-3-red-without-fix.log` (exit 8). The accepted record's other five
-  criteria belong to the cancel command and the menu entry, which this job does not port (see
-  `docs/050-features/Q050-306-port.md`), so they are not criteria here.
-* **3. Each edit is ONE undo step, no new command.** Nothing in the diff registers, changes or
-  reclassifies a command: the changed files are `include/HardwareInsert.h`,
-  `src/core/HardwareInsert.cpp` and the two test files (`git diff --name-only` of the commit).
-  No new undo step exists to make; the ping's undo path is untouched and still one step under
-  the change lock (`src/core/ControlCommandsHardwareInsert.cpp:65-76`), and
-  `anUndoCancelsThePingItRequested` + `aPingMeasuresTheLoopAndFeedsDelayCompensation` (undo
-  depth assertions) pass in the 41 (`test-2-green-direct.log`).
-* **4. Nothing added on the audio thread allocates, frees, locks, waits, does I/O or signals.**
-  The audio-path functions touched, and what each gained: `HardwareInsert::process()` - one
-  relaxed `std::atomic<sample_rate_t>` load (`src/core/HardwareInsert.cpp:238`) and one widened
-  comparison (`:239`), the existing bounded compare-and-swap (`movePingTo`, `:194-209`) is
-  reused; `claimPing()` (`:329-348`) - a plain store replaced by a relaxed atomic store
-  (`:342`); `requestPingAt()` (`:183-187`) runs on the interface thread only. No allocation,
-  free, mutex, wait, I/O or signal in any of them, and no Qt call at all. The two lock-free
-  assertions for `std::atomic<std::int64_t>` and `std::atomic<sample_rate_t>`
-  (`src/core/HardwareInsert.cpp:42-46`) still hold. submit_check's own audio-path scan reports
-  `PASS no allocation, lock, signal or I/O added inside audio-path functions`. ThreadSanitizer
-  does not run on this box, so the cross-thread ordering is argued, not measured: the rate is
-  stored relaxed before the release compare-and-swap that publishes `Requested`/`Waiting`, and
-  the period's acquiring load of the state word orders the rate with it (`:234-237`).
-* **5. Old projects load and render as before; new data round-trips.** No format change: the
-  saved `<hardwareinsert>` element, `loadMeasurement()` and the `Settings` struct are untouched
-  (`git diff -- include/HardwareInsert.h src/core/HardwareInsert.cpp` writes no
-  `Settings` field and no attribute). `everythingSurvivesASaveAndLoad`,
-  `savedInsertMeasurementAtAnotherSampleRateIsDiscarded`,
+* **1. Each new test FAILS with the product change reverted, then PASSES restored.** Yes, twice
+  over. The device-cancel tests: `git apply -R logs/fix.patch` (exit 0) + rebuild (exit 0,
+  `build-4-red.log`) + `ctest -R '^HardwareIoTest$'` -> **exit 8** (`test-4b-red.log`); restored
+  (`git apply`, exit 0) + rebuild (exit 0) + family ctest -> **exit 0** (`test-5-green.log`). The
+  rate test: `rate-guard.patch` reverts only the `process()` guard, rebuild (exit 0), ctest ->
+  **exit 8** (`test-6-rate-red.log`); `git apply -R` restores it (exit 0), ctest -> **exit 0**
+  (`test-7-green.log`).
+* **2. Every acceptance criterion is proven by a test I ran.** Round-3 criterion 1 (a requested
+  ping does not survive a same-rate replacement or click into it):
+  `aDeviceReplacementCancelsARequestedPing`, exit 0 in `test-3-green-direct.log` and
+  `test-5-green.log`, exit 8 reverted in `test-4b-red.log`. Criterion 2 (a waiting ping does not
+  publish an answer that arrives after the replacement): `aDeviceReplacementCancelsAWaitingPing`,
+  same logs. Round-2 criterion (a ping requested at the old rate is dropped on a rate reset):
+  `aDeviceResetDropsAPingRequestedAtTheOldRate`, exit 0 `test-7-green.log`, exit 8
+  `test-6-rate-red.log`.
+* **3. Each edit is ONE undo step, no new command.** No command file appears in the diff
+  (`include/Mixer.h`, `src/core/Mixer.cpp`, `include/HardwareInsert.h`, two test sources, the new
+  test header, two registration lists, two documents), so no reversibility class moved and the
+  canary is untouched. The ping's undo path is unchanged and still one step under the change lock
+  (`src/core/ControlCommandsHardwareInsert.cpp:65-76`); `anUndoCancelsThePingItRequested` and
+  `aPingMeasuresTheLoopAndFeedsDelayCompensation` pass in the 43 (`test-3-green-direct.log`).
+* **4. Nothing added on the audio thread allocates, frees, locks, waits, does I/O or emits a
+  signal.** The only new per-device-install code is `Mixer::cancelPendingHardwareInsertPings()`
+  (`src/core/Mixer.cpp:1089-1098`), which runs on the installing thread: a range-for over the
+  channel vector and `HardwareInsert::cancelPing()` - a bounded compare-and-swap with no
+  allocation, lock, wait, `qDebug` or signal. The audio thread's `process()` is byte-identical
+  to round 2 (`src/core/HardwareInsert.cpp:232-243`): one relaxed atomic load and one comparison
+  more than the base. submit_check's own audio-path scan reports `PASS no allocation, lock, signal
+  or I/O added inside audio-path functions`. TSan does not run on this box, so the ordering is
+  argued: the swap cancels while the device is stopped (`stopProcessing()` before the emission),
+  and the cancel itself is atomic against a period that is still finishing.
+* **5. Old projects load and render as before; new data round-trips.** No format change (see
+  above); `everythingSurvivesASaveAndLoad`, `savedInsertMeasurementAtAnotherSampleRateIsDiscarded`,
   `liveInsertMeasurementIsDiscardedWhenSampleRateChanges`,
-  `malformedInsertLatencyUsesTheMeasuredFigure` and `malformedInsertMeasurementKeepsUnknownSentinel`
-  all pass in `Totals: 41 passed, 0 failed` (`test-2-green-direct.log`).
-* **6. Completeness, real path and agent path.** The user path is the existing Hardware I/O
-  menu item "Measure Insert Latency" (`src/gui/MixerHardwareMenu.cpp:142`) and the agent path is
-  the same registered command `mixer.hardware_insert_ping`
-  (`src/core/ControlCommandsHardwareInsert.cpp:174`); both reach `requestPing()`, which now
-  records the rate, so both are reset-safe. Edge cases tried: reset between the request and the
-  next period (the regression); reset while the ping waits; a fresh request after the reset
-  (still clicks - no over-rejection); disable, route change and the undo cancel (existing
-  tests, still green); project reset through `setSettings(defaults)` (existing
-  `disablingAnInsertCancelsAnInProgressPing` and `changingAnInsertRouteCancelsAnInProgressPing`).
-  No target, row or generation is renamed, added or removed.
-* **7. The GUI test drives the visible control.** Not applicable: no GUI file changed here, so
-  submit_check's two GUI rows are WARN, not FAIL. The GUI entry point that exists
-  (`src/gui/MixerHardwareMenu.cpp:142`) is unchanged and its driver,
-  `tests/src/gui/MixerInsertLatencyTest.cpp:133`, is unchanged and passes (`test-3-family.log`,
-  exit 0) - driving it here would re-test the same unchanged widget.
-* **8. Qt 5.15 / MSVC / macOS portability.** The fix adds no Qt API and no platform API: the
-  header already included `<atomic>`, `<bit>`, `<cstdint>` and already held a
-  `std::atomic<sample_rate_t>` member; the change makes a second member of that same type and
-  moves a store into a small private method. No `windows.h` names, no `std::filesystem`, no
-  Qt-6-only call. `sample_rate_t` is `std::uint32_t` (`include/LmmsTypes.h:42`), and the existing
-  `static_assert(std::atomic<sample_rate_t>::is_always_lock_free)` would refuse a target where
-  it is not.
-* **Unverified here:** the device reset is exercised through the injected rate (the field a
-  request writes and a period reads), not by restarting a real backend at another rate - no test
-  backend on this box can do that. Local TSan does not run, so concurrency is argued, not
-  measured.
+  `malformedInsertLatencyUsesTheMeasuredFigure` and
+  `malformedInsertMeasurementKeepsUnknownSentinel` pass in `Totals: 43 passed, 0 failed, 0 skipped`
+  (`test-3-green-direct.log`).
+* **6. Completeness, real path and agent path.** The user path is the existing Hardware I/O menu
+  entry "Measure Insert Latency" (`src/gui/MixerHardwareMenu.cpp:142`) and the agent path is the
+  same registered command `mixer.hardware_insert_ping`
+  (`src/core/ControlCommandsHardwareInsert.cpp:174`); both reach `requestPing()`, so both are
+  covered by the two guards. The device paths covered are `setAudioDevice()` and
+  `restoreAudioDevice()` (the round-3 test drives the first, the guard's destructor the second);
+  `initDevices()` emits the same signal and cancels nothing because no ping exists yet. Edge cases
+  tried: replacement between request and period; replacement while waiting; answer arriving after
+  the replacement; rate change without a swap (rate test); a fresh request after either; disable,
+  route change and undo (existing tests).
+* **7. The GUI test drives the visible control.** Not applicable: no GUI file changed, so the two
+  GUI rows are WARN. The existing entry point and its driver
+  (`tests/src/gui/MixerInsertLatencyTest.cpp:133`) are unchanged and pass (`test-7-green.log`,
+  exit 0).
+* **8. Qt 5.15 / MSVC / macOS portability.** The connection uses the Qt 5-and-6 pointer-to-member
+  `connect` overload with an explicit `Qt::DirectConnection`; the device double implements the two
+  virtuals `AudioDevice` already declares; `setSampleRateForTesting` is the existing
+  `LMMS_TESTING` seam. No Qt-6-only API, no `windows.h` names, no `std::filesystem`.
+* **Unverified here:** ThreadSanitizer does not run on this box, so the cross-thread argument is a
+  design argument plus the fact that both swap paths stop the device first. The `Waiting`-at-a-
+  foreign-rate branch of `process()` is no longer unit-driven - after the public `requestPingAt()`
+  rewrite there is no seam that changes a waiting ping's recorded rate without also restarting it -
+  so it stays as the defensive second line, and the same-rate replacement path it cannot see is
+  covered by the swap tests instead.
 
 ## Other findings (not fixed here)
 
-* The ping word has no generation counter, so a `request -> cancel -> request` cycle returns
-  the identical word and a period that read the first request can claim the second one. That
-  only sends the click for a ping the user asked for again, so it is not a defect; a generation
-  counter would close it.
+* The ping word still has no generation counter, so a `request -> cancel -> request` cycle returns
+  the identical word and a period that read the first request can claim the second. That only
+  sends the click for a ping the user asked for again.
 * `movePingTo()` and `setMeasured()` give up silently after eight failed swaps
   (`src/core/HardwareInsert.cpp:194-209`, `:211-225`). Bounded by design on the audio path,
-  unreachable in practice, but a lost move would be silent.
+  unreachable in practice.
+* `Mixer::cancelPendingHardwareInsertPings()` is not called for a `Mixer` built without an engine
+  (the connection is skipped); such a mixer has no engine to install a device on either, so no ping
+  can be in flight.
