@@ -71,7 +71,11 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
     let mut range = row().gap(6.0).role("radiogroup").label("What to render")
         .child(pick(t, "render-range-song".into(), "Whole song", d.range == RangeChoice::Song, ExportCmd::Range(RangeChoice::Song)))
         .child(pick(t, "render-range-loop".into(), "Loop region", d.range == RangeChoice::Loop, ExportCmd::Range(RangeChoice::Loop)))
-        .child(pick(t, "render-range-bars".into(), "Bars", d.range == RangeChoice::Bars, ExportCmd::Range(RangeChoice::Bars)));
+        .child(pick(t, "render-range-bars".into(), "Bars", d.range == RangeChoice::Bars, ExportCmd::Range(RangeChoice::Bars)))
+        .child(pick(t, "render-range-exact".into(), "Song, no extra bar", d.range == RangeChoice::SongExact, ExportCmd::Range(RangeChoice::SongExact)));
+    if let (RangeChoice::Span, Some((a, b))) = (d.range, d.span) {
+        range = range.child(pick(t, "render-range-span".into(), &format!("Exact span {a}-{b} ticks"), true, ExportCmd::Span(a, b)));
+    }
     if d.range == RangeChoice::Bars {
         range = range.child(field(t, "render-from", "From bar", &d.from_bar, Some(56.0), |d| &mut d.from_bar))
             .child(label("to", T_LABEL, t.text_dim))
@@ -101,8 +105,11 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         .child(text(if from_engine { "The formats this engine build can write." } else { "The engine's format list has not been read: these are the usual four; the engine refuses one it cannot write." }).font(T_SMALL).color(t.text_faint).w_full().wrap())
         .child(line(t, "Render", range))
         .child(text(range_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-expected"))
+        .child(line(t, "Channels", crate::export_ui2::channels(t, d)))
+        .child(text(crate::export_ui2::CHANNEL_WORDS).font(T_SMALL).color(t.text_faint).w_full().wrap())
         .child(line(t, "Preset", presets))
         .child(text(settings_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-settings"))
+        .child(text(crate::export_more::NOT_OFFERED).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-not-offered"))
         .child(line(t, "File", field(t, "render-path", "File to render to", &d.path, None, |d| &mut d.path)))
         .child(text("A full path. The extension follows the format (added when there is none).").font(T_SMALL).color(t.text_faint).w_full().wrap());
     let mut buttons = row().gap(8.0).justify_end().w_full().child(choice(t, "render-close", "Cancel", ExportCmd::CloseDialog, false));

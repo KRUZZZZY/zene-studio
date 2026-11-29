@@ -200,11 +200,9 @@ impl App {
     pub fn range_out(&mut self, render: bool) {
         let Some(r) = self.arr.range.clone() else { return self.status = "Set a range first (Range tool, or Range > Range from Loop)".into() };
         if render {
-            // The export question renders whole bars: the range's bars, rounded outward.
-            let (a, z) = (r.start / BAR + 1, (r.end + BAR - 1) / BAR);
+            // W11: the range's exact span (render.render start_ticks/end_ticks), no rounding to bars.
             self.run(crate::command::Command::Export(crate::export::ExportCmd::Open));
-            self.run(crate::command::Command::Export(crate::export::ExportCmd::Range(crate::export::RangeChoice::Bars)));
-            self.run(crate::command::Command::Export(crate::export::ExportCmd::Bars(a.to_string(), z.max(a).to_string())));
+            self.run(crate::command::Command::Export(crate::export::ExportCmd::Span(crate::export::engine_ticks(r.start), crate::export::engine_ticks(r.end))));
             return;
         }
         let tracks: Vec<(&'static str, TrackId)> = r.tracks.iter().take(crate::arrange_extra::SET_KEYS.len()).enumerate().map(|(i, t)| (crate::arrange_extra::SET_KEYS[i], *t)).collect();

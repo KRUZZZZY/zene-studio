@@ -47,7 +47,7 @@ mod unix {
     impl Rig {
         fn req(&self, name: &str, format: &str, range: Option<(i64, i64)>) -> RenderRequest {
             let end = self.fe.project().clips.iter().map(|c| c.start + c.length).max().unwrap_or(0);
-            RenderRequest { out: self.dir.join(name), format: format.into(), range, expected: expected_duration(range, end, 120.0, 192) }
+            RenderRequest { out: self.dir.join(name), format: format.into(), range, expected: expected_duration(range, end, 120.0, 192), channels: None }
         }
         /// Drive the job as the UI's frames do until it ends; returns the outcome and the commands
         /// connection's round trips measured meanwhile (ms).

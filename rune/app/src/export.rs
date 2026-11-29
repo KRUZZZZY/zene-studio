@@ -38,6 +38,10 @@ pub enum RangeChoice {
     Loop,
     /// From the start of one bar to the end of another (typed).
     Bars,
+    /// W11: an exact span in engine ticks (Range > Render Range: no rounding to bars).
+    Span,
+    /// W11: the song without the extra bar at its end (the Qt dialog's "Export as loop").
+    SongExact,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +54,10 @@ pub struct ExportDialog {
     pub problem: Option<String>,
     /// The file that exists and would be replaced: asked once, by name.
     pub overwrite: Option<PathBuf>,
+    /// W11: `stereo` or `surround` (one WAV channel per speaker of a surround master).
+    pub channels: String,
+    /// W11: the exact span a Span range renders, in engine ticks.
+    pub span: Option<(i64, i64)>,
 }
 
 /// The export UI's state in the App: the question, and whether the render card shows.
@@ -79,6 +87,9 @@ pub enum ExportCmd {
     Cancel,
     ShowCard,
     HideCard,
+    /// W11 (`export_more.rs`): the channels, an exact span, the song without its extra bar.
+    Channels(String),
+    Span(i64, i64),
 }
 
 /// The engine's render settings as last read.
@@ -350,12 +361,13 @@ impl ExportDialog {
         let stem: String = song.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
         let stem = if stem.trim_matches('-').is_empty() { "render".to_string() } else { stem };
         let path = dir.join(format!("{stem}.{format}"));
-        ExportDialog { format: format.into(), range: RangeChoice::Song, path: TextEdit::new(path.display().to_string()), from_bar: TextEdit::new("1"), to_bar: TextEdit::new("4"), problem: None, overwrite: None }
+        ExportDialog { format: format.into(), range: RangeChoice::Song, path: TextEdit::new(path.display().to_string()), from_bar: TextEdit::new("1"), to_bar: TextEdit::new("4"), problem: None, overwrite: None, channels: "stereo".into(), span: None }
     }
 
     /// The range in engine ticks, or why it cannot be rendered.
     pub fn ticks(&self, p: &Project) -> Result<Option<(i64, i64)>, String> {
         match self.range {
+            RangeChoice::Span | RangeChoice::SongExact => crate::export_more::exact(self, p),
             RangeChoice::Song => Ok(None),
             RangeChoice::Loop => match p.loop_region {
                 Some(l) if l.end > l.start => Ok(Some((engine_ticks(l.start), engine_ticks(l.end)))),
@@ -392,7 +404,8 @@ pub fn request(d: &ExportDialog, p: &Project) -> Result<RenderRequest, String> {
     let range = d.ticks(p)?;
     let song_end = p.clips.iter().map(|c| engine_ticks(c.start + c.len)).max().unwrap_or(0);
     let expected = expected_duration(range, song_end, p.tempo as f64, engine_ticks(BAR));
-    Ok(RenderRequest { out, format: d.format.clone(), range, expected })
+    let channels = (d.channels == "surround").then(|| d.channels.clone());
+    Ok(RenderRequest { out, format: d.format.clone(), range, expected, channels })
 }
 
 /// Elapsed time as the card says it.
@@ -458,6 +471,7 @@ impl App {
                 self.menu = None;
             }
             ExportCmd::HideCard => self.export.card = false,
+            c => self.run_export_more(c),
         }
     }
 
@@ -507,12 +521,14 @@ pub fn parse(id: &str, rest: &str) -> Result<ExportCmd, String> {
         "render.range" => match rest {
             "song" => ExportCmd::Range(RangeChoice::Song),
             "loop" => ExportCmd::Range(RangeChoice::Loop),
+            "song_exact" => ExportCmd::Range(RangeChoice::SongExact),
             r => match r.split_once(char::is_whitespace) {
                 Some((a, b)) => ExportCmd::Bars(a.into(), b.trim().into()),
                 None => return Err(format!("render.range: song, loop or FROM TO bars (got '{r}')")),
             },
         },
         "render.path" => ExportCmd::Path(rest.into()),
+        "render.channels" => ExportCmd::Channels(rest.into()),
         "render.preset" => ExportCmd::Preset((!rest.is_empty() && rest != "-").then(|| rest.to_string())),
         "render.start" => ExportCmd::Start,
         "render.replace" => ExportCmd::ConfirmOverwrite,

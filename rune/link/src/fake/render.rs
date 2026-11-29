@@ -209,6 +209,16 @@ impl Renders {
         if !["wav", "flac", "ogg", "mp3"].contains(&format.as_str()) {
             return Err(("invalid_args", format!("args: property 'format' must be one of wav, flac, ogg, mp3 (got '{format}')")));
         }
+        // As the engine (W11, measured): a surround export needs a surround master and a WAV.
+        if args["channels"] == "surround" {
+            let master = project.channels.iter().find(|c| c.master).map(|c| c.id.clone()).unwrap_or_default();
+            if !project.w11.format.get(&master).is_some_and(|f| ["lcr", "quad", "5.1", "7.1"].contains(&f.as_str())) {
+                return Err(("invalid_args", "a surround export needs a surround master bus, and the master is stereo: set the master's format (5.1, 7.1, quad or LCR) or export stereo".into()));
+            }
+            if format != "wav" {
+                return Err(("invalid_args", "a surround export is WAV only".into()));
+            }
+        }
         let id = self.next.fetch_add(1, Ordering::SeqCst) as i64;
         let title = format!("Render {}", Path::new(&out).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
         self.tasks.lock().unwrap().push(Task { id, title, state: "running".into(), status: String::new(), started_ms: now_ms(), finished_ms: 0 });

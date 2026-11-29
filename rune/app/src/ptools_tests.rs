@@ -375,4 +375,50 @@ mod unix {
             }
         }
     }
+
+    #[test]
+    fn the_render_question_offers_surround_the_song_without_its_extra_bar_and_an_exact_span() {
+        use crate::export::{ExportCmd, RangeChoice};
+        let mut r = rig();
+        let dir = std::env::temp_dir().join(format!("zr-w11-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ex = |r: &mut Rig, c: ExportCmd| {
+            r.run(Command::Export(c));
+            r.settle();
+        };
+        ex(&mut r, ExportCmd::Open);
+        ex(&mut r, ExportCmd::Channels("surround".into()));
+        ex(&mut r, ExportCmd::Path(dir.join("s.wav").display().to_string()));
+        names_ok(&r, "the render question with its channels");
+        ex(&mut r, ExportCmd::Start);
+        for _ in 0..200 {
+            if r.rt.state.engine.renderer_ref().is_some_and(|x| !x.running() && x.last.is_some()) { break; }
+            r.frames(5);
+        }
+        let q = r.fe.requests().into_iter().rev().find(|q| q["cmd"] == "render.render").unwrap();
+        assert_eq!(q["args"]["channels"], "surround");
+        let last = r.rt.state.engine.renderer_ref().unwrap().last.clone().unwrap();
+        assert!(crate::export::sentence(&last.req, &last.outcome).contains("surround master"), "the engine's refusal on a stereo master: {}", crate::export::sentence(&last.req, &last.outcome));
+        // The song without its extra bar: exactly 0 .. the last clip's end.
+        ex(&mut r, ExportCmd::Open);
+        ex(&mut r, ExportCmd::Channels("stereo".into()));
+        ex(&mut r, ExportCmd::Range(RangeChoice::SongExact));
+        ex(&mut r, ExportCmd::Path(dir.join("exact.wav").display().to_string()));
+        ex(&mut r, ExportCmd::Start);
+        r.frames(20);
+        r.settle();
+        let q = r.fe.requests().into_iter().rev().find(|q| q["cmd"] == "render.render").unwrap();
+        assert_eq!((q["args"]["start_ticks"].as_i64(), q["args"]["end_ticks"].as_i64(), q["args"].get("channels")), (Some(0), Some(768), None), "{q}");
+        // Range > Render Range: the range's exact ticks.
+        r.rt.update(|s, _| s.arr.range = Some(crate::arrange_model::Range { start: 240, end: 1680, tracks: vec![] }));
+        r.run(Command::Arr(crate::arrange_cmd::ArrCmd::RangeOut(true)));
+        r.settle();
+        ex(&mut r, ExportCmd::Path(dir.join("span.wav").display().to_string()));
+        ex(&mut r, ExportCmd::Start);
+        r.frames(20);
+        r.settle();
+        let q = r.fe.requests().into_iter().rev().find(|q| q["cmd"] == "render.render").unwrap();
+        assert_eq!((q["args"]["start_ticks"].as_i64(), q["args"]["end_ticks"].as_i64()), (Some(24), Some(168)), "{q}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

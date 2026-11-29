@@ -34,6 +34,8 @@ mod proj_ui2;
 mod proj_ui3;
 // W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
 mod ptools;
+mod export_more;
+mod export_ui2;
 mod ptools_lists;
 mod ptools_run;
 mod ptools_run2;
