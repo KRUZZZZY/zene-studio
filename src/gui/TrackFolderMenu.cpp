@@ -42,16 +42,17 @@ namespace lmms::gui
 namespace
 {
 
-void run(const QString& command, const QJsonObject& args)
+bool run(const QString& command, const QJsonObject& args)
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
-	if (result.ok) { return; }
+	if (result.ok) { return true; }
 	if (isUnattendedRun())
 	{
 		qWarning("track folder menu: %s refused: %s", qPrintable(command), qPrintable(result.errorMessage));
-		return;
+		return false;
 	}
 	QMessageBox::warning(nullptr, QObject::tr("Folder"), result.errorMessage);
+	return false;
 }
 
 //! One checkable item running @a command with @a flag set to the item's new state.
@@ -90,6 +91,12 @@ void addMoveTo(QMenu* menu, Track* track, const QString& trackId)
 }
 
 } // namespace
+
+bool moveTrackIntoFolder(Track* track, const TrackFolder* folder)
+{
+	return run(QStringLiteral("track.set_folder"),
+		{{QStringLiteral("track"), control::trackIdOf(track)}, {QStringLiteral("folder"), control::trackIdOf(folder)}});
+}
 
 void addTrackFolderMenu(QMenu* menu, Track* track)
 {

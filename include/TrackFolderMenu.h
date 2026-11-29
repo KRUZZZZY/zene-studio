@@ -32,6 +32,7 @@ class QMenu;
 namespace lmms
 {
 class Track;
+class TrackFolder;
 }
 
 namespace lmms::gui
@@ -45,6 +46,10 @@ namespace lmms::gui
  *  sample pads, DrumRackPanel: track.drum_rack_*) - so the menu and the socket
  *  cannot disagree. A refusal (a cycle, say) is shown in a message box, typed text and all. */
 LMMS_EXPORT void addTrackFolderMenu(QMenu* menu, Track* track);
+
+/*! gui-1129: what dropping a dragged track onto a folder row does - the "Move to folder" item's command
+ *  (track.set_folder: one undo step, the project marked modified). A refusal is shown like the menu's. */
+LMMS_EXPORT bool moveTrackIntoFolder(Track* track, const TrackFolder* folder);
 
 } // namespace lmms::gui
 

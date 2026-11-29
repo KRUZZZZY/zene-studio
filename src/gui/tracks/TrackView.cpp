@@ -54,6 +54,7 @@
 #include "TrackGrip.h"
 #include "TrackContainer.h"
 #include "TrackContainerView.h"
+#include "TrackFolderMenu.h"
 #include "TrackSpacers.h"
 #include "TakeLaneRows.h"
 #include "ClipView.h"
@@ -528,8 +529,11 @@ void TrackView::mouseMoveEvent( QMouseEvent * me )
 		// debug code
 		//	qDebug( "y position %d", yPos );
 
+		// gui-1129: over a folder row the drag aims at the folder (releasing there moves the track in)
+		// instead of swapping past it; the row's far quarter still swaps, so a track can pass a folder.
+		m_dropFolderId = -1;
 		// a track-widget not equal to ourself?
-		if( trackAtY != nullptr && trackAtY != this )
+		if (trackAtY != nullptr && trackAtY != this && !aimAtFolder(trackAtY, globalPosition(me), pos.y() < 0))
 		{
 			// then move us up/down there!
 			if (pos.y() < 0)
@@ -638,11 +642,39 @@ void TrackView::muteChanged()
 void TrackView::onTrackGripGrabbed()
 {
 	m_action = Action::Move;
+	m_dropFolderId = -1;
 }
 
 void TrackView::onTrackGripReleased()
 {
 	m_action = Action::None;
+	const int folderId = m_dropFolderId;
+	m_dropFolderId = -1;
+	if (folderId >= 0) { dropIntoFolder(folderId); }
+}
+
+/*! The folder under the pointer takes the drag when it is a folder this track is not in and may join (not
+ *  itself, not one of its own descendants), and the pointer is not in the row's far quarter - the quarter
+ *  the drag reaches last, which still swaps the track past the folder. */
+bool TrackView::aimAtFolder(const TrackView* under, const QPoint& global, bool movingUp)
+{
+	const auto* folder = dynamic_cast<const TrackFolder*>(under->getTrack());
+	if (folder == nullptr || m_track->parentFolder() == folder || !folder->canHold(m_track, nullptr)) { return false; }
+	const int y = under->mapFromGlobal(global).y();
+	const bool farSide = movingUp ? y < under->height() / 4 : y >= under->height() * 3 / 4;
+	if (farSide) { return false; }
+	m_dropFolderId = folder->id();
+	return true;
+}
+
+void TrackView::dropIntoFolder(int folderId)
+{
+	const TrackContainer* container = m_track->trackContainer();
+	auto* folder = container != nullptr ? dynamic_cast<TrackFolder*>(container->findTrackById(folderId)) : nullptr;
+	// Membership only: like Move to folder, the track keeps its row (docs/TRACK-FOLDER-DESIGN.md 8.3), and the
+	// drop is the one undo step track.set_folder records. A drag that has swapped rows has journalled those
+	// moves as their own steps already.
+	moveTrackIntoFolder(m_track, folder);
 }
 
 
