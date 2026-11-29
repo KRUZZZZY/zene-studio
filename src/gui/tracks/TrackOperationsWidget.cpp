@@ -372,12 +372,14 @@ void TrackOperationsWidget::removeTrack()
 		// leave a row following a track that is gone.
 		Track* track = m_trackView->getTrack();
 		const std::vector<Track*> lanes = track->automationLaneChildren();
-		// The capture is fallible (an over-limit document, a journal that is not
-		// recording): when no inverse was recorded Ctrl+Z has nothing to restore, so
-		// the user is told and decides rather than losing the track silently.
+		// A person deleting their own track is not held to the control surface's
+		// document bound: a big track must still come back with Ctrl+Z. The capture
+		// stays fallible (a journal that is not recording): when no inverse was
+		// recorded the user is told and decides rather than losing the track silently.
+		const int limit = control::UserRemovalSnapshotLimit;
 		const bool recorded = lanes.empty()
-			? control::journalTrackRemoval(track)
-			: control::journalTrackRemovalWithLanes(track);
+			? control::journalTrackRemoval(track, limit)
+			: control::journalTrackRemovalWithLanes(track, limit);
 		if (!recorded && !confirmUnrecoverableRemoval()) { return; }
 
 		TrackContainerView* container = m_trackView->trackContainerView();

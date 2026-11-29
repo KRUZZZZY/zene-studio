@@ -2,77 +2,81 @@ FIXED
 
 # Cluster gui-1129: the GUI removed an owner track and its lanes with no recorded undo
 
-**Verdict: FIXED** (REAL).
+**Verdict: FIXED** (REAL). Round 2: round 1 only warned when the capture failed; the reviewer's point was that
+confirming still left the owner and lane unrecoverable. Round 2 removes the cause of the failure for a user
+removal, so the undo is recorded and Ctrl+Z restores both.
 
 ## Evidence the defect was real
 
-* `src/gui/tracks/TrackOperationsWidget.cpp` (`removeTrack`, was line 355-357): it called
-  `control::journalTrackRemoval(track)` / `journalTrackRemovalWithLanes(track)` and threw the `bool` away,
-  then emitted `trackRemovalScheduled` for the lanes and the owner whatever the answer was.
-* Both helpers are fallible by contract: `src/core/ControlStructuralSupport.cpp:258-269` (`journalTrackRemoval`
-  returns false when the track is not in the song or `captureTrack` gives an empty document, i.e. over
-  `StructuralSnapshotLimit`), `:353-374` (`journalTrackRemovalWithLanes`, `captureGroup` refuses the whole
-  group), and `src/core/ControlReversibility.cpp:170-177` (`addStructuralUndoStep` returns false when the
-  journal is not journalling). The control surface already honours the answer
-  (`src/core/ControlCommandsArrangement.cpp:341-358`, `trackRemovalTransaction(..., captured, ...)`); the GUI
-  was the only other caller (search of `src/` for `journalTrackRemoval`) and ignored it.
-* The happy path is fine: the new test `removingTheOwnerThroughTheMenuIsOneUndoStep` passes on the
-  unfixed code (owner + lane removed from the Actions menu, one `control.undo` restores both). So the
-  sweep's "undo did not restore" is the failed-capture case, which the GUI hid.
+* `src/gui/tracks/TrackOperationsWidget.cpp` (`removeTrack`): it called
+  `control::journalTrackRemoval(track)` / `journalTrackRemovalWithLanes(track)` and threw the `bool` away
+  (round 1 fixed that), then deleted the owner and the lanes.
+* Why the capture fails for a real user: `src/core/ControlEditSupport.cpp:483-501` (`captureTrackXml` returns false
+  when the serialized track is larger than `maxChars`) and `src/core/ControlStructuralSupport.cpp` (`captureTrack`
+  passed the fixed `StructuralSnapshotLimit` = 65536 chars, `include/ControlStructuralSupport.h:83`). That bound
+  is the *control surface's* guard; a person deleting their own big track (clips with many notes) hit it, no
+  step was recorded and Ctrl+Z had nothing to restore. The other refusal, a journal that is not recording
+  (`src/core/ControlReversibility.cpp:170-177`), cannot record anything by definition.
+* The journal never drops the newest step for size: `src/core/ProjectJournalBounds.cpp:191-206`
+  (`m_retainedBytes > m_maxUndoBytes && size() > 1`), so an unbounded capture for a user removal cannot evict
+  itself.
 
 ## Fix
 
-`TrackOperationsWidget::removeTrack` now keeps the capture result. When no inverse was recorded it asks
-`confirmUnrecoverableRemoval()` (new, `src/gui/tracks/TrackOperationsWidget.cpp`, declared in
-`include/TrackOperationsWidget.h`): a Cancel-default warning that Ctrl+Z will not bring the track back.
-Cancel keeps the owner and its lanes; OK removes them as before. It is asked even after "Don't ask again",
-because that setting never promised undo. A track too large to capture can therefore still be deleted
-(no legitimate caller is refused). Nothing on the audio thread, no new control command, undo stays one step.
+* `journalTrackRemoval(Track*, int maxChars = StructuralSnapshotLimit)` and
+  `journalTrackRemovalWithLanes(Track*, int maxChars = StructuralSnapshotLimit)`
+  (`include/ControlStructuralSupport.h`, `src/core/ControlStructuralSupport.cpp`): the bound is now a parameter,
+  threaded through `captureTrack` / `captureGroup`; the group's byte total is `qint64`. The default keeps the
+  control surface (`ControlCommandsArrangement.cpp:342`, `UndoHonestyStateTest`) exactly as before, so
+  `track.remove` still refuses over-limit documents and reports `reversible:false`.
+* `TrackOperationsWidget::removeTrack` passes the new `control::UserRemovalSnapshotLimit` (INT_MAX), so a user
+  removal of a big owner (with or without lanes) records an inverse and Ctrl+Z restores owner and lane.
+* The round-1 warning (`confirmUnrecoverableRemoval`) stays for the case where no inverse can be recorded at
+  all (journal not recording); Cancel keeps the tracks.
+* Nothing on the audio thread, no new control command, undo stays one step.
 
 ## Regression test
 
-`tests/src/gui/AutomationLaneChildGuiTest.cpp`:
-* `aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks` - journal set to not-recording (the engine's
-  own flag, the seam `JournalPause` uses), owner removed through the real Actions-menu item; the modal box's
-  button is clicked from a 0 ms timer that runs inside the box's event loop (same pattern as
-  `CommandPaletteTest.cpp:272`). Asserts the user was asked, Cancel keeps owner and lane, OK removes both.
-* `removingTheOwnerThroughTheMenuIsOneUndoStep` - guards the normal path (no second question, one undo restores both).
-* The test calls only code that exists on the base.
+`tests/src/gui/AutomationLaneChildGuiTest.cpp`, `aBigOwnerIsRemovedAndUndoRestoresItWithItsLane`: the owner's name
+is made longer than `StructuralSnapshotLimit` (precondition asserted with the existing
+`control::captureTrackXml`, so the bounded capture really refuses it); the owner is removed through the real
+Actions-menu "Remove this track" item with the modal box armed to answer OK from a 0 ms timer inside its own
+event loop; then `control.undo`; asserts that owner and lane exist again, the lane is in
+`owner->automationLaneChildren()`, and no "remove anyway?" box appeared. No sleeps or clocks. It calls only code
+that exists on the base (the new `maxChars` parameter is not used by the test). Round-1 tests stay unchanged.
 
-## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-automation-lanes-shown-as-collap-34b5e30a245f.r1/logs`)
+## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-automation-lanes-shown-as-collap-34b5e30a245f.r2/logs`)
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| RED build | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-1.log) | 0 |
-| RED test | `cd build/tests && ctest -R '^AutomationLaneChildGuiTest$' --output-on-failure` (test-1.log) | 8 - `aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks`: `'asked' returned FALSE. (removing with no recorded undo did not warn the user)` |
-| GREEN build | same target list (build-2.log) | 0 |
-| GREEN test | same ctest (test-2.log) | 0 (14 passed) |
-| 4b reverse | `git diff -- src/gui/tracks/TrackOperationsWidget.cpp include/TrackOperationsWidget.h > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b build / test, fix reversed | build-3.log / test-4.log | 0 / 8 (same failure, 13 passed 1 failed) |
+| GREEN build | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-1.log) | 0 |
+| GREEN test | `cd build/tests && ctest -R '^AutomationLaneChildGuiTest$' --output-on-failure` (test-1.log) | 0 |
+| 4b reverse | `git diff -- src/gui/tracks/TrackOperationsWidget.cpp src/core/ControlStructuralSupport.cpp include/ControlStructuralSupport.h > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| 4b build, fix reversed | same build (build-2.log) | 0 |
+| 4b test, fix reversed | same ctest (test-2.log) | 8 - `aBigOwnerIsRemovedAndUndoRestoresItWithItsLane`: `'owner != nullptr && lane != nullptr' returned FALSE. (undo did not restore the big owner and its lane)`, 14 passed 1 failed |
 | 4b re-apply | `git apply logs/fix.patch` | 0 |
-| family build | `cmake --build build --target zene AutomationLaneChildGuiTest TrackGripContrastTest TrackViewDeferredLifetimeTest AutomationLanesTest AutomationLaneChildrenTest UndoHonestyStateTest -j4` (build-4.log) | 0 |
-| family test | `ctest -R '^(AutomationLaneChildGuiTest|TrackGripContrastTest|TrackViewDeferredLifetimeTest|AutomationLanesTest|AutomationLaneChildrenTest|UndoHonestyStateTest)$'` (test-6.log) | 0 (6/6 passed) |
+| family build | `cmake --build build --target zene AutomationLaneChildGuiTest TrackGripContrastTest TrackViewDeferredLifetimeTest AutomationLanesTest AutomationLaneChildrenTest UndoHonestyStateTest -j4` (build-3.log) | 0 |
+| family test | `ctest -R '^(AutomationLaneChildGuiTest|TrackGripContrastTest|TrackViewDeferredLifetimeTest|AutomationLanesTest|AutomationLaneChildrenTest|UndoHonestyStateTest)$'` (test-3.log) | 0 (6/6 passed) |
+| final build / test (screenshot hook added) | build-4.log / test-4.log | 0 / 0 (1/1 passed) |
 | gates | `feature_check.py <worktree>` (gates-1.log) | 0, RESULT: PASS |
 
-GUI evidence: `logs/remove-confirm.png` (sha256 `49357f60b630c2e9e5ea7aefaf5d16016f5c28cc2a0b368662f772408427dc94`)
-is the warning box grabbed by the test while it drove Actions menu -> Remove this track with the journal off
-(`ZENE_TEST_SHOT=<path>` makes the test save it). The driver is the test itself, not the control socket's
-`window.screenshot`.
+GUI evidence: `logs/restored.png` (sha256 `8217da2ae8d8063c9848870530c499398a4e8a70e3ec6fb0abc64fa80e482e87`; owner row with the long name and its "Osc 1 volume" lane row directly beneath it) is the arranger grabbed by the test right after Actions menu -> Remove this track
+-> Ctrl+Z-equivalent `control.undo` on the big owner (`ZENE_TEST_SHOT_RESTORED=<path>` makes the test save it);
+the driver is the test itself, not the control socket's `window.screenshot`. Round-1's warning box picture is
+`ZENE_TEST_SHOT` of `aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks`.
 
 ## Self-check
 
-* Fails reverted / passes with fix: RED exit 8 (test-1.log), reversed-fix exit 8 (test-4.log), GREEN exit 0 (test-2.log, test-5.log).
-* Deterministic: no sleeps or clocks. The seam is the engine's own journalling flag (`ProjectJournal::setJournalling`); the modal box is answered by a 0 ms `QTimer` that fires inside the box's own event loop, and the deletion is flushed with `processEvents()`.
-* Complete: the only other caller of `journalTrackRemoval[WithLanes]` is `ControlCommandsArrangement.cpp:341`, which already uses the result. Both owner-with-lanes and lane-less branches share the one `recorded` check.
-* No collateral damage: a successful capture takes the old path unchanged (`removingTheOwnerThroughTheMenuIsOneUndoStep`); saved data and loading untouched; a track whose capture is refused (over the limit) is still removable after OK, so no caller is rejected.
-* ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
-* Unverified: the exact reason capture failed in the original sweep (journal off or over-limit document) -
-  the code cannot tell; both are covered by the same `false` return, only the journal-off case is exercised.
-* No skips were added to any test; no new function over CCN 10 (complexity gate PASS).
+* Fails reverted / passes with fix: reverted run exit 8 (test-2.log), fixed runs exit 0 (test-1.log, test-3.log, test-4.log).
+* Deterministic: no sleeps or clocks; the size is a string length, the modal box is answered from a 0 ms timer inside its event loop.
+* Complete: the only callers of `journalTrackRemoval[WithLanes]` are the GUI (now unbounded, user-initiated) and `ControlCommandsArrangement.cpp:342` (default bound, unchanged) and `UndoHonestyStateTest`; both branches (with and without lanes) take the same limit.
+* No collateral damage: default argument keeps every other caller identical; no saved-data or load change; the control-surface limit, its error text and `reversible:false` are untouched.
+* Unverified: whether the original sweep's failure was the size bound or a non-recording journal (the code cannot tell); both are handled (size: undo now recorded; non-recording: warned, Cancel default).
+* No skips were added to any test.
 
 ## Other findings
 
 * The existing "Remove this track" confirmation says "it can not be recovered" even though undo normally
-  restores the track; the text is now misleading in the common case. Not changed here.
+  restores the track; the text is misleading in the common case. Not changed here.
 
-Delegation: Haiku ran every build and ctest run (RED, GREEN, reversed-fix, family); I wrote the test, the fix, the report and checked each result in the logs' exit codes and failure lines it reported.
+Delegation: Haiku ran every build, ctest, revert/re-apply proof run and the gates; I wrote the fix, the test and this report, and checked the results against the logs.

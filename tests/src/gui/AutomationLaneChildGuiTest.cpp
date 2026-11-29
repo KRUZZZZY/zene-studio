@@ -57,7 +57,9 @@
 #include "AutomationTrack.h"
 #include "ClipView.h"
 #include "ConfigManager.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ControlStructuralSupport.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -565,6 +567,36 @@ private slots:
 		journal->setJournalling(true);
 		QVERIFY2(asked, "the second attempt did not warn the user");
 		QVERIFY2(!trackExists(ownerId) && !trackExists(laneId), "OK did not remove the owner and its lane");
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
+	}
+
+	//! gui-1129: an owner whose own state is bigger than the control surface's capture bound (so the bounded
+	//! capture would refuse it) is still removed WITH an undo: no warning, and one undo brings the owner back
+	//! with its lane under it.
+	void aBigOwnerIsRemovedAndUndoRestoresItWithItsLane()
+	{
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "0");
+		m_track->setName(QString(control::StructuralSnapshotLimit + 1000, QLatin1Char('x')));
+		QString bounded;
+		QVERIFY2(!control::captureTrackXml(m_track, &bounded, control::StructuralSnapshotLimit),
+			"the test owner is not over the control surface's capture bound");
+		const int ownerId = m_track->id();
+		const int laneId = m_lane->id();
+
+		bool asked = false;
+		removeThroughMenu(m_ownerView, QMessageBox::Ok, &asked);
+		QVERIFY2(!trackExists(ownerId) && !trackExists(laneId), "the owner and its lane were not removed");
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		Track* owner = Engine::getSong()->findTrackById(ownerId);
+		Track* lane = Engine::getSong()->findTrackById(laneId);
+		QVERIFY2(owner != nullptr && lane != nullptr, "undo did not restore the big owner and its lane");
+		const std::vector<Track*> children = owner->automationLaneChildren();
+		QVERIFY2(children.size() == 1 && children.front() == lane, "the restored lane is not under the restored owner");
+		QVERIFY2(!asked, "a removal that could be undone asked whether to remove anyway");
+		const QString shot = qEnvironmentVariable("ZENE_TEST_SHOT_RESTORED");  // optional: the arranger after the undo
+		if (!shot.isEmpty()) { getGUI()->songEditor()->parentWidget()->grab().save(shot); }
 		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
 	}
 
