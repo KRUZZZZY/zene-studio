@@ -482,6 +482,38 @@ private slots:
 		QCOMPARE( journal->undoDepth(), 0 );
 	}
 
+	//! gui-1129 (B17): a project made from a template was clean when loadProject
+	//! returned, but createNewProjectFromTemplate() then cleared the file name
+	//! and returned without draining posted events, so deferred work queued by
+	//! the load (here a queued reaction to the file-name change) ran afterwards
+	//! and marked the NEW project modified: Ctrl+N then Ctrl+O prompted to save
+	//! an untouched project. The fallback path in createNewProject() drains
+	//! posted events and then resets the flag; the template path must do the same.
+	void newProjectFromTemplateIsNotModifiedAfterDeferredWork()
+	{
+		QTemporaryDir dir;
+		QVERIFY( dir.isValid() );
+		const QString templ = dir.filePath( QStringLiteral( "template.mpt" ) );
+		QVERIFY( writeText( templ, projectWithAnElementFormModelValue() ) );
+
+		Song* song = Engine::getSong();
+		song->clearProject();
+		song->setLoadOnLaunch( false );
+
+		QObject context;
+		QObject::connect( song, &Song::projectFileNameChanged, &context,
+			[song]() { song->setModified(); }, Qt::QueuedConnection );
+
+		song->createNewProjectFromTemplate( templ );
+		QVERIFY2( song->loadRefusal().isEmpty(), qPrintable( song->loadRefusal() ) );
+
+		// What the event loop does before the user's next click.
+		QCoreApplication::sendPostedEvents();
+		QVERIFY2( !song->isModified(),
+			"deferred work after a template-based new project left it marked modified" );
+		QVERIFY( song->projectFileName().isEmpty() );
+	}
+
 	//! D6, the half that is this build's to keep: the elements an older build
 	//! silently drops are written and read back losslessly here. The loss
 	//! happens in the older reader, which no change in this tree can reach;
