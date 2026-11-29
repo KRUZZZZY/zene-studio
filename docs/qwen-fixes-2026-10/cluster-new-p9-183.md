@@ -24,9 +24,9 @@ elements were present:
   sibling in this hierarchy already does that:
   `AutomationClip::loadSettings()` replaces the live state instead of appending
   (`clearObjects(); m_idsToResolve.clear(); clear();`,
-  [src/core/AutomationClip.cpp:1276](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/src/core/AutomationClip.cpp#L1276))
+  [src/core/AutomationClip.cpp:1279](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/src/core/AutomationClip.cpp#L1279))
   and resets an absent attribute
-  ([src/core/AutomationClip.cpp:1300](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/src/core/AutomationClip.cpp#L1300)).
+  ([src/core/AutomationClip.cpp:1296](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/src/core/AutomationClip.cpp#L1296)).
 
 Reachability, stated honestly: the only caller in the tree is
 `Note::loadSettings()`
@@ -55,7 +55,7 @@ already owns a clip - the clip's points are cleared with
   map only, leaving `m_objects` and `liveTarget()` untouched
   ([src/core/AutomationClip.cpp:1534](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/src/core/AutomationClip.cpp#L1534)).
 - A model that never had a clip is left without one: `automationClip()` is the
-  only creator ([include/InlineAutomation.h:77](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/include/InlineAutomation.h#L77)),
+  only creator ([include/InlineAutomation.h:85](/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p9-183/include/InlineAutomation.h#L85)),
   and the reset branch never calls it. Without that guard, every control saved
   without automation would grow a clip on load.
 - No header change, no new command, no undo step. `loadSettings()` is a
