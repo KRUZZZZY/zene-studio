@@ -560,7 +560,8 @@ small shipped projects, 573 ms Ashore, 5.4 s `unfa-Spoken`; longest telemetry cy
 679 ms (meters pause; expected). Seven shipped projects open with 0 differences between the UI and the
 engine. A Rune save of Ashore (one track renamed) differs from the engine's own copy of the same
 session only in that track, the section digests and the provenance journal. A renamed sample clip's
-name is NOT kept after save and reopen by this binary (the engine fix was not in it).
+name was NOT kept after save and reopen by `0.4.0-alpha.8818`; on the rebuilt `0.4.0-alpha.8823` it is
+(the real-engine test reports which it saw and passes either way).
 
 **Terra human-use review (Q050-512): PENDING TERRA, not run** (the owner skipped it on 2026-11-28 while
 Terra is reworked; it is not passed). What it needs: a perf build of this branch with
