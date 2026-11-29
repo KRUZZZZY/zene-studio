@@ -91,8 +91,9 @@ The test is deterministic: an in-memory `QDomDocument`, explicit ticks
 ## Commands and exit codes
 
 All logs are in
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-183.r1/logs`. Every command
-below was run exactly as shown; the exit code is the one in its log.
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p9-183.r1/logs`. In the table,
+`.../logs` abbreviates that folder; every other word is the command as run. The
+exit code is the one in its log.
 
 | Step | Command (cwd) | Exit |
 |---|---|---:|
