@@ -499,6 +499,60 @@ private slots:
 		}
 	}
 
+	/*! Luna new-p16-79: a groove can carry a note BEFORE tick zero. A slot 0
+	 *  timing of one tick early puts a note sitting at tick 0 one tick before the
+	 *  beginning of the timeline, a position the engine cannot represent.
+	 *  jitteredTick's own contract says such a result is CLAMPED rather than
+	 *  produced, and quantizeNotes keeps the same floor on both of its paths
+	 *  (NoteTransform.cpp:340). The random path of the groove keeps it too; the
+	 *  plain travel - the path with no random timing at all - did not. */
+	void aGrooveCannotCarryANoteBeforeTickZero()
+	{
+		GrooveTemplate early(QStringLiteral("early"), 48, 12);
+		QVERIFY(early.setStep(0, GrooveStep{-1, 100}));
+		QVERIFY(early.setStep(1, GrooveStep{-1, GrooveStep::NoVelocityOpinion}));
+		// The target itself is before the timeline: that is the travel this case is
+		// about, and a valid groove may legitimately ask for it.
+		QCOMPARE(early.targetTickFor(0), static_cast<tick_t>(-1));
+
+		// Full strength: the note would land ON its target, which is tick -1.
+		NoteTable timed;
+		timed.add(60, 0, 12, 100);
+		const int timedMoved = applyGroove(timed.vector(), early, 1.0f);
+		QVERIFY2(takeOf(timed.vector()) == (QVector<NoteAt>{{0, 100}}),
+			qPrintable(describe(takeOf(timed.vector()))));
+		QCOMPARE(timedMoved, 0);
+
+		// Half strength rounds that one tick of travel to -1 as well (lround rounds
+		// away from zero), so the floor cannot sit on the strength alone.
+		NoteTable half;
+		half.add(60, 0, 12, 100);
+		const int halfMoved = applyGroove(half.vector(), early, 0.5f);
+		QVERIFY2(takeOf(half.vector()) == (QVector<NoteAt>{{0, 100}}),
+			qPrintable(describe(takeOf(half.vector()))));
+		QCOMPARE(halfMoved, 0);
+
+		// The floor is a floor, not a limit on the travel: a note INSIDE the
+		// timeline still makes the whole one-tick move its slot asks for.
+		NoteTable inside;
+		inside.add(62, 12, 12, 100);
+		QCOMPARE(applyGroove(inside.vector(), early, 1.0f), 1);
+		QVERIFY2(takeOf(inside.vector()) == (QVector<NoteAt>{{11, 100}}),
+			qPrintable(describe(takeOf(inside.vector()))));
+
+		// The random path keeps its floor as well: no seed may push a note at tick 0
+		// before the timeline (fixed seeds, so this is deterministic).
+		for (std::uint32_t seed = 1; seed <= 32; ++seed)
+		{
+			NoteTable jittered;
+			jittered.add(60, 0, 12, 100);
+			applyGroove(jittered.vector(), early, 1.0f, 6, 0, seed);
+			const tick_t moved = jittered.vector().front()->pos().getTicks();
+			QVERIFY2(moved >= 0, qPrintable(QStringLiteral("seed %1 moved the note to %2")
+				.arg(seed).arg(moved)));
+		}
+	}
+
 	//! A step saved at exactly half a slot (accepted before the half-slot bound)
 	//! loads one tick inside its slot rather than being dropped; a step wider
 	//! than half a slot was never valid and still leaves the slot neutral.
