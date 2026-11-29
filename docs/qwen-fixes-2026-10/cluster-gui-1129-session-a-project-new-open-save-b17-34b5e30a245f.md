@@ -80,6 +80,39 @@ The headless `Song` unit-test route could not reproduce it: the dirtying signal 
 `tests/upstream-modifications.txt` gains entries for the two inherited GUI files. The new `.py` driver
 is a test script; `fork-sources`/`all-sources` gates pass.
 
+## Round 2: the New / Open interaction driven through the real GUI
+
+The reviewer asked for the reported New / Open action itself, driven through the GUI, including the
+repeated transition. `tests/src/gui/NewProjectPromptTest.cpp` (ctest `NewProjectPromptTest`, registered in
+`tests/CMakeLists.txt`, `tests/fork-sources.txt`) builds the real application (`guitest::startGui`), runs
+`project.new`, drains the posted events, then CLICKS the header's "Create new project" and "Open existing
+project" buttons (`controlCommand` property `project.new` / `project.open`), twice each. A watcher timer that only
+fires inside a modal loop records, screenshots and closes any modal window the click opens.
+- `newOnAnUntouchedNewProjectAsksNothing`: no modal opens, the project is replaced and still unmodified.
+- `openOnAnUntouchedNewProjectAsksNothingBeforeTheFileDialog`: the only modal is the file dialog, never the
+  "modified since last saving" question.
+- `anEditedProjectStillAsks` (control): after a real `setModified()` the New click does open the question
+  and the project is not replaced, so the watcher demonstrably sees the prompt.
+It uses code on the base only (no helper added by the fix); no sleeps; the watcher cannot change the outcome.
+
+Commands (logs in `.../gui-1129-session-a-project-new-open-save-b17-34b5e30a245f.r2/logs`):
+- GREEN, fix applied: `cmake --build build --target NewProjectPromptTest -j4 > build-1.log` EXIT=0 (after
+  `cmake --build build --target cmake_check_build_system` to regenerate, `regen.log`); `cd build/tests &&
+  ZENE_B17_SHOT_DIR=shots-green ctest -R NewProjectPromptTest --output-on-failure > test-1.log` EXIT=0, Passed.
+- 4b RED: `git diff 34b5e30a24 HEAD -- src/gui/SampleTrackWindow.cpp src/gui/instrument/InstrumentTrackWindow.cpp > fix.patch && git apply -R fix.patch` EXIT=0;
+  `cmake --build build --target NewProjectPromptTest -j4 > build-2.log` EXIT=0;
+  `ctest -R NewProjectPromptTest --output-on-failure > test-2.log` **EXIT=8**:
+  `newOnAnUntouchedNewProjectAsksNothing ... modal windows opened: [QMessageBox: The current project was modified since last saving. Do you want to save it now?]` (NewProjectPromptTest.cpp:107) and
+  `openOnAnUntouchedNewProjectAsksNothingBeforeTheFileDialog ... same QMessageBox` (:120). Screenshots of that very prompt
+  in `shots-red/` (`new-click-1-dialog.png`, `open-click-1-dialog.png`).
+- GREEN again: `git apply fix.patch` EXIT=0; `cmake --build build --target zene NewProjectPromptTest -j4 > build-3.log` EXIT=0;
+  `ZENE_B17_SHOT_DIR=shots-final ctest -R 'NewProjectPromptTest|ControlNewProjectClean' --output-on-failure > test-3.log` EXIT=0
+  (`100% tests passed out of 2`). `shots-final/`: `new-click-1-result.png` and `new-click-2-result.png` (main window
+  after clicking New, no prompt), `open-click-1-dialog.png` / `open-click-2-dialog.png` (the Open file dialog, reached
+  with no question), `edited-new-click-dialog.png` (the control: the question for an edited project).
+- Gates: `feature_check.py > gates-1.log` EXIT=0, `RESULT: PASS`.
+- The round-1 driver `ControlNewProjectClean` is kept; the earlier red/green proof for it stands.
+
 ## Self-check
 
 - Verdict ALREADY-FIXED/FALSE-POSITIVE? Neither; the verdict is FIXED. Not-real verdict needed? No: reproduced on the unmodified binary and traced to a call stack.
