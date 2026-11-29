@@ -2827,6 +2827,7 @@ tests/src/core/CollabPolicyTest.cpp
 tests/src/core/CollabTransportTest.cpp
 tests/src/core/ConsoleStripTest.cpp
 tests/src/core/ControlAutomationScriptTest.cpp
+tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/ControlArmReversibilityTest.cpp
 tests/src/core/ControlTrackRouteNoSongTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
@@ -3694,8 +3695,10 @@ tests/src/core/MasteringSequenceTest.cpp
 docs/qwen-fixes-2026-10/cluster-5110.md
 # 2026-10-20 (Q050-156): record a bounded input take straight into AudioFileProcessor / SlicerT.
 include/SamplerTakeButton.h
+include/ArmedTrackRecordClips.h
 include/SamplerTakeRecorder.h
 src/core/ControlCommandsSamplerTake.cpp
+src/core/ArmedTrackRecordClips.cpp
 src/core/SamplerTakeRecorder.cpp
 src/gui/SamplerTakeButton.cpp
 tests/src/core/SamplerTakeTest.cpp
