@@ -74,6 +74,8 @@ RESULT: PASS
 
 **Files committed:** `src/core/ControlScaleSupport.cpp` (fork-authored, already in `tests/fork-sources.txt:2087`), `tests/src/core/ControlNoteScaleVerbsTest.cpp` (tests/** is allowed by Gate 6 and already named in `tests/upstream-modifications.txt:2124,2398-2400,5415`), `docs/qwen-fixes-2026-10/cluster-new-p15-46.md`. No new source file, so no manifest change; no control command added and `commands_snapshot.json` is untouched.
 
+**Completion check:** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-46 new-p15-46 > gate-4-submit-check.log 2>&1`, unpiped **EXIT=0**, every mechanical row PASS ("commits on the branch", "working tree clean", "report …", "tests added or changed", "gates (feature_check.py)"), `RESULT: PASS - submit`. Each `?` item is answered below.
+
 ## Self-check
 
 1. **The regression test FAILS with the product change reverted and PASSES with it.** Yes, twice. Named-run pair: RED `test-7-red-reverted.log` EXIT=1, GREEN `test-8-green-restored.log` EXIT=0. ctest pair: RED `test-9-red-ctest.log` EXIT=8, GREEN `test-10-green-ctest.log` EXIT=0. The RED failure is the causal assertion (`Actual (call.invalidExceptions): 1` — the undefined SSE conversion ran), not a wording check; after the fix the same assertion reads 0 and the refusal names the value as non-finite.
