@@ -27,13 +27,15 @@
  *  1600x1000 screen the report ran past the lower edge and the dialog's own buttons went with
  *  it (its Close button was clipped; Escape was the only way out).
  *
- *  The regression drives the REAL path the sweep used: the export dialog, the report checkbox on
- *  (its default), Start clicked, the render runs and finishes, the dialog stays open showing the
- *  report. It then asks the three questions the finding answers "no" to:
+ *  The regression drives the REAL path the sweep used: the export dialog placed at the screen's
+ *  lower edge (where the sweep found it), the report checkbox on (its default), Start clicked, the
+ *  render runs and finishes, the dialog stays open showing the report. It then asks the four
+ *  questions the finding answers "no" to:
  *
  *   1. the dialog is no taller than the screen's available geometry;
- *   2. its buttons are inside the dialog (the Close button, which replaced Cancel);
- *   3. the whole report is reachable - it scrolls in a bounded area, or it fits outright.
+ *   2. its frame is still on the screen after it grew from the lower edge (gui-1129 round 2);
+ *   3. its buttons are inside the dialog (the Close button, which replaced Cancel);
+ *   4. the whole report is reachable - it scrolls in a bounded area, or it fits outright.
  *
  *  No timing seam: the test waits for the dialog's own title, which the production code sets when
  *  the render finished (QTRY_VERIFY is condition polling, not a sleep), and the report's sidecar
@@ -149,8 +151,9 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! The regression: after the render the dialog must fit the screen, keep its buttons inside
-	//! itself, and keep the whole report reachable.
+	//! The regression: after the render the dialog must fit the screen, stay on it even when the
+	//! render began with it at the lower edge, keep its buttons inside itself, and keep the whole
+	//! report reachable.
 	void aFinishedReportKeepsTheDialogOnScreen()
 	{
 		const QString directory = m_world.path() + QLatin1Char('/') + kSubDir;
@@ -182,10 +185,6 @@ private slots:
 		// The production code titles the dialog when the render finished and the report is shown.
 		QTRY_VERIFY_WITH_TIMEOUT(dialog.windowTitle() == dialogTitleWhenFinished(), 300000);
 		QVERIFY2(dialog.isVisible(), "the dialog closed itself instead of showing the report");
-		QVERIFY2(room.contains(dialog.frameGeometry()), qPrintable(QStringLiteral("frame %1,%2 %3x%4 exceeds screen")
-			.arg(dialog.frameGeometry().x()).arg(dialog.frameGeometry().y())
-			.arg(dialog.frameGeometry().width()).arg(dialog.frameGeometry().height())));
-
 		QLabel* report = reportLabel(dialog);
 		QVERIFY2(report != nullptr, "the finished render's report is not shown");
 		QVERIFY2(QFile::exists(path + QStringLiteral(".loudness.txt")),
@@ -220,7 +219,19 @@ private slots:
 					.arg(fitWidth)
 					.arg(sizes(dialog))));
 
-		// 2. Its buttons are in reach: the Close button in the dialog, inside the dialog's rect.
+		// 2. A dialog the render began with at the screen's lower edge keeps its FRAME on the screen:
+		//    growing it downwards used to leave its new lower part - the buttons - past the edge even
+		//    though its size was capped (gui-1129, round 2).
+		QVERIFY2(room.contains(dialog.frameGeometry()),
+			qPrintable(QStringLiteral("the dialog's frame %1,%2 %3x%4 exceeds the %5x%6 screen")
+				.arg(dialog.frameGeometry().x())
+				.arg(dialog.frameGeometry().y())
+				.arg(dialog.frameGeometry().width())
+				.arg(dialog.frameGeometry().height())
+				.arg(room.width())
+				.arg(room.height())));
+
+		// 3. Its buttons are in reach: the Close button in the dialog, inside the dialog's rect.
 		QPushButton* close = closeButton(dialog);
 		QVERIFY2(close != nullptr, "the report left no Close button");
 		QVERIFY2(close->isVisible(), "the Close button is not shown");
@@ -233,7 +244,7 @@ private slots:
 					.arg(dialog.width())
 					.arg(dialog.height())));
 
-		// 3. The whole report is reachable: scrolling reaches its last line, or it fits outright.
+		// 4. The whole report is reachable: scrolling reaches its last line, or it fits outright.
 		const QRect dialogRect = dialog.rect();
 		const bool inside = dialogRect.contains(report->geometry());
 		QScrollArea* area = reportArea(dialog, report);
