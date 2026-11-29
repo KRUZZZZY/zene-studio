@@ -103,6 +103,7 @@ unverifiable change to code that is already correct. I made no product change.
 | `cmake --build build --target LufsMeterTest -j4 > logs/build-1.log 2>&1` | 0 | `[100%] Built target LufsMeterTest` |
 | `ctest -R '^(LufsMeterTest)$' --output-on-failure > logs/test-1.log 2>&1` (from `build/tests`) | 0 | `100% tests passed out of 1`, `LufsMeterTest ... Passed 1.25 sec` |
 | `python3 .../qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 | all eight gates PASS, `RESULT: PASS` |
+| `python3 .../qwen/submit_check.py <worktree> new-p21-217 > logs/submit-1.log 2>&1` | 0 | `RESULT: PASS - submit`, no FAIL rows; the same run after this report's final commit is `logs/submit-2.log` |
 
 All logs and the probe source and binary are in
 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-217.r1/logs/`
