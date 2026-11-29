@@ -57,7 +57,7 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-31.r1/logs`. Ev
 
 ## Self-check
 
-Pre-submit run: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-31`; the table and its exit code are in `.../logs/submit-check-1.log`.
+Pre-submit run: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-31 > .../logs/submit-check-1.log 2>&1` -> EXIT=0, `RESULT: PASS - submit`, with every mechanical item PASS (commits on the branch, tree clean, report verdict, claim-only closure, gates) and no FAIL. The proof manifest is `.../logs/proof.json`: unit `new-p22-31`, the worktree, this commit, the claim, and three `code-reference` artifacts (`src/core/ControlCommandsMidi.cpp:107`, `:346`, `include/RetroMidiRing.h:201`) plus the probe and family logs with their sha256.
 
 - **Regression test fails with the product change reverted and passes with it.** Not applicable and not claimed: there is no product change and no new test, because the code path the finding names is unreachable and its output unobservable. The evidence for the verdict is the code references plus the probe (`probe-run-2.log`, EXIT=0) and the passing existing family (`test-2-retro-family.log`, EXIT=0).
 - **The test is deterministic.** No new test was written. The probe is single-threaded, uses injected tick values (`0..12`), and has no sleep, timer, thread or wall clock; it drives `beginSnapshot()` / `push()` / `copyOut()` / `endSnapshot()` in a fixed order. The two existing tests cited (`RetroMidiRingTest.cpp:183`, `:225`) are deterministic in the same way - the second one asserts the drop by calling `push()` between `beginSnapshot()` and `copyOut()`.
