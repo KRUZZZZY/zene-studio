@@ -416,6 +416,14 @@ mod imp {
             let gone = self.shared.editors.lock().unwrap().close_from_window(target, plugin);
             gone.map(|e| write_editor_event(&self.shared, "closed", "window", &e)).is_some()
         }
+        /// A plug-in's own editor window changes a parameter: the value changes and NO event is sent
+        /// (as in the engine: only control commands announce changes).
+        pub fn set_param_silently(&self, target: &str, plugin: &str, index: usize, value: f64) -> bool {
+            let mut st = self.shared.state.lock().unwrap();
+            let p = &mut st.project;
+            let d = if plugin == "inst" { p.instruments.get_mut(target) } else { p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| d.id == plugin)) };
+            d.and_then(|d| d.params.get_mut(index)).map(|x| x.value = value).is_some()
+        }
         /// A foreign window id that is not there (a parent refused `not_found`).
         pub fn dead_window(&self, id: u64) {
             self.shared.editors.lock().unwrap().dead_windows.push(id);
@@ -707,8 +715,9 @@ mod imp {
                         if is_edit(cmd) {
                             // As the engine (docs/UNDO-BOUNDS.md): a fader or pan run on one channel
                             // inside 400 ms is one step.
-                            let target = args["channel"].as_str().unwrap_or("").to_string();
-                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan")
+                            // `plugin.param_set` merges per parameter (Q050-515, `control.undo_depth`'s coalescing list).
+                            let target = if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else { args["channel"].as_str().unwrap_or("").to_string() };
+                            let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set")
                                 && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && at.elapsed() < std::time::Duration::from_millis(400))
                                 && !st.undo.is_empty();
                             if merge {

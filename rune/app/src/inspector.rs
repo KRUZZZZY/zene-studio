@@ -54,6 +54,9 @@ fn head(t: &Theme, ic: &'static rune::Icon, kind: &str, color: Option<rune::Colo
 
 pub fn view(s: &App, t: &Theme) -> El {
     let mut p = col().key("inspector").w(INSPECTOR_W).h_full().min_h(0.0).padding(10.0).gap(8.0).fill(t.panel).border_sides([0.0, 0.0, 0.0, 1.0], t.line).clip_rounded(0.0)
+        // It scrolls: a strip's device chains and their parameters (Q050-511, Q050-515) can be taller
+        // than the window, and nothing in it may be out of reach.
+        .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(section(t, "Inspector"));
     let grid = s.snap.ticks();
     match &s.sel {
