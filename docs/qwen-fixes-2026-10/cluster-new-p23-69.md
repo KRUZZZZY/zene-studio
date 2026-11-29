@@ -21,7 +21,7 @@ now held to the song's track list, the rule `moveTrackToIndex()` already applies
   `ProjectJournal::addJournalStructure()` whenever the journal is journalling, so the no-op step is
   really pushed (`undoDepth()` + 1, `topStepSerial()` moved). A step with no effect above the last
   real edit is what the reorder's "ONE honest step" rule exists to prevent
-  (`src/core/ControlCommandsStructure.cpp:33-46`).
+  (`src/core/ControlCommandsStructure.cpp:37-43`).
 * The regression test reproduces it: with the product change reverted, the step IS recorded
   (`test-4.log`, exit 1, the assertion on `journalTrackMove(track, from, count)` returning true).
 
@@ -217,7 +217,7 @@ not-applicable: the verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE).
 
 ## Other findings (not fixed here)
 
-* `src/core/TrackContainer.cpp:400-402`: `m_tracks.insert(m_tracks.begin() + indexTo, track)` is
+* `src/core/TrackContainer.cpp:397-398`: `m_tracks.insert(m_tracks.begin() + indexTo, track)` is
   undefined behaviour for `indexTo > m_tracks.size()` after the erase, and `indexTo == size()` is
   not reachable through a caller today (both callers are bounded). This is the documented
   `docs/TRACK-FOLDER-DESIGN.md:104` hazard, not this finding.
