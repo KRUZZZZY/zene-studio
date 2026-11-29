@@ -86,6 +86,7 @@ below was read from the command that produced it (unpiped).
 | 12 | family: `cmake --build build --target ControlProjectMediaTest ControlProjectTemplateTest LibraryProjectsTest -j4 > logs/build-5-family.log 2>&1` | 0 |
 | 13 | family: `cd build/tests && ctest -R '^(ControlProjectMediaTest|ControlProjectTemplateTest|LibraryProjectsTest)$' --output-on-failure > logs/test-6-family.log 2>&1` | 0 |
 | 14 | gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 |
+| 15 | completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-15 > logs/submit-1.log 2>&1` | 0 |
 
 What the logs show, quoted:
 
@@ -94,6 +95,7 @@ What the logs show, quoted:
 * `logs/test-5-green-restored.log` (run 11, fix restored): `PASS` for both new cases, `Totals: 27 passed, 0 failed, 0 skipped, 0 blacklisted`, `100% tests passed out of 1`, ctest EXIT=0.
 * `logs/test-6-family.log` (run 13): `ControlProjectTemplateTest`, `ControlProjectMediaTest`, `LibraryProjectsTest` - `100% tests passed out of 3`.
 * `logs/gates-1.log` (run 14): `PASS` on fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length; `RESULT: PASS`; `EXIT=0`.
+* `logs/submit-1.log` (run 15): `PRE-SUBMIT CHECK for new-p21-15` - commits on the branch, working tree clean, report, tests added or changed and gates all `PASS`; `RESULT: PASS - submit`; `EXIT=0`. Its five ASK items are the five numbered items in the Self-check below.
 
 ## Files changed
 
