@@ -47,6 +47,12 @@ No regression test was added, because nothing was fixed.
 
 - Verdict has file:line evidence: yes, see above.
 - Regression test: not applicable, FALSE-POSITIVE with no product change.
+- Regression test fails without / passes with the fix: not applicable, no fix (FALSE-POSITIVE, no product change; no red/green exit codes exist).
+- Determinism: no test added.
+- Fix at the cause, callers and siblings: no change made. I checked the siblings of the binding: `LuaPatternStore::addPattern()` (`src/core/ScriptBindings.cpp:935-950`) uses the same `AddInstrumentTrack` command and the same PatternStore.
+- Collateral damage: none, no product file changed; saved data and old projects are untouched.
+- Contract for FALSE-POSITIVE: `include/PatternStore.h:60-62` and `src/core/ScriptEngine.cpp:526-528`.
+- Completion check: `submit_check.py` printed `RESULT: PASS - submit`, EXIT=0 (log `submit-1.log`). `feature_check.py` ran inside it and passed.
 - Not verified: the Pattern Editor rows and undo/redo of the scripts in the live GUI (the
   fixture scripts are absent from the repo).
 
