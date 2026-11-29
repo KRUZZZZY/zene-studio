@@ -1,5 +1,5 @@
 /*
- * PluginQuarantineMenu.cpp - Edit > Plugin Quarantine: hide a plugin file from the scan, or release it
+ * PluginQuarantineMenu.cpp - Edit > Plugin Quarantine: the quarantine list dialog
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -25,12 +25,19 @@
 #include "PluginQuarantineMenu.h"
 
 #include <QAction>
+#include <QDialog>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include "ControlRegistry.h"
 #include "SafeStart.h"
@@ -56,60 +63,148 @@ ControlResult invoke(const char* id, const QJsonObject& args = QJsonObject{})
 	return ControlRegistry::instance()->invoke(QLatin1String(id), args);
 }
 
-void rebuild(QMenu* menu, const QString& refusal = QString());
-
-void addReleaseItem(QMenu* menu, const QJsonObject& entry)
+/*! The quarantine list the Edit > Plugin Quarantine entry opens: one row per quarantined file
+ *  (plugin.scan_cache_get_state's `quarantine` array), the counts line, and the three operations
+ *  the submenu used to carry - Quarantine a Plugin File... (the picker), Release the selected row,
+ *  and Rescan Plugins, which applies an edit. With no entries the list is hidden and the dialog
+ *  says so in words ("No plugins are quarantined."), which is the state a sweep opened it in.
+ *  Every action rebuilds the list from the command, so the dialog never shows stale state. */
+class PluginQuarantineDialog : public QDialog
 {
-	const QString path = entry.value(QStringLiteral("path")).toString();
-	const bool exists = entry.value(QStringLiteral("file_exists")).toBool();
-	QAction* release = menu->addAction(exists ? QMenu::tr("Release %1").arg(QFileInfo(path).fileName())
-		: QMenu::tr("Release %1 (file gone)").arg(QFileInfo(path).fileName()));
-	release->setData(QStringLiteral("plugin.scan_cache_quarantine_remove"));
-	const QString reason = entry.value(QStringLiteral("reason")).toString();
-	release->setToolTip(reason.isEmpty() ? path : QMenu::tr("%1 - %2").arg(path, reason));
-	QObject::connect(release, &QAction::triggered, menu, [menu, path] {
-		const ControlResult removed = invoke("plugin.scan_cache_quarantine_remove", {{QStringLiteral("path"), path}});
-		rebuild(menu, removed.ok ? QString() : QMenu::tr("Refused: %1").arg(removed.errorMessage));
-	});
+public:
+	explicit PluginQuarantineDialog(QWidget* parent)
+		: QDialog(parent)
+	{
+		buildUi();
+		refresh();
+	}
+
+	//! Re-read plugin.scan_cache_get_state and rebuild every control from it. `refusal` replaces
+	//! the counts line when an operation was refused.
+	void refresh(const QString& refusal = QString());
+
+private:
+	void buildUi();
+	void addRow(const QJsonObject& entry);
+	void releaseSelected();
+	void quarantinePickedFile();
+	void rescan();
+
+	QLabel* m_status = nullptr;
+	QLabel* m_empty = nullptr;
+	QListWidget* m_rows = nullptr;
+	QPushButton* m_release = nullptr;
+	QPushButton* m_add = nullptr;
+	QPushButton* m_rescan = nullptr;
+};
+
+QPushButton* makeButton(QWidget* parent, QHBoxLayout* row, const QString& text, const char* name)
+{
+	auto* button = new QPushButton(text, parent);
+	button->setObjectName(QLatin1String(name));
+	row->addWidget(button);
+	return button;
 }
 
-void rebuild(QMenu* menu, const QString& refusal)
+void PluginQuarantineDialog::buildUi()
 {
-	// Not QMenu::clear(): a rebuild runs inside one of these actions' own triggered signal, and
-	// clear() deletes them on the spot.
-	for (QAction* action : menu->actions())
-	{
-		menu->removeAction(action);
-		if (action->parent() == menu) { action->deleteLater(); }
-	}
+	setObjectName(QStringLiteral("PluginQuarantineDialog"));
+	setWindowTitle(QDialog::tr("Plugin Quarantine"));
+	resize(640, 360);
+	auto* layout = new QVBoxLayout(this);
+	m_status = new QLabel(this);
+	m_status->setObjectName(QStringLiteral("quarantineStatus"));
+	m_status->setWordWrap(true);
+	layout->addWidget(m_status);
+	m_empty = new QLabel(QDialog::tr("No plugins are quarantined."), this);
+	m_empty->setObjectName(QStringLiteral("quarantineEmpty"));
+	layout->addWidget(m_empty);
+	m_rows = new QListWidget(this);
+	m_rows->setObjectName(QStringLiteral("quarantineList"));
+	layout->addWidget(m_rows, 1);
+	auto* buttons = new QHBoxLayout();
+	m_release = makeButton(this, buttons, QDialog::tr("Release"), "quarantineRelease");
+	m_add = makeButton(this, buttons, QDialog::tr("Quarantine a Plugin File..."), "quarantineAdd");
+	m_rescan = makeButton(this, buttons, QDialog::tr("Rescan Plugins"), "quarantineRescan");
+	buttons->addStretch(1);
+	QPushButton* close = makeButton(this, buttons, QDialog::tr("Close"), "quarantineClose");
+	close->setDefault(true);
+	layout->addLayout(buttons);
+	QObject::connect(m_rows, &QListWidget::itemSelectionChanged, this,
+		[this] { m_release->setEnabled(!m_rows->selectedItems().isEmpty()); });
+	QObject::connect(m_release, &QPushButton::clicked, this, [this] { releaseSelected(); });
+	QObject::connect(m_add, &QPushButton::clicked, this, [this] { quarantinePickedFile(); });
+	QObject::connect(m_rescan, &QPushButton::clicked, this, [this] { rescan(); });
+	QObject::connect(close, &QPushButton::clicked, this, &QDialog::close);
+}
+
+void PluginQuarantineDialog::refresh(const QString& refusal)
+{
 	const ControlResult state = invoke("plugin.scan_cache_get_state");
-	QAction* status = menu->addAction(!refusal.isEmpty() ? refusal
+	m_status->setText(!refusal.isEmpty() ? refusal
 		: state.ok ? pluginQuarantineStatusText(state.result) : state.errorMessage);
-	status->setEnabled(false);
-	status->setData(QStringLiteral("plugin.scan_cache_get_state"));
-	menu->addSeparator();
+	m_rows->clear();
 	for (const QJsonValue& entry : state.result.value(QStringLiteral("quarantine")).toArray())
 	{
-		addReleaseItem(menu, entry.toObject());
+		addRow(entry.toObject());
 	}
-	menu->addSeparator();
-	QAction* add = menu->addAction(QMenu::tr("Quarantine a Plugin File..."));
-	add->setData(QStringLiteral("plugin.scan_cache_quarantine_add"));
-	add->setEnabled(state.ok);
-	QObject::connect(add, &QAction::triggered, menu, [menu] {
-		const QString path = pickFile();
-		if (path.isEmpty()) { return; }
-		const ControlResult added = invoke("plugin.scan_cache_quarantine_add",
-			{{QStringLiteral("path"), path}, {QStringLiteral("reason"), QMenu::tr("quarantined from the menu")}});
-		rebuild(menu, added.ok ? QString() : QMenu::tr("Refused: %1").arg(added.errorMessage));
-	});
-	QAction* rescan = menu->addAction(QMenu::tr("Rescan Plugins"));
-	rescan->setData(QStringLiteral("plugin.scan_start"));
-	rescan->setToolTip(QMenu::tr("Scan the plugins in the background, so a quarantine edit takes effect; the Tasks list shows it with Cancel"));
-	QObject::connect(rescan, &QAction::triggered, menu, [menu] {
-		const ControlResult scanned = invoke("plugin.scan_start");
-		rebuild(menu, scanned.ok ? QString() : QMenu::tr("Refused: %1").arg(scanned.errorMessage));
-	});
+	const bool listed = state.ok && m_rows->count() > 0;
+	m_rows->setVisible(listed);
+	m_empty->setText(state.ok ? QDialog::tr("No plugins are quarantined.")
+		: QDialog::tr("The scan cache could not be read."));
+	m_empty->setVisible(!listed);
+	m_release->setEnabled(false);
+	m_add->setEnabled(state.ok);
+	m_rescan->setEnabled(state.ok);
+}
+
+void PluginQuarantineDialog::addRow(const QJsonObject& entry)
+{
+	const QString path = entry.value(QStringLiteral("path")).toString();
+	const QString reason = entry.value(QStringLiteral("reason")).toString();
+	const bool exists = entry.value(QStringLiteral("file_exists")).toBool();
+	auto* row = new QListWidgetItem(exists ? path : QDialog::tr("%1 (file gone)").arg(path), m_rows);
+	row->setToolTip(reason.isEmpty() ? path : reason);
+	row->setData(Qt::UserRole, path);
+}
+
+void PluginQuarantineDialog::releaseSelected()
+{
+	const QList<QListWidgetItem*> selected = m_rows->selectedItems();
+	if (selected.isEmpty()) { return; }
+	const ControlResult removed = invoke("plugin.scan_cache_quarantine_remove",
+		{{QStringLiteral("path"), selected.first()->data(Qt::UserRole).toString()}});
+	refresh(removed.ok ? QString() : QDialog::tr("Refused: %1").arg(removed.errorMessage));
+}
+
+void PluginQuarantineDialog::quarantinePickedFile()
+{
+	const QString path = pickFile();
+	if (path.isEmpty()) { return; }
+	const ControlResult added = invoke("plugin.scan_cache_quarantine_add",
+		{{QStringLiteral("path"), path}, {QStringLiteral("reason"), QDialog::tr("quarantined from the dialog")}});
+	refresh(added.ok ? QString() : QDialog::tr("Refused: %1").arg(added.errorMessage));
+}
+
+void PluginQuarantineDialog::rescan()
+{
+	const ControlResult scanned = invoke("plugin.scan_start");
+	refresh(scanned.ok ? QString() : QDialog::tr("Refused: %1").arg(scanned.errorMessage));
+}
+
+//! The one dialog per anchor widget (the menu bar in the application, the menu in a test):
+//! re-showing it re-reads the scan cache, so an entry added elsewhere appears on the next open.
+PluginQuarantineDialog* openQuarantineDialog(QWidget* anchor)
+{
+	QDialog* found = anchor->findChild<QDialog*>(QStringLiteral("PluginQuarantineDialog"),
+		Qt::FindDirectChildrenOnly);
+	auto* dialog = dynamic_cast<PluginQuarantineDialog*>(found);
+	if (dialog == nullptr) { dialog = new PluginQuarantineDialog(anchor); }
+	else { dialog->refresh(); }
+	dialog->show();
+	dialog->raise();
+	dialog->activateWindow();
+	return dialog;
 }
 
 } // namespace
@@ -123,13 +218,18 @@ QString pluginQuarantineStatusText(const QJsonObject& state)
 		.arg(state.value(QStringLiteral("quarantine_count")).toInt());
 }
 
-QMenu* addPluginQuarantineMenu(QMenu* menu)
+QAction* addPluginQuarantineMenu(QMenu* menu)
 {
-	QMenu* quarantine = menu->addMenu(QMenu::tr("Plugin Quarantine"));
+	QAction* entry = menu->addAction(QMenu::tr("Plugin Quarantine..."));
+	entry->setData(QStringLiteral("plugin.scan_cache_get_state"));
+	entry->setToolTip(QMenu::tr("List the plugins the scan skips, release one, quarantine a file or rescan"));
 	// Built on open, not here: reading the scan cache may construct the plugin factory, and that
 	// runs the first scan (the note plugin.scan_cache_get_state carries).
-	QObject::connect(quarantine, &QMenu::aboutToShow, quarantine, [quarantine] { rebuild(quarantine); });
-	return quarantine;
+	QObject::connect(entry, &QAction::triggered, menu, [menu] {
+		QWidget* anchor = menu->parentWidget() != nullptr ? menu->parentWidget() : menu;
+		openQuarantineDialog(anchor);
+	});
+	return entry;
 }
 
 void setCrashQuarantineAsker(std::function<bool(const QString&)> asker) { s_crashAsker = std::move(asker); }
