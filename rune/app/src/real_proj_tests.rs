@@ -18,9 +18,9 @@
 //! - File > Export MIDI through the system file dialog (answered by the test: never shown);
 //! - the Start view: recent projects, a new document, Save as Default Template, a new project from it.
 //!
-//! NOT run here (engine defect, see the W5 report): `render.stems` and `range.bounce` start their
-//! render child without the instance's `--config`, so in a build tree the child adopts the development
-//! config (the user's real working folder): running them from a sandbox would write there.
+//! - Export Tracks (stems), run since the engine's render children inherit `--config` (f8857491cb):
+//!   the user's real working folder's modification time is checked unchanged across it. Range bounce
+//!   is W8's one implementation and runs in `real_arrange_w8_tests.rs`.
 //!
 //! Evidence: `$ZENE_ENGINE_EVIDENCE/real-proj/` (`metrics.json`, the files written, protocol logs).
 
@@ -379,6 +379,26 @@ fn real_engine_files_and_projects_complete() {
     r.act("re.sections", "");
     m["sections"] = r.done("re");
     assert!(w.join("sections/Intro.wav").exists() && w.join("sections/Verse.wav").exists());
+    // Stems (one file per unmuted track): run since the engine's render children inherit --config
+    // (f8857491cb); the user's real working folder must not change while it runs.
+    let real = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents/Zene Studio"));
+    let since = std::time::SystemTime::now();
+    r.set("re.stems_dir", &w.join("stems").display().to_string());
+    r.act("re.stems", "");
+    let stems = r.done("re");
+    let n = stems["count"].as_i64().unwrap_or(0);
+    assert!(n >= 2, "one stem per unmuted track: {stems}");
+    for f in stems["stems"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
+        let wav = zene_link::wav::analyze(&w.join("stems").join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+        assert!(wav.duration_s > 0.5, "{f} has sound length");
+    }
+    // No session or safe-start marker appeared in the user's real working folder while it ran (the
+    // markers a child with the development config writes: d8c929cbe0, f8857491cb).
+    let markers: Vec<String> = real.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("zene-") && e.file_name().to_string_lossy().ends_with(".marker"))
+        .filter(|e| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= since)).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(markers.is_empty(), "a render child wrote markers into the user's real working folder: {markers:?}");
+    m["stems"] = stems;
     r.set("re.queue_out", &w.join("queued.wav").display().to_string());
     r.act("re.queue", "");
     r.done("re");

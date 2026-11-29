@@ -10,10 +10,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rows | equivalent | deferred (none owner-accepted) | blocked |
 |---|---|---|---|
 | advertised | 27 | 28 | 5 |
-| command | 549 | 379 | 20 |
+| command | 551 | 379 | 18 |
 | group | 24 | 51 | 3 |
 | platform | 0 | 0 | 8 |
-| qt_workflow | 73 | 69 | 20 |
+| qt_workflow | 74 | 69 | 19 |
 
 ## Platforms (8)
 
@@ -105,7 +105,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | file-import | equivalent | Import a project or file (MIDI etc.) | src/gui/MainWindow.cpp:356 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
 | file-run-script | equivalent | Run a Lua script and set the script memory budget | src/gui/MainWindow.cpp:362 | test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
 | file-export-audio | deferred | Export the song to audio through the export dialog | src/gui/MainWindow.cpp:367 | Built: Render/Export of song, loop or bars with the engine's presets (test:real_engine_render_export_workflow); W5 added dither, resampling quality and the loudness report, named sections as files and the background render queue (Project > Render; test:real_engine_files_and_projects_complete). Not built: per-render sample rate, bit depth and stereo mode outside presets, compression level, bit rate (no render.render argument carries them), channels (surround; the engine refuses it unless the master is surround) and the loop-repeat count (owner_accepted: false) |
-| file-export-tracks | blocked | Export each track as a separate file (stems) | src/gui/MainWindow.cpp:370 | the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts) |
+| file-export-tracks | equivalent | Export each track as a separate file (stems) | src/gui/MainWindow.cpp:370 | test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
 | file-export-midi | equivalent | Export the project as a MIDI file | src/gui/MainWindow.cpp:373 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews; test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing |
 | file-dawproject | equivalent | Import / export DAWproject files | src/gui/TrackRenderMenu.cpp:230 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
 | file-aaf-import | equivalent | Import an AAF session | src/gui/AafImportMenu.cpp:40 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
@@ -311,11 +311,11 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | port | deferred | 2 / 1 / 0 |
 | project | deferred | 25 / 13 / 0 |
 | rack | deferred | 8 / 13 / 0 |
-| range | deferred | 2 / 10 / 1 |
+| range | deferred | 3 / 10 / 0 |
 | record | deferred | 19 / 5 / 0 |
 | reference | equivalent | 6 / 0 / 0 |
 | remote | equivalent | 5 / 0 / 0 |
-| render | deferred | 6 / 4 / 1 |
+| render | deferred | 7 / 4 / 0 |
 | revisions | equivalent | 3 / 0 / 0 |
 | roll | equivalent | 1 / 0 / 0 |
 | routing | deferred | 1 / 2 / 0 |
@@ -682,7 +682,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rack.layers | sends | equivalent | rune/app/src/instrument_ui.rs:33; rune/app/src/instrument_ui.rs:43; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.macro_remove | sends | equivalent | rune/app/src/devices_ui.rs:212; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.set_selected | sends | equivalent | rune/app/src/devices_ui.rs:197; rune/app/src/devices_ui.rs:200; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
-| range.bounce | sends | blocked | the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine |
+| range.bounce | sends | equivalent | rune/app/src/nav_tools.rs:216; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | range.delete | sends | equivalent | rune/app/src/arrange_model.rs:606; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | range.set | sends | equivalent | rune/app/src/arrange_model.rs:549; rune/app/src/arrange_model.rs:606; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | record.disarm_all | sends | equivalent | rune/app/src/rec_extras.rs:109; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered; test:real_engine_record_options_and_captures_w7 |
@@ -721,7 +721,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | render.queue_list | sends | equivalent | rune/app/src/proj_ui.rs:150; rune/app/src/proj_ui3.rs:69; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
 | render.render | sends | equivalent | rune/app/src/export.rs:244; rune/link/src/export.rs:328; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
 | render.sections | sends | equivalent | rune/app/src/proj_run2.rs:48; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked; test:real_engine_files_and_projects_complete |
-| render.stems | sends | blocked | the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts) |
+| render.stems | sends | equivalent | rune/app/src/proj_run2.rs:42; rune/app/src/proj_run2.rs:45; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
 | revisions.compare | sends | equivalent | rune/app/src/proj_ui.rs:142; rune/app/src/proj_ui.rs:272; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |
 | revisions.list | sends | equivalent | rune/app/src/proj_ui.rs:140; rune/app/src/proj_ui.rs:252; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |
 | revisions.restore | sends | equivalent | rune/app/src/proj_run.rs:251; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |

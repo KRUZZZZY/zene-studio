@@ -1257,8 +1257,9 @@ the queued render finished and was read back; Save as v2 wrote a ZIP container; 
 through the (test-answered) system dialog; about 20 s, 185 panel reads.
 
 Engine gaps (reproductions `~/.cache/zene-tmp/rune-w5/repro_gaps.md`): `render.stems` and `range.bounce`
-start their render child without the instance's `--config` (d8c929cbe0 fixed only `render.render` and
-the queue), so they are NOT run on the real engine from a sandbox; no command lists templates; no
+started their render child without the instance's `--config` until f8857491cb (every self-started child
+inherits it now; Export Tracks runs in the real-engine test and no marker appears in the user's real
+working folder); no command lists templates; no
 command reads or writes project notes; `project.set_undo_history` publishes no enumeration; the
 separation model is not bundled (a sandbox cannot run a job). Not built: the export dialog's compression
 level, bit rate, per-render rate/depth outside presets and surround channels; Learn's shortcuts page and

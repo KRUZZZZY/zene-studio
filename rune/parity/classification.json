@@ -403,10 +403,6 @@
    "status": "blocked",
    "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; the Audio tools' Stems section offers it only when the engine says download_allowed"
   },
-  "range.bounce": {
-   "status": "blocked",
-   "blocked_by": "the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine"
-  },
   "stem.tracks_create": {
    "status": "blocked",
    "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); the Audio tools' Stems section has its buttons, tested against the fake engine (test:stem_separation_is_one_ui_with_browse_and_write_files)"
@@ -430,10 +426,6 @@
   "window.fullscreen": {
    "status": "blocked",
    "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
-  },
-  "render.stems": {
-   "status": "blocked",
-   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   "stem.job_start": {
    "status": "equivalent",
@@ -602,8 +594,12 @@
    "groups": [
     "render"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "File > Export Tracks (Stems)... (Ctrl+Shift+E): the system folder dialog, then render.stems; each stem read back as a WAV with sound; run on the engine since its render children inherit --config (f8857491cb), no marker appeared in the user's real working folder"
   },
   {
    "kind": "qt_workflow",

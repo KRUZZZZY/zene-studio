@@ -10,14 +10,14 @@
    "blocked": 3
   },
   "command": {
-   "equivalent": 549,
+   "equivalent": 551,
    "deferred": 379,
-   "blocked": 20
+   "blocked": 18
   },
   "qt_workflow": {
-   "equivalent": 73,
+   "equivalent": 74,
    "deferred": 69,
-   "blocked": 20
+   "blocked": 19
   },
   "advertised": {
    "equivalent": 27,
@@ -682,9 +682,9 @@
    "id": "range",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
+    "equivalent": 3,
     "deferred": 10,
-    "blocked": 1
+    "blocked": 0
    },
    "evidence": [
     "command rows of group range"
@@ -736,9 +736,9 @@
    "id": "render",
    "status": "deferred",
    "counts": {
-    "equivalent": 6,
+    "equivalent": 7,
     "deferred": 4,
-    "blocked": 1
+    "blocked": 0
    },
    "evidence": [
     "command rows of group render"
@@ -9005,8 +9005,13 @@
    "group": "range",
    "requires": [],
    "rune_use": "sends",
-   "status": "blocked",
-   "blocked_by": "the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/nav_tools.rs:216",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ],
+   "generic_form": true
   },
   {
    "kind": "command",
@@ -9822,8 +9827,16 @@
    "group": "render",
    "requires": [],
    "rune_use": "sends",
-   "status": "blocked",
-   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:42",
+    "rune/app/src/proj_run2.rs:45",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "generic_form": true
   },
   {
    "kind": "command",
@@ -14220,8 +14233,12 @@
    "groups": [
     "render"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "File > Export Tracks (Stems)... (Ctrl+Shift+E): the system folder dialog, then render.stems; each stem read back as a WAV with sound; run on the engine since its render children inherit --config (f8857491cb), no marker appeared in the user's real working folder"
   },
   {
    "kind": "qt_workflow",
