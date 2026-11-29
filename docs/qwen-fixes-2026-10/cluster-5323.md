@@ -138,3 +138,21 @@ history, and the test at `tests/src/core/SessionSceneFollowTest.cpp:212`.
 None outside this cluster. The pre-existing Linux/Qt 6 build warns
 `hwloc/linux: failed to find sysfs cpu topology directory` in this container; it is
 environment noise, not this code.
+
+## Final confirmation (after the report commits)
+
+```
+cd <worktree>/build/tests && ctest -R '^(SessionSceneFollowTest|SessionFollowTest|SessionPlaybackTest)$'
+                             --output-on-failure             > logs/13-test-final-family.log   EXIT=0
+   3/3 tests passed (SessionPlaybackTest 0.77 s, SessionFollowTest 0.07 s, SessionSceneFollowTest 0.62 s)
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
+        /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-5323
+                                                             > logs/14-feature-check-final.log EXIT=0
+   PASS fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
+        no-tautology / doc-figures / complexity / file-length   RESULT: PASS
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+        /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-5323 5323
+                                                             > logs/15-submit-check-final.log  EXIT=0
+   PASS commits on the branch / working tree clean / report / tests added or changed / gates
+   RESULT: PASS - submit
+```
