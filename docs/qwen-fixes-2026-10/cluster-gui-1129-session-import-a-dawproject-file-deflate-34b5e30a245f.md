@@ -44,8 +44,10 @@ result can never be well-formed XML.
 
 ## Evidence 1 — the exact fixture is refused, end to end
 
-Log: `logs/probe-fixture-1.log` (sha256 `4bb889d90a47668d2b56fd84ca82b91c50c8065717b3a3105181833ec670b161`),
-produced by `logs/probe-fixture.py`, which starts the real `build/zene` over `--control-socket`,
+Log: `logs/probe-fixture-1.log` (sha256 `4bb889d90a47668d2b56fd84ca82b91c50c8065717b3a3105181833ec670b161`).
+Every `logs/` path below is
+`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f.r1/logs/`.
+It is produced by `logs/probe-fixture.py`, which starts the real `build/zene` over `--control-socket`,
 exports the session as `empty-session.dawproject`, and builds `deflate-session.dawproject` and
 `damaged-project-xml.dawproject` with the same three lines of `zipfile` the sweep uses:
 
@@ -164,7 +166,21 @@ The one case I could construct where a well-formed document loses content silent
 | build the area's two suites | `cmake --build build --target DawProjectDeflateImportTest DawProjectInterchangeRoundTripTest -j4 > logs/build-tests-1.log 2>&1; echo EXIT=$?` | 0 |
 | run them | `cd build/tests && ctest -R '^DawProject' --output-on-failure > logs/test-dawproject-1.log 2>&1; echo EXIT=$?` | 0 (2/2 passed) |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` | 0 |
-| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f` | see `## Self-check` |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f > logs/submit-check-1.log 2>&1; echo EXIT=$?` | 0 |
+
+`submit_check.py` (`logs/submit-check-1.log`):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+No FAIL item, and each ASK item is answered below.
 
 `ctest` output (`logs/test-dawproject-1.log`, sha256
 `a1fe607129634b9502ae3d68ecb72646b3558794b6f36b79a9a2b986a6811193`):
