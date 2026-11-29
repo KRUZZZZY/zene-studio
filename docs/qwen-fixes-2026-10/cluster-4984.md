@@ -51,3 +51,11 @@ Delegation: Haiku ran the red/green builds and ctest runs and the family run (a 
 ## Other findings
 
 None.
+
+## Self-check
+
+- Red/green: with `src/core/ControlDeviceState.cpp` reverted (`git apply -R logs/fix2.patch`) the test run exits 8 with 4 failing new slots (`logs/test-red2.log`); with the fix reapplied it exits 0 (`logs/test-green2.log`). The red build exited 0, so the red failure is a behaviour assertion, not a missing helper: the test only uses `resolveControlDevice`, `controlUserPresetDir` and `Effect::instantiate`, which exist on the base.
+- Deterministic: no timing, sleeps or threads. The seam is the effect's own key: the built-in amplifier is instantiated under a key with fixed attributes (`class`, `id`, `plugin`), and the assertions compare strings returned by pure functions of that key.
+- Cause and siblings: the cause is the single folder derivation in `resolveControlDevice`; both users of `handle.folder` (`controlUserPresetDir`, `controlFactoryPresetDir`) share it. The LV2, AU and VST2 hosts had the same defect (their keys carry `uri`, `component`, `name`) and are covered by the same helper; LADSPA (`plugin`) and built-ins/instruments take the unchanged path. `resolveControlDevice` callers (`ControlCommandsChain.cpp:110`, `ControlCommandsPluginPreset.cpp:97,126`, `ControlCommandsPluginState.cpp:91,169,272`, `ControlCommandsPorts.cpp:94`, `ControlDeviceState.cpp:201`) only read `pluginName`/`effect`/`folder` and need no change.
+- Collateral: no project or saved-document format changes; the folder only addresses preset files. Presets already saved under the old shared folder (`vst3effect`, `clapeffect`, `lv2effect`, ...) are no longer listed for individual plug-ins (stated above, no migration added); LADSPA, built-in effect and instrument folders are identical to before (`ladspaAndBuiltinFoldersAreUnchanged`). The 160-character cut applies only to the new folder names, and a new name is never rejected.
+- Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED, see Evidence.
