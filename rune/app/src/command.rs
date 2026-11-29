@@ -182,6 +182,8 @@ pub enum Command {
     Plugin(crate::plugins::PluginCmd),
     /// The generic command surface and the shell panels (W1, `surface_ui.rs`, `shell_ui.rs`).
     Surface(crate::surface_ui::SurfaceCmd),
+    /// The desk panels: sends, routing, groups, device tools (W3, `desk.rs`).
+    Desk(crate::desk::DeskCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -332,6 +334,8 @@ pub static ACTIONS: &[Action] = &[
     act("view.mixer", "Mixer", M::View, key('x'), "Show the mixer in the dock, or hide the dock if it is showing", C::ShowMixer),
     act("view.piano_roll", "Piano Roll", M::View, key('p'), "Show the piano roll in the dock, or hide the dock if it is showing", C::ShowPianoRoll),
     act("view.record", "Recording", M::View, None, "Show the Record panel in the dock: the input device, armed tracks, monitoring, takes and interrupted recordings", C::ShowRecord),
+    act("view.routing", "Routing", M::View, None, "Show the Routing panel in the dock: the selected channel's sends, returns and sidechains, the routing matrix, solo and listen modes, mixer snapshots, the channel EQ and VCA groups", C::Desk(crate::desk::DeskCmd::Show(false))),
+    act("view.devices", "Devices", M::View, None, "Show the Devices panel in the dock: the selected device's presets, A/B, delta, replace and copy, chain presets, modulators, MIDI controller mappings, delay compensation, the plug-in scan cache and racks", C::Desk(crate::desk::DeskCmd::Show(true))),
     div(act("view.zoom_in", "Zoom In", M::View, ctrl('='), "Zoom the timeline in. Ctrl+wheel zooms at the pointer", C::ZoomIn)),
     act("view.zoom_out", "Zoom Out", M::View, ctrl('-'), "Zoom the timeline out", C::ZoomOut),
     act("view.zoom_fit", "Zoom to Fit Song", M::View, key('f'), "Fit the whole song in the timeline", C::ZoomFit),
@@ -475,6 +479,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
+        id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
@@ -955,6 +960,7 @@ impl App {
             C::Export(c) => self.run_export(c),
             C::Plugin(c) => self.run_plugin(c),
             C::Surface(c) => self.run_surface(c),
+            C::Desk(c) => self.run_desk(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }
@@ -969,7 +975,7 @@ impl App {
         self.ensure_meters();
     }
 
-    fn show_tab(&mut self, tab: DockTab) {
+    pub fn show_tab(&mut self, tab: DockTab) {
         if self.show_dock && self.dock_tab == tab {
             self.show_dock = false;
         } else {

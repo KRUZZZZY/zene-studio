@@ -94,6 +94,8 @@ pub struct FProject {
     pub takes: std::collections::BTreeMap<String, (i64, bool)>,
     /// Audio clips armed for the next recording pass (`clip.set_record`).
     pub armed_clips: Vec<String>,
+    /// Sends, returns, groups and device tools (W3, `desk.rs`): journalled with the project.
+    pub desk: super::desk::FDesk,
     next: u64,
     next_ch: u64,
 }
@@ -131,7 +133,7 @@ impl FProject {
         format!("{prefix}-{n}")
     }
 
-    fn add_channel(&mut self, name: &str) -> String {
+    pub(super) fn add_channel(&mut self, name: &str) -> String {
         let id = format!("ch-{}", self.next_ch);
         self.next_ch += 1;
         self.channels.push(FChannel { id: id.clone(), name: name.into(), master: false, volume: 1.0, pan: 0.0, muted: false, soloed: false });
@@ -241,14 +243,17 @@ impl FProject {
         if let Some(r) = super::mixer::read(self, cmd, args) {
             return Some(r);
         }
+        if let Some(r) = super::desk::read(self, cmd, args) {
+            return Some(r);
+        }
         Some(Ok(match cmd {
             "project.get_state" => json!({"file": self.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), "modified": self.modified, "tempo": self.tempo, "track_count": self.tracks.len()}),
             "transport.loop_get" => self.loop_json(),
             "track.overview" | "track.list" => json!({"count": self.tracks.len(), "tracks": self.tracks.iter().enumerate().map(|(i, t)| self.track_json(t, i)).collect::<Vec<_>>()}),
             "mixer.get_state" => {
                 let ch: Vec<Value> = self.channels.iter().enumerate().map(|(i, c)| {
-                    let sends = if c.master { json!([]) } else { json!([{"to": "ch-0", "amount": 1.0}]) };
-                    json!({"id": c.id, "index": i, "name": c.name, "is_master": c.master, "is_bus": false, "volume": c.volume, "pan": c.pan, "muted": c.muted, "soloed": c.soloed, "sends": sends})
+                    let sends = super::desk::sends_json(self, &c.id);
+                    json!({"id": c.id, "index": i, "name": c.name, "is_master": c.master, "is_bus": super::desk::is_bus(self, &c.id), "volume": c.volume, "pan": c.pan, "muted": c.muted, "soloed": c.soloed, "sends": sends})
                 }).collect();
                 json!({"channels": ch, "count": ch.len()})
             }
@@ -300,6 +305,11 @@ impl FProject {
             if cmd != "arrangement.modes" {
                 self.modified = true;
             }
+            return Ok(Some(r));
+        }
+        if let Some(r) = super::desk::edit(self, cmd, a) {
+            let r = r?;
+            self.modified = true;
             return Ok(Some(r));
         }
         if let Some(r) = super::mixer::edit(self, cmd, a) {

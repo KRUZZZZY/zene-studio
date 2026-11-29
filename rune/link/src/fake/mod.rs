@@ -60,6 +60,10 @@ impl FakeConfig {
 #[cfg(unix)]
 pub mod clips;
 #[cfg(unix)]
+pub mod desk;
+#[cfg(unix)]
+pub mod devices;
+#[cfg(unix)]
 pub mod editors;
 #[cfg(unix)]
 pub mod library;
@@ -182,6 +186,8 @@ mod imp {
         editors: Mutex<super::editors::FEditors>,
         /// The catalogue, tasks, workflows and the command record (W1).
         surface: Mutex<super::surface::FSurface>,
+        /// The listen bus and other desk interface state (W3): never journalled.
+        desk_ui: Mutex<super::desk::FDeskUi>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -240,6 +246,7 @@ mod imp {
                 renders,
                 editors: Mutex::new(Default::default()),
                 surface: Mutex::new(Default::default()),
+                desk_ui: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -745,6 +752,9 @@ mod imp {
             return r;
         }
         let mut st = sh.state.lock().unwrap();
+        if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
+            return r;
+        }
         if let Some(r) = st.project.read(cmd, args) {
             return r;
         }

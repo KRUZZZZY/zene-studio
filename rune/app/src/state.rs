@@ -41,6 +41,10 @@ pub enum DockTab {
     History,
     Workflows,
     Cpu,
+    /// Sends, returns, sidechains, the routing matrix, solo/listen, snapshots, EQ, VCA groups (W3).
+    Routing,
+    /// Device presets, A/B, chain presets, modulators, controllers, latency, scan cache, racks (W3).
+    Devices,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +275,8 @@ pub struct App {
     pub plugins: crate::plugins::PluginUi,
     /// The generic command surface's form and the shell panels' fields (W1).
     pub surface_ui: crate::surface_ui::SurfaceUi,
+    /// The desk panels' typing and choices (W3).
+    pub desk: crate::desk::DeskUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -384,6 +390,7 @@ impl App {
             export: Default::default(),
             plugins: Default::default(),
             surface_ui: Default::default(),
+            desk: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

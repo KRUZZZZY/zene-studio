@@ -411,6 +411,32 @@ mod unix {
         assert!(text_of(&r, "workflows-empty").contains("No saved workflows"), "the project's library is its own");
     }
 
+    /// The generic form and the desk panels (W3) never disagree: a desk command sent from the form
+    /// refreshes the Routing panel's read of it.
+    #[test]
+    fn a_desk_command_from_the_form_refreshes_the_desk_panel() {
+        let mut r = rig();
+        let read = |r: &mut Rig, cmd: &str| r.rt.state.engine.desk().and_then(|d| d.get(cmd, &serde_json::json!({}))).and_then(|v| v["mode"].as_str().map(String::from));
+        r.run(Command::Desk(crate::desk::DeskCmd::Show(false)));
+        r.settle();
+        assert_eq!(read(&mut r, "mixer.solo_mode").as_deref(), Some("exclusive"));
+        assert_eq!(read(&mut r, "mixer.listen_mode").as_deref(), Some("afl"));
+        // A journalled command (its project_changed event rereads the panel) and an interface-state one
+        // the engine announces with no event (the form's answer rereads it).
+        pick(&mut r, "mixer.listen_mode");
+        set(&mut r, "mode", "pfl");
+        assert!(matches!(send(&mut r).unwrap().state, RunState::Done(_)));
+        r.run(Command::Desk(crate::desk::DeskCmd::Show(false)));
+        r.settle();
+        assert_eq!(read(&mut r, "mixer.listen_mode").as_deref(), Some("pfl"), "reread with no event: the form's answer");
+        pick(&mut r, "mixer.solo_mode");
+        set(&mut r, "mode", "additive");
+        assert!(matches!(send(&mut r).unwrap().state, RunState::Done(_)));
+        r.run(Command::Desk(crate::desk::DeskCmd::Show(false)));
+        r.settle();
+        assert_eq!(read(&mut r, "mixer.solo_mode").as_deref(), Some("additive"), "the panel reread what the form changed");
+    }
+
     #[test]
     fn the_shell_panels_name_every_control_and_reach_the_window_menu() {
         let mut r = rig();

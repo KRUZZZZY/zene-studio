@@ -958,6 +958,70 @@ shortcuts, and every dedicated editor of other areas (the form reaches their com
 snapshots made with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on a sandboxed engine: the
 Commands panel after `track.add` from its form, the Workflows panel after `workflow.save` from the form, the Undo
 history after two tempo edits.
+## Routing and Devices panels (wave 1, W3)
+
+Two dock tabs (View > Routing, View > Devices; palette and script lines `desk.show routing|devices`) carry
+the mixer and device workflows beyond the strips. `app/src/desk.rs` (types, rules), `desk_edit.rs` (typed
+fields), `desk_ui.rs` (Routing), `devices_ui.rs` (Devices), `zene_desk.rs` (engine side), fake engine
+`link/src/fake/desk.rs` and `devices.rs`; tests `app/src/desk_tests.rs` (6 against the fake engine) and
+`app/src/real_desk_tests.rs` (1 real-engine test).
+
+- **Routing** (view chooser: Channel, Matrix, VCA groups): the selected channel's sends from
+  `routing.matrix` (the master route included) with level steps (1 dB) and typed dB, pre/post, on/off,
+  pan (typed only: no engine read reports a send's pan), remove and per-send meters (`mixer.send_meters`,
+  every 200 ms while shown); add a send to any channel (`mixer.send_to`, the engine's default amount 1.0);
+  a new return (`mixer.create_return`); sidechains from `pdc.report` with the tap point chosen from the
+  engine's schema (`mixer.sidechain_to`, `mixer.route_remove {sidechain}`); the routing matrix (a cell adds
+  or removes a send); solo mode, pan law and the listen bus (AFL/PFL, per channel, clear: interface state,
+  no undo step); clear clip lights; mixer snapshots (store, recall all or levels only, remove); the channel
+  EQ (steps and typed values, refused outside the documented range); VCA groups (create, rename, fader in
+  dB, mute, solo, assign/unassign the selected channel, delete).
+- **Devices** (Device, Control): for the device whose parameters are open in the inspector, presets
+  (list, load, save, delete), A/B (store A/B, toggle; the slot heard is the engine's `plugin.ab get`),
+  delta, replace with a catalogue effect, copy to another channel; the chain's presets (save, apply,
+  delete), copy chain, bypass all / all on, clean; modulators (new LFO, rate halve/double/typed, shape
+  from the schema, routes with depth, unbind, a Bind row over the open device's parameters, remove);
+  MIDI controller mappings (list, soft takeover) and templates (save, apply, delete); MIDI learn (the
+  engine's refusal is shown); the PDC report and a channel's manual delay (`pdc.set_offset`); the plug-in
+  scan cache (records, last scan, quarantine add by path and release, background rescan and status); the
+  selected channel's rack (parallel chains, chain routing, macros add/set/remove).
+
+Rules: every value shown is the engine's answer to a read made only while its tab is shown (none when
+hidden: tested); any `project_changed` event and any answered act make the shown reads stale and they are
+asked again (at most 8 in flight; old answers stay until new ones land). Acts are sent the frame they are
+made, never waited for; a refusal is said in the engine's words. Enumerations come from one
+`control.commands_list` per connection, read when a panel is first shown. Undo is the engine's: each act is
+one engine step (measured), named in the journal by the panel (`Journal::sent_other`), undone one engine
+step at a time; listen, delta, scan start/cancel and MIDI learn make no step. No optimistic display here:
+the panel says what is being sent until the engine answers.
+
+Measured on the real engine (`real_desk_tests.rs`, 2026-11-29, `0.4.0-alpha.8823+a400ea3`, Dummy device;
+evidence `$ZENE_ENGINE_EVIDENCE/real-desk/metrics.json`): 24 steps, each panel read compared with the same
+read made afresh on a second connection, 0 differences; add send = one engine step; one Undo = one engine
+step back; listen and delta changed the undo depth by 0; the typed send pan reached the engine (checked
+through a snapshot's contents, the only read that reports it); a loop refused with the engine's sentence;
+606 desk requests over the whole run (rereads after each act). Reference snapshots (real engine, a fixture
+with sends, a return, a sidechain, a VCA group, a snapshot, a modulator and a rack macro): Routing Channel,
+Matrix and VCA groups, Devices Device and Control, made with `--commands ... --settle-ms 8000 --snap`.
+
+Engine gaps found here (reproductions in the W3 scratch probes): no read reports a send's pan
+(`mixer.get_state` and `routing.matrix` leave it out; only `mixer.snapshot_list {name}` has it);
+`mixer.get_state` lists sends without their on/off switch (only `routing.matrix` has it);
+`mixer.channel_eq` clamps out-of-range bands to +-18 dB silently instead of refusing (Rune refuses before
+sending); `controller.surface_state` reports `control: ""` for a mapped instrument parameter whose map
+reply named it (`A>>Osc 1 volume`); `midi.learn_toggle` is refused in serve mode (a GUI mode); there is no
+command that changes a track's instrument (`plugin.replace` refuses `inst`); there is no read of a device's
+delta switch (Rune shows what it last asked).
+
+Not built here: post-fader inserts, phase scope, route many, mixer view options and zones, unmute all /
+clear solos, the console section, strip settings (`mixer.set_strip`), surround and hardware inserts, rack
+zones, layers, wiring, chain canvas and XY pad, VCA nesting/links/phase lock and edit groups, modulator
+formulas/steps/per-voice/triggers, `controller.map` (needs automation parameter ids) and unmap, hosting
+mode, instrument choose/replace and the instrument window's MIDI in/out (`track.midi_out` is not driven:
+its port list is the machine's ALSA sequencer, and the tests touch no MIDI), loudness meters and peak hold
+options. The matrix clips horizontally when there are many channels. `MIN_TESTS` is 107 on this branch.
+
+**Terra human-use review (W3): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
 
 ## Hosted CI
 

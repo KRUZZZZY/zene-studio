@@ -54,6 +54,8 @@ pub struct SurfaceLink {
     running: Vec<(u64, mpsc::Receiver<Outcome>)>,
     next_seq: u64,
     jumped: bool,
+    /// Runs answered since the last `take_answered` (other panels' reads may now be stale).
+    answered: Vec<String>,
     messages: Vec<String>,
     /// Requests sent on the commands connection (measurements).
     pub requests: u64,
@@ -194,6 +196,9 @@ impl SurfaceLink {
             run.state = state;
             run.took_ms = ms;
             let ok = matches!(run.state, RunState::Done(_));
+            if ok {
+                self.answered.push(run.cmd.clone());
+            }
             if ok && run.mutating {
                 store.reconcile_command(&run.cmd, &run.args);
             }
@@ -264,6 +269,11 @@ impl SurfaceLink {
     /// A history jump finished: the UI's own history steps no longer match the engine's (once).
     pub fn take_jumped(&mut self) -> bool {
         std::mem::take(&mut self.jumped)
+    }
+    /// The commands of runs the engine accepted since the last call: panels with reads of their own
+    /// (the desk) reread, since a generic command may change what they show without any event.
+    pub fn take_answered(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.answered)
     }
     pub fn take_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.messages)

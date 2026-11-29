@@ -1669,8 +1669,233 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"exclusive",
+"additive"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The solo mode: 'mode' exclusive (soloing a channel unsolos the others - the default) or additive (each solo adds to the ones already on). Left out, it reads the mode. A preference in the config file, not the project; the change is one undo step.",
+"group": "mixer",
+"id": "mixer.solo_mode",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"pan_law": {
+"enum": [
+"balance",
+"constant_power",
+"compromise",
+"linear"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The project's pan law: balance (the default - a centred signal is not cut), constant_power (-3 dB at the centre), compromise (-4.5 dB) or linear (-6 dB); every channel's balance pan uses it. Saved with the project. With no arguments it reports it. One undo step.",
+"group": "mixer",
+"id": "mixer.options",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clear": {
+"type": "boolean"
+},
+"mode": {
+"enum": [
+"afl",
+"pfl"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The listen bus: 'mode' afl (after the fader, the default) or pfl (before it); 'clear' takes every channel off. Answers the mode and the channels listening.",
+"group": "mixer",
+"id": "mixer.listen_mode",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"type": "number"
+},
+"channel": {
+"type": "string"
+},
+"tap_point": {
+"enum": [
+"post_fader",
+"pre_fx",
+"pre_fader",
+"post_fader_no_gain"
+],
+"type": "string"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"to"
+],
+"type": "object"
+},
+"description": "Create or adjust a SIDECHAIN send: the sender's signal is tapped at the given point and delivered to the receiver's sidechain input instead of being mixed into its output. tap_point is one of post_fader, pre_fx, pre_fader, post_fader_no_gain. Reversible: one undo step.",
+"group": "mixer",
+"id": "mixer.sidechain_to",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"type": "number"
+},
+"created": {
+"type": "boolean"
+},
+"deferred": {
+"type": "boolean"
+},
+"from": {
+"type": "string"
+},
+"sidechain": {
+"type": "object"
+},
+"tap_point": {
+"type": "string"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"attack": {
+"type": "number"
+},
+"modulator": {
+"type": "string"
+},
+"phase": {
+"type": "number"
+},
+"rate": {
+"type": "number"
+},
+"shape": {
+"enum": [
+"sine",
+"triangle",
+"square",
+"saw",
+"random",
+"smooth_random",
+"steps",
+"envelope",
+"formula"
+],
+"type": "string"
+},
+"steps": {
+"type": "array"
+},
+"unipolar": {
+"type": "boolean"
+}
+},
+"required": [
+"modulator"
+],
+"type": "object"
+},
+"description": "Set a modulator's LFO. 'rate' is in Hz and 'phase' is 0..1 where in its cycle the modulator starts; 'shape' is one of sine/triangle/square/saw/random/smooth_random/steps/envelope ('steps' gives the step values, -1..1, one a cycle; 'attack' the envelope's rising share of a cycle) and 'unipolar' makes",
+"group": "modulator",
+"id": "modulator.rate_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"driving": {
+"type": "integer"
+},
+"engine_active": {
+"type": "boolean"
+},
+"max_modulators": {
+"type": "integer"
+},
+"max_targets_per_modulator": {
+"type": "integer"
+},
+"modulator": {
+"type": "string"
+},
+"modulator_count": {
+"type": "integer"
+},
+"modulators": {
+"type": "array"
+},
+"removed": {
+"type": "object"
+},
+"source": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 39,
+"count": 44,
 "proto": 1
 }

@@ -177,7 +177,7 @@ fn shown_focusable(rt: &Runtime<App>) -> Vec<String> {
 
 #[test]
 fn tab_reaches_every_control_with_visible_focus_and_no_trap() {
-    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record] {
+    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices] {
         let mut rt = demo((1366.0, 768.0), 1.0);
         dock(&mut rt, tab);
         let forward = tab_cycle(&mut rt, false, 600);
@@ -303,6 +303,8 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         ("mixer", Command::ShowMixer),
         ("piano roll", Command::OpenPianoRoll(midi)),
         ("record", Command::ShowRecord),
+        ("routing", Command::Desk(crate::desk::DeskCmd::Show(false))),
+        ("devices", Command::Desk(crate::desk::DeskCmd::Show(true))),
         ("palette", Command::OpenPalette),
         ("file menu", Command::OpenMenu(MenuId::File)),
         ("edit menu", Command::OpenMenu(MenuId::Edit)),
@@ -317,7 +319,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 3, "{tabs:?}");
+    assert_eq!(tabs.len(), 5, "{tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");
@@ -333,8 +335,8 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
 #[test]
 fn scaling_keeps_controls_inside_the_minimum_window_without_overlap() {
     let chrome = ["menu-file", "menu-help", "play", "rewind", "tempo", "loop", "metronome", "snap", "snap-menu", "undo", "redo", "search-commands",
-        "browser-search", "tab-mixer", "tab-piano-roll", "tab-record", "dock-hide", "engine-status"];
-    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record] {
+        "browser-search", "tab-mixer", "tab-piano-roll", "tab-record", "tab-routing", "tab-devices", "dock-hide", "engine-status"];
+    for tab in [DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices] {
         let mut at_one: Option<Vec<(String, [f32; 4])>> = None;
         for scale in [1.0f32, 1.5, 2.0] {
             let mut rt = demo(MIN, scale);

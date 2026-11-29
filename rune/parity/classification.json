@@ -72,6 +72,37 @@
   ],
   "transport": [
    "test:real_engine_transport_loop_meters_and_offline_render"
+  ],
+  "vca": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+  ],
+  "routing": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows"
+  ],
+  "chain": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:device_presets_ab_delta_replace_copy_and_chain_presets"
+  ],
+  "rack": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:modulators_controllers_latency_scan_cache_and_racks"
+  ],
+  "modulator": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:modulators_controllers_latency_scan_cache_and_racks"
+  ],
+  "controller": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:modulators_controllers_latency_scan_cache_and_racks"
+  ],
+  "pdc": [
+   "test:real_engine_desk_routing_groups_and_device_tools",
+   "test:modulators_controllers_latency_scan_cache_and_racks"
+  ],
+  "midi": [
+   "test:modulators_controllers_latency_scan_cache_and_racks"
   ]
  },
  "command_overrides": {
@@ -200,6 +231,10 @@
     "test:workflows_record_run_resume_and_remove",
     "test:real_engine_generic_edits_tasks_history_and_workflows"
    ]
+  },
+  "midi.learn_toggle": {
+   "status": "blocked",
+   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools)"
   }
  },
  "rows": [
@@ -448,9 +483,12 @@
     "modulator",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "the Modulators view: add LFO, remove, shape (the engine's enumeration) and rate, the routes with depth, unbind, and a Bind row over the open channel device's parameters"
   },
   {
    "kind": "qt_workflow",
@@ -593,9 +631,12 @@
    "groups": [
     "controller"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "mapping templates listed, saved, applied, deleted"
   },
   {
    "kind": "qt_workflow",
@@ -606,9 +647,8 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine refuses midi.learn_toggle in serve mode (a GUI mode); Rune's MIDI learn button shows the refusal (W3)"
   },
   {
    "kind": "qt_workflow",
@@ -1521,9 +1561,13 @@
    "groups": [
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel and routing are built (test:real_engine_mixer_effects_routing_and_offline_renders); sends and returns are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine",
+    "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "faders, pan, mute, solo, meters with held peak and clip light, add/rename/remove channel, routing; sends with level, pre/post, on/off, pan (set only: no engine read reports it), remove and per-send meters in the Routing panel"
   },
   {
    "kind": "qt_workflow",
@@ -1538,7 +1582,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "sends, sidechains (tap point from the engine's schema), returns are built (Routing panel, real_engine_desk_routing_groups_and_device_tools); post-fader inserts, the phase scope and route-many (mixer.send_many) are not"
   },
   {
    "kind": "qt_workflow",
@@ -1553,7 +1597,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "rack parallel chains (add, route/select) and macros (add, set, remove) are built in the Devices panel; zones, wiring, the chain canvas and the XY pad are not"
   },
   {
    "kind": "qt_workflow",
@@ -1579,7 +1623,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "solo mode and the listen bus (AFL/PFL, per channel, clear) are built; unmute all, clear solos and the console section are not"
   },
   {
    "kind": "qt_workflow",
@@ -1616,9 +1660,12 @@
    "groups": [
     "vca"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "groups with fader (steps and typed dB), mute, solo, rename, members assigned/unassigned, delete; nesting, links, phase lock and the edit set (vca.edit_*) are not built"
   },
   {
    "kind": "qt_workflow",
@@ -1630,9 +1677,12 @@
     "routing",
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "routing.matrix as a grid; a cell adds a send or removes one; levels are edited in the channel's sends (wide matrices clip horizontally)"
   },
   {
    "kind": "qt_workflow",
@@ -1745,7 +1795,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "presets, replace, A/B, delta, copy, chain presets, copy chain, bypass all and clean are built (Devices panel, device_presets_ab_delta_replace_copy_and_chain_presets); the hosting mode (oop) is not"
   },
   {
    "kind": "qt_workflow",
@@ -2306,9 +2356,12 @@
    "groups": [
     "modulator"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "as edit-modulators; formulas, steps, per-voice and note triggers are not built"
   },
   {
    "kind": "qt_workflow",
@@ -2452,9 +2505,13 @@
     "mixer",
     "port"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "channels unbounded as in the engine; sends and sidechain are not built"
+   "status": "equivalent",
+   "evidence": [
+    "test:sends_are_added_levelled_switched_panned_and_removed_from_the_panel_and_undone_in_the_engine",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "channels unbounded as in the engine; sends, returns and sidechain sends are built in the Routing panel; the port model is engine-level"
   },
   {
    "kind": "advertised",
@@ -2679,9 +2736,12 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_desk_routing_groups_and_device_tools"
+   ],
+   "note": "the scan cache's records and last scan, the quarantine list (add by path, release), background rescan and its status in the Devices panel"
   },
   {
    "kind": "advertised",
@@ -2716,9 +2776,8 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "midi.learn_toggle is refused by the serve-mode engine (GUI mode only); controller.map without learn needs automation parameter ids, not built in the UI (W3)"
   },
   {
    "kind": "advertised",
@@ -2777,7 +2836,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "VCA strips and rack chains/macros are built (Routing and Devices panels); rack zones, the Rack submenu's canvas and XY pad, and VCA edit groups are not"
   },
   {
    "kind": "advertised",
@@ -3007,7 +3066,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "modulator depth and rate are built; automation ramps and per-sample modulation switches are not"
   },
   {
    "kind": "advertised",
@@ -3102,7 +3161,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "VCA, chain presets and the PDC report/manual delay are built; the PDC tooltip and hosting mode are not"
   },
   {
    "kind": "advertised",
@@ -3116,7 +3175,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Modulators are built (Devices panel); Session Tuning and the Tempo Map are not"
   },
   {
    "kind": "advertised",
@@ -3142,7 +3201,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "mapping templates and the plug-in quarantine are built; MIDI Clock, controller reconnect and crash reports are not"
   },
   {
    "kind": "advertised",

@@ -23,6 +23,8 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Mixer => Command::ShowMixer,
             DockTab::PianoRoll => Command::ShowPianoRoll,
             DockTab::Record => Command::ShowRecord,
+            DockTab::Routing => Command::Desk(crate::desk::DeskCmd::Show(false)),
+            DockTab::Devices => Command::Desk(crate::desk::DeskCmd::Show(true)),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -33,6 +35,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             None => label("No clip open", T_SMALL, t.text_faint),
         },
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
+        DockTab::Routing | DockTab::Devices => label(crate::desk_ui::side_text(s), T_SMALL, t.text_dim).key("desk-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -40,7 +43,9 @@ pub fn view(s: &App, t: &Theme) -> El {
     let mut list = row().key("dock-tabs").role("tablist").label("Dock").focus_group().center_y().h(TABS_H)
         .child(tab("Mixer", &icons::SLIDERS_VERTICAL, DockTab::Mixer, "tab-mixer"))
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
-        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"));
+        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
+        .child(tab("Routing", &icons::SLIDERS_HORIZONTAL, DockTab::Routing, "tab-routing"))
+        .child(tab("Devices", &icons::PIANO, DockTab::Devices, "tab-devices"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
@@ -62,6 +67,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::History => crate::shell_ui::history_view(s, t),
         DockTab::Workflows => crate::shell_ui::workflows_view(s, t),
         DockTab::Cpu => crate::shell_ui::cpu_view(s, t),
+        DockTab::Routing => crate::desk_ui::view(s, t),
+        DockTab::Devices => crate::devices_ui::view(s, t),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }

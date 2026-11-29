@@ -167,6 +167,8 @@ pub struct ZeneEngine {
     pub editors: crate::zene_plugins::EditorLink,
     /// The generic command surface and the shell panels' reads (W1).
     pub surface: crate::zene_surface::SurfaceLink,
+    /// The desk panels' reads and acts: sends, routing, VCA, devices, modulators (wave 1, W3).
+    pub desk: crate::zene_desk::DeskLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -241,6 +243,7 @@ impl ZeneEngine {
             render: Default::default(),
             editors: Default::default(),
             surface: Default::default(),
+            desk: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -299,6 +302,7 @@ impl ZeneEngine {
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
             self.surface.connected();
+            self.desk.on_new_connection();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -321,6 +325,7 @@ impl ZeneEngine {
         for ev in &evs {
             self.journal.on_event(ev, &self.history);
             self.editors.on_event(ev);
+            self.desk.on_event(ev);
         }
         self.record.on_events(&evs);
         for (id, r) in self.store.take_journal_results() {
@@ -388,6 +393,11 @@ impl ZeneEngine {
                 self.history_reset = true;
             }
             self.messages.extend(self.surface.take_messages());
+            // A command from the generic form may change what the desk panels read (W1+W3): one rule,
+            // the desk's own (`DeskLink::invalidate`, as for a project_changed event).
+            if !self.surface.take_answered().is_empty() {
+                self.desk.invalidate();
+            }
         }
         self.journal.pump(&conn);
         self.messages.extend(self.files.take_messages());
@@ -400,6 +410,25 @@ impl ZeneEngine {
             self.pump_plugins(&conn);
         }
         self.messages.extend(self.editors.take_messages());
+        if !self.awaiting_load {
+            self.desk.pump(&conn, self.conn_gen);
+            // The desk's enumerations come from the one catalogue the command surface reads (W1+W3).
+            if self.desk.wants_schema() {
+                let _ = self.surface.ask(crate::surface::SurfaceAsk::Catalog, |_| false);
+                match &self.surface.view.catalog {
+                    crate::surface::CatalogState::Ready(c) => self.desk.give_schema(Some(c)),
+                    crate::surface::CatalogState::Failed(_) => self.desk.give_schema(None),
+                    _ => {}
+                }
+            }
+            for (id, cmd, label) in self.desk.take_steps() {
+                self.journal.sent_other(id, &cmd, &label);
+            }
+        }
+        for id in self.desk.take_refused() {
+            self.journal.unname(id);
+        }
+        self.messages.extend(self.desk.take_messages());
         self.pump_record(&conn);
         self.publish(ui, deferred);
         self.build_mixer();
@@ -532,6 +561,10 @@ impl ZeneEngine {
         if self.editors.on_completion(&c, self.session.connection()) {
             return;
         }
+        if self.desk.on_completion(&c) {
+            self.journal.touch();
+            return;
+        }
         if let Some(m) = self.audition.on_completion(&c) {
             self.messages.push(m);
             return;
@@ -621,7 +654,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading() || self.surface.busy()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading() || self.surface.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1146,6 +1179,21 @@ impl Engine for ZeneEngine {
         };
         self.surface.ask(ask, |_| m)
     }
+    fn desk(&self) -> Option<&crate::desk::DeskView> {
+        Some(self.desk.view())
+    }
+
+    fn desk_want(&mut self, reads: &[(String, serde_json::Value)]) {
+        self.desk.want(reads);
+    }
+
+    fn desk_act(&mut self, cmd: &str, args: &serde_json::Value, label: &str) -> Result<(), String> {
+        if self.session.connection().is_none() {
+            return Err("the engine is not connected".into());
+        }
+        self.desk.act(cmd, args, label)
+    }
+
     fn restart(&mut self) {
         self.session.restart();
     }
