@@ -51,6 +51,8 @@ not do. The behaviour outside the disputed expectation is correct and is left un
 | `build-2.log` | `cmake --build <worktree>/build --target HybridTrackInstrumentRoleTest -- -j4` | 0 |
 | `test-2.log` | `cd <worktree>/build/tests && ctest -R 'HybridTrackInstrumentRoleTest' --output-on-failure` -> `1/1 Test #336: HybridTrackInstrumentRoleTest ... Passed` | 0 |
 | `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> all eight rows PASS, `RESULT: PASS` | 0 |
+| `feature-check-2.log` | the same gate command after this report was committed (`1 changed files`), all eight rows PASS, `RESULT: PASS` | 0 |
+| `submit-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-neutral-row-actions-menu-assigns-34b5e30a245f` -> five rows PASS, five ASK items (answered below), `RESULT: PASS - submit` | 0 |
 
 Both shipped tests pass on this branch as it stands, which is the behavioural half of the verdict: the product does
 what the manual, the feature record and the tests say it does.
