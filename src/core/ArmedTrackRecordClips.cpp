@@ -51,10 +51,12 @@ bool holdsRecordClip(const Track& track)
 	});
 }
 
-//! An armed sample track with no clip of its own armed: the track the take has nowhere to land on yet.
+//! An armed, unfrozen sample track with no clip of its own armed: the track the take has nowhere to land on yet.
+//! A frozen track plays its freeze take, not its clips, so a clip there would record a take nobody hears.
 bool needsRecordClip(const Track& track)
 {
-	return track.type() == Track::Type::Sample && control::trackRecordArmed(&track) && !holdsRecordClip(track);
+	return track.type() == Track::Type::Sample && !track.isFrozen() && control::trackRecordArmed(&track)
+		&& !holdsRecordClip(track);
 }
 
 //! Make the clip at @a start on @a track and arm it to record the input channel the track's route selected.

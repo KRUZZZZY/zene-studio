@@ -27,14 +27,32 @@ Round 2 (the review points):
    scratch owned by the take's `PendingRecordTake`. The scratch is allocated in the constructor on the main thread and freed by the
    main-thread reaper, so the audio thread allocates and frees nothing new. A clip nobody gave a channel (`clip.set_record`, the
    Record menu) keeps `-1` and records the stereo bus exactly as before.
-2. **Frozen track.** `SampleTrack::play` returned before scheduling when the frozen take silences the source, so a record clip never
-   started. It now keeps scheduling clips that are armed to record (`recordClipsOnly`, `holdsRecordClip`) and still skips the
-   source clips; a frozen track with no armed clip returns exactly as before.
+2. **Frozen track.** (Round 2 made `SampleTrack::play` schedule record clips inside a frozen span; round 3 reverted that, see below.)
 3. **One undo step.** `prepareRecordClips` collects the tracks first, takes ONE multi-object checkpoint
    (`ProjectJournal::addJournalCheckPoint(QVector<JournallingObject*>)`) before any clip exists, and holds each track's journalling off
    while its clip is armed (the arm would add another checkpoint).
 
-No control command added, no command description changed.
+No control command added.
+
+## Round 3 (review: frozen tracks, proof of the take)
+
+A frozen track plays its freeze take and silences its own clips (`SampleTrack::play`, the `frozenTakeSilencesSource` early return),
+so a take recorded into one of its clips could never be heard. Instead of changing frozen playback, a frozen track and a record arm
+now exclude each other, the same pattern `clip.consolidate` uses (`src/core/ControlCommandsConsolidate.cpp:216`):
+
+- `src/tracks/SampleTrack.cpp`: the round-2 `holdsRecordClip`/`recordClipsOnly` hunk is reverted; the file is identical to the base
+  (`34b5e30a24`) and its `tests/upstream-modifications.txt` line is removed.
+- `src/core/ControlCommandsArrangementState.cpp` `setArm`: `armed: true` on a frozen track is `Refused`, "<id> is frozen: a take
+  recorded into it would not play; freeze.unfreeze first". `track.set_arm_many` (through `armEach` -> `setArm`) and the GUI arm button
+  (`src/gui/tracks/TrackOperationsWidget.cpp:139-141`, invokes `track.set_arm`) go through it. Disarming a frozen track still works.
+  The `track.set_arm` description says so (and the offline copy in `tools/mcp-zene-control/zene_control/commands_snapshot.json`
+  carries the same text; the snapshot check compares ids, so this only keeps the offline help honest).
+- `src/core/ArmedTrackRecordClips.cpp` `needsRecordClip`: also `!track.isFrozen()`, so a frozen row whose route was armed by number
+  (`record.arm_track`, which binds no track) gets no clip.
+- `src/core/ControlCommandsFreeze.cpp` `freezeRange` (freeze.track / freeze.region) and `src/core/ControlCommandsFreezeBatch.cpp`
+  `collectTracks` (freeze.tracks) refuse a track while `control::trackRecordArmed(track)`: "... armed to record ... disarm it first".
+  The check sits before any render, so a refusal writes nothing.
+
 
 ## Regression test
 
@@ -43,62 +61,84 @@ It drives KNOWN input - input channel c carries the constant (c+1)/64 on the wid
 through `Song::playAndRecord()`, one `renderNextPeriod()` per period, `Song::stop()`, `SampleRecordHandle::pumpTakes()`, then reads the
 finished take out of the clip:
 
-- `eachArmedTrackRecordsItsSelectedInputChannel`: two tracks armed on channels 1 and 5 (5 is beyond the stereo pair); each clip's
-  every frame equals its channel's constant; the clip is disarmed, unmuted, has a non-empty window and a length (the state playback
-  reads).
-- `aFrozenTrackStillRecordsItsTake`: a whole-track freeze, armed on channel 3; the clip holds channel 3's take.
+- `eachArmedTrackRecordsItsSelectedInputChannel`: two tracks armed on channels 1 and 5 (5 is beyond the stereo pair); every frame of
+  each clip's take equals its channel's constant; the clip is disarmed, unmuted, has a non-empty window and a length.
+- `theRecordedTakePlaysBack` (round 3): record on channel 2, disarm, `Song::playSong()` from 0 and render 6 periods with silent input
+  through `AudioEngine::renderNextPeriod()` (returns the master period, `include/AudioEngine.h:591`); the master peak must be at least
+  half the take's level (a lower bound, because the track's volume/pan gain is not asserted exactly).
+- `armingAFrozenTrackIsRefused` (round 3): a frozen track's `track.set_arm` and `track.set_arm_many` are `Refused`, the track is not
+  armed, and a record pass leaves it with no clip.
+- `aFrozenRowArmedByRouteNumberGetsNoClip` (round 3): a frozen track whose route is armed by `record.arm_track` (the row shows armed)
+  gets no clip from a record pass.
+- `freezingAnArmedTrackIsRefused` (round 3): two tracks with a real tone clip, armed; `freeze.track` and `freeze.tracks` are `Refused`
+  naming the arm, neither track is frozen; after disarming, the same `freeze.track` succeeds and the track is frozen (positive control:
+  the refusal was the arm). The freeze renders through a child `<binary> render ... -o <out>`; the test's own `main()` answers that
+  child with a tone file, the same seam `BounceInPlaceTest` uses.
 - `oneUndoTakesBackTheWholePass`: two armed tracks, one `ProjectJournal::undo()` leaves both without a clip.
 - `anUnarmedTrackIsLeftAlone`, `aClipTheUserArmedKeepsTheTake` (no second clip; the user's clip gets the take).
 
 Deterministic: one render per period, no sleeps or timeouts; `pumpTakes()` joins each take's drain thread. Not driven: a real
 capture device (the Dummy device delivers none); the wide stage is fed by `pushInputFramesWide`, the engine's own seam.
-Playback of the take itself is covered by reading the state `SampleTrack::play` uses, not by rendering audio.
-Frozen playback note: on a frozen track the new clip is silenced like every source clip until the track is unfrozen.
 
-## Commands (copied from my logs, `...r2/logs`)
+## Commands, round 3 (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-arm-a-track-and-record-audio-int-34b5e30a245f.r3/logs`)
 
-- GREEN: `cmake --build build --target ArmedTrackRecordClipTest -j4` EXIT=0 (`build-green-1.log`);
-  `cd build/tests && ctest -R ArmedTrackRecordClipTest -V --output-on-failure` EXIT=0, 7/7 (`test-green-1.log`)
-- 4b: `git diff -- <the 8 product files> > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0; build EXIT=0 (`build-red-2.log`);
-  `ctest -R ArmedTrackRecordClipTest -V --output-on-failure` EXIT=8 (`test-red-2.log`): 3 of 7 fail -
-  `eachArmedTrackRecordsItsSelectedInputChannel` "holdsTakeOf(onlyClipOf(nearTrack), levelOf(1)) returned FALSE" (`:193`),
-  `aFrozenTrackStillRecordsItsTake` "the frozen track recorded no take in its clip" (`:213`),
-  `oneUndoTakesBackTheWholePass` "Actual (first clips) 1, Expected 0" (`:231`).
-  (This reverses the round-2 product delta, i.e. round-1 behaviour; the test builds on it and fails on behaviour, the three review points.)
-  `git apply logs/fix.patch` EXIT=0; GREEN again: build EXIT=0 (`build-green-2b.log`), ctest EXIT=0, 7/7 (`test-green-2b.log`)
-- Family (rebuilt with the fix): `cmake --build build --target zene ArmedTrackRecordClipTest ControlArmReversibilityTest UndoHonestyTest ControlTrackRouteNoSongTest RecordingRealtimeTest RecordingLatencyTest SampleClipRecordTeardownTest RecordToolsTest FreezeRegionRepairTest FrozenTakeHandoffTest FrozenTakeRoundTwoTest TakeLaneTest SamplerTakeTest MidiTakeRecordTest ControlRecordingRoutesTest RecordingInputPathTest -j4` EXIT=0
-  (`build-family-2.log`); `cd build/tests && ctest -R "<those 16 tests>" --output-on-failure` EXIT=0, 16/16 passed (`test-family-2.log`)
-- Gates: `python3 .../feature_check.py <worktree>` EXIT=0, RESULT: PASS, all eight rows (`gates-1.log`)
+`fix.patch` = `git diff 34b5e30a24 -- <all product files of rounds 1-3>`; `fix-r3-only.patch` = `git diff HEAD -- src/core/ArmedTrackRecordClips.cpp
+src/core/ControlCommandsArrangementState.cpp src/core/ControlCommandsFreeze.cpp src/core/ControlCommandsFreezeBatch.cpp` (round 3 only).
 
+- GREEN: `cmake --build build --target zene ArmedTrackRecordClipTest -j4` EXIT=0 (`build-r3-2.log`); `./ArmedTrackRecordClipTest` EXIT=0,
+  10 passed 0 failed (`test-r3-2-functions.log`).
+- RED, round 3 only: `git apply -R logs/fix-r3-only.patch` EXIT=0; build EXIT=0 (`build-red-r3-only.log`); `./ArmedTrackRecordClipTest`
+  EXIT=3 (`test-red-r3-only-functions.log`): `armingAFrozenTrackIsRefused` "'!armed.ok' returned FALSE (a frozen track accepted its arm)",
+  `aFrozenRowArmedByRouteNumberGetsNoClip` "clipCountOf(id) Actual 1", `freezingAnArmedTrackIsRefused` "'!one.ok' returned FALSE
+  (freeze.track froze an armed track)". `git apply logs/fix-r3-only.patch` EXIT=0; build EXIT=0 (`build-green-r3-only.log`);
+  `ctest -R ArmedTrackRecordClipTest --output-on-failure` EXIT=0 (`test-green-r3-only.log`).
+FULLRED_PLACEHOLDER
+- Family: `ctest -N -R 'Freeze|Arm|SampleRecord|RecordTools|Bounce|SampleTrack|TakeLane|ProjectJournal'` EXIT=0, 24 tests
+  (`ctest-list-r3.log`); `cmake --build build --target zene <the 19 that are build targets> -j4` EXIT=0 (`build-r3-family.log`);
+  `ctest -R '<same regex>' --output-on-failure -j4` EXIT=8 (`test-r3-family.log`): 21 passed, 2 skipped (`ControlFreezeTracksTranscript`,
+  `ControlBusFreezeTranscript`, exit 77: no loadable instrument), 1 failed: `ControlFreezeCommandsTranscript`, which also stops at
+  "no audible instrument in this build" before sending any freeze or arm command (its transcript ends at `plugin.list`) and exits 77,
+  but its registration (`tests/CMakeLists.txt:7809-7812`) lacks the `SKIP_RETURN_CODE 77` its siblings carry - environmental, not this
+  change (see Other findings). Including `BatchFreezeTest`, `FreezeRegionRepairTest`, `BounceInPlaceTest`, `ControlArmReversibilityTest`,
+  `RenderQueueFreezeRefusalTest`, `RecordToolsTest`, `TakeLaneTest` passed.
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` EXIT=0, `RESULT: PASS`, all eight rows PASS
+  (`gates-r3.log`).
 ## Self-check
 
-- **Red without the fix, green with it:** see 4b above: RED ctest EXIT=8 with the round-2 product delta reversed (test builds, fails on
-  three behaviour assertions); GREEN ctest EXIT=0 (7/7) with it applied. The test uses only code that existed before round 2.
-- **Deterministic:** known constants per input channel, one render per period, stop, `pumpTakes()` (joins the drain thread); no sleeps,
-  `qWait` or timeouts. Per-test `QTemporaryDir` working directory, `disarmAll()` and `clearProject()` in `cleanup()`.
-- **Fix at the cause and complete:** the clip's input (`SampleRecordHandle`), the frozen scheduling (`SampleTrack::play`) and the undo
-  grouping (`prepareRecordClips`) were each changed where they happen. Siblings: `clip.set_record`/the Record menu (channel -1, unchanged
-  stereo-bus behaviour - `RecordingRealtimeTest`, `RecordingLatencyTest` pass), `track.set_arm`/`set_arm_many`/`record.arm_track` (all
-  end in the route state `armedRouteOf` reads), instrument tracks (untouched), MIDI takes (untouched), pattern-store tracks (not in
-  `Song::tracks()`), frozen tracks with no armed clip (same early return, `FrozenTake*` tests pass).
-- **Audio thread:** `selectedChannelPeriod` reads the engine's published buffers and writes the take's pre-allocated scratch: no
-  allocation, lock or log. The scratch is created in the handle constructor (main thread, `prepareRecordTake`) and freed with the
-  `PendingRecordTake` by the main-thread reaper, not in the handle destructor. `holdsRecordClip` only reads the clip vector the same
-  scheduler reads. TSan does not run here: `m_inputChannel` is written once in the constructor before the handle is published to the
-  audio thread under the engine change lock (`SampleClip::prepareRecordTake`), and `SampleClip::m_recordInputChannel` is main-thread only.
-- **Collateral damage:** nothing serialized differently, old projects load as before; the channel is transient. No limit added; no
-  control command added or changed.
+- **Red without the fix, green with it:** full product reversal (`fix.patch`, rounds 1-3) and round-3-only reversal (`fix-r3-only.patch`)
+  both make the test fail on behaviour (see Commands); with the patches applied it passes 10/10. The test builds against the base code,
+  so the red runs fail on assertions, not on compilation.
+- **Deterministic:** known constants per input channel, one render per period, stop, `pumpTakes()` (joins the drain thread); the freeze
+  child render is answered synchronously by the test binary's own `main()`. No sleeps, `qWait` or timeouts. Per-test `QTemporaryDir`
+  working directory (freeze outputs go there too), `disarmAll()` and `clearProject()` in `cleanup()`. No QSKIP/QEXPECT_FAIL.
+- **Fix at the cause and complete:** the clip's input (`SampleRecordHandle`), the undo grouping (`prepareRecordClips`) and the
+  frozen/armed exclusion at every way in: `track.set_arm`, `track.set_arm_many` (via `setArm`), the GUI arm button (invokes `track.set_arm`),
+  `record.arm_track` by number (no track bound; `needsRecordClip` skips a frozen row, so no unplayable clip), and the other direction
+  `freeze.track`, `freeze.region` (both `freezeRange`) and `freeze.tracks` (`collectTracks`). Siblings untouched: `clip.set_record`/the
+  Record menu (channel -1, stereo bus as before), instrument and MIDI takes, unfreezing (`freeze.unfreeze` is not refused).
+- **Audio thread:** round 3 adds nothing to any per-period path; it reverts the round-2 `SampleTrack::play` hunk, so frozen playback is
+  byte-for-byte the base. The new checks run in command handlers on the main thread. `selectedChannelPeriod` (round 2) reads the
+  engine's published buffers into a pre-allocated scratch; no allocation, lock or log. TSan does not run here (reasoned, not measured).
+- **Collateral damage:** nothing serialized differently, old projects load as before (a project saved frozen stays frozen; nothing is
+  armed on load). The new refusals only hit the frozen+armed combination, which could not produce an audible take. No limit added, no
+  control command added.
+- **Undo:** one record pass is one journal step (`oneUndoTakesBackTheWholePass`); the refusals journal nothing.
 - **Sibling commands in `ControlCommandsArrangementState.cpp`** (`arrangement.fit_tracks`, `arrangement.get_state`, `arrangement.modes`,
-  `arrangement.modifier`, `track.set_arm`, `track.set_arm_many`): none registers or edits anything here. The only edit in the file is
-  the `control::` tail: the body of `trackRecordArmed` moved into `armedRouteOf` (same three steps: the route the track armed, else its
-  row if armed by nobody else) and `trackRecordInputChannel` was added beside it. `track.set_arm` / `set_arm_many` / `arrangement.get_state`
-  are unchanged (`ControlArmReversibilityTest`, `UndoHonestyTest`, `ControlTrackRouteNoSongTest` pass, `test-family-2.log`).
+  `arrangement.modifier`, `track.set_arm`, `track.set_arm_many`): only `track.set_arm`'s handler and description changed (frozen refusal),
+  which `track.set_arm_many` inherits by calling it; `armedRouteOf`/`trackRecordInputChannel` in the `control::` tail as in round 2.
+  The arrangement.* commands do not arm or freeze and are unchanged.
 - **ALREADY-FIXED / FALSE-POSITIVE:** n/a, the verdict is FIXED.
-- **Unverified:** a real capture device and audible playback; no `src/gui` file changed, so no GUI harness run.
+- **Unverified:** a real capture device and audible playback through a real output device; no `src/gui` file changed, so no GUI
+  harness run or screenshot.
 
 ## Other findings
 
 - `Song::record()` still carries a `// TODO: Implement` comment although it sets the latch (`src/core/Song.cpp`).
+- `ControlFreezeCommandsTranscript` exits 77 (skip) when the build has no loadable instrument, but `tests/CMakeLists.txt:7809-7812`
+  registers it without `SKIP_RETURN_CODE 77` (its siblings at 7819-7823 and 7831-7835 have it), so ctest reports a skip as a failure.
 - A fresh `cmake -S . -B build` is refused by the bunny-guard; `cmake --build build --target rebuild_cache` regenerates the tree.
 
-Delegation: Haiku ran every build and ctest (GREEN, the 4b reverse-apply RED/GREEN cycle, the 16-test sibling family); I wrote the code and the test and read the logs.
+Delegation: round 3 - Sonnet wrote the new tests (frozen-arm refusal, route-number frozen row, armed-freeze refusal with a
+positive control and the fake child render, rendered playback) and ran the round-3-only red/green; Haiku ran the full-reversal
+red/green, the 24-test family and the gate script; I designed and wrote the product change (5 small hunks), reviewed the test diff,
+wrote this report and committed.

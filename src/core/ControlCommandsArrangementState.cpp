@@ -347,6 +347,13 @@ ControlResult setArm(const QJsonObject& args)
 	{
 		return disarmTrackArm(recorder.track(route), trackId, route);
 	}
+	if (track->isFrozen())
+	{
+		// gui-1129: a frozen track plays its take, not its clips, so a take recorded into it would not play.
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 is frozen: a take recorded into it would not play; freeze.unfreeze first")
+				.arg(control::trackIdOf(track)));
+	}
 	return armTrackArm(recorder, track, trackId, route, args,
 		static_cast<int>(engine->baseSampleRate()));
 }
@@ -369,7 +376,10 @@ void registerTrackSetArm(ControlRegistry& registry)
 		"Arming writes a take file that stays on disk when the capture stops, so it has no "
 		"complete inverse and control.undo refuses this command; stop the capture with this "
 		"command again, armed: false, or with record.disarm_track. Disarming records no inverse "
-		"either, because re-arming starts a NEW take.");
+		"either, because re-arming starts a NEW take. A frozen track is refused (it plays its "
+		"freeze take, not its clips, so a take recorded into it would not play): freeze.unfreeze "
+		"first. When the transport records, an armed sample track with no record clip of its own "
+		"gets a new clip at the play position that records this route's input channel.");
 	cmd.argsSchema = control::objectSchema({
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("armed"), control::booleanProperty()},

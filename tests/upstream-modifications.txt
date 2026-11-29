@@ -6277,4 +6277,3 @@ include/SampleRecordHandle.h	gui-1129 round 2: adds selectedChannelPeriod() and 
 src/core/ControlCommandsArrangementState.cpp	gui-1129 round 2: factors armedRouteOf() out of trackRecordArmed (same answer) and adds trackRecordInputChannel().
 src/core/SampleClip.cpp	gui-1129 round 2: a disarm puts the clips record input channel back to -1.
 src/core/SampleRecordHandle.cpp	gui-1129 round 2: a take on a selected input channel stages that channel into a scratch owned by the take (made and freed on the main thread); play() reads it. No allocation on the audio thread.
-src/tracks/SampleTrack.cpp	gui-1129 round 2: a frozen track whose take silences the source still schedules its record-armed clips (holdsRecordClip), so the take lands in them.
