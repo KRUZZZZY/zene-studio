@@ -144,14 +144,24 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/k
    exactly to the clip length is accepted (test above), and one ramp alone is still clamped to the
    length, so no other caller that legitimately fills the clip is rejected.
 5. **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED.
-6. **Sibling commands in `src/core/ControlCommandsSampleTools.cpp`:** `sample.crop`,
-   `sample.make_unique`, `clip.fade_curve` (same file) and the `clip.*` family. `sample.crop` /
+6. **Sibling commands in `src/core/ControlCommandsSampleTools.cpp`:** `sample.crop`, `sample.make_unique`,
+   `clip.fade_curve` (same file) and the `clip.*` / `sample.*` families. `sample.crop` /
    `sample.make_unique` replace the source buffer and never touch `ClipEdits`; `clip.fade_curve` is
    read-only. `clip.set_fade` is the gain-fade sibling and already refuses an overlapping pair
    (`ControlCommandsClipEdits.cpp:244-264`), so this change makes the two consistent; `clip.resize`,
    `clip.truncate`, `clip.split` and `clip.move` do not read or write `speedInTicks`/`speedOutTicks`
    and are unchanged. No command id, description, schema or reversibility row changed
    (`ControlCommandsSnapshot` passed).
+7. **The other `sample.*` ids the check lists** (`sample.amplify`, `sample.edit_range`, `sample.fade`,
+   `sample.generate`, `sample.normalize`, `sample.reverse`, `sample.spectrogram`, `sample.split_stereo`)
+   are not in the file this change touches: they live in `ControlCommandsSample.cpp:196`,
+   `ControlCommandsSampleEdit.cpp:161/213/287/322`, `ControlCommandsSampleRange.cpp:277`,
+   `ControlCommandsSampleStereo.cpp:233` and `ControlCommandsAudioAnalysis.cpp:196`. They operate on
+   the clip's source buffer (or read it, for `sample.spectrogram`) and never read or write
+   `ClipEdits::speedInTicks`/`speedOutTicks` — grep for `speedInTicks`/`speedOutTicks` finds only
+   `Clip.cpp` (save/load), `SamplePlayHandle.cpp`, `ClipEdits.cpp`/`ClipEdits.h` and `clip.speed`
+   itself — so the new refusal cannot affect them, and their registration and reversibility rows are
+   untouched (`ControlCommandsSnapshot` passed).
 
 ## Other findings
 
