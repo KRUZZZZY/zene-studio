@@ -149,12 +149,12 @@ fn current(s: &App, c: &Choice) -> Option<String> {
 }
 
 fn options_view(s: &App, t: &Theme) -> El {
-    let mut sw = column(t, "pt-options", "Switches", Some(430.0));
+    let mut sw = column(t, "pt-options", "Switches", Some(480.0));
     for (i, c) in CHOICES.iter().enumerate() {
         let now = current(s, c);
         let values = s.choice_values(c);
         let mut r = row().key(format!("pt-choice-{i}")).role("radiogroup").label(format!("{}: {}", c.label, now.clone().unwrap_or_else(|| "reading".into()))).w_full().flex_wrap().gap(3.0).center_y()
-            .child(label(format!("{}:", c.label), T_SMALL, t.text_dim).w(170.0));
+            .child(label(format!("{}:", c.label), T_SMALL, t.text_dim).w(214.0));
         if values.is_empty() {
             r = r.child(label("reading the engine's choices ...", T_SMALL, t.text_faint));
         }

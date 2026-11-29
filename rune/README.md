@@ -1555,6 +1555,94 @@ engine, Dummy device) of the saved fixtures are in the W8 evidence folder `snap/
 
 **Terra human-use review (W8): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
+## Project tools, mastering, metering and rendering (wave 3, W11)
+
+The Qt app's Project tools menu (`ShellCommandMenus::populateProject`, `LibraryCommandMenus::populateProject`),
+its masking report, the mixer channel's Hardware I/O and Surround menus, the loudness readout and the crash
+reports, as the dock's **Tools** panel and the **Tools** menu (Ctrl+Shift+J; `app/src/ptools.rs` the rules,
+`ptools_lists.rs` the lists as data, `ptools_run.rs`/`ptools_run2.rs` the acts, `ptools_ui.rs`/`ptools_ui2.rs` the
+views). Engine only; the demo says so. Nothing here keeps state of its own: every value shown is the engine's
+answer to a read made while its view is on screen (the Project panel's read link, `zene_proj.rs`), read again
+after any event or answered act; every act is ONE engine command on the command surface's runner (its own
+connection, named in the journal mirror when the catalogue says it makes an undo step); a refusal is shown in
+the engine's words; typed numbers are checked against the engine's range and refused, never clamped.
+
+- **Lists** (21: Revisions, Clip List, Sections, Project Files, Plug-ins in Project, Plug-in Manager, Plug-in
+  Modules, Groups, Grooves, Mastering Release, Mastering Report, Safe Start, Locked Tracks, Locked Clips, Render
+  Queue, Background Tasks, Subprojects, Alternatives, Mixer Snapshots, Crash Reports, Live Code Schedule): the Qt
+  `CommandListDialog` specs (`src/gui/CommandLists.cpp`) as a table: the list command, the columns, the summary
+  line, the row actions and the buttons under the list. A row action sends the command with the row's fields;
+  one ending in "..." opens the command's form (W1) with those fields filled in, as the Qt menu does; one that
+  cannot be taken back, or replaces the session, asks first and names the row. Find is the engine's own search
+  where the list command has one (`clip.list name`), otherwise it filters the rows. A Results column keeps each
+  act's outcome. To add a list or an action, add a `ListSpec`/`RowAct` entry: two tests check every entry
+  against the engine's catalogue (the command exists; every argument sent is one it takes; an act that does
+  not ask sends everything required).
+- **Options**: the Project menu's switches (low-latency monitoring, pan law, automation read / write / punched
+  writes, latency-compensated automation, chase notes, preferred plug-in format, loudness meter, control room
+  dim / mono / cut) with the engine's own values (its schema's enum, or on/off) and its current value; the
+  menu's other entries (Global Swing, MIDI Playback Offset, Control Room, Project Settings, Project Info,
+  Collect Media, Save as Template, Import Tracks, Hand Off, Find a Channel, Cue Mixes, Interface Channels, Open
+  a File in the Selected Track's Instrument, Insert Test Signal ...) run at once or open their forms filled with
+  the engine's current values. The panel asks for the command catalogue itself when it is shown.
+- **Loudness and Mastering**: the master's loudness tap armed and drawn (momentary, short-term, integrated,
+  true peak, against the target), the reference level, a file measured offline (`meter.measure_file`), and
+  Auto-Master: genre and delivery target from the engine's schema, a folder for the candidates, the run
+  followed as a background job (`mastering.run` acknowledges and finishes later, by design), the candidates
+  listed and measured. This is the UI path to the job `zene master` runs; `zene exportstems`' job is W5's
+  Project > Render > Export Stems (one stems UI).
+- **Masking Report**: tick channels, a priority each, an optional threshold; Report changes nothing; Apply
+  writes the picked clash's cut to the target's strip EQ (one undo step) and reports again.
+- **Hardware and Surround**: a channel's hardware output, insert (send, return, mix, latency) and latency ping,
+  its speaker format, the surround panner drawn as a pad (dragged; sent once at the release, with LFE and
+  spread), the downmix options, Render Through Hardware.
+- **The render question** (`export_more.rs`, `export_ui2.rs`): Channels (stereo, or surround: one WAV channel
+  per speaker of a surround master; the engine's refusal on a stereo master is shown), "Song, no extra bar"
+  and an exact tick span; Range > Render Range now renders the range's own ticks. Its answer buttons are a
+  footer outside the scrolling options, so they stay on screen at 150% in the minimum window.
+- Script lines: `pt.show lists|options|loudness|masking|hardware`, `pt.list ID`, `pt.row N`, `pt.act N`,
+  `pt.extra N`, `pt.find TEXT`, `pt.yes`, `pt.no`, `pt.choose SWITCH VALUE`, `pt.entry LABEL`, `pt.arm on|off`,
+  `pt.measure PATH`, `pt.master`, `pt.tick CH`, `pt.report`, `pt.clash N`, `pt.apply`, `pt.channel CH`,
+  `pt.format F`, `pt.pan X Y`; `render.channels stereo|surround`, `render.range song_exact`.
+
+**Crash reports never leave the machine.** The list shows the engine's one local report; Keep and Discard are
+local file operations of the engine. This engine build has no upload at all (`crash.upload_report` always
+refuses and says so); the list's Send shows that refusal. Send is exercised against the fake engine only and
+is never pressed in a real-engine test.
+
+Tests: `ptools_tests.rs` (8 against the fake engine: the lists and their questions, the crash list, the
+options and filled forms, the catalogue asked for, loudness and auto-master, masking, hardware and the pad,
+the fit of every view at the minimum window, the render question's options; 1 pure), `ptools_lists.rs` (3
+pure), and three real-engine tests in `real_ptools_tests.rs` and `real_ptools_lists_tests.rs` (sandbox, Dummy device, no sound; output only
+under `$ZENE_ENGINE_EVIDENCE`). The fake engine's `link/src/fake/w11.rs` mirrors what the real engine answered
+(`0.4.0-alpha.8831`). `MIN_TESTS` is 144 on this branch (139 at its base).
+
+Measured on the real engine (`0.4.0-alpha.8831+d3a1a8e`, debug build): all 21 lists equal the engine's own
+read; a revision compared with the file now and restored (one undo step; the session itself is not reloaded:
+its tempo stayed as it was), a section removed, a track unlocked, a group's phase lock switched off, a
+snapshot recalled and removed, a groove removed, a live-code schedule removed, a module quarantined and
+released, a subproject placed and rendered again, safe start's Acknowledge refused in the engine's words; a
+report file placed in the sandbox listed, kept and deleted; pan law one undo step, low-latency monitoring
+none, arming the meter one; the drawn integrated loudness equal to `meter.get_state` after playing; auto-master
+candidates written and one measured; the masking report equal to the engine's and its cut read back; hardware
+output 3/4, an insert pinged, a surround position read back; a 5.1 master rendered as a six-channel WAV; Render
+Range within 50 ms of its span; a GUS patch opened in PatMan, a file that is no SoundFont refused in the
+engine's words; a LADSPA and an LV2 effect, the RNNoise Denoiser and the Neural Amp Modeler loaded through the
+mixer's effect path; a MIDI export imported again with every note at its position, key and length.
+
+Engine gaps found here (reproductions in `~/.cache/zene-tmp/rune-w11/repro/`, W11 report): no socket read of a
+channel's stereo picture (`window.phase_scope` needs the Qt window), so no phase scope; `window.mixer_zones`
+needs the Qt window; the render commands take no compression level, bit rate or loop-repeat count; no command
+opens a NAM model file; a MIDI export and import loses one velocity step on some notes.
+
+Not built here: Rune's own mixer strips still do not draw with the engine's mixer view options; a real
+SoundFont and a VST2 through Vestige were not loaded (none on this machine).
+
+**Terra human-use review (W11): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed. Reference
+snapshots made with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on a sandboxed engine
+with the fixture the first real-engine test saves (`real-ptools/ptools.mmpz`): the Plug-in Manager list, the
+options, loudness, the masking report after Report, hardware and surround, the render question.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04

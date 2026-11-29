@@ -61,7 +61,8 @@
   "meter": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
    "test:real_engine_record_options_and_captures_w7",
-   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "mixer": [
    "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -93,7 +94,8 @@
    "test:real_engine_arrangement_complete_w2",
    "test:links_formants_record_into_clip_and_range_fade",
    "test:real_engine_sample_editor_and_warp_w7",
-   "test:the_sample_editor_selects_edits_and_warps_the_source"
+   "test:the_sample_editor_selects_edits_and_warps_the_source",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "track": [
    "test:real_engine_ui_follows_live_state_on_a_representative_project",
@@ -112,7 +114,8 @@
   ],
   "vca": [
    "test:real_engine_desk_routing_groups_and_device_tools",
-   "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "routing": [
    "test:real_engine_desk_routing_groups_and_device_tools",
@@ -151,7 +154,8 @@
   ],
   "section": [
    "test:real_engine_arrangement_complete_w2",
-   "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   "test:markers_locations_sections_and_selections_from_keys_and_the_panel",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "location": [
    "test:real_engine_arrangement_complete_w2",
@@ -179,7 +183,8 @@
   ],
   "groove": [
    "test:real_engine_note_tools_properties_scale_and_steps",
-   "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent"
+   "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "chord": [
    "test:real_engine_chords_tuning_and_the_clip_launcher",
@@ -233,11 +238,13 @@
   ],
   "crash": [
    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
-   "test:real_engine_preferences_devices_privacy_updates_and_help"
+   "test:real_engine_preferences_devices_privacy_updates_and_help",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "safestart": [
    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
-   "test:real_engine_preferences_devices_privacy_updates_and_help"
+   "test:real_engine_preferences_devices_privacy_updates_and_help",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "feedback": [
    "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
@@ -253,7 +260,8 @@
   ],
   "revisions": [
    "test:real_engine_files_and_projects_complete",
-   "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
+   "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
   ],
   "interchange": [
    "test:real_engine_files_and_projects_complete",
@@ -270,6 +278,21 @@
   "script": [
    "test:real_engine_files_and_projects_complete",
    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+  ],
+  "livecode": [
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11"
+  ],
+  "mastering": [
+   "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+   "test:the_loudness_meter_and_auto_master_show_the_engines_answers"
+  ],
+  "monitor": [
+   "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+   "test:the_options_read_and_set_the_engines_values_and_forms_open_filled_in"
+  ],
+  "oop": [
+   "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+   "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone"
   ]
  },
  "command_overrides": {
@@ -581,9 +604,8 @@
     "render",
     "export"
    ],
-   "status": "deferred",
-   "note": "Built: Render/Export of song, loop or bars with the engine's presets (test:real_engine_render_export_workflow); W5 added dither, resampling quality and the loudness report, named sections as files and the background render queue (Project > Render; test:real_engine_files_and_projects_complete). Not built: per-render sample rate, bit depth and stereo mode outside presets, compression level, bit rate (no render.render argument carries them), channels (surround; the engine refuses it unless the master is surround) and the loop-repeat count",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "the engine's render commands carry no compression level, bit rate or loop-repeat count: render.render takes only out, format, channels, start_ticks, end_ticks, and export.preset_add only name, sample_rate, bit_depth, stereo_mode, channels, format; a bit_rate or compression_level argument is refused `invalid_args: unexpected property` (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 3). Built: Render/Export of the song, the loop, bars, the song without its extra bar and an exact span, stereo or surround (one WAV channel per speaker of a surround master; the engine's refusal on a stereo master is shown), presets, dither, resampling, loudness report, sections as files and the render queue (real_engine_render_export_workflow, real_engine_files_and_projects_complete, real_engine_project_tools_options_loudness_masking_hardware_w11)"
   },
   {
    "kind": "qt_workflow",
@@ -1137,9 +1159,15 @@
     "range",
     "render"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "split, delete, delete time, crop, insert time, duplicate, copy/paste, fade, consolidate (W2) and W8's Bounce Range to New Track (range.set + range.bounce, sources muted, one undo step; test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce, test:real_engine_arrangement_w8) are built. Render Range opens the render question on the range's bars rounded outward to whole bars: the export question (W5/Q050-513's) renders bars, not an exact tick span; an exact span needs render.render start_ticks/end_ticks from that question"
+   "status": "equivalent",
+   "note": "split, delete, delete time, crop, insert time, duplicate, copy/paste, fade, consolidate (W2), Bounce Range to New Track (W8) and, W11, Render Range as the range's exact tick span (render.render start_ticks/end_ticks: no rounding to bars; on a real engine the file's length is the span's within 50 ms)",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_render_question_offers_surround_the_song_without_its_extra_bar_and_an_exact_span",
+    "test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce",
+    "test:real_engine_arrangement_w8",
+    "rune/app/src/export_more.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1417,9 +1445,15 @@
     "section",
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): revisions.*, clip.list, section.*, clip.transients, project.collect_media, project.save_as_template, project.import_tracks, project.handoff; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W11: the Tools panel and menu (Ctrl+Shift+J). Revisions (restore asks first, compare with now), Clip List (the engine's own search; select, delete), Sections (select, edit, remove, add), Project Files (relink, collect media) as lists whose row actions are the engine's commands, as the Qt CommandListDialog; Next/Previous Transient, Collect Media, Save as Template, Import Tracks and Hand Off as the Project menu's entries (the '...' ones open the command's form, as in Qt). On a real engine every list equals the engine's read and a revision is compared and restored, a section removed. Measured: revisions.restore replaces the file and adds one undo step but leaves the session as it was (tempo unchanged) until the file is reopened",
+   "evidence": [
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
+    "test:every_row_action_button_and_entry_fits_its_commands_argument_schema",
+    "rune/app/src/ptools_lists.rs:98",
+    "rune/app/src/ptools.rs:114"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1433,9 +1467,14 @@
     "automation",
     "monitor"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): transport.low_latency, transport.groove, mixer.options, automation.switches, monitor.control_room, transport.midi_options; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W11: Tools > Options. Low-latency monitoring, pan law, automation read/write/punched writes, latency-compensated automation, chase notes and the control room's dim/mono/cut as switches whose values are the engine's schema and whose current value is the engine's answer; Global Swing, MIDI Playback Offset and Control Room open their forms filled with the engine's current values. Measured on the real engine: pan law is one undo step, low-latency monitoring and the control room are none",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_options_read_and_set_the_engines_values_and_forms_open_filled_in",
+    "test:showing_the_tools_panel_reads_the_catalogue_its_switches_come_from",
+    "rune/app/src/ptools.rs:82"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1448,9 +1487,15 @@
     "vca",
     "groove"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): plugin.organise, plugin.prefer_format, plugin.scan_cache_*, vca.*, groove.*; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W11: Plug-ins in Project (bypass, editor, restart host, remove), Plug-in Manager (favourites, hide, folder; rescan, scan progress, folders), Preferred Plug-in Format, Plug-in Modules (quarantine through the form with the row's path, release), Groups (rename, remove, edit set, phase lock, new) and Grooves (rename, remove, new). Real engine: a device made a favourite (one undo step), lv2 preferred, a module quarantined and released (the sandbox's scan cache), a group's phase lock switched, a groove removed",
+   "evidence": [
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
+    "test:every_row_action_button_and_entry_fits_its_commands_argument_schema",
+    "rune/app/src/ptools_lists.rs:113"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1464,9 +1509,16 @@
     "record",
     "safestart"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): mastering.*, meter.*, safestart.*; mastering.run's long job shows in Background tasks; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W11: Mastering Release (songs added, edited, moved, removed), Mastering Report, Auto-Master (genre and delivery target from the engine's schema; the run followed as a background job, its candidates listed and measured), Mastering Status, the loudness meter armed and drawn (momentary, short-term, integrated, true peak) with its reference level, Disarm All Tracks, Safe Start (acknowledge, skip or load plug-ins next start, clear asked first). Real engine: the meter's drawn reading equals meter.get_state after playing on the Dummy device, auto-master wrote candidates into the evidence folder and one was measured; safe start's Acknowledge is refused in the engine's words when the session did not start safe. Measured: meter.arm and meter.set_reference are each one undo step",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:the_loudness_meter_and_auto_master_show_the_engines_answers",
+    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
+    "rune/app/src/ptools_ui2.rs:40",
+    "rune/app/src/ptools_lists.rs:127"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1480,9 +1532,16 @@
     "render",
     "task"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): project.settings/metadata/locks, render.queue_*, project.alternative_*, project.subproject_*; Background tasks is built (task-indicator); deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W11: Project Settings and Project Info open their forms filled from the project (W5's Project panel has the dedicated settings and metadata views), Locked Tracks and Locked Clips (unlock), Render Queue (cancel, report, queue a render, convert files, clear finished; W5's Render view queues and follows jobs), Background Tasks (W1's panel and this list), Alternatives (W5 keeps, switches and removes them on a real engine; listed here), Subprojects (add through the form, render again, open its project asked first). Real engine: a locked track unlocked from the list; a subproject placed and rendered again",
+   "evidence": [
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
+    "test:the_options_read_and_set_the_engines_values_and_forms_open_filled_in",
+    "test:every_row_action_button_and_entry_fits_its_commands_argument_schema",
+    "rune/app/src/ptools_lists.rs:137"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1979,7 +2038,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "W8 sets the engine's mixer view options from the Console view (window.mixer_view: strip width, meter scale, falloff, peak hold, density, sends/inserts/pan/console/meter info/numbers shown; no undo step, measured) and the strip settings (mixer.set_strip) (test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views). Not equivalent: these are the engine's Qt mixer preferences and Rune's own strips do not yet draw with them (width, meter scale/falloff/peak hold, hidden sections), and the zones (window.mixer_zones) are not built"
+   "note": "W8 sets the engine's mixer view options from the Console view (window.mixer_view: strip width, meter scale, falloff, peak hold, density, sections shown; test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views). Not finished in wave 3 (W11): Rune's own strips still do not draw with those options (width, meter scale/falloff/peak hold, hidden sections; not built), and the zones cannot be built: window.mixer_zones declares `requires: interface` and answers `requires` in serve mode (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 2)"
   },
   {
    "kind": "qt_workflow",
@@ -2006,9 +2065,13 @@
    "groups": [
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W11: Tools > Hardware and Surround for a picked channel: hardware output (the interface's pairs from audio.io_list), hardware insert (send, return, mix, latency; on/off), Measure Insert Latency, the speaker format from the engine's schema, the surround panner drawn as a pad (dragged, sent once at the release, with LFE and spread), panner off, the downmix options and Render Through Hardware. Real engine: output 3/4, an insert and its ping, a pan at (0.5, -0.5) read back, the master set to 5.1 and rendered as a six-channel WAV, the format undone",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_hardware_view_routes_pings_formats_and_pans_with_the_drawn_pad",
+    "rune/app/src/ptools_ui2.rs:179"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2064,9 +2127,13 @@
    "groups": [
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W11: Tools > Masking Report: tick two or more channels, a priority each, an optional threshold (checked against the engine's 3..40 dB before sending), Report (changes nothing: no undo step, measured), the clashes with the engine's reason, Apply writes the picked clash's cut to the target's strip EQ as one undo step and reports again, as the Qt dialog. Real engine: the panel's clashes equal the engine's own report for a tone against pink noise and the applied cut is read back from mixer.channel_eq",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_masking_report_reports_and_applies_one_cut_as_one_step",
+    "rune/app/src/ptools_ui2.rs:111"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2077,9 +2144,8 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine has no socket read of a channel's stereo picture: window.phase_scope declares `requires: interface` and answers `requires` in serve mode, and no other command reports a channel's left/right samples or correlation (948 commands checked; reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 1). Not faked in the UI"
   },
   {
    "kind": "qt_workflow",
@@ -2389,9 +2455,8 @@
     "render",
     "export"
    ],
-   "status": "deferred",
-   "note": "Dither and resampling quality are built (Project > Render, File > Render Presets and Options; test:real_engine_files_and_projects_complete) beside the render question (format, range, presets, file; test:real_engine_render_export_workflow); the dialog's compression level, bit rate, per-render sample rate/bit depth outside presets and surround channels are not",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "the engine's render commands carry no compression level, bit rate or loop-repeat count: render.render takes only out, format, channels, start_ticks, end_ticks, and export.preset_add only name, sample_rate, bit_depth, stereo_mode, channels, format; a bit_rate or compression_level argument is refused `invalid_args: unexpected property` (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 3). Built: format, song / loop / bars / the song without its extra bar / an exact span, stereo or surround channels (W11; the_render_question_offers_surround_the_song_without_its_extra_bar_and_an_exact_span, real_engine_project_tools_options_loudness_masking_hardware_w11), the engine's render presets for sample rate, bit depth and stereo mode, dither, resampling quality and the loudness report (W5; real_engine_files_and_projects_complete, real_engine_render_export_workflow). The render question says which options the engine does not take"
   },
   {
    "kind": "qt_workflow",
@@ -2955,7 +3020,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W11, on a real engine (test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11): a LADSPA and an LV2 effect load through the mixer's effect path; a GUS patch opens in PatMan through Tools > Open a File in the Selected Track's Instrument... (plugin.open_file, the track filled in); the same path hands an .sf2 to Sf2 Player and shows the engine's refusal for a file that is no SoundFont. Not verified, so not equivalent: loading a real SoundFont (this machine has no .sf2 file) and VST2 through Vestige (needs a Windows VST and wine; nothing here to load)"
   },
   {
    "kind": "advertised",
@@ -2966,9 +3031,13 @@
     "interchange",
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "a MIDI file dropped from the browser becomes a clip (fake engine only: the factory library has no MIDI files); no MIDI export"
+   "status": "equivalent",
+   "note": "Project > Import / Export (W5): Export MIDI (project.export_midi), import a MIDI file (asked first: the engine cannot undo it), interchange.smf_* read/import/export. W11's real-engine round trip: eight notes exported and imported again came back at their positions, keys and lengths. Engine gap: the round trip loses one velocity step on some notes (40 -> 39, 60 -> 59 ...; never more than one; reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_midi_velocity.py), which the test records and bounds",
+   "evidence": [
+    "test:real_engine_midi_round_trip_through_the_project_panel_w11",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_run.rs:1"
+   ]
   },
   {
    "kind": "advertised",
@@ -3118,9 +3187,8 @@
    "groups": [
     "plugin"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "no engine command opens a NAM model file in the Neural Amp Modeler: plugin.open_file refuses it ('the instrument on ch-N does not open .nam files'), no command mentions .nam, and the model is not among the device's parameters (reproduction ~/.cache/zene-tmp/rune-w11/repro/repro_gaps.py GAP 4). Built and run on a real engine: the RNNoise Denoiser and the Neural Amp Modeler load as effects through the mixer's effect path, and their parameters are the plug-in panel's (real_engine_every_tools_list_row_actions_and_inherited_devices_w11)"
   },
   {
    "kind": "advertised",
@@ -3130,9 +3198,14 @@
    "groups": [
     "crash"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W11: Tools > Crash Reports lists the engine's local report with the reporter's state (installed, armed, pending, offered, the report folder), Keep (crash.acknowledge_report), Discard asked first (crash.discard_report), Reporter On/Off; W6's Preferences > Privacy has the same switches. Real engine: a text file placed in the SANDBOX's report folder was listed, acknowledged and deleted. Sending: this engine build has no upload at all (crash.upload_report always refuses and says so; its refusal is shown). Send was exercised against the FAKE engine only and never pressed on a real engine; nothing left the machine",
+   "evidence": [
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:the_lists_run_row_actions_as_the_engines_commands_and_ask_before_what_cannot_be_undone",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "rune/app/src/ptools_lists.rs:152"
+   ]
   },
   {
    "kind": "advertised",
@@ -3172,9 +3245,14 @@
     "meter",
     "export"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W11: Tools > Loudness and Mastering measures a rendered file offline (meter.measure_file: integrated, range, true peak; the panel's figure equals the engine's on a mastering candidate) and draws the master's live tap; W5's Render view switches the export loudness report on (export.set_loudness_report)",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_loudness_meter_and_auto_master_show_the_engines_answers",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/ptools_ui2.rs:40"
+   ]
   },
   {
    "kind": "advertised",
@@ -3184,9 +3262,12 @@
    "groups": [
     "render"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "The UI path to the same engine job as `zene exportstems`: Project > Render > Export Stems (render.stems: a folder, the format, an optional tail in bars), run on a real engine by W5's test and shown in Background tasks; one stems UI (wave-2 decision), so W11 added none",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_run2.rs:39"
+   ]
   },
   {
    "kind": "advertised",
@@ -3266,9 +3347,13 @@
    "groups": [
     "mastering"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "The UI path to the same engine job as `zene master`: Tools > Loudness and Mastering > Auto-Master (mastering.run with the genre and delivery target of the engine's schema and a folder; the engine acknowledges and finishes in the background, by design), followed until completed, its candidates listed and measured. Real engine: candidates written into the evidence folder",
+   "evidence": [
+    "test:real_engine_project_tools_options_loudness_masking_hardware_w11",
+    "test:the_loudness_meter_and_auto_master_show_the_engines_answers",
+    "rune/app/src/ptools_run2.rs:44"
+   ]
   },
   {
    "kind": "advertised",
@@ -3529,9 +3614,16 @@
     "export",
     "mts"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Each has a Rune path run on a real engine: Rubber Band stretching is W7's warp tools, export dither W5's Render view, MTS-ESP/Scala W4's tuning tools; W11 added the live-code schedule clock as a list (its state, each schedule with fires and errors, Schedule a Script... through the form, Unschedule asked first; a schedule listed and removed on a real engine) and the waveform generator as Insert Test Signal... on the selected sample track (a pink-noise clip added on a real engine). The Live Code panel (the script editor) is its own row (livecode-panel) and is not built",
+   "evidence": [
+    "test:real_engine_every_tools_list_row_actions_and_inherited_devices_w11",
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "rune/app/src/ptools_lists.rs:155",
+    "rune/app/src/ptools.rs:141"
+   ]
   },
   {
    "kind": "advertised",
@@ -3618,9 +3710,13 @@
    "groups": [
     "export"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Render presets (list, apply, add with sample rate, bit depth and stereo mode), export dither and resampling quality are W5's Project > Render view and the render question's preset row, run on a real engine; W11 added the channels and exact-span options",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:real_engine_render_export_workflow",
+    "test:the_render_question_offers_surround_the_song_without_its_extra_bar_and_an_exact_span"
+   ]
   },
   {
    "kind": "advertised",

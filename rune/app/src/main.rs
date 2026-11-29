@@ -212,6 +212,8 @@ mod proj_tests;
 mod ptools_tests;
 #[cfg(all(test, unix))]
 mod real_ptools_tests;
+#[cfg(all(test, unix))]
+mod real_ptools_lists_tests;
 #[cfg(test)]
 mod fit_tests;
 #[cfg(all(test, unix))]

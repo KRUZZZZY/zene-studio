@@ -557,7 +557,8 @@ pub static ACTIONS: &[Action] = &[
     act("help.online", "Online Help", M::Help, None, "Open the product's page in the system browser", C::Prefs(PrefsCmd::Link(String::new()))),
     act("help.privacy", "Crash Reports and Privacy...", M::Help, None, "The crash reporter (on or off, waiting reports), what telemetry would send, safe start", C::Prefs(PrefsCmd::Open(Page::Privacy))),
     act("help.updates", "Check for Updates...", M::Help, None, "Whether Zene may check for a newer version, pre-releases, check now, the download page", C::Prefs(PrefsCmd::Open(Page::Updates))),
-    act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),    // ---- W11: the Tools menu (the Qt app's Project tools menu, ShellCommandMenus::populateProject) ----
+    act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
+    // ---- W11: the Tools menu (the Qt app's Project tools menu, ShellCommandMenus::populateProject) ----
     act("tools.panel", "Project Tools", M::Tools, ctrl_shift('j'), "Show the Tools panel in the dock: the project lists, options, loudness and mastering, masking report, hardware and surround", C::Pt(crate::ptools::PtCmd::Show(None))),
     div(act("tools.list_revisions", "Revisions...", M::Tools, None, "The saved file's revisions (journal and git): restore one, compare one with now", C::Pt(crate::ptools::PtCmd::List("revisions")))),
     act("tools.list_clips", "Clip List...", M::Tools, None, "Every clip of the arrangement, found by name: select or delete one", C::Pt(crate::ptools::PtCmd::List("clips"))),
