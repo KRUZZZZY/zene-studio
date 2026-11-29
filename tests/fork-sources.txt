@@ -4263,3 +4263,4 @@ tests/src/gui/NewProjectStopBehaviourTest.cpp
 # (fork-NEW test source).
 tests/src/gui/ExportProjectDialogReportTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-loudness-report-b09-34b5e30a245f.md
+docs/qwen-fixes-2026-10/cluster-gui-1129-session-device-controls-d-val3-34b5e30a245f.md

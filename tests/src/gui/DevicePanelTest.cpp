@@ -53,6 +53,7 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -67,9 +68,12 @@
 #include <sndfile.h>
 
 #include "AudioBusHandle.h"
+#include "AutomatableModel.h"
 #include "CommandForm.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "DesignTokens.h"
 #include "DevicePanel.h"
 #include "DevicePicker.h"
 #include "Effect.h"
@@ -79,6 +83,8 @@
 #include "InspectorPanel.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
+#include "Knob.h"
+#include "LedCheckBox.h"
 #include "MidiClip.h"
 #include "MusicalTime.h"
 #include "MenuTestSupport.h"
@@ -139,6 +145,42 @@ T* childNamed(QWidget* parent, const QString& accessibleName)
 		if (child->accessibleName() == accessibleName && child->isVisibleTo(parent)) { return child; }
 	}
 	return nullptr;
+}
+
+//! Every parameter caption a card draws: a knob's label, a switch's text, a readout's caption and a
+//! menu cell's caption (the label whose buddy is its menu). The card's own captions - its subtitle,
+//! its "+N more in the editor" note - are not a parameter's name and are left out.
+QStringList parameterCaptions(QWidget* card)
+{
+	QStringList captions;
+	for (Knob* knob : card->findChildren<Knob*>()) { captions << knob->getLabel(); }
+	for (LedCheckBox* led : card->findChildren<LedCheckBox*>()) { captions << led->text(); }
+	for (ReadoutField* field : card->findChildren<ReadoutField*>()) { captions << field->caption(); }
+	for (QLabel* label : card->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->buddy() != nullptr) { captions << label->text(); }
+	}
+	return captions;
+}
+
+//! The name of every parameter of @a instrument, as the panel lists them (dsp.get_state's order).
+QStringList parameterNames(Instrument* instrument)
+{
+	QStringList names;
+	for (const AutomatableModel* model : controlInstrumentParameters(instrument)) { names << model->displayName(); }
+	return names;
+}
+
+//! How many of @a captions are wider than the width one card cell leaves for a caption.
+int captionsWiderThanACell(const QStringList& captions)
+{
+	const QFontMetrics metrics(tokens::font(tokens::TextRole::Small));
+	int wider = 0;
+	for (const QString& caption : captions)
+	{
+		if (metrics.horizontalAdvance(caption) > DeviceCard::CellWidth - 4) { ++wider; }
+	}
+	return wider;
 }
 
 //! Every leaf entry of @a menu names a registered command (a renamed command fails here).
@@ -1060,6 +1102,38 @@ private slots:
 		const bool hasInstrument = dynamic_cast<InstrumentTrack*>(resolved)->instrument() != nullptr;
 		QCOMPARE(drawn.size(), hasInstrument ? 2 : 1);
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! gui-1129: a parameter's caption is its whole name. The card is as wide as its captions need, so
+	 *  none is cut with an ellipsis while the panel has room to the right of the card - the finding's
+	 *  case is a TripleOscillator card, whose "Osc 1 coarse detuning" read "Osc 1 coars..." in the
+	 *  fixed 76 px cell although the panel was far from full. */
+	void aParameterCaptionIsTheWholeName()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		const QStringList names = parameterNames(track->instrument());
+		const QStringList captions = parameterCaptions(shown.first());
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		for (const QString& caption : captions)
+		{
+			QVERIFY2(!caption.contains(QChar(0x2026)), qPrintable(caption));  // elidedText's mark of a cut
+			QVERIFY2(names.contains(caption), qPrintable(caption));           // and it is the whole name
+		}
+		QVERIFY2(captionsWiderThanACell(captions) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
 	}
 
 	//! Theme 12: a device added redraws the panel in place - the cards already there are the same widgets - and a card
