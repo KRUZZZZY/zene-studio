@@ -42,6 +42,7 @@
 
 #include "ControlMeterSupport.h"
 #include "ControlRegistry.h"
+#include "DeprecationHelper.h"
 
 using namespace lmms;
 
@@ -104,7 +105,7 @@ private slots:
 
 		const ControlResult result = control::meterMeasureFile(path);
 		QVERIFY2(result.ok, qPrintable(result.errorMessage));
-		QCOMPARE(result.result.value(QStringLiteral("frames")).toInteger(), static_cast<qint64>(FrameCount));
+		QCOMPARE(jsonInteger(result.result.value(QStringLiteral("frames"))), static_cast<qint64>(FrameCount));
 	}
 
 	void aTruncatedFileIsRefusedNotMeasured_data() { channelRows(); }

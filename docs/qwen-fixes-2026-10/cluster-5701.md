@@ -39,7 +39,7 @@ assertion without the fix (it uses only code that exists on the base).
 - failure: truncated mono / stereo FLAC -> Refused, message names frames, empty result.
 - exhaustion / reconfiguration / audio-thread: not applicable (offline file reader; no
   allocation rule on this path; buffers are the same fixed-size chunk buffers as before).
-- platform: only libsndfile and Qt Core API already used by the file; no Qt-6-only API.
+- platform: round 1 called QJsonValue::toInteger() (Qt 6 only) at the test's frames assertion and broke the hosted Qt 5.15 build. Round 2 reads it through `jsonInteger()` (include/DeprecationHelper.h:106, the tree's Qt 5/6 adapter), so the assertion `QCOMPARE(<frames>, static_cast<qint64>(FrameCount))` is unchanged, still qint64, not weakened (no toInt narrowing).
 - not covered: a mid-file *read error* on a file whose bytes are all present (no deterministic
   fixture); it takes the same `got <= 0` exit as the truncation, so the same check covers it.
 
@@ -64,6 +64,24 @@ assertion without the fix (it uses only code that exists on the base).
 The 4b proof ran in the build tree whose build order was: the reverse run's first build was started
 concurrently with the revert and was rerun after it; the rerun is the one recorded.
 
+## Round 2 (review bounce: Qt 5 build)
+Change: tests/src/core/MeterMeasureFileShortReadTest.cpp:45 includes DeprecationHelper.h and line 108
+uses `jsonInteger(result.result.value("frames"))` instead of `.toInteger()`. Product code is unchanged.
+
+| Step | Command | EXIT |
+|---|---|---:|
+| GREEN build | `cmake --build build --target zene MeterMeasureFileShortReadTest -j4 > .../5701.r2/logs/build-1.log 2>&1` | 0 |
+| GREEN run | `cd build/tests && ctest -R MeterMeasureFileShortReadTest --output-on-failure > .../5701.r2/logs/test-1.log 2>&1` | 0 |
+| 4b patch | product-only `git diff c19ddf6dba~1 c19ddf6dba -- src include > .../5701.r2/logs/fix.patch`, then `git apply -R` | 0 |
+| 4b RED run (fix reverted, rebuilt: build-2.log) | `ctest -R MeterMeasureFileShortReadTest --output-on-failure > .../5701.r2/logs/test-2.log 2>&1` | 8 (truncated mono and stereo fail: `'!result.ok' returned FALSE`) |
+| 4b reapply | `git apply .../5701.r2/logs/fix.patch` | 0 |
+| GREEN rebuild | `cmake --build build --target zene MeterMeasureFileShortReadTest -j4 > .../5701.r2/logs/build-3.log 2>&1` | 0 |
+| Family GREEN | `ctest -R "Meter\|RenderQueue\|RealtimeExport" --output-on-failure > .../5701.r2/logs/test-3.log 2>&1` (11/11) | 0 |
+| Qt 5 check | `python3 tests/Qt5JsonIntegerCheck.py > .../5701.r2/logs/qt5check-1.log 2>&1` (scan + compile against a Qt 5 tree) | 0 |
+
+The round-1 rows above are from the earlier session (r1 logs). No local Qt 5 build of the test itself was
+run; Qt5JsonIntegerCheck.py's Qt 5 syntax-only compile probe is the Qt 5 evidence.
+
 ## Self-check
 - Fails reverted, passes with the fix: reverted tree ctest EXIT=8 (aTruncatedFileIsRefusedNotMeasured mono and stereo fail at MeterMeasureFileShortReadTest.cpp:121, log test-rev.log); fixed tree EXIT=0 (test-reapply.log). The test only calls `control::meterMeasureFile`, which exists on the base, so the red run built and failed on its assertion.
 - Deterministic: the fixture is a FLAC from a fixed LCG (seed 12345) cut to half its byte length with QFile::resize; no clock, sleep, thread or race, and the temp dir is a QTemporaryDir.
@@ -74,4 +92,4 @@ concurrently with the revert and was rerun after it; the rerun is the one record
 ## Other findings
 - None outside this finding.
 
-Delegation: Haiku ran the RED and GREEN builds and ctests, the family ctest run (it built the missing family test targets), and the reverse-patch proof sequence. I read each log and wrote the test, fix, registration and this report myself.
+Delegation: In round 2 Haiku started the red/green sequence but hit a rate limit after the reverse build; I finished the red run, reapply, rebuild and family run myself. In round 1 Haiku ran the RED and GREEN builds and ctests, the family ctest run (it built the missing family test targets), and the reverse-patch proof sequence. I read each log and wrote the test, fix, registration and this report myself.
