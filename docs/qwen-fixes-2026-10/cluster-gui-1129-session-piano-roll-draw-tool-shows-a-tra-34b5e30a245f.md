@@ -35,5 +35,12 @@ I did not run a build or tests; there is no code change to test.
 
 ## Self-check
 
+- Regression test: none, because nothing was fixed (FALSE-POSITIVE); there is no red/green run.
+- Deterministic: not applicable, no test added.
+- Fix at the cause and complete: no fix. The only code path from key to tool is `toolForKey` (NoteEditorToolbar.cpp:96-107), which reads the table at :72-77.
+- Collateral damage: none, no product file changed.
+- Verdict evidence: NoteEditorToolbar.cpp:63,73,74 and docs/NOTE-EDITOR.md:63-71 (owner decision 2026-10-03).
+- `submit_check.py` exited 0 (EXIT=0, log submit-1.log); `feature_check.py` passed inside it.
+
 Delegation: none. The job was reading three code locations and writing a report, with no build or test run, so
 writing a request would have cost more than doing it.
