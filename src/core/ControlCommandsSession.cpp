@@ -33,6 +33,7 @@
  * checkpoint that puts it back.
  */
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -404,6 +405,29 @@ bool sceneTempoValid(const QJsonObject& args, ControlResult* error)
 	return false;
 }
 
+//! The Session View's BPM bound for a clip's warp tempo: the project reader keeps only a finite
+//! value in (0, MaxWarpBpm] and falls back to the field's default outside it
+//! (sessionSerialization::bpmAttribute, SessionModelPrivate.h). Spelled here rather than shared, as
+//! FollowActionEditor.cpp spells the grid's MaxScenes - the two ends are pinned by their own tests.
+constexpr double MaxWarpBpm = 4096.0;
+
+//! A cell's `warp_bpm` argument: the tempo the clip was recorded at, which the bake divides by
+//! (SessionAudioBake.cpp: warpSpeed = tempo / warpBpm). It used to be written through unchecked, so
+//! nan or 1e30 reached that ratio and 0 or a negative silently switched warping off; and because the
+//! reader keeps only (0, 4096], a stored 1e30 also came back as a different clip after a reload.
+//! False, with @a error, for a value the reader would replace - before anything is captured or
+//! written, as sceneTempoValid does for a scene's tempo.
+bool slotWarpBpmValid(const QJsonObject& args, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("warp_bpm"))) { return true; }
+	const double bpm = args.value(QStringLiteral("warp_bpm")).toDouble();
+	if (std::isfinite(bpm) && bpm > 0.0 && bpm <= MaxWarpBpm) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("warp_bpm %1 is not a clip tempo: it must be finite and in (0, %2] BPM")
+			.arg(bpm).arg(MaxWarpBpm));
+	return false;
+}
+
 //! session.set_scene's writes: the follow chain, the name, the overrides, the colour - each only if supplied.
 void applySceneEdits(Scene& scene, const QJsonObject& args, const std::optional<std::vector<FollowAction>>& chain)
 {
@@ -516,6 +540,7 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		const int scene = args.value(QStringLiteral("scene")).toInt();
 		if (!gridContains(*model, track, scene, &error)) { return error; }
 		if (!checkSlotPatternExists(args, &error)) { return error; }
+		if (!slotWarpBpmValid(args, &error)) { return error; }
 		const QString captured = captureSession(*model);
 		const QJsonObject before = gridState(*model, clipSlots(*model));
 		// Parsed BEFORE anything is written, so a refused chain leaves the slot as it was.

@@ -42,6 +42,8 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <limits>
+
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
@@ -64,6 +66,31 @@ QJsonObject audioSlot(int track, int scene)
 		{QStringLiteral("type"), QStringLiteral("audio")},
 		{QStringLiteral("source"), QStringLiteral("kick.wav")},
 		{QStringLiteral("loop_length"), 192}};
+}
+
+//! The slot at (track, scene) as session.get_state reports it; empty when the cell holds none.
+QJsonObject cellStateAt(int track, int scene)
+{
+	using revtest::run;
+	const QJsonArray cells = run(QStringLiteral("session.get_state")).result
+		.value(QStringLiteral("slots")).toArray();
+	for (const QJsonValue& value : cells)
+	{
+		const QJsonObject slot = value.toObject();
+		if (slot.value(QStringLiteral("track")).toInt() == track
+			&& slot.value(QStringLiteral("scene")).toInt() == scene)
+		{
+			return slot;
+		}
+	}
+	return QJsonObject();
+}
+
+//! How many transactions the registry has recorded so far: a refusal must not add one.
+int transactionCount()
+{
+	return revtest::run(QStringLiteral("control.transactions"))
+		.result.value(QStringLiteral("count")).toInt();
 }
 
 } // namespace
@@ -391,6 +418,64 @@ private slots:
 			{QStringLiteral("scene"), 0}, {QStringLiteral("type"), QStringLiteral("midi")},
 			{QStringLiteral("pattern"), 0}});
 		QVERIFY2(again.ok, qPrintable(again.errorMessage));
+	}
+
+	//! A cell's warp_bpm is the tempo the clip was recorded at, and the bake divides by it
+	//! (SessionAudioBake.cpp: warpSpeed = tempo / warpBpm). session.set_slot stored whatever number
+	//! it was handed: nan and inf turned that ratio into a NaN or an infinity, 1e30 made the clip a
+	//! standstill, and 0 or a negative silently switched warping off - while the project reader keeps
+	//! only a finite value in (0, 4096] BPM (sessionSerialization::bpmAttribute, SessionModelPrivate.h)
+	//! and substitutes 120 for anything else, so a stored 1e30 also came back as a different clip
+	//! after a save and reload. The command takes exactly the range the reader keeps: both ends
+	//! inclusive, a fractional tempo accepted, a refusal writes nothing and records no undo step.
+	void aWarpBpmOutsideTheClipsTempoRangeIsRefused()
+	{
+		using revtest::run;
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 1},
+			{QStringLiteral("scenes"), 2}}).ok);
+		const auto setWarpBpm = [](const QJsonValue& bpm) {
+			return run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0},
+				{QStringLiteral("scene"), 0}, {QStringLiteral("type"), QStringLiteral("audio")},
+				{QStringLiteral("source"), QStringLiteral("kick.wav")},
+				{QStringLiteral("warp"), true}, {QStringLiteral("warp_bpm"), bpm}});
+		};
+
+		// Normal path: the range's two ends and a fractional tempo inside it.
+		for (const double accepted : {1.0, 97.5, 4096.0})
+		{
+			const ControlResult ok = setWarpBpm(accepted);
+			QVERIFY2(ok.ok, qPrintable(ok.errorMessage));
+			QCOMPARE(cellStateAt(0, 0).value(QStringLiteral("warp_bpm")).toDouble(), accepted);
+		}
+
+		// The failures: every one of them a value the reader would replace with 120 after a save.
+		const int stepsBefore = transactionCount();
+		for (const double refused : {0.0, -120.0, std::numeric_limits<double>::quiet_NaN(),
+			std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+			1e30, 4096.5})
+		{
+			const ControlResult reply = setWarpBpm(refused);
+			QVERIFY2(!reply.ok, qPrintable(QStringLiteral("warp_bpm %1 was accepted").arg(refused)));
+			QCOMPARE(reply.errorKind, ControlErrorKind::InvalidArgs);
+		}
+		// The value is stored whether or not warping is switched on, so it is refused whether or not
+		// it is - the same rule session.set_scene's tempo follows.
+		QCOMPARE(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0},
+			{QStringLiteral("scene"), 0}, {QStringLiteral("warp"), false},
+			{QStringLiteral("warp_bpm"), 1e30}}).errorKind, ControlErrorKind::InvalidArgs);
+
+		// Nothing was written and no refusal became an undo step: the cell still holds the last
+		// accepted tempo, and the journal has not grown.
+		QCOMPARE(cellStateAt(0, 0).value(QStringLiteral("warp_bpm")).toDouble(), 4096.0);
+		QCOMPARE(transactionCount(), stepsBefore);
+
+		// Reconfiguration: the same cell takes a new in-range tempo afterwards, and one undo puts the
+		// previous one back - the refusals left no step in between.
+		const ControlResult moved = setWarpBpm(90.0);
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(cellStateAt(0, 0).value(QStringLiteral("warp_bpm")).toDouble(), 90.0);
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(cellStateAt(0, 0).value(QStringLiteral("warp_bpm")).toDouble(), 4096.0);
 	}
 
 };
