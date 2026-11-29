@@ -25,8 +25,8 @@ shortens to one tick.
   `{length, 1, static_cast<int>(MaxSongLength)}` at `src/gui/noteeditor/ItemListNoteSources.cpp:105`.
 - The step for those two columns is the grid: `int step(int column) const override { return column == 0 || column == 2 ? grid() : 1; }`
   (`src/gui/noteeditor/ItemListNoteSources.cpp:147`) with `grid() = std::max(1, gridTicks)`
-  (`src/gui/noteeditor/ItemListNoteSources.cpp:67`). `gridTicks` is written only by `NoteEditor::setGridTicks`
-  (`src/gui/noteeditor/NoteEditor.cpp:302`), reached from the toolbar's fixed list, whose largest entry is 192
+  (`src/gui/noteeditor/ItemListNoteSources.cpp:67`). `gridTicks` is set through `NoteEditor::setGridTicks`
+  (`src/gui/noteeditor/NoteEditor.cpp:302`), whose callers are the toolbar's fixed list, whose largest entry is 192
   (`src/gui/noteeditor/NoteEditorToolbar.cpp:109-112`), and from `window.note_editor_set`'s `grid`, whose schema is
   `integerProperty(1, 192 * 4)` = 1..768 (`src/gui/ControlCommandsNoteEditor.cpp:210`). Largest step: 768.
 - A note's stored position and length cannot exceed the song either. `Note::loadSettings` clamps the position to
