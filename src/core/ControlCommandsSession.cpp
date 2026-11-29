@@ -33,7 +33,6 @@
  * checkpoint that puts it back.
  */
 
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -402,29 +401,6 @@ bool sceneTempoValid(const QJsonObject& args, ControlResult* error)
 	if (tempo >= static_cast<double>(MinTempo) && tempo <= static_cast<double>(MaxTempo)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("tempo %1 is outside the engine's %2..%3 BPM")
 		.arg(tempo).arg(static_cast<double>(MinTempo)).arg(static_cast<double>(MaxTempo)));
-	return false;
-}
-
-//! The Session View's BPM bound for a clip's warp tempo: the project reader keeps only a finite
-//! value in (0, MaxWarpBpm] and falls back to the field's default outside it
-//! (sessionSerialization::bpmAttribute, SessionModelPrivate.h). Spelled here rather than shared, as
-//! FollowActionEditor.cpp spells the grid's MaxScenes - the two ends are pinned by their own tests.
-constexpr double MaxWarpBpm = 4096.0;
-
-//! A cell's `warp_bpm` argument: the tempo the clip was recorded at, which the bake divides by
-//! (SessionAudioBake.cpp: warpSpeed = tempo / warpBpm). It used to be written through unchecked, so
-//! nan or 1e30 reached that ratio and 0 or a negative silently switched warping off; and because the
-//! reader keeps only (0, 4096], a stored 1e30 also came back as a different clip after a reload.
-//! False, with @a error, for a value the reader would replace - before anything is captured or
-//! written, as sceneTempoValid does for a scene's tempo.
-bool slotWarpBpmValid(const QJsonObject& args, ControlResult* error)
-{
-	if (!args.contains(QStringLiteral("warp_bpm"))) { return true; }
-	const double bpm = args.value(QStringLiteral("warp_bpm")).toDouble();
-	if (std::isfinite(bpm) && bpm > 0.0 && bpm <= MaxWarpBpm) { return true; }
-	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-		QStringLiteral("warp_bpm %1 is not a clip tempo: it must be finite and in (0, %2] BPM")
-			.arg(bpm).arg(MaxWarpBpm));
 	return false;
 }
 

@@ -47,6 +47,7 @@
 #ifndef LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 #define LMMS_CONTROL_COMMANDS_SESSION_SHARED_H
 
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -223,6 +224,34 @@ inline bool gridContains(const SessionModel& model, int track, int scene, Contro
 		QStringLiteral("slot (track %1, scene %2) is outside the grid (%3 tracks x %4 scenes); "
 			"session.set_grid resizes it").arg(track).arg(scene)
 			.arg(model.trackCount()).arg(model.sceneCount()));
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// the ranges a slot edit takes
+// ---------------------------------------------------------------------------
+
+//! The Session View's BPM bound for a clip's warp tempo. The project reader keeps only a finite
+//! value in (0, MaxWarpBpm] and falls back to the field's default outside it
+//! (sessionSerialization::bpmAttribute, SessionModelPrivate.h); spelled here once for the command, as
+//! FollowActionEditor.cpp spells the grid's MaxScenes.
+constexpr double MaxWarpBpm = 4096.0;
+
+//! session.set_slot's `warp_bpm` argument: the tempo the clip was recorded at, which the bake divides
+//! by (SessionAudioBake.cpp: warpSpeed = tempo / warpBpm). It used to be written through unchecked, so
+//! nan or 1e30 reached that ratio and 0 or a negative silently switched warping off; and because the
+//! reader keeps only (0, 4096], a stored 1e30 also came back as a different clip after a reload.
+//! False, with @a error, for a value the reader would replace - before anything is captured or
+//! written, as sceneTempoValid does for a scene's tempo. Lives in this half rather than beside that
+//! call: ControlCommandsSession.cpp sits on the 500-line ratchet and keeps only the call site.
+inline bool slotWarpBpmValid(const QJsonObject& args, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("warp_bpm"))) { return true; }
+	const double bpm = args.value(QStringLiteral("warp_bpm")).toDouble();
+	if (std::isfinite(bpm) && bpm > 0.0 && bpm <= MaxWarpBpm) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("warp_bpm %1 is not a clip tempo: it must be finite and in (0, %2] BPM")
+			.arg(bpm).arg(MaxWarpBpm));
 	return false;
 }
 
