@@ -1321,6 +1321,9 @@ set(LMMS_TESTS
 	# interval has produced a BPM value.
 	src/core/TapTempoTest.cpp
 	src/core/TimelineTest.cpp
+	# Cluster gui-1129: Stop keeps the playhead where it halted - the transport's default stop
+	# behaviour, driven through Song::playSong()/Song::stop() the way the button and Space reach them.
+	src/core/TransportStopPositionTest.cpp
 	src/core/TrackFolderTest.cpp
 	src/core/TwoTrackRecordingHarness.cpp
 	src/core/WarpMarkersTest.cpp

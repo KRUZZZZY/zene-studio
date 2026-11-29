@@ -154,7 +154,11 @@ private:
 
 	double m_elapsedSeconds = 0;
 
-	StopBehaviour m_stopBehaviour = StopBehaviour::BackToStart;
+	// gui-1129: the transport keeps the stopped position out of the box, so Stop leaves the play
+	// head where it halted instead of sending it back to where playback began. BackToStart and
+	// BackToZero remain the transport bar's own choices (TimeLineWidget's stop-behaviour button),
+	// persist with the project as `stopbehaviour`, and Song::stop still applies them.
+	StopBehaviour m_stopBehaviour = StopBehaviour::KeepPosition;
 	TimePos m_playStartPosition = TimePos{-1};
 };
 

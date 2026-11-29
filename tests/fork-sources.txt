@@ -70,6 +70,11 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-29 (cluster gui-1129): tests/src/core/TransportStopPositionTest.cpp is fork-NEW - the regression for
+# Stop rewinding the playhead to where playback began. It drives Song::playSong()/Song::stop() (the call
+# SongEditorWindow::stop() and Space both reach) period by period with the device thread stopped, so the
+# stopped tick is the transport's own and no wall clock takes part. Emitted in the sorted source list below;
+# no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -3314,6 +3319,7 @@ tests/src/gui/TrackViewDeferredLifetimeTest.cpp
 tests/src/gui/RackDeferredLifetimeTest.cpp
 tests/src/core/TrackKeyNamesLoadTest.cpp
 tests/src/core/TrackOffsetTest.cpp
+tests/src/core/TransportStopPositionTest.cpp
 tests/src/gui/PluginControlDialogsTest.cpp
 tests/src/gui/MixerWindowsTest.cpp
 tests/src/gui/SurroundPannerTest.cpp
