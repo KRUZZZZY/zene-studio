@@ -58,7 +58,20 @@ or mechanical edit to hand off.
 - Tests added or skipped: none added (FALSE-POSITIVE, no fix). No `QSKIP`/`QEXPECT_FAIL` introduced.
 - Gates: feature_check EXIT=0, RESULT: PASS (log `gates-1.log`).
 - Control commands added: none. The ControlCommandsSnapshot canary is untouched.
-- Proof manifest: `logs/proof.json` with a `code-reference` artifact.
+- Proof manifest: `logs/proof.json` with `code-reference` artifacts and the gate log.
+- ASK "regression test fails reverted / passes with fix": not applicable. The verdict is
+  FALSE-POSITIVE, no product code changed, so there is nothing to revert (`git diff` from base
+  34b5e30a24 touches only this report).
+- ASK "test is deterministic": not applicable, no test was added.
+- ASK "fix at the cause, callers and siblings consistent": no fix. I checked the one path that
+  could replace the song: the only `s_song` assignment (Engine.cpp:73), the two project-replacement
+  paths (Song.cpp:1950, :2140, both through `clearProject`, which clears the journal at :1917), and
+  teardown order (Engine.cpp:129 before :131).
+- ASK "no collateral damage": no product, data or format change, so old projects load exactly as
+  before.
+- ASK "FALSE-POSITIVE code or contract": `src/core/Engine.cpp:73,129,131`,
+  `src/core/Song.cpp:1774,1917`, `src/core/ProjectJournal.cpp:439-443` (see Evidence above).
+- submit_check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-30 > logs/submit-1.log 2>&1` → EXIT=0, `RESULT: PASS - submit`.
 
 ## Other findings
 
