@@ -98,13 +98,13 @@ Procedure step 4b, run on the final tree (product diff = `src/gui/editors/PianoR
 - Run the same two (test-15-green.log) TEST_EXIT=0, `Totals: 4 passed, 0 failed`; the whole binary
   (test-13-final-whole-file.log) EXIT=0, `Totals: 10 passed, 0 failed`.
 - Family: `cd build/tests && ctest -R "PianoRoll|PianoView|StepRecorder" --output-on-failure` (test-16-family.log)
+  CTEST_EXIT=0, 4/4 passed (PianoRollBenchmarkTest, PianoRollRecordTest, PianoViewFocusTest,
+  StepRecorderWidgetTest).
 - Each regression on its own, on the same final tree: reverted build-15-red-pertest.log BUILD_EXIT=0,
   `./PianoRollBenchmarkTest aNoteSpanningTheSongStaysVisibleAtTheWidestZoom` (test-17-red-span.log) EXIT=1
   and `./PianoRollBenchmarkTest aNoteFarOutsideTheViewportPaintsNothing` (test-18-red-far.log) EXIT=1;
   restored build-16-green-pertest.log BUILD_EXIT=0, the same two (test-19-green-span.log,
   test-20-green-far.log) EXIT=0 each.
-  CTEST_EXIT=0, 4/4 passed (PianoRollBenchmarkTest, PianoRollRecordTest, PianoViewFocusTest,
-  StepRecorderWidgetTest).
 
 GUI harness for the changed GUI entry point (`PianoRoll::paintEvent`): the driver
 `logs/gui-drive-pianoroll.py` starts the real `build/zene` through `tests/control_socket_harness.py`, adds a clip
