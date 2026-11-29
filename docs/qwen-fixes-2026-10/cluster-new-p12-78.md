@@ -14,7 +14,7 @@ is the documented behaviour, not a malformed document slipping through. The fall
 `rel = vel` is also not an invented release velocity: it is exactly the engine's
 "no distinct release velocity" state, and the import path leaves the engine's `Note`
 untouched when `rel == vel`. Refusing the note would make the reader stricter than the
-format, which `docs/DAWPROJECT-INTERCHANGE.md:52-54` promises it is not. No product code
+format, which `docs/DAWPROJECT-INTERCHANGE.md:53-54` promises it is not. No product code
 was changed.
 
 ## Evidence (file:line, read this session)
@@ -45,7 +45,7 @@ was changed.
   written against. `vel`, like `rel`, is optional and defaulted (`:146`, `0.5`).
 
 - Refusing an absent `rel` would be a dialect the module says it does not have:
-  `docs/DAWPROJECT-INTERCHANGE.md:52-54` — "**Schema gap: none claimed.** The format's
+  `docs/DAWPROJECT-INTERCHANGE.md:53-54` — "**Schema gap: none claimed.** The format's
   own version is 1.0, this module writes 1.0 and reads 1.0; no part of the published 1.0
   schema is implemented as a dialect." A note without `rel` is inside the published
   schema.
@@ -68,10 +68,12 @@ was changed.
   document did not carry").
 
 - The existing suite requires `rel`-less notes to be ACCEPTED: fixtures at
-  `tests/src/core/DawProjectInterchangeRoundTripTest.cpp:1021-1022`, `:1158`, `:1485`,
-  `:1513`, `:1652-1653`, `:1685` write `<Note .../>` without `rel`, and the tests assert
-  `dawProjectModelFromXml(...)` succeeds (`:1029`, `:1664`). I ran two of them directly
-  and both PASS (see Commands).
+  `tests/src/core/DawProjectInterchangeRoundTripTest.cpp:1021-1022` and `:1652-1653`
+  write `<Note .../>` without `rel`, and the tests assert `dawProjectModelFromXml(...)`
+  succeeds and the notes are counted (`:1029`, `:1664-1666`). Four more fixtures
+  (`:1158`, `:1485`, `:1513`, `:1685`) also write notes without `rel`; those documents
+  are refused for a different reason, so they show the suite's habit rather than
+  acceptance. I ran the two acceptance tests directly and both PASS (see Commands).
 
 ## Test matrix
 
@@ -112,9 +114,10 @@ this file.
 The proposed fix ("refuse the note when the required attribute is absent") would:
 
 1. reject documents the published 1.0 schema declares valid, contradicting
-   `docs/DAWPROJECT-INTERCHANGE.md:52-54` (no dialect) and the reader's own tolerance
+   `docs/DAWPROJECT-INTERCHANGE.md:53-54` (no dialect) and the reader's own tolerance
    rule for absent optional numerics (`DawProjectReadShared.h:191-192`);
-2. break six existing fixtures that intentionally read `rel`-less notes (cited above);
+2. stop the two existing acceptance tests named above (and change six fixtures in all)
+   that read `rel`-less notes today;
 3. change behaviour outside the bug — a document that imports today would stop importing.
 
 The only defensible change left is a comment: `src/core/DawProjectSession.cpp:296` says
@@ -149,7 +152,7 @@ is left to the file's owner.
   intended contract that shows it."** The intended contract is the published schema
   (`Project.xsd:502-503`, optional `vel`/`rel`; cited for exactly these lines by
   `docs/DAWPROJECT-INTERCHANGE.md:246`) plus the module's no-dialect promise
-  (`docs/DAWPROJECT-INTERCHANGE.md:52-54`). The code that shows the fallback is the
+  (`docs/DAWPROJECT-INTERCHANGE.md:53-54`). The code that shows the fallback is the
   engine default, not invented data, is `src/core/DawProjectSession.cpp:294-302` with
   `include/Note.h:470` and `src/core/Note.cpp:297`, `:614`. All are listed under
   Evidence.
@@ -160,6 +163,7 @@ is left to the file's owner.
 | --- | --- | --- |
 | 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-78 > $LOGS/check-1-submit.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit` — PASS on commits on the branch, working tree clean, report, tests (claim-only closure) and gates; the five ASK items are the Self-check above |
 | 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOGS/gate-2-feature-check.log 2>&1; echo EXIT=$? >> $LOGS/gate-2-feature-check.log` | EXIT=0, `RESULT: PASS` on the committed tree |
+| 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-78 > $LOGS/check-2-submit.log 2>&1; echo EXIT=$?` | EXIT=0, `RESULT: PASS - submit`, same five PASS items, on commit `ab37e13e3c1bad7b5f97adf9acfef5b13053694a` (the report commit at the time of the run; every later change is report text) |
 
 `feature_check.py` output on the committed tree (`gate-2-feature-check.log`):
 
