@@ -143,6 +143,33 @@ const control::ReversibilityEntry* contractRow(const QString& id)
 	return control::ReversibilityTable::instance().lookup(id);
 }
 
+/*! The transport's receive buffer, and therefore what a peer's decoder ever sees
+ *  of an announcement: src/core/LinkUdpTransport.cpp hands ::recv() a buffer this
+ *  long, which keeps this many bytes of a datagram and DISCARDS the rest. A
+ *  literal on purpose: this is the number the assertion below is about
+ *  (link::MaxDatagramBytes names the same budget), so the regression still runs
+ *  against a tree that does not declare that constant. */
+constexpr int PeerReceiveBytes = 2048;
+
+//! What this instance publishes, stamped with a fixed send time so the payload
+//! is a function of the model's state and not of the wall clock.
+QByteArray announcementFrom(LinkSyncEngine* engine)
+{
+	return LinkSyncEngine::encodePacket(engine->buildPacket(1000000));
+}
+
+//! The name a peer reads out of this instance's announcement - decoded from the
+//! prefix a datagram receiver keeps - or a null string when it does not decode.
+QString announcedName(LinkSyncEngine* engine)
+{
+	link::LinkPeerPacket decoded;
+	if (!LinkSyncEngine::decodePacket(announcementFrom(engine).left(PeerReceiveBytes), &decoded))
+	{
+		return QString();
+	}
+	return decoded.name;
+}
+
 } // namespace
 
 class ControlLinkCommandsTest : public QObject
@@ -632,6 +659,46 @@ private slots:
 		QCOMPARE(tx->inverse.value(QStringLiteral("args")).toObject()
 			.value(QStringLiteral("enabled")).toBool(), false);
 		LinkSyncEngine::instance()->setEnabled(false);
+	}
+
+	/*! An announcement has to FIT the transport that carries it, and its label
+	 *  has to survive the trip.
+	 *
+	 *  The receiver reads every datagram into PeerReceiveBytes: `::recv()` keeps
+	 *  that many bytes and discards the rest, so a longer announcement reaches a
+	 *  peer cut mid-JSON, `decodePacket()` refuses it, and this instance is in
+	 *  nobody's session - while its own transport keeps reporting itself
+	 *  available and published_count keeps rising. The instance name is the only
+	 *  string this instance puts on the wire that a caller may make arbitrarily
+	 *  long (the peer id is `zene-<pid>-<random>`, a host name is short), so the
+	 *  name is what this test drives: a runaway one, then a name a person would
+	 *  write, then a second one that has to replace it.
+	 */
+	void longInstanceNameStillAnnouncesReadablePacket()
+	{
+		LinkSyncEngine* engine = LinkSyncEngine::instance();
+		const QString before = engine->instanceName();
+		engine->setSessionTempo(120.0);   // a tempo every reader accepts
+		const QString runaway(PeerReceiveBytes * 2, QLatin1Char('x'));
+		engine->setInstanceName(runaway);
+		const QByteArray payload = announcementFrom(engine);
+		QVERIFY2(payload.size() <= PeerReceiveBytes,
+			qPrintable(QStringLiteral("the announcement is %1 bytes, so a peer's %2-byte "
+				"receive buffer truncates it into unparseable JSON")
+				.arg(payload.size()).arg(PeerReceiveBytes)));
+		QVERIFY2(!engine->instanceName().isEmpty(), "the label was dropped, not bounded");
+		QCOMPARE(announcedName(engine), engine->instanceName());
+
+		// The normal path, and reconfiguration: a name a person would write is
+		// carried verbatim by the announcement and by link.get_state, and a
+		// second one replaces it.
+		engine->setInstanceName(QStringLiteral("Studio Mac#7"));
+		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#7"));
+		QCOMPARE(state().value(QStringLiteral("instance")).toString(),
+			QStringLiteral("Studio Mac#7"));
+		engine->setInstanceName(QStringLiteral("Studio Mac#8"));
+		QCOMPARE(announcedName(engine), QStringLiteral("Studio Mac#8"));
+		engine->setInstanceName(before);
 	}
 
 private:
