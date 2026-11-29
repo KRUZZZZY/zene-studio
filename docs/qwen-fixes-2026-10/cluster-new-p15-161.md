@@ -121,7 +121,8 @@ above is the final product code that is committed.
 
 `PYTHONPATH=$TMP/lizard-site FEATURE_CHECK_LOG_DIR=<logs>/gates-1 python3
 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — exit 0,
-`logs/feature-check-1.log`:
+`logs/feature-check-1.log` (re-run after the commit as `logs/feature-check-2.log`,
+gates-2, 3 changed files):
 
 ```
 feature-check kads-new-p15-161 (base 34b5e30a2, 2 changed files; logs in .../logs/gates-1)
