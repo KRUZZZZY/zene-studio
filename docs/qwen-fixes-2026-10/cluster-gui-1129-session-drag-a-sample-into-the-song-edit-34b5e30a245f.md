@@ -116,7 +116,55 @@ cannot make. That state is covered by the regression test's own measurement abov
 
 ## Self-check
 
-(answers to `submit_check.py`'s ASK items are filled in below after running it)
+Answers to `submit_check.py`'s five ASK items (that run: `python3 submit_check.py <worktree>
+gui-1129-...` -> `RESULT: PASS - submit`, exit 0, log `submit-1.log`; the re-run after this section was
+written is `submit-2.log`).
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Done exactly as the procedure asks, with `logs/fix.patch` = `git diff -- data/themes/zene/zene.qss
+   src/gui/clips/SampleClipView.cpp` (product hunks only). Reverted (`git apply -R`, exit 0), rebuilt
+   (`cmake --build build --target TrackGripContrastTest -j4`, exit 0), ran
+   `./TrackGripContrastTest theSelectedSampleClipsWaveformIsLegible` -> **exit 1** with
+   `'a11y::meetsComponentContrast(selected.ink, selected.body)' returned FALSE ... 2.19:1`
+   (`4b-test-without-fix.log`). Re-applied (`git apply`, exit 0), rebuilt (exit 0), ran the same -> **exit
+   0**, `3.36:1` (`4b-test-with-fix.log`). The step log with every exit code is `4b-steps.log`.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."**
+   The test injects everything it measures: the sample buffer is built in the test (`SampleFrame(±0.25)`
+   over one bar) and installed with `SampleClip::setSampleBuffer`, the view is rendered synchronously with
+   `renderWidget` (`QWidget::render`, no event loop wait), and the state is driven through
+   `selectableObject::setSelected`, the public call the clip's own mouse path makes. It contains no
+   `QTest::qWait`, `sleep`, timer, thread or `processEvents` loop, and reads only the image it rendered.
+   (`TrackGripContrastTest`'s other slots do use `QTest::qWait` for the queued track-view creation; this
+   slot creates its own clip and waits only on `QCoreApplication::processEvents()` for the queued
+   `createClipView`, then asserts the view exists.)
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked."**
+   `painter.pen()` is read in exactly one place in the widget (`SampleClipView.cpp:619`), so the theme's
+   `color:` for `lmms--gui--SampleClipView` has no other consumer; `SampleClipView` is the only view that
+   paints a thumbnail with the widget pen (`SampleThumbnail::visualize` is also used by the browser
+   preview and the sample editor, which were not touched). The theme's other clip rules still set their
+   own ink (`MidiClipView`, `AutomationClipView`, `PatternClipView`), and `ClipView::getColorForDisplay`
+   — the sibling body-colour path — was deliberately **not** adopted here: it returns the clip's own
+   colour for a coloured clip, and the waveform is drawn in that same colour, which would make a painted
+   track's waveform invisible; instead the selected darkening is a local, gentler step and the ink keeps
+   its colour. The selected/muted branches remain mutually consistent (muted keeps its 150 shade and its
+   dead-looking ink; a selected clip is no longer darkened twice). Other palettes: the light palette's
+   clip body is dark and its `textOnAccent` is white, so both states are stronger there (the theme's
+   declared pair "clip name on a sample clip" is checked for all three palettes by `DesignTokensTest` and
+   `WorkspaceAccessTest`, which still pass — `test-9-family.log`).
+4. **"No collateral damage: old projects and saved data still load as before; any limit or check you added
+   does not hit other callers."**
+   No reader, writer, project field, command, schema, undo step or realtime path changed: the diff is a
+   theme colour, two paint expressions and a test. A clip's saved colour, mute and selection are read
+   exactly as before (`Clip::color()`, `Track::color()`, `Clip::isMuted()` untouched), so old projects
+   load and render with the same state; only the drawn ink and the selected body's shade changed. No new
+   limit or check was added anywhere. The three neighbouring suites that read the theme or measure clip
+   painting pass unchanged (`DesignTokensTest`, `ThemeContrastTest`, `ClipWaveformEditTest` — 3/3, exit 0,
+   `test-9-family.log`), and the theme rule this change touches is now *measured* by
+   `DesignTokensTest::theGeneratedStylesheetIsAA` (it was skipped before, because the old value resolved
+   to `rgba()`): `color: #0a0b0d` on `background-color: #4a90e2` is 6.5:1, above the 4.5:1 bar.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract."**
+   Not applicable — the verdict is FIXED, and the measured before-state is in this report
+   (3.07:1 unselected, 2.19:1 selected on the drawn pixels of the real widget).
 
 ## Other findings
 
