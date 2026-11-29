@@ -67,3 +67,14 @@ injected clocks needed: every step is synchronous):
 - Compare's element/tag counts cannot show a change inside an element (a mute); the text now says so. An attribute-level diff would be a separate feature (`mmpz-git diff` owns the musical diff).
 
 Delegation: Haiku built and ran the first RED run (rate-limited afterwards); DeepSeek was tried once for the green build and could not see my uncommitted work, so I ran the remaining builds and tests myself.
+
+## Round 3 (ratchet regression in the docs test)
+
+The submit check reported `RevisionsDocsTest::theDocumentsNameTheProjectToolsListAndItsSources` as a new function over CCN 10. Fix, test file only: the trailing Compare/Restore/`live` assertions moved unchanged (same assertion text) into a new private slot `theDocumentsSayWhatCompareAndRestoreDo` (`tests/src/gui/RevisionsDocsTest.cpp`), which re-reads the manual and KNOWN-LIMITATIONS with the existing `readDoc`/`flattened` helpers. No product, doc or baseline change; `--reanchor` not run.
+
+- Build: `cmake --build build --target RevisionsWorkflowTest RevisionTimelineTest RevisionRestoreCreatedFileUndoTest ProjectRevisionRestoreStagingTest RevisionsDocsTest -j4` EXIT=0 (`build-2.log`).
+- Family: `cd build/tests && ctest -R Revision --output-on-failure` EXIT=0, 5/5 passed (`test-2.log`). `RevisionsDocsTest` runs 5 passed, 0 failed, 0 skipped (binary run directly, includes the new slot).
+- Gates: `feature_check.py` EXIT=0, RESULT: PASS, complexity "no new item in your files" (`feature-1.log`). `tests/complexity-gate.sh --check` run by hand exits 2 because `lizard` is not installed in this session (`gate-1.log`); the check inside `feature_check.py` is the one I rely on.
+- The product regression proof (RED_EXIT=8 without the product change, GREEN_EXIT=0 with it, `RevisionsWorkflowTest`) is from round 2 (above) and the product code is unchanged since.
+
+Delegation (round 3): Haiku built the revision test targets and ran `ctest -R Revision` twice (first run built only one target, second built all five); I made the one edit and ran the gates myself.

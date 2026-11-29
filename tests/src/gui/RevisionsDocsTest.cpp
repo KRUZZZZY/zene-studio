@@ -239,9 +239,15 @@ private slots:
 		QVERIFY2(note.contains(QStringLiteral("id")) && note.contains(QStringLiteral("source"))
 			&& note.contains(QStringLiteral("UTC")) && note.contains(QStringLiteral("size")),
 			"KNOWN-LIMITATIONS does not describe the list's id/source/UTC/size fields");
+	}
 
-		// Compare is structural; Restore reloads the open session (the command alone does not), and the
-		// project as it is now is a row of its own.
+	//! Compare is structural; Restore reloads the open session (the command alone does not), and the
+	//! project as it is now is a row of its own.
+	void theDocumentsSayWhatCompareAndRestoreDo()
+	{
+		const QString page = flattened(readDoc(QStringLiteral("data/manual/index.html")));
+		const QString note = flattened(readDoc(QStringLiteral("docs/KNOWN-LIMITATIONS.md")));
+		QVERIFY2(!page.isEmpty() && !note.isEmpty(), "the manual or KNOWN-LIMITATIONS is not reachable");
 		QVERIFY2(page.contains(QStringLiteral("structural")), "the manual does not call Compare a structural summary");
 		QVERIFY2(page.contains(QStringLiteral("not a musical diff")), "the manual does not deny that Compare is a musical diff");
 		QVERIFY2(page.contains(QStringLiteral("does not reload the session")),
