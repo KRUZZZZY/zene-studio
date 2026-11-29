@@ -31,8 +31,10 @@ pub struct SurfaceUi {
     pub note: Option<String>,
     /// The last run sent from the form.
     pub run: Option<u64>,
-    /// A command to open once the catalogue has been read (picked before it was).
+    /// A command to open once the catalogue has been read (picked before it was), and what was asked
+    /// after it (field entries, Send, another panel: a script, or quick hands), replayed in order then.
     pub pending: Option<String>,
+    pub queued: Vec<SurfaceCmd>,
     /// Shell panels (`shell_ui.rs`): the workflow name to record, a removal awaiting confirmation,
     /// the undo panel's selected record row and its limit fields.
     pub wf_name: TextEdit,
@@ -72,6 +74,10 @@ pub enum SurfaceCmd {
 
 impl App {
     pub fn run_surface(&mut self, c: SurfaceCmd) {
+        if self.surface_ui.pending.is_some() && !matches!(c, SurfaceCmd::Pick(_)) {
+            self.surface_ui.queued.push(c);
+            return;
+        }
         match c {
             SurfaceCmd::Show(tab) => {
                 self.show_dock = true;
@@ -115,6 +121,7 @@ impl App {
         let Some(spec) = self.engine.surface().and_then(|v| v.catalog()).and_then(|c| c.get(id)).cloned() else {
             if matches!(state, Some(CatalogState::NotAsked | CatalogState::Reading)) {
                 self.surface_ui.pending = Some(id.to_string());
+                self.surface_ui.queued.clear();
                 self.status = format!("{id}: reading the engine's command list; its form opens when it is read");
             } else {
                 self.status = format!("{id}: the engine has no such command (or its list could not be read)");
@@ -431,6 +438,9 @@ pub fn open_pending(s: &mut App) {
     if s.surface_ui.pending.is_some() && s.engine.surface().is_some_and(|v| v.catalog().is_some()) {
         if let Some(id) = s.surface_ui.pending.take() {
             s.pick_command(&id);
+            for c in std::mem::take(&mut s.surface_ui.queued) {
+                s.run_surface(c);
+            }
         }
     }
 }

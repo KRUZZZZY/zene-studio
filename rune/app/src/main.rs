@@ -285,6 +285,8 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let now = t0.elapsed().as_secs_f64();
         app.engine.advance(now, &app.project);
         app.follow_link();
+        // A command picked before the catalogue was read opens (and its queued entries run) here too (W1).
+        crate::shell_ui::sync_watch(app);
         if app.lib_on() && app.search.text != app.lib_filter.text {
             app.run(Command::LibQuery);
         }

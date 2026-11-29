@@ -882,12 +882,89 @@ from `ci/editor_check.py`, and two `--snap --settle-ms 8000` shots of the parame
 - The fake engine's 400 ms undo merge can run on a clock a test drives (`FakeEngine::manual_merge_clock`,
   `advance_merge_clock`); without it, wall time, as the engine.
 
+## Every engine command, and the shell panels (W1)
+
+**The generic command surface** (`app/src/surface_model.rs` the schema, forms and checks; `surface.rs` the shared
+types and the dedicated-path table; `zene_surface.rs` the engine side; `surface_ui.rs` the UI). With an engine,
+every command of the engine's `control.commands_list` (948 in 78 groups on `0.4.0-alpha.8823`) is reachable:
+
+- **Found** through the command palette (Ctrl+K: after the menu actions it offers the matching engine commands;
+  Enter opens the form) and the dock's **Commands** panel (Window > Engine Commands, Ctrl+Shift+P): groups, a
+  filter, the commands of a group. The catalogue (about 0.9 MB) is read on the commands connection once per
+  connection, when one of these first needs it, never at start-up; a command picked before it arrives opens
+  when it does (and what was asked after it is replayed in order).
+- **A form from the schema alone**: integers and numbers with their ranges, enums as choices, booleans as on /
+  off / not given, text, paths, ids picked from the project (a string property named `track`, `clip`, `channel`
+  or `target`: the store's objects by name), and a JSON editor for arrays, objects and properties with several or
+  no types, checked against the schema recursively. Required fields first; each field says its rule. **Checked
+  before sending**: a refused value is said with the reason and nothing is sent (never clamped).
+- **The reply** is shown structured (`key: value` lines, nesting indented, bounded); a refusal with the engine's
+  kind and reason. The engine's `requires` declaration is said before sending; serve mode answers display or
+  interface commands with kind `requires`, shown as such.
+- **Never blocking**: each run goes on a connection and a thread of its own (at most 4 at once, the rest queued),
+  so a command the engine answers only when its job ends holds that connection alone; frames, telemetry and the
+  commands connection go on (tested with a held reply). A long job the engine lists as a task shows in
+  Background tasks and is cancelled there.
+- **One state with the dedicated UIs**: a mutating command is named in the journal mirror before it is sent
+  (`Journal::sent_other`: Undo names it, "Undo: Transport: Set Tempo", and unwinds it one engine step at a time),
+  and when it is answered the store rereads whatever it may have changed (`ProjectStore::reconcile_command`, the
+  same table `project_changed` events use; an unknown command means a full resync). Its event is followed as
+  any event. Commands a Rune path owns go through that path instead (`surface::dedicated`): undo, redo, quit,
+  project new/open/save (the unsaved-changes question, the recent list, recovery), play and stop; a history jump
+  drops the UI's own steps afterwards (Undo then goes one engine step at a time, as after a reconnect).
+- Script lines: `surface.show commands|tasks|history|workflows|cpu`, `surface.filter TEXT`, `surface.pick ID`,
+  `surface.set NAME TEXT`, `surface.send`, `surface.jump N`.
+
+**The shell panels** (`app/src/shell_ui.rs`, dock tabs, the **Window** menu; engine only): each read only while
+its panel is on screen (`ReadKind::period_ms`; nothing is read while hidden: tested), and once after any action.
+
+- **Tasks**: `task.list` (state, progress or "not reported", Cancel where the engine allows: `task.cancel`),
+  Clear finished, and `app.tasks`' other work with Cancel (`app.task_cancel`).
+- **Undo history**: `control.undo_depth`'s counts and bounds in the Qt panel's words, Undo and Redo through Rune's
+  history, `control.transactions` newest first ("(xN, one step)", "cannot be undone", the mechanism as help),
+  **Undo to Here** (`control.history_jump`), and the steps-kept and merge-window limits (typed, checked, sent).
+- **Workflows**: the recording line, each workflow with its steps, Run and Remove (asked first), a stopped run's
+  message with Retry and Skip (`workflow.resume`), Record (a name) and Stop, Keep workflows (shared / with each
+  project), New Workflow (the generic form of `workflow.save`).
+- **CPU**: `mixer.cpu_load` every second: summary, channels, instrument synthesis, late periods, device readings.
+
+**Inventory** (`parity/`): every command row carries `generic_form: true`. It makes a row `equivalent` only where
+the Qt app offers nothing more than a form (`basis: socket-only`: no `src/gui` source names the command and no Qt
+workflow row lists its group; the checker recomputes it and its self-test bites); every other row stays deferred
+and says it is reachable through the form.
+
+Measured on the real engine (`real_surface_tests.rs`, `0.4.0-alpha.8823+a400ea3`, Dummy device, debug build):
+all 948 commands produce a form (2,089 fields) and a schema-valid value for each required argument passes the
+form's check; 90 safe read-only commands run through the form: 87 answered, 3 refused with the engine's reason
+(`revisions.list` and `roll.get_state` need an argument their schemas mark optional when the session has no project file or selected clip; `shortcuts.list` answers
+`requires` though it declares nothing). The shell flow: a tempo from the form reached the engine and the UI, was
+named by Undo and undone; a refused rename showed `not_found`; a paced plug-in scan (`pace_ms` 1000, the build
+tree's plug-ins, read only) showed in Background tasks and was cancelled from there; Undo to Here walked back two
+journal steps; a workflow was recorded, run, stopped at a failing step, skipped and removed. Evidence:
+`$ZENE_ENGINE_EVIDENCE/real-surface/{forms,shell}/`.
+
+Engine gaps found here (reproductions in the W1 report): commands that declare `requires: []` but answer
+`requires` in serve mode (`window.get_state`, `task.show`, `window.undo_history`, `window.command_palette`,
+`shortcuts.list`); `control.undo_depth` reports no journal step serial while `control.transactions` keeps undone
+commands, so a socket client cannot count the steps back to a record row exactly (Undo to Here uses the Qt
+panel's own fallback, one step per row, exact while the rows above are all undoable); no command lists or opens
+the Qt Tools menu's tool plug-ins.
+
+Not built here: the status bar's task button and spoken task changes, the undo panel's memory limit and
+saved-history settings (reachable through the form), the header's workflow-recording indicator, per-workflow
+shortcuts, and every dedicated editor of other areas (the form reaches their commands meanwhile).
+
+**Terra human-use review (W1): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed. Reference
+snapshots made with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on a sandboxed engine: the
+Commands panel after `track.add` from its form, the Workflows panel after `workflow.save` from the form, the Undo
+history after two tempo edits.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 94 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 110 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.
