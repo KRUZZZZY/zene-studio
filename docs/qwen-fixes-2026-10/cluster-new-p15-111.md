@@ -128,6 +128,25 @@ feature-check kads-new-p15-111 (base 34b5e30a2, 0 changed files; logs in .../bui
 RESULT: PASS
 ```
 
+## Completion check
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+  /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-111 new-p15-111 \
+  > /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-111.r1/logs/submit-check-1.log 2>&1
+EXIT=0
+```
+
+```
+PRE-SUBMIT CHECK for new-p15-111
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p15-111.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
 ## Self-check
 
 - **Regression test fails reverted, passes restored.** Not applicable: the verdict is
