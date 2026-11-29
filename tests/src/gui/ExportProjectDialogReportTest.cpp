@@ -165,6 +165,7 @@ private slots:
 		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
 		const QSize beforeReport = dialog.size();
 		const QSize beforeMinimum = dialog.minimumSizeHint();
+		dialog.move(room.left(), room.bottom() - dialog.height());
 
 		QCheckBox* reportBox = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
 		QVERIFY2(reportBox != nullptr, "the dialog no longer offers the loudness report");
@@ -181,6 +182,9 @@ private slots:
 		// The production code titles the dialog when the render finished and the report is shown.
 		QTRY_VERIFY_WITH_TIMEOUT(dialog.windowTitle() == dialogTitleWhenFinished(), 300000);
 		QVERIFY2(dialog.isVisible(), "the dialog closed itself instead of showing the report");
+		QVERIFY2(room.contains(dialog.frameGeometry()), qPrintable(QStringLiteral("frame %1,%2 %3x%4 exceeds screen")
+			.arg(dialog.frameGeometry().x()).arg(dialog.frameGeometry().y())
+			.arg(dialog.frameGeometry().width()).arg(dialog.frameGeometry().height())));
 
 		QLabel* report = reportLabel(dialog);
 		QVERIFY2(report != nullptr, "the finished render's report is not shown");

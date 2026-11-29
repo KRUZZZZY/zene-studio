@@ -634,6 +634,16 @@ void ExportProjectDialog::onRenderFinished()
 	QSize wanted = sizeHint();
 	if (!room.isEmpty()) { wanted = wanted.boundedTo(room.size()); }
 	resize(wanted);
+	if (const QScreen* target = screen())
+	{
+		const QRect available = target->availableGeometry();
+		const QRect frame = frameGeometry();
+		const int x = std::clamp(frame.left(), available.left(),
+			qMax(available.left(), available.right() - frame.width() + 1));
+		const int y = std::clamp(frame.top(), available.top(),
+			qMax(available.top(), available.bottom() - frame.height() + 1));
+		move(pos() + QPoint(x - frame.left(), y - frame.top()));
+	}
 }
 
 //! The room this dialog may take on the screen it is on: the available geometry less the title bar
