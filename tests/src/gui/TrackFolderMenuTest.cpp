@@ -39,6 +39,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QToolBar>
+#include <QToolButton>
 
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -83,6 +84,13 @@ TrackView* viewOf(const Track* track)
 	return nullptr;
 }
 
+//! The collapse arrow in @a view's header column, or nullptr.
+QToolButton* collapseArrowOf(TrackView* view)
+{
+	return view->getTrackSettingsWidget()->findChild<QToolButton*>(
+		QStringLiteral("folderCollapseArrow"), Qt::FindDirectChildrenOnly);
+}
+
 } // namespace
 
 class TrackFolderMenuTest : public QObject
@@ -103,6 +111,39 @@ private slots:
 	{
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! gui-1129: a folder's row has a collapse arrow; clicking it hides the children and clicking again
+	//! shows them, and a collapse made from the socket turns the arrow too.
+	void aFolderRowHasACollapseArrowThatFoldsItsChildren()
+	{
+		auto* folder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, Engine::getSong()));
+		Track* child = Track::create(Track::Type::Sample, Engine::getSong());
+		Track* plain = Track::create(Track::Type::Sample, Engine::getSong());
+		QCoreApplication::processEvents();
+		QVERIFY(folder != nullptr && viewOf(child) != nullptr && viewOf(plain) != nullptr);
+		child->setParentFolder(folder);
+
+		QToolButton* arrow = collapseArrowOf(viewOf(folder));
+		QVERIFY2(arrow != nullptr, "the folder's row has no collapse arrow");
+		QVERIFY2(collapseArrowOf(viewOf(plain)) == nullptr, "an ordinary track's row has a collapse arrow");
+		QCOMPARE(arrow->arrowType(), Qt::DownArrow);
+
+		arrow->click();
+		QVERIFY(folder->isCollapsed());
+		QTRY_VERIFY(!viewOf(child)->isVisible());
+		QVERIFY(viewOf(folder)->isVisible());
+		QTRY_COMPARE(arrow->arrowType(), Qt::RightArrow);
+
+		arrow->click();
+		QVERIFY(!folder->isCollapsed());
+		QTRY_VERIFY(viewOf(child)->isVisible());
+		QTRY_COMPARE(arrow->arrowType(), Qt::DownArrow);
+
+		// A collapse from the socket turns the arrow as well.
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.folder_set_collapsed"),
+			{{QStringLiteral("track"), control::trackIdOf(folder)}, {QStringLiteral("collapsed"), true}}).ok);
+		QTRY_COMPARE(arrow->arrowType(), Qt::RightArrow);
 	}
 
 	void aFolderIsMadeFilledAndCollapsedFromTheInterface()
