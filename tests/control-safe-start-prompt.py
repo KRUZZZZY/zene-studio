@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
-"""The safe-start prompt at the REAL startup, after a crash (cluster gui-1129).
+"""The safe-start notice at the REAL startup, after a crash (cluster gui-1129).
 
 This driver starts this build's `zene` the way a person starts it after an unclean exit - a
 crash marker in its working directory, the project that was open, and a third-party plugin
 module the project references - and proves the parts of the finding that no in-process test
 can reach:
 
-  1. main()'s startup path OFFERS the safe start: the prompt is built, shown and answered
-     (`Safe-start prompt: shown ... and answered accept` on stderr, and the box saved as a
-     PNG by the product itself), and the instance becomes usable - so it is not a hang;
-  2. accepting it keeps the third-party plugin instance DISABLED for the project load that
-     follows: `safestart.get_state` reports `skip_enabled` and lists the module file under
-     `skipped`, and `project_path` is the project that was just loaded;
-  3. declining it stops the skip for the same load: `skip_enabled` false, nothing skipped;
-  4. an unattended run (no answer variable: --control-socket + Qt's offscreen platform) is
-     still offered nothing modal - no prompt line, no PNG - and keeps skipping (task #625).
+  1. main()'s startup path SHOWS the notice: `safestart.get_state` reports `offer.shown`,
+     which the product sets only once the notice is really on screen (that is the assertion:
+     remove the startup call and it stays false);
+  2. the notice is non-modal: the instance answers `control.ping` and every command below
+     while the notice is up, so the startup path never waits for a click;
+  3. accepting (the default state, which is what the session is already in) keeps the
+     third-party skip for the project load: `skip_enabled` true and the module file listed
+     under `skipped`, with `project_path` the project just loaded;
+  4. without a marker there is no notice and nothing is skipped - the notice is caused by the
+     crash, not by startup;
+  5. the session switch the notice's "Load Plug-ins Anyway" button calls is reachable in that
+     same instance (`safestart.set_skip`), and reports back what it did.
 
-The prompt is driven by the product's own test seam (src/gui/SafeStartPrompt.cpp,
-`ZENE_SAFE_START_ANSWER` / `ZENE_SAFE_START_CAPTURE`, compiled only under LMMS_TESTING):
-it builds the real box, shows it, clicks the real button and answers with the widget's own
-result. Without the fix the seam does not exist, no prompt is made, and this driver fails -
-it never calls the helper itself.
+With `--active-window-proof` the crash case runs on a platform that activates windows (the
+`vnc` QPA plugin, port from ZENE_VNC_PORT) and additionally requires
+`window.screenshot {"window": "active"}` to be the NOTICE and not the arranger - the notice
+takes the keyboard when it is shown. The default run stays on the offscreen platform the rest
+of the suite uses, where no window is ever activated (tests/src/gui/LibraryMenusTest.cpp:555),
+so `active` falls back to the main window and only the product state is asserted there.
+
+The buttons themselves are clicked by tests/src/gui/SafeStartPromptTest.cpp, in process: the
+socket has no widget-click verb (and a bug fix may not add one), and this host has no display
+for input injection. What this driver owns is that the REAL startup path puts the notice on
+screen and does not block on it.
 
 Why a private copy of the binary: PluginFactory resolves a plugin name over every search
 path at once, and this build tree's own plugins/ directory holds a second copy of the same
@@ -29,6 +38,7 @@ directory is empty, which leaves the fixture module in the working directory as 
 copy - third-party by the product's own definition (include/SafeStart.h).
 
 Usage: python3 tests/control-safe-start-prompt.py <zene binary> [<evidence dir>]
+         [--active-window-proof]
 Exit 0 only when every check held.
 """
 
@@ -41,9 +51,9 @@ import tempfile
 
 import control_socket_harness as H
 
-PROMPT_LINE = "Safe-start prompt: shown"
 MODULE_NAME = "midiexport"
 MODULE_FILE = "libmidiexport.so"
+MARKER = "zene-safe-start.marker"
 
 PROJECT = """<?xml version="1.0"?>
 <!DOCTYPE multimedia-project>
@@ -68,7 +78,7 @@ def write_text(path, text):
         handle.write(text)
 
 
-def prepare(root, binary):
+def prepare(root, binary, plant_marker=True):
     """A private copy of the binary, a work dir holding the crash marker, the project and the
     third-party module. Returns (app, workspace, module, project)."""
     workspace = os.path.join(root, "workspace")
@@ -84,9 +94,11 @@ def prepare(root, binary):
     shutil.copy2(source, module)
     project = os.path.join(workspace, "crashed.mmp")
     write_text(project, PROJECT.format(plugin=MODULE_NAME))
-    write_text(os.path.join(workspace, "zene-safe-start.marker"),
+    write_text(os.path.join(workspace, MARKER),
                "Zene Studio safe-start marker v1\npid=4242\ntime_unix=1\nsafe_start_runs=0\n"
                "project=%s\n" % project)
+    if not plant_marker:
+        os.unlink(os.path.join(workspace, MARKER))
     return app, workspace, module, project
 
 
@@ -105,26 +117,32 @@ def start_like_a_person(app, workspace, project, extra_env):
     return instance
 
 
-def drive(app, workspace, project, extra_env, outdir, label):
-    """Start the instance with the project, wait until it is usable, read the safe-start state."""
+def drive(app, workspace, project, outdir, label, commands=None, extra_env=None):
+    """Start the instance with the project, read the notice back while it is up, capture the
+    arranger and the active window, then quit. Returns (log, state, shots, extra)."""
     transcript = H.Transcript()
     os.makedirs(outdir, exist_ok=True)
-    instance = start_like_a_person(app, workspace, project, extra_env)
+    instance = start_like_a_person(app, workspace, project, extra_env or {})
     with instance:
         H.wait_for_socket(instance)
         client = H.connect(instance)
+        # The notice is up by now; a modal one would keep engine_ready false forever.
         H.wait_ready(instance, client, transcript)
         state = client.call(1, "safestart.get_state", {})
         if state.get("error"):
             raise SystemExit("%s: safestart.get_state refused: %r" % (label, state["error"]))
-        client.call(2, "window.screenshot",
-                    {"path": os.path.join(outdir, "arranger-%s.png" % label)})
+        main_shot = os.path.join(outdir, "arranger-%s.png" % label)
+        active_shot = os.path.join(outdir, "safe-start-notice-%s.png" % label)
+        main = client.call(2, "window.screenshot", {"path": main_shot, "window": "main"})
+        active = client.call(3, "window.screenshot", {"path": active_shot, "window": "active"})
+        extra = commands(client) if commands else {}
         try:
-            client.call(3, "control.quit", {})
+            client.call(9, "control.quit", {})
         except H.Blocked:
             pass
         instance.wait_for_exit(30)
-        return instance.read_log(), state.get("result") or {}
+        shots = {"main": (main_shot, main), "active": (active_shot, active)}
+        return instance.read_log(), state.get("result") or {}, shots, extra
 
 
 def digest(path):
@@ -142,54 +160,92 @@ def skipped_files(state):
     return [entry.get("file") for entry in state.get("skipped") or []]
 
 
-def case_accepted(problems, binary, root, outdir):
-    app, workspace, module, project = prepare(os.path.join(root, "accept"), binary)
-    capture = os.path.join(outdir, "safe-start-prompt-accepted.png")
-    log, state = drive(app, workspace, project,
-                       {"ZENE_SAFE_START_ANSWER": "accept", "ZENE_SAFE_START_CAPTURE": capture},
-                       os.path.join(outdir, "accept"), "accept")
-    check(problems, "the startup prompt is shown and accepted", PROMPT_LINE in log and
-          "answered accept" in log, log.strip().splitlines()[-1] if log.strip() else "no log")
-    size = os.path.getsize(capture) if os.path.exists(capture) else 0
-    check(problems, "the prompt is captured as the product draws it", size > 1000, "%d bytes" % size)
-    if os.path.exists(capture):
-        print("prompt png sha256 %s" % digest(capture))
-    check(problems, "the session runs safe", state.get("safe_start") is True, repr(state.get("safe_start")))
-    check(problems, "acceptance keeps the third-party skip for the project load",
-          state.get("skip_enabled") is True, repr(state.get("skip_enabled")))
+def capture_the_interface(problems, shots, active_window_proof):
+    """window.screenshot rendered the interface: the arranger, and whatever the window the
+    platform reports as active is. Under the offscreen platform no window is ever activated
+    (tests/src/gui/LibraryMenusTest.cpp:555 says so in the product's own tests), so `active`
+    falls back to the main window there and the second image is the arranger again. On a
+    platform with a screen the notice takes the keyboard when it is shown, so `active` IS the
+    notice - the --active-window-proof run asserts exactly that."""
+    main_path, main_reply = shots["main"]
+    active_path, active_reply = shots["active"]
+    have_both = os.path.exists(main_path) and os.path.exists(active_path)
+    check(problems, "window.screenshot rendered the interface", have_both,
+          "main=%r active=%r" % (main_reply, active_reply))
+    if not have_both:
+        return
+    print("arranger png sha256 %s (%d bytes)" % (digest(main_path), os.path.getsize(main_path)))
+    print("active   png sha256 %s (%d bytes)" % (digest(active_path), os.path.getsize(active_path)))
+    if not active_window_proof:
+        return
+    main_width = (main_reply.get("result") or {}).get("width") or 0
+    active_width = (active_reply.get("result") or {}).get("width") or 0
+    check(problems, "the notice is the active window, not the arranger",
+          digest(main_path) != digest(active_path) and 0 < active_width < main_width,
+          "main width %d, active width %d" % (main_width, active_width))
+
+
+def case_after_a_crash(problems, binary, root, outdir, extra_env=None, active_window_proof=False):
+    """A crash marker, the project it named, and the offer the next launch must put on screen."""
+    app, workspace, module, project = prepare(os.path.join(root, "crash"), binary)
+    log, state, shots, _ = drive(app, workspace, project, os.path.join(outdir, "crash"), "crash",
+                                 extra_env=extra_env)
+    offer = state.get("offer") or {}
+    check(problems, "the notice is on screen (offer.shown)", offer.get("shown") is True,
+          repr(offer))
+    check(problems, "the offer is made", offer.get("made") is True, repr(offer.get("made")))
+    capture_the_interface(problems, shots, active_window_proof)
+    check(problems, "the instance answers while the notice is up", bool(state),
+          "safestart.get_state returned state")
+    check(problems, "the session runs safe", state.get("safe_start") is True and
+          state.get("skip_enabled") is True,
+          "safe_start=%r skip_enabled=%r" % (state.get("safe_start"), state.get("skip_enabled")))
     check(problems, "the project's third-party instance was skipped", module in skipped_files(state),
           "skipped=%r" % (skipped_files(state),))
-    check(problems, "the project was loaded after the prompt",
+    check(problems, "the project was loaded from the crashed session's record",
           (state.get("project_path") or "").endswith("crashed.mmp"), repr(state.get("project_path")))
-    check(problems, "the offer is reported on the control surface",
-          (state.get("offer") or {}).get("made") is True, repr(state.get("offer")))
+    check(problems, "the marker is still on disk for the next launch",
+          (state.get("marker") or {}).get("exists") is True, repr(state.get("marker")))
 
 
-def case_declined(problems, binary, root, outdir):
-    app, workspace, module, project = prepare(os.path.join(root, "decline"), binary)
-    log, state = drive(app, workspace, project, {"ZENE_SAFE_START_ANSWER": "decline"},
-                       os.path.join(outdir, "decline"), "decline")
-    check(problems, "declining is answered through the real button",
-          PROMPT_LINE in log and "answered decline" in log, "")
-    check(problems, "declining stops the skip for this session's load",
-          state.get("skip_enabled") is False, repr(state.get("skip_enabled")))
-    check(problems, "declining skips no third-party instance", module not in skipped_files(state),
+def case_without_a_marker(problems, binary, root, outdir):
+    """No crash: no notice, and the project's third-party instance loads."""
+    app, workspace, module, project = prepare(os.path.join(root, "clean"), binary,
+                                              plant_marker=False)
+    log, state, shots, _ = drive(app, workspace, project, os.path.join(outdir, "clean"), "clean")
+    offer = state.get("offer") or {}
+    check(problems, "no crash means no notice", offer.get("shown") is False and
+          offer.get("made") is False, repr(offer))
+    check(problems, "an ordinary session does not run safe", state.get("safe_start") is False,
+          repr(state.get("safe_start")))
+    check(problems, "and its third-party instance loads", module not in skipped_files(state),
           "skipped=%r" % (skipped_files(state),))
-    check(problems, "the project still loaded", (state.get("project_path") or "").endswith("crashed.mmp"),
-          repr(state.get("project_path")))
 
 
-def case_unattended(problems, binary, root, outdir):
-    app, workspace, module, project = prepare(os.path.join(root, "unattended"), binary)
-    log, state = drive(app, workspace, project, {}, os.path.join(outdir, "unattended"), "unattended")
-    check(problems, "an unattended run is offered nothing modal", PROMPT_LINE not in log, "")
-    check(problems, "and it still runs safe", state.get("safe_start") is True and
-          state.get("skip_enabled") is True, repr(state.get("safe_start")))
-    check(problems, "so its third-party instance is skipped", module in skipped_files(state),
-          "skipped=%r" % (skipped_files(state),))
+def lift_the_skip(client):
+    """The session switch the notice's second button calls, from the instance showing it."""
+    off = client.call(4, "safestart.set_skip", {"enabled": False})
+    on = client.call(5, "safestart.set_skip", {"enabled": True})
+    return {"off": off, "on": on}
+
+
+def case_the_switch_the_button_calls(problems, binary, root, outdir):
+    """The button's answer is this switch: reachable, typed and reported in the same instance."""
+    app, workspace, module, project = prepare(os.path.join(root, "switch"), binary)
+    log, state, shots, extra = drive(app, workspace, project, os.path.join(outdir, "switch"),
+                                     "switch", commands=lift_the_skip)
+    off = (extra.get("off") or {}).get("result") or {}
+    on = (extra.get("on") or {}).get("result") or {}
+    check(problems, "the answer the notice's second button gives is reachable",
+          off.get("skip_enabled") is False, repr(off))
+    check(problems, "and it is the session switch, not the marker",
+          off.get("marker_present") is True and off.get("safe_start") is True, repr(off))
+    check(problems, "setting it back re-arms the skip", on.get("skip_enabled") is True, repr(on))
 
 
 def main(argv):
+    proof = "--active-window-proof" in argv
+    argv = [item for item in argv if not item.startswith("--")]
     if len(argv) < 2:
         print(__doc__)
         return 2
@@ -198,15 +254,23 @@ def main(argv):
     root = os.path.join(outdir, "runs")
     os.makedirs(root, exist_ok=True)
     problems = []
-    case_accepted(problems, binary, root, outdir)
-    case_declined(problems, binary, root, outdir)
-    case_unattended(problems, binary, root, outdir)
+    # The proof run needs a platform that ACTIVATES windows, because only then does
+    # window.screenshot's "active" name anything but the main window. The harness forces the
+    # offscreen platform and extra_env wins over it; the port is set so two runs can coexist.
+    proof_env = ({"QT_QPA_PLATFORM": os.environ.get("ZENE_PROOF_PLATFORM", "vnc"),
+                  "QT_VNC_PORT": os.environ.get("ZENE_VNC_PORT", "5977")} if proof else None)
+    case_after_a_crash(problems, binary, root, outdir, extra_env=proof_env,
+                       active_window_proof=proof)
+    case_without_a_marker(problems, binary, root, outdir)
+    case_the_switch_the_button_calls(problems, binary, root, outdir)
     print()
     if problems:
         print("FAIL: %d check(s) did not hold: %s" % (len(problems), "; ".join(problems)))
         return 1
-    print("PASS: the safe-start prompt is offered at startup, its answer reaches the project load,")
-    print("      and an unattended run is still offered nothing modal.")
+    print("PASS: after a crash the real startup path puts the safe-start notice on screen,")
+    print("      never blocks on it, keeps the third-party skip for the project load, and shows")
+    print("      nothing when there was no crash.%s" %
+          (" The notice is the ACTIVE window (proof mode)." if proof else ""))
     return 0
 
 

@@ -25,43 +25,38 @@
 #ifndef LMMS_GUI_SAFE_START_PROMPT_H
 #define LMMS_GUI_SAFE_START_PROMPT_H
 
-#include <functional>
-
-#include <QString>
-
 #include "lmms_export.h"
 
 class QMessageBox;
+class QWidget;
 
 namespace lmms::gui
 {
 
-/*! The offer of a start the previous session did not live through: when safe-start mode is
- *  active (a crash marker was found at launch, include/SafeStart.h), ask ONCE how THIS session
- *  should load - "Start in Safe Mode" (the default: the third-party plug-in instances the
- *  project references stay skipped, which is the state the session is already in) or "Load
- *  Plug-ins Anyway" (safeStart::setSkipEnabled(false), the session-scoped half of the load-time
- *  predicate, so this session's project loads its third-party plug-ins and the crash marker is
- *  left alone for the next launch). Returns true when the offer was made - that is, when this
- *  session runs safe - and false in every ordinary session, which is never asked anything.
+/*! The offer of a start the previous session did not live through, as ONE NON-MODAL startup
+ *  notice - the MissingDevicesNotice pattern (Qt::NonModal and show(), never exec()), so it is
+ *  on screen while the project loads instead of holding the startup path still until someone
+ *  clicks. It offers "Start in Safe Mode" (the default: the third-party plug-in instances the
+ *  project references stay skipped, which is the state the session is already in) and "Load
+ *  Plug-ins Anyway" (safestart::setSkipEnabled(false), the session-scoped half of the load-time
+ *  predicate, so this session's project loads its third-party plug-ins; the crash marker is left
+ *  alone, so the next launch is offered again).
  *
- *  Called by main() beside the crash reporter's own startup offers, before the project is
- *  loaded, so the answer is in effect for that load. An unattended run (UnattendedRun.h: an
- *  agent instance or no display) is offered nothing modal - main()'s stderr line and
- *  safestart.get_state are its offer - because a box there waits on a click that never comes
- *  (task #625). @a ask replaces the box for tests; it returns true for "Start in Safe Mode".
+ *  @a parent is the main window, so the notice belongs to the window it is about. Returns the
+ *  notice, or null - with nothing shown - when this session did not start safe. It deletes
+ *  itself when closed, so the caller must not keep the pointer. EVERY launch whose marker is
+ *  present is offered it, an unattended agent instance (UnattendedRun.h) included: a non-modal
+ *  notice cannot block the instance, so there is no click that never comes to wait for.
  *
- *  GUI SWEEP gui-1129: before this, the offer only went to stderr and to the control surface,
- *  so a person starting after a crash was never shown it (docs/KNOWN-LIMITATIONS.md carried the
- *  absence). */
-LMMS_EXPORT bool offerSafeStart(const std::function<bool(const QString&)>& ask = {});
-
-/*! The box offerSafeStart() shows, built from the crashed session's own record: the title, the
- *  question, "Start in Safe Mode" (default, object name `safeStartAccept`) and "Load Plug-ins
- *  Anyway" (object name `safeStartDecline`). The CALLER owns it. It is public so a test can drive
- *  the real controls (click the buttons, grab the box) instead of an injectable answer, and it is
- *  what offerSafeStart() execs in a person's run. */
-LMMS_EXPORT QMessageBox* buildSafeStartPrompt();
+ *  Once it is really on screen it records that fact for the control surface
+ *  (safestart::setOfferShown, safestart.get_state's offer.shown), so "was the offer displayed?"
+ *  is answerable instead of a claim.
+ *
+ *  Called by main()'s startup path (announceSafeStart) once the main window is up and before the
+ *  project is loaded, so the answer is in effect for that load. GUI SWEEP gui-1129: before this,
+ *  the offer only went to stderr and to the control surface, so a person starting after a crash
+ *  was never shown it (docs/KNOWN-LIMITATIONS.md carried the absence). */
+LMMS_EXPORT QMessageBox* showSafeStartNotice(QWidget* parent);
 
 } // namespace lmms::gui
 

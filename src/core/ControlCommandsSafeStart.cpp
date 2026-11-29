@@ -161,6 +161,10 @@ ControlResult safeStartHandleGetState()
 	// stderr line main() prints.
 	QJsonObject offer;
 	offer.insert(QStringLiteral("made"), safeStart);
+	// The offer is a NON-MODAL startup notice when there is a window to carry it
+	// (gui::offerSafeStart); this says whether that notice was actually displayed,
+	// so "did the person see it?" is answerable here instead of a claim.
+	offer.insert(QStringLiteral("shown"), offerShown());
 	offer.insert(QStringLiteral("accepted"), acknowledged());
 	offer.insert(QStringLiteral("restart_required"), safeStart);
 	offer.insert(QStringLiteral("accept_with"), SafeStartAcknowledgeId);
@@ -272,7 +276,7 @@ void registerSafeStartCommands(ControlRegistry& registry)
 			// {present, process_id, time_unix, project}
 			{QStringLiteral("session"), control::objectProperty()},
 			{QStringLiteral("project_path"), control::stringProperty()},
-			// {made, accepted, restart_required, accept_with, decline_with, text}
+			// {made, shown, accepted, restart_required, accept_with, decline_with, text}
 			{QStringLiteral("offer"), control::objectProperty()},
 			// {present, plugin, file, format, phase}: the plug-in the previous session died inside
 			{QStringLiteral("crash_suspect"), control::objectProperty()},

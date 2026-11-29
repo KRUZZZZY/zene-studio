@@ -354,26 +354,32 @@ int noInputFileError()
 
 // Safe-start mode (docs/FEATURE-LIST-0.3.0.md row 77, board task #666): after a
 // session that did not exit cleanly, the next launch loads with THIRD-PARTY
-// plugin instances skipped, and this is the OFFER of the normal start. A person
-// is offered it as ONE prompt (gui::offerSafeStart), made here - before any
-// project is loaded, so the answer is in effect for that load. An unattended run
-// (--control-socket, or no display: nobody can answer a modal before
-// app->exec()) gets the same offer on stderr, where the log and the operator can
-// see it, and it is held on the control surface too (safestart.get_state carries
-// it, and safestart.acknowledge accepts the normal start). GUI SWEEP gui-1129:
-// before this, the stderr line was the only offer a person ever got.
+// plugin instances skipped, and this is the OFFER of the normal start. Where
+// there is a window to carry it, the offer is ONE non-modal startup notice
+// (gui::showSafeStartNotice, the MissingDevicesNotice pattern), shown once the
+// main window is up and before any project is loaded, so its answer is in effect
+// for that load. Being non-modal it never holds the startup path still, so an
+// unattended run (--control-socket, or no display) gets the same notice - and the
+// offer is also on stderr for a launch with no window at all, and on the control
+// surface (safestart.get_state carries it and whether the notice was shown, and
+// safestart.acknowledge accepts the normal start). GUI SWEEP gui-1129: before
+// this, the stderr line was the only offer a person ever got.
 void announceSafeStart( bool mayPrompt )
 {
 	if( !lmms::safestart::safeStartActive() )
 	{
 		return;
 	}
-	// The prompt IS the offer where a person is there to answer it; the lines
-	// below are the offer everywhere else. Only the GUI startup point asks: the
-	// marker is read twice on purpose (before and after GuiApplication may create
-	// the working directory), and ONE prompt is the contract.
-	if( mayPrompt && lmms::gui::getGUI() != nullptr && lmms::gui::offerSafeStart() )
+	// Where there is a window, the notice IS the offer: on screen while the project
+	// loads, its two buttons are the session switch, and nothing waits for a click
+	// before app->exec() - which is why an agent instance gets it too. The stderr
+	// lines below are the offer for a launch with no window at all. Only the GUI
+	// startup point shows it: the marker is read twice on purpose (before and after
+	// GuiApplication may create the working directory), and ONE notice is the
+	// contract.
+	if( mayPrompt && lmms::gui::getGUI() != nullptr )
 	{
+		lmms::gui::showSafeStartNotice( lmms::gui::getGUI()->mainWindow() );
 		return;
 	}
 	fprintf( stderr, "Safe-start mode: the previous session did not exit cleanly, so this "
@@ -1686,7 +1692,6 @@ int main( int argc, char * * argv )
 		// session's own marker (feature row 77, board task #666).
 		safestart::install( ConfigManager::inst()->workingDir().toStdString() );
 		safestart::beginSession();
-		announceSafeStart( true );
 
 		// Offer a crash report written by a previous session, if one is
 		// pending - the box only where a human can answer it (see
@@ -1831,6 +1836,11 @@ int main( int argc, char * * argv )
 			if (isUnattendedRun()) { getGUI()->mainWindow()->showMaximized(); }
 			else { gui::mainwindowgeometry::showRestored(getGUI()->mainWindow()); }
 		}
+
+		// Safe-start's offer, now that there is a window to carry it: a non-modal
+		// notice on the main window, on screen while the project below loads - the
+		// load its "Load Plug-ins Anyway" answer changes.
+		announceSafeStart( true );
 
 		// Handle macOS-style FileOpen QEvents
 		QString queuedFile = static_cast<MainApplication *>( app )->queuedFile();

@@ -1,5 +1,5 @@
 /*
- * SafeStartPromptTest.cpp - the safe-start prompt: offered once, and what its answers do
+ * SafeStartPromptTest.cpp - the safe-start notice: what it says, and what its answers do
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -24,20 +24,25 @@
 
 /*! GUI SWEEP gui-1129 (safe-start mode after a crash): after a session that did not exit
  *  cleanly the next launch runs safe, and the human was never OFFERED that start - the offer
- *  only went to stderr and to safestart.get_state. These cases drive the offer through its
- *  asker seam (no dialog, no sleeps): it is made exactly when a safe session is running, it
- *  names the crash and the project, accepting it keeps the safe start for the session, and
- *  declining loads this session's third-party plug-ins through the session-scoped switch the
- *  load-time predicate reads. An ordinary session, a crash already acknowledged, and a run
- *  nobody can answer in (this binary is on Qt's offscreen platform) offer nothing. */
+ *  only went to stderr and to safestart.get_state. These cases drive the notice the startup
+ *  path shows: it is a NON-MODAL window (never exec()), it names the crash and the project,
+ *  "Start in Safe Mode" is its default answer, clicking "Load Plug-ins Anyway" flips the
+ *  session-scoped switch the load-time predicate reads and keeps the marker, and the offer is
+ *  recorded for the control surface once it is really on screen. An ordinary session, a crash
+ *  already acknowledged, and an unattended agent instance: the first two show nothing, the
+ *  agent instance is shown the notice too (a non-modal notice cannot block it).
+ *
+ *  The out-of-process half - main()'s real startup path, the notice on screen in the running
+ *  binary - is tests/control-safe-start-prompt.py. */
 
 #include <QtTest>
 
 #include <QAbstractButton>
 #include <QFile>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QScopedPointer>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 #include "SafeStart.h"
@@ -77,6 +82,21 @@ QString thirdPartyModule(const QTemporaryDir& work)
 	return work.filePath(QStringLiteral("plugins/libthirdparty.so"));
 }
 
+//! One of the notice's answers, by the object name the product gives it.
+QAbstractButton* answer(QMessageBox* notice, const char* name)
+{
+	return notice == nullptr ? nullptr
+		: notice->findChild<QAbstractButton*>(QString::fromLatin1(name));
+}
+
+//! A crash, a safe session, and the notice the startup path would show.
+QMessageBox* showNoticeForACrash(const QTemporaryDir& work)
+{
+	if (!plantCrashMarker(work, work.filePath(QStringLiteral("crashed.mmp")))) { return nullptr; }
+	if (!beginSafeSession(work)) { return nullptr; }
+	return showSafeStartNotice(nullptr);
+}
+
 } // namespace
 
 class SafeStartPromptTest : public QObject
@@ -95,70 +115,53 @@ private slots:
 		safestart::install({});
 	}
 
-	// The offer a real crash leads to: one prompt, naming the crash and the project, whose
-	// acceptance keeps this session in safe-start mode - the state the project loads under.
-	void theOfferNamesTheCrashAndKeepsTheSafeStart()
+	// The offer a real crash leads to: a notice naming the crash and the project, offering both
+	// answers with safe mode as the default, recorded as shown, whose acceptance keeps this
+	// session in safe-start mode - the state the project loads under.
+	void theNoticeNamesTheCrashAndKeepsTheSafeStart()
 	{
 		QTemporaryDir work;
 		QVERIFY(work.isValid());
 		const QString project = work.filePath(QStringLiteral("crashed.mmp"));
-		QVERIFY(plantCrashMarker(work, project));
-		QVERIFY2(beginSafeSession(work), "a marker on disk must make this session safe");
+		QPointer<QMessageBox> notice(showNoticeForACrash(work));
+		QVERIFY2(notice != nullptr, "a crashed session must show the safe-start notice");
 
-		int asked = 0;
-		QString prompt;
-		const bool offered = offerSafeStart([&](const QString& text) { ++asked; prompt = text; return true; });
+		QVERIFY2(notice->text().contains(QStringLiteral("third-party plug-ins disabled")),
+			qPrintable(notice->text()));
+		QVERIFY2(notice->text().contains(project), qPrintable(notice->text()));
+		QAbstractButton* safely = answer(notice, "safeStartAccept");
+		QVERIFY(safely != nullptr);
+		QVERIFY(answer(notice, "safeStartDecline") != nullptr);
+		QVERIFY2(notice->defaultButton() == qobject_cast<QPushButton*>(safely),
+			"safe mode must be the default answer");
 
-		QVERIFY2(offered, "a crashed session must offer the safe start");
-		QCOMPARE(asked, 1);
-		QVERIFY2(prompt.contains(QStringLiteral("third-party")), qPrintable(prompt));
-		QVERIFY2(prompt.contains(project), qPrintable(prompt));
-		QVERIFY2(safestart::skipEnabled(), "accepting the offer keeps the safe start for this session");
+		QSignalSpy clicked(notice, &QMessageBox::buttonClicked);
+		safely->click();
+		QCOMPARE(clicked.count(), 1);
+		QVERIFY2(safestart::skipEnabled(), "accepting the notice keeps the safe start for this session");
 		QVERIFY(safestart::safeStartActive());
 		QVERIFY(safestart::markerExists());
 		QVERIFY2(safestart::shouldSkipPluginInstance("ThirdParty",
-			thirdPartyModule(work).toStdString()), "the accepted safe start still skips the third-party instance");
+			thirdPartyModule(work).toStdString()), "the accepted safe start still skips the instance");
 		safestart::endSession();
 	}
 
-	// The box the startup path execs, driven through its own controls: two real buttons, and the
-	// box reports the one that was clicked (the C++ half of the out-of-process regression).
-	void theRealBoxCarriesBothAnswers()
+	// The other answer: this session's project loads its third-party plug-ins, and the crash
+	// marker stays, so the next launch is offered the notice again.
+	void decliningTheNoticeLoadsThePluginsThisSession()
 	{
 		QTemporaryDir work;
 		QVERIFY(work.isValid());
-		QVERIFY(plantCrashMarker(work, work.filePath(QStringLiteral("crashed.mmp"))));
-		QVERIFY(beginSafeSession(work));
-
-		QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
-		QAbstractButton* safely = box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
-		QAbstractButton* anyway = box->findChild<QAbstractButton*>(QStringLiteral("safeStartDecline"));
-		QVERIFY(safely != nullptr);
-		QVERIFY(anyway != nullptr);
-		QVERIFY2(box->text().contains(QStringLiteral("third-party plug-ins disabled")), qPrintable(box->text()));
-		QVERIFY2(box->defaultButton() == safely, "safe mode must be the default answer");
-
-		anyway->click();
-		QVERIFY2(box->clickedButton() == anyway, "the box must report the answer that was clicked");
-		safestart::endSession();
-	}
-
-	// The other answer: the project loads THIS session's third-party plug-ins, and the crash
-	// marker stays, so the next launch is offered again.
-	void decliningTheOfferLoadsThePluginsThisSession()
-	{
-		QTemporaryDir work;
-		QVERIFY(work.isValid());
-		QVERIFY(plantCrashMarker(work, work.filePath(QStringLiteral("crashed.mmp"))));
-		QVERIFY(beginSafeSession(work));
+		QPointer<QMessageBox> notice(showNoticeForACrash(work));
+		QVERIFY(notice != nullptr);
 		QVERIFY2(safestart::shouldSkipPluginInstance("ThirdParty",
 			thirdPartyModule(work).toStdString()), "the safe start skips it before the answer");
+		QAbstractButton* anyway = answer(notice, "safeStartDecline");
+		QVERIFY(anyway != nullptr);
 
-		int asked = 0;
-		const bool offered = offerSafeStart([&](const QString&) { ++asked; return false; });
-
-		QVERIFY2(offered, "declining must still have been an offer");
-		QCOMPARE(asked, 1);
+		QSignalSpy clicked(notice, &QMessageBox::buttonClicked);
+		anyway->click();
+		QCOMPARE(clicked.count(), 1);
 		QVERIFY2(!safestart::skipEnabled(), "declining loads this session's third-party plug-ins");
 		QVERIFY2(!safestart::shouldSkipPluginInstance("ThirdParty",
 			thirdPartyModule(work).toStdString()), "the declined session must not skip the instance");
@@ -167,8 +170,27 @@ private slots:
 		safestart::endSession();
 	}
 
-	// No crash: there is nothing to offer, and nobody is asked.
-	void anOrdinarySessionOffersNothing()
+	// A notice, not a modal: the startup path must never sit in a nested event loop waiting for
+	// a click that an unattended run will never give (task #625).
+	void theNoticeNeverBlocksTheStartupPath()
+	{
+		QTemporaryDir work;
+		QVERIFY(work.isValid());
+		QPointer<QMessageBox> notice(showNoticeForACrash(work));
+		QVERIFY(notice != nullptr);
+
+		QVERIFY2(!notice->isModal(), "the safe-start offer must not be modal");
+		QCOMPARE(notice->windowModality(), Qt::NonModal);
+		QVERIFY2(notice->isVisible(), "the notice must be on screen, not queued behind a click");
+		QVERIFY(notice->testAttribute(Qt::WA_DeleteOnClose));
+		QCOMPARE(notice->objectName(), QStringLiteral("SafeStartNotice"));
+		QVERIFY2(safestart::offerShown(),
+			"a notice that is really on screen is recorded for safestart.get_state");
+		safestart::endSession();
+	}
+
+	// No crash: there is nothing to offer, so nothing is built, shown or recorded.
+	void anOrdinarySessionShowsNothing()
 	{
 		QTemporaryDir work;
 		QVERIFY(work.isValid());
@@ -176,16 +198,14 @@ private slots:
 		safestart::beginSession();
 		QVERIFY(!safestart::safeStartActive());
 
-		int asked = 0;
-		QVERIFY2(!offerSafeStart([&](const QString&) { ++asked; return true; }),
-			"an ordinary session offers nothing");
-		QCOMPARE(asked, 0);
+		QVERIFY2(showSafeStartNotice(nullptr) == nullptr, "an ordinary session shows no notice");
+		QVERIFY2(!safestart::offerShown(), "and nothing claims the offer was made");
 		safestart::endSession();
 	}
 
 	// An acknowledged crash is the normal start: the acknowledgement is consumed at launch, so
-	// the session is not safe and no offer is made.
-	void anAcknowledgedCrashOffersNothing()
+	// the session is not safe and no notice is shown.
+	void anAcknowledgedCrashShowsNothing()
 	{
 		QTemporaryDir work;
 		QVERIFY(work.isValid());
@@ -197,24 +217,24 @@ private slots:
 		safestart::beginSession();
 		QVERIFY2(!safestart::safeStartActive(), "the acknowledgement means the next launch is normal");
 
-		int asked = 0;
-		QVERIFY(!offerSafeStart([&](const QString&) { ++asked; return true; }));
-		QCOMPARE(asked, 0);
+		QVERIFY(showSafeStartNotice(nullptr) == nullptr);
+		QVERIFY(!safestart::offerShown());
 		safestart::endSession();
 	}
 
-	// Nobody can answer a dialog in an unattended run: the offer stays on stderr and on the
-	// control surface, and the safe start is unchanged (task #625).
-	void anUnattendedRunIsOfferedNothingModal()
+	// An agent instance (--control-socket, or a host with no display) is shown the notice as
+	// well: the offer is on screen for whoever looks, and being non-modal it blocks nothing.
+	void anAgentInstanceIsShownTheNoticeToo()
 	{
 		QTemporaryDir work;
 		QVERIFY(work.isValid());
-		QVERIFY(plantCrashMarker(work, work.filePath(QStringLiteral("crashed.mmp"))));
-		QVERIFY(beginSafeSession(work));
 		QVERIFY2(isUnattendedRun(), "this test binary runs on Qt's offscreen platform");
 
-		QVERIFY2(!offerSafeStart(), "no dialog is opened where nobody can click it");
-		QVERIFY2(safestart::skipEnabled(), "the safe start is untouched by the absent dialog");
+		QPointer<QMessageBox> notice(showNoticeForACrash(work));
+		QVERIFY2(notice != nullptr, "an unattended run is offered the notice too");
+		QVERIFY(notice->isVisible());
+		QVERIFY2(!notice->isModal(), "and it does not hold the instance");
+		QVERIFY2(safestart::offerShown(), "the agent can read that the offer was displayed");
 		safestart::endSession();
 	}
 

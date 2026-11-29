@@ -1544,17 +1544,22 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
  `tests/src/core/SafeStartTest.cpp`, which raises a real signal in a forked child before asserting the next
  launch, and `tests/src/core/SafeStartLoadPathTest.cpp`, which drives the real `Plugin::instantiate()`
  against a third-party module copy — and the surface half is the `safestart.*` group in the first of them.
-- *(Updated 2026-11-29, cluster gui-1129.)* **The normal start is offered as ONE prompt.** After an unclean
-  exit the next launch shows a box before any project is loaded (`gui::offerSafeStart`,
-  `include/SafeStartPrompt.h`): **Start in Safe Mode** (the default - the project loads with the third-party
-  plug-in instances skipped, which is the state the session is already in) or **Load Plug-ins Anyway** (this
-  session's `safestart.set_skip` off, the crash marker kept, so the next launch is offered again). An
-  unattended run - `--control-socket`, or no display - is offered nothing modal, because a box there waits on
-  a click that never comes (task #625): its offer stays the stderr line `main()` prints and
-  `safestart.get_state`. Still absent from the interface: nothing shows the mode elsewhere, accepts the
-  normal start for the NEXT launch (`safestart.acknowledge`) or clears the marker (`safestart.clear`) - those
-  remain socket-only. Proven by `tests/src/gui/SafeStartPromptTest.cpp`: the offer is made once, both answers
-  are honoured, and an ordinary session, an already-acknowledged crash and an unattended run offer nothing.
+- *(Updated 2026-11-29, cluster gui-1129.)* **The normal start is offered as ONE non-modal startup notice.**
+  After an unclean exit the next launch shows a notice on the main window once it is up and before any project
+  is loaded (`gui::showSafeStartNotice`, `include/SafeStartPrompt.h`, the `MissingDevicesNotice` pattern:
+  `Qt::NonModal` and `show()`, never `exec()`): **Start in Safe Mode** (the default - the project loads with
+  the third-party plug-in instances skipped, which is the state the session is already in) or **Load Plug-ins
+  Anyway** (the button calls `safestart::setSkipEnabled(false)`, this session's `safestart.set_skip` off, the
+  crash marker kept, so the next launch is offered again). Being non-modal it never holds the startup path
+  still, so EVERY launch whose marker is present gets it, an agent instance (`--control-socket`, or no
+  display) included; `safestart.get_state`'s `offer.shown` says whether it was really displayed, and the
+  stderr line `main()` prints stays the offer for a launch with no window at all. Still absent from the
+  interface: nothing shows the mode elsewhere, accepts the normal start for the NEXT launch
+  (`safestart.acknowledge`) or clears the marker (`safestart.clear`) - those remain socket-only. Proven by
+  `tests/src/gui/SafeStartPromptTest.cpp` (the notice's text, its default answer, both buttons against the
+  real session switch, and nothing for an ordinary session or an acknowledged crash) and by
+  `tests/control-safe-start-prompt.py`, which starts the real binary with a crash marker and checks
+  `offer.shown`, the project load and the active-window capture.
 - *(Updated 2026-10-12, Q050-049.)* **The crash marker now names the plug-in that was active, and the next start
   offers to quarantine exactly that file.** Before this, the marker recorded only the pid, time and project, so
   nothing could say which third-party plug-in killed the run. While `PluginFactory` dlopens a module (phase

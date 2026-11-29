@@ -27,13 +27,8 @@
 #include <QAbstractButton>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QScopedPointer>
-
-#include <cstdio>
-#include <string>
 
 #include "SafeStart.h"
-#include "UnattendedRun.h"
 
 namespace lmms::gui
 {
@@ -42,7 +37,7 @@ namespace
 {
 
 //! What happened and what this launch did, naming the project the crash left open.
-QString promptText()
+QString noticeText()
 {
 	const QString project = QString::fromStdString(safestart::lastSession().projectPath);
 	QString text = QMessageBox::tr("The previous session ended unexpectedly, so this launch "
@@ -56,57 +51,19 @@ QString promptText()
 	return text;
 }
 
-//! The modal offer a person answers: no answer other than the two offered, safe mode the default.
-bool askWithBox()
+//! "Load Plug-ins Anyway" is THIS session's answer only: it is the session-scoped half of the
+//! load-time predicate (safestart.set_skip), and the marker stays, so the next launch is
+//! offered again. "Start in Safe Mode" needs no code - the session is already in it.
+void declineSafeStart()
 {
-	QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
-	box->exec();
-	return box->clickedButton() == box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
+	safestart::setSkipEnabled(false);
 }
 
-#ifdef LMMS_TESTING
-//! TEST SEAM, compiled only under LMMS_TESTING and inert unless its variables are set, so an
-//! out-of-process regression can drive the REAL startup path (main() -> announceSafeStart() ->
-//! offerSafeStart()): ZENE_SAFE_START_ANSWER=accept|decline answers the prompt, and
-//! ZENE_SAFE_START_CAPTURE=<png> saves the box as the product draws it. The answer is taken from
-//! the real buttons - the chosen one is clicked, so the result is the widget's own answer.
-bool answerFromTestEnvironment(const QString& answer)
+//! The two answers, as real buttons of the box: safe mode the default and the escape answer, so
+//! the answer that keeps the safe start is the one a stray Return or Escape gives. Returns the
+//! safe answer, which is the one that holds the focus.
+QAbstractButton* addAnswers(QMessageBox* box)
 {
-	QScopedPointer<QMessageBox> box(buildSafeStartPrompt());
-	box->show();
-	const QString capture = qEnvironmentVariable("ZENE_SAFE_START_CAPTURE");
-	const bool captured = capture.isEmpty() || box->grab().save(capture);
-	QAbstractButton* safely = box->findChild<QAbstractButton*>(QStringLiteral("safeStartAccept"));
-	QAbstractButton* anyway = box->findChild<QAbstractButton*>(QStringLiteral("safeStartDecline"));
-	if (safely == nullptr || anyway == nullptr)
-	{
-		fprintf(stderr, "Safe-start prompt: shown but has no answer buttons\n");
-		fflush(stderr);
-		return false;
-	}
-	(answer == QLatin1String("decline") ? anyway : safely)->click();
-	const bool startSafely = box->clickedButton() == safely;
-	box->hide();
-	const std::string where = capture.isEmpty() ? std::string()
-		: (captured ? std::string(" (captured to ") + capture.toStdString() + ")"
-			: std::string(" (capture failed)"));
-	fprintf(stderr, "Safe-start prompt: shown%s and answered %s\n", where.c_str(),
-		startSafely ? "accept" : "decline");
-	fflush(stderr);
-	return startSafely;
-}
-#endif // LMMS_TESTING
-
-} // namespace
-
-QMessageBox* buildSafeStartPrompt()
-{
-	auto* box = new QMessageBox;
-	box->setObjectName(QStringLiteral("SafeStartPrompt"));
-	box->setWindowTitle(QMessageBox::tr("Safe start"));
-	box->setIcon(QMessageBox::Warning);
-	box->setTextFormat(Qt::PlainText);
-	box->setText(promptText());
 	QAbstractButton* safely = box->addButton(QMessageBox::tr("Start in Safe Mode"),
 		QMessageBox::AcceptRole);
 	safely->setObjectName(QStringLiteral("safeStartAccept"));
@@ -114,45 +71,45 @@ QMessageBox* buildSafeStartPrompt()
 		QMessageBox::DestructiveRole);
 	anyway->setObjectName(QStringLiteral("safeStartDecline"));
 	box->setDefaultButton(qobject_cast<QPushButton*>(safely));
-	return box;
+	box->setEscapeButton(safely);
+	QObject::connect(anyway, &QAbstractButton::clicked, box, []() { declineSafeStart(); });
+	return safely;
 }
 
-bool offerSafeStart(const std::function<bool(const QString&)>& ask)
+} // namespace
+
+QMessageBox* showSafeStartNotice(QWidget* parent)
 {
 	if (!safestart::safeStartActive())
 	{
-		// An ordinary session: safe-start has nothing to offer and nothing to ask.
-		return false;
+		// An ordinary session: safe-start has nothing to offer and nothing to show.
+		return nullptr;
 	}
-#ifdef LMMS_TESTING
-	const QString testAnswer = qEnvironmentVariable("ZENE_SAFE_START_ANSWER").trimmed().toLower();
-	const bool drivenByTest = testAnswer == QLatin1String("accept") || testAnswer == QLatin1String("decline");
-#else
-	const bool drivenByTest = false;
-#endif // LMMS_TESTING
-	if (!ask && !drivenByTest && isUnattendedRun())
+	auto* box = new QMessageBox(QMessageBox::Warning, QMessageBox::tr("Safe start"), noticeText(),
+		QMessageBox::NoButton, parent);
+	box->setObjectName(QStringLiteral("SafeStartNotice"));
+	box->setTextFormat(Qt::PlainText);
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	// The MissingDevicesNotice pattern: a startup notice, never a modal - it is on screen while
+	// the project loads, and no startup step waits for a click before the event loop runs.
+	box->setWindowModality(Qt::NonModal);
+	QAbstractButton* safely = addAnswers(box);
+	box->show();
+	// A startup notice asks the question of whoever is starting: it takes the keyboard while it
+	// is up, which is what makes it the interface's active window - the one
+	// window.screenshot's "active" names - and what a person answers with Return or Escape.
+	safely->setFocus(Qt::OtherFocusReason);
+	box->raise();
+	box->activateWindow();
+	if (!box->isVisible())
 	{
-		// Nobody can click it: main() prints the same offer on stderr and
-		// safestart.get_state holds it for an agent (task #625). A test that sets the
-		// answer variable above stands in for that person, which is why it is exempt.
-		return false;
+		// No window to put it in: nothing was offered, so nothing is claimed. main() then keeps
+		// its stderr offer.
+		delete box;
+		return nullptr;
 	}
-	bool startSafely = true;
-#ifdef LMMS_TESTING
-	if (drivenByTest && !ask) { startSafely = answerFromTestEnvironment(testAnswer); }
-	else
-#endif // LMMS_TESTING
-	{
-		startSafely = ask ? ask(promptText()) : askWithBox();
-	}
-	if (!startSafely)
-	{
-		// "Load them anyway" is THIS session's answer only: it is the
-		// session-scoped half of the load-time predicate (safestart.set_skip),
-		// and the marker stays, so the next launch is offered again.
-		safestart::setSkipEnabled(false);
-	}
-	return true;
+	safestart::setOfferShown(true);
+	return box;
 }
 
 } // namespace lmms::gui

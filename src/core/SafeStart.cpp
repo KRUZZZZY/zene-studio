@@ -97,6 +97,9 @@ struct State
 	unsigned long long safeStartRuns = 0;
 	//! The session-scoped half of the predicate (safestart.set_skip).
 	bool skipEnabled = true;
+	//! Set once the startup notice offering the normal start is on screen
+	//! (gui::offerSafeStart); safestart.get_state reports it as offer.shown.
+	bool offerShown = false;
 	SessionRecord previous;
 	//! THIS session's own project, recorded in the marker this session writes.
 	std::string projectPath;
@@ -314,6 +317,7 @@ bool install(const std::string& workingDirectory)
 		s.safeStart = false;
 		s.safeStartRuns = 0;
 		s.skipEnabled = true;
+		s.offerShown = false;
 		s.projectPath.clear();
 		s.skipped.clear();
 	};
@@ -378,6 +382,7 @@ void beginSession()
 	s.markerWasPresent = false;
 	s.previousRunMarkerFound = false;
 	s.skipEnabled = true;
+	s.offerShown = false;
 	s.sessionBegun = true;
 	if (!s.installed) { return; }
 
@@ -652,5 +657,9 @@ void resetSkippedInstances() { state().skipped.clear(); }
 bool skipEnabled() { return state().skipEnabled; }
 
 void setSkipEnabled(bool enabled) { state().skipEnabled = enabled; }
+
+bool offerShown() { return state().offerShown; }
+
+void setOfferShown(bool shown) { state().offerShown = shown; }
 
 } // namespace lmms::safestart

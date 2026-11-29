@@ -7879,11 +7879,11 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
 	)
-	# cluster gui-1129: the safe-start prompt at the REAL startup - main()'s offer is made and
-	# answered through the product's own test seam, acceptance keeps the third-party skip for the
-	# project load that follows, declining stops it, and an unattended run is still offered
-	# nothing modal. It starts the real binary with a crash marker, a third-party module and the
-	# project that references it.
+	# cluster gui-1129: the safe-start notice at the REAL startup - main()'s offer is put on screen
+	# (offer.shown, captured as the ACTIVE window by window.screenshot), it never blocks the
+	# instance, the third-party skip holds for the project load that follows, and a launch with
+	# no crash marker shows nothing. It starts the real binary with a crash marker, a
+	# third-party module and the project that references it.
 	add_test(NAME ControlSafeStartPrompt
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-safe-start-prompt.py
