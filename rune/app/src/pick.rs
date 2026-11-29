@@ -31,7 +31,7 @@ fn spec(key: &str) -> (PickKind, String, Vec<(String, Vec<String>)>) {
         "ex.xml" => (PickKind::Save, "Export MusicXML".into(), f("MusicXML", &["musicxml", "xml"])),
         "re.stems_dir" => folder("Folder for the stems"),
         "re.sections_dir" => folder("Folder for the sections"),
-        "re.queue_out" | "re.bounce_out" => (PickKind::Save, "Render to".into(), f("Audio", &["wav", "flac", "ogg", "mp3"])),
+        "re.queue_out" => (PickKind::Save, "Render to".into(), f("Audio", &["wav", "flac", "ogg", "mp3"])),
         "sc.path" => (PickKind::Open, "Run a Lua script".into(), f("Lua", &["lua"])),
         k if k.starts_with("media.to:") => (PickKind::Open, "Where is this file now?".into(), Vec::new()),
         _ => (PickKind::Open, "Choose a file".into(), Vec::new()),

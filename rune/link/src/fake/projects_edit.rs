@@ -1,7 +1,7 @@
 //! The fake engine's journalled W5 project edits (wave 2), each one undo step like the real
 //! engine's (measured `control.undo_depth` +1 on `0.4.0-alpha.8823+a400ea3`): project settings and
 //! metadata, keeping and removing alternatives, tracks imported from another project, DAWproject and
-//! tempo-map and AAF imports, reference copies and the range bounce.
+//! AAF imports and reference copies (the tempo map's MIDI file and the range bounce are W8's fakes).
 
 use std::path::PathBuf;
 
@@ -62,10 +62,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.tempo = v["tempo"].as_i64().unwrap_or(p.tempo);
             json!({"format_version": "1.0", "track_count": names.len(), "loss": {"audio_clips_skipped": 0}})
         }),
-        "interchange.smf_import" => path(a).and_then(|f| read_fake(&f, "midi")).map(|v| {
-            p.tempo = v["tempo"].as_i64().unwrap_or(p.tempo);
-            json!({"active": true, "event_count": 1, "events": [{"tick": 0, "bpm": p.tempo, "numerator": 4, "denominator": 4}]})
-        }),
         "interchange.aaf_import" => path(a).and_then(|f| read_fake(&f, "aaf")).map(|v| {
             let mut made = Vec::new();
             for t in v["tracks"].as_array().into_iter().flatten() {
@@ -90,7 +86,6 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             None => Err(err("refused", "no reference project is open")),
             Some(_) => Ok(json!({"copied": [], "count": 0, "to": a["to"]})),
         },
-        "range.bounce" => bounce(p, a),
         _ => return None,
     })
 }
@@ -161,12 +156,4 @@ fn reference_copy(p: &mut FProject, a: &Value) -> Reply {
         made.push(p.add_track(kind, name));
     }
     Ok(json!({"copied": made, "count": made.len(), "created_channels": []}))
-}
-
-fn bounce(p: &mut FProject, a: &Value) -> Reply {
-    let Some((s0, s1, _)) = p.arr.range.clone() else { return Err(err("refused", "no time range is selected: range.set first")) };
-    let out = a["out"].as_str().map(String::from).unwrap_or_else(|| "/tmp/zene-fake-bounce.wav".into());
-    let t = p.add_track("sample", "Bounce");
-    let c = p.add_audio_clip(&t, s0, s1 - s0, &out);
-    Ok(json!({"landed_track": t, "path": out, "start_ticks": s0, "end_ticks": s1, "clip": c}))
 }

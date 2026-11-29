@@ -70,6 +70,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     }
     let ch = selected_channel(s).map(|c| c.1);
     match s.dock_tab {
+        DockTab::Routing if s.desk.choice("routing-view") == Some("console") => crate::mixer_extra::wants(s),
         DockTab::Routing => {
             let mut w: Vec<(String, Value)> = ["routing.matrix", "pdc.report", "mixer.solo_mode", "mixer.listen_mode", "mixer.options", "mixer.snapshot_list", "vca.list"].iter().map(|c| (c.to_string(), json!({}))).collect();
             if let Some(ch) = ch {
@@ -78,6 +79,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             }
             w
         }
+        DockTab::Devices if s.desk.choice("devices-view") == Some("instrument") => crate::instrument_ui::wants(s),
         DockTab::Devices => crate::devices_ui::wants(s, ch),
         _ => Vec::new(),
     }
@@ -111,11 +113,12 @@ pub fn view(s: &App, t: &Theme) -> El {
     let chs = channels(d);
     let v = s.desk.choice("routing-view").unwrap_or("channel").to_string();
     let cols = match v.as_str() {
-        "matrix" => row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(matrix_column(t, d, &chs)),
+        "matrix" => row().grow(1.0).min_w(0.0).h_full().gap(1.0).scroll_x().child(matrix_column(t, d, &chs)),
         "groups" => row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(vca_column(s, t, d, &chs)),
+        "console" => crate::mixer_extra::view(s, t, d),
         _ => row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(sends_column(s, t, d, &chs)).child(mixer_column(s, t, d, &chs)),
     };
-    body.child(views(t, "routing-view", &v, &[("channel", "Channel"), ("matrix", "Matrix"), ("groups", "VCA groups")])).child(cols)
+    body.child(views(t, "routing-view", &v, &[("channel", "Channel"), ("matrix", "Matrix"), ("groups", "VCA groups"), ("console", "Console")])).child(cols)
 }
 
 /// The panel's view chooser: one Tab stop, a radio group of the views.
@@ -193,7 +196,8 @@ fn sends_column(s: &App, t: &Theme, d: &DeskView, chs: &[(String, String, Vec<Va
 }
 
 fn matrix_column(t: &Theme, d: &DeskView, chs: &[(String, String, Vec<Value>)]) -> El {
-    let mut c = column(t, "desk-matrix", "Routing matrix (rows send to columns)", None);
+    // W8: as wide as its channels need (the row around it scrolls sideways instead of clipping).
+    let mut c = column(t, "desk-matrix", "Routing matrix (rows send to columns)", Some(96.0 + 46.0 * chs.len() as f32));
     let mut head = row().gap(2.0).child(label("", T_SMALL, t.text_faint).w(80.0));
     for (_, n, _) in chs {
         head = head.child(label(n.clone(), T_SMALL, t.text_dim).truncate().w(44.0));

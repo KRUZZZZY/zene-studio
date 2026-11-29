@@ -123,8 +123,11 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
             match d.phase {
                 Phase::Down => {
                     s.pr_active = true;
-                    let add = tx.mods().shift || tx.mods().ctrl || tx.mods().cmd;
-                    if add {
+                    let add = tx.mods().ctrl || tx.mods().cmd;
+                    // W8: Shift-click extends the selection over the range from the lead note to this one.
+                    if tx.mods().shift && !add && !s.sel_notes.is_empty() {
+                        s.select_note_range(nid);
+                    } else if add || tx.mods().shift {
                         if let Some(i) = s.sel_notes.iter().position(|n| *n == nid) { s.sel_notes.remove(i); } else { s.sel_notes.push(nid); }
                     } else if !s.sel_notes.contains(&nid) {
                         s.sel_notes = vec![nid];
@@ -146,7 +149,19 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
             }
             tx.instant();
         })
-        .on_secondary_press(move |s: &mut App, _p, _tx: &mut Tx| s.run(Command::RemoveNote { clip: cid, note: nid }))
+        .on_secondary_press(move |s: &mut App, _p, tx: &mut Tx| {
+            // W8: Shift+right-click, the Menu key or Shift+F10 open the note's context menu (the Notes
+            // menu on the selection); a plain right-click deletes the note, as the Qt editor's does.
+            if tx.by_keys() || tx.mods().shift {
+                if !s.sel_notes.contains(&nid) {
+                    s.sel_notes = vec![nid];
+                }
+                s.pr_active = true;
+                s.run(Command::OpenMenu(MenuId::Notes));
+            } else {
+                s.run(Command::RemoveNote { clip: cid, note: nid })
+            }
+        })
 }
 
 /// Everything a note element shows, hashed.
@@ -287,6 +302,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         grid = grid.child(row().key("pr-tag").absolute(x, y).h(16.0).px(5.0).radius(3.0).fill(t.panel).border(1.0, t.select).child(label(tag.clone(), T_NUM_SMALL, t.text)).inert());
     }
     grid = grid.child(el().key("pr-playhead").absolute(0.0, 0.0).size(1.5, h).fill(t.accent).live_offset(&s.live.pr_playhead).inert());
+    // W8: the step input cursor.
+    if s.tools.ctl.step {
+        let x = s.pr_tick_to_x(s.tools.ctl.cursor as f64);
+        grid = grid.child(el().key("pr-step-cursor").absolute(x - 1.0, 0.0).size(3.0, h).fill(t.select.alpha(0.8)).label(format!("Step input cursor at {}", bar_beat(cstart + s.tools.ctl.cursor))).inert());
+    }
     let grid = hint(grid, s, "Click an empty cell to add a note (drag right to set its length). Shift-drag selects a box. Wheel scrolls pitch, Shift+wheel time, Ctrl+wheel zooms")
         .on_wheel(|s: &mut App, e: WheelEvent, _tx: &mut Tx| pr_wheel(s, e))
         .on_magnify(|s: &mut App, e: MagnifyEvent, _tx: &mut Tx| {
@@ -304,11 +324,16 @@ pub fn view(s: &App, t: &Theme) -> El {
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| velocity_drag(s, d, tx, cid));
     let vel = if other_lane { crate::roll_extras::lane(s, t, cid, w) } else { vel };
     let lane_name = if other_lane { s.tools.lane.name() } else { "Vel" };
-    col().grow(1.0).min_h(0.0).w_full()
+    let out = col().grow(1.0).min_h(0.0).w_full()
         .child(row().grow(1.0).min_h(0.0).w_full().child(keys).child(grid))
         .child(row().w_full().h(VEL_H)
             .child(col().center().w(KEYS_W).h(VEL_H).fill(t.panel).border_sides([1.0, 1.0, 0.0, 0.0], t.line).child(label(lane_name, T_SMALL, t.text_dim).truncate()).child(label(if other_lane { "" } else { "1-127" }, T_SMALL, t.text_faint)))
-            .child(vel))
+            .child(vel));
+    // W8: the drawn controller lane (CC, pitch bend, aftertouch, a note's pitch curve or MPE stream).
+    match crate::ctl_lane::row(s, t, w) {
+        Some(c) => out.child(c),
+        None => out,
+    }
 }
 
 /// A press on empty cells: add a note there (a drag sets its length), or with Shift draw a box.

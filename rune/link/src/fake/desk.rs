@@ -114,7 +114,7 @@ fn channel_ok(p: &FProject, ch: &str) -> Result<(), (&'static str, String)> {
     if p.channels.iter().any(|c| c.id == ch) { Ok(()) } else { Err(err("not_found", format!("no mixer channel '{ch}'"))) }
 }
 
-fn vca_json(v: &FVca) -> Value {
+pub(super) fn vca_json(v: &FVca) -> Value {
     let gain = if v.muted { 0.0 } else { v.volume };
     json!({"id": v.id, "name": v.name, "volume": v.volume, "gain": gain, "muted": v.muted, "soloed": v.soloed, "phase_locked": true,
         "member_count": v.members.len(), "members": v.members.iter().map(|m| json!({"channel": m, "gain_for_member": gain})).collect::<Vec<_>>(),

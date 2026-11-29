@@ -9,6 +9,15 @@ mod arrange_cmd;
 mod arrange_lane;
 mod arrange_model;
 mod arrange_view;
+mod auto_lanes;
+mod auto_lane_view;
+mod metre;
+mod tempo_lane;
+mod arrange_extra;
+mod crossfade;
+mod nav_tools;
+mod mixer_extra;
+mod instrument_ui;
 mod art;
 mod brand;
 mod browser;
@@ -76,6 +85,10 @@ mod prefs;
 mod prefs_cmd;
 mod prefs_engine_ui;
 mod prefs_ui;
+mod ctl_lane;
+mod step_input;
+mod follow_ui;
+mod perform;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -207,6 +220,28 @@ mod w7_tests;
 mod real_w7_tests;
 #[cfg(all(test, unix))]
 mod real_w7b_tests;
+#[cfg(all(test, unix))]
+mod auto_lane_tests;
+#[cfg(all(test, unix))]
+mod ctl_lane_tests;
+#[cfg(all(test, unix))]
+mod launcher_w8_tests;
+#[cfg(all(test, unix))]
+mod arrange_w8_tests;
+#[cfg(all(test, unix))]
+mod mixer_w8_tests;
+#[cfg(all(test, unix))]
+mod real_w8_rig;
+#[cfg(all(test, unix))]
+mod real_auto_lane_tests;
+#[cfg(all(test, unix))]
+mod real_ctl_lane_tests;
+#[cfg(all(test, unix))]
+mod real_launcher_w8_tests;
+#[cfg(all(test, unix))]
+mod real_arrange_w8_tests;
+#[cfg(all(test, unix))]
+mod real_mixer_w8_tests;
 
 use std::time::Duration;
 
@@ -492,8 +527,8 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     s.was_playing = playing;
-    if playing {
-        // Page the timeline when the playhead leaves it.
+    if playing && !s.arr.auto.no_follow {
+        // Page the timeline when the playhead leaves it (W8: unless Follow Playback is off).
         let pos = s.engine.snapshot().position;
         let x = s.tick_to_x(pos);
         if x > s.lanes_width() - 12.0 || x < 0.0 {
@@ -681,6 +716,15 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // W8's crossfade editor is modal too (integration): Escape closes it, nothing behind it edits.
+    if s.arr.xfade.is_some() {
+        match ev.key {
+            Key::Escape => s.arr.xfade = None,
+            Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down | Key::Enter => return false,
+            _ => {}
+        }
+        return true;
+    }
     // The render question is modal too (Q050-513).
     if s.export.dialog.is_some() {
         match ev.key {
@@ -689,6 +733,11 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             _ => {}
         }
+        return true;
+    }
+    // W8: keyboard step input and Perform Mode take their keys while they are on, before W6's
+    // Return-presses-focus (Perform's Enter launches the selected scene) and the key map (integration).
+    if s.menu.is_none() && (s.step_key(ev) || s.perform_key(ev)) {
         return true;
     }
     // W6: Return presses the focused control (it goes on as Space), as on Windows and the web.

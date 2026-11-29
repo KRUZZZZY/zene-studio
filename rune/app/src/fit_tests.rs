@@ -1,7 +1,8 @@
 //! The shell fits its own minimum window at every interface size it offers (integration, wave 2):
 //! at 90, 100, 110, 125 and 150% (Rune's page zoom: the view lays out in a window 1/k as many points
 //! across) and in every theme, with every dock tab open and with each modal open (Preferences, the
-//! Open and Save As questions, the render question), nothing visible is drawn outside the window.
+//! Open and Save As questions, the render question, W8's crossfade editor, the menus and the
+//! palette), nothing visible is drawn outside the window.
 
 #[cfg(not(unix))]
 #[test]
@@ -106,6 +107,19 @@ mod unix {
                 inside(&r, *z, &format!("the {key} menu"));
                 r.run(Command::CloseOverlays);
             }
+            // W8's crossfade editor: bounded by the window, and modal (a Delete behind it does nothing).
+            r.rt.update(|s, _| s.arr.xfade = Some(crate::crossfade::XfadeUi { out: 1, inc: 2, overlap: 480, out_len: 480, in_len: 480, out_shape: "linear".into(), in_shape: "linear".into(), mode: "clamp" }));
+            r.frames(3);
+            inside(&r, *z, "the crossfade editor");
+            let tracks = r.rt.state.project.tracks.len();
+            r.rt.update(|s, _| s.sel = Selection::Track(s.project.tracks[0].id));
+            r.rt.key(rune::KeyEvent { key: rune::Key::Delete, mods: rune::Mods::default() });
+            r.frames(2);
+            r.settle();
+            assert_eq!(r.rt.state.project.tracks.len(), tracks, "nothing behind the crossfade editor took the key");
+            r.rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+            r.frames(2);
+            assert!(r.rt.state.arr.xfade.is_none(), "Escape closes it");
             r.run(Command::OpenPalette);
             r.frames(2);
             inside(&r, *z, "the command palette");

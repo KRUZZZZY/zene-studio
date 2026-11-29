@@ -280,7 +280,9 @@ impl Prefs {
 /// Every dock tab, for naming one in a layout.
 pub fn dock_tabs() -> Vec<DockTab> {
     use crate::tools_ui::Panel;
-    vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Harmony)]
+    vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Harmony),
+        // Integration: W5's Project tab and W7's four.
+        DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture)]
 }
 
 fn density_name(d: Density) -> &'static str {
@@ -288,6 +290,8 @@ fn density_name(d: Density) -> &'static str {
         Density::Compact => "compact",
         Density::Standard => "standard",
         Density::Tall => "tall",
+        // W8's Fit Tracks height is worked out from the window: a layout keeps it as "fit".
+        Density::Fit(_) => "fit",
     }
 }
 

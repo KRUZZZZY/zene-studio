@@ -55,7 +55,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     let Some(v) = s.engine.arrange() else {
         return body.child(col().grow(1.0).h_full().padding(14.0).fill(t.panel).child(label(NO_ENGINE, T_BODY, t.text_dim).wrap()));
     };
-    body.child(clip_column(s, v, t)).child(track_column(s, v, t)).child(marks_column(s, v, t)).child(tempo_column(s, v, t)).child(auto_column(s, v, t)).child(modes_column(s, v, t))
+    body.child(clip_column(s, v, t)).child(track_column(s, v, t)).child(marks_column(s, v, t)).child(tempo_column(s, v, t)).child(auto_column(s, v, t)).child(modes_column(s, v, t)).child(crate::arrange_extra::column(s, v, t))
 }
 
 /// The panel's typed entries: what they parse to, or why not (the text is kept).
@@ -280,11 +280,15 @@ fn tempo_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
     if !tm.events.is_empty() {
         c = c.child(btn(t, "arr-tempo-clear".into(), "Clear map".into(), op(ArrOp::TempoClear)));
     }
+    // W8: the tempo lane drawn (points dragged and keyed, ramps), and the map to and from a MIDI file.
     c.child(line(t, format!("{} of {} events", tm.events.len(), tm.max)))
+        .child(crate::tempo_lane::lane(s, t, tm))
+        .child(row().gap(4.0).child(label("MIDI file", T_SMALL, t.text_dim)).child(entry(t, "arr-smf", "Tempo map MIDI file path (.mid)", 120.0, &s.arr.smf_edit, |s| &mut s.arr.smf_edit, crate::tempo_lane::submit_smf)))
+        .child(row().gap(3.0).child(btn(t, "arr-smf-import".into(), "Import tempo map".into(), Command::Arr(ArrCmd::SmfImport))).child(btn(t, "arr-smf-export".into(), "Export tempo map".into(), Command::Arr(ArrCmd::SmfExport))))
 }
 
 fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
-    let mut c = column(t, "arr-auto", "Automation", 320.0);
+    let mut c = column(t, "arr-auto", "Automation", 520.0);
     let (Some(track), Some((_, params))) = (s.focus_track(), v.automation.as_ref()) else {
         return c.child(line(t, "Select an instrument or audio track: its automatable parameters show here".into()));
     };
@@ -307,6 +311,19 @@ fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
         .child(modes)
         .child(row().gap(3.0).child(btn(t, "arr-lane-add".into(), "Add lane".into(), op(ArrOp::LaneAdd { track, param: p.id.clone() }))).child(btn(t, "arr-auto-clear".into(), "Clear points".into(), op(ArrOp::AutoClear { track, param: p.id.clone() }))))
         .child(row().gap(4.0).child(label("Point", T_SMALL, t.text_dim)).child(entry(t, "arr-point", "Add a point: position and value, like 2.1 50", 110.0, &s.arr.point_edit, |s| &mut s.arr.point_edit, submit_point)));
+    // W8: the lane drawn (the arranger's time span), its points dragged and keyed; the Draw tool's shape.
+    if let Some(ed) = crate::auto_lane_view::editor(s, t, track, &p.id) {
+        let mut sh = row().gap(3.0).flex_wrap().role("radiogroup").label("Shape the Draw tool draws on a lane");
+        for x in &v.enums.shapes {
+            sh = sh.child(chip(t, format!("chip-drawshape-{x}"), x, s.arr.auto.shape.as_deref().unwrap_or(v.enums.shapes[0].as_str()) == x, Command::Arr(ArrCmd::DrawShape(Some(x.clone())))));
+        }
+        c = c.child(ed).child(line(t, "Click the lane: a point. Drag a point; double-click or right-click removes it; Tab to a point, then arrows, Delete, C (curve), [ ] (bend). Draw tool (2): drag across a lane for a shape".into())).child(sh)
+            .child(row().gap(3.0).flex_wrap()
+                .child(btn(t, "arr-fold-lanes".into(), "Fold / unfold lanes".into(), Command::Arr(ArrCmd::FoldLanes(Some(track)))))
+                .child(btn(t, "arr-flip-v".into(), "Flip vertically".into(), Command::Arr(ArrCmd::FlipLane(true))))
+                .child(btn(t, "arr-flip-h".into(), "Flip horizontally".into(), Command::Arr(ArrCmd::FlipLane(false))))
+                .child(btn(t, "arr-thin".into(), "Thin points".into(), Command::Arr(ArrCmd::ThinLane))));
+    }
     let span = s.arr.range.as_ref().map(|r| (r.start, r.end)).or(s.project.loop_region.map(|l| (l.start, l.end)));
     if let Some((a, b)) = span {
         let mut sh = row().gap(3.0).flex_wrap().label("Draw a shape over the range (or the loop)");
@@ -327,7 +344,7 @@ fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
 
 fn modes_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
     let mut tools = row().gap(3.0).role("radiogroup").label("Tool");
-    for tl in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range] {
+    for tl in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range, Tool::Audition, Tool::Zoom, Tool::Smart] {
         tools = tools.child(chip(t, format!("chip-tool-{}", tl.name().to_lowercase()), tl.name(), s.arr.tool == tl, Command::Arr(ArrCmd::Tool(tl))));
     }
     let m = &v.modes;
@@ -336,5 +353,7 @@ fn modes_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
         .child(btn(t, "arr-overlap".into(), format!("Overlap: {}", m["overlap"].as_str().unwrap_or("?")), Command::Arr(ArrCmd::CycleMode("overlap"))))
         .child(btn(t, "arr-ripple".into(), format!("Ripple: {}", m["ripple"].as_str().unwrap_or("?")), Command::Arr(ArrCmd::CycleMode("ripple"))))
         .child(chip(t, "arr-snap-edges".into(), "Snap to clip edges", m["snap_to_edges"].as_bool().unwrap_or(false), Command::Arr(ArrCmd::ToggleMode("snap_to_edges"))))
+        .child(chip(t, "arr-transients".into(), "Show transients", m["show_transients"].as_bool().unwrap_or(false), Command::Arr(ArrCmd::ToggleMode("show_transients"))))
+        .child(chip(t, "arr-navigator".into(), "Navigator", s.arr.navigator, Command::Arr(ArrCmd::Navigator)))
         .child(line(t, s.arr.range.as_ref().map_or("No range: use the Range tool or Range > Range from Loop".into(), |r| format!("Range {} to {} on {}", bar_beat(r.start), bar_beat(r.end), if r.tracks.is_empty() { "every track".to_string() } else { format!("{} tracks", r.tracks.len()) }))))
 }

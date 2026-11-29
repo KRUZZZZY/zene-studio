@@ -6,6 +6,7 @@
 use rune::shape::LineCap;
 use rune::{Cursor, Drag, El, MagnifyEvent, Phase, PointerButton, Shape, Tx, WheelEvent, canvas, col, el, icon, memo, row, text};
 
+use crate::arrange_cmd::Tool;
 use crate::command::Command;
 use crate::demo;
 use crate::icons;
@@ -19,9 +20,13 @@ pub fn view(s: &App, t: &Theme) -> El {
     let corner = row().center_y().w(HEADER_W).h(RULER_H).px(10.0).gap(6.0).fill(t.bar).border_sides([0.0, 1.0, 1.0, 0.0], t.line)
         .child(label("TRACKS", T_SECTION, t.text_faint))
         .child(label(format!("{lanes}"), T_NUM_SMALL, t.text_faint));
-    col().key("arrangement").role("region").label("Arrangement").grow(1.0).min_h(120.0).w_full()
-        .child(row().w_full().h(RULER_H).child(corner).child(ruler(s, t)))
-        .child(row().grow(1.0).min_h(0.0).w_full().child(headers(s, t)).child(lane_area(s, t)))
+    let mut c = col().key("arrangement").role("region").label("Arrangement").grow(1.0).min_h(120.0).w_full()
+        .child(row().w_full().h(RULER_H).child(corner).child(ruler(s, t)));
+    // W8: the navigator strip, when shown.
+    if let Some(n) = crate::nav_tools::navigator(s, t) {
+        c = c.child(row().w_full().h(crate::nav_tools::NAV_H).child(el().w(HEADER_W).h_full().fill(t.bar)).child(n.grow(1.0).min_w(0.0)));
+    }
+    c.child(row().grow(1.0).min_h(0.0).w_full().child(headers(s, t)).child(lane_area(s, t)))
 }
 
 /// Wheel over the arrangement. Returns true: the timeline owns its scrolling.
@@ -39,7 +44,8 @@ fn wheel(s: &mut App, e: WheelEvent, x_in_lanes: Option<f32>) -> bool {
 
 fn ruler(s: &App, t: &Theme) -> El {
     let w = s.lanes_width();
-    let bar_px = s.ppb * BEATS_PER_BAR as f32;
+    let metre = crate::metre::Metre::of(s.engine.arrange());
+    let bar_px = metre.at(s.scroll as i64).bar_len() as f32 * s.px_per_tick() as f32;
     let step = [1i64, 2, 4, 8, 16].into_iter().find(|n| bar_px * *n as f32 >= 46.0).unwrap_or(16);
     let pos = s.seek_preview.unwrap_or_else(|| s.position());
     let mut e = el().key("ruler").grow(1.0).min_w(0.0).h(RULER_H).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line).clip_rounded(0.0).cursor(Cursor::Pointer)
@@ -52,18 +58,16 @@ fn ruler(s: &App, t: &Theme) -> El {
         let name = format!("Loop {}, {} to {}", if l.enabled { "on" } else { "off" }, bar_beat(l.start), bar_beat(l.end));
         e = e.child(el().key("loop-band").absolute(x0, 0.0).size((x1 - x0).max(2.0), LOOP_H).fill(fill).border_sides([0.0, 2.0, 0.0, 2.0], edge).help(name.clone()).label(name).inert());
     }
-    let mut bar = (s.scroll / BAR as f64).floor() as i64;
-    loop {
-        let x = s.tick_to_x((bar * BAR) as f64);
-        if x > w {
-            break;
-        }
-        let major = bar % step == 0;
+    // W8: bar lines and numbers follow the engine's time signature and tempo map (`metre.rs`).
+    let (t0, t1) = (s.scroll.floor() as i64, s.x_to_tick(w).ceil() as i64);
+    let bars = metre.bars(t0, t1);
+    for (tick, n) in bars {
+        let x = s.tick_to_x(tick as f64);
+        let major = (n - 1) % step == 0;
         e = e.child(el().absolute(x.round(), if major { LOOP_H } else { RULER_H - 6.0 }).size(1.0, RULER_H).fill(if major { t.line } else { t.grid_bar }).inert());
         if major && x > -30.0 {
-            e = e.child(text(format!("{}", bar + 1)).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, LOOP_H + 4.0).inert());
+            e = e.child(text(format!("{n}")).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, LOOP_H + 4.0).inert());
         }
-        bar += 1;
     }
     // The song's end.
     let end = s.tick_to_x(s.project.length as f64);
@@ -177,6 +181,9 @@ fn clip_version(s: &App, c: &Clip, tr: &Track, x: f32, y: f32, w: f32, th: f32, 
         }
         ClipKind::Other { kind } => (2u8, kind).hash(&mut h),
     }
+    if let Some(v) = s.engine.arrange() {
+        (v.modes["show_transients"] == true, v.transients.get(&format!("clip-{}", c.id)).map_or(0, |x| x.len())).hash(&mut h);
+    }
     (s.sel.has_clip(c.id), x.to_bits(), y.to_bits(), w.to_bits(), th.to_bits(), tr.color, &tr.name, audible, s.ppb.to_bits(), s.lanes_width().to_bits(), s.theme).hash(&mut h);
     h.finish()
 }
@@ -207,7 +214,7 @@ fn headers(s: &App, t: &Theme) -> El {
         // U8: a header is rebuilt only when what it shows changed (not on every frame of a drag).
         let out_name = tr.output.and_then(|b| s.project.track(b)).map(|b| b.name.clone());
         let armed = s.engine.recording().map(|r| r.armed_track(id).is_some());
-        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some(), armed);
+        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some(), armed, crate::auto_lane_view::header_ver(s, id));
         e = e.child(memo(format!("track-{id}"), ver, || {
         let name_c = if audible { t.text } else { t.text_faint };
         let mut info = col().grow(1.0).min_w(0.0).justify_center().gap(if th < 48.0 { 2.0 } else { 5.0 })
@@ -246,6 +253,10 @@ fn headers(s: &App, t: &Theme) -> El {
         // Q050-514: R arms an audio track for recording (engine only).
         if let Some(arm) = crate::record_ui::arm_toggle(s, t, tr) {
             h = h.child(arm);
+        }
+        // W8: an owner's fold button for its automation lanes; a lane's automation mode.
+        if let Some(x) = crate::auto_lane_view::header_extra(s, t, tr) {
+            h = h.child(x);
         }
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
@@ -345,6 +356,11 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
         ClipKind::Other { kind } => text(format!("{kind} clip (not editable here yet)")).font(T_SMALL).color(ink).truncate().w(w.max(0.0)),
     }
     .absolute(0.0, name_h + 1.0).size(w, body_h);
+    // W8: the engine's transients over an audio clip while its show_transients mode is on.
+    let content = match crate::nav_tools::transients(s, t, c, w, body_h) {
+        Some(m) => el().absolute(0.0, name_h + 1.0).size(w, body_h).child(content.absolute(0.0, 0.0)).child(m),
+        None => content,
+    };
     let kind = match &c.kind { ClipKind::Midi { .. } => "MIDI", ClipKind::Audio { .. } => "Audio", ClipKind::Other { .. } => "Read-only" };
     let track_name = s.project.track(c.track).map_or("", |t| t.name.as_str());
     // S5 defect 3: a clip is a named, focusable object with its kind, track, start, length and
@@ -395,6 +411,14 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
     let e = e.child(crate::arrange_lane::start_grip(s, t, id, h));
     hint(e.child(grip), s, "Drag to move (Alt bypasses snap, Ctrl copies), drag either edge to trim, double-click a MIDI clip to edit its notes, right-click for the Clip menu")
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            // W8: the Audition and Smart tools take a press on a clip first.
+            let w8_tool = match d.phase {
+                Phase::Down => matches!(s.arr.tool, Tool::Audition | Tool::Smart),
+                _ => s.arr.tool == Tool::Audition || (s.arr.tool == Tool::Smart && s.arr.band.is_some()),
+            };
+            if w8_tool && crate::nav_tools::clip_drag(s, id, h, d, tx) {
+                return;
+            }
             match d.phase {
                 Phase::Down => {
                     if crate::arrange_lane::knife(s, id, d.x, tx) {
@@ -456,18 +480,30 @@ fn lane_area(s: &App, t: &Theme) -> El {
     let mut grid = Shape::new();
     let beat_px = s.ppb;
     let sub = if s.snap_on && s.snap.ticks() < TPB && beat_px * s.snap.ticks() as f32 / TPB as f32 >= 9.0 { s.snap.ticks() } else if beat_px >= 9.0 { TPB } else { BAR };
-    let mut tick = snap_floor(s.scroll as i64, sub);
     let content_h = (lanes as f32 * th - s.scroll_y).min(h);
-    loop {
+    // W8: bars and beats from the engine's time signature and tempo map (`metre.rs`); finer snap lines
+    // at the snap value.
+    let metre = crate::metre::Metre::of(s.engine.arrange());
+    let (t0, t1) = (s.scroll.floor() as i64, s.x_to_tick(w).ceil() as i64);
+    let bar_ticks: std::collections::HashSet<i64> = metre.bars(t0, t1).into_iter().map(|b| b.0).collect();
+    let lines: Vec<(i64, bool)> = if sub == BAR {
+        metre.bars(t0, t1).into_iter().map(|b| (b.0, true)).collect()
+    } else if sub == TPB {
+        metre.beats(t0, t1)
+    } else {
+        let mut v = Vec::new();
+        let mut tick = snap_floor(t0, sub);
+        while tick <= t1 && v.len() < 4096 {
+            v.push((tick, bar_ticks.contains(&tick)));
+            tick += sub;
+        }
+        v
+    };
+    for (tick, is_bar) in lines {
         let x = s.tick_to_x(tick as f64).round() + 0.5;
-        if x > w {
-            break;
+        if (0.0..=w).contains(&x) {
+            grid = grid.line([x, 0.0], [x, content_h], 1.0, LineCap::Butt, if is_bar { t.grid_bar } else { t.grid_beat });
         }
-        if x >= 0.0 {
-            let c = if tick % BAR == 0 { t.grid_bar } else { t.grid_beat };
-            grid = grid.line([x, 0.0], [x, content_h], 1.0, LineCap::Butt, c);
-        }
-        tick += sub;
     }
     e = e.child(canvas(grid).absolute(0.0, 0.0).size(w, h));
     // Clips by lane, once per view (U8: not a scan of every clip for every lane).
@@ -485,6 +521,11 @@ fn lane_area(s: &App, t: &Theme) -> El {
             e = e.child(el().absolute(0.0, y).size(w, th - 1.0).fill(t.text.alpha(0.035)));
         }
         let audible = s.project.audible(tr);
+        // W8: an automation lane draws its parameter's curve and points instead of its clip box.
+        if let Some(lane) = crate::auto_lane_view::arranger_lane(s, t, tr, y) {
+            e = e.child(lane);
+            continue;
+        }
         for c in by_track.get(&tr.id).into_iter().flatten() {
             let x = s.tick_to_x(c.start as f64);
             let cw = (c.len as f64 * s.px_per_tick()) as f32;
@@ -558,7 +599,7 @@ fn lane_area(s: &App, t: &Theme) -> El {
                 tx.instant();
                 return;
             }
-            if crate::arrange_lane::lane_drag(s, d, tx) {
+            if crate::nav_tools::lane_drag(s, d, tx) || crate::arrange_lane::lane_drag(s, d, tx) {
                 return;
             }
             if d.phase != Phase::Down {

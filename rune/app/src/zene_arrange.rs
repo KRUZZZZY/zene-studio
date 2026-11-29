@@ -45,6 +45,12 @@ pub struct ArrangeLink {
     focus: Vec<String>,
     auto_track: Option<String>,
     enums_wanted: bool,
+    /// W8: the extras' reads are made only while a menu or the panel shows them (`shown`); asked for
+    /// while hidden, they wait (`extra_stale`) and are read when shown.
+    extra_shown: bool,
+    extra_stale: bool,
+    /// W8: the audio clips on screen whose transients are drawn (engine ids).
+    shown_audio: Vec<String>,
     /// This UI's edits in flight: (the command, its arguments), for what they make stale and for
     /// the lock and loop state the engine does not report back.
     edits: HashMap<u64, (&'static str, Value)>,
@@ -95,7 +101,7 @@ impl ArrangeLink {
     pub fn connected(&mut self) {
         self.pending.clear();
         self.edits.clear();
-        self.want = [Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Modes, Want::Clips, Want::Automation, Want::Folders].into_iter().collect();
+        self.want = [Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Modes, Want::Clips, Want::Automation, Want::Folders, Want::Lanes, Want::Extra, Want::Transients].into_iter().collect();
         self.view.enums = Enums::default();
         if self.enums_wanted {
             self.want.insert(Want::Enums);
@@ -104,6 +110,17 @@ impl ArrangeLink {
 
     /// What the UI shows: the selected clips (engine ids), the inspected track, and whether a menu
     /// or the panel needs the engine's enumerations.
+    /// W8: the audio clips on screen (their transients are drawn while the engine's mode is on).
+    pub fn set_shown_audio(&mut self, clips: Vec<String>) {
+        let clips: Vec<String> = clips.into_iter().filter(|c| !c.starts_with('~')).take(32).collect();
+        if clips != self.shown_audio {
+            if clips.iter().any(|c| !self.view.transients.contains_key(c)) {
+                self.want.insert(Want::Transients);
+            }
+            self.shown_audio = clips;
+        }
+    }
+
     pub fn set_focus(&mut self, clips: Vec<String>, track: Option<String>, enums: bool) {
         let clips: Vec<String> = clips.into_iter().filter(|c| !c.starts_with('~')).take(MAX_FACTS).collect();
         if clips != self.focus {
@@ -115,7 +132,12 @@ impl ArrangeLink {
         let track = track.filter(|t| !t.starts_with('~'));
         if track != self.auto_track {
             self.auto_track = track;
-            self.want.insert(Want::Automation);
+            self.want.extend([Want::Automation, Want::Extra]);
+        }
+        self.extra_shown = enums;
+        if enums && self.extra_stale {
+            self.extra_stale = false;
+            self.want.insert(Want::Extra);
         }
         if enums && !self.enums_wanted {
             self.enums_wanted = true;
@@ -126,11 +148,16 @@ impl ArrangeLink {
     pub fn on_events(&mut self, evs: &[Value]) {
         for ev in evs {
             if ev["kind"].as_str().is_some_and(|k| k != "edit") {
-                self.want.extend([Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders]);
+                self.want.extend([Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders, Want::Lanes, Want::Extra]);
                 continue;
             }
             let cmd = ev["command"].as_str().unwrap_or("");
             self.want.extend(stale_by(cmd).iter().copied());
+            // W8: a lane's points can follow its owner's clips (arrangement.modes), so clip and range
+            // edits make the lanes stale too, when there are any.
+            if !self.view.lanes.by_lane.is_empty() && matches!(cmd.split('.').next(), Some("clip" | "range")) {
+                self.want.insert(Want::Lanes);
+            }
             if cmd == "sample.reverse" {
                 self.stale_waves.extend(ev["args"]["clip"].as_str().map(String::from));
             }
@@ -144,6 +171,9 @@ impl ArrangeLink {
             return;
         }
         self.want.extend(stale_by(cmd).iter().copied());
+        if !self.view.lanes.by_lane.is_empty() && matches!(cmd.split('.').next(), Some("clip" | "range")) {
+            self.want.insert(Want::Lanes);
+        }
         let flag = |k: &str| args[k].as_bool().unwrap_or(false);
         match cmd {
             "clip.set_locked" | "clip.set_loop" => {
@@ -155,6 +185,7 @@ impl ArrangeLink {
                 self.view.locked_tracks.insert(args["track"].as_str().unwrap_or("").to_string(), flag("locked"));
             }
             "sample.reverse" => self.stale_waves.extend(args["clip"].as_str().map(String::from)),
+            "automation.set_curve" => crate::auto_lane_view::confirmed_curve(&mut self.view.lanes, &args),
             _ => {}
         }
         self.bump();
@@ -204,6 +235,27 @@ impl ArrangeLink {
                 Want::Settings => { self.read(conn, w, "project.settings", json!({}), None); }
                 Want::Modes => { self.read(conn, w, "arrangement.modes", json!({}), None); }
                 Want::Enums => { self.read(conn, w, "control.commands_list", json!({}), None); }
+                Want::Lanes => { self.read(conn, w, "automation.get_state", json!({"automated_only": true}), None); }
+                Want::Transients => {
+                    if self.view.modes["show_transients"] == true {
+                        let shown = self.shown_audio.clone();
+                        self.view.transients.retain(|k, _| shown.contains(k));
+                        for c in shown.iter().filter(|c| p.clip(c).is_some()) {
+                            self.read(conn, w, "clip.transients", json!({"clip": c}), Some(c.clone()));
+                        }
+                    }
+                }
+                Want::Extra if !self.extra_shown => self.extra_stale = true,
+                Want::Extra => {
+                    let t = self.auto_track.clone().filter(|t| p.track(t).is_some_and(|x| x.kind == "instrument"));
+                    for (name, cmd, per_track) in crate::arrange_extra::READS {
+                        match (per_track, &t) {
+                            (false, _) => { self.read(conn, w, cmd, json!({}), Some(name.to_string())); }
+                            (true, Some(t)) => { self.read(conn, w, cmd, json!({"track": t}), Some(name.to_string())); }
+                            (true, None) => { self.view.extra.remove(name); }
+                        }
+                    }
+                }
                 Want::Clips => {
                     // Facts of clips no longer shown are dropped (they are read again when shown).
                     let focus = self.focus.clone();
@@ -237,7 +289,7 @@ impl ArrangeLink {
             (Pend::Read(w, key), Ok(v)) => self.apply_read(w, key, v),
             (Pend::Read(w, key), Err(e)) => {
                 // A clip or track gone meanwhile is not an error worth saying; the rest is.
-                if !matches!(w, Want::Clips | Want::Folders | Want::Automation) {
+                if !matches!(w, Want::Clips | Want::Folders | Want::Automation | Want::Lanes | Want::Extra | Want::Transients) {
                     self.messages.push(format!("The engine did not answer {}: {}", c.cmd, why(e)));
                 }
                 if let (Want::Clips, Some(k)) = (w, key) {
@@ -261,6 +313,24 @@ impl ArrangeLink {
             Want::Settings => vw.sig = v["numerator"].as_i64().zip(v["denominator"].as_i64()),
             Want::Modes => vw.modes = v.clone(),
             Want::Enums => vw.enums = parse_enums(v),
+            Want::Transients => {
+                if let Some(k) = key {
+                    let ticks = v["transients"].as_array().into_iter().flatten().filter_map(|x| x["tick"].as_i64()).map(|t| t * 10).collect();
+                    vw.transients.insert(k, ticks);
+                }
+            }
+            Want::Extra => {
+                if let Some(k) = key.and_then(|k| crate::arrange_extra::READS.iter().find(|r| r.0 == k).map(|r| r.0)) {
+                    vw.extra.insert(k, v.clone());
+                }
+            }
+            Want::Lanes => {
+                let lanes = crate::auto_lanes::parse_lanes(v, &vw.lanes);
+                if crate::auto_lane_view::layout_key(&lanes) != crate::auto_lane_view::layout_key(&vw.lanes) {
+                    self.layout_version += 1;
+                }
+                vw.lanes = lanes;
+            }
             Want::Clips => {
                 if let Some(k) = key {
                     let old = vw.clips.get(&k).cloned().unwrap_or_default();
@@ -288,9 +358,14 @@ impl ArrangeLink {
             }
         };
         match cmd {
-            "arrangement.modes" => self.view.modes = v.clone(),
+            "arrangement.modes" => {
+                if v["show_transients"] != self.view.modes["show_transients"] {
+                    self.want.insert(Want::Transients);
+                }
+                self.view.modes = v.clone();
+            }
             "automation.mode_set" => {
-                self.want.insert(Want::Automation);
+                self.want.extend([Want::Automation, Want::Lanes]);
                 self.messages.push(format!("Automation mode of {}: {} (runtime state: not saved, no undo)", args["parameter"].as_str().unwrap_or(""), v["mode"].as_str().unwrap_or("")));
             }
             "marker.jump" => self.messages.push(format!("Play head at marker {} (bar {})", v["name"].as_str().unwrap_or(""), v["tick"].as_i64().unwrap_or(0) / 192 + 1)),
@@ -302,12 +377,15 @@ impl ArrangeLink {
                 }
             }
             "arrangement.next_transient" => self.messages.push("Play head at the next transient".into()),
+            "interchange.smf_export" => self.messages.push(format!("Tempo map written to {} ({} events)", args["path"].as_str().unwrap_or(""), v["events"].as_i64().or(v["event_count"].as_i64()).unwrap_or(0))),
             _ => {}
         }
     }
 
-    /// Children of collapsed folders (at any depth) leave the arranger's lanes.
+    /// Children of collapsed folders (at any depth) leave the arranger's lanes, as do the automation
+    /// lanes of a track whose lanes are folded (W8).
     pub fn apply_layout(&self, p: &mut Project, e: &EProject) {
+        crate::auto_lane_view::apply_fold(&self.view.lanes, p);
         let collapsed = |f: &str| self.view.folders.get(f).copied().unwrap_or(false);
         let parent: HashMap<&str, &str> = e.tracks.iter().filter(|t| !t.folder.is_empty()).map(|t| (t.id.as_str(), t.folder.as_str())).collect();
         for t in &e.tracks {
@@ -347,7 +425,11 @@ impl ZeneEngine {
             self.send_change(&conn, Change::TrackRemove { track: id.clone() })?;
             return Ok((Some("Remove Track"), format!("Removing the track ({id})")));
         }
-        let reqs = request(op, &clip, &track)?;
+        let mut reqs = request(op, &clip, &track)?;
+        // W8: a VCA group edit or a section move moves clips on many tracks: their clip lists are read again.
+        for r in reqs.iter_mut().filter(|r| r.cmd.starts_with("vca.edit_") || r.cmd == "section.move") {
+            r.scopes.extend(self.store.base().tracks.iter().map(|t| zene_link::store::Scope::Clips(t.id.clone())));
+        }
         let mut label = None;
         for r in reqs {
             if r.edit {

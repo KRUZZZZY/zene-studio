@@ -1294,6 +1294,16 @@ edge); the status bar's hint gives way first. Tested for every dock tab and with
 the questions' default buttons are scrolled into view when focused. The minimum window size is not
 raised: everything fits by giving way. At 150% the arrangement is narrow (about 370 points between
 the browser and the inspector); hiding them (B, I) gives it the width.
+
+Wave-2 integration with W8: range bounce and render are W8's one implementation
+(`nav_tools::range_out`), with two entry points, Range > Bounce Range to New Track / Render Range...
+and the Project tab's Render view (W5's own `range.bounce` path and its fake are removed; the fake's
+tempo-map MIDI file is W8's and W5's preview reads it). W8's crossfade editor is a modal like the
+others (its keys only; Escape closes it; bounded by the window, tested in `fit_tests.rs`). Step input
+and Perform Mode take their keys before W6's Return-presses-focus (Perform's Enter launches the
+selected scene); neither takes a key with Ctrl, Cmd or Alt, nor while a menu or any modal is open.
+The fake engine's `midi.device_list` is W6's (the ALSA client a sandboxed engine reports, measured);
+W8's instrument-view test now checks that no MIDI port is driven instead of that there is none.
 ## Preferences, devices, customisation and help (wave 2, W6)
 
 One modal window, **Edit > Preferences** (Ctrl+, / Cmd+,), with a sidebar of pages; the menus open it
@@ -1474,6 +1484,75 @@ the sample editor with quantised warp markers (`select.clip 11`, `sample.open`),
 usual width; a layout that changes it reruns the view.
 
 **Terra human-use review (W7): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
+## Drawn editors and the wave-1 remainder (wave 2, W8)
+
+Automation, the piano roll's lanes, the arrangement's remaining tools and the mixer's remaining menus. Every
+edit is the engine's command through the paths the wave-1 integration made one: `arr_op` / `Change::Op` for
+arrangement edits (`ArrOp::Raw` for the extras), `TCmd::Ask(ToolAsk::Edit)` for note-side edits, `DeskCmd::Act`
+for the mixer; enumerations from the one catalogue; views re-run through `SHOWN_SEEN` (the arrangement, tools
+and desk versions already in it). Engine-side state is shown as the engine reads it back; where it reads back
+nothing, the UI says so instead of inventing it.
+
+- **Drawn automation lanes** (`auto_lanes.rs` data and curves, `auto_lane_view.rs`): an automation track that
+  follows a track (`automation.lane_add` puts it under its owner) draws its parameter's curve in the arranger
+  (`automation.get_state {automated_only}`, one read, on automation, track and clip events), and the
+  Arrangement panel draws the selected parameter's lane larger (the Qt automation editor's view, over the
+  arranger's span). Points are focusable, named list items ("Osc 1 volume point 2 of 3: bar 2 beat 1, value
+  100"): a click on the lane adds one, a drag moves one (one `automation.move_point` at the end; shown where it
+  goes until the next read), double-click, right-click or Delete removes, arrows move it a grid step or change
+  it a hundredth of the range (Shift a tenth), C cycles its curve, `[` `]` and the segment handle bend it
+  (`automation.set_curve`), Enter on the lane adds a point at the play head on the curve. The Draw tool's
+  sweep draws one of the engine's shapes between two heights (`automation.draw_shape` with min/max); the
+  panel flips (vertical, horizontal: `automation.transform`) and thins. An owner's header folds its lanes
+  (`automation.lanes_set_collapsed`), a lane's header cycles its mode. Navigate > Follow Playback.
+- **Piano roll** (`ctl_lane.rs`, `step_input.rs`): a drawn controller lane under the property lane for the
+  clip's CC lanes, pitch bend and aftertouch (`clip.controllers_*`), the selected note's pitch curve
+  (`note.pitch_curve_*`) and MPE pitch/pressure/timbre streams (`note.expression_stream_*`): click adds, a
+  stroke draws a value per grid step, Alt-drag erases, points dragged and keyed; each edit one engine command
+  (the engine replaces the whole curve). Step Input mode (Notes menu): the Qt mode's two QWERTY rows from C3,
+  `-`/`=` octave, Right/Left a step, Escape leaves; one `note.step_input` per key. Shift-click selects the range
+  from the lead note; the Menu key, Shift+F10 or Shift+right-click open the Notes menu on the note.
+- **Launcher** (`follow_ui.rs`, `perform.rs`): a cell's and its scene's follow-action chains as rows (applied as
+  one `session.set_slot`/`set_scene`, armed with `follow_set`/`scene_follow_set`); Perform Mode in the Launcher
+  tab (scene buttons and keys 1-9, Escape stops all, Page Up/Down songs, tempo, play, Learn MIDI).
+- **Arrangement** (`metre.rs`, `tempo_lane.rs`, `crossfade.rs`, `arrange_extra.rs`, `nav_tools.rs`): bars and
+  beats from the time signature and the tempo map's changes; the drawn tempo lane (ramps, a move is one UI step
+  of two engine steps) and SMF import/export of the map; the crossfade editor dialog (both fades drawn, lengths,
+  shapes, mode; one `clip.crossfade`); the panel's More column (free time scale, VCA edit-group edits, track
+  role, flatten, spacer, presets, MIDI input transform, articulations, visibility sets, automatic fades, zoom
+  presets, zero-crossing snap, section moves); the audition, zoom and smart tools (keys 5-7), the navigator
+  strip, transient marks (`clip.transients` while `show_transients` is on), exact Fit Tracks, Bounce Range and
+  Render Range (the render question on the range's bars, rounded outward).
+- **Mixer** (`mixer_extra.rs`, `instrument_ui.rs`): Routing > Console (strip settings, Console section,
+  post-fader inserts, route many, Unmute All / Clear Solos, the engine's mixer view options, loudness tap and
+  peak watch, VCA nesting / links / phase lock / edit sets, device hosting); Devices > Instrument (layer rack,
+  MIDI out to the engine's port list, read only in tests, controller maps from parameter ids, modulator
+  formulas and note triggers). The routing matrix scrolls sideways instead of clipping.
+
+Engine gaps found (reproductions in `~/.cache/zene-tmp/rune-w8/`): `automation.get_state` does not report a
+point's own curve and no command sets a clip's progression, tension or out-values (`repro_auto_editor_gaps.py`);
+undoing `automation.lanes_set_collapsed` detaches the parameter from its lane's clip (`repro_fold_undo.py`);
+`note.list` still reports no lyrics or slide (`p5.py`); `vca.list`/`vca.get_state` report no nesting or links
+(`repro_vca_readback.py`); serve mode refuses `window.phase_scope` and `project.copy_tracks` ("no clipboard");
+`session.bind_learn` needs a connected controller; the Follow Action vocabulary is named only in a refusal; the
+SMF export carries no ramps. Measured engine behaviour mirrored in the fake: a pitch curve whose first point is
+later starts at 0 semitones; `meter.arm` and `meter.set_peak_watch` are undo steps, `window.mixer_view` is not;
+the base layer's level is refused (it is the track's volume).
+
+Not built (see the inventory rows): the semitone-marker menu on the roll's keyboard, the input transform's
+channel and key range as controls, rack zones / wiring / chain canvas / XY pad, device cards with insert
+before/after, the instrument window's envelope/tuning/function pages, layer zones, the LMMS controller rack,
+Rune's own strips drawing with the mixer view options, spacers drawn as gaps.
+
+Tests: fake engine `auto_lane_tests.rs` (2), `ctl_lane_tests.rs` (4), `launcher_w8_tests.rs` (2),
+`arrange_w8_tests.rs` (5), `mixer_w8_tests.rs` (2), pure tests in `auto_lanes.rs` (2) and `metre.rs` (1); real
+engine (shared rig `real_w8_rig.rs`, which quits its engine on drop) `real_auto_lane_tests.rs`,
+`real_ctl_lane_tests.rs`, `real_launcher_w8_tests.rs`, `real_arrange_w8_tests.rs`, `real_mixer_w8_tests.rs`, each
+comparing the UI with the engine read afresh on a second connection and measuring undo steps; evidence under
+`$ZENE_ENGINE_EVIDENCE/real-{auto-lanes,ctl-lanes,launcher-w8,arrange-w8,mixer-w8}/`. Reference snapshots (real
+engine, Dummy device) of the saved fixtures are in the W8 evidence folder `snap/`.
+
+**Terra human-use review (W8): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
 ## Hosted CI
 

@@ -105,6 +105,15 @@ pub mod prefs;
 pub mod w7;
 #[cfg(unix)]
 pub mod w7_rec;
+/// W8: note pitch curves, MPE streams and step input.
+#[cfg(unix)]
+mod curves;
+/// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
+#[cfg(unix)]
+mod extras;
+/// W8: mixer console, view options, meters, VCA nesting, hosting, layers, MIDI ports, controller maps, modulator formulas.
+#[cfg(unix)]
+mod console;
 
 #[cfg(unix)]
 pub use imp::*;

@@ -207,6 +207,7 @@ impl ZeneEngine {
             ToolKey::Controllers(c) => ("clip.controllers_get", json!({"clip": clip(*c)?})),
             ToolKey::PitchCurve(c, n) => ("note.pitch_curve_get", json!({"clip": clip(*c)?, "note": format!("note-{n}")})),
             ToolKey::Expression(c, n) => ("note.expression_get", json!({"clip": clip(*c)?, "note": format!("note-{n}")})),
+            ToolKey::ExprStream(c, n) => ("note.expression_stream_get", json!({"clip": clip(*c)?, "note": format!("note-{n}")})),
             ToolKey::Chords => ("chord.get_state", json!({})),
             ToolKey::Progressions => ("chord.progression_list", json!({})),
             ToolKey::Grooves => ("groove.list", json!({})),
@@ -297,7 +298,7 @@ impl ZeneEngine {
         let mut refresh = e.refresh.clone();
         if let Some(c) = e.notes_of {
             refresh.extend([ToolKey::NoteRows(c), ToolKey::Scale(Some(c))]);
-            refresh.extend(self.tools.view.got.keys().filter(|k| matches!(k, ToolKey::Steps(x, _) | ToolKey::PitchCurve(x, _) | ToolKey::Expression(x, _) | ToolKey::Controllers(x) if *x == c)).cloned().collect::<Vec<_>>());
+            refresh.extend(self.tools.view.got.keys().filter(|k| matches!(k, ToolKey::Steps(x, _) | ToolKey::PitchCurve(x, _) | ToolKey::Expression(x, _) | ToolKey::ExprStream(x, _) | ToolKey::Controllers(x) if *x == c)).cloned().collect::<Vec<_>>());
         }
         let before = conn.send("control.undo_depth", json!({})).ok();
         let id = self.send_change(conn, Change::Op { cmd: e.cmd, args: e.args, report: false, scopes })?;

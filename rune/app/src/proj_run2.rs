@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 
 use crate::proj::*;
 use crate::proj_run::{Plan, int_in, need, path_of};
-use crate::project_file::typed_path;
 use crate::state::*;
 
 impl App {
@@ -60,13 +59,6 @@ impl App {
             }
             "re.queue_clear" => {
                 Plan::Run("render.queue_clear", json!({}), "Clear Finished Renders".into())
-            }
-            "re.bounce" => {
-                let mut a = json!({"mute_sources": self.proj.choice("re.mute") != Some("no")});
-                if !t("re.bounce_out").trim().is_empty() {
-                    a["out"] = json!(typed_path(&t("re.bounce_out"))?);
-                }
-                Plan::Run("range.bounce", a, "Bounce Range".into())
             }
             "sc.run_file" => {
                 Plan::Run("script.run", self.script_args(json!({"path": path_of(&t("sc.path"), "the Lua script")?}))?, "Run Script".into())

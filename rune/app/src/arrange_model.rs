@@ -161,6 +161,13 @@ pub struct ArrangeView {
     pub folders: HashMap<String, bool>,
     pub locked_tracks: HashMap<String, bool>,
     pub enums: Enums,
+    /// W8: every drawn automation lane of the project (`auto_lanes`).
+    pub lanes: crate::auto_lanes::Lanes,
+    /// W8: the engine's answers the arrangement extras show (`arrange_extra.rs`), by read:
+    /// `vis_sets`, `spacers`, `vca`, `input_transform`, `articulations` (the inspected track's).
+    pub extra: HashMap<&'static str, Value>,
+    /// W8: the shown audio clips' transients (UI ticks from the clip's start), while `show_transients` is on.
+    pub transients: HashMap<String, Vec<i64>>,
 }
 
 impl ArrangeView {
@@ -322,6 +329,24 @@ pub enum ArrOp {
     Curve { track: TrackId, param: String, tick: i64, curve: String },
     Shape { track: TrackId, param: String, start: i64, end: i64, shape: String, cycles: i64 },
     AutoClear { track: TrackId, param: String },
+    /// W8: a point's curve bent (-1..1; the point's curve becomes `bend`).
+    Bend { track: TrackId, param: String, tick: i64, bend: f64 },
+    /// W8: a shape drawn between two values (the Draw tool's sweep on a lane).
+    ShapeIn { track: TrackId, param: String, start: i64, end: i64, shape: String, cycles: i64, min: f64, max: f64 },
+    /// W8: the points between `start` and `end` scaled in value about the range's middle and in time
+    /// about `start` (a flip is a scale of -1), or thinned (`tolerance`).
+    Transform { track: TrackId, param: String, start: i64, end: i64, value_scale: f64, time_scale: f64 },
+    Thin { track: TrackId, param: String, tolerance: f64 },
+    /// W8: a tempo-map event set at `tick` with its ramp (moved from `from`: removed there first).
+    TempoSet { from: i64, tick: i64, bpm: Option<i64>, sig: Option<(i64, i64)>, ramp: bool },
+    /// W8: the tempo map imported from / exported to a Standard MIDI File.
+    SmfImport { path: String },
+    SmfExport { path: String },
+    /// W8: any other engine request of the arrangement extras: `tracks`/`clips` name the arguments
+    /// that are UI ids (mapped to the engine's); `edit` false sends it beside the store.
+    Raw { cmd: &'static str, args: Value, tracks: Vec<(&'static str, TrackId)>, clips: Vec<(&'static str, ClipId)>, label: &'static str, edit: bool, scopes: Vec<Scope> },
+    /// W8: fold or unfold a track's automation lanes under it (one undo step).
+    LanesCollapse { track: TrackId, on: bool },
     // ---- not journalled: interface or session state, or a move of the play head ----
     AutoMode { track: TrackId, param: String, mode: String },
     Modes { key: String, value: Value },
@@ -455,6 +480,32 @@ pub fn request(op: &ArrOp, clip: &dyn Fn(ClipId) -> Result<String, String>, trac
         Curve { track: t, param, tick, curve } => one(edit("automation.set_curve", json!({"track": track(*t)?, "parameter": param, "ticks": e(*tick), "curve": curve}), "Automation Curve")),
         Shape { track: t, param, start, end, shape, cycles } => one(edit("automation.draw_shape", json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "shape": shape, "cycles": cycles}), "Draw Automation Shape")),
         AutoClear { track: t, param } => one(edit("automation.clear", json!({"track": track(*t)?, "parameter": param}), "Clear Automation")),
+        Bend { track: t, param, tick, bend } => one(edit("automation.set_curve", json!({"track": track(*t)?, "parameter": param, "ticks": e(*tick), "curve": "bend", "bend": bend}), "Automation Curve")),
+        ShapeIn { track: t, param, start, end, shape, cycles, min, max } => one(edit("automation.draw_shape", json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "shape": shape, "cycles": cycles, "min": min, "max": max}), "Draw Automation Shape")),
+        Transform { track: t, param, start, end, value_scale, time_scale } => {
+            let mut a = json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "value_scale": value_scale, "time_scale": time_scale});
+            if *time_scale < 0.0 { a["time_offset"] = json!(e(*end) - e(*start)); }
+            one(edit("automation.transform", a, if *time_scale < 0.0 { "Flip Automation Horizontally" } else { "Flip Automation Vertically" }))
+        }
+        Thin { track: t, param, tolerance } => one(edit("automation.thin", json!({"track": track(*t)?, "parameter": param, "tolerance": tolerance}), "Thin Automation")),
+        TempoSet { from, tick, bpm, sig, ramp } => {
+            let mut a = json!({"tick": e(*tick), "ramp": ramp});
+            if let Some(b) = bpm { a["bpm"] = json!(b); }
+            if let Some((n, d)) = sig { a["numerator"] = json!(n); a["denominator"] = json!(d); }
+            let add = Req { scopes: vec![Scope::Transport], ..edit("transport.tempo_map_add", a, "Edit Tempo Change") };
+            if from == tick { return one(add); }
+            Ok(vec![Req { scopes: vec![Scope::Transport], ..edit("transport.tempo_map_remove", json!({"tick": e(*from)}), "Move Tempo Change") }, Req { label: "Move Tempo Change", ..add }])
+        }
+        SmfImport { path } => one(Req { scopes: vec![Scope::Transport], ..edit("interchange.smf_import", json!({"path": path}), "Import Tempo Map") }),
+        SmfExport { path } => one(plain("interchange.smf_export", json!({"path": path, "overwrite": true}))),
+        Raw { cmd, args, tracks: ts, clips: cs, label, edit: is_edit, scopes } => {
+            let mut a = args.clone();
+            for (k, t) in ts { a[*k] = json!(track(*t)?); }
+            for (k, c) in cs { a[*k] = json!(clip(*c)?); }
+            crate::arrange_extra::gather_tracks(&mut a);
+            one(Req { cmd, args: a, report: false, scopes: scopes.clone(), edit: *is_edit, label })
+        }
+        LanesCollapse { track: t, on } => one(tracks("automation.lanes_set_collapsed", json!({"track": track(*t)?, "collapsed": on}), if *on { "Fold Automation Lanes" } else { "Unfold Automation Lanes" })),
         AutoMode { track: t, param, mode } => one(plain("automation.mode_set", json!({"track": track(*t)?, "parameter": param, "mode": mode}))),
         Modes { key, value } => {
             let mut a = serde_json::Map::new();
@@ -501,16 +552,17 @@ fn range_request(op: &str, r: &Range, at: Option<i64>, track: &dyn Fn(TrackId) -
 /// The reads a `project_changed` event of `cmd` makes stale (`Want` names).
 pub fn stale_by(cmd: &str) -> &'static [Want] {
     match cmd.split('.').next().unwrap_or("") {
-        _ if cmd.starts_with("transport.tempo_map") => &[Want::Tempo],
+        _ if cmd.starts_with("transport.tempo_map") || cmd == "interchange.smf_import" => &[Want::Tempo],
         "marker" => &[Want::Markers],
         "section" => &[Want::Sections],
         "location" => &[Want::Locations],
         "selection" => &[Want::Selections],
-        "automation" => &[Want::Automation],
-        "clip" | "sample" | "range" => &[Want::Clips],
-        "track" => &[Want::Folders, Want::Automation],
+        "automation" => &[Want::Automation, Want::Lanes],
+        "clip" | "sample" | "range" => &[Want::Clips, Want::Transients],
+        "track" => &[Want::Folders, Want::Automation, Want::Lanes, Want::Extra],
+        "vca" => &[Want::Extra],
         "project" => &[Want::Settings, Want::Tempo],
-        "control" => &[Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders],
+        "control" => &[Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders, Want::Lanes, Want::Extra],
         _ => &[],
     }
 }
@@ -529,6 +581,12 @@ pub enum Want {
     Automation,
     Folders,
     Enums,
+    /// W8: every automation lane (`automation.get_state {automated_only: true}`).
+    Lanes,
+    /// W8: the arrangement extras' reads (`arrange_extra::READS`).
+    Extra,
+    /// W8: `clip.transients` of the shown audio clips (while the engine's show_transients is on).
+    Transients,
 }
 
 #[cfg(test)]

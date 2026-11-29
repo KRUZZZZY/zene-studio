@@ -533,7 +533,7 @@ mod unix {
     /// tab keeps one line that opens it.
     #[test]
     fn stem_separation_is_one_ui_with_browse_and_write_files() {
-        use crate::tools_ui::{Panel, TCmd};
+        use crate::tools_ui::Panel;
         let (mut r, d) = rig(ProjView::Render);
         press(&mut r, "re-separation");
         assert_eq!(r.rt.state.dock_tab, crate::state::DockTab::W4(Panel::Audio), "the pointer opened the Audio tools");

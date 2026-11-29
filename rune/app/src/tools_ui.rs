@@ -77,6 +77,10 @@ pub struct ToolsUi {
     pub adopt: Option<ClipId>,
     /// A drag in a property lane: the notes it sets and the value under the pointer (sent at its end).
     pub lane_drag: Option<(Vec<NoteId>, Value)>,
+    /// W8: the drawn controller lane and keyboard step input (`ctl_lane.rs`, `step_input.rs`).
+    pub ctl: crate::ctl_lane::CtlUi,
+    /// W8: follow-action chain drafts and Perform Mode (`follow_ui.rs`, `perform.rs`).
+    pub follow: crate::follow_ui::FollowUi,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +109,12 @@ pub enum TCmd {
     StopAll,
     BackToArrangement,
     LaunchScene(usize),
+    /// W8: the controller lane (`None`: the next one in turn), off, and keyboard step input.
+    CtlLane(Option<crate::ctl_lane::Ctl>),
+    CtlOff,
+    StepInput,
+    /// W8: Perform Mode on or off (the Launcher tab's Perform view).
+    Perform,
 }
 
 pub fn eid(n: NoteId) -> Result<String, String> {
@@ -394,6 +404,11 @@ impl App {
             }
             TCmd::Open(o) => self.tools.open = o,
             TCmd::Ask(ask, label) => self.send_ask(ask, label),
+            TCmd::CtlLane(None) => self.next_ctl_lane(),
+            TCmd::CtlLane(k) => self.set_ctl_lane(k),
+            TCmd::CtlOff => self.set_ctl_lane(None),
+            TCmd::StepInput => self.toggle_step_input(),
+            TCmd::Perform => self.toggle_perform(),
             TCmd::Lane(l) => {
                 self.tools.lane = l;
                 self.status = format!("The lane under the notes shows {}", l.name().to_lowercase());
@@ -448,6 +463,7 @@ impl App {
         if note_tools {
             w.extend([ToolKey::ScaleList, ToolKey::Progressions]);
         }
+        w.extend(self.ctl_wants());
         w.sort();
         w.dedup();
         w
@@ -469,6 +485,7 @@ impl App {
         }
         let want = self.tools_wants();
         let _ = self.engine.tool(ToolAsk::Want(want));
+        self.ctl_settle();
         if crate::w7_ui::layout_changed(self) {
             return true;
         }

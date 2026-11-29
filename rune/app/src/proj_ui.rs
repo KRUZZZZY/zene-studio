@@ -147,7 +147,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         ProjView::Media => crate::proj_ui2::media_wants(s, file.as_deref(), &mut w),
         ProjView::Exchange => crate::proj_ui2::exchange_wants(s, &mut w),
         ProjView::Reference => w.push(r("reference.get_state", json!({}))),
-        ProjView::Render => w.extend([r("export.get_settings", json!({})), r("export.preset_list", json!({})), r("render.queue_list", json!({})), r("range.get", json!({}))]),
+        ProjView::Render => w.extend([r("export.get_settings", json!({})), r("export.preset_list", json!({})), r("render.queue_list", json!({}))]),
         ProjView::Script => w.push(r("script.list", json!({}))),
     }
     w

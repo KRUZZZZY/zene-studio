@@ -29,9 +29,12 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             if t >= x.grid.1 || sc >= x.grid.0 {
                 return Some(Err(bad(format!("slot (track {t}, scene {sc}) is outside the {} x {} grid; session.set_grid resizes it", x.grid.1, x.grid.0))));
             }
+            if let Some(fa) = a.get("follow_actions") {
+                if let Err(e) = chain(fa) { return Some(Err(e)); }
+            }
             let mut slot = x.slot(t, sc).cloned().unwrap_or(json!({"track": t, "scene": sc, "type": "empty", "pattern": 0, "name": "", "mode": "trigger", "quantisation": "global", "follow_actions": [], "source": ""}));
             for (k, v) in a.as_object().into_iter().flatten() {
-                slot[k] = v.clone();
+                slot[k] = if k == "follow_actions" { chain(v).unwrap_or_default() } else { v.clone() };
             }
             x.slots.retain(|s| !(s["track"] == t && s["scene"] == sc));
             if slot["type"] != "empty" {
@@ -47,8 +50,11 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         }
         "session.set_scene" => {
             let sc = a["scene"].as_i64().unwrap_or(0);
+            if let Some(fa) = a.get("follow_actions") {
+                match chain(fa) { Ok(c) => { x.scene_follow.insert(sc, c); } Err(e) => return Some(Err(e)) }
+            }
             if let Some(n) = a["name"].as_str() { x.scenes.insert(sc, n.into()); }
-            json!({"scene": {"scene": sc, "name": x.scenes.get(&sc)}})
+            json!({"scene": {"scene": sc, "name": x.scenes.get(&sc), "follow_actions": x.scene_follow.get(&sc).cloned().unwrap_or(json!([]))}})
         }
         "session.set_quantisation" => {
             x.quant = a["quantisation"].as_str().unwrap_or("bar").into();
@@ -68,6 +74,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let cells: Vec<i64> = x.slots.iter().filter(|s| s["scene"] == sc).filter_map(|s| s["track"].as_i64()).collect();
             x.playing.retain(|c| !cells.contains(&c.0));
             x.playing.extend(cells.iter().map(|t| (*t, sc)));
+            if !cells.is_empty() { x.active_scene = Some(sc); }
             json!({"scene": sc, "clips": cells.len()})
         }
         "session.stop_slot" => {
@@ -98,10 +105,36 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             x.scenes.insert(sc, a["name"].as_str().unwrap_or("Captured").into());
             json!({"scene": sc})
         }
+        // W8 (measured, probe p8): arming a chain answers it; learning needs a connected controller;
+        // an empty setlist has no song to go to.
+        "session.follow_set" => json!({"enabled": a["enabled"], "queued": true, "chain": a.get("actions").cloned().unwrap_or(json!([]))}),
+        "session.scene_follow_set" => {
+            let sc = a["scene"].as_i64().unwrap_or(0);
+            if a.get("actions").is_none() && !x.scene_follow.contains_key(&sc) {
+                return Some(Err(bad(format!("scene {sc} has no Follow Action chain yet: session.set_scene follow_actions writes one, or pass 'actions' inline"))));
+            }
+            json!({"enabled": a["enabled"], "scene": sc})
+        }
+        "session.bind_learn" => return Some(Err(("refused", "no controller is connected (session.bindings_connect)".into()))),
+        "session.setlist_go" if x.setlist.is_empty() => return Some(Err(("not_found", "the setlist is empty (session.setlist)".into()))),
         "session.setlist" => {
             x.setlist = a["items"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
             json!({"items": x.setlist, "index": -1})
         }
-        _ => return None,
+        _ => return super::curves::edit(p, cmd, a),
     }))
+}
+
+/// A Follow Action chain as the engine keeps it (defaults filled), or its refusal of an unknown type.
+fn chain(v: &Value) -> Result<Value, (&'static str, String)> {
+    const TYPES: [&str; 10] = ["none", "stop", "play_again", "previous", "next", "first", "last", "any", "other", "jump"];
+    let mut out = Vec::new();
+    for (i, e) in v.as_array().into_iter().flatten().enumerate() {
+        let t = e["type"].as_str().unwrap_or("");
+        if !TYPES.contains(&t) {
+            return Err(bad(format!("Follow Action entry {i}: '{t}' is not a Follow Action type; the vocabulary is {}", TYPES.join(", "))));
+        }
+        out.push(json!({"type": t, "chance": e["chance"].as_f64().unwrap_or(1.0), "linked": e["linked"].as_bool().unwrap_or(true), "time_bars": e["time_bars"].as_f64().unwrap_or(1.0), "jump_to": e["jump_to"].as_i64().unwrap_or(0)}));
+    }
+    Ok(json!(out))
 }

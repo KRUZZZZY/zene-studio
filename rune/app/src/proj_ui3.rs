@@ -85,14 +85,15 @@ pub fn render_view(s: &App, t: &Theme) -> El {
         }
         Err(e) => jobs = jobs.child(note(t, e)),
     }
-    let range_words = match read(s, "range.get", &json!({})) {
-        Ok(r) if r["active"] == true => format!("The time range: ticks {} to {} over {} track(s)", r["start"], r["end"], r["tracks"].as_array().map_or(0, Vec::len)),
-        Ok(_) => "No time range is set (the Range menu or the Range tool sets one)".into(),
-        Err(e) => e,
+    // One range bounce and render, W8's (Range > Bounce Range to New Track, Render Range...): two
+    // entry points, the same code (`nav_tools::range_out`), on the arrangement's time range.
+    let range_words = match &s.arr.range {
+        Some(r) => format!("The time range: bars {} to {} over {} track(s)", r.start / crate::model::BAR + 1, (r.end + crate::model::BAR - 1) / crate::model::BAR, r.tracks.len()),
+        None => "No time range is set (the Range tool, or Range > Range from Loop)".into(),
     };
-    jobs = jobs.child(section(t, "Bounce the time range to a new track")).child(note(t, range_words)).child(path_field(s, t, "re.bounce_out", "Bounce file (optional)", 170.0))
-        .child(chips(s, t, "re.mute", "Mute the bounced tracks", &["yes".to_string(), "no".to_string()], Some(s.proj.choice("re.mute").unwrap_or("yes")), None))
-        .child(btn(t, "re-bounce".into(), "Bounce range", "Render the range's tracks into one file on a new audio track (one undo step)".into(), act("re.bounce", ""))).child(outcome(s, t, "re"))
+    jobs = jobs.child(section(t, "The time range")).child(note(t, range_words))
+        .child(row().gap(4.0).child(btn(t, "re-bounce".into(), "Bounce range to new track", "Render the range's tracks into one audio clip on a new track (the sources are muted; one undo step): Range > Bounce Range to New Track".into(), crate::command::Command::Arr(crate::arrange_cmd::ArrCmd::RangeOut(false))))
+            .child(btn(t, "re-range-render".into(), "Render range...", "Render the range's bars to a file: the render question with the bars filled in (Range > Render Range...)".into(), crate::command::Command::Arr(crate::arrange_cmd::ArrCmd::RangeOut(true))))).child(outcome(s, t, "re"))
         .child(btn(t, "re-separation".into(), "Stem separation (Audio tools)...", "Separate an audio clip or file into drums, bass, other and vocals: opens the Audio tools' Stems section".into(), crate::command::Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio))));
     row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(pre).child(opt).child(jobs)
 }

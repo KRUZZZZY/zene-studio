@@ -134,6 +134,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let root = crate::export_ui::layer(root, s, &t);
     let root = crate::prefs_ui::layer(root, s, &t);
+    let root = crate::crossfade::layer(root, s, &t);
     crate::file_ui::layer(root, s, &t)
 }
 
@@ -144,7 +145,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// press of their own, it plays or stops.
 fn focused_transport_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A menu, the palette or a dialog owns the keyboard while it is open.
-    if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() || s.prefs.open.is_some() {
+    if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() || s.prefs.open.is_some() || s.arr.xfade.is_some() {
         return false;
     }
     let Some(a) = s.prefs.rune.keys.action_for(ev) else { return false };

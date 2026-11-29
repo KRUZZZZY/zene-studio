@@ -1086,6 +1086,9 @@ impl Engine for ZeneEngine {
 
     fn want_waves(&mut self, wants: &[(ClipId, u32)]) {
         let Some(conn) = self.session.connection().cloned() else { return };
+        // W8: the same audio clips are the ones whose transients the arranger draws.
+        let shown: Vec<String> = wants.iter().filter_map(|(id, _)| self.store.resolved(*id).or_else(|| self.maps.clip(*id).map(|c| c.0)).map(String::from)).collect();
+        self.arrange.set_shown_audio(shown);
         let base = self.store.base();
         let list: Vec<(String, crate::zene_wave::Geometry, u32)> = wants
             .iter()

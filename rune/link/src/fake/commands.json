@@ -2252,6 +2252,13 @@
 "type": "integer"
 },
 "fade_in_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
 "type": "string"
 },
 "fade_out": {
@@ -2265,6 +2272,13 @@
 "type": "integer"
 },
 "fade_out_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
 "type": "string"
 }
 },
@@ -2273,7 +2287,7 @@
 ],
 "type": "object"
 },
-"description": "Set a clip's fade-in and/or fade-out in ticks, with a shape each (linear, exponential, logarithmic, s_curve, equal_power). An omitted argument keeps its current value; fade_in + fade_out must fit inside the clip. 'fade_in_offset' / 'fade_out_offset' (ticks, default 0) start the fade-in that far after the clip's start / end the fade-out that far before its end; set as a pair, the fade-in starting where the fade-out ends. Reversible through the ProjectJournal (Clip checkpoint).",
+"description": "Set a clip's fade-in and/or fade-out in ticks, with a shape each (linear, exponential, logarithmic, s_curve, equal_power). An omitted argument keeps its current value; fade_in + fade_out must fit inside the clip. 'fade_in_offset' / 'fade_out_offset' (ticks, default 0) start the fade-in that far afte",
 "group": "clip",
 "id": "clip.set_fade",
 "mutating": true,
@@ -2295,6 +2309,13 @@
 "type": "integer"
 },
 "fade_in_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
 "type": "string"
 },
 "fade_out": {
@@ -2308,6 +2329,13 @@
 "type": "integer"
 },
 "fade_out_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
 "type": "string"
 },
 "gain_db": {
@@ -10925,8 +10953,2971 @@
 "id": "warp.stretch",
 "mutating": true,
 "requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"input_mono": {
+"type": "boolean"
+},
+"meter_mode": {
+"enum": [
+"default",
+"peak",
+"rms",
+"pre_fader",
+"vu",
+"lufs"
+],
+"type": "string"
+},
+"mono": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"pan": {
+"type": "number"
+},
+"pan_mode": {
+"enum": [
+"balance",
+"dual",
+"width"
+],
+"type": "string"
+},
+"pan_right": {
+"type": "number"
+},
+"polarity_left": {
+"type": "boolean"
+},
+"polarity_right": {
+"type": "boolean"
+},
+"solo_safe": {
+"type": "boolean"
+},
+"swap": {
+"type": "boolean"
+},
+"trim_db": {
+"type": "number"
+},
+"width": {
+"type": "number"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "A channel's own settings: 'trim_db' (-24..24, an input gain before the inserts), 'polarity_left' / 'polarity_right', 'mono', 'swap' (left and right exchanged), 'input_mono' (a mono source, summed before the inserts), 'pan_mode' (balance - the classic pan -, dual - 'pan' places the left side and 'pan_right' the right, so both centred sum the sides to mono; entering dual from centred pans spreads them hard left and right -, width - 'width' 0..2 scales the stereo side, then 'pan' balances), 'solo_safe' (soloing another channel never mutes this one), 'note' (free text, shown as the strip's tooltip) and, Q050-108, 'meter_mode' - what this strip's meter shows: default (the mixer view's meter_mode, as every older project), peak (after the fader), rms, pre_fader, vu (a VU meter: 300 ms integration, 0 VU at meter.set_reference's level for a steady sine) or lufs (BS.1770 short-term loudness and true peak of this channel, after the fader); other strips keep theirs. A field left out keeps its value. Saved with the project; one undo step.",
+"group": "mixer",
+"id": "mixer.set_strip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "A channel's own settings (as mixer.set_strip writes them) and its meters: pre-fader peak (held since the last clear), RMS after the fader (this period), the latched clip light, and the deepest gain reduction (dB) an insert reported; Q050-108: its 'meter_mode' and, under 'meters', the VU needle ('vu_left' / 'vu_right', in VU against 'vu_reference_dbfs') and - while the strip is in lufs - 'lufs_momentary', 'lufs_short_term' and 'true_peak_dbtp' (null with no reading yet). meter.get_state and the shell's loudness readout stay the master's.",
+"group": "mixer",
+"id": "mixer.strip_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"drive": {
+"type": "number"
+},
+"eq_high_db": {
+"type": "number"
+},
+"eq_low_db": {
+"type": "number"
+},
+"eq_mid_db": {
+"type": "number"
+},
+"eq_mid_freq": {
+"type": "number"
+},
+"glue": {
+"type": "boolean"
+},
+"glue_makeup_db": {
+"type": "number"
+},
+"glue_ratio": {
+"type": "number"
+},
+"glue_threshold_db": {
+"type": "number"
+},
+"polarity_left": {
+"type": "boolean"
+},
+"polarity_right": {
+"type": "boolean"
+},
+"trim_db": {
+"type": "number"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Q050-088: one channel's Console section, as the mixer strip shows it (window.mixer_view 'show_console'): 'trim_db' (-24..24, before the inserts), 'polarity_left' / 'polarity_right', the strip EQ - 'eq_low_db' (a shelf at 100 Hz), 'eq_mid_db' (a bell at 'eq_mid_freq', 100..10000 Hz), 'eq_high_db' (a shelf at 8 kHz), each -18..18 - and, when the channel carries a Console device (mixer.console_apply puts one on every channel), that Console's 'drive' (0..100 %) and its glue compressor: 'glue' (on or off - off by default, and then the Console sounds exactly as it did), 'glue_threshold_db' (-40..0), 'glue_ratio' (1..20) and 'glue_makeup_db' (0..24). Only this channel changes. A Console field on a channel without a Console is refused; any refusal changes nothing. A field left out keeps its value; with only 'channel' it reports. The answer has every field ('console' says whether the channel has one; its fields are null without). Saved with the project; one undo step.",
+"group": "mixer",
+"id": "mixer.console_strip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "A mixer channel's post-fader inserts: the devices that run after its fader (a limiter on the channel's output, a meter that sees the fader), and the target id ('ch-<n>/post') that plugin.load, plugin.unload, plugin.bypass, plugin.param_set and chain.* address them through. Empty until a device is loaded there; their latency is in PDC. Read only.",
+"group": "mixer",
+"id": "mixer.post_inserts",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"type": "number"
+},
+"channels": {
+"type": "array"
+},
+"pre_fader": {
+"type": "boolean"
+},
+"route": {
+"type": "boolean"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [
+"channels",
+"to"
+],
+"type": "object"
+},
+"description": "Send several channels ('channels', ch-<n> ids) to one ('to') at once - an auxiliary send with 'amount' and 'pre_fader' as mixer.send_to takes them, or with 'route' their routing as mixer.route_to makes it. Every end is checked first; 'channels' in the reply says which were made. ONE undo step.",
+"group": "mixer",
+"id": "mixer.send_many",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"density": {
+"enum": [
+"compact",
+"expanded"
+],
+"type": "string"
+},
+"filter": {
+"enum": [
+"all",
+"instruments",
+"audio",
+"returns",
+"used",
+"selected"
+],
+"type": "string"
+},
+"follow_selection": {
+"type": "boolean"
+},
+"meter_falloff": {
+"enum": [
+"fast",
+"medium",
+"slow"
+],
+"type": "string"
+},
+"meter_mode": {
+"enum": [
+"peak",
+"rms",
+"pre_fader"
+],
+"type": "string"
+},
+"meter_scale": {
+"enum": [
+"db42",
+"db60",
+"db24",
+"linear"
+],
+"type": "string"
+},
+"peak_hold": {
+"enum": [
+"off",
+"1.5s",
+"3s",
+"6s"
+],
+"type": "string"
+},
+"pin": {
+"type": "string"
+},
+"pinned_channels": {
+"type": "array"
+},
+"selected_channels": {
+"type": "array"
+},
+"sends_on_faders": {
+"type": "string"
+},
+"show_console": {
+"type": "boolean"
+},
+"show_inserts": {
+"type": "boolean"
+},
+"show_macros": {
+"type": "boolean"
+},
+"show_meter_info": {
+"type": "boolean"
+},
+"show_number": {
+"type": "boolean"
+},
+"show_pan": {
+"type": "boolean"
+},
+"show_sends": {
+"type": "boolean"
+},
+"strip_width": {
+"enum": [
+"narrow",
+"normal",
+"wide"
+],
+"type": "string"
+},
+"unpin": {
+"type": "string"
+},
+"view": {
+"enum": [
+"mix",
+"routing"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The mixer view's modes, set and answered: 'sends_on_faders' (a ch-<n> return, or empty for the channel faders) makes every channel's fader drive its send to that return - a banner across the mixer names it, every fader is labelled with what it drives, and a channel with no send there keeps a dimmed, still 'No send' fader in place; the answer adds 'sends_on_faders_name' (the return's name) and 'faders' (per channel, what its fader drives: volume, send or no_send - the return's own fader and the master's stay volume); 'folded' answers the channel strips a collapsed folder hides (track.folder_set_collapsed folds). MX-005: 'selected_channels' (ch-<n> ids, never the master) are the channels the 'selected' filter shows - interface state, never saved, forgotten when the mixer is cleared for another project; a Ctrl+click on a strip adds or removes its channel, and the mode bar's 'Pick...' chooses them; the answer lists them in mixer order. MX-021: 'follow_selection' makes the 'selected' filter show the focused arranger track's (or clip owner's) mixer channel instead, keeping the manual set for when it is turned off; it is saved in the config file (ui/followchannel, off when absent), and the answer adds it with 'visible_channels' (the channels the filter shows now, master included). The view options, kept in the config file (ui/mixerview): 'show_sends', 'show_pan', 'show_number', 'show_meter_info', 'show_inserts', 'show_macros' (a strip's sections - the meter line is the gain reduction and the clip light, the inserts are listed by name, the macros are the rack's first four as knobs), 'show_console' (Q050-088: the Console section - knobs and switches for the channel's trim, polarity, EQ and its Console's drive and glue compressor, each running mixer.console_strip; off by default, hidden in the routing view and the compact density), 'strip_width' (narrow / normal / wide), 'filter' (all / instruments / audio / returns / used - the channels a track plays into or a send reaches -, selected), 'meter_mode' (peak - after the fader -, rms, pre_fader) and 'meter_scale' (db42 - the default range -, db60, db24, linear); MX-128, the meters' ballistics: 'meter_falloff' (fast - the default, about 116 dB/s -, medium - about 26 dB/s -, slow - about 12 dB/s, a peak programme meter's fall) and 'peak_hold' (how long the peak line holds: off, 1.5s - the default -, 3s, 6s). Theme 16: 'view' (mix - levels, pan and processing, the default -, routing - each strip lists where its signal comes from and goes by name, the sends row always shown, inserts and macros left to the mix view) and 'density' (expanded - the default, every section the options show -, compact - no inserts, no macros, in the mix view no sends row, routing on one line); a mode bar across the mixer shows and sets both, the filter and the modes. The answer adds 'strips': per channel its 'type' (master, return, group, track, channel), 'format' (stereo, LCR, Quad, 5.1, 7.1), 'inputs' and 'outputs' (by name; each output with amount, pre_fader, enabled), 'hardware' (its hardware output's label, empty for none) and 'states' (afl, pfl, solo_safe, surround_pan, cue, hardware_insert). Interface state: nothing is journalled. Q050-227.2: 'pin' / 'unpin' (a ch-<n> id) and 'pinned_channels' (the whole list) pin channel strips beside the scrolling channels, so they stay on screen while the channels scroll; the strip's menu Pin Strip / Unpin Strip runs this command; the answer's 'pinned_channels' lists them in mixer order. The pins are interface state kept with the project's window layout (window.layout_project_save, inside 'mixer_zones'), restored when the project reopens; layouts without them open with none pinned.",
+"group": "window",
+"id": "window.mixer_view",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"density": {
+"enum": [
+"compact",
+"expanded"
+],
+"type": "string"
+},
+"faders": {
+"type": "array"
+},
+"filter": {
+"enum": [
+"all",
+"instruments",
+"audio",
+"returns",
+"used",
+"selected"
+],
+"type": "string"
+},
+"folded": {
+"type": "array"
+},
+"follow_selection": {
+"type": "boolean"
+},
+"meter_falloff": {
+"enum": [
+"fast",
+"medium",
+"slow"
+],
+"type": "string"
+},
+"meter_mode": {
+"enum": [
+"peak",
+"rms",
+"pre_fader"
+],
+"type": "string"
+},
+"meter_scale": {
+"enum": [
+"db42",
+"db60",
+"db24",
+"linear"
+],
+"type": "string"
+},
+"peak_hold": {
+"enum": [
+"off",
+"1.5s",
+"3s",
+"6s"
+],
+"type": "string"
+},
+"pinned_channels": {
+"type": "array"
+},
+"selected_channels": {
+"type": "array"
+},
+"sends_on_faders": {
+"type": "string"
+},
+"sends_on_faders_name": {
+"type": "string"
+},
+"show_console": {
+"type": "boolean"
+},
+"show_inserts": {
+"type": "boolean"
+},
+"show_macros": {
+"type": "boolean"
+},
+"show_meter_info": {
+"type": "boolean"
+},
+"show_number": {
+"type": "boolean"
+},
+"show_pan": {
+"type": "boolean"
+},
+"show_sends": {
+"type": "boolean"
+},
+"strip_width": {
+"enum": [
+"narrow",
+"normal",
+"wide"
+],
+"type": "string"
+},
+"strips": {
+"type": "array"
+},
+"view": {
+"enum": [
+"mix",
+"routing"
+],
+"type": "string"
+},
+"visible_channels": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The LIVE loudness of the master mix: gated integrated loudness (LUFS-I), momentary (LUFS-M, last 400 ms), short-term (LUFS-S, last 3 s), the loudest short-term window since the tap was armed, and true peak (dBTP) - the ITU-R BS.1770-4 / EBU R128 measures - measured by the engine's own meter from the periods it is rendering, plus whether the tap is armed and how many periods it has measured. Reads only; the tap is PASSIVE, so it never changes a sample. A reading is null (never a plausible number) while nothing measurable has been fed - which is also the state before the tap is armed: see meter.arm.",
+"group": "meter",
+"id": "meter.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+},
+"live": {
+"type": "object"
+},
+"note": {
+"type": "string"
+},
+"target": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+},
+"description": "Arm or disarm the PASSIVE loudness tap on the master mix. ARMING STARTS A MEASUREMENT, EVERY TIME - including a re-arm of an already-armed tap: the accumulated integrated loudness, short-term maximum and true peak are dropped and everything measured from now on is the new reading, so 'arm, play the section, read meter.get_state' always reports THAT section and two measured sections can never be silently averaged into one number. A caller that wants the running measurement to continue simply does not re-arm it. DISARMING keeps the last reading readable, so a caller can stop measuring and still see the result. Safe to send while the transport is running: the tap allocates nothing, locks nothing and only reads the master mix, so the audio is bit-for-bit unchanged. Reversible: control.undo restores the armed flag (the readings themselves are surface memory and are not part of the inverse).",
+"group": "meter",
+"id": "meter.arm",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+},
+"live": {
+"type": "object"
+},
+"note": {
+"type": "string"
+},
+"previous": {
+"type": "boolean"
+},
+"target": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"threshold_dbfs": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Set the peak watch: 'enabled' and 'threshold_dbfs' (-60..0, -6 by default). When on, the input stereo bus and the master output each speak one announcement when their peak rises from below the threshold to at or above it, stay quiet while it remains high, and arm again after it falls below. The threshold is a preference in the config file; one undo step restores both values. With no arguments it reports them.",
+"group": "meter",
+"id": "meter.set_peak_watch",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"previous_enabled": {
+"type": "boolean"
+},
+"previous_threshold_dbfs": {
+"type": "number"
+},
+"threshold_dbfs": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+},
+"parent": {
+"type": "string"
+}
+},
+"required": [
+"group"
+],
+"type": "object"
+},
+"description": "Put a group inside another ('parent', a vca-<n>; empty or left out takes it out): the parent's gain - and every group's above it - scales this group's members too. A loop, or nesting deeper than 8, is refused. One undo step.",
+"group": "vca",
+"id": "vca.set_parent",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"gain": {
+"type": "boolean"
+},
+"group": {
+"type": "string"
+},
+"mute": {
+"type": "boolean"
+},
+"solo": {
+"type": "boolean"
+},
+"suspended": {
+"type": "boolean"
+}
+},
+"required": [
+"group"
+],
+"type": "object"
+},
+"description": "Choose what a group links on its members: 'gain' (its fader), 'mute' and 'solo', each on by default; 'suspended' turns every link off while keeping the choice. A field left out keeps its value. One undo step.",
+"group": "vca",
+"id": "vca.set_links",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+},
+"locked": {
+"type": "boolean"
+}
+},
+"required": [
+"group",
+"locked"
+],
+"type": "object"
+},
+"description": "Switch a group's phase lock on or off. With the lock ON, a media edit made on one of the group's tracks is applied to every other member at the same source position (see vca.edit_move); with it OFF the membership is kept but the takes can be edited independently again. The default for a new group is ON. Reversible through the ProjectJournal (a recorded undo step).",
+"group": "vca",
+"id": "vca.set_phase_lock",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"gain": {
+"type": "number"
+},
+"group": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"member_count": {
+"type": "integer"
+},
+"members": {
+"type": "array"
+},
+"missing_count": {
+"type": "integer"
+},
+"missing_tracks": {
+"type": "array"
+},
+"muted": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"phase_locked": {
+"type": "boolean"
+},
+"previous_phase_locked": {
+"type": "boolean"
+},
+"soloed": {
+"type": "boolean"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+},
+"volume": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"group",
+"track"
+],
+"type": "object"
+},
+"description": "Add a track to a group's edit set, so media edits on it are locked to every other member's. Membership is by the track's STABLE trk-<n> id and is recorded on the GROUP, not on the track; the group does not have to be a mixer group of anything (a group can be an edit group alone). Survives save/reload (the group's <vcagroup> element carries an <edittrack track=\"n\"/> child per member). Reversible through the ProjectJournal (a recorded undo step).",
+"group": "vca",
+"id": "vca.track_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"added": {
+"type": "string"
+},
+"gain": {
+"type": "number"
+},
+"group": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"member_count": {
+"type": "integer"
+},
+"members": {
+"type": "array"
+},
+"missing_count": {
+"type": "integer"
+},
+"missing_tracks": {
+"type": "array"
+},
+"muted": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"phase_locked": {
+"type": "boolean"
+},
+"soloed": {
+"type": "boolean"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+},
+"volume": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"group",
+"track"
+],
+"type": "object"
+},
+"description": "Take a track out of a group's edit set. No clip moves: the track simply stops being locked to the others. A track that is not in the set is REFUSED rather than silently accepted. Reversible through the ProjectJournal (a recorded undo step).",
+"group": "vca",
+"id": "vca.track_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"gain": {
+"type": "number"
+},
+"group": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"member_count": {
+"type": "integer"
+},
+"members": {
+"type": "array"
+},
+"missing_count": {
+"type": "integer"
+},
+"missing_tracks": {
+"type": "array"
+},
+"muted": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"phase_locked": {
+"type": "boolean"
+},
+"removed": {
+"type": "string"
+},
+"soloed": {
+"type": "boolean"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+},
+"volume": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Every device chain in the song with each device's out-of-process hosting resolved: the state (in-process / separate-process / client-exited / refused-no-client / refused-crash-loop), the client executable and its live pid, what the device plugin reports itself, whether it can be driven (mode choice, restart), and this session's record for that client (starts, exits, crashes, restarts, last exit code). Also the build's whole family table and every client executable seen. Read-only.",
+"group": "oop",
+"id": "oop.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bounds": {
+"type": "object"
+},
+"chains": {
+"type": "array"
+},
+"clients": {
+"type": "array"
+},
+"convention": {
+"type": "object"
+},
+"families": {
+"type": "array"
+},
+"family_count": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"realtime_safe": {
+"type": "boolean"
+},
+"refused_count": {
+"type": "integer"
+},
+"separate_process_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"type": "string"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin",
+"mode"
+],
+"type": "object"
+},
+"description": "Choose the hosting mode of ONE device: 'in-process' (the plugin's own code in this process) or 'separate-process' (a client process, so a crash in it cannot take this one down). 'target' is trk-<n>/ch-<n> and 'plugin' is fx-<n> or 'inst'. Refuses with a typed reason when the family ships no client executable in this build, when the family has no in-process path to fall back to, when the plugin does not implement setHostingMode, or when that client executable is in a crash loop. The choice is stored, so it survives save and reload.",
+"group": "oop",
+"id": "oop.set_mode",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"device": {
+"type": "string"
+},
+"hosting": {
+"type": "object"
+},
+"mode_after": {
+"type": "string"
+},
+"mode_before": {
+"type": "string"
+},
+"mode_requested": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target"
+],
+"type": "object"
+},
+"description": "Read an instrument track's layer rack: layer-0 is the track's own instrument, layer-1.. the instruments layered on it, and the key/velocity zones that pick which layers a note plays on (every layer a matching zone names sounds - a layer rack stacks). Each layer reports its mix (muted, solo, level - rack.layer_set). Read-only.",
+"group": "rack",
+"id": "rack.layers",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"device": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"device"
+],
+"type": "object"
+},
+"description": "Layer another instrument (an instrument dev-<n>) on an instrument track. It plays into the track's mixer channel, follows the track's volume, pan and mute, and gets a whole-keyboard zone (rack.layer_zone_add / layer_zone_remove narrow it). Its parameters are reached with plugin.param_get / param_set as plugin 'layer-<n>'. Saved with the track. Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.layer_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"level": {
+"maximum": 2,
+"minimum": 0,
+"type": "number"
+},
+"muted": {
+"type": "boolean"
+},
+"solo": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"layer"
+],
+"type": "object"
+},
+"description": "Set a layer's mix in an instrument track's layer rack ('layer' layer-<n>; layer-0 is the track's own instrument): 'muted' silences it; while any layer is 'solo', only the soloed layers sound; 'level' (0..2, 1 is unity) is a gain on top of the track's volume - layer-0 has none (its level is the track's volume). A field left out keeps its value. Applied at once, to the notes already sounding too. Saved with the track. Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.layer_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"layer"
+],
+"type": "object"
+},
+"description": "Remove a layer (layer-<n>, n >= 1) from an instrument track's layer rack; its zones go with it and the later layers move down one. Reversible through the ProjectJournal.",
+"group": "rack",
+"id": "rack.layer_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"layer": {
+"type": "string"
+},
+"layer_count": {
+"type": "integer"
+},
+"layers": {
+"type": "array"
+},
+"max_layers": {
+"type": "integer"
+},
+"removed": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"zone": {
+"type": "string"
+},
+"zones": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"port": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Send an instrument track's notes out to the MIDI output 'port' (midi.device_list's writable ports) on 'channel' (1..16; 0 keeps each note's own) - an external synth, whose audio comes back on an audio track monitoring the input. 'enabled' false stops it and leaves every port. With only 'track' it reports the track's output. Reversible through the ProjectJournal (Track checkpoint).",
+"group": "track",
+"id": "track.midi_out",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"maximum": 16,
+"minimum": 1,
+"type": "integer"
+},
+"controller": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"feedback": {
+"type": "boolean"
+},
+"parameter": {
+"type": "string"
+},
+"soft_takeover": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"controller"
+],
+"type": "object"
+},
+"description": "Map a parameter to a MIDI controller without learn: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'); control-change 'controller' (0..127) on 'channel' (1..16, default 1), listening on every MIDI input; 'soft_takeover' and 'feedback' as controller.soft_takeover / feedback set them. Replaces a mapping the parameter had. One undo step.",
+"group": "controller",
+"id": "controller.map",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Remove a parameter's MIDI mapping (addressed as controller.map takes it). One undo step.",
+"group": "controller",
+"id": "controller.unmap",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"formula": {
+"type": "string"
+},
+"modulator": {
+"type": "string"
+}
+},
+"required": [
+"modulator",
+"formula"
+],
+"type": "object"
+},
+"description": "Make a modulator run 'formula', a formula of t (where in its cycle it is, 0..1) and x (cycles since it started): numbers, pi, e, + - * / % ^, sin cos abs floor sqrt, tri saw square (waveforms of a cycle position), rand (a repeatable random value per whole number), min max. The result is kept to -1..1 and its rate is the modulator's own. Example: sin(2*pi*t) * (1 - t). Its shape becomes 'formula'. Saved with the layer; one undo step.",
+"group": "modulator",
+"id": "modulator.formula_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"modulator": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"modulator",
+"track"
+],
+"type": "object"
+},
+"description": "Restart a modulator's cycle on every note 'track' (an instrument track, trk-<n>) plays - an envelope or a step sequence per note; before the first note it waits at the start of its cycle. An empty 'track' (or 'none') lets it run free on the timeline again. Saved with the layer; one undo step.",
+"group": "modulator",
+"id": "modulator.trigger_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"collapsed": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"collapsed"
+],
+"type": "object"
+},
+"description": "Fold or unfold a track's child automation lanes in the arranger: with 'collapsed' true every lane following the track (an AutomationTrack whose followsTrack is this track) is hidden under its owner's row, exactly as a collapsed folder hides its children. A live Track checkpoint, so one control.undo takes the fold back off; automation.get_state reports each owner's flag and each lane's owner. One undo step.",
+"group": "automation",
+"id": "automation.lanes_set_collapsed",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"parameter": {
+"type": "string"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"time_offset": {
+"type": "integer"
+},
+"time_scale": {
+"type": "number"
+},
+"track": {
+"type": "string"
+},
+"value_offset": {
+"type": "number"
+},
+"value_scale": {
+"type": "number"
+}
+},
+"required": [
+"track",
+"parameter",
+"start",
+"end"
+],
+"type": "object"
+},
+"description": "Rescale a parameter's points between 'start' and 'end': in time about 'start' ('time_scale', then 'time_offset' ticks) and in value about the middle of its range ('value_scale', then 'value_offset'). One undo step.",
+"group": "automation",
+"id": "automation.transform",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"tolerance": {
+"type": "number"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter"
+],
+"type": "object"
+},
+"description": "Remove the points of a parameter that lie within 'tolerance' of the line through their kept neighbours (Douglas-Peucker; the first and last stay). One undo step.",
+"group": "automation",
+"id": "automation.thin",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"in": {
+"type": "string"
+},
+"in_length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"in_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+},
+"mode": {
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"out_length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"out_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+},
+"shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+}
+},
+"required": [
+"out",
+"in"
+],
+"type": "object"
+},
+"description": "Ramp two overlapping audio clips on one track into each other. mode 'clamp' (default) uses edge fades over the overlap and creates no offset fades. mode 'container' opts into the V-shaped fade for a clip lying inside another; it uses the inner clip's authored fade-in and fade-out lengths and refuses",
+"group": "clip",
+"id": "clip.crossfade",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+},
+"in": {
+"type": "string"
+},
+"in_fade_in": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"in_fade_in_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"in_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+},
+"mode": {
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"out_fade_out": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"out_fade_out_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"out_shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+},
+"overlap": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"shape": {
+"enum": [
+"linear",
+"exponential",
+"logarithmic",
+"s_curve",
+"equal_power"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"bpm": {
+"maximum": 999,
+"minimum": 10,
+"type": "integer"
+},
+"denominator": {
+"maximum": 32,
+"minimum": 1,
+"type": "integer"
+},
+"numerator": {
+"maximum": 32,
+"minimum": 1,
+"type": "integer"
+},
+"ramp": {
+"type": "boolean"
+},
+"tick": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"tick"
+],
+"type": "object"
+},
+"description": "Add a tempo and/or time-signature event to the map, or replace the half it names at that tick (the other half is kept). Adding an event brings the map into force unless `active` is passed false: an event no timeline read would obey is a trap. Refused, typed, when the event fails the engine's own bounds or carries neither half, and a refusal writes nothing. With `ramp` (0.5.0) the tempo moves linearly from this event to the next tempo event instead of holding.",
+"group": "transport",
+"id": "transport.tempo_map_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"bpm": {
+"type": "integer"
+},
+"denominator": {
+"type": "integer"
+},
+"event_count": {
+"type": "integer"
+},
+"has_tempo": {
+"type": "boolean"
+},
+"has_time_signature": {
+"type": "boolean"
+},
+"numerator": {
+"type": "integer"
+},
+"replaced": {
+"type": "boolean"
+},
+"tick": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"instrument": {
+"type": "string"
+},
+"role": {
+"enum": [
+"neutral",
+"instrument"
+],
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"role"
+],
+"type": "object"
+},
+"description": "Give a neutral row an instrument (role 'instrument', naming the `instrument` plug-in), or switch an instrument track back to a neutral row (role 'neutral'). The row keeps its trk-<n> id, its position, name, mute/solo, colour and folder, and nothing else in the project changes. Switching to neutral KEEPS the instrument role - plug-in, settings, clips and the automation clips' links to its controls - with the row (track.get_state `kept_roles`, saved with the project); switching that row to 'instrument' again gives it back (omit `instrument`). One undo step.",
+"group": "track",
+"id": "track.set_role",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip_count": {
+"type": "number"
+},
+"folder": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"type": "integer"
+},
+"kept_roles": {
+"type": "array"
+},
+"muted": {
+"type": "boolean"
+},
+"muted_by_solo": {
+"type": "boolean"
+},
+"muted_own": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"role": {
+"type": "string"
+},
+"soloed": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+},
+"type": {
+"type": "string"
+},
+"visible": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"type": "integer"
+},
+"out": {
+"type": "string"
+},
+"start": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Flatten a track: render its output - its instrument or clips through its devices, fader, pan and sends, as bounce.land does (the whole track, or 'start'/'end' ticks; the file at 'out' or beside the project) - and REPLACE the track with an audio track of the same name at the same place playing the render, so the processing is committed and its CPU freed. Refused for a track whose document is too large to keep for an undo. One undo step puts the source track back with its clips, devices and settings. This command keeps its synchronous result contract for compatibility; use render.queue_bounce with operation flatten for a cancellable background job.",
+"group": "track",
+"id": "track.flatten",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"height": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"label": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "A gap below 'track' in the track list, to divide the list into sections: 'height' in pixels (0 removes it, at most 200; 24 when a new spacer leaves it out) and an optional 'label' drawn in it. Not a track - it has no clips, device or channel - so it moves and goes with its track. Saved with the project; one undo step.",
+"group": "track",
+"id": "track.set_spacer",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The tracks with a spacer below them, in track order: the track, its name, the spacer's height and label.",
+"group": "track",
+"id": "track.spacers",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"tracks": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [
+"name",
+"tracks"
+],
+"type": "object"
+},
+"description": "Create or replace a named visibility set: a named, id-based list of tracks that track.visibility_set_apply makes visible. Every named track must be live (a well-formed id naming none is not_found). Saved with the project, so a set survives project.save / project.open.",
+"group": "track",
+"id": "track.visibility_set_save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+},
+"track_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Make exactly the members of a named visibility set visible and hide every other track of the song. A visibility flag is a VIEW flag: it mutes nothing and changes no render (the registered transcript proves that with a negative control). An unknown name is not_found, typed.",
+"group": "track",
+"id": "track.visibility_set_apply",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "string"
+},
+"hidden": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"previous_active": {
+"type": "string"
+},
+"shown": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Delete a named visibility set. The tracks' own visible flags are NOT changed: a set is a saved selection over them, and the flags are the project's own state. An unknown name is not_found, typed.",
+"group": "track",
+"id": "track.visibility_set_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"flags_unchanged": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"removed": {
+"type": "boolean"
+},
+"track_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Every named visibility set this project holds, with its members and which one is active. Writes nothing. Each track's own `visible` flag is reported by track.list, track.get_state and arrangement.get_state.",
+"group": "track",
+"id": "track.visibility_set_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "string"
+},
+"count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"sets": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"maximum": 16,
+"minimum": 0,
+"type": "integer"
+},
+"fixed_velocity": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"key_high": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"key_low": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"reset": {
+"type": "boolean"
+},
+"scale_snap": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+},
+"transpose": {
+"maximum": 48,
+"minimum": -48,
+"type": "integer"
+},
+"velocity_offset": {
+"maximum": 127,
+"minimum": -127,
+"type": "integer"
+},
+"velocity_scale": {
+"maximum": 400,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Change what an instrument track does to LIVE MIDI input (not to clips): channel 0..16 (0 any), key_low / key_high (notes outside are dropped), transpose -48..48, scale_snap (true snaps to the scale context's notes, false stops), velocity_scale 1..400 %, velocity_offset -127..127, fixed_velocity 0..127 (0 off); a field left out keeps its value, 'reset' first restores the identity. A note-off follows its note-on, so a change while a key is held leaves no note hanging. One undo step.",
+"group": "track",
+"id": "track.input_transform_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "An instrument track's MIDI input transform: channel (0 any), key_low / key_high, transpose, scale_mask (12 bits, C = bit 0; 0 no snapping), velocity_scale (%), velocity_offset, fixed_velocity (0 off), active.",
+"group": "track",
+"id": "track.input_transform_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "An instrument track's articulations, in order (a note's 'articulation' is the 1-based index into this list).",
+"group": "track",
+"id": "track.articulations",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"articulations": {
+"type": "array"
+},
+"from": {
+"type": "array"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"articulations"
+],
+"type": "object"
+},
+"description": "Set an instrument track's articulations (its expression map): a list of {name, keyswitch?, program?, controller?, value?} - what is sent, just before a note that asks for the articulation (note.edit 'articulation', 1-based), to switch the instrument: a keyswitch key, a program change, a control change. An empty list clears the map. A note asks for an articulation by its position, so 'from' (optional) gives, per new entry, its position in the old map (0 for a new one): the notes then follow their articulation when entries are moved, and ask for none when theirs is removed (without it they keep their numbers). The reply's 'notes_remapped' counts the notes changed. One undo step - the notes included.",
+"group": "track",
+"id": "track.articulations_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"path"
+],
+"type": "object"
+},
+"description": "Save a track as a preset ('path', an absolute file - .xpf by custom): its device, effects and settings - with their MIDI controller bindings - without its mute and solo. Writes the file only; 'bindings' is how many controller bindings it holds.",
+"group": "track",
+"id": "track.preset_save",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"path"
+],
+"type": "object"
+},
+"description": "Put a track preset ('path') on a track of the same kind: its device, effects and settings; the track keeps its name. One undo step. The preset's MIDI controller bindings come back on the loaded devices' own parameters; 'bindings' lists the restored ones and the skipped ones (a parameter the device no longer has), and 'bindings_summary' says it in one line.",
+"group": "track",
+"id": "track.preset_load",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"gap",
+"ripple"
+],
+"type": "string"
+},
+"section": {
+"type": "string"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"section",
+"start"
+],
+"type": "object"
+},
+"description": "Move section 'section' to a new 'start' tick with the material inside it, on every track: clips crossing its edges are cut there, the section keeps its length and name. 'mode' gap leaves everything else where it is (a gap at the source; what lies at the destination stays and may overlap); ripple reorders the song - what the section passes moves the other way by its length, closing the gap, and other sections wholly inside that stretch go with it. Without 'mode', arrangement.modes' ripple decides. Markers, tempo and loop bounds stay. Refused while a clip it would touch is locked. One undo step.",
+"group": "section",
+"id": "section.move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"group": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"group",
+"clip",
+"position"
+],
+"type": "object"
+},
+"description": "Move a clip to an absolute tick position AND move every other member of the group's edit set by the SAME delta, so the members stay locked to one timeline (this is the phase-locked multitrack edit). The named clip is the anchor; a member track whose clips overlap the anchor's pre-command span is moved by the delta, a member with nothing there is reported in unlocked_tracks, and a member whose track is gone in skipped_tracks. Refused, typed, when the group's phase lock is off, when the anchor's track is not in the edit set, or when the set has fewer than two live tracks. One control.undo returns every moved clip. Reversible through the ProjectJournal (a composite Clip checkpoint covering every clip the lock moved).",
+"group": "vca",
+"id": "vca.edit_move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"anchor": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"delta": {
+"type": "integer"
+},
+"group": {
+"type": "string"
+},
+"moved_count": {
+"type": "integer"
+},
+"moves": {
+"type": "array"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"skipped_count": {
+"type": "integer"
+},
+"skipped_tracks": {
+"type": "array"
+},
+"unlocked_count": {
+"type": "integer"
+},
+"unlocked_tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"group": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"group",
+"clip",
+"position"
+],
+"type": "object"
+},
+"description": "Split every locked clip at one song tick (`position`), so the members are cut at exactly the same place - the phase-locked multitrack split. A locked clip the cut does not fall inside is left whole; the anchor must contain it. The named clip is the anchor; a member track's clips that overlap the anchor's PRE-edit span are locked to it, a member with nothing there is reported in unlocked_tracks and a gone track in skipped_tracks. Refused, typed, when the group's phase lock is off, when the anchor's track is not in the edit set, or when the set has fewer than two live tracks - and every edit refusal is checked for every locked clip first, so a refusal writes nothing. One control.undo reverses every member.",
+"group": "vca",
+"id": "vca.edit_split",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"anchor": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"edited_count": {
+"type": "integer"
+},
+"edits": {
+"type": "array"
+},
+"group": {
+"type": "string"
+},
+"skipped_count": {
+"type": "integer"
+},
+"skipped_tracks": {
+"type": "array"
+},
+"unlocked_count": {
+"type": "integer"
+},
+"unlocked_tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"end": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"group": {
+"type": "string"
+},
+"start": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"group",
+"clip",
+"start"
+],
+"type": "object"
+},
+"description": "Trim the anchor's start edge to `start` (and its end to `end`) and move every locked clip's edges by the SAME deltas, holding each clip's audio at its song position (clip.trim's head-trim rule). `delta_start`/`delta_end` report the deltas. The named clip is the anchor; a member track's clips that overlap the anchor's PRE-edit span are locked to it, a member with nothing there is reported in unlocked_tracks and a gone track in skipped_tracks. Refused, typed, when the group's phase lock is off, when the anchor's track is not in the edit set, or when the set has fewer than two live tracks - and every edit refusal is checked for every locked clip first, so a refusal writes nothing. One control.undo reverses every member.",
+"group": "vca",
+"id": "vca.edit_trim",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"anchor": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"delta_end": {
+"type": "integer"
+},
+"delta_start": {
+"type": "integer"
+},
+"edited_count": {
+"type": "integer"
+},
+"edits": {
+"type": "array"
+},
+"group": {
+"type": "string"
+},
+"skipped_count": {
+"type": "integer"
+},
+"skipped_tracks": {
+"type": "array"
+},
+"unlocked_count": {
+"type": "integer"
+},
+"unlocked_tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"group": {
+"type": "string"
+}
+},
+"required": [
+"group",
+"clip"
+],
+"type": "object"
+},
+"description": "Set the same fade-in and/or fade-out length (ticks) on every locked AUDIO clip. A locked MIDI clip, or a fade longer than a locked clip, refuses the whole edit. The named clip is the anchor; a member track's clips that overlap the anchor's PRE-edit span are locked to it, a member with nothing there is reported in unlocked_tracks and a gone track in skipped_tracks. Refused, typed, when the group's phase lock is off, when the anchor's track is not in the edit set, or when the set has fewer than two live tracks - and every edit refusal is checked for every locked clip first, so a refusal writes nothing. One control.undo reverses every member.",
+"group": "vca",
+"id": "vca.edit_fade",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"anchor": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"edited_count": {
+"type": "integer"
+},
+"edits": {
+"type": "array"
+},
+"group": {
+"type": "string"
+},
+"skipped_count": {
+"type": "integer"
+},
+"skipped_tracks": {
+"type": "array"
+},
+"unlocked_count": {
+"type": "integer"
+},
+"unlocked_tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"group": {
+"type": "string"
+},
+"offset": {
+"maximum": 1919808,
+"minimum": -1919808,
+"type": "integer"
+}
+},
+"required": [
+"group",
+"clip",
+"offset"
+],
+"type": "object"
+},
+"description": "Slip the anchor's content to `offset` and every locked clip's content by the SAME delta; no clip's position or length moves. The named clip is the anchor; a member track's clips that overlap the anchor's PRE-edit span are locked to it, a member with nothing there is reported in unlocked_tracks and a gone track in skipped_tracks. Refused, typed, when the group's phase lock is off, when the anchor's track is not in the edit set, or when the set has fewer than two live tracks - and every edit refusal is checked for every locked clip first, so a refusal writes nothing. One control.undo reverses every member.",
+"group": "vca",
+"id": "vca.edit_slip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"anchor": {
+"type": "string"
+},
+"clip": {
+"type": "string"
+},
+"delta": {
+"type": "integer"
+},
+"edited_count": {
+"type": "integer"
+},
+"edits": {
+"type": "array"
+},
+"group": {
+"type": "string"
+},
+"skipped_count": {
+"type": "integer"
+},
+"skipped_tracks": {
+"type": "array"
+},
+"unlocked_count": {
+"type": "integer"
+},
+"unlocked_tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Where a sample clip's audio has its hits: [{frame (source), tick (from the clip's start, where it plays now)}] - the onset rule detect.* uses.",
+"group": "clip",
+"id": "clip.transients",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"note"
+],
+"type": "object"
+},
+"description": "A note's own pitch curve: [{tick from the note's start, semitones}] (empty: none).",
+"group": "note",
+"id": "note.pitch_curve_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"note"
+],
+"type": "object"
+},
+"description": "A note's time-varying MPE expression (Q050-016): the three axes as ordered [{tick from the note's start, value}] points - pitch in 1/100 semitone (+-4800), pressure and timbre 0..127. 'has_stream' tells an empty stream from a note that carries none; a point holds until the next one.",
+"group": "note",
+"id": "note.expression_stream_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"has_stream": {
+"type": "boolean"
+},
+"max_pitch_cents": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pitch": {
+"type": "array"
+},
+"pressure": {
+"type": "array"
+},
+"timbre": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"pitch": {
+"type": "array"
+},
+"pressure": {
+"type": "array"
+},
+"timbre": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"note"
+],
+"type": "object"
+},
+"description": "Replace a note's time-varying MPE expression stream (Q050-016). Each of 'pitch', 'pressure' and 'timbre' is an optional array of [{tick from the note's start, value}] points (pitch +-4800 cents, pressure/timbre 0..127); an axis the call names replaces that axis's points (an empty array clears it), an axis it omits keeps its points. All three empty removes the stream. Points are sorted by tick on write. Reversible through the ProjectJournal (a MidiClip checkpoint).",
+"group": "note",
+"id": "note.expression_stream_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"has_stream": {
+"type": "boolean"
+},
+"max_pitch_cents": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pitch": {
+"type": "array"
+},
+"pressure": {
+"type": "array"
+},
+"timbre": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"actions": {
+"type": "array"
+},
+"enabled": {
+"type": "boolean"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+},
+"description": "Arm (or clear, with enabled: false) one cell's Follow Action chain: the engine stores the chain and evaluates it while the cell plays, firing at the chain's action time. Without 'actions' the cell's own persisted chain is used, which is what session.set_slot wrote. Refused rather than truncated when the chain is longer than the engine's table. 'queued' is the model thread's answer; armed_cells and the rest are the engine's published reading, up to one audio period later. Not a project edit: no transaction is recorded.",
+"group": "session",
+"id": "session.follow_set",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed_cells": {
+"type": "integer"
+},
+"armed_cells_mask": {
+"type": "string"
+},
+"chain": {
+"type": "array"
+},
+"clip_length_ticks": {
+"type": "integer"
+},
+"enabled": {
+"type": "boolean"
+},
+"entries": {
+"type": "integer"
+},
+"fires": {
+"type": "integer"
+},
+"max_plans": {
+"type": "integer"
+},
+"queued": {
+"type": "boolean"
+},
+"scene": {
+"type": "integer"
+},
+"scene_count": {
+"type": "integer"
+},
+"source": {
+"type": "string"
+},
+"step_ticks": {
+"type": "integer"
+},
+"track": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"actions": {
+"type": "array"
+},
+"enabled": {
+"type": "boolean"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"scene"
+],
+"type": "object"
+},
+"description": "Arm (or clear, with enabled: false) one SCENE's Follow Action chain. While that scene is the launched row (session.launch_scene), its chain fires at the action time and moves every column playing the row together - Stop, PlayAgain, or the row-addressing actions - and it takes precedence over the chains of the row's cells. Linked timing is the row's longest cell loop, one bar when none has one. Without 'actions' the scene's own persisted chain (session.set_scene follow_actions) is used. Not a project edit: no transaction is recorded.",
+"group": "session",
+"id": "session.scene_follow_set",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"armed_scenes": {
+"type": "integer"
+},
+"chain": {
+"type": "array"
+},
+"enabled": {
+"type": "boolean"
+},
+"entries": {
+"type": "integer"
+},
+"queued": {
+"type": "boolean"
+},
+"row_length_ticks": {
+"type": "integer"
+},
+"scene": {
+"type": "integer"
+},
+"source": {
+"type": "string"
+},
+"step_ticks": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"action": {
+"enum": [
+"slot",
+"scene",
+"stop_all"
+],
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"action"
+],
+"type": "object"
+},
+"description": "Bind the next note the connected controller plays to a launcher action ('action', 'track', 'scene' as session.bind).",
+"group": "session",
+"id": "session.bind_learn",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"all": {
+"type": "boolean"
+},
+"channels": {
+"type": "array"
+},
+"muted": {
+"type": "boolean"
+},
+"soloed": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Mute or solo several channels at once ('channels', ch-<n> ids) or every channel but the master ('all'): 'muted' and/or 'soloed' true or false - {all, muted:false} is Unmute All, {all, soloed:false} is Clear Solo. ONE undo step.",
+"group": "mixer",
+"id": "mixer.set_many",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 289,
+"count": 347,
 "proto": 1
 }
