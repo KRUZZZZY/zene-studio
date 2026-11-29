@@ -101,9 +101,9 @@ than re-wrote: `MidiReconnectActionTest`, 5 passed, EXIT=0.
   GUI harness recording. Nothing in the repository asks for it today.
 - **The sweep lost the tooltip.** Its record says `tooltip ''` for the item, but
   `src/gui/MidiReconnectAction.cpp:64-65` sets "Re-attach a MIDI controller that was unplugged and plugged back
-  in to the tracks it was bound to". The sweep's accessibility capture is not reading `QAction` tooltips (or
-  builds its own name from context: "View MIDI controller reconnect status" appears nowhere in the product).
-  That is a sweep-side capture gap, worth fixing where the sweep enumerates menu actions.
+  in to the tracks it was bound to", so the tooltip exists in the product and the capture did not pick it up.
+  The sweep's name for the row, "View MIDI controller reconnect status", appears nowhere in the product either;
+  worth a look where the sweep enumerates menu actions.
 - **The sweep's `expected` string is generated, not a spec.** It described a dialog, which no repository
   document mentions; the sweep should take expectations for menu items from the item's own recorded contract
   instead of inventing a control type.
