@@ -119,10 +119,13 @@ the very widget the regression test drives, rendered by the same offscreen Qt.
 
 ## Files
 
-- `src/gui/ClipEffectsDialog.cpp` — the fix (already registered in `tests/upstream-modifications.txt:5582`).
-- `tests/src/gui/ClipEffectsDialogTest.cpp` — the two regression slots and their helpers (already registered in
-  `tests/upstream-modifications.txt:5583`; no new file, no list change needed).
+- `src/gui/ClipEffectsDialog.cpp` — the fix. Fork-NEW, already listed in `tests/fork-sources.txt:3791`, so no list
+  change is needed.
+- `tests/src/gui/ClipEffectsDialogTest.cpp` — the two regression slots and their helpers. Fork-NEW, already listed in
+  `tests/fork-sources.txt:3794`; no new file, so `tests/upstream-modifications.txt` is untouched.
 - `docs/qwen-fixes-2026-10/cluster-gui-1129-session-b-audio-clip-effects-dialog-v01-34b5e30a245f.md` — this report.
+  No new tracked file class, so `tests/doc-sources.txt`/`fork-sources.txt` need no entry for it either (the
+  `fork-sources` and `all-sources-reproduce` gates pass, `gates-1.log`).
 
 No new command, so `tools/mcp-zene-control/zene_control/commands_snapshot.json` is unchanged (and so is
 `src/core/ControlReversibilityTableShell.cpp`).
@@ -168,6 +171,10 @@ No new command, so `tools/mcp-zene-control/zene_control/commands_snapshot.json` 
    `openDialogWithOneEffect` 8, `theParameterNamesTakeTheWidthTheWindowHas` 1,
    `aSecondEffectKeepsTheNamesColumnWide` 1 — all at or under CCN 10. `feature_check.py` reports no new complexity or
    file-length item in my files (`gates-1.log`, and `gates-2.log` with a real lizard on `PATH`).
+8. **Completion check:** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+   gui-1129-session-b-audio-clip-effects-dialog-v01-34b5e30a245f` (`submit-1.log`, and `submit-2.log` after this
+   report's last edit) — every mechanical row PASS (commits on the branch, working tree clean, report, tests changed,
+   gates) and `RESULT: PASS - submit`, EXIT=0, no FAIL. The five ASK rows are answered above as items 1-5.
 
 ## Other findings
 
