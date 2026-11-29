@@ -26,3 +26,11 @@ No build or test was run. This verdict rests on reading the code above (unverifi
 - Verdict: FALSE-POSITIVE, with code evidence at `src/core/SongUndoSnapshot.cpp:68` and `src/core/Song.cpp:2059/2133/2405`.
 - No product code changed, so there is no regression test, red/green run or gate run. A no-change commit is not a fix.
 - Delegation: none. The job was reading about five code ranges, which was smaller than writing requests for them. No build or test was needed.
+
+### Answers to the check's ASK items
+
+- Regression test red/green: not applicable. There is no product change, so there is no red/green run (no exit codes exist).
+- Determinism: no test was added.
+- Cause and completeness: the cause is already handled. The callers of `captureUndoSnapshot` are listed above and all share the guard.
+- Collateral damage: none, because nothing changed.
+- FALSE-POSITIVE contract: `src/core/SongUndoSnapshot.cpp:68`, plus the flag lifetime at `src/core/Song.cpp:2059`, `:2133` and `:2405`.
