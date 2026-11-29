@@ -107,7 +107,32 @@ and 2077). No new file was added.
 
 ## Self-check
 
-Filled in after running `submit_check.py`; see below.
+`submit_check.py <worktree> 2761` → `RESULT: PASS - submit`, EXIT=0 (`30-submit-check.log`).
+
+- **The test fails with the fix reverted and passes with it.** Yes. With `git apply -R fix.patch`,
+  the rebuild exited 0 and `ctest -R ClipLinkPersistenceTest` exited 8 (`13-test-reverted.log`: the
+  4 new slots fail with `noteCount(b)` 1, expected 2). After `git apply fix.patch`, the rebuild
+  exited 0 and the same ctest exited 0 (`15-test-reapplied.log`, 1/1 passed).
+- **The test is deterministic.** Yes. There is no clock, sleep, thread or socket. The divergence is
+  made synchronously through `ClipLinks::MirroringSuspension` plus `MidiClip::addNote` (helper
+  `makeBDivergent`, which checks the result before going on). The replay is a synchronous
+  `ControlRegistry::invoke` of `lastTransaction()->inverse`, copied before the call.
+- **The fix is at the cause and complete.** Yes. The cause is the inverse recorded in the
+  transaction. Every writer in the `clip.link_*` family was checked and now records the same
+  `control.undo`: create (`ControlCommandsClipLink.cpp:241`), remove and make_unique (`:288`, the one
+  `detachClip` path), and sync (`ControlCommandsClipLinkState.cpp:218`). `link_get_state` is
+  read-only. The A16 row text that described the old inverse
+  (`ControlReversibilityTableVerbs.cpp:134`) was corrected. Undo dispatch
+  (`ControlCommandsControl.cpp:383-388`) does not change, because `applies` is still the default
+  `journal`. The only place that compares against the string `"control.undo"` is
+  `ControlEventHub.cpp:155`, and it compares the command id, not the inverse.
+- **No collateral damage.** Yes. Nothing about serialization changed: no load or save code and no
+  `link` attribute handling, so old projects load as before. No limit or check was added. The
+  schemas, `before` states, the `reversible` flag and the mechanism clauses are unchanged, so the
+  ControlCommandsSnapshot canary does not move. The family tests and ReversibilityContract/UndoTest
+  pass (`21-test-family.log`, `23-test-rev.log`). The ControlSuccessPaths failures are file-write
+  slots that do not involve link commands (Other findings).
+- **ALREADY-FIXED or FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED (REAL).
 
 Delegation: Sonnet wrote the four regression slots and ran the RED build and test (logs 01-06).
 Haiku ran the GREEN build, the family tests and the full 4b revert/re-apply sequence (logs 10-15,
