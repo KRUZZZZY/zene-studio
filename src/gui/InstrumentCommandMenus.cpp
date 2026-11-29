@@ -103,10 +103,14 @@ ListSpec layerZones(const QString& track)
 		QStringLiteral("low_key"), QStringLiteral("high_key"), QStringLiteral("low_velocity"), QStringLiteral("high_velocity")}, where);
 	out.title = titled("Layer Zones", track);
 	out.summaryKeys = QStringList{QStringLiteral("layer_count"), QStringLiteral("max_layers")};
+	// gui-1129: a zone's key and velocity ranges are edited where the list shows them: the row's first action
+	// asks for them with rack.layer_zone_set, which writes the zone back at its own index, so Enter and a
+	// double-click on a row edit it (theme 18) instead of dropping the zone.
+	RowAction edit = act("Edit...", "rack.layer_zone_set", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where, true);
 	RowAction remove = act("Remove", "rack.layer_zone_remove", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where);
 	remove.confirm = true;
 	remove.caution = QObject::tr("A layer left with no zone plays no note.");
-	out.actions = {remove};
+	out.actions = {edit, remove};
 	out.extras = {extra("Add Zone...", "rack.layer_zone_add", where)};
 	return out;
 }
