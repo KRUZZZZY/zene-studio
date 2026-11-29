@@ -2072,7 +2072,7 @@
    "evidence": [
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source",
-    "rune/app/src/wave_edit.rs:349"
+    "rune/app/src/wave_edit.rs:358"
    ],
    "note": "W7: drawn waveform of the clip's source (engine peaks), drag selection, zoom, range gain/silence/delete/reverse/fades/crop (also typed in frames), whole-source normalize/amplify/fades/reverse/mono/crop/make unique, split stereo, spectrogram, warp markers drawn and dragged; range units other than frames are not offered"
   },

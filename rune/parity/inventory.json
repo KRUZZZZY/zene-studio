@@ -2497,7 +2497,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:140",
-    "rune/app/src/w7_ui.rs:390",
+    "rune/app/src/w7_ui.rs:392",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2517,7 +2517,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:389",
-    "rune/app/src/w7_ui.rs:272",
+    "rune/app/src/w7_ui.rs:274",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3193,7 +3193,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:141",
-    "rune/app/src/w7_ui.rs:390",
+    "rune/app/src/w7_ui.rs:392",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3491,7 +3491,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:246",
+    "rune/app/src/w7_ui.rs:248",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3506,7 +3506,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/takes_view.rs:207",
-    "rune/app/src/w7_ui.rs:228",
+    "rune/app/src/w7_ui.rs:230",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3520,8 +3520,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:214",
-    "rune/app/src/w7_ui.rs:219",
+    "rune/app/src/w7_ui.rs:216",
+    "rune/app/src/w7_ui.rs:221",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3549,7 +3549,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:234",
+    "rune/app/src/w7_ui.rs:236",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3574,7 +3574,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:238",
+    "rune/app/src/w7_ui.rs:240",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3588,7 +3588,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:223",
+    "rune/app/src/w7_ui.rs:225",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3602,7 +3602,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:250",
+    "rune/app/src/w7_ui.rs:252",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3616,7 +3616,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:266",
+    "rune/app/src/w7_ui.rs:268",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3630,7 +3630,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:209",
+    "rune/app/src/w7_ui.rs:211",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3655,7 +3655,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:258",
+    "rune/app/src/w7_ui.rs:260",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -3669,7 +3669,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/w7_ui.rs:262",
+    "rune/app/src/w7_ui.rs:264",
     "test:real_engine_take_lanes_and_comping_w7",
     "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
    ],
@@ -9491,7 +9491,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/w7.rs:135",
-    "rune/app/src/w7_ui.rs:365",
+    "rune/app/src/w7_ui.rs:367",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade",
@@ -9508,7 +9508,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:145",
+    "rune/app/src/wave_edit.rs:151",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade",
@@ -9537,7 +9537,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/wave_edit.rs:51",
-    "rune/app/src/wave_edit.rs:151",
+    "rune/app/src/wave_edit.rs:157",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade",
@@ -9646,7 +9646,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:161",
+    "rune/app/src/wave_edit.rs:167",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade",
@@ -12635,8 +12635,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:171",
-    "rune/app/src/wave_edit.rs:220",
+    "rune/app/src/wave_edit.rs:177",
+    "rune/app/src/wave_edit.rs:226",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -12664,7 +12664,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:173",
+    "rune/app/src/wave_edit.rs:179",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -12678,7 +12678,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:177",
+    "rune/app/src/wave_edit.rs:183",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -12692,7 +12692,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:174",
+    "rune/app/src/wave_edit.rs:180",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -12706,7 +12706,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:192",
+    "rune/app/src/wave_edit.rs:198",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -12720,8 +12720,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/wave_edit.rs:180",
-    "rune/app/src/wave_edit.rs:188",
+    "rune/app/src/wave_edit.rs:186",
+    "rune/app/src/wave_edit.rs:194",
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
@@ -15100,7 +15100,7 @@
    "evidence": [
     "test:real_engine_sample_editor_and_warp_w7",
     "test:the_sample_editor_selects_edits_and_warps_the_source",
-    "rune/app/src/wave_edit.rs:349"
+    "rune/app/src/wave_edit.rs:358"
    ],
    "note": "W7: drawn waveform of the clip's source (engine peaks), drag selection, zoom, range gain/silence/delete/reverse/fades/crop (also typed in frames), whole-source normalize/amplify/fades/reverse/mono/crop/make unique, split stereo, spectrogram, warp markers drawn and dragged; range units other than frames are not offered"
   },

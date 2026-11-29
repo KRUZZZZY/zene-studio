@@ -58,8 +58,14 @@ fn cmd(c: WCmd) -> Command {
 /// The buckets the waveform asks for: two points a bucket, in steps of 64 (a resize by a few
 /// points rereads nothing).
 pub fn buckets(s: &App) -> u32 {
-    let w = s.w7.wave_rect[2].max(256.0) as u32 / 2;
+    let w = wave_w(s).max(256.0) as u32 / 2;
     (w / 64).clamp(2, 64) * 64
+}
+
+/// The waveform's width: as laid out, or (before the first layout, as in a headless snapshot) the
+/// dock's usual width at the default window.
+fn wave_w(s: &App) -> f32 {
+    if s.w7.wave_rect[2] > 1.0 { s.w7.wave_rect[2] } else { 860.0 }
 }
 
 fn frames(s: &App, c: ClipId) -> i64 {
@@ -95,10 +101,10 @@ pub fn side_text(s: &App) -> String {
 
 /// x in the waveform of a source frame, and back, through the frames in view `(a, b)`.
 fn x_of(s: &App, fr: i64, v: (i64, i64)) -> f32 {
-    ((fr - v.0) as f64 / (v.1 - v.0).max(1) as f64) as f32 * s.w7.wave_rect[2]
+    ((fr - v.0) as f64 / (v.1 - v.0).max(1) as f64) as f32 * wave_w(s)
 }
 fn frame_at(s: &App, x: f32, v: (i64, i64)) -> i64 {
-    v.0 + ((x / s.w7.wave_rect[2].max(1.0)).clamp(0.0, 1.0) as f64 * (v.1 - v.0) as f64).round() as i64
+    v.0 + ((x / wave_w(s)).clamp(0.0, 1.0) as f64 * (v.1 - v.0) as f64).round() as i64
 }
 
 /// Carry out an action of the editor on clip `cid` (engine id `ec`).
@@ -239,7 +245,7 @@ fn wave_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, v: (i64, i64)) {
 fn flag_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, frame: i64, offset: i64) {
     let fpt = peaks(s, c).and_then(|p| p["frames_per_tick"].as_f64()).unwrap_or(393.75);
     let (a, b) = span(s, c).unwrap_or((0, 1));
-    let per_px = (b - a) as f64 / s.w7.wave_rect[2].max(1.0) as f64;
+    let per_px = (b - a) as f64 / wave_w(s) as f64;
     match d.phase {
         Phase::Down => s.w7.marker = Some((frame, offset)),
         Phase::Move => s.w7.marker = Some((frame, offset + (d.dx as f64 * per_px / fpt).round() as i64)),
@@ -256,7 +262,7 @@ fn flag_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, frame: i64, offs
 fn wave(s: &App, t: &Theme, c: ClipId) -> El {
     let total = frames(s, c);
     let v = span(s, c).unwrap_or((0, total.max(1)));
-    let w = s.w7.wave_rect[2].max(64.0);
+    let w = wave_w(s);
     let mut area = el().key("wave").w_full().h(WAVE_H).fill(t.bg).border(1.0, t.line).clip_rounded(3.0).cursor(Cursor::Crosshair)
         .role("group").label(format!("Waveform of the clip's source, {total} frames")).a11y_value(side_text(s))
         .on_layout(|s: &mut App, r: [f32; 4]| s.w7.wave_rect = r);
@@ -308,7 +314,7 @@ fn markers(s: &App, t: &Theme, c: ClipId, v: (i64, i64), mut area: El) -> El {
         let off0 = m["offset_ticks"].as_i64().unwrap_or(0);
         let off = match s.w7.marker { Some((f, o)) if f == frame => o, _ => off0 };
         let (x, xl) = (x_of(s, frame, v), x_of(s, start + (off as f64 * fpt) as i64, v));
-        if !(0.0..=s.w7.wave_rect[2]).contains(&x) {
+        if !(0.0..=wave_w(s)).contains(&x) {
             continue;
         }
         area = area.child(el().absolute(x, 12.0).size(1.5, WAVE_H - 12.0).fill(t.select).inert());

@@ -1284,6 +1284,14 @@ Not built here: the sample track window, a drawn video lane in the arranger (the
 panel), a real stem separation run, typed range units other than frames, a waveform zoom by wheel or pinch, and
 take lanes drawn inside the arrangement's own lanes (they are a dock panel). See the inventory.
 
+Reference snapshots (real engine, Dummy device): `zene-rune --engine-bin $B --engine-sandbox --project FIXTURE
+--commands CMDS --settle-ms 8000 --snap OUT.png --size 1366x768 --scale 1` on the projects the real-engine tests save
+(`real-w7/real_engine_take_lanes_and_comping_w7/takes.mmpz`, `real-w7/real_engine_sample_editor_and_warp_w7/project/w7.mmpz`;
+the fixture path absolute: the engine's working folder is its sandbox): the take lanes (`select.track 21`, `view.takes`),
+the sample editor with quantised warp markers (`select.clip 11`, `sample.open`), Rec Options (`view.capture`) and Audio
+(`select.track 9`, `view.audio`). Before the first layout (a headless snapshot) the drawn editors assume the dock's
+usual width; a layout that changes it reruns the view.
+
 **Terra human-use review (W7): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
 
 ## Hosted CI

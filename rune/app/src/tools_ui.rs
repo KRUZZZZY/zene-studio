@@ -469,6 +469,9 @@ impl App {
         }
         let want = self.tools_wants();
         let _ = self.engine.tool(ToolAsk::Want(want));
+        if crate::w7_ui::layout_changed(self) {
+            return true;
+        }
         if let Some(c) = self.tools.adopt {
             let rows = self.engine.tools().and_then(|v| v.got.get(&ToolKey::NoteRows(c)).filter(|g| !g.stale).map(|g| g.value.clone()));
             if let Some(rows) = rows {

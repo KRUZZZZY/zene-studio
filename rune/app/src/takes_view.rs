@@ -77,7 +77,7 @@ fn span(s: &App, v: &Value) -> (i64, i64) {
 }
 
 fn strip_w(s: &App) -> f32 {
-    (s.w7.takes_rect[2] - HEAD).max(120.0)
+    (if s.w7.takes_rect[2] > 1.0 { s.w7.takes_rect[2] } else { 860.0 } - HEAD).max(120.0)
 }
 
 /// Engine tick under an x inside a lane strip, and back.

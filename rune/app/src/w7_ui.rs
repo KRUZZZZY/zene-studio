@@ -38,6 +38,8 @@ pub struct W7Ui {
     pub view: Option<(i64, i64)>,
     /// The range gain the sample editor applies (dB).
     pub gain_db: f64,
+    /// The panel widths the views were last drawn for (a layout that changes them reruns the view).
+    pub seen_w: (f32, f32),
     /// The newest file retrospective capture wrote.
     pub retro_file: Option<String>,
 }
@@ -406,6 +408,17 @@ pub fn complete(s: &App, tl: &Tool, e: &mut ToolEdit) -> Result<(), String> {
     };
     e.refresh.extend(refresh.into_iter().map(key));
     Ok(())
+}
+
+/// Once a frame: the drawn panels measure their width in `on_layout`; when it changed since they were
+/// drawn, the view must run again (true) so the lanes and the waveform span the panel.
+pub fn layout_changed(s: &mut App) -> bool {
+    let now = (s.w7.takes_rect[2].round(), s.w7.wave_rect[2].round());
+    if now == s.w7.seen_w {
+        return false;
+    }
+    s.w7.seen_w = now;
+    true
 }
 
 /// The catalogue is wanted while a W7 panel (forms with engine enumerations) is shown.
