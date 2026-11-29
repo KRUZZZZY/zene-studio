@@ -134,6 +134,11 @@ new product file, so `tests/fork-sources.txt` is unchanged.
 
 ## Self-check
 
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-106`
+printed `RESULT: PASS - submit` with no FAIL row (`SUBMIT_EXIT=0`, `$L/submit-check-1.log`):
+`commits on the branch`, `working tree clean`, `report …cluster-new-p23-106.md`, `tests added or changed`,
+`gates (feature_check.py)` all PASS. Each ASK item follows.
+
 - **The regression test fails with the product change reverted and passes with it.**
   4b above: reverted `TEST_EXIT=8` (`test-10-nofix.log`, "a GIG file that cannot be
   opened was not reported"), restored `TEST_EXIT=0` (`test-11-green.log`).
