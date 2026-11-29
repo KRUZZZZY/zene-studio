@@ -45,6 +45,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
 #include <QToolButton>
 
@@ -53,6 +54,7 @@
 #include "CommandMetadata.h"
 #include "CommandListDialog.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "ListTable.h"
 #include "MenuTestSupport.h"
 #include "RenameDialog.h"
@@ -204,6 +206,25 @@ CommandForm* formOpenedBy(QAction* action)
 		if (form != nullptr && form->isVisible() && !before.contains(widget)) { opened = form; }
 	}
 	return opened;
+}
+
+//! Every command id @a menu offers, its submenus included: the `controlCommand` property each entry carries.
+void collectCommands(const QMenu* menu, QStringList* ids)
+{
+	for (QAction* action : menu->actions())
+	{
+		if (action->menu() != nullptr) { collectCommands(action->menu(), ids); continue; }
+		const QString id = action->property("controlCommand").toString();
+		if (!id.isEmpty() && !ids->contains(id)) { ids->append(id); }
+	}
+}
+
+//! Whether @a text still has a snake_case word a person would trip over (a dotted id or a path is not one).
+bool hasSnakeWord(const QString& text)
+{
+	static const QRegularExpression snake(
+		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	return snake.match(text).hasMatch();
 }
 
 } // namespace
@@ -849,6 +870,33 @@ private slots:
 		QVERIFY(sample != nullptr);
 		CommandForm unchanged(CommandCall{QStringLiteral("sample.generate"), {}, {}, QString(), true});
 		QCOMPARE(aboutOf(&unchanged), sample->description);
+	}
+	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
+	//! scene, cell and grid menus can open says its description without Markdown backticks and without a
+	//! snake_case word. The registry's own text (control.commands_list, MCP) is not touched.
+	void noMenuReachableFormShowsCodeSyntax()
+	{
+		if (Engine::getSong() == nullptr) { Engine::init(true); }
+		QMenu scene;
+		SessionGridMenus::populateScene(&scene, 0, QJsonObject{{QStringLiteral("name"), QStringLiteral("A")}});
+		QMenu cell;
+		SessionGridMenus::populateCell(&cell, 0, 0, QJsonObject{});
+		QMenu grid;
+		SessionGridMenus::populateGrid(&grid, 1, 1);
+		QStringList ids;
+		for (const QMenu* menu : {&scene, &cell, &grid}) { collectCommands(menu, &ids); }
+		QVERIFY2(ids.size() >= 8, qPrintable(QStringLiteral("only %1 commands reachable").arg(ids.size())));
+		QStringList bad;
+		for (const QString& id : ids)
+		{
+			CommandForm form(CommandCall{id, {}, {}, QString(), true});
+			const QString about = aboutOf(&form);
+			if (about.contains(QLatin1Char('`')) || hasSnakeWord(about))
+			{
+				bad.append(QStringLiteral("%1 [%2]").arg(id, about.left(80)));
+			}
+		}
+		QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral(" | "))));
 	}
 };
 
