@@ -230,6 +230,48 @@ Round 2 captured, from the same binary:
 | `offscreen-800/shot-2-mixer-floating.png` (800x446) | `probe-4-mixer-800.log` | the same on the default 800x800 screen at `0,354` |
 | `shot-2-inspector-floating.png` (480x800) | `probe-2-second-screen.log` | the floated Inspector on screen "two" at `800,0`, wholly on that screen |
 
+## Round 3 (verification-only checkpoint): the drop screen at HEAD `20c252f5ba`
+
+The round-3 reviewer finding repeats the round-2 blocker - `ShellFloating.cpp:268/273` pulling a drop back onto the
+shell's screen. HEAD already holds the answer to it, in two places, and this session re-verified it rather than
+changing it. **No production file was changed in round 3** (`git diff` of `src/` against `20c252f5ba` is empty;
+`SubWindow::detach` is untouched):
+
+- `src/gui/shell/ShellFloating.cpp:271` - `asked.isValid() ? toolwindows::screenFor(QString(), wanted.center()) :
+  this->screen()`: a drop (or restored floating place) selects the screen under its own rectangle.
+- `src/gui/shell/ShellTearOff.cpp:340-344` (commit `20c252f5ba`) - the tear-off first fits the drop to
+  `QGuiApplication::screenAt(global)`, the screen under the pointer, so a window whose centre falls on a different
+  screen still stays on the one it was dropped on. When `screenAt()` is null (pointer in a gap between screens) the
+  rectangle is passed unfitted and `detachPanel` fits it with `screenFor`, which falls back to the primary screen.
+
+What was added: one slot, `ShellSecondScreenTest::aPanelDroppedInTheGapBetweenScreensStillOpensOnAScreen`, driving
+that gap case. The fixture's two screens now have a 100 px gap (`one` 0..799, `two` x=900..1699, `kTwoScreens`); the
+slot asserts first that `QGuiApplication::screenAt(drop) == nullptr` at the drop point (849,120), so it cannot pass
+by accident on a fixture without a gap, then that the floated window lies wholly on `one` or on `two`. The other
+slots read `m_two` from the platform, so the moved screen does not change them.
+
+Honest limit of the new slot: it is a coverage slot for the null-`screenAt` branch. It passes with the
+screen-selection line reverted too (see the red run below), because the shell's own screen is also a screen; the
+slots that catch the round-2 defect are `aPanelDroppedOnTheSecondScreenOpensThere` and
+`aPanelDroppedAtTheFarEdgeStaysOnTheSecondScreen`.
+
+LOG3 = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.r3/logs`
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| Build the tests at HEAD plus the new slot | `cmake --build build --target ShellSecondScreenTest ShellTest -j4 > LOG3/build-1.log 2>&1` | 0 |
+| Run them | `cd build/tests && ctest -R ShellSecondScreenTest --output-on-failure > LOG3/test-1.log 2>&1` (1/1); `ctest -R '^ShellTest' ... > LOG3/test-2.log` (1/1); `ctest -R ShellSecondScreenTest -V > LOG3/test-3-verbose.log` shows `Totals: 6 passed, 0 failed, 0 skipped` including the gap slot | 0, 0, 0 |
+| Temporarily revert the screen-selection line (`:271` to `this->screen()`), patch kept in `LOG3/revert-screen-line.patch` | `sed -i` on `ShellFloating.cpp` line 271 | 0 |
+| Rebuild reverted | `cmake --build build --target ShellSecondScreenTest -j4 > LOG3/build-2-red.log 2>&1` | 0 |
+| **RED** | `cd build/tests && ctest -R ShellSecondScreenTest --output-on-failure > LOG3/test-4-red.log 2>&1` - `aPanelDroppedOnTheSecondScreenOpensThere` FAILS ("the pop-out 320,110 480x394 went to the shell's screen, not the second screen 900,0 800x800 it was dropped on", `:151`), `aPanelDroppedAtTheFarEdgeStaysOnTheSecondScreen` FAILS (`:176`); `Totals: 4 passed, 2 failed` | 8 |
+| Restore the line | `git apply -R LOG3/revert-screen-line.patch` (`git status` then shows only the test file modified) | 0 |
+| Rebuild and **GREEN** | `cmake --build build --target ShellSecondScreenTest ShellTest ShellFloatButtonTest -j4 > LOG3/build-3-green.log 2>&1`; `ctest -R ShellSecondScreenTest --output-on-failure > LOG3/test-5-green.log 2>&1` | 0, 0 |
+| Family | `ctest -R 'Shell' > LOG3/test-6-family.log` - ShellLayoutTest and ShellHomesTest "Not Run" (executables not built by that command, not a failure) | 8 |
+| Family, all built | `cmake --build build --target ShellLayoutTest ShellHomesTest ShellTest ShellFloatButtonTest ShellSecondScreenTest MainWindowTest MainWindowGeometryTest -j4 > LOG3/build-4-family.log 2>&1`; `ctest -R 'Shell|MainWindow' --output-on-failure > LOG3/test-7-family.log 2>&1` | 0, 0 (8 of 8 passed: ShellLayoutTest, ShellTest, ShellFloatButtonTest, ShellSecondScreenTest, ShellHomesTest, MainWindowTest, MainWindowGeometryTest, ControlShell) |
+
+Screenshot: `LOG3/shot-2-mixer-floating.png` is the round-2 capture of the detached Mixer on the sweep's 1600x1000
+screen (`probe-3-mixer-1600.log`), copied here because product code is unchanged this round; it was not re-captured.
+
 ## Files
 
 - `src/gui/shell/ShellFloating.cpp` - the fix: round 1 the fit itself, round 2 the screen selection at `:270-271`
@@ -237,13 +279,22 @@ Round 2 captured, from the same binary:
 - `tests/src/gui/ShellFloatButtonTest.cpp` - the new slot, and the `World` size parameter (registered at
   `tests/fork-sources.txt:3984`).
 - `tests/src/gui/ShellTest.cpp` - the two fixture sizes (already a fork test).
-- `tests/src/gui/ShellSecondScreenTest.cpp` - the round-2 two-screen regression (registered at
+- `src/gui/shell/ShellTearOff.cpp` - round 2 QA: the drop is fitted to the screen under the pointer (`:340-344`).
+- `tests/src/gui/ShellSecondScreenTest.cpp` - the round-2 two-screen regression, and the round-3 gap slot (registered at
   `tests/fork-sources.txt:4249`, `tests/all-sources.txt:3604`, `tests/CMakeLists.txt:1346`).
 - `docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.md` - this report,
   registered in `tests/fork-sources.txt`.
 
 ## Self-check
 
+- **Round 3: the reviewer's blocker is already answered at HEAD, and the test catches its absence.** With only the
+  screen-selection line (`ShellFloating.cpp:271`) reverted to `this->screen()` (`LOG3/revert-screen-line.patch`),
+  `LOG3/build-2-red.log` EXIT 0 and `LOG3/test-4-red.log` **EXIT 8**: `aPanelDroppedOnTheSecondScreenOpensThere` and
+  `aPanelDroppedAtTheFarEdgeStaysOnTheSecondScreen` FAIL. Restored (`git apply -R`, EXIT 0), `LOG3/test-5-green.log`
+  **EXIT 0**. Both slots call the product only through `ShellTearOff::press/move/release`, code that exists on the
+  branch base, so the red run builds and fails on its assertion. The gap slot passes in both runs (stated above).
+  The family run is `LOG3/test-7-family.log` EXIT 0, 8 of 8. Round 3 changed no product code; the manifest's
+  screenshot is the round-2 capture of the unchanged binary's `window.detach` path, not re-taken.
 - **Round 2, the reviewer's blocker: the drop's screen decides the fit, and the test catches its absence.** With
   only the round-2 delta reverted (`git apply -R LOG2/fix.patch`, EXIT 0; rebuild `LOG2/build-6-reverted.log`,
   EXIT 0) the new drop slot FAILS: `LOG2/test-3-red.log` **EXIT 8**, "the pop-out 320,110 480x394 went to the
@@ -339,3 +390,5 @@ Round 2 captured, from the same binary:
   1600x1000 desktop can be reproduced after all, with `QT_QPA_PLATFORM=offscreen:configfile=<json>`
   (`probe-3-mixer-1600.log`), so the earlier statement that it could not is withdrawn. There is still no window
   manager on this box, so native frames remain unmeasured.
+
+Delegation: Haiku ran the builds and ctest runs (green at HEAD, the temporary red variant, the restored green and the Shell/MainWindow family; three starts) and reported EXIT codes, which I checked against the logs in LOG3; I wrote the gap slot, the temporary revert and this report.

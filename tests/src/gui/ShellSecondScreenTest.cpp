@@ -27,7 +27,7 @@
  *  shell's monitor instead of opening at the drop. A drop (and a restored layout place) selects the screen under its
  *  own rectangle now; a plain pop-out still fits the shell's screen - the bottom-region mixer case the fit exists
  *  for. Both are driven here over TWO real screens: the offscreen platform's configfile (screens 800x800, "one" at
- *  0,0 and "two" at 800,0), written before QApplication so the platform makes them. No wall clock, no sleeps. */
+ *  0,0 and "two" at 900,0, a 100 px gap between), written before QApplication so the platform makes them. No wall clock, no sleeps. */
 
 #include <algorithm>
 
@@ -49,10 +49,10 @@ using namespace lmms::gui;
 namespace
 {
 
-//! The offscreen platform's screen layout this test runs on: two 800x800 screens side by side.
+//! The offscreen platform's screen layout this test runs on: two 800x800 screens side by side, a 100 px gap between.
 const char* const kTwoScreens = R"({"screens":[
 	{"name":"one","x":0,"y":0,"width":800,"height":800,"logicalDpi":96,"dpr":1},
-	{"name":"two","x":800,"y":0,"width":800,"height":800,"logicalDpi":96,"dpr":1}]})";
+	{"name":"two","x":900,"y":0,"width":800,"height":800,"logicalDpi":96,"dpr":1}]})";
 
 //! Writes @a json into @a dir and returns the path the platform option names, empty on failure.
 QString writeScreens(const QTemporaryDir& dir, const char* json)
@@ -175,6 +175,33 @@ private slots:
 		QVERIFY(own != nullptr && own->isVisible());
 		QVERIFY2(m_two.contains(own->geometry()), "the panel did not open on the screen containing the drop");
 		QCOMPARE(own->geometry().topLeft(), fittedPlace(drop - kGrip, own->size(), m_two));
+	}
+
+	//! A drop in the gap between the screens, where no screen is under the pointer (screenAt() is null): the pop-out
+	//! still opens wholly on one of the two screens, never half off both.
+	void aPanelDroppedInTheGapBetweenScreensStillOpensOnAScreen()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		const QString id = QStringLiteral("inspector");
+		ShellPanel* frame = world.shell.panel(id);
+		ShellTearOff* tear = tearOffOf(frame);
+		QVERIFY(tear != nullptr);
+		const QPoint drop((m_one.right() + m_two.left()) / 2, m_one.top() + 120);
+		QVERIFY2(QGuiApplication::screenAt(drop) == nullptr, "the drop point is on a screen: the gap case is not driven");
+		const QPoint start = frame->header()->mapToGlobal(kGrip);
+		tear->press(start, kGrip);
+		tear->move(start + QPoint(20, 0));
+		QCOMPARE(tear->drag(), ShellTearOff::Drag::Tearing);
+		tear->move(drop);
+		tear->release(drop);
+		QVERIFY(world.shell.isDetached(id));
+		QWidget* own = world.shell.floatingWindow(id);
+		QVERIFY(own != nullptr && own->isVisible());
+		const QRect shown = own->geometry();
+		QVERIFY2(m_one.contains(shown) || m_two.contains(shown), qPrintable(QStringLiteral("the pop-out %1,%2 %3x%4 "
+			"hangs over the gap: it lies on neither screen").arg(shown.x()).arg(shown.y()).arg(shown.width())
+			.arg(shown.height())));
 	}
 
 	//! The case the fit was written for, kept: a Mixer popped out of the bottom region - its dock's place leaves no
