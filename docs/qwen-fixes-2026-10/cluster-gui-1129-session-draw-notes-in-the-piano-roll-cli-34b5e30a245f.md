@@ -81,6 +81,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-draw-notes-i
 | Run it from `build/tests` | `ctest -R '^MixerAbRegressionTest$' --output-on-failure -V > LOGS/test-2-abregression.log 2>&1; echo EXIT=$? >> LOGS/test-2-abregression.log` | **0** — `Totals: 3 passed, 0 failed, 0 skipped`; the committed master reference matched byte-for-byte |
 | Reference measurement | the `python3` block in §2, run in `WT` | **0** — `max=4.811051 … samples_over_full_scale=10876` |
 | Gates, with the report in the tree | `python3 …/feature_check.py WT > LOGS/gate-2-final.log 2>&1; echo EXIT=$? >> LOGS/gate-2-final.log` | **0** — `RESULT: PASS` (`gate-2-final.log`) |
+| Gates, final tree | `python3 …/feature_check.py WT > LOGS/gate-3-final.log 2>&1; echo EXIT=$? >> LOGS/gate-3-final.log` | **0** — `RESULT: PASS`, all eight rows PASS (`gate-3-final.log`) |
+| Completion check | `python3 …/submit_check.py WT gui-1129-session-draw-notes-in-the-piano-roll-cli-34b5e30a245f > LOGS/submit-check-2.log 2>&1; echo EXIT=$? >> LOGS/submit-check-2.log` | **0** — five PASS rows, `RESULT: PASS - submit` |
 
 Product code changed by this cluster: **none**. `git diff --stat <base>..HEAD` lists this report
 (`docs/…`) and nothing else; restricted to `-- src include plugins tests` the diff is empty. There is
