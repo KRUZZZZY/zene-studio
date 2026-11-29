@@ -155,6 +155,28 @@ private slots:
 		QCOMPARE(shown.topLeft(), fittedPlace(drop - kGrip, shown.size(), m_two));
 	}
 
+	void aPanelDroppedAtTheFarEdgeStaysOnTheSecondScreen()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellPanel* frame = world.shell.panel(QStringLiteral("inspector"));
+		ShellTearOff* tear = tearOffOf(frame);
+		QVERIFY(tear != nullptr);
+		const QPoint start = frame->header()->mapToGlobal(kGrip);
+		tear->press(start, kGrip);
+		tear->move(start + QPoint(20, 0));
+		QCOMPARE(tear->drag(), ShellTearOff::Drag::Tearing);
+		const QPoint drop(m_two.right() - 10, m_two.top() + 120);
+		tear->move(drop);
+		QVERIFY(tear->previewText().contains(QStringLiteral("Release to float")));
+		tear->release(drop);
+		QVERIFY(world.shell.isDetached(QStringLiteral("inspector")));
+		QWidget* own = world.shell.floatingWindow(QStringLiteral("inspector"));
+		QVERIFY(own != nullptr && own->isVisible());
+		QVERIFY2(m_two.contains(own->geometry()), "the panel did not open on the screen containing the drop");
+		QCOMPARE(own->geometry().topLeft(), fittedPlace(drop - kGrip, own->size(), m_two));
+	}
+
 	//! The case the fit was written for, kept: a Mixer popped out of the bottom region - its dock's place leaves no
 	//! room below it - opens wholly on the shell's own screen, never dragged to the second one.
 	void aBottomPopOutStillFitsTheShellsScreen()
