@@ -150,6 +150,12 @@ The key path is also pinned deterministically by
 - **Verdict, not a claim-only closure.** This is a code change with a red/green test (above), so the
   ALREADY-FIXED/FALSE-POSITIVE evidence clause does not apply; the "why not FALSE-POSITIVE" reasoning is under
   "Evidence for the verdict".
+- **The GUI capture is key-driven, not command-driven (round 2).** The app runs on Xvnc `:99` with
+  `QT_QPA_PLATFORM=xcb`; `gui-walk-driver.py` clicks the canvas and sends `Alt+Right`, `Alt+Up`, `Shift+Right` as X
+  keyboard events through `xte`, so `NoteCanvas::keyPressEvent` is the code that runs. Its exit is **0**
+  (`gui-harness-4.log`) and it fails if a key does not select what the fix promises; the five captures are under
+  "GUI evidence" with their sha256. Nothing in the walk path is called by a command: only the clip setup and
+  `window.note_editor_set` are commands, before the keys.
 - **Undo and realtime.** No command was added or changed and no undo step was introduced or removed (the walk still
   goes through the same non-mutating `note.select`). Nothing new runs on the audio thread: the added code is a key
   predicate on the GUI thread, with no allocation, lock, I/O or signal.
