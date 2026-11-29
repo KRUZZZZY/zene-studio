@@ -273,6 +273,7 @@ QString extract(const QString& video, const QString& wav, VideoAudio* out, Video
 	{
 		return decodeFailureText(sink, wav);
 	}
+	if (control != nullptr && control->afterDecode) { control->afterDecode(); }
 	if (sink.frames <= 0)
 	{
 		return QObject::tr("no audio decoded from the video");

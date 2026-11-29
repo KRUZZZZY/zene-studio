@@ -26,6 +26,7 @@
 #define LMMS_VIDEO_AUDIO_EXTRACT_H
 
 #include <atomic>
+#include <functional>
 
 #include <QDir>
 #include <QString>
@@ -48,7 +49,10 @@ struct VideoAudio
 struct VideoExtractControl
 {
 	std::atomic<float> progress{-1.0f};  //!< 0..1 of the video's length decoded, or -1 while its length is unknown
-	std::atomic<bool> cancel{false};     //!< stop at the next decoded frame; discard partial output and preserve the destination
+	std::atomic<bool> cancel{false};     //!< stop at the next decoded frame, or before the WAV is committed; discard partial output and preserve the destination
+	//! Test seam: called on the decoding thread once the decode has finished, just before the WAV's commit point - the one
+	//! moment a cancel can arrive after every per-frame check. Empty (never set) in the product.
+	std::function<void()> afterDecode;
 };
 
 /*! 0.5.0 ED-054 (video.extract_audio): decode @a video's best audio stream, convert it with libswresample to
