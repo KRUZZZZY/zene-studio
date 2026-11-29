@@ -128,8 +128,9 @@ Commands and exit codes for the harness:
 Round-2 follow-up, all docs-only: `327260d6c` records this commit and the check result, and
 `e82a59df4` corrects one screenshot citation (it names `gui/shot-10-state.png`, the reopened
 Edit menu, instead of a frame the harness took after the menu had closed). The product code is
-unchanged from `d7b0ff985`. Re-running the completion check at `e82a59df4` printed
-`RESULT: PASS - submit` with EXIT=0 (`submit-3-final.log`).
+unchanged from `d7b0ff985`. Re-running the completion check after these docs-only commits
+printed `RESULT: PASS - submit` with EXIT=0 (`submit-3-final.log` at `e82a59df4`, and the
+newest run log beside it; the branch head is `4750c118a`).
 
 ## Self-check
 
