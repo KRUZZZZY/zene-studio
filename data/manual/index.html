@@ -485,8 +485,9 @@ with its own range and curve) and key or velocity zones; <i>Wrap into Rack</i> m
 windows have a header with presets, and an effect's also has bypass and A/B. Favourite, hide or file plug-ins into folders from the effect
 picker or the plug-in manager (Project &gt; Plug-in Manager); Preferred Plug-in Format lists a plug-in installed in
 several formats once. <i>Project tools &gt; Plug-in Modules...</i> lists every file the scan found with its path, its
-per-file status and the error it failed with, and quarantines or releases one from its row (Edit &gt; Plugin Quarantine
-adds and releases entries too). Its Rescan and Edit &gt; Plugin Quarantine &gt; Rescan Plugins (agent: <code>plugin.scan_start</code>)
+per-file status and the error it failed with, and quarantines or releases one from its row (Edit &gt; Plugin Quarantine...
+opens the quarantine list dialog, which says when no plug-in is quarantined and offers Release, Quarantine a Plugin File...
+and Rescan Plugins). Its Rescan and the dialog's Rescan Plugins (agent: <code>plugin.scan_start</code>)
 scan in the background: the window stays usable, the Tasks list in the status bar shows the progress and Cancel, and a cancelled scan
 keeps the plug-ins you had. Scans are safe with plug-ins loaded: devices already in the project keep working and save as
 before, and the new scan applies to devices you add or reload afterwards. A device card's dot lights while the device processes audio. The rack menu bypasses every device,

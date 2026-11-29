@@ -171,7 +171,8 @@ library to work.
 - **The GUI location for per-file scan status and quarantine controls is Project tools ▸ Plug-in
   Modules...** It lists every record the scan holds — its path, its per-file status, its name and the
   error it failed with — and each row offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. These are the *same*
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when no
+  plug-in is quarantined and offers the same add and release. These are the *same*
   registrations an agent drives: `plugin.scan_cache_list`, `plugin.scan_cache_quarantine_add`,
   `plugin.scan_cache_quarantine_remove` and `plugin.rescan`.
 - **Third-party compatibility is unverified except for what `docs/PLUGIN-COMPATIBILITY.md` measures.**
@@ -630,7 +631,8 @@ library to work.
   interface, and this bullet's "no interface" claim is corrected.** **Project tools ▸ Plug-in
   Modules...** lists every file the scan found with its per-file status (path, status, name, error) and
   offers **Quarantine...** (with a reason), **Release** and **Rescan** (`CommandLists::pluginModules`,
-  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine** adds and releases entries as well. The
+  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog,
+  which adds and releases entries as well. The
   documented way to quarantine a plugin is no longer hand-editing the JSON file. The pre-menu record
   that this replaced is kept in the "plugin scan cache" bullet further down this page.
 - **One feature is compiled out of these builds: the WASM DSP sandbox** (it needs the wasmtime C API, which no
@@ -1466,15 +1468,20 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   not be measured** because this build has no device with an audio-ports model — a test that cannot make its
   measurement must not report that it did. The pin write's engine half is proven in process by the registered
   `tests/src/core/AudioPortsModelTest.cpp`.
-- *(Updated 2026-09-30.)* **Edit ▸ Plugin Quarantine** is rebuilt from `plugin.scan_cache_get_state` each
-  time it opens: a line with the cache's file and quarantine counts, one **Release** item per quarantined
-  file (its tooltip is the path and the reason; a file that is gone says so), **Quarantine a Plugin
-  File...** (a picker, then `plugin.scan_cache_quarantine_add`) and **Rescan Plugins** (`plugin.rescan`),
-  which applies an edit (`PluginQuarantineMenuTest`). *Corrected 2026-10-15 (Q050-014):* the cache's
-  per-file records are no longer socket-only — **Project tools ▸ Plug-in Modules...** shows each record's
-  path, status, name and error and offers **Quarantine...** / **Release** / **Rescan**
-  (`CommandLists::pluginModules`, over `plugin.scan_cache_list`), while `plugin.scan_cache_list` /
-  `_lookup` remain the agent route. The bullet below is the pre-menu record.
+- *(Updated 2026-11-29.)* **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, rebuilt from
+  `plugin.scan_cache_get_state` every time it opens or an operation returns: a line with the cache's file
+  and quarantine counts, one row per quarantined file (its tooltip is the reason; a file that is gone says
+  so), the sentence **No plugins are quarantined.** when the list is empty, and **Quarantine a Plugin
+  File...** (a picker, then `plugin.scan_cache_quarantine_add`), **Release** (the selected row,
+  `plugin.scan_cache_quarantine_remove`) and **Rescan Plugins** (`plugin.scan_start`), which applies an
+  edit (`PluginQuarantineMenuTest`). *Corrected 2026-11-29 (gui-1129):* the entry used to be a submenu
+  whose only report was a status line, so a GUI sweep that opened it saw "80 files in the scan cache, 0
+  quarantined" and no list panel or dialog; it is now the dialog above, and it states that nothing is
+  quarantined in words. *Corrected 2026-10-15 (Q050-014):* the cache's per-file records are no longer
+  socket-only — **Project tools ▸ Plug-in Modules...** shows each record's path, status, name and error and
+  offers **Quarantine...** / **Release** / **Rescan** (`CommandLists::pluginModules`, over
+  `plugin.scan_cache_list`), while `plugin.scan_cache_list` / `_lookup` remain the agent route. The bullet
+  below is the pre-menu record.
 - **The plugin scan cache and its quarantine list are drivable, and there is no interface for either —
   added 2026-09-14.** The cache the plugin scan fills (one record per candidate file: its path, the size and
   mtime it had, its status and, for a plugin, the descriptor metadata the scan resolved) and the quarantine
