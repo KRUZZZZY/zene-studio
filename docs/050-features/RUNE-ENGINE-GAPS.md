@@ -180,6 +180,9 @@ before too: it is the evidence the declaration is right).
   interface's own save does; in serve mode nothing else saved, so the list stayed empty (an opened file
   was recorded already, and the list leaves out the session's own file by design).
 
+- **`project.set_undo_history`**: `setting` is a schema enum (`on`, `off`, `default`), not only description
+  text (W5). Test: `undo-history-enum`.
+
 **Not done:** parameter-change events from a plug-in's own editor or from automation playback (no
 rate-limited, audio-thread-free source exists yet; a poll of every parameter on the UI thread was judged too
 costly for this pass); MIDI learn without the Qt window (`midi.learn_toggle` drives the GUI's learn mode,

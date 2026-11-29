@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T09:24:39Z",
+  "captured_at": "2026-11-29T09:29:03Z",
   "commands": [
     {
       "args_schema": {
@@ -26018,6 +26018,11 @@
         "additionalProperties": false,
         "properties": {
           "setting": {
+            "enum": [
+              "on",
+              "off",
+              "default"
+            ],
             "type": "string"
           }
         },
@@ -26065,6 +26070,11 @@
             "type": "integer"
           },
           "setting": {
+            "enum": [
+              "on",
+              "off",
+              "default"
+            ],
             "type": "string"
           }
         },
@@ -26273,6 +26283,11 @@
             "type": "integer"
           },
           "setting": {
+            "enum": [
+              "on",
+              "off",
+              "default"
+            ],
             "type": "string"
           }
         },
@@ -43353,12 +43368,12 @@
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
     "binary_bytes": 37309480,
-    "binary_sha256": "54ed1dfa553ccca705e59ed346f4f3e9393dd488693e0a1f691d79d9ad898f69",
+    "binary_sha256": "9f1a1ec5010260a40756930572f2df2e8ee0731851ea1ff19a98357d8f7ad171",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-s0z_krsr/zene.sock",
-    "version": "0.4.0-alpha.8829+c576011"
+    "source_socket": "/tmp/zctl-run-km0acrza/zene.sock",
+    "version": "0.4.0-alpha.8831+d3a1a8e"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

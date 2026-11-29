@@ -39,6 +39,7 @@ so a take records a tone a track plays: nothing is audible and nothing leaves th
                           `take_landed` (clip, frames > 0) for a recording, without polling (Q050-514 gap 4, W1).
 21. groove-noop          groove.quantize that moves nothing leaves no undo step; one that moves a note leaves
                           one (W4: the note commands' no-ops left none, groove.quantize's did).
+22. undo-history-enum     project.set_undo_history's `setting` is a schema enum: on, off, default (W5).
 20. recent-after-save     project.save records the file as a recent project: after saving to two files,
                           project.recent lists the first (Q050-512 gap 4: always empty in serve mode).
 17. serve-interface       in a separate `zene --engine` instance: every command the GUI layer refuses without the
@@ -450,6 +451,13 @@ def check_groove_noop(session, recorder, instance, fixture):
                    [moved - before, depth() - moved] == [1, 0], "depths=%r" % ((before, moved, depth()),))
 
 
+def check_undo_history_enum(session, recorder, instance, fixture):
+    listed = {c.get("id"): c for c in session.result("control.commands_list").get("commands") or []}
+    setting = ((listed.get("project.set_undo_history") or {}).get("args_schema") or {}).get("properties", {}).get("setting", {})
+    recorder.check("undo-history-enum: the setting's values are a schema enum",
+                   sorted(setting.get("enum") or []) == ["default", "off", "on"], "setting=%r" % setting)
+
+
 CHECKS = [
     ("take-undo-redo-save", check_take_undo_redo_save),
     ("take-render", check_take_render),
@@ -471,6 +479,7 @@ CHECKS = [
     ("events-take-transport", check_events_take_transport),
     ("recent-after-save", check_recent_after_save),
     ("groove-noop", check_groove_noop),
+    ("undo-history-enum", check_undo_history_enum),
 ]
 
 SERVE_REFUSED = ("window.get_state", "window.undo_history", "window.command_palette", "shortcuts.list", "app.about",
