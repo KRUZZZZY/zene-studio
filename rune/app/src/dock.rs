@@ -9,6 +9,8 @@ use crate::theme::*;
 use crate::ui::{icon_button, label, on_cmd};
 
 pub const DOCK_H: f32 = 256.0;
+/// The least the dock gives way to: its tab strip and a few rows of its panel.
+pub const DOCK_MIN: f32 = 120.0;
 const TABS_H: f32 = 30.0;
 
 pub fn view(s: &App, t: &Theme) -> El {
@@ -91,6 +93,9 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::W4(p) => crate::tools_panels::panel_view(s, t, p),
         DockTab::Project => crate::proj_ui::view(s, t),
     };
-    col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
+    // At most DOCK_H tall; in a short window (or at a large interface size) it gives way so the shell
+    // fits, down to DOCK_MIN, and its panel scrolls inside it rather than spilling out.
+    col().key("dock").w_full().h(DOCK_H).shrink().min_h(DOCK_MIN).fill(t.panel).child(tabs)
+        .child(col().key("dock-body").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
 }
 

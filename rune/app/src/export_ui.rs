@@ -116,7 +116,10 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
     if let Some(p) = &d.problem {
         body = body.child(text(p.clone()).font(T_BODY).color(t.mute).w_full().wrap().key("render-problem"));
     }
-    row().key("render-dialog").pin(Some(0.0), Some(90.0), Some(0.0), None).justify_center().child(body.child(buttons))
+    // Centred in the window; in a short window (or at a large interface size) the question gives way
+    // and scrolls inside rather than spilling past the bottom (integration, wave 2).
+    col().key("render-dialog").pin(Some(0.0), Some(16.0), Some(0.0), Some(16.0)).justify_center().center_y()
+        .child(body.child(buttons).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }))
 }
 
 /// The render card: the running render or the last outcome. `None` when there is nothing to show.

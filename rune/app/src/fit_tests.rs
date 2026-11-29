@@ -1,0 +1,128 @@
+//! The shell fits its own minimum window at every interface size it offers (integration, wave 2):
+//! at 90, 100, 110, 125 and 150% (Rune's page zoom: the view lays out in a window 1/k as many points
+//! across) and in every theme, with every dock tab open and with each modal open (Preferences, the
+//! Open and Save As questions, the render question), nothing visible is drawn outside the window.
+
+#[cfg(not(unix))]
+#[test]
+fn fit_tests_skipped_on_this_platform() {
+    eprintln!("SKIPPED: the shell-fit tests need the unix-socket transport (an engine shows every dock tab); Windows is Q050-524");
+}
+
+#[cfg(unix)]
+mod unix {
+    use zene_link::fake::project::FProject;
+
+    use crate::arrange_tests::unix::Rig;
+    use crate::command::Command;
+    use crate::prefs::{THEMES, TEXT_SIZES, ThemeChoice};
+    use crate::prefs_cmd::PrefsCmd;
+    use crate::state::*;
+
+    const MIN: (f32, f32) = (1100.0, 640.0);
+
+    fn rig() -> Rig {
+        let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
+        let mut r = Rig::new(FProject::with_tracks(&names, 120));
+        r.settle();
+        r.rt = {
+            let app = std::mem::replace(&mut r.rt.state, App::new());
+            let mut rt = rune::Runtime::new(app, crate::ui::view, MIN, rune::Env { system_dark: true, scale: 1.0 });
+            rt.on_key = Some(crate::on_key);
+            rt.poll = Some(crate::poll);
+            rt
+        };
+        r.settle();
+        r
+    }
+
+    fn look(r: &mut Rig, theme: ThemeChoice, z: f32) {
+        r.run(Command::Prefs(PrefsCmd::Theme(theme)));
+        r.run(Command::Prefs(PrefsCmd::TextSize(z)));
+        r.run(Command::Prefs(PrefsCmd::Close));
+        r.settle();
+        assert!((r.rt.zoom() - z).abs() < 1e-4);
+    }
+
+    /// Every visible element inside the zoomed window (a pixel of rounding allowed).
+    fn inside(r: &Rig, z: f32, stage: &str) {
+        let (w, h) = (MIN.0 / z + 1.0, MIN.1 / z + 1.0);
+        let bad: Vec<String> = r.rt.elements().iter().filter(|e| !e.exiting && e.visible[2] > 0.5 && e.visible[3] > 0.5)
+            .filter(|e| { let v = e.visible; v[0] < -1.0 || v[1] < -1.0 || v[0] + v[2] > w || v[1] + v[3] > h })
+            .take(6).map(|e| format!("{:?} {:?} {:?}", e.key, e.label, e.visible)).collect();
+        assert!(bad.is_empty(), "{stage} at {}%: drawn outside the {:.0}x{:.0} window: {bad:#?}", (z * 100.0).round(), w - 1.0, h - 1.0);
+    }
+
+    #[test]
+    fn the_shell_fits_the_minimum_window_at_every_size_and_theme() {
+        let mut r = rig();
+        r.rt.update(|s, _| s.show_dock = true);
+        for (theme, _, name) in THEMES {
+            for z in TEXT_SIZES {
+                look(&mut r, *theme, *z);
+                inside(&r, *z, &format!("{name}, the mixer"));
+            }
+        }
+    }
+
+    #[test]
+    fn every_dock_tab_fits_the_minimum_window_at_every_size() {
+        let mut r = rig();
+        let tabs: Vec<DockTab> = {
+            let mut v = vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Project];
+            use crate::tools_ui::Panel;
+            v.extend([Panel::Launcher, Panel::Steps, Panel::Harmony, Panel::Takes, Panel::Sample, Panel::Audio, Panel::Capture].map(DockTab::W4));
+            v
+        };
+        for z in TEXT_SIZES {
+            look(&mut r, ThemeChoice::HighContrast, *z);
+            for tab in &tabs {
+                let tab = *tab;
+                r.rt.update(move |s, _| {
+                    s.show_dock = true;
+                    s.dock_tab = tab;
+                });
+                r.settle();
+                inside(&r, *z, &format!("{tab:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn every_modal_fits_the_minimum_window_at_every_size() {
+        let mut r = rig();
+        for z in TEXT_SIZES {
+            look(&mut r, ThemeChoice::Dark, *z);
+            for (page, _, _) in crate::prefs::PAGES {
+                r.run(Command::Prefs(PrefsCmd::Open(*page)));
+                r.settle();
+                inside(&r, *z, &format!("Preferences {page:?}"));
+            }
+            r.run(Command::Prefs(PrefsCmd::Close));
+            for (_, key) in crate::ui::MENUS {
+                let m = crate::ui::MENUS.iter().find(|x| x.1 == key).unwrap().0;
+                r.run(Command::OpenMenu(m));
+                r.frames(3);
+                inside(&r, *z, &format!("the {key} menu"));
+                r.run(Command::CloseOverlays);
+            }
+            r.run(Command::OpenPalette);
+            r.frames(2);
+            inside(&r, *z, "the command palette");
+            r.run(Command::CloseOverlays);
+            for (c, name, ok) in [(Command::OpenProject, "the Open question", "dialog-ok"), (Command::SaveAs, "the Save As question", "dialog-ok"), (Command::Export(crate::export::ExportCmd::Open), "the render question", "render-start")] {
+                r.run(c);
+                r.settle();
+                inside(&r, *z, name);
+                // Its answer is reachable: focused, it is scrolled into the window.
+                r.rt.update(move |_, tx| tx.focus(ok, true));
+                r.frames(3);
+                let v = r.rt.elements().iter().find(|e| e.key.as_deref() == Some(ok)).map(|e| e.visible).unwrap_or_else(|| panic!("{name}: no {ok}"));
+                assert!(v[2] > 1.0 && v[3] > 1.0 && v[1] + v[3] <= MIN.1 / z + 1.0, "{name} at {z}: {ok} is not on screen when focused: {v:?}");
+                r.run(Command::DialogCancel);
+                r.run(Command::Export(crate::export::ExportCmd::CloseDialog));
+                r.settle();
+            }
+        }
+    }
+}

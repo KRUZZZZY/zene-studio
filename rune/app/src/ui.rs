@@ -117,7 +117,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.show_inspector {
         mid = mid.child(inspector::view(s, &t));
     }
-    let mut root = col().w_full().h_full().fill(t.bg).on_key(focused_transport_key)
+    let mut root = col().key("app-root").w_full().h_full().fill(t.bg).on_key(focused_transport_key)
         .child(menu_bar(s, &t)).child(transport(s, &t)).child(mid).child(status(s, &t));
     if let Some(m) = s.menu {
         root = root.child(scrim(None)).child(dropdown(s, &t, m, cx));
@@ -303,7 +303,9 @@ fn transport(s: &App, t: &Theme) -> El {
         let b = icon_button(t, ic, &name).key(key).h(30.0).disabled(!live);
         if live { on_cmd(b, c) } else { b.opacity(0.4) }
     };
-    row().center_y().w_full().h(TRANSPORT_H).px(10.0).gap(8.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+    // The controls scroll sideways in their strip when the window (or a large interface size) is
+    // narrower than they are; a focused control is scrolled into view. The search stays at the right.
+    let strip = row().key("transport-strip").center_y().h_full().gap(8.0).scroll_x().shrink().min_w(0.0)
         .child(hint(on_cmd(icon_button(t, &icons::SKIP_BACK, "Return to start").key("rewind").h(32.0), Command::Rewind), s, "Return to bar 1 (Home)"))
         .child(hint(on_cmd(play, Command::TogglePlay), s, if s.engine.link_status().is_some() { "Play or stop the engine's transport (Space). The engine decides the audio device" } else { "Play or stop simulated playback (Space). No audio is produced" }))
         .children(crate::record_ui::record_button(s, &t))
@@ -316,9 +318,11 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(snap)
         .child(row().gap(4.0)
             .child(hist(&icons::UNDO_2, undo_name, available(s, &Command::Undo), Command::Undo, "undo"))
-            .child(hist(&icons::REDO_2, redo_name, available(s, &Command::Redo), Command::Redo, "redo")))
+            .child(hist(&icons::REDO_2, redo_name, available(s, &Command::Redo), Command::Redo, "redo")));
+    row().center_y().w_full().h(TRANSPORT_H).px(10.0).gap(8.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+        .child(strip)
         .child(el().grow(1.0))
-        .child(hint(on_cmd(button(t).key("search-commands").h(30.0).border(1.0, t.line).fill(t.bg).shrink()
+        .child(hint(on_cmd(button(t).key("search-commands").min_w(36.0).h(30.0).border(1.0, t.line).fill(t.bg).shrink()
             .child(icon(&icons::SEARCH, 14.0).color(t.text_dim))
             .child(label("Search commands", T_LABEL, t.text_dim).truncate().shrink())
             .child(label(palette_chord(), T_NUM_SMALL, t.text_faint)).shortcut_hint(palette_chord()), Command::OpenPalette), s, "Find any command by name and see where it lives, with its menu and shortcut"))
@@ -520,9 +524,18 @@ fn menu_row(s: &App, t: &Theme, a: &'static Action) -> El {
 fn dropdown(s: &App, t: &Theme, m: MenuId, cx: &Cx<App>) -> El {
     let key = MENUS.iter().find(|(id, _)| *id == m).map_or("snap-menu", |(_, k)| *k);
     let at = cx.layout(key).unwrap_or([60.0, 0.0, 40.0, MENU_H]);
-    let mut list = col().key("menu").absolute(at[0].min(1000.0), at[1] + at[3] + 3.0).w(if m == MenuId::Snap { 190.0 } else { 300.0 }).padding(4.0).radius(7.0)
+    let mw = if m == MenuId::Snap { 190.0 } else { 300.0 };
+    // Under its button, but never past the window's right edge (the menus scroll in their strip).
+    let right = cx.layout("app-root").map_or(1000.0, |r| (r[2] - mw - 4.0).max(0.0));
+    let mut list = col().key("menu").absolute(at[0].min(right), at[1] + at[3] + 3.0).w(mw).padding(4.0).radius(7.0)
         .fill(t.panel).border(1.0, t.line).shadow(6.0, 18.0, rune::Color::BLACK.alpha(0.35)).role("menu").label(menu_title(m))
         .modal(true, |s: &mut App| s.menu = None).focus_return(key).focus_group();
+    // A menu longer than the window below the bar scrolls inside it (integration, wave 2): it never
+    // runs past the bottom at a large interface size.
+    if let Some(root) = cx.layout("app-root") {
+        let room = (root[3] - (at[1] + at[3] + 3.0) - 8.0).max(80.0);
+        list = list.max_h(room).scroll(rune::ScrollSpec { stick_bottom: false });
+    }
     for a in ACTIONS.iter().filter(|a| a.menu == m) {
         if a.divider {
             list = list.child(el().h(1.0).my(4.0).fill(t.line));
@@ -643,12 +656,14 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
     if let Some(note) = crate::surface_ui::palette_note(s) {
         list = list.child(label(note, T_SMALL, t.text_faint).px(10.0).key("palette-engine-note"));
     }
-    row().key("palette").pin(Some(0.0), Some(96.0), Some(0.0), None).justify_center().child(
-        col().w(520.0).padding(8.0).gap(6.0).radius(9.0).fill(t.panel).border(1.0, t.line).shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Search commands")
+    // Bounded by the window (integration, wave 2): in a short window or at a large interface size the
+    // list of matches scrolls inside the palette instead of spilling past the bottom.
+    col().key("palette").pin(Some(0.0), Some(96.0f32.min(24.0 + 72.0 * (s.prefs.rune.text_size <= 1.1) as i32 as f32)), Some(0.0), Some(16.0)).center_y().child(
+        col().w(520.0).shrink().min_h(0.0).padding(8.0).gap(6.0).radius(9.0).fill(t.panel).border(1.0, t.line).shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Search commands")
             .modal(true, |s: &mut App| s.palette = None)
             .child(row().center_y().gap(8.0).h(36.0).px(10.0).radius(6.0).fill(t.bg).border(1.0, t.line)
                 .child(icon(&icons::SEARCH, 15.0).color(t.text_dim)).child(field))
-            .child(list)
+            .child(list.shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }))
             .child(label("Up/Down to choose, Enter to run, Esc to close. Each row shows the command's menu and key.", T_SMALL, t.text_faint).px(4.0)),
     )
 }

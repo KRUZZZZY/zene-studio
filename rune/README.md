@@ -1283,6 +1283,17 @@ named for assistive technology, so the menu bar holds the minimum window at 100%
 toggle pressed twice before the engine's state is read again (MIDI arm, retrospective capture)
 now sends the opposite of the first press instead of repeating it
 (`rec_extras::fresh_toggle`, `a_rec_options_toggle_pressed_twice_in_a_row_sends_both_presses`).
+
+The shell fits its own minimum window (1100 x 640) at every interface size W6 offers (90, 100, 110,
+125, 150%) and in every theme (`fit_tests.rs`): the toolbar's controls scroll sideways like the
+menus (the search stays at the right); the dock is at most 256 points tall and gives way down to 120
+in a short window, its panel scrolling inside; the File, Open/Save As and render questions, the
+palette and every menu are bounded by the window and scroll inside (a menu also never passes the right
+edge); the status bar's hint gives way first. Tested for every dock tab and with each modal open
+(Preferences pages, the Open and Save As questions, the render question, every menu, the palette);
+the questions' default buttons are scrolled into view when focused. The minimum window size is not
+raised: everything fits by giving way. At 150% the arrangement is narrow (about 370 points between
+the browser and the inspector); hiding them (B, I) gives it the width.
 ## Preferences, devices, customisation and help (wave 2, W6)
 
 One modal window, **Edit > Preferences** (Ctrl+, / Cmd+,), with a sidebar of pages; the menus open it

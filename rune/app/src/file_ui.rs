@@ -14,7 +14,7 @@ use crate::theme::*;
 use crate::ui::{button, label, on_cmd};
 
 fn field(t: &Theme, d: &FileDialog, name: &str) -> El {
-    let input = text_input(&d.path, T_BODY).key("file-path").single_line().grow(1.0).color(t.text).caret(t.accent, t.accent.alpha(0.3)).label(name.to_string())
+    let input = text_input(&d.path, T_BODY).key("file-path").single_line().grow(1.0).min_w(0.0).color(t.text).caret(t.accent, t.accent.alpha(0.3)).label(name.to_string())
         .on_edit(|s: &mut App| match &mut s.file_dialog {
             Some(d) => &mut d.path,
             None => &mut s.scratch,
@@ -27,7 +27,7 @@ fn field(t: &Theme, d: &FileDialog, name: &str) -> El {
             }
             false
         });
-    row().center_y().h(32.0).px(8.0).radius(5.0).fill(t.bg).border(1.0, t.line).focus_within_ring(2.0, 0.0, t.accent).child(input)
+    row().center_y().h(32.0).w_full().min_w(0.0).px(8.0).radius(5.0).fill(t.bg).border(1.0, t.line).focus_within_ring(2.0, 0.0, t.accent).child(input)
 }
 
 fn choice(t: &Theme, key: &str, name: &str, c: Command, primary: bool) -> El {
@@ -71,7 +71,7 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
     match &d.kind {
         DialogKind::Open => {
             body = say(body, "Type the project file's full path (.mmpz or .mmp) and press Enter. The engine opens it; nothing is opened by Rune itself.".into())
-                .child(row().gap(8.0).center_y().child(field(t, d, "Project file path").grow(1.0)).child(browse(t)));
+                .child(row().gap(8.0).center_y().child(field(t, d, "Project file path").grow(1.0).min_w(0.0)).child(browse(t)));
             let recent = s.engine.recent();
             if recent.is_empty() {
                 body = body.child(label("No recent projects: the engine lists none (it records none in serve mode).", T_SMALL, t.text_dim));
@@ -89,7 +89,8 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
             let after = then.as_ref().map(|op| format!(" Then Zene goes on {}.", op_words(op))).unwrap_or_default();
             let v2 = if s.proj.save_v2 { " It is written as the opt-in v2 container (the name must end in .mmpz)." } else { "" };
             body = say(body, format!("Type the file to save to. .mmpz is added when the name has no project extension; the file becomes this project's file.{v2}{after}"))
-                .child(row().gap(8.0).center_y().child(field(t, d, "Save as path").grow(1.0))
+                .child(field(t, d, "Save as path"))
+                .child(row().gap(8.0).center_y().flex_wrap()
                     .child(choice(t, "file-version-down", "- Version", Command::Proj(crate::proj::ProjCmd::Version(false)), false))
                     .child(choice(t, "file-version-up", "+ Version", Command::Proj(crate::proj::ProjCmd::Version(true)), false))
                     .child(browse(t)));
@@ -127,7 +128,10 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
     if let Some(p) = &d.problem {
         body = body.child(text(p.clone()).font(T_BODY).color(t.mute).w_full().wrap().key("file-problem"));
     }
-    row().key("file-dialog").pin(Some(0.0), Some(120.0), Some(0.0), None).justify_center().child(body.child(buttons))
+    // Centred in the window; in a short window (or at a large interface size) the question gives way
+    // and scrolls inside rather than spilling past the bottom (integration, wave 2).
+    col().key("file-dialog").pin(Some(0.0), Some(16.0), Some(0.0), Some(16.0)).justify_center().center_y()
+        .child(body.child(buttons).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }))
 }
 
 /// The modal layer: a scrim that takes presses without closing anything, and the dialog.

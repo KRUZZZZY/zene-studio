@@ -186,6 +186,8 @@ mod arrange_w2_tests;
 mod real_arrange_w2_tests;
 #[cfg(test)]
 mod proj_tests;
+#[cfg(test)]
+mod fit_tests;
 #[cfg(all(test, unix))]
 mod real_proj_tests;
 #[cfg(test)]
