@@ -109,6 +109,8 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-25.r1/logs`.
 | `test-6-mutant.log` | `cd build/tests && ctest -R '^NoteToolsValidationTest$' --output-on-failure` (mutant) | 8 (2 failed) |
 | `build-5-restored.log` | `git checkout -- src/core/ControlCommandsNoteTools.cpp` then the same build | 0 |
 | `test-7-restored.log` | the same `ctest -R '^NoteToolsValidationTest$'` after the restore | 0 (1/1 passed) |
+| `gates-4.log` | the gate run after the final report commit | 0 (`RESULT: PASS`, 8/8) |
+| `submit-1.log`, `submit-2.log`, `submit-3.log` | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-25` | 0, 0, 0 (`RESULT: PASS - submit`) |
 
 Procedure step 4b (reverse the product diff, rebuild, see RED) does not apply: there is
 no product hunk to reverse. `git diff -- src include plugins | wc -l` printed `0`, so
