@@ -135,6 +135,10 @@ pub static ENTRIES: &[Entry] = &[
     Entry { show: true, ..en("Render Through Hardware (Real Time)...", "render.realtime", "{}", true, "Play the song through the audio device so the hardware inserts that are on are heard, and record the master") },
     en("Cue Mixes...", "mixer.cue_master", "{}", true, "A cue mix's level, output and whether it follows the listen bus"),
     en("Interface Channels...", "audio.io_setup", "{}", true, "Name and group the audio interface's channels"),
+    // The selected track's instrument opens a file (an .sf2 in Sf2 Player, a .pat in PatMan, an .sfz, a sample),
+    // and a sample track gets a test signal (the Qt sample track's Insert Test Signal...): the selected track filled in.
+    en("Open a File in the Selected Track's Instrument...", "plugin.open_file", "{}", true, "What the instrument window's Open button does: a SoundFont in Sf2 Player, a GUS patch in PatMan, an .sfz, a sample"),
+    en("Insert Test Signal...", "sample.generate", r#"{"position":0,"length":192,"kind":"tone"}"#, true, "A tone, white or pink noise or silence as a new audio clip on the selected sample track (one undo step)"),
 ];
 
 /// A question before an act that cannot be taken back.

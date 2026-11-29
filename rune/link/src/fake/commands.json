@@ -16153,8 +16153,34 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"path"
+],
+"type": "object"
+},
+"description": "Open a file in the instrument a track already carries - what the instrument window's Open button does: an .sfz in the SFZ Player, a sample in the Audio File Processor. The instrument must be the one that opens the file's extension (browser.load puts a file on a NEW track instead). A file the instrum",
+"group": "plugin",
+"id": "plugin.open_file",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 426,
+"count": 427,
 "proto": 1
 }

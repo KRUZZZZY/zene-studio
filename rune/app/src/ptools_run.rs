@@ -170,6 +170,10 @@ impl App {
     fn entry(&mut self, i: usize) {
         let Some(e) = ENTRIES.get(i).copied() else { return };
         let mut args = lists::args_of(e.fixed, None);
+        if matches!(e.cmd, "plugin.open_file" | "sample.generate") {
+            let Some(t) = self.focus_track() else { return self.status = format!("{}: select a track first", e.label.trim_end_matches("...")) };
+            args[if e.cmd == "sample.generate" { "track" } else { "target" }] = json!(format!("trk-{t}"));
+        }
         if let Some((cmd, field)) = e.defaults {
             let cur = self.engine.proj().and_then(|p| p.get(cmd, &json!({}))).cloned().unwrap_or(Value::Null);
             let mut cur = if field.is_empty() { cur } else { cur[field].clone() };

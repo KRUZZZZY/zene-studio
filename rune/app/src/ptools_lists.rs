@@ -150,6 +150,9 @@ pub static LISTS: &[ListSpec] = &[
         extras: &[x("Keep (Acknowledge)", "crash.acknowledge_report", "{}", false), xsure(x("Discard", "crash.discard_report", "{}", false)), x("Send...", "crash.upload_report", "{}", false),
             x("Reporter On", "crash.enable", "{}", false), x("Reporter Off", "crash.disable", "{}", false)],
         ..spec("crash", "Crash Reports", "crash.list_reports", "reports", &["path", "exists", "bytes", "modified"]) },
+    // The live-code schedule clock (release 0.4.0: "livecode clock"): the scripts it evaluates on each bar or beat.
+    ListSpec { summary: &["count", "playing", "poll_ms", "next_bar_ticks"], actions: &[sure(a("Unschedule", "livecode.unschedule", ID, "{}"))], extras: &[x("Schedule a Script...", "livecode.schedule", "{}", true)],
+        ..spec("livecode", "Live Code Schedule", "livecode.get_state", "schedules", &["id", "hook", "budget", "fires", "errors"]) },
 ];
 
 pub fn find(id: &str) -> Option<&'static ListSpec> {
