@@ -41,6 +41,7 @@ mod tools;
 mod tool_form;
 mod tool_table;
 mod tools_ui;
+mod tools_panels;
 mod launcher;
 mod steps;
 mod harmony;

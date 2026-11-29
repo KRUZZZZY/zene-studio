@@ -378,3 +378,34 @@ fn real_engine_chords_tuning_and_the_clip_launcher() {
     metrics["fixture"] = json!({"file": ev.join("w4.mmpz").display().to_string(), "clip": clip, "track": track, "keys_column": col});
     std::fs::write(ev.join("metrics.json"), serde_json::to_string_pretty(&metrics).unwrap()).unwrap();
 }
+
+/// Every form of the note tools and harmony and tuning panels, run once with its defaults on the
+/// real engine: each reaches the engine (no refusal before sending) and its answer is recorded
+/// (accepted, with the undo steps it made, or the engine's own refusal). Session cells, file paths
+/// and the setlist (which opens projects) are covered by the launcher test or left out.
+#[test]
+fn real_engine_every_tool_form_reaches_the_engine() {
+    let Some((mut r, second, _guard, ev, mut metrics)) = start("real_engine_every_tool_form_reaches_the_engine") else { return };
+    let (_track, _clip, cid) = keys_clip(&mut r, &second);
+    r.run(Command::OpenPianoRoll(cid));
+    r.rt.update(|s, _| s.show_inspector = true);
+    r.settle();
+    let skip = ["mts.load_scale", "mts.load_keymap", "session.setlist", "session.setlist_go", "note.split_by_pitch", "groove.apply", "session.capture_to_slot", "session.record_slot"];
+    let mut out = Vec::new();
+    for tl in crate::tool_table::TOOLS.iter().filter(|t| !skip.contains(&t.cmd) && !matches!(t.target, crate::tool_table::Target::Cell | crate::tool_table::Target::Scene)) {
+        let one = r.rt.state.pr_notes().first().map(|n| n.id);
+        let sel = if tl.target == crate::tool_table::Target::Note { one.into_iter().collect() } else { Vec::new() };
+        r.rt.update(|s, _| s.sel_notes = sel);
+        let (d0, calls0) = (depth(&second), r.link().log.lock().unwrap().calls.len());
+        r.rt.update(|s, _| s.status.clear());
+        r.tool(TCmd::Run(tl.cmd));
+        let status = r.rt.state.status.clone();
+        let reached = r.link().log.lock().unwrap().calls.get(calls0..).unwrap_or(&[]).iter().any(|c| c.0 == tl.cmd) || r.rt.state.engine.tools().is_some_and(|v| v.last.contains_key(tl.cmd)) || status.contains("The engine refused");
+        out.push(json!({"tool": tl.cmd, "status": status, "engine_undo_steps": depth(&second) - d0, "reached_engine": reached}));
+        assert!(!status.starts_with("Not sent") && reached, "{}: did not reach the engine: {status}", tl.cmd);
+    }
+    let refused: Vec<&Value> = out.iter().filter(|o| o["status"].as_str().is_some_and(|s| s.contains("refused"))).collect();
+    metrics["forms"] = json!(out);
+    metrics["refused_by_engine"] = json!(refused.len());
+    std::fs::write(ev.join("metrics.json"), serde_json::to_string_pretty(&metrics).unwrap()).unwrap();
+}

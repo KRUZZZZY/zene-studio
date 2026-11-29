@@ -16,7 +16,8 @@
   ],
   "clip": [
    "test:real_engine_browser_and_arrangement_composition_flow",
-   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+   "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+   "test:real_engine_note_tools_properties_scale_and_steps"
   ],
   "control": [
    "test:real_engine_project_save_reopen_and_history",
@@ -53,7 +54,9 @@
    "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
   ],
   "note": [
-   "test:real_engine_piano_roll_note_editing"
+   "test:real_engine_piano_roll_note_editing",
+   "test:real_engine_note_tools_properties_scale_and_steps",
+   "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
   ],
   "project": [
    "test:real_engine_project_save_reopen_and_history",
@@ -72,6 +75,34 @@
   ],
   "transport": [
    "test:real_engine_transport_loop_meters_and_offline_render"
+  ],
+  "scale": [
+   "test:real_engine_note_tools_properties_scale_and_steps",
+   "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
+  ],
+  "key_names": [
+   "test:real_engine_note_tools_properties_scale_and_steps",
+   "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
+  ],
+  "groove": [
+   "test:real_engine_note_tools_properties_scale_and_steps",
+   "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent"
+  ],
+  "chord": [
+   "test:real_engine_chords_tuning_and_the_clip_launcher",
+   "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
+  ],
+  "mts": [
+   "test:real_engine_chords_tuning_and_the_clip_launcher",
+   "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
+  ],
+  "tuner": [
+   "test:real_engine_chords_tuning_and_the_clip_launcher",
+   "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
+  ],
+  "session": [
+   "test:real_engine_chords_tuning_and_the_clip_launcher",
+   "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
   ]
  },
  "command_overrides": {
@@ -340,9 +371,13 @@
     "chord",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the Harmony tab (View > Harmony and Tuning, Ctrl+Shift+H): chord track list, add/remove/clear, detect, generate a progression into the open clip, write the chord track, follow",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_chord_track_and_tuning_are_the_engines_and_say_so",
+    "rune/app/src/harmony.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -354,9 +389,13 @@
     "note",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: View > Step Grid (Ctrl+Shift+T) on the open MIDI clip: add, pick, velocity/chance/ratchet, remove, fill; step sizes 1/32..1/4",
+   "evidence": [
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:the_step_grid_adds_picks_edits_and_removes_one_step_each",
+    "rune/app/src/steps.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -409,9 +448,13 @@
     "mts",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: Harmony tab, Tuning: load a Scala .scl (real engine: a 1206-cent octave measured in the table) and .kbm by typed path, tune one key, reset, MTS-ESP master switch; paths are typed (no native file dialog, as Q050-512)",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_chord_track_and_tuning_are_the_engines_and_say_so",
+    "rune/app/src/harmony.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -745,8 +788,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W4: Launcher menu: stop all, back to arrangement, launch scene 1/2, capture scene, capture into cell, land recorded launches, next setlist entry; Perform Mode is not built",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1208,9 +1251,13 @@
     "groove",
     "note"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: fit to scale (Notes > Snap to Scale), detect chords and progression (Harmony tab), groove quantise (Notes > Quantise with Strength and Swing, and the inspector's tools); offered from the Notes menu and panels rather than a clip context menu",
+   "evidence": [
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "rune/app/src/command.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1261,8 +1308,8 @@
     "note"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "add, select, move, resize, delete, velocity, cut/copy/paste, quantise, transpose are built (test:real_engine_piano_roll_note_editing); range selection, note context menu, MPE/probability fields, single-note audition are not"
+   "note": "Q050-510 plus W4: properties lane (pan/probability/release), note properties, scale shading, key names, ghost notes of the track's other clips, transforms (test:real_engine_note_tools_properties_scale_and_steps). Not built: Shift-click range selection, a note context menu; single-note audition is an engine gap (no single-note preview command)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1274,8 +1321,8 @@
     "note"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune piano roll covers basic note editing (test:real_engine_piano_roll_note_editing); lanes beyond velocity, step input and note properties are not built"
+   "note": "W4: lanes for velocity, pan, probability, release velocity; note properties; step input as a form; pitch curve and MPE expression typed per note (test:real_engine_note_tools_properties_scale_and_steps). Not built: drawn controller (CC) and expression lanes (CC lanes are typed point lists), keyboard-driven step input mode, lyrics shown on notes (note.list reports no lyrics)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1286,9 +1333,14 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: every engine note transform as an inspector form on the selection or the clip (transpose, in key, invert, snap, follow chords, quantise with strength/swing/humanise, groove, restore timing, rotate, stretch, randomise, velocity scale/offset, find-and-change, select where, duplicate, repeat, ratchet, flam, arpeggiate, slice, generate, group, slides, lyrics, pitch curve, MPE expression, controller lane, step input); one engine step each; a no-op leaves no undo step",
+   "evidence": [
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step",
+    "test:an_edit_the_engine_did_not_journal_is_no_undo_step",
+    "rune/app/src/tool_table.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1301,8 +1353,8 @@
     "clip"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W4: velocity and per-note property lanes are drawn and dragged; CC lanes are listed and replaced as typed tick:value points (clip.controllers_set), not drawn",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -1326,9 +1378,13 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the Steps tab (note.step_get_state / note.step_set / note.step_fill)",
+   "evidence": [
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:the_step_grid_adds_picks_edits_and_removes_one_step_each",
+    "rune/app/src/steps.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1340,9 +1396,9 @@
     "note",
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number",
+   "blocked_by": "the control surface does not reach the tracks and clips inside a pattern track's container (track.list: 'a track inside a nested container ... is not reachable by id'; clip.list on a pattern track answers 0 clips; session.pattern_list names patterns only); reproduction ~/.cache/zene-tmp/rune-w4/repro-pattern-editor.json (W4 report)"
   },
   {
    "kind": "qt_workflow",
@@ -1354,8 +1410,8 @@
     "note"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W4: note.step_input as a form (key, advance, length, velocity; the engine's step cursor) on the open clip; live MIDI-keyboard step recording is not built",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2021,9 +2077,13 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the Launcher tab (Ctrl+Shift+L): the engine's grid, cells defined (pattern or audio file, mode, quantisation, legato, one follow action), launched/stopped (shown from the engine's columns), scenes launched and named, grid size, another client's edits",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others",
+    "rune/app/src/launcher.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2034,9 +2094,13 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the launcher's bar: stop all, back to arrangement, follow actions on/off, launch quantisation",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others",
+    "rune/app/src/launcher.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2048,8 +2112,8 @@
     "session"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W4: one follow action per cell (type, after bars, chance) in the cell editor and the global on/off; the engine's chains of several entries, linked/unlinked timing and scene follow actions are not edited",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2137,9 +2201,13 @@
    "groups": [
     "mts"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the session tuning table (mts.*) in the Harmony tab; the Qt dialog's per-instrument microtuner options are the instrument window's (W3)",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_chord_track_and_tuning_are_the_engines_and_say_so",
+    "rune/app/src/tool_table.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2189,9 +2257,13 @@
    "groups": [
     "chord"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: progressions (chord.progression_generate) and the chord track in the Harmony tab",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "test:the_chord_track_and_tuning_are_the_engines_and_say_so",
+    "rune/app/src/tool_table.rs:1"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2379,9 +2451,9 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "W4: Mark slide / Clear slide on the selection; Clear Slides tool",
+   "blocked_by": "note.list reports no slide flag (pan, probability, mute and release velocity only), so Rune can set and clear slides (note.edit slide, note.slide_clear) but cannot show which notes slide"
   },
   {
    "kind": "advertised",
@@ -2610,11 +2682,11 @@
     "note"
    ],
    "status": "equivalent",
-   "basis": "absent-in-both",
+   "note": "advertised as having no UI in the Qt app; Rune W4 edits per-note probability (inspector, probability lane) and randomisation",
    "evidence": [
-    "README.md:142"
-   ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "rune/app/src/note_tools.rs:1"
+   ]
   },
   {
    "kind": "advertised",
@@ -2626,11 +2698,11 @@
     "device"
    ],
    "status": "equivalent",
-   "basis": "absent-in-both",
+   "note": "advertised as having no expression editor in the Qt app; Rune W4 sets a note's MPE expression and pitch curve as typed forms (no drawn editor)",
    "evidence": [
-    "README.md:144"
-   ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "rune/app/src/tool_table.rs:1"
+   ]
   },
   {
    "kind": "advertised",
@@ -2716,11 +2788,11 @@
     "session"
    ],
    "status": "equivalent",
-   "basis": "absent-in-both",
+   "note": "advertised as absent from the Qt UI; Rune W4 has the clip launcher",
    "evidence": [
-    "README.md:171"
-   ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "rune/app/src/launcher.rs:1"
+   ]
   },
   {
    "kind": "advertised",
@@ -2952,9 +3024,12 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W4: the clip-launch grid and its transport bar",
+   "evidence": [
+    "test:real_engine_chords_tuning_and_the_clip_launcher",
+    "rune/app/src/launcher.rs:1"
+   ]
   },
   {
    "kind": "advertised",

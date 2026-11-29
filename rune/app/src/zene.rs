@@ -398,8 +398,9 @@ impl ZeneEngine {
             self.pump_tools(&conn);
             self.own_requests += (self.tools.requests - before) as u32;
         }
+        let noops = self.tools.take_noops();
         self.messages.extend(self.tools.take_messages());
-        for id in self.tools.take_noops() {
+        for id in noops {
             // Not journalled by the engine: not a step for Undo to unwind (`zene_tools`).
             self.history.outcome(id, false);
             self.journal.refused(id);

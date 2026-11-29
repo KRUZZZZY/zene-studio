@@ -41,6 +41,8 @@ pub struct ToolsLink {
     depths: HashMap<u64, (Option<i64>, Option<i64>)>,
     /// Edits found to have made no engine step (for the history and the journal mirror).
     noops: Vec<u64>,
+    /// Edits the engine refused: their depth probes say nothing more (the refusal was said).
+    refused: HashSet<u64>,
     messages: Vec<String>,
     pub requests: u64,
 }
@@ -72,6 +74,7 @@ impl ToolsLink {
         self.selects.clear();
         self.probes.clear();
         self.depths.clear();
+        self.refused.clear();
         for g in self.view.got.values_mut() {
             g.stale = true;
         }
@@ -110,7 +113,10 @@ impl ToolsLink {
     pub fn outcome(&mut self, id: u64, err: Option<&str>) {
         if let Some((_, keys)) = self.edits.remove(&id) {
             self.stale(&keys);
-            let _ = err;
+            if err.is_some() {
+                self.refused.insert(id);
+                self.depths.remove(&id);
+            }
         }
     }
     pub fn command_reply(&mut self, id: u64, v: &Value) {
@@ -121,8 +127,17 @@ impl ToolsLink {
             self.view.version += 1;
         }
     }
+    /// Edits that made no engine step and were not refused (call after the frame's outcomes: a
+    /// probe's answer can come in the same batch as the refusal it follows).
     pub fn take_noops(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.noops)
+        let refused = std::mem::take(&mut self.refused);
+        let mut out: Vec<u64> = std::mem::take(&mut self.noops).into_iter().filter(|id| !refused.contains(id)).collect();
+        if !out.is_empty() {
+            self.messages.push("The engine changed nothing, so there is no undo step for it".into());
+        }
+        // A refused edit made no step either: its UI step goes too (the refusal was said).
+        out.extend(refused);
+        out
     }
     pub fn on_completion(&mut self, c: &Completion) -> bool {
         if let Some((edit, after)) = self.probes.remove(&c.id) {
@@ -133,7 +148,6 @@ impl ToolsLink {
                 self.depths.remove(&edit);
                 if a == b {
                     self.noops.push(edit);
-                    self.messages.push("The engine changed nothing, so there is no undo step for it".into());
                 }
             } else if n.is_none() {
                 self.depths.remove(&edit);

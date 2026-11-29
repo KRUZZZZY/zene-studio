@@ -41,7 +41,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     };
     body = body.child(section(t, "Scale context")).child(label(scale_line, T_LABEL, t.text).wrap().key("harmony-scale"));
     if let Some(d) = tv.last.get("scale.detect") {
-        body = body.child(label(format!("Detected: {}", crate::tools_ui::answer_text(d)), T_SMALL, t.text_dim).wrap().key("harmony-detected"));
+        body = body.child(label(format!("Detected: {}", crate::tools_panels::answer_text(d)), T_SMALL, t.text_dim).wrap().key("harmony-detected"));
     }
     // The chord track: each chord, its position, and a remove button.
     body = body.child(section(t, "Chord track"));
@@ -63,7 +63,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     }
     if let Some(d) = tv.last.get("chord.detect") {
         let names: Vec<String> = d["slices"].as_array().or(d["chords"].as_array()).into_iter().flatten().take(8).map(|x| x["name"].as_str().or(x["chord"].as_str()).unwrap_or("?").to_string()).collect();
-        body = body.child(label(format!("Detected chords: {}", if names.is_empty() { crate::tools_ui::answer_text(d) } else { names.join(", ") }), T_SMALL, t.text_dim).wrap().key("harmony-chords-detected"));
+        body = body.child(label(format!("Detected chords: {}", if names.is_empty() { crate::tools_panels::answer_text(d) } else { names.join(", ") }), T_SMALL, t.text_dim).wrap().key("harmony-chords-detected"));
     }
     if let Some(g) = tv.get(&ToolKey::Grooves).and_then(|g| g["templates"].as_array()) {
         let names = g.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", ");

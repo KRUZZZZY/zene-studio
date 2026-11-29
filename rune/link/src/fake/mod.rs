@@ -78,6 +78,8 @@ pub mod transport;
 /// W4: the note tools, harmony, tuning and launcher commands.
 #[cfg(unix)]
 pub mod tools;
+#[cfg(unix)]
+pub mod session;
 
 #[cfg(unix)]
 pub use imp::*;

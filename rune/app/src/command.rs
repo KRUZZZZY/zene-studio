@@ -488,7 +488,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => None,
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
-        id if crate::tools_ui::parse(id, rest).is_some() => C::Tools(crate::tools_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
+        id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })

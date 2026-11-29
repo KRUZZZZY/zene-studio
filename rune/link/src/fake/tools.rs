@@ -89,7 +89,7 @@ impl FTools {
         let scenes: Vec<Value> = (0..self.grid.0).map(|i| json!({"scene": i, "name": self.scenes.get(&i).cloned().unwrap_or_default(), "follow_actions": [], "tempo": 120, "tempo_enabled": false})).collect();
         json!({"columns": cols, "grid": {"scenes": self.grid.0, "tracks": self.grid.1, "clips": self.slots.len()}, "quantisation": if self.quant.is_empty() { "bar" } else { &self.quant }, "scenes": scenes, "slots": self.slots, "subscenes": [], "launch": {"transport_running": false}})
     }
-    fn slot(&self, t: i64, sc: i64) -> Option<&Value> {
+    pub(super) fn slot(&self, t: i64, sc: i64) -> Option<&Value> {
         self.slots.iter().find(|x| x["track"] == t && x["scene"] == sc)
     }
 }
@@ -308,7 +308,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             p.tools.tuner = a["source"].as_str().unwrap_or("off").into();
             Ok(json!({"source": p.tools.tuner, "reference_hz": 440}))
         }
-        _ => return session(p, cmd, a),
+        _ => return super::session::edit(p, cmd, a),
     };
     Some(r)
 }
@@ -402,100 +402,4 @@ fn step_set(p: &mut FProject, a: &Value) -> Reply {
         }
     }
     Ok(json!({"clip": c, "added": added, "removed": removed, "edited": edited, "notes": ids, "step_ticks": st}))
-}
-
-fn cell(a: &Value) -> Result<(i64, i64), (&'static str, String)> {
-    Ok((a["track"].as_i64().ok_or(bad("'track' is required"))?, a["scene"].as_i64().ok_or(bad("'scene' is required"))?))
-}
-
-/// The launcher's commands.
-fn session(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    let x = &mut p.tools;
-    Some(Ok(match cmd {
-        "session.set_grid" => {
-            x.grid = (a["scenes"].as_i64().unwrap_or(0), a["tracks"].as_i64().unwrap_or(0));
-            let g = x.grid;
-            x.slots.retain(|s| s["scene"].as_i64().unwrap_or(0) < g.0 && s["track"].as_i64().unwrap_or(0) < g.1);
-            json!({"grid": {"scenes": g.0, "tracks": g.1, "clips": x.slots.len()}})
-        }
-        "session.set_slot" => {
-            let (t, sc) = match cell(a) { Ok(c) => c, Err(e) => return Some(Err(e)) };
-            if t >= x.grid.1 || sc >= x.grid.0 {
-                return Some(Err(bad(format!("slot (track {t}, scene {sc}) is outside the {} x {} grid; session.set_grid resizes it", x.grid.1, x.grid.0))));
-            }
-            let mut slot = x.slot(t, sc).cloned().unwrap_or(json!({"track": t, "scene": sc, "type": "empty", "pattern": 0, "name": "", "mode": "trigger", "quantisation": "global", "follow_actions": [], "source": ""}));
-            for (k, v) in a.as_object().into_iter().flatten() {
-                slot[k] = v.clone();
-            }
-            x.slots.retain(|s| !(s["track"] == t && s["scene"] == sc));
-            if slot["type"] != "empty" {
-                x.slots.push(slot.clone());
-            }
-            json!({"slot": slot})
-        }
-        "session.clear_slot" => {
-            let (t, sc) = match cell(a) { Ok(c) => c, Err(e) => return Some(Err(e)) };
-            x.slots.retain(|s| !(s["track"] == t && s["scene"] == sc));
-            x.playing.retain(|c| *c != (t, sc));
-            json!({"cleared": true})
-        }
-        "session.set_scene" => {
-            let sc = a["scene"].as_i64().unwrap_or(0);
-            if let Some(n) = a["name"].as_str() { x.scenes.insert(sc, n.into()); }
-            json!({"scene": {"scene": sc, "name": x.scenes.get(&sc)}})
-        }
-        "session.set_quantisation" => {
-            x.quant = a["quantisation"].as_str().unwrap_or("bar").into();
-            json!({"quantisation": x.quant})
-        }
-        "session.launch_slot" => {
-            let (t, sc) = match cell(a) { Ok(c) => c, Err(e) => return Some(Err(e)) };
-            if x.slot(t, sc).is_none() {
-                return Some(Err(bad(format!("slot (track {t}, scene {sc}) is empty: there is no clip to launch; session.set_slot defines one"))));
-            }
-            x.playing.retain(|c| c.0 != t);
-            x.playing.push((t, sc));
-            json!({"track": t, "scene": sc, "scheduled_tick": 0})
-        }
-        "session.launch_scene" => {
-            let sc = a["scene"].as_i64().unwrap_or(0);
-            let cells: Vec<i64> = x.slots.iter().filter(|s| s["scene"] == sc).filter_map(|s| s["track"].as_i64()).collect();
-            x.playing.retain(|c| !cells.contains(&c.0));
-            x.playing.extend(cells.iter().map(|t| (*t, sc)));
-            json!({"scene": sc, "clips": cells.len()})
-        }
-        "session.stop_slot" => {
-            let (t, _) = match cell(a) { Ok(c) => c, Err(e) => return Some(Err(e)) };
-            x.playing.retain(|c| c.0 != t);
-            json!({"stopped": true})
-        }
-        "session.stop_all" => {
-            x.playing.clear();
-            json!({"reset_requested": true})
-        }
-        "session.back_to_arrangement" => {
-            x.playing.clear();
-            json!({"handed_back": true, "recorded": 0})
-        }
-        "session.set_follow_actions" => {
-            x.follow_off = a["enabled"] == false;
-            json!({"follow_actions_enabled": !x.follow_off})
-        }
-        "session.capture_scene" => {
-            if x.playing.is_empty() {
-                return Some(Err(("not_found", "no cell is playing".into())));
-            }
-            let sc = x.grid.0;
-            x.grid.0 += 1;
-            let copies: Vec<Value> = x.playing.iter().filter_map(|(t, s0)| x.slot(*t, *s0).cloned()).map(|mut s| { s["scene"] = json!(sc); s }).collect();
-            x.slots.extend(copies);
-            x.scenes.insert(sc, a["name"].as_str().unwrap_or("Captured").into());
-            json!({"scene": sc})
-        }
-        "session.setlist" => {
-            x.setlist = a["items"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-            json!({"items": x.setlist, "index": -1})
-        }
-        _ => return None,
-    }))
 }
