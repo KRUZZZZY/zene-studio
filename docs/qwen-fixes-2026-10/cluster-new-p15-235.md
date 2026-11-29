@@ -43,3 +43,11 @@ The rest of the `VideoTrackTest` binary (35 cases, including `cancelledDirectExt
 None.
 
 Delegation: Haiku ran the red build/test, then the green build/test and the revert / re-apply proof; I read the logs and the failure message myself.
+
+## Self-check
+
+- **Red/green with the product change reverted:** with `git apply -R logs/fix.patch` (the `publish()` check) the test failed, ctest EXIT=8 (`logs/test-3.log`, also `logs/test-1.log` before the fix); with the fix ctest EXIT=0 (`logs/test-2.log`, `logs/test-4.log`). Both builds exited 0, so the failure is the behaviour assertion at `VideoTrackTestParts1.h:414`, not a build error.
+- **Deterministic:** no timing, sleeps or threads. The cancel is raised by the `VideoExtractControl::afterDecode` seam, called synchronously on the extracting thread after the decode and before the commit point, so the cancel lands at exactly the moment the finding describes on every run.
+- **Cause and completeness:** the cause is the missing check between the last `reportFrame` check / resampler flush and `sink.commit()`; `publish()` is on the only path to `commit()` (`extract()`), and `extract()` is the only body behind both `extractVideoAudio` overloads (direct and the background worker, `ControlCommandsVideo.cpp:310`). The background task maps the returned error with `cancel` set to `TaskState::Cancelled` (`ControlCommandsVideo.cpp:276-279`); the sibling no-FFmpeg stub never writes. `decodeFailureText` shares `cancelledText()`, so the text is identical on both cancel paths.
+- **No collateral damage:** nothing is saved or loaded by this change; a run that is never cancelled takes the same steps as before (the seam is empty in the product, the check reads one atomic). No limit or rejection was added; `afterDecode` is a new default-empty member, so existing `VideoExtractControl` users compile unchanged. `VideoTrackTest` (35 cases) passes with the fix.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
