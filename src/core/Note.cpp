@@ -782,6 +782,15 @@ void Note::loadSettings( const QDomElement & _this )
 		createDetuning();
 		m_detuning->loadSettings( _this );
 	}
+	else
+	{
+		// Reset on absence, like every attribute above: an element with no
+		// detuning child describes a note without a pitch curve, so loading it
+		// into a note that has one must drop the curve. Without this line the
+		// old curve stayed attached and a restored note disagreed with its
+		// element (Note::restoreState() is the note's own state load).
+		clearDetuning();
+	}
 }
 
 
