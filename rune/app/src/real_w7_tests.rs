@@ -54,8 +54,6 @@ pub(crate) struct Rig {
     pub ev: PathBuf,
     pub steps: Vec<Value>,
     pub d: i64,
-    /// The last control pressed and when: a second press of it waits out the double-click time.
-    last: Option<(String, Instant)>,
     _guard: QuitOnDrop,
 }
 
@@ -88,10 +86,6 @@ impl Rig {
     }
     /// Press a control (focused first, which scrolls a panel to it).
     pub fn click(&mut self, key: &str) {
-        while self.last.as_ref().is_some_and(|(k, t)| k == key && t.elapsed() < Duration::from_millis(700)) {
-            self.frame();
-        }
-        self.last = Some((key.to_string(), Instant::now()));
         // A control below its scrolling column's edge: the wheel over the column brings it into view.
         for _ in 0..40 {
             let (x, y) = self.rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
@@ -199,7 +193,7 @@ pub(crate) fn start(test: &str, loopback: bool) -> Option<Rig> {
     rt.poll = Some(crate::poll);
     let sock = rt.state.engine.as_any().downcast_mut::<ZeneEngine>().unwrap().session.socket_path();
     let second = Connection::open(&*default_transport(), &sock, ConnOptions::default()).unwrap();
-    let mut r = Rig { rt, d: 0, second, ev, steps: Vec::new(), last: None, _guard: QuitOnDrop(sock) };
+    let mut r = Rig { rt, d: 0, second, ev, steps: Vec::new(), _guard: QuitOnDrop(sock) };
     r.settle();
     r.d = depth(&r.second);
     Some(r)

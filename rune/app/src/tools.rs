@@ -149,6 +149,8 @@ pub struct ToolsView {
     pub version: u64,
     /// Reads or edits are in flight (the window keeps taking frames until they land).
     pub pending: bool,
+    /// How many times the engine refused (or the link failed) each command sent as `ToolAsk::Do`.
+    pub refusals: HashMap<&'static str, u64>,
 }
 
 impl ToolsView {

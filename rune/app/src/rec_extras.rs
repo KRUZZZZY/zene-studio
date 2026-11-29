@@ -63,13 +63,16 @@ const TOGGLE_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 /// toggle sent a moment ago until the engine's state says it (its reread takes milliseconds), else
 /// the engine's state. A press made on a view drawn before that reread (a quick second press)
 /// therefore undoes the first instead of repeating it. `_shown` is what the pressed view computed.
-pub fn fresh_toggle(s: &mut App, key: String, engine_on: bool, _shown: bool) -> bool {
-    s.w7.sent_toggles.retain(|t| t.2.elapsed() < TOGGLE_FRESH && !(t.0 == key && t.1 == engine_on && t.3));
+pub fn fresh_toggle(s: &mut App, key: String, cmd: &'static str, engine_on: bool, _shown: bool) -> bool {
+    // A refused (or failed) reply to the toggle's command since it was sent ends the stand-in at once:
+    // the engine's state is the truth again (the fifth field: the command's refusals when sent).
+    let refused = s.engine.tools().and_then(|v| v.refusals.get(cmd).copied()).unwrap_or(0);
+    s.w7.sent_toggles.retain(|t| t.2.elapsed() < TOGGLE_FRESH && !(t.0 == key && ((t.1 == engine_on && t.3) || refused > t.4)));
     let now_on = s.w7.sent_toggles.iter().find(|t| t.0 == key).map_or(engine_on, |t| t.1);
     let v = !now_on;
     s.w7.sent_toggles.retain(|t| t.0 != key);
     // Confirmed once the engine says `v` (the fourth field: the engine said otherwise when sent).
-    s.w7.sent_toggles.push((key, v, std::time::Instant::now(), engine_on != v));
+    s.w7.sent_toggles.push((key, v, std::time::Instant::now(), engine_on != v, refused));
     v
 }
 
@@ -109,18 +112,18 @@ pub fn act(s: &mut App, c: WCmd) {
         WCmd::MidiArm(t, on) => {
             let Some(et) = etrack(t) else { return };
             let engine_on = got(s, WKey::MidiCapture).and_then(|v| v["armed_tracks"].as_array()).is_some_and(|a| a.iter().any(|x| x["track"] == et.as_str()));
-            let on = fresh_toggle(s, format!("midi-arm-{et}"), engine_on, on);
+            let on = fresh_toggle(s, format!("midi-arm-{et}"), "track.set_midi_arm", engine_on, on);
             (plain("track.set_midi_arm", json!({"track": et, "armed": on}), vec![WKey::MidiCapture]), None)
         }
         WCmd::MidiCommit => (plain("record.midi_capture_commit", json!({}), vec![WKey::MidiCapture]), None),
         WCmd::RetroArm(on) => {
             let engine_on = got(s, WKey::Retro).is_some_and(|v| v["armed"] == true);
-            let on = fresh_toggle(s, "retro-arm".into(), engine_on, on);
+            let on = fresh_toggle(s, "retro-arm".into(), "record.retro_capture_arm", engine_on, on);
             (plain("record.retro_capture_arm", json!({"armed": on}), vec![WKey::Retro]), None)
         }
         WCmd::MidiRetroArm(on) => {
             let engine_on = got(s, WKey::MidiRetro).is_some_and(|v| v["armed"] == true);
-            let on = fresh_toggle(s, "midi-retro-arm".into(), engine_on, on);
+            let on = fresh_toggle(s, "midi-retro-arm".into(), "midi.retro_capture_arm", engine_on, on);
             (plain("midi.retro_capture_arm", json!({"armed": on}), vec![WKey::MidiRetro]), None)
         }
         WCmd::RetroWrite => {

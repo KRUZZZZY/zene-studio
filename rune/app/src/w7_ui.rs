@@ -45,7 +45,7 @@ pub struct W7Ui {
     /// Integration fix: the value an engine-state toggle (MIDI arm, retrospective capture) last sent
     /// and when, so a second press before the engine's state is read again sends the opposite of the
     /// first instead of repeating it (`rec_extras::fresh_toggle`).
-    pub sent_toggles: Vec<(String, bool, std::time::Instant, bool)>,
+    pub sent_toggles: Vec<(String, bool, std::time::Instant, bool, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

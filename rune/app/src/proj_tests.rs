@@ -504,6 +504,30 @@ mod unix {
         assert_eq!(sent[sent.len() - 2..], [json!(true), json!(false)], "armed, then disarmed");
     }
 
+    /// A refusal of the toggle's command clears what the toggle stood in for: pressed again inside the
+    /// two seconds, it sends the right value (the engine's state is still off: arm again).
+    #[test]
+    fn a_refused_toggle_press_leaves_the_next_press_sending_the_right_value() {
+        use crate::tools_ui::{Panel, TCmd};
+        let (mut r, _d) = rig(ProjView::Start);
+        let keys = r.track("Keys").id;
+        r.run(Command::Tools(TCmd::Show(Panel::Capture)));
+        let k = format!("rec-midi-arm-{keys}");
+        let t0 = std::time::Instant::now();
+        while r.rt.find(&k).is_none() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "no {k}");
+            r.frames(1);
+        }
+        r.fe.refuse(Some("track.set_midi_arm"));
+        press(&mut r, &k);
+        assert!(r.rt.state.status.contains("refused"), "{}", r.rt.state.status);
+        r.fe.refuse(None);
+        press(&mut r, &k);
+        let sent: Vec<serde_json::Value> = r.fe.requests().into_iter().filter(|q| q["cmd"] == "track.set_midi_arm").map(|q| q["args"]["armed"].clone()).collect();
+        assert_eq!(sent[sent.len() - 2..], [json!(true), json!(true)], "refused arm, then arm again (not disarm)");
+        assert!(r.fe.project().w7.rec.midi_armed.iter().any(|t| *t == format!("trk-{keys}")), "armed in the engine now");
+    }
+
     /// Stem separation has one UI, the Audio tools' (W7): W5's system file dialog for the file to
     /// separate and for the stems' folder, and Write files on a completed job, are in it; the Project
     /// tab keeps one line that opens it.

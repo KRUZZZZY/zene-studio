@@ -172,7 +172,10 @@ impl ToolsLink {
                 Ok(v) => {
                     self.view.last.insert(cmd, v.clone());
                 }
-                Err(e) => self.messages.push(format!("The engine refused {cmd}: {e}")),
+                Err(e) => {
+                    self.messages.push(format!("The engine refused {cmd}: {e}"));
+                    *self.view.refusals.entry(cmd).or_default() += 1;
+                }
             }
             self.stale(&keys);
             self.view.version += 1;
