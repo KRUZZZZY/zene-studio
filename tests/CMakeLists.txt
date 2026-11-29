@@ -2306,6 +2306,9 @@ list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
 # Registered LAST for the same reason as the tests above: the mechanical negative control
 # (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/gui/InspectorChannelRoutingTest.cpp)
+# The same cluster's GUI capture harness: the real interface, one click on the Inspector's own "Add
+# Insert...", the picker rendered by the product's window.screenshot command, then the chain it filled.
+list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -3012,6 +3015,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "EffectRackAddTest"
 		# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect from the device picker.
 		OR LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest"
+		OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest"
 		# The canvas adds one real effect (amplifier) through the device picker's hook.
 		OR LMMS_TEST_NAME STREQUAL "PatcherCanvasTest"
 		# The compatibility probe loads whatever third-party plug-in it is given through the build's hosting modules.
@@ -3168,7 +3172,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect through plugin.load, so this
 	# build's amplifier module has to exist beside the test binary (the module DevicePanelTest's own loads
 	# reach). Guarded: a build configured without that plug-in is a build where the case cannot run.
-	if(LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest" AND TARGET amplifier)
+	if((LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest" OR LMMS_TEST_NAME STREQUAL "InspectorAddInsertCaptureTest")
+		AND TARGET amplifier)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
@@ -4354,6 +4359,7 @@ set_tests_properties(MixerZonesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offs
 set_tests_properties(MixerPinnedStripsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

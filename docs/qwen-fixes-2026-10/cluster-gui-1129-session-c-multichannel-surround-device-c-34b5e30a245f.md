@@ -92,7 +92,7 @@ LOGS = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-c-multichan
 | 4b: rebuild | `cmake --build build --target zene InspectorChannelRoutingTest -j4` | 0, `15-build-green-restored.log` |
 | 4b: **GREEN again** | `cd build/tests && ctest -R '^InspectorChannelRoutingTest$' --output-on-failure` | **0**, `16-test-green-restored.log` (1/1) |
 | GUI harness (shell driver over the control socket, `window.screenshot`) | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene LOGS/gui` | 0, `18-gui-harness-control-shell.log` — `PASS: shell control-surface driver (every check held)` |
-| GUI evidence for the changed entry point | `cd tests && QT_QPA_PLATFORM=offscreen python3 LOGS/gui-evidence.py ../build/zene LOGS/gui` | 0, `17-gui-evidence.log`; `LOGS/gui/inspector-add-insert.png` 1600x1000, sha256 `c00483c7218c6cc5c5b6c177bd8f42c7ff8a2bef169f15a540cec2105886e272` |
+| GUI evidence for the changed entry point (round 1; **superseded** by §6 — it captured the Inspector before the click, which the review sent back) | `cd tests && QT_QPA_PLATFORM=offscreen python3 LOGS/gui-evidence.py ../build/zene LOGS/gui` | 0, `17-gui-evidence.log`; `LOGS/gui/inspector-add-insert.png` |
 | gates, first run (the new test file was untracked, so the manifest could not reproduce from `git ls-files`) | `FEATURE_CHECK_LOG_DIR=LOGS/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 1, `19-feature-check.log` — `FAIL fork-sources`, `FAIL all-sources-reproduce` |
 | gates, after `git add` of the new test | `FEATURE_CHECK_LOG_DIR=LOGS/feature-check-2 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0**, `20-feature-check-2.log` — all eight rows PASS |
 | pre-submit check (before the commit) | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> <cluster>` | 1, `21-submit-check-before.log` (nothing committed yet) |
@@ -101,6 +101,56 @@ LOGS = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-c-multichan
 has no "click this widget" command, so the click itself is driven by the Qt regression above and the driver
 records the resulting screen — the Mix view with the Inspector's "MIXER CHANNEL / Mixer channel - ch-9"
 section, its INSERTS and POST-FADER INSERTS headings and one "Add Insert..." button under each.
+
+## 6. Round 2 — the GUI capture the review asked for
+
+The review accepted the fix and both red/green runs, and sent back one point: the GUI artifact of round 1 showed
+the Inspector *before* the click, so it proved nothing about the picker. That was accurate — `gui-evidence.py`
+round 1 selected the channel and called `window.screenshot` at once. The reason it did not click is that the
+control surface has no "click this widget" command (`window.*` 49 commands, none of them a pointer injection;
+`window.screenshot` can only render the main window or the window the platform reports active), so round 1's
+driver could reach the state but not the interaction.
+
+`tests/src/gui/InspectorAddInsertCaptureTest.cpp` (new target, registered) now drives the whole interaction and
+renders it in three frames:
+1. `inspector-add-insert-before.png` — the shell's own Inspector panel showing `Mixer channel - ch-3` with an
+   empty INSERTS list and both `Add Insert...` buttons (`window.screenshot {window: "main"}`).
+2. `inspector-add-insert-picker.png` — **the picker the button opens**: the searchable `DevicePicker` with its
+   search field, the Name / Type / Format / Vendor / State columns and rows `Amplifier | Effect | Built-in |
+   Zene Studio`, `Mono Amplifier | Effect | LADSPA | …`, `9 device(s)`, `Add Device` / `Cancel`. It is rendered
+   with the product's own command, `window.screenshot {window: "active"}`
+   (`src/gui/ControlCommandsShell.cpp:391-427`), while the modal is open; the harness asserts the PNG's size
+   equals the dialog's, so it is the dialog and not another window. The offscreen platform keeps no active-window
+   bookkeeping of its own, so the harness asks the dialog to activate itself first (`QWidget::activateWindow`,
+   the non-deprecated call); when that leaves another window active it falls back to the dialog's own `grab()`
+   and records which mechanism was used — in this run: `window.screenshot window=active`.
+3. `inspector-add-insert-loaded.png` — the resulting state: the same Inspector, INSERTS now listing `Amplifier`
+   (the device the picker answered with, `dev-0`), still one real click and one `plugin.load`.
+
+The harness also asserts, in the same run: the modal's class is `lmms::gui::DevicePicker` (not `CommandForm`),
+the panel holds no `CommandForm`, the chain holds exactly one effect, and its `displayName()` starts with
+`Amplifier`. Picker rows printed to the log (`17-capture-final.log`) are the textual half of frame 2.
+
+Commands (LOGS2 = `…/gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f.r2/logs`):
+
+| step | command | exit / log |
+|---|---|---|
+| build (CMake had to see the new target first) | `cmake --build build --target zene -j4` | 0, `01-build-reconfigure.log` |
+| build the capture harness | `cmake --build build --target InspectorAddInsertCaptureTest -j4` | 0, `09-build-capture-5.log` (two earlier builds: 2, `02-build-capture.log` `QPair::value`, `07-build-capture-4.log` a local named `shot` shadowing the helper) |
+| **capture (the artifact)** | `cd build/tests && QWEN_CAPTURE_DIR=LOGS2/gui ./InspectorAddInsertCaptureTest` | **0**, `17-capture-final.log`, `Totals: 3 passed, 0 failed` |
+| RED, product change reverted | `git diff 02472cf8ce^ 02472cf8ce -- src/gui/shell/InspectorChannelRouting.cpp > LOGS2/fix.patch` (0, 50 lines) then `git apply -R LOGS2/fix.patch` (0) | — |
+| RED build and run | `cmake --build build --target zene InspectorChannelRoutingTest -j4` (0, `11-build-red.log`); `cd build/tests && ctest -R '^InspectorChannelRoutingTest$' --output-on-failure` | **8**, `12-test-red.log` — `Actual (s.forms()): 1`, `Actual (s.beforeTheFader()): 0` |
+| GREEN, fix restored | `git apply LOGS2/fix.patch` (0); `cmake --build build --target zene InspectorChannelRoutingTest InspectorAddInsertCaptureTest -j4` (0, `13-build-green.log`); the same `ctest` | **0**, `14-test-green.log` (1/1) |
+| family (with the capture harness) | `cmake --build build --target DevicePanelTest EffectRackAddTest RackMenuTest CommandFormTest EffectDeviceMenuTest -j4` (0, `15-build-family.log`); `cd build/tests && ctest -R '^(InspectorChannelRoutingTest\|InspectorAddInsertCaptureTest\|DevicePanelTest\|EffectRackAddTest\|RackMenuTest\|CommandFormTest\|EffectDeviceMenuTest)$' --output-on-failure` | **0**, `16-test-family.log` (7/7) |
+| gates | `FEATURE_CHECK_LOG_DIR=LOGS2/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0**, `18-feature-check.log`, all eight rows PASS |
+
+Artifacts (1600x1000 / 840x589 PNGs, `sha256`):
+- `LOGS2/gui/inspector-add-insert-picker.png` `f00d97f37b2cb38665b487354edd51dbbf989e088393a7a02cf0c5031dba1c10`
+- `LOGS2/gui/inspector-add-insert-loaded.png` `e67ee03e15e8a4b639c3c9e5937f8938d01dc8bde860d9a5089bbf2f314d39c4`
+- `LOGS2/gui/inspector-add-insert-before.png` `babb589c306d617bdec0bb43c8fb57f913e78e5880b08234cdd45511133e69e7`
+
+The round-1 artifact (`…gui-1129-…r1/logs/gui/inspector-add-insert.png`) is superseded by these three and is no
+longer named in the proof manifest.
 
 ## Self-check
 
@@ -144,13 +194,26 @@ section, its INSERTS and POST-FADER INSERTS headings and one "Add Insert..." but
 - **Undo / commands.** No command was added, changed or re-classified (no `ControlCommands*` file touched, so
   `tools/mcp-zene-control/zene_control/commands_snapshot.json` is unchanged by design and does not move the
   canary). One click is one `plugin.load`, proven to be one undo step by the test's two `control.undo` calls.
+- **The GUI capture shows the driven interaction (round 2 send-back).** §6: `InspectorAddInsertCaptureTest`
+  runs the real GuiApplication, selects the channel in the shell's own Inspector panel and clicks that
+  panel's `Add Insert...` button; `window.screenshot {window: "active"}` (the product's command,
+  `ControlCommandsShell.cpp:391-427`) renders the open `DevicePicker`
+  (`LOGS2/gui/inspector-add-insert-picker.png`, sha256 `f00d97f3…`), and
+  `window.screenshot {window: "main"}` renders the Inspector before the click
+  (`…-before.png`, `babb589c…`) and after the load (`…-loaded.png`, `e67ee03e…`, INSERTS = `Amplifier`).
+  The run exits 0 with `Totals: 3 passed, 0 failed` (`17-capture-final.log`), and it also asserts the modal
+  was `lmms::gui::DevicePicker`, the session built no `CommandForm`, and the PNG's size equals the dialog's.
+  The harness is registered as a test target and listed in `tests/all-sources.txt`; the amplifier module it
+  answers the picker with is a build dependency of it.
 - **Realtime.** Nothing added runs on the audio thread: the changed code is a `QPushButton` slot (GUI thread),
   and `DevicePicker` is a modal widget. No allocation, lock, wait, log or signal was added to any render,
   `processImpl`/`play`/period path.
 - **The completion check.** `submit_check.py` was run at
   `LOGS/21-submit-check-before.log` (exit 1: no commit yet, report missing, tree dirty — the state before the
   commit) and again after the commit, `LOGS/22-submit-check.log`; the rows and this section's answers are
-  listed there.
+  listed there. Round 2: `LOGS2/19-submit-check.log` — `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f` **EXIT=0**, `RESULT: PASS - submit`,
+  every row PASS.
 
 ## Other findings
 - The complexity row of `feature_check.py` reports PASS because its tool is absent on this box
