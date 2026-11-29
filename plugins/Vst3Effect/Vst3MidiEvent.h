@@ -59,7 +59,9 @@ auto resolveEventInputBus(Steinberg::Vst::IComponent* component) -> Steinberg::i
  * source/media/miditovst.h at the pinned commit): a note-on with velocity 0 is
  * the MIDI idiom for a note-off. The note id is the one NoteIds resolved for
  * the event (-1 when the plug-in takes no note ids); a note expression with no
- * id names no voice, so it is not carried (returns false).
+ * id names no voice, so it is not carried (returns false). A note expression
+ * whose value is NaN names no value either, and is not carried for the same
+ * reason: std::clamp does not order a NaN, so it would otherwise pass through.
  */
 auto midiToVst3Event(const MidiEventIn& midi, Steinberg::int32 busIndex,
 	Steinberg::int32 noteId, Steinberg::Vst::Event* event) -> bool;
