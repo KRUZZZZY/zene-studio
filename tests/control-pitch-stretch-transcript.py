@@ -12,9 +12,10 @@ What it drives, in order:
                                             through the commands an agent has;
   2. `warp.list`                            an unwarped clip: the stretch mode
                                             reads `re_pitch` (Re-Pitch, the varispeed default; the old name `resample` still selects it);
-  3. `warp.stretch` preserve_pitch          REFUSED, typed: with no rate change
-                                            there is nothing to preserve the
-                                            pitch across;
+  3. `warp.stretch` tones                   accepted on the linear clip: the
+                                            mode is the clip's own setting, the
+                                            reply says it renders linearly, and
+                                            one `control.undo` takes it back;
   4. `warp.set`                             two markers (the 2x warp);
   5. `warp.stretch` preserve_pitch          accepted; the reply names the mode,
                                             the previous mode and the algorithm;
@@ -84,11 +85,27 @@ def check_default(session, clip, recorder):
                                                        listed.get("renders_linearly")))
 
 
-def check_refusal(session, clip, recorder):
-    error = session.typed_error("warp.stretch", {"clip": clip, "mode": "preserve_pitch"})
-    recorder.check("preserve_pitch on a clip with no rate change is REFUSED, typed",
-                   error.get("kind") == "refused" and "no rate change" in (error.get("message") or ""),
-                   "kind=%r message=%r" % (error.get("kind"), (error.get("message") or "")[:90]))
+def check_a_linear_clip_stores_the_mode(session, clip, recorder):
+    stored = session.result("warp.stretch", {"clip": clip, "mode": "tones"})
+    recorder.check("tones on a clip with no rate change is stored and inert",
+                   stored.get("stretch") == "tones" and stored.get("changed") is True
+                   and stored.get("previous_mode") == "re_pitch"
+                   and stored.get("renders_linearly") is True,
+                   "stretch=%r changed=%r renders_linearly=%r"
+                   % (stored.get("stretch"), stored.get("changed"),
+                      stored.get("renders_linearly")))
+    listed = session.result("warp.list", {"clip": clip})
+    recorder.check("warp.list reads the stored mode back before the warp",
+                   listed.get("stretch") == "tones" and listed.get("renders_linearly") is True,
+                   "stretch=%r renders_linearly=%r"
+                   % (listed.get("stretch"), listed.get("renders_linearly")))
+    undone = session.result("control.undo")
+    listed = session.result("warp.list", {"clip": clip})
+    recorder.check("one control.undo takes the stored mode back",
+                   undone.get("undone_command") == "warp.stretch"
+                   and listed.get("stretch") == "re_pitch",
+                   "undone_command=%r stretch=%r"
+                   % (undone.get("undone_command"), listed.get("stretch")))
     error = session.typed_error("warp.stretch", {"clip": clip, "mode": "vocoder"})
     recorder.check("a mode the engine does not know is invalid_args",
                    error.get("kind") == "invalid_args",
@@ -173,7 +190,7 @@ def main(argv):
         session.result("control.version")
         clip = make_clip(session, instance, transcript)
         check_default(session, clip, recorder)
-        check_refusal(session, clip, recorder)
+        check_a_linear_clip_stores_the_mode(session, clip, recorder)
         check_set_and_switch(session, clip, recorder)
         check_transaction(session, recorder)
         check_undo(session, clip, recorder)

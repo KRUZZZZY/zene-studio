@@ -72,7 +72,8 @@ REQUIRED = {
         "no transient detection",
         "~345 Hz",
         "linear-interpolation SRC",
-        "are refused for a\n  clip that renders linearly",
+        "A mode is the clip's own setting, stored before its warp exists",
+        "renders the rate change from the pass in which a marker",
         "tests/control-pitch-stretch-transcript.py",
     ],
     "docs/PITCH-STRETCH.md": [
