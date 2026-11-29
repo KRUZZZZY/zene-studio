@@ -254,6 +254,15 @@ pub trait Engine {
     fn renderer_ref(&self) -> Option<&crate::export::Renderer> {
         None
     }
+    /// Plug-in editor windows and the instruments' parameters (Q050-515); `None`: no engine plug-ins.
+    fn plugins(&self) -> Option<&crate::plugins::PluginsView> {
+        None
+    }
+    /// Ask the engine about plug-ins (open or close an editor, stream a parameter drag). `Ok` carries
+    /// what to say; `Err` why nothing was sent.
+    fn plugin_ask(&mut self, _ask: crate::plugins::Ask) -> Result<String, String> {
+        Err("Plug-ins are the engine's: the demo's simulation has none (start with --engine-bin)".into())
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

@@ -21,6 +21,8 @@ pub struct FParam {
     pub max: f64,
     pub step: f64,
     pub kind: &'static str,
+    /// The plug-in owns it (a meter, an output): `plugin.param_set` refuses it.
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,11 +50,33 @@ pub fn effects() -> Vec<Value> {
         json!({"id": "dev-10", "display_name": "Amplifier", "name": "amplifier", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
         json!({"id": "dev-11", "display_name": "BassBooster", "name": "bassbooster", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
         json!({"id": "dev-12", "display_name": "Broken Reverb", "name": "brokenreverb", "kind": "effect", "format": "lv2", "vendor": "", "loadable": false}),
+        // A hosted CLAP effect: it has an editor of its own (Q050-515; `super::editors::WITH_EDITOR`).
+        json!({"id": "dev-13", "display_name": "LMMS CLAP Test Gain", "name": "org.lmms.test.clap-gain", "kind": "effect", "format": "clap", "vendor": "LMMS contributors", "loadable": true, "plugin": "clapeffect"}),
     ]
 }
 
+/// An instrument for a track (Q050-515): `tripleoscillator` (a built-in: no editor of its own, a
+/// boolean and a read-only parameter added for the tests' sake) or `vst3instrument` (hosted: it has
+/// an editor), with the parameters the engine reports for them (measured, abridged).
+pub fn instrument(plugin: &str) -> FDevice {
+    let p = |name: &str, value: f64, min: f64, max: f64, step: f64, kind: &'static str, read_only: bool| FParam { name: name.into(), value, min, max, step, kind, read_only };
+    let (name, params) = match plugin {
+        "vst3instrument" => ("Zene VST3 Test Instrument", vec![p("Level", 0.5, 0.0, 1.0, 0.01, "number", false), p("Meter", 0.0, 0.0, 1.0, 0.01, "number", true)]),
+        _ => ("TripleOscillator", vec![
+            p("Osc 1 volume", 33.0, 0.0, 200.0, 1.0, "number", false),
+            p("Osc 1 panning", 0.0, -100.0, 100.0, 1.0, "number", false),
+            p("Osc 1 coarse detuning", 0.0, -24.0, 24.0, 1.0, "number", false),
+            p("Osc 1 wave shape", 0.0, 0.0, 7.0, 1.0, "number", false),
+            p("Osc 2 volume", 33.0, 0.0, 200.0, 1.0, "number", false),
+            p("Osc 2 muted", 0.0, 0.0, 1.0, 1.0, "boolean", false),
+            p("Output level", 0.0, 0.0, 1.0, 0.01, "number", true),
+        ]),
+    };
+    FDevice { id: "inst".into(), plugin: plugin.into(), name: name.into(), enabled: true, params }
+}
+
 fn params_of(plugin: &str) -> Vec<FParam> {
-    let p = |name: &str, value: f64, min: f64, max: f64, step: f64, kind: &'static str| FParam { name: name.into(), value, min, max, step, kind };
+    let p = |name: &str, value: f64, min: f64, max: f64, step: f64, kind: &'static str| FParam { name: name.into(), value, min, max, step, kind, read_only: false };
     let mut v = vec![p("Effect enabled", 1.0, 0.0, 1.0, 1.0, "boolean"), p("Wet/Dry mix", 1.0, -1.0, 1.0, 0.01, "number")];
     match plugin {
         "amplifier" => v.extend([p("Volume", 100.0, 0.0, 200.0, 0.1, "number"), p("Panning", 0.0, -100.0, 100.0, 0.1, "number")]),
@@ -65,13 +89,26 @@ fn bad(msg: String) -> (&'static str, String) {
     ("invalid_args", msg)
 }
 
+fn param_json(k: usize, p: &FParam) -> Value {
+    let mut v = json!({"index": k, "name": p.name, "value": p.value, "min": p.min, "max": p.max, "step": p.step, "type": p.kind});
+    if p.read_only {
+        v["read_only"] = json!(true);
+    }
+    v
+}
+
 fn device_json(d: &FDevice, i: usize) -> Value {
-    let params: Vec<Value> = d.params.iter().enumerate().map(|(k, p)| json!({"index": k, "name": p.name, "value": p.value, "min": p.min, "max": p.max, "step": p.step, "type": p.kind})).collect();
+    let params: Vec<Value> = d.params.iter().enumerate().map(|(k, p)| param_json(k, p)).collect();
     json!({"id": d.id, "index": i, "plugin": d.plugin, "display_name": d.name, "enabled": d.enabled, "processing": d.enabled, "wet": 1, "latency_frames": 0, "parameters": params})
 }
 
-fn chain_json(target: &str, devices: &[FDevice]) -> Value {
-    json!({"id": target, "count": devices.len(), "devices": devices.iter().enumerate().map(|(i, d)| device_json(d, i)).collect::<Vec<_>>()})
+/// A chain as `dsp.get_state` reports it; an instrument track's instrument rides along (`instrument`).
+fn chain_json(target: &str, devices: &[FDevice], inst: Option<&FDevice>) -> Value {
+    let mut v = json!({"id": target, "count": devices.len(), "devices": devices.iter().enumerate().map(|(i, d)| device_json(d, i)).collect::<Vec<_>>()});
+    if let Some(d) = inst {
+        v["instrument"] = json!({"id": "inst", "plugin": d.plugin, "display_name": d.name, "parameters": d.params.iter().enumerate().map(|(k, p)| param_json(k, p)).collect::<Vec<_>>()});
+    }
+    v
 }
 
 fn target_ok(p: &FProject, t: &str) -> bool {
@@ -83,9 +120,12 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     Some(Ok(match cmd {
         "dsp.get_state" => match a["target"].as_str() {
             Some(t) if !target_ok(p, t) => return Some(Err(("not_found", format!("no track or channel '{t}'")))),
-            Some(t) => json!({"count": 1, "chains": [chain_json(t, p.chains.get(t).map_or(&[][..], |v| v.as_slice()))]}),
+            Some(t) => json!({"count": 1, "chains": [chain_json(t, p.chains.get(t).map_or(&[][..], |v| v.as_slice()), p.instruments.get(t))]}),
             None => {
-                let chains: Vec<Value> = p.chains.iter().filter(|(_, d)| !d.is_empty()).map(|(t, d)| chain_json(t, d)).collect();
+                let mut targets: Vec<&String> = p.chains.iter().filter(|(_, d)| !d.is_empty()).map(|(t, _)| t).chain(p.instruments.keys()).collect();
+                targets.sort();
+                targets.dedup();
+                let chains: Vec<Value> = targets.into_iter().map(|t| chain_json(t, p.chains.get(t).map_or(&[][..], |v| v.as_slice()), p.instruments.get(t))).collect();
                 json!({"count": chains.len(), "chains": chains})
             }
         },
@@ -186,13 +226,18 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             if !target_ok(p, &t) {
                 return Some(Err(("not_found", format!("no track or channel '{t}'"))));
             }
-            let plugin = e["name"].as_str().unwrap_or("").to_string();
+            let plugin = e["plugin"].as_str().or(e["name"].as_str()).unwrap_or("").to_string();
             let id = p.next_id("fx");
             let d = FDevice { id: id.clone(), name: e["display_name"].as_str().unwrap_or("").into(), params: params_of(&plugin), plugin: plugin.clone(), enabled: true };
             let chain = p.chains.entry(t.clone()).or_default();
             let at = a["position"].as_u64().map_or(chain.len(), |x| (x as usize).min(chain.len()));
             chain.insert(at, d);
             json!({"id": id, "target": t, "device": dev, "plugin": plugin, "display_name": e["display_name"], "kind": "effect", "index": at, "chain": 0})
+        }
+        "plugin.param_set" if a["plugin"] == "inst" => {
+            let t = s("target");
+            let Some(d) = p.instruments.get_mut(&t) else { return Some(Err(("not_found", format!("target {t} carries no instrument")))) };
+            return Some(set_param(d, &t, a));
         }
         "plugin.unload" | "plugin.bypass" | "plugin.move" | "plugin.param_set" => {
             let (t, id) = (s("target"), s("plugin"));
@@ -215,17 +260,12 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
                     json!({"plugin": id, "from": i, "position": to})
                 }
                 _ => {
-                    let k = a["index"].as_i64().unwrap_or(-1);
-                    let v = a["value"].as_f64().unwrap_or(f64::NAN);
-                    let Some(x) = usize::try_from(k).ok().and_then(|k| chain[i].params.get_mut(k)) else { return Some(Err(("not_found", format!("no parameter {k}")))) };
-                    if !(x.min..=x.max).contains(&v) {
-                        return Some(Err(bad(format!("value {v} is outside the range {}..{} of parameter '{}'", x.min, x.max, x.name))));
-                    }
-                    let prev = std::mem::replace(&mut x.value, v);
-                    let enabled_flag = (k == 0).then_some(v >= 0.5);
-                    let out = json!({"plugin": id, "target": t, "previous": prev, "parameter": {"index": k, "name": x.name, "value": v, "min": x.min, "max": x.max, "step": x.step, "type": x.kind}});
-                    if let Some(on) = enabled_flag {
-                        chain[i].enabled = on;
+                    let out = match set_param(&mut chain[i], &t, a) {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    if a["index"].as_i64() == Some(0) {
+                        chain[i].enabled = a["value"].as_f64().unwrap_or(0.0) >= 0.5;
                     }
                     out
                 }
@@ -233,6 +273,25 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         }
         _ => return None,
     }))
+}
+
+/// `plugin.param_set` on one device, with the engine's refusals: no such index, read-only, outside
+/// the range, a fraction on a boolean.
+fn set_param(d: &mut FDevice, target: &str, a: &Value) -> Reply {
+    let k = a["index"].as_i64().unwrap_or(-1);
+    let v = a["value"].as_f64().unwrap_or(f64::NAN);
+    let Some(x) = usize::try_from(k).ok().and_then(|k| d.params.get_mut(k)) else { return Err(("not_found", format!("no parameter {k}"))) };
+    if x.read_only {
+        return Err(("refused", format!("parameter '{}' is read-only (the plug-in reports it), so the host does not write it", x.name)));
+    }
+    if !(x.min..=x.max).contains(&v) {
+        return Err(bad(format!("value {v} is outside the range {}..{} of parameter '{}'", x.min, x.max, x.name)));
+    }
+    if x.kind == "boolean" && v.fract() != 0.0 {
+        return Err(bad(format!("parameter '{}' is a boolean: {v} is not 0 or 1", x.name)));
+    }
+    let prev = std::mem::replace(&mut x.value, v);
+    Ok(json!({"plugin": d.id, "target": target, "previous": prev, "parameter": param_json(k as usize, x)}))
 }
 
 /// The product of every enabled amplifier on a channel's chain and its tracks' chains (the fake's

@@ -256,6 +256,8 @@ pub struct App {
     pub file_dialog: Option<crate::project_file::FileDialog>,
     /// The render question and the render card (Q050-513).
     pub export: crate::export::ExportUi,
+    /// Plug-in parameters and editors (Q050-515): a drag in progress, the filter, the typed entry.
+    pub plugins: crate::plugins::PluginUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -367,6 +369,7 @@ impl App {
             quit_requested: false,
             file_dialog: None,
             export: Default::default(),
+            plugins: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

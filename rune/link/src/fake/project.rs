@@ -83,6 +83,9 @@ pub struct FProject {
     pub library: Vec<super::library::LibEntry>,
     /// Device chains by target (`trk-<n>` or `ch-<n>`), Q050-511.
     pub chains: std::collections::HashMap<String, Vec<super::mixer::FDevice>>,
+    /// Each instrument track's instrument with its parameters (`dsp.get_state`'s `instrument`, id
+    /// `inst`), Q050-515. A test puts one there ([`super::mixer::instrument`]).
+    pub instruments: std::collections::HashMap<String, super::mixer::FDevice>,
     /// Content this front end has no model for (Q050-512): saved and loaded untouched, never
     /// edited, so a test can prove a client's save keeps what it cannot show.
     pub opaque: Value,

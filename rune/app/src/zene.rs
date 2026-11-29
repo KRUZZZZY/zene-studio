@@ -161,6 +161,8 @@ pub struct ZeneEngine {
     scan_due: bool,
     /// Render and export (Q050-513): its own connection and thread per render.
     pub render: crate::export::Renderer,
+    /// Plug-in editor windows and parameter streaming (Q050-515).
+    pub editors: crate::zene_plugins::EditorLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -232,6 +234,7 @@ impl ZeneEngine {
             history_reset: false,
             scan_due: true,
             render: Default::default(),
+            editors: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -287,6 +290,7 @@ impl ZeneEngine {
             }
             self.files.refresh_recent(&conn);
             self.on_new_connection(&conn);
+            self.editors.on_new_connection(&conn, self.session.ping());
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -308,6 +312,7 @@ impl ZeneEngine {
         }
         for ev in &evs {
             self.journal.on_event(ev, &self.history);
+            self.editors.on_event(ev);
         }
         for (id, r) in self.store.take_journal_results() {
             self.history.on_result(id, &r);
@@ -370,6 +375,10 @@ impl ZeneEngine {
         self.library.pump(&conn);
         self.own_requests += (self.library.requests - before) as u32;
         self.messages.extend(self.library.take_messages());
+        if !self.awaiting_load {
+            self.pump_plugins(&conn);
+        }
+        self.messages.extend(self.editors.take_messages());
         self.publish(ui, deferred);
         self.build_mixer();
         let sent = (self.store_requests() - store_sent0) as u32 + self.own_requests;
@@ -416,7 +425,7 @@ impl ZeneEngine {
     }
 
     /// Send one structural edit of an intent (logged for the UI's history step).
-    fn send_change(&mut self, conn: &Connection, c: Change) -> Result<u64, String> {
+    pub(crate) fn send_change(&mut self, conn: &Connection, c: Change) -> Result<u64, String> {
         match self.store.send(conn, c.clone()) {
             Ok(id) => {
                 let (cmd, args) = c.command();
@@ -489,6 +498,9 @@ impl ZeneEngine {
             }
         }
         if self.render.on_completion(&c) {
+            return;
+        }
+        if self.editors.on_completion(&c, self.session.connection()) {
             return;
         }
         if let Some(m) = self.audition.on_completion(&c) {
@@ -580,7 +592,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle()
+        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1024,6 +1036,14 @@ impl Engine for ZeneEngine {
 
     fn renderer_ref(&self) -> Option<&crate::export::Renderer> {
         Some(&self.render)
+    }
+
+    fn plugins(&self) -> Option<&crate::plugins::PluginsView> {
+        Some(self.editors.view())
+    }
+
+    fn plugin_ask(&mut self, ask: crate::plugins::Ask) -> Result<String, String> {
+        self.plugin_ask_impl(ask)
     }
 
     fn restart(&mut self) {

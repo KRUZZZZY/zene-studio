@@ -5,15 +5,14 @@
 //! engine's (`dsp.get_state`, followed through events and undo), never a UI copy. An effect the
 //! engine cannot load is listed with its reason and cannot be picked; a refusal is said.
 //!
-//! **Seam for Q050-515.** [`params`] is the whole parameter view: it reads `DeviceView::params` and
-//! sends `Command::SetParam`. The full parameter view (and native editor windows) replaces this one
-//! function; nothing else here knows about parameters.
+//! A device's open section (its own editor window and its parameters) and an instrument track's
+//! instrument are `plugin_panel.rs` (Q050-515); nothing else here knows about parameters.
 
 use rune::{Cursor, El, col, icon, row};
 
 use crate::command::Command;
 use crate::icons;
-use crate::mixer_model::{ChainView, DeviceView, MixerView, param_step, param_text};
+use crate::mixer_model::{ChainView, DeviceView, MixerView};
 use crate::model::*;
 use crate::state::*;
 use crate::theme::*;
@@ -47,31 +46,9 @@ fn device(s: &App, t: &Theme, ch: &ChainView, i: usize, d: &DeviceView) -> El {
     r = r.child(small(t, &icons::X, &format!("Remove {}", d.name), format!("fx-remove-{id}"), Command::RemoveEffect { target: target.clone(), plugin: id.clone() }));
     let mut c = col().gap(2.0).child(r);
     if open {
-        c = c.child(params(t, &target, d));
+        c = c.child(crate::plugin_panel::body(s, t, &target, d));
     }
     c
-}
-
-/// The generic parameter list (the seam Q050-515 replaces): each parameter's value in the engine's
-/// own range and units, stepped by the engine's step (Shift-free; arrows on the focused buttons).
-pub fn params(t: &Theme, target: &str, d: &DeviceView) -> El {
-    let mut list = col().key(format!("fx-param-list-{}", d.id)).role("group").label(format!("Parameters of {}", d.name)).gap(2.0).pl(10.0).max_h(170.0).scroll(rune::ScrollSpec { stick_bottom: false });
-    if d.params.is_empty() {
-        return list.child(label("The engine reports no parameters for it yet", T_SMALL, t.text_faint));
-    }
-    for p in &d.params {
-        let set = |v: f64| Command::SetParam { target: target.to_string(), plugin: d.id.clone(), index: p.index, value: v };
-        let mut r = row().center_y().gap(2.0).h(22.0)
-            .child(label(p.name.clone(), T_SMALL, t.text_dim).truncate().grow(1.0).min_w(0.0))
-            .child(label(param_text(p), T_NUM_SMALL, t.text).key(format!("fx-value-{}-{}", d.id, p.index)));
-        if !p.read_only {
-            let (lo, hi) = (param_step(p, -1.0), param_step(p, 1.0));
-            r = r.child(on_cmd(icon_button(t, &icons::MINUS, &format!("Lower {} of {} (now {})", p.name, d.name, param_text(p))).key(format!("fx-dec-{}-{}", d.id, p.index)).w(20.0).h(20.0), set(lo)))
-                .child(on_cmd(icon_button(t, &icons::PLUS, &format!("Raise {} of {} (now {})", p.name, d.name, param_text(p))).key(format!("fx-inc-{}-{}", d.id, p.index)).w(20.0).h(20.0), set(hi)));
-        }
-        list = list.child(r);
-    }
-    list
 }
 
 fn picker(s: &App, t: &Theme, mv: &MixerView, target: &str) -> El {
@@ -101,6 +78,10 @@ pub fn chains(s: &App, t: &Theme, id: TrackId) -> El {
     let Some(info) = mv.strip(id) else { return e };
     if !mv.chains_known {
         return e.child(label("Reading the engine's device chains...", T_SMALL, t.text_faint));
+    }
+    // An instrument track's instrument first (Q050-515): its parameters and its own editor.
+    if let Some((trk, inst)) = info.chains.iter().find(|c| c.target.starts_with("trk-")).and_then(|c| s.engine.plugins().and_then(|p| p.instrument(&c.target)).map(|d| (c.target.clone(), d))) {
+        e = e.child(crate::plugin_panel::instrument(s, t, &trk, inst));
     }
     for ch in &info.chains {
         let open = s.fx_picker.as_deref() == Some(ch.target.as_str());

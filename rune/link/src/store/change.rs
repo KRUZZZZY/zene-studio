@@ -492,7 +492,8 @@ impl Change {
             }
             ParamSet { target, plugin, index, value } => {
                 let v = reply.and_then(|r| r["parameter"]["value"].as_f64()).unwrap_or(*value);
-                if let Some(x) = p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)).and_then(|d| d.params.iter_mut().find(|x| x.index == *index)) { x.value = v; }
+                let device = if plugin == "inst" { p.instruments.get_mut(target) } else { p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)) };
+                if let Some(x) = device.and_then(|d| d.params.iter_mut().find(|x| x.index == *index)) { x.value = v; }
             }
             Undo { .. } | Redo { .. } => {}
         }

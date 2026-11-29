@@ -21,6 +21,8 @@ mod library;
 mod mixer;
 mod mixer_model;
 mod fx_panel;
+mod plugin_panel;
+mod plugins;
 mod file_ui;
 mod project_file;
 mod model;
@@ -45,6 +47,8 @@ mod zene_history;
 mod zene_journal;
 #[cfg(unix)]
 mod zene_library;
+#[cfg(unix)]
+mod zene_plugins;
 #[cfg(unix)]
 mod zene_recovery;
 #[cfg(unix)]
@@ -98,6 +102,10 @@ mod real_mixer_tests;
 mod real_file_tests;
 #[cfg(all(test, unix))]
 mod real_export_tests;
+#[cfg(test)]
+mod plugin_tests;
+#[cfg(all(test, unix))]
+mod real_plugin_tests;
 
 use std::time::Duration;
 
@@ -132,6 +140,7 @@ fn engine_session(args: &[String]) -> Option<zene_link::Session> {
         let bin = bin.or_else(|| std::env::var("ZENE_ENGINE_BIN").ok())?;
         let mut spec = EngineSpec { project: arg(args, "--project").map(Into::into), config: arg(args, "--engine-config").map(Into::into), ..EngineSpec::new(bin) };
         let log_dir = arg(args, "--engine-log-dir").map(std::path::PathBuf::from);
+        let editors = args.iter().any(|a| a == "--engine-editors");
         if args.iter().any(|a| a == "--engine-sandbox") {
             let root = log_dir.clone().unwrap_or_else(std::env::temp_dir).join(format!("zene-rune-sandbox-{}", std::process::id()));
             match zene_link::runtime::Sandbox::create(&root) {
@@ -142,6 +151,11 @@ fn engine_session(args: &[String]) -> Option<zene_link::Session> {
                 }
                 Err(e) => eprintln!("zene-rune: --engine-sandbox {}: {e}", root.display()),
             }
+        }
+        // `--engine-editors` (Q050-515): plug-in editor windows (`zene --engine --editors`, on the X11
+        // or XWayland display this process has).
+        if editors {
+            zene_link::editors::ask_for_editors(&mut spec);
         }
         zene_link::Session::supervise(spec, SessionOptions { log_dir, ..Default::default() })
     })
@@ -301,6 +315,15 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if MIXER_FACTS.with(|m| m.replace(mixer_seen.clone())) != mixer_seen {
         changed = true;
     }
+    // Plug-in editors and instrument parameters (Q050-515): rebuild on a change; while an editor is
+    // open its device is reread at a bounded rate, so frames keep coming to take the answers.
+    let plugins = s.engine.plugins().map_or((0, false), |p| (p.version, !p.open.is_empty()));
+    if PLUGINS_SEEN.with(|v| v.replace(plugins.0)) != plugins.0 {
+        changed = true;
+    }
+    if plugins.1 || s.plugins.drag.is_some() {
+        tx.wake_after(Duration::from_millis(100));
+    }
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -401,6 +424,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static RENDERS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static PLUGINS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
@@ -517,7 +541,10 @@ fn main() {
         ..AppSpec::new("Zene Studio (Rune prototype)", (1366.0, 768.0), init, ui::view)
     })
     .keep_running()
-    .on_close(on_close);
+    .on_close(on_close)
+    // Rune's window's native id, for placing plug-in editors beside it (Q050-515).
+    .on_window(plugins::note_window);
+    plugins::set_native_window(plugins::NativeWindow { expected: true, ..Default::default() });
     HANDLE.with(|h| *h.borrow_mut() = Some(app.handle()));
     app.run();
 }

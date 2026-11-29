@@ -76,6 +76,11 @@ pub struct Ping {
     pub proto: Option<i64>,
     pub version: String,
     pub reason: String,
+    /// Whether this engine can open plug-in editor windows (`zene --engine --editors` with an X
+    /// display, Q050-522); `None` from an engine that does not say.
+    pub editors: Option<bool>,
+    /// Why it cannot, in the engine's words.
+    pub editors_reason: String,
 }
 
 impl Ping {
@@ -86,6 +91,8 @@ impl Ping {
             proto: v["proto"].as_i64(),
             version: v["version"].as_str().unwrap_or("").to_string(),
             reason: v["reason"].as_str().unwrap_or("").to_string(),
+            editors: v["editors"].as_bool(),
+            editors_reason: v["editors_reason"].as_str().unwrap_or("").to_string(),
         }
     }
     pub fn is_serve(&self) -> bool {

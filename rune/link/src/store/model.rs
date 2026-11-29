@@ -174,6 +174,10 @@ pub struct EProject {
     /// target that is not here has no devices; `chains_known` is false until the first read.
     pub chains: HashMap<String, Vec<EDevice>>,
     pub chains_known: bool,
+    /// Each instrument track's instrument (`dsp.get_state`'s `instrument`, id `inst`) with its
+    /// parameters (Q050-515), read with the chains. A track that is not here has none (or it has not
+    /// been read yet).
+    pub instruments: HashMap<String, EDevice>,
 }
 
 impl EProject {
@@ -392,6 +396,37 @@ pub fn parse_chains(v: &Value) -> Result<Vec<(String, Vec<EDevice>)>, String> {
         out.push((target, devices.into_iter().map(|d| d.1).collect()));
     }
     Ok(out)
+}
+
+/// `dsp.get_state`'s instruments (Q050-515): (track, its instrument) for every chain the reply covers,
+/// `None` for a track that carries none. The instrument is not a device of the chain; its id is
+/// `inst` (what `plugin.param_set` and `plugin.editor_open` take).
+pub fn parse_instruments(v: &Value) -> Vec<(String, Option<EDevice>)> {
+    v["chains"].as_array().into_iter().flatten().filter_map(|c| {
+        let target = c["id"].as_str().or(c["target"].as_str()).filter(|t| !t.is_empty())?.to_string();
+        let i = &c["instrument"];
+        let device = i.is_object().then(|| EDevice {
+            id: i["id"].as_str().unwrap_or("inst").to_string(),
+            plugin: s(i, "plugin"),
+            name: i["display_name"].as_str().filter(|n| !n.is_empty()).unwrap_or(i["plugin"].as_str().unwrap_or("instrument")).to_string(),
+            enabled: true,
+            params: params_of(i),
+        });
+        Some((target, device))
+    }).collect()
+}
+
+fn params_of(d: &Value) -> Vec<EParam> {
+    d["parameters"].as_array().into_iter().flatten().map(|p| EParam {
+        index: p["index"].as_i64().unwrap_or(0),
+        name: s(p, "name"),
+        value: p["value"].as_f64().unwrap_or(0.0),
+        min: p["min"].as_f64().unwrap_or(0.0),
+        max: p["max"].as_f64().unwrap_or(1.0),
+        step: p["step"].as_f64().unwrap_or(0.0),
+        kind: s(p, "type"),
+        read_only: p["read_only"].as_bool().unwrap_or(false),
+    }).collect()
 }
 
 pub fn parse_clips(track: &str, v: &Value) -> Result<Vec<EClip>, String> {

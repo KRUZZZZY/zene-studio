@@ -174,6 +174,8 @@ pub enum Command {
     DialogCancel,
     /// Render and export (Q050-513, `export.rs`).
     Export(crate::export::ExportCmd),
+    /// Plug-in editors and parameters (Q050-515).
+    Plugin(crate::plugins::PluginCmd),
 }
 
 /// A key a command is bound to. `primary` is Ctrl (Cmd on macOS).
@@ -449,6 +451,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => None,
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
+        id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
 }
@@ -922,6 +925,7 @@ impl App {
             | C::OpenRecovery | C::DiscardRecovery | C::DialogOk | C::DialogDiscard | C::DialogCancel => self.run_file(command),
             C::EngineRestart => self.engine.restart(),
             C::Export(c) => self.run_export(c),
+            C::Plugin(c) => self.run_plugin(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

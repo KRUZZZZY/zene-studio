@@ -27,11 +27,15 @@
 //! it and its cancel, and the check of the written file ([`media`]: container, header duration,
 //! SHA-256).
 //!
+//! [`editors`] reads the engine's plug-in editor windows (Q050-515): their state, their events and
+//! where an editor is placed beside the front end's window.
+//!
 //! [`fake`] is a small fake engine (in-process server or the `zene-fake-engine` binary) for the
 //! deterministic tests; nothing in the UI starts it.
 
 pub mod b64;
 pub mod conn;
+pub mod editors;
 pub mod error;
 pub mod export;
 pub mod fake;

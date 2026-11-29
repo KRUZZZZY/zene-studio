@@ -433,6 +433,12 @@ impl ProjectStore {
             self.dirty.insert(Scope::ClipState(clip.to_string()));
         }
     }
+    /// Read one target's devices and instrument (`dsp.get_state {target}`) at the next pump: a
+    /// plug-in's own editor changes parameters without any event (Q050-515), so the front end asks.
+    /// Coalesced with any other reread of that target.
+    pub fn refresh_devices(&mut self, target: &str) {
+        self.dirty.insert(Scope::Devices(Some(target.to_string())));
+    }
     /// (request id, `None` if accepted, else the engine's reason) of edits answered since the last call.
     /// An accepted edit that changed nothing (no engine undo step) reads [`NOOP_OUTCOME`].
     pub fn take_outcomes(&mut self) -> Vec<(u64, Option<String>)> {
@@ -643,7 +649,15 @@ impl ProjectStore {
                 if target.is_none() {
                     // Every target that carries a device; the others have none.
                     self.base.chains.clear();
+                    self.base.instruments.clear();
                     self.base.chains_known = true;
+                }
+                // The instruments of the chains the reply covers (Q050-515).
+                for (t, inst) in parse_instruments(v) {
+                    match inst {
+                        Some(d) => self.base.instruments.insert(t, d),
+                        None => self.base.instruments.remove(&t),
+                    };
                 }
                 if let Some(t) = target {
                     self.base.chains.remove(t);

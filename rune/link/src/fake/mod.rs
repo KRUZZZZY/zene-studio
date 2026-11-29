@@ -60,6 +60,8 @@ impl FakeConfig {
 #[cfg(unix)]
 pub mod clips;
 #[cfg(unix)]
+pub mod editors;
+#[cfg(unix)]
 pub mod library;
 #[cfg(unix)]
 mod files;
@@ -155,6 +157,8 @@ mod imp {
         noop_redo: AtomicBool,
         /// Render tasks, their cancel and the export settings (Q050-513).
         renders: super::render::Renders,
+        /// Plug-in editor windows (Q050-515): interface state, never journalled.
+        editors: Mutex<super::editors::FEditors>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -210,6 +214,7 @@ mod imp {
                 event_cut: Mutex::new(EventCut::None),
                 noop_redo: AtomicBool::new(false),
                 renders,
+                editors: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -397,6 +402,24 @@ mod imp {
         pub fn set_library(&self, lib: Vec<super::library::LibEntry>) {
             self.shared.state.lock().unwrap().project.library = lib;
         }
+        /// Editors unavailable from now on, for `reason` (as `zene --engine` without `--editors`), or
+        /// available again (`None`).
+        pub fn set_editors(&self, unavailable: Option<&str>) {
+            self.shared.editors.lock().unwrap().unavailable = unavailable.map(String::from);
+        }
+        /// The editor windows open now.
+        pub fn editors(&self) -> Vec<super::editors::FEditor> {
+            self.shared.editors.lock().unwrap().open.clone()
+        }
+        /// The user closes an editor from its own window: it goes and subscribers get the event.
+        pub fn close_editor_from_window(&self, target: &str, plugin: &str) -> bool {
+            let gone = self.shared.editors.lock().unwrap().close_from_window(target, plugin);
+            gone.map(|e| write_editor_event(&self.shared, "closed", "window", &e)).is_some()
+        }
+        /// A foreign window id that is not there (a parent refused `not_found`).
+        pub fn dead_window(&self, id: u64) {
+            self.shared.editors.lock().unwrap().dead_windows.push(id);
+        }
         /// A different engine session id from now on (as if another instance answered).
         pub fn new_session(&self, id: &str) {
             *self.shared.session.lock().unwrap() = id.to_string();
@@ -407,6 +430,13 @@ mod imp {
     pub fn load_project(path: &Path) -> std::io::Result<Value> {
         let text = std::fs::read_to_string(path)?;
         serde_json::from_str(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    /// A `plugin_editor` line (no `seq`: not a project change) to every subscriber.
+    fn write_editor_event(sh: &Shared, kind: &str, reason: &str, e: &super::editors::FEditor) {
+        let session = sh.session.lock().unwrap().clone();
+        let seq = *sh.seq.lock().unwrap();
+        write_subscribers(sh, &super::editors::event_line(kind, reason, e, &session, seq));
     }
 
     fn write_subscribers(sh: &Shared, line: &str) {
@@ -508,6 +538,19 @@ mod imp {
 
     /// One command. `conn` is the requesting connection (`None`: a test acting as another client).
     fn handle(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Reply {
+        let r = handle_command(sh, conn, cmd, args);
+        // A device or a project that went takes its editor windows with it (reason `host`).
+        if r.is_ok() && matches!(cmd, "plugin.unload" | "track.remove" | "mixer.remove_channel" | "project.open" | "project.new" | "control.undo" | "control.redo") {
+            let p = sh.state.lock().unwrap().project.clone();
+            let gone = sh.editors.lock().unwrap().gone(&p);
+            for e in gone {
+                write_editor_event(sh, "closed", "host", &e);
+            }
+        }
+        r
+    }
+
+    fn handle_command(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Reply {
         let ready = !sh.cfg.never_ready && sh.started.elapsed() >= sh.cfg.ready_after;
         if !ready && cmd != "control.ping" {
             return Err(("not_ready", "the engine is still starting".into()));
@@ -518,7 +561,20 @@ mod imp {
         let session = sh.session.lock().unwrap().clone();
         match cmd {
             "control.ping" => {
-                return Ok(json!({"pong": true, "engine_ready": ready, "interface": if sh.cfg.serve { "none" } else { "qt" }, "proto": sh.cfg.proto, "version": "fake-1", "reason": if ready { "" } else { "loading the project" }}));
+                let mut v = json!({"pong": true, "engine_ready": ready, "interface": if sh.cfg.serve { "none" } else { "qt" }, "proto": sh.cfg.proto, "version": "fake-1", "reason": if ready { "" } else { "loading the project" }});
+                if let (Some(o), Value::Object(e)) = (v.as_object_mut(), sh.editors.lock().unwrap().ping_fields()) {
+                    o.extend(e);
+                }
+                return Ok(v);
+            }
+            "plugin.editor_get_state" => return Ok(sh.editors.lock().unwrap().state()),
+            "plugin.editor_open" | "plugin.editor_close" => {
+                let p = sh.state.lock().unwrap().project.clone();
+                let (r, events) = sh.editors.lock().unwrap().command(&p, cmd, args);
+                for (kind, reason, e) in events {
+                    write_editor_event(sh, kind, reason, &e);
+                }
+                return r;
             }
             "events.subscribe" => {
                 let Some((id, w)) = conn else { return Err(("refused", "no connection".into())) };
