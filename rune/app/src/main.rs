@@ -125,6 +125,8 @@ mod a11y_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(all(test, unix))]
+mod real_surface_tests;
+#[cfg(all(test, unix))]
 mod real_journey_tests;
 
 use std::time::Duration;
