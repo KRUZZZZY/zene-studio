@@ -431,7 +431,7 @@ private slots:
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Reverse")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Convert to Mono")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Split Stereo to Two Mono Files...")}) != nullptr);
-		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("preserve_pitch")}) != nullptr);
+		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("Preserve pitch")}) != nullptr);
 		QVERIFY2(!menuAction(&audio, {QStringLiteral("Crossfade Into Next Clip...")})->isEnabled(), "the last clip offered a crossfade");
 
 		QMenu strip;
@@ -442,11 +442,11 @@ private slots:
 		menuAction(&strip, {QStringLiteral("Loudness Meter"), QStringLiteral("Off")})->trigger();
 		QVERIFY(!run(QStringLiteral("meter.get_state")).result.value(QStringLiteral("armed")).toBool());
 		// L08: the mixer view's options and the solo mode are a click away on every channel.
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("wide")})->trigger();
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Wide")})->trigger();
 		QCOMPARE(run(QStringLiteral("window.mixer_view")).result.value(QStringLiteral("strip_width")).toString(), QStringLiteral("wide"));
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("normal")})->trigger();
-		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("additive")}) != nullptr);
-		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("dual")}) != nullptr);
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Normal")})->trigger();
+		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("Additive")}) != nullptr);
+		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("Dual")}) != nullptr);
 
 		// Review W1-1 #1/#2: Take Lanes maps the rows' `lane`, and Plug-ins in Project lists an
 		// instrument (a chain's `instrument`) as well as its effects.
