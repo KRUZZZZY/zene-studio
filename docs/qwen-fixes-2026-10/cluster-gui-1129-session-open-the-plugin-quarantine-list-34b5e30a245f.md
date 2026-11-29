@@ -122,8 +122,8 @@ Commands and exit codes for the harness:
 
 | Command | EXIT | Log |
 | --- | ---: | --- |
-| `git add <the 7 files above + this report>` then `git commit` | - | - |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f` | see `submit-*.log` | `submit-*.log` |
+| `git add src/gui/PluginQuarantineMenu.cpp include/PluginQuarantineMenu.h tests/src/gui/PluginQuarantineMenuTest.cpp tests/src/gui/BackgroundTasksGuiTest.cpp README.md data/manual/index.html docs/KNOWN-LIMITATIONS.md docs/qwen-fixes-2026-10/cluster-gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f.md` then `git commit` (commit `d7b0ff985`) | 0 | - |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f` | **0** (`RESULT: PASS - submit`, 5 PASS) | `submit-1.log` |
 
 ## Self-check
 
