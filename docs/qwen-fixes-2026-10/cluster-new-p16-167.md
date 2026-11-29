@@ -121,7 +121,8 @@ with three notes (two in view, one at tick 1919796 = the last note a project may
   not the app; the driver now uses 1919796 + 12.
 
 Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (gates-1.log)
-GATES_EXIT=0, every row PASS ("RESULT: PASS").
+GATES_EXIT=0, every row PASS ("RESULT: PASS"); re-run with this report in the worktree before commit
+(gates-2-with-report.log) GATES_EXIT=0, the same eight PASS rows.
 
 ## Test matrix
 
