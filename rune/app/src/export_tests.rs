@@ -98,9 +98,11 @@ mod unix {
         }
     }
 
+    /// Open the question and wait until its settings are read (the link is busy until they are:
+    /// `Renderer::reading`), then type the file.
     fn open(r: &mut Rig, path: &std::path::Path) {
         ex(r, ExportCmd::Open);
-        r.frames(3);
+        r.settle();
         ex(r, ExportCmd::Path(path.display().to_string()));
     }
 
@@ -161,6 +163,24 @@ mod unix {
         ex(&mut r, ExportCmd::HideCard);
         r.frames(2);
         assert!(!shown(&r, "render-card"));
+    }
+
+    /// The question's settings come from reads it starts (`control.commands_list` once per connection,
+    /// `export.preset_list`): until they are answered the link is busy, so a settle waits for them.
+    /// Hosted runners (2-4 cores) answered later than the three frames `open` used to wait, and the
+    /// first test saw "Reading the engine's render settings..." (runs on f349fe4d4e, ubuntu and macOS).
+    #[test]
+    fn the_questions_settings_reads_keep_the_link_busy_until_answered() {
+        let (mut r, d) = rig();
+        r.fe.hold_replies(Some("export.preset_list"));
+        ex(&mut r, ExportCmd::Open);
+        r.frames(5);
+        assert!(text(&r, "render-settings").contains("Reading the engine's render settings"), "{}", text(&r, "render-settings"));
+        assert!(r.link().busy(), "an unanswered settings read is work in flight");
+        r.fe.release_replies();
+        r.settle();
+        assert!(text(&r, "render-settings").contains("44.1 kHz, 16-bit, joint stereo (the engine's defaults)"), "{}", text(&r, "render-settings"));
+        ex(&mut r, ExportCmd::Path(d.join("held.wav").display().to_string()));
     }
 
     #[test]

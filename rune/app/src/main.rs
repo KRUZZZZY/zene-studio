@@ -380,7 +380,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis(100));
             changed = true;
         }
-        if RENDERS_SEEN.with(|v| v.replace(r.finished)) != r.finished {
+        if RENDERS_SEEN.with(|v| v.replace((r.finished, r.settings_seen))) != (r.finished, r.settings_seen) {
             changed = true;
         }
     }
@@ -423,7 +423,7 @@ thread_local! {
     static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static RENDERS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static RENDERS_SEEN: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
     static PLUGINS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };

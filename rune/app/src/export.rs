@@ -128,6 +128,9 @@ pub struct Renderer {
     pub schema_bytes: usize,
     /// Renders ended so far (the view redraws when it changes).
     pub finished: u64,
+    /// Bumped when a settings read is answered (formats, presets, a preset applied): the open question
+    /// redraws with what the engine said instead of "Reading the engine's render settings...".
+    pub settings_seen: u64,
 }
 
 impl Renderer {
@@ -143,6 +146,11 @@ impl Renderer {
     }
     pub fn running(&self) -> bool {
         self.job.is_some() || self.queued.is_some()
+    }
+    /// A read of the render settings is wanted or unanswered (the formats, the presets, a preset being
+    /// applied): the link is not idle until they are answered, so a settle waits for them.
+    pub fn reading(&self) -> bool {
+        self.want_presets || self.want_preset.is_some() || self.schema_req.is_some() || self.presets_req.is_some() || self.preset_req.is_some()
     }
     /// Read the presets (and, once per connection, the formats) again: the question is opening.
     pub fn refresh(&mut self) {
@@ -224,6 +232,9 @@ impl Renderer {
             if j.on_completion(c) {
                 return true;
             }
+        }
+        if [self.schema_req, self.presets_req, self.preset_req].contains(&Some(c.id)) {
+            self.settings_seen += 1;
         }
         if self.schema_req == Some(c.id) {
             self.schema_req = None;
