@@ -100,7 +100,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-open-the-mod
 - **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
   gui-1129-session-open-the-modulators-window-and-s-34b5e30a245f` → **exit 0**, `RESULT: PASS - submit`
   with every mechanical row PASS (commits on the branch, working tree clean, report, tests changed, gates)
-  and these five ASK items answered above (`L/submit-check-01.log`).
+  and these five ASK items answered above (`L/submit-check-01.log`). Re-run on the final commit:
+  `L/submit-check-02.log` exit 0, `L/gates-02.log` `RESULT: PASS` (all eight gate rows PASS).
 
 ## Other findings (not fixed here)
 
