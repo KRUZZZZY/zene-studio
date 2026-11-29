@@ -31,6 +31,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QTextStream>
+#include <QUrl>
 
 #include "BounceInPlace.h"
 #include "ConfigManager.h"
@@ -100,6 +101,44 @@ bool controlReadBoundedFile(QFile& file, const QString& path, QByteArray* bytes,
 	return true;
 }
 
+//! A directory name for @a identity that keeps it distinct: percent-encoding is
+//! injective, so two identities never share a folder, and it removes every
+//! path separator and a leading "..". A name too long for a file system is cut
+//! and tagged with a hash of the whole identity, so it stays distinct.
+QString encodedPresetFolderName(const QString& identity)
+{
+	constexpr int MaxEncodedLength = 160;
+	QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(identity));
+	if (encoded.size() > MaxEncodedLength)
+	{
+		const QByteArray digest = QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha1).toHex();
+		encoded = encoded.left(MaxEncodedLength - digest.size() - 1) + QLatin1Char('-')
+			+ QString::fromLatin1(digest);
+	}
+	return encoded;
+}
+
+//! The preset folder of a hosted effect. A LADSPA key names its plugin by
+//! `plugin` and keeps that name as before. The other hosts carry their stable
+//! identity under another attribute (VST3 `class`, CLAP `id`, LV2 `uri`, AU
+//! `component`, VST2 `name`), so the folder is built from that identity, behind
+//! the host module's name: two plugins of one host, or of two hosts, no longer
+//! share a folder. Empty when the key carries none of them.
+QString hostedPresetFolder(const Plugin::Descriptor::SubPluginFeatures::Key& key, const QString& hostName)
+{
+	const QString ladspa = key.attributes.value(QStringLiteral("plugin"));
+	if (!ladspa.isEmpty()) { return ladspa; }
+	for (const char* attribute : {"class", "id", "uri", "component", "name"})
+	{
+		const QString identity = key.attributes.value(QLatin1String(attribute));
+		if (!identity.isEmpty())
+		{
+			return hostName + QLatin1Char('-') + encodedPresetFolderName(identity);
+		}
+	}
+	return QString();
+}
+
 } // namespace
 
 bool resolveControlDevice(const ControlTarget& target, const QString& pluginId,
@@ -125,11 +164,11 @@ bool resolveControlDevice(const ControlTarget& target, const QString& pluginId,
 	handle->effect = resolveControlEffect(target, pluginId, error);
 	if (handle->effect == nullptr) { return false; }
 	handle->pluginName = QString::fromUtf8(handle->effect->descriptor()->name);
-	// A hosted plugin (LADSPA) is identified by its own label, not by the host
-	// module's name, so its presets do not collide with every other LADSPA
-	// device's.
+	// A hosted plugin is identified by its own label or class/id, not by the
+	// host module's name, so its presets do not collide with every other
+	// device of that host.
 	const Plugin::Descriptor::SubPluginFeatures::Key& key = handle->effect->key();
-	handle->folder = key.isValid() ? key.attributes.value(QStringLiteral("plugin"))
+	handle->folder = key.isValid() ? hostedPresetFolder(key, handle->pluginName)
 								   : handle->pluginName;
 	if (handle->folder.isEmpty()) { handle->folder = handle->pluginName; }
 	return true;

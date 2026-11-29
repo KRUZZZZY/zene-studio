@@ -30,11 +30,18 @@
 
 #include <QtTest>
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
+#include "ConfigManager.h"
 #include "ControlDeviceSupport.h"
+#include "ControlVocabulary.h"
+#include "Effect.h"
+#include "EffectChain.h"
+#include "Plugin.h"
+#include "PluginFactory.h"
 #include "ControlRegistry.h"
 #include "DevicePicker.h"
 #include "Engine.h"
@@ -59,6 +66,31 @@ QJsonObject listedDevice(const QString& format, const QString& name)
 		}
 	}
 	return QJsonObject();
+}
+
+
+// Cluster 4984: a hosted effect's preset folder comes from its own class / id.
+using Key = Plugin::Descriptor::SubPluginFeatures::Key;
+
+//! The built-in amplifier hosted under a key carrying @a attributes: the key is
+//! what the effect reports, exactly as a VST3 / CLAP / LADSPA host's key is.
+ControlDeviceHandle hostedHandle(EffectChain& chain, const Key::AttributeMap& attributes)
+{
+	const Plugin::Descriptor* descriptor = getPluginFactory()->pluginInfo("amplifier").descriptor;
+	Key key(descriptor, QStringLiteral("hosted"), attributes);
+	Effect* effect = Effect::instantiate(QStringLiteral("amplifier"), &chain, &key);
+	chain.appendEffect(effect);
+	ControlTarget target;
+	target.chain = &chain;
+	ControlDeviceHandle handle;
+	ControlResult error;
+	if (!resolveControlDevice(target, control::effectIdOf(effect), &handle, &error)) { return ControlDeviceHandle(); }
+	return handle;
+}
+
+Key::AttributeMap one(const char* name, const QString& value)
+{
+	return Key::AttributeMap{{QString::fromLatin1(name), value}};
 }
 
 } // namespace
@@ -117,6 +149,73 @@ private slots:
 		const QJsonObject amplifier = listedDevice(QStringLiteral("builtin"), QStringLiteral("amplifier"));
 		QVERIFY(!amplifier.isEmpty());
 		QCOMPARE(amplifier.value(QStringLiteral("vendor")).toString(), QStringLiteral("Zene Studio"));
+	}
+
+
+	//! Two VST3 classes of one host module keep separate preset directories.
+	void vst3ClassesDoNotShareAFolder()
+	{
+		EffectChain chain{nullptr};
+		const ControlDeviceHandle a = hostedHandle(chain, one("class", QStringLiteral("Reverb A")));
+		const ControlDeviceHandle b = hostedHandle(chain, one("class", QStringLiteral("Reverb B")));
+		QVERIFY(a.effect != nullptr && b.effect != nullptr);
+		QVERIFY2(controlUserPresetDir(a) != controlUserPresetDir(b), qPrintable(controlUserPresetDir(a)));
+		QVERIFY2(controlFactoryPresetDir(a) != controlFactoryPresetDir(b), qPrintable(controlFactoryPresetDir(a)));
+		// The same class resolves to the same folder every time.
+		const ControlDeviceHandle again = hostedHandle(chain, one("class", QStringLiteral("Reverb A")));
+		QCOMPARE(controlUserPresetDir(again), controlUserPresetDir(a));
+	}
+
+	//! Two CLAP ids of one host module keep separate preset directories.
+	void clapIdsDoNotShareAFolder()
+	{
+		EffectChain chain{nullptr};
+		const ControlDeviceHandle a = hostedHandle(chain, one("id", QStringLiteral("com.example.a")));
+		const ControlDeviceHandle b = hostedHandle(chain, one("id", QStringLiteral("com.example.b")));
+		QVERIFY(a.effect != nullptr && b.effect != nullptr);
+		QVERIFY2(controlUserPresetDir(a) != controlUserPresetDir(b), qPrintable(controlUserPresetDir(a)));
+	}
+
+	//! A class name that is not a safe directory name stays one directory under
+	//! the presets tree, and two such names stay distinct.
+	void hostileIdentityStaysOneDirectory()
+	{
+		EffectChain chain{nullptr};
+		const ControlDeviceHandle up = hostedHandle(chain, one("class", QStringLiteral("../../evil")));
+		const ControlDeviceHandle dots = hostedHandle(chain, one("class", QStringLiteral("..")));
+		const ControlDeviceHandle slash = hostedHandle(chain, one("class", QStringLiteral("a/b")));
+		const ControlDeviceHandle under = hostedHandle(chain, one("class", QStringLiteral("a_b")));
+		const QString root = QDir::cleanPath(ConfigManager::inst()->userPresetsDir());
+		for (const ControlDeviceHandle* handle : {&up, &dots, &slash, &under})
+		{
+			QVERIFY(handle->effect != nullptr);
+			const QString dir = QDir::cleanPath(controlUserPresetDir(*handle));
+			QCOMPARE(QFileInfo(dir).dir().path(), root);
+		}
+		QVERIFY(controlUserPresetDir(slash) != controlUserPresetDir(under));
+	}
+
+	//! An over-long identity is cut to a usable name and stays distinct.
+	void longIdentityIsBoundedAndDistinct()
+	{
+		EffectChain chain{nullptr};
+		const QString stem(400, QLatin1Char('x'));
+		const ControlDeviceHandle a = hostedHandle(chain, one("class", stem + QLatin1Char('1')));
+		const ControlDeviceHandle b = hostedHandle(chain, one("class", stem + QLatin1Char('2')));
+		QVERIFY(a.effect != nullptr && b.effect != nullptr);
+		QVERIFY(a.folder.size() < 200);
+		QVERIFY(a.folder != b.folder);
+	}
+
+	//! A LADSPA key's folder is its `plugin` label, unchanged, and a key with no
+	//! identity attribute (a built-in) keeps the module's own name.
+	void ladspaAndBuiltinFoldersAreUnchanged()
+	{
+		EffectChain chain{nullptr};
+		const ControlDeviceHandle ladspa = hostedHandle(chain, one("plugin", QStringLiteral("amp_1181")));
+		QCOMPARE(ladspa.folder, QStringLiteral("amp_1181"));
+		const ControlDeviceHandle builtin = hostedHandle(chain, Key::AttributeMap());
+		QCOMPARE(builtin.folder, QStringLiteral("amplifier"));
 	}
 
 	//! A trk-<n> asked of a session with no song is a typed not_found, not a
