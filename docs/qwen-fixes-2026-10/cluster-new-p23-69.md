@@ -194,6 +194,27 @@ Registration: no list change is needed. All three files are fork-NEW and already
   the pre-fix behaviour is the RED run above (`test-4.log`, exit 1) against the unmodified product
   files.
 
+## Completion check
+
+```
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-69 > logs/submit-1.log 2>&1; echo EXIT=$?
+EXIT=0
+```
+
+```
+PRE-SUBMIT CHECK for new-p23-69
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-69.md
+  PASS  tests added or changed - tests/src/core/UndoHonestyStateTest.cpp
+  PASS  gates (feature_check.py)
+...
+RESULT: PASS - submit
+```
+
+Every ASK item it prints is answered in the Self-check section above (the fifth is answered as
+not-applicable: the verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE).
+
 ## Other findings (not fixed here)
 
 * `src/core/TrackContainer.cpp:400-402`: `m_tracks.insert(m_tracks.begin() + indexTo, track)` is
