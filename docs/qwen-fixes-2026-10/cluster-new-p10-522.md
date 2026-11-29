@@ -218,7 +218,7 @@ faulting instruction is a null `this` load (`mov (%rdi),%rax`, `rdi = 0`).
 | gate | command | log | EXIT |
 |---|---|---|---|
 | feature_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 |
-| submit_check (final) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-522` | `submit-check-1.log`, `submit-check-2.log` | 0 and 0, both `RESULT: PASS - submit` |
+| submit_check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-522` | `submit-check-1.log`, `submit-check-2.log`, `submit-check-3.log` | 0, 0 and 0; each ends `RESULT: PASS - submit` |
 
 Table as printed:
 
@@ -268,10 +268,10 @@ the fix commit), and `git status --porcelain` is empty.
 
 ## Self-check
 
-`submit_check.py <worktree> new-p10-522` printed `RESULT: PASS - submit` twice
-(`logs/submit-check-1.log` and `logs/submit-check-2.log`, both `EXIT=0`; the
-second is the run after this section was written) and asked five questions.
-Answers, in the order it asked them:
+`submit_check.py <worktree> new-p10-522` printed `RESULT: PASS - submit` on
+every run made this session (`logs/submit-check-1.log`, `-2.log`, `-3.log`, all
+`EXIT=0`; the later runs are after this section was written) and asked five
+questions. Answers, in the order it asked them:
 
 1. **The regression test fails with the product change reverted and passes with
    it.** Reverted with `git diff -- src/3rdparty/ableton-link/link/include/ableton/link/Beats.hpp > logs/fix.patch && git apply -R logs/fix.patch`
