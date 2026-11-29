@@ -353,7 +353,11 @@ private slots:
 		Song* song = Engine::getSong();
 		Fixture project(song, 200);
 		song->playSong();
-		song->processNextBuffer();  // warm the lazily created state with the full scratch
+		// Playback can start partway through a tick; a single period need not reach the next one.
+		song->getTimeline().setFrameOffset(1.0f);
+		const int warmPeriods = static_cast<int>(std::ceil(Engine::framesPerTick()
+			/ Engine::audioEngine()->framesPerPeriod())) + 1;
+		for (int i = 0; i < warmPeriods; ++i) { song->processNextBuffer(); }
 		project.verifyApplied();    // the warm tick, with room, applies every value
 		project.resetModels();      // a held tick must leave them all here
 		song->resizeAutomationScratchForTest(8);
