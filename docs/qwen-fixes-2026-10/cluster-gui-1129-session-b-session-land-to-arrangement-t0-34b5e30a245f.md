@@ -87,6 +87,9 @@ holds (`src/core/SessionModel.cpp:232-244`).
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
 | GUI harness | `cd logs && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<worktree>/tests python3 logs/gui-drive.py <worktree>/build/zene logs/shots > logs/gui-1.log` | 0 (6/6 checks ok; two screenshots) |
 | Pre-submit check (before the commit) | `python3 .../submit_check.py <worktree> gui-1129-... > logs/submit-1.log` | 1 (expected: no commit, dirty tree, no report yet) |
+| Commit | `git add src/gui/SessionGridView.cpp tests/src/gui/SessionGridViewTest.cpp docs/qwen-fixes-2026-10/cluster-gui-1129-....md && git commit -m "fix(session-view): the empty launcher names Grid... > Grid Size..., not the raw session.set_grid (cluster gui-1129-...)"` `> logs/commit-1.log` | 0 (`ae1fb8b301cacbc00f95d113acd7a02829e2ee88`, 3 files, `git status` empty) |
+| Gates after the commit | same `feature_check.py` `> logs/gates-2.log` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) |
+| Pre-submit check after the commit | same `submit_check.py` `> logs/submit-2.log` | **0**, `RESULT: PASS - submit` (5 PASS; every ASK answered below) |
 
 ## GUI evidence
 
@@ -131,6 +134,11 @@ launcher renders its status line; the empty-state screenshot is a real image (13
 - **Registration and realtime**: no new product file (`src/gui/SessionGridView.cpp` is already
   `tests/fork-sources.txt:2455`, fork-NEW), no header change, nothing on the audio thread, no control command
   added. `feature_check.py`: 8 PASS, exit 0.
+- **Proof manifest**: `~/.config/kads/zene/state/runs/gui-1129-session-b-session-land-to-arrangement-t0-34b5e30a245f.r1/logs/proof.json`
+  names unit `gui-1129-session-b-session-land-to-arrangement-t0-34b5e30a245f`, this worktree, commit
+  `ae1fb8b301cacbc00f95d113acd7a02829e2ee88` (the product code above), the `regression-test` artifact
+  (`tests/src/gui/SessionGridViewTest.cpp`, `red_exit` 8, `green_exit` 0), the empty-launcher `screenshot` with its
+  sha256 and the driver command in its note, and the `code-reference` for the `Command ID:` footer.
 
 ## Other findings
 
