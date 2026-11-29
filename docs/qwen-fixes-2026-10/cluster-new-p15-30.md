@@ -21,7 +21,7 @@ replaced or destroyed while the undo action is still available.
    reuse the same `Song` object: `Song::createNewProject` (`src/core/Song.cpp:1927`, call at
    `:1950`) and `Song::loadProject` (`src/core/Song.cpp:2053`, call at `:2140`) both call
    `clearProject()`. A comment inside it says so: "The Song object survives project replacement"
-   (`src/core/Song.cpp:1775`).
+   (`src/core/Song.cpp:1774`).
 2. **Replacing the project throws away the action.** `Song::clearProject()` ends with
    `Engine::projectJournal()->clearJournal()` (`src/core/Song.cpp:1917`). That function clears
    both stacks, `m_undoCheckPoints` and `m_redoCheckPoints` (`src/core/ProjectJournal.cpp:439-443`).
