@@ -34,9 +34,13 @@
 
 #include <QtTest>
 
+#include <QAction>
+#include <QApplication>
 #include <QFile>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QRegularExpression>
@@ -635,7 +639,55 @@ private slots:
 		centre->close();
 	}
 
+	//! gui-1129: Help > About shows the version/build line - version, platform, machine, Qt and the
+	//! COMPILER version, one long string - inside a dialog that is 504 px wide. A single-line label
+	//! reports its whole text as minimum width (477 px against the 412 px the dialog gives it), so
+	//! the layout was over-constrained and the end of the line was cut off at the right edge with
+	//! nothing to reach it. The line has to fit: on one line, or wrapped into the lines it is given.
+	void theAboutDialogShowsTheWholeVersionAndBuildLine()
+	{
+		QAction* about = nullptr;
+		for (QAction* action : getGUI()->mainWindow()->findChildren<QAction*>())
+		{
+			if (action->property("controlCommand").toString() == QStringLiteral("app.about")) { about = action; }
+		}
+		QVERIFY2(about != nullptr && about->isEnabled(), "Help > About (app.about) is not on the menu");
+		about->trigger();
+		QWidget* shown = aboutWindow();
+		QVERIFY2(shown != nullptr, "app.about showed no About dialog");
+		QLabel* version = shown->findChild<QLabel*>(QStringLiteral("versionLabel"));
+		const QRect have = version->contentsRect();
+		const QFontMetrics metrics(version->font());
+		const int oneLine = metrics.horizontalAdvance(version->text());
+		const QRect needed = version->wordWrap()
+			? metrics.boundingRect(QRect(0, 0, have.width(), 10000), Qt::TextWordWrap, version->text())
+			: QRect(QPoint(0, 0), QSize(oneLine, metrics.height()));
+		QVERIFY2(version->minimumSizeHint().width() <= have.width(),
+			qPrintable(QStringLiteral("the version line cannot shrink to the %1 px the dialog gives it "
+				"(its minimum width is %2 px), so it is cut off at the dialog's right edge")
+				.arg(have.width()).arg(version->minimumSizeHint().width())));
+		QVERIFY2(needed.width() <= have.width() && needed.height() <= have.height(),
+			qPrintable(QStringLiteral("the version line needs %1x%2 but its label is %3x%4: '%5'")
+				.arg(needed.width()).arg(needed.height()).arg(have.width()).arg(have.height())
+				.arg(version->text())));
+		shown->close();
+	}
+
 private:
+	//! The window app.about opened: the visible top-level widget that carries the About tab's
+	//! versionLabel. (AboutDialog has no Q_OBJECT, so findChild<AboutDialog*> cannot name it.)
+	static QWidget* aboutWindow()
+	{
+		for (QWidget* window : QApplication::topLevelWidgets())
+		{
+			if (window->isVisible() && window->findChild<QLabel*>(QStringLiteral("versionLabel")) != nullptr)
+			{
+				return window;
+			}
+		}
+		return nullptr;
+	}
+
 	QTemporaryDir m_dir;
 };
 
