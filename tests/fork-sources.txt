@@ -4287,3 +4287,6 @@ src/core/ControlUndoRefusal.cpp
 include/SelfProcess.h
 src/core/SelfProcess.cpp
 tests/self-exec-config-gate.py
+# 2026-11-29 (Rune engine lane, W1/W6): the `interface` requirement - which commands need the main window (fork-NEW).
+include/ControlInterfaceRequirement.h
+src/core/ControlInterfaceRequirement.cpp

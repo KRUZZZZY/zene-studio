@@ -213,6 +213,7 @@ void registerSettingsSet(ControlRegistry& registry)
 			[cls, attribute, value]() {
 				writeSetting(cls, attribute, value, true);
 			});
+		control::markLastUndoStepSessionOnly();  // a preference, not project state (Rune W6)
 		writeSetting(cls, attribute, value, true);
 
 		QJsonObject result = settingJson(key);
@@ -356,6 +357,7 @@ void registerAudioDeviceSet(ControlRegistry& registry)
 				writeSetting(QStringLiteral("audioengine"), QStringLiteral("audiodev"),
 					device, true);
 			});
+		control::markLastUndoStepSessionOnly();  // a preference, not project state (Rune W6)
 		writeSetting(QStringLiteral("audioengine"), QStringLiteral("audiodev"), device, true);
 
 		QJsonObject result;

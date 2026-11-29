@@ -33,6 +33,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QDomDocument>
 #include <QString>
 
 #include "ControlEdit.h" // ClipRef, resolveMidiClip, clipId
@@ -41,6 +42,7 @@
 #include "ControlReversibility.h" // control::addUndoStep
 #include "Engine.h"
 #include "MidiClip.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 namespace lmms
@@ -276,6 +278,24 @@ MidiClip* resolveGrooveClip(const QJsonObject& args, ClipRef* ref, ControlResult
 	return clip;
 }
 
+
+QString clipContent(MidiClip& clip)
+{
+	// Saved into a document of its own (not a project document), so neither the id nor the revision stamp is
+	// written: the string is the clip's content alone - notes with their timing memory, length, edits.
+	QDomDocument document;
+	QDomElement root = document.createElement(QStringLiteral("clip"));
+	document.appendChild(root);
+	clip.saveState(document, root);
+	return document.toString();
+}
+
+bool withdrawNoOpStep(MidiClip& clip, const QString& before, quint64 step)
+{
+	if (clipContent(clip) != before) { return false; }
+	ProjectJournal* journal = Engine::projectJournal();
+	return journal != nullptr && journal->withdrawTopStep(step);
+}
 
 NoteSnapshot snapshotNotes(const MidiClip& clip)
 {

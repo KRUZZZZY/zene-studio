@@ -149,6 +149,12 @@ struct NoteSnapshot
 };
 
 NoteSnapshot snapshotNotes(const MidiClip& clip);
+//! Rune W4: @a clip's content as one string (its own element, no id or revision): equal before and after an edit
+//! exactly when the edit changed nothing.
+QString clipContent(MidiClip& clip);
+//! Rune W4: takes back the checkpoint @a step an edit of @a clip pushed when the clip's content is still @a before,
+//! so a no-op edit leaves no undo step (as the note commands' no-ops already do). True when it was taken back.
+bool withdrawNoOpStep(MidiClip& clip, const QString& before, quint64 step);
 
 /*! Adds "positions_moved", "velocities_moved" and "notes_moved" to \a out by
  *  comparing the snapshot with the notes as they now are. */

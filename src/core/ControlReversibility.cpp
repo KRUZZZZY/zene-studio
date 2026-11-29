@@ -151,6 +151,11 @@ void addUndoStep(std::function<void()> undo, std::function<void()> redo)
 	journal->addJournalAction(std::move(undo), std::move(redo));
 }
 
+void markLastUndoStepSessionOnly()
+{
+	if (ProjectJournal* journal = Engine::projectJournal()) { journal->markTopStepSessionOnly(); }
+}
+
 void addUndoStep(const QVector<JournallingObject*>& journallingObjects)
 {
 	ProjectJournal* journal = Engine::projectJournal();

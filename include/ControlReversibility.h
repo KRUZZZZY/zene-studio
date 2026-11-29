@@ -485,6 +485,10 @@ LMMS_EXPORT void addUndoStep(std::function<void()> undo,
 //! undo steps for one command, which is the defect this exists to prevent.
 LMMS_EXPORT void addUndoStep(const QVector<JournallingObject*>& journallingObjects);
 
+//! Rune W6: the step just recorded changes no PROJECT state (a preference): its undo and redo leave the project's
+//! modified flag alone (ProjectJournal::markTopStepSessionOnly).
+LMMS_EXPORT void markLastUndoStepSessionOnly();
+
 /*! One undo step for a STRUCTURAL operation - one that creates or destroys the
  *  object rather than changing it - where the inverse is carried by a captured
  *  DOCUMENT (Zene Studio, task #664, feature row 75).

@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T08:53:45Z",
+  "captured_at": "2026-11-29T09:24:39Z",
   "commands": [
     {
       "args_schema": {
@@ -12,7 +12,9 @@
       "group": "app",
       "id": "app.about",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -79,7 +81,8 @@
       "id": "app.help",
       "mutating": false,
       "requires": [
-        "display"
+        "display",
+        "interface"
       ],
       "result_schema": {
         "type": "object"
@@ -98,7 +101,8 @@
       "mutating": false,
       "requires": [
         "display",
-        "human"
+        "human",
+        "interface"
       ],
       "result_schema": {
         "additionalProperties": false,
@@ -174,7 +178,8 @@
       "id": "app.tour",
       "mutating": false,
       "requires": [
-        "display"
+        "display",
+        "interface"
       ],
       "result_schema": {
         "type": "object"
@@ -314,7 +319,9 @@
       "group": "arrangement",
       "id": "arrangement.fit_tracks",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -546,7 +553,9 @@
       "group": "arrangement",
       "id": "arrangement.nudge",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "properties": {
           "changes": {
@@ -668,7 +677,9 @@
       "group": "arrangement",
       "id": "arrangement.scroll",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -725,7 +736,9 @@
       "group": "arrangement",
       "id": "arrangement.set_tool",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -788,7 +801,9 @@
       "group": "arrangement",
       "id": "arrangement.zoom",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -826,7 +841,9 @@
       "group": "arrangement",
       "id": "arrangement.zoom_back",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -864,7 +881,9 @@
       "group": "arrangement",
       "id": "arrangement.zoom_forward",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -902,7 +921,9 @@
       "group": "arrangement",
       "id": "arrangement.zoom_toggle",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -1345,7 +1366,9 @@
       "group": "automation",
       "id": "automation.editor_mode",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -1518,7 +1541,7 @@
         ],
         "type": "object"
       },
-      "description": "Set a parameter's automation mode: off (ignore the curve - the manual value stands and nothing is written), read (follow the curve, never write), touch (write while the control is held, then return to reading), latch (write from the first touch until the transport run ends), or write (overwrite the pass while the transport runs). The mode is runtime state: not persisted and not journalled, so it has no undo. automation.get_state reports each parameter's mode, so the change can be observed and not only issued.",
+      "description": "Set a parameter's automation mode: off (ignore the curve - the manual value stands and nothing is written), read (follow the curve, never write), touch (write while the control is held, then return to reading), latch (write from the first touch until the transport run ends), or write (overwrite the pass while the transport runs). The mode is runtime state: not persisted, but a change is one undo step (an action step that sets the mode back; a request for the mode in force records nothing). automation.get_state reports each parameter's mode, so the change can be observed and not only issued.",
       "group": "automation",
       "id": "automation.mode_set",
       "mutating": true,
@@ -8525,7 +8548,9 @@
       "group": "collab",
       "id": "collab.show_panel",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -15976,15 +16001,23 @@
             "type": "string"
           },
           "high": {
+            "maximum": 18,
+            "minimum": -18,
             "type": "number"
           },
           "low": {
+            "maximum": 18,
+            "minimum": -18,
             "type": "number"
           },
           "mid": {
+            "maximum": 18,
+            "minimum": -18,
             "type": "number"
           },
           "mid_freq": {
+            "maximum": 10000,
+            "minimum": 100,
             "type": "number"
           }
         },
@@ -15993,7 +16026,7 @@
         ],
         "type": "object"
       },
-      "description": "A channel's own three-band EQ, after its inserts: 'low' (a shelf at 100 Hz), 'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. Saved with the project. With only 'channel' it reports it. One undo step.",
+      "description": "A channel's own three-band EQ, after its inserts: 'low' (a shelf at 100 Hz), 'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. A value outside its range is refused (invalid_args), not clamped. Saved with the project. With only 'channel' it reports it. One undo step.",
       "group": "mixer",
       "id": "mixer.channel_eq",
       "mutating": true,
@@ -24225,7 +24258,8 @@
       "id": "plugin.selected_editor_open",
       "mutating": false,
       "requires": [
-        "display"
+        "display",
+        "interface"
       ],
       "result_schema": {
         "additionalProperties": false,
@@ -24268,7 +24302,9 @@
       "group": "plugin",
       "id": "plugin.selected_load",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34427,7 +34463,9 @@
       "group": "shortcuts",
       "id": "shortcuts.export",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34472,7 +34510,9 @@
       "group": "shortcuts",
       "id": "shortcuts.import",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34520,7 +34560,9 @@
       "group": "shortcuts",
       "id": "shortcuts.list",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34561,7 +34603,9 @@
       "group": "shortcuts",
       "id": "shortcuts.preset_apply",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34638,7 +34682,9 @@
       "group": "shortcuts",
       "id": "shortcuts.reset",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34685,7 +34731,9 @@
       "group": "shortcuts",
       "id": "shortcuts.set",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -35402,7 +35450,9 @@
       "group": "task",
       "id": "task.show",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -40409,7 +40459,9 @@
       "group": "video",
       "id": "video.window_show",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41032,7 +41084,9 @@
       "group": "window",
       "id": "window.accessibility_report",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41101,7 +41155,9 @@
       "group": "window",
       "id": "window.ask",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41123,7 +41179,9 @@
       "group": "window",
       "id": "window.attach",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41152,7 +41210,9 @@
       "group": "window",
       "id": "window.attach_all",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41175,7 +41235,9 @@
       "group": "window",
       "id": "window.command_palette",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41210,7 +41272,9 @@
       "group": "window",
       "id": "window.detach",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41239,7 +41303,9 @@
       "group": "window",
       "id": "window.detach_all",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41266,7 +41332,9 @@
       "group": "window",
       "id": "window.focus_panel",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41286,7 +41354,9 @@
       "group": "window",
       "id": "window.fullscreen",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41312,7 +41382,9 @@
       "group": "window",
       "id": "window.get_state",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41362,7 +41434,9 @@
       "group": "window",
       "id": "window.header_get",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41385,7 +41459,9 @@
       "group": "window",
       "id": "window.header_set",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41401,7 +41477,9 @@
       "group": "window",
       "id": "window.input_meters",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41463,7 +41541,9 @@
       "group": "window",
       "id": "window.large_clock",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41485,7 +41565,9 @@
       "group": "window",
       "id": "window.layout_apply",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41533,7 +41615,9 @@
       "group": "window",
       "id": "window.layout_project_apply",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -41572,7 +41656,9 @@
       "group": "window",
       "id": "window.layout_project_save",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41642,7 +41728,9 @@
       "group": "window",
       "id": "window.layout_save",
       "mutating": true,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41677,7 +41765,9 @@
       "group": "window",
       "id": "window.livecode",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41961,7 +42051,9 @@
       "group": "window",
       "id": "window.mixer_zones",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41990,7 +42082,9 @@
       "group": "window",
       "id": "window.modulators",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42113,7 +42207,9 @@
       "group": "window",
       "id": "window.note_editor_set",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42237,7 +42333,9 @@
       "group": "window",
       "id": "window.phase_scope",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42281,7 +42379,9 @@
       "group": "window",
       "id": "window.pin",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42297,7 +42397,9 @@
       "group": "window",
       "id": "window.progression",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42356,7 +42458,9 @@
       "group": "window",
       "id": "window.sample_editor",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42434,7 +42538,9 @@
       "group": "window",
       "id": "window.screenshot",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42473,7 +42579,9 @@
       "group": "window",
       "id": "window.select",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42519,7 +42627,9 @@
       "group": "window",
       "id": "window.set_view",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42545,7 +42655,9 @@
       "group": "window",
       "id": "window.settings",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42568,7 +42680,9 @@
       "group": "window",
       "id": "window.shortcuts",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42594,7 +42708,9 @@
       "group": "window",
       "id": "window.start_hub",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42627,7 +42743,9 @@
       "group": "window",
       "id": "window.stay_on_top",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42663,7 +42781,9 @@
       "group": "window",
       "id": "window.step_grid",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42713,7 +42833,9 @@
       "group": "window",
       "id": "window.tempo_map",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42747,7 +42869,9 @@
       "group": "window",
       "id": "window.tidy",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42788,7 +42912,9 @@
       "group": "window",
       "id": "window.toggle",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42820,7 +42946,9 @@
       "group": "window",
       "id": "window.tool_menu",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42846,7 +42974,9 @@
       "group": "window",
       "id": "window.tuner",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42862,7 +42992,9 @@
       "group": "window",
       "id": "window.undo_history",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42888,7 +43020,9 @@
       "group": "window",
       "id": "window.update_check",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42904,7 +43038,9 @@
       "group": "window",
       "id": "window.update_download_page",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -42920,7 +43056,9 @@
       "group": "window",
       "id": "window.whats_new",
       "mutating": false,
-      "requires": [],
+      "requires": [
+        "interface"
+      ],
       "result_schema": {
         "type": "object"
       }
@@ -43214,13 +43352,13 @@
   "count": 948,
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 37279944,
-    "binary_sha256": "70990e8e60ad5ff1878d48bac91fb237ad80f96fe8f29bfcbb37b587831696bc",
+    "binary_bytes": 37309480,
+    "binary_sha256": "54ed1dfa553ccca705e59ed346f4f3e9393dd488693e0a1f691d79d9ad898f69",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-t66ocxb7/zene.sock",
-    "version": "0.4.0-alpha.8827+bf5421d"
+    "source_socket": "/tmp/zctl-run-s0z_krsr/zene.sock",
+    "version": "0.4.0-alpha.8829+c576011"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

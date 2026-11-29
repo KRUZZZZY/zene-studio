@@ -6285,3 +6285,6 @@ src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W5): adds core/SelfProcess
 tests/CMakeLists.txt	Rune engine gaps (2026-11-29, W5): registers tests/self-exec-config-gate.py (SelfExecConfigGate, SelfExecConfigGateSelfTest).
 src/core/BounceInPlace.cpp	Rune engine gaps (2026-11-29, W5): runCliRender starts its child through startSelfChild(), so it inherits the instance's --config.
 src/core/RenderQueue.cpp	Rune engine gaps (2026-11-29, W5): the render child starts through startSelfChild() (inherits --config).
+src/core/ProjectJournal.cpp	Rune engine gaps (2026-11-29, W6/W4): session-only steps (a preference's undo/redo leaves the project's modified flag alone; merges and-ed) and withdrawTopStep (a no-op edit takes its checkpoint back).
+include/ProjectJournal.h	Rune engine gaps (2026-11-29): CheckPoint::sessionOnly, markTopStepSessionOnly, withdrawTopStep.
+src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, W1/W6): adds core/ControlInterfaceRequirement.cpp (requires: interface).

@@ -308,6 +308,16 @@ ControlResult orderByTracks(const QJsonObject&)
 	return ControlResult::success({{QStringLiteral("moved"), after != before}});
 }
 
+//! Rune W3: a number the schema bounds, so an out-of-range value is refused like the rest of the surface - the EQ
+//! clamped it silently (low 30 became 18).
+QJsonObject rangedNumber(double minimum, double maximum)
+{
+	QJsonObject property = numberProperty();
+	property.insert(QStringLiteral("minimum"), minimum);
+	property.insert(QStringLiteral("maximum"), maximum);
+	return property;
+}
+
 ControlResult channelEq(const QJsonObject& args)
 {
 	ControlResult error;
@@ -507,10 +517,12 @@ void registerMixerToolCommands(ControlRegistry& registry)
 		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("name"), stringProperty()}, {QStringLiteral("amount"), numberProperty()},
 			{QStringLiteral("pre_fader"), booleanProperty()}}, {QStringLiteral("channel")}, true, createReturn);
 	add(registry, "mixer.channel_eq", QStringLiteral("A channel's own three-band EQ, after its inserts: 'low' (a shelf at 100 Hz), "
-		"'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. Saved with "
-		"the project. With only 'channel' it reports it. One undo step."),
-		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("low"), numberProperty()}, {QStringLiteral("mid"), numberProperty()},
-			{QStringLiteral("mid_freq"), numberProperty()}, {QStringLiteral("high"), numberProperty()}}, {QStringLiteral("channel")}, true, channelEq);
+		"'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. A value "
+		"outside its range is refused (invalid_args), not clamped. Saved with the project. With only 'channel' it reports it. "
+		"One undo step."),
+		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("low"), rangedNumber(-18, 18)},
+			{QStringLiteral("mid"), rangedNumber(-18, 18)}, {QStringLiteral("mid_freq"), rangedNumber(100, 10000)},
+			{QStringLiteral("high"), rangedNumber(-18, 18)}}, {QStringLiteral("channel")}, true, channelEq);
 	add(registry, "meter.set_reference", QStringLiteral("The studio's calibration reference: the dBFS that reads 0 on the reference "
 		"scale (-18 by default, 0 VU = -18 dBFS; -30..0). A preference, kept in the config file; meter.get_state reports it "
 		"in 'target'. With no arguments it reports it. One undo step."), {{QStringLiteral("dbfs"), numberProperty()}}, {}, true, meterReference);

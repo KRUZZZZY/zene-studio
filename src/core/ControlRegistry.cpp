@@ -22,6 +22,7 @@
  */
 
 #include "ControlRegistry.h"
+#include "ControlInterfaceRequirement.h"
 #include "ControlDeferred.h"
 #include "ControlResultCheck.h"
 #include "UnattendedRun.h"
@@ -155,6 +156,7 @@ void ControlRegistry::registerCommand(const ControlCommand& command)
 	}
 	ControlCommand declared = command;
 	control::changes::declareOn(&declared);  // Q050-520: `changes` in the result schema of the reporting commands
+	control::declareInterfaceRequirementOn(&declared);  // Rune W1/W6: `requires: ["interface"]`
 	m_commands.insert(command.id, declared);
 }
 
@@ -199,6 +201,12 @@ QString ControlRegistry::checkRequires(const ControlCommand& command) const
 		if (requirement == QLatin1String("human"))
 		{
 			return QStringLiteral("command '%1' requires a human").arg(command.id);
+		}
+		// Rune W1/W6: the main window. Absent in serve mode, where the handler's own refusal said the same, but
+		// only after the call; the declaration lets a client know before.
+		if (requirement == control::InterfaceRequirement && !control::interfaceAvailable())
+		{
+			return QStringLiteral("command '%1' requires an interface: this instance has no main window").arg(command.id);
 		}
 		if (requirement == QLatin1String("display") && !m_displayAvailable)
 		{

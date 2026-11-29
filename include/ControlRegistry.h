@@ -86,7 +86,8 @@ struct ControlCommand
 	QString group;
 	QString verb;
 	QString description;
-	//! subset of {"display","device","human"}; empty means headless-safe (SPEC A13).
+	//! subset of {"display","device","human","interface"}; empty means headless-safe (SPEC A13). "interface": the Qt
+	//! main window (absent in serve mode, `zene --engine`; ControlInterfaceRequirement.h).
 	//! "requires" is a C++20 keyword, so the field is named requiresDecl on the
 	//! C++ side; it is serialised as "requires" on the wire.
 	QStringList requiresDecl;

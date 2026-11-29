@@ -178,6 +178,7 @@ int applyValues(const QJsonObject& values, QStringList* rejected)
 	if (after.empty()) { return 0; }
 	restore(after);
 	addUndoStep([before] { restore(before); }, [after] { restore(after); });
+	markLastUndoStepSessionOnly();  // preferences, not project state (Rune W6)
 	return static_cast<int>(after.size());
 }
 
@@ -244,6 +245,7 @@ void storePresets(const QJsonObject& next)
 	const KeyState after{before.key, QString::fromUtf8(QJsonDocument(next).toJson(QJsonDocument::Compact)), true};
 	restore({after});
 	addUndoStep([before] { restore({before}); }, [after] { restore({after}); });
+	markLastUndoStepSessionOnly();  // preferences, not project state (Rune W6)
 }
 
 ControlResult presetSave(const QJsonObject& args)

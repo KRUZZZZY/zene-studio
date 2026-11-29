@@ -48,8 +48,10 @@
 #include "ControlEdit.h" // ClipRef, resolveMidiClip, clipId, trackIdOf
 #include "ControlGrooveSupport.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "MidiClip.h"
 #include "NoteTransform.h"
+#include "ProjectJournal.h"
 #include "Song.h" // MaxSongLength
 
 namespace lmms
@@ -247,7 +249,9 @@ ControlResult grooveApply(const QJsonObject& args)
 
 	const NoteSnapshot before = snapshotNotes(*clip);
 	const QJsonObject beforeState = grooveClipBefore(ref, *clip);
+	const QString beforeContent = clipContent(*clip);
 	clip->addJournalCheckPoint();
+	const quint64 step = Engine::projectJournal()->topStepSerial();
 	applyGroove(clip->notes(), applied, strength, randomTicks, randomVelocity, seed);
 	// The notes moved, so the clip's own order (position, then key) has to be
 	// restored - the call note.move makes after it moves one note.
@@ -268,6 +272,9 @@ ControlResult grooveApply(const QJsonObject& args)
 	result.insert(QStringLiteral("strength"), static_cast<double>(strength));
 	result.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	addMoveCounts(before, *clip, &result);
+	// Rune W4: a call that changed nothing takes its checkpoint back and claims no inverse - one rule with the note
+	// commands, whose no-ops leave no step.
+	if (withdrawNoOpStep(*clip, beforeContent, step)) { return ControlResult::success(result); }
 	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState, target));
 	return ControlResult::success(result);
 }
@@ -352,7 +359,9 @@ ControlResult grooveQuantize(const QJsonObject& args)
 
 	const NoteSnapshot before = snapshotNotes(*clip);
 	const QJsonObject beforeState = grooveClipBefore(ref, *clip);
+	const QString beforeContent = clipContent(*clip);
 	clip->addJournalCheckPoint();
+	const quint64 step = Engine::projectJournal()->topStepSerial();
 	const NoteVector targets = quantizeTargets(*clip, args);
 	const std::vector<tick_t> steps = quantizeSteps(targets, options);
 	NoteTransform::quantizeNotes(targets, options);
@@ -374,6 +383,9 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	result.insert(QStringLiteral("seed"), static_cast<qint64>(options.seed));
 	result.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	addMoveCounts(before, *clip, &result);
+	// Rune W4: a call that changed nothing takes its checkpoint back and claims no inverse - one rule with the note
+	// commands, whose no-ops leave no step.
+	if (withdrawNoOpStep(*clip, beforeContent, step)) { return ControlResult::success(result); }
 	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState, target));
 	return ControlResult::success(result);
 }

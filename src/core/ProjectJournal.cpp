@@ -233,6 +233,7 @@ void ProjectJournal::undo()
 		redo.snapshotBytes = c.snapshotBytes;
 		redo.loaded = c.loaded;
 		redo.origin = c.originSerial();  // Q050-520: the same change, whichever stack it is on
+		redo.sessionOnly = c.sessionOnly;
 
 		// Objects first: an action may FREE one of them (deleting a MixerChannel
 		// frees its models, deleting a Track frees its clips), and a restore
@@ -254,7 +255,7 @@ void ProjectJournal::undo()
 		if( !did ) { continue; }
 		if( redoable ) { m_redoCheckPoints.push( redo ); }
 		else { m_redoCheckPoints.clear(); }
-		Engine::getSong()->setModified();
+		if( !c.sessionOnly ) { Engine::getSong()->setModified(); }
 		notifyChange( Change::Undo );
 		break;
 	}
@@ -274,6 +275,7 @@ void ProjectJournal::redo()
 		undoState.snapshotBytes = c.snapshotBytes;
 		undoState.loaded = c.loaded;
 		undoState.origin = c.origin;  // Q050-520: set by undo(); the fresh serial below does not change it
+		undoState.sessionOnly = c.sessionOnly;
 
 		bool did = restoreStep( c, &undoState );
 		// Redo replays the recorded operations in push order - the order the command ran them, so a
@@ -307,7 +309,7 @@ void ProjectJournal::redo()
 		m_undoCheckPoints.push( undoState );
 		m_retainedBytes += undoState.bytes;
 		trimUndoStack();
-		Engine::getSong()->setModified();
+		if( !c.sessionOnly ) { Engine::getSong()->setModified(); }
 		notifyChange( Change::Redo );
 		break;
 	}
@@ -323,6 +325,20 @@ QString ProjectJournal::takeRedoDecline()
 	const QString reason = m_redoDecline;
 	m_redoDecline.clear();
 	return reason;
+}
+
+bool ProjectJournal::withdrawTopStep( quint64 serial )
+{
+	const StackChangeNotice stackNotice( this );
+	if( m_undoCheckPoints.isEmpty() || m_undoCheckPoints.top().serial != serial ) { return false; }
+	m_retainedBytes -= m_undoCheckPoints.top().bytes;
+	m_undoCheckPoints.pop();
+	return true;
+}
+
+void ProjectJournal::markTopStepSessionOnly()
+{
+	if( !m_undoCheckPoints.isEmpty() ) { m_undoCheckPoints.top().sessionOnly = true; }
 }
 
 bool ProjectJournal::canUndo() const
@@ -464,6 +480,7 @@ void ProjectJournal::mergeCheckpointsFrom( int depth )
 	// For each OBJECT, the earliest capture wins: that is the state before the
 	// command, and restoring a later capture would undo only part of it.
 	CheckPoint merged;
+	merged.sessionOnly = true;  // and-ed below: session-only only when every merged step is
 	QSet<jo_id_t> seen;
 	// The bytes of the window that are NOT captured object states: the document
 	// a STRUCTURAL step carries in its closure and was charged when it was
@@ -484,6 +501,7 @@ void ProjectJournal::mergeCheckpointsFrom( int depth )
 		}
 		// Every recorded operation is kept, in push order.
 		merged.actions += step.actions;
+		merged.sessionOnly = merged.sessionOnly && step.sessionOnly;
 		carriedDocuments += step.bytes - captured;
 	}
 	if( merged.empty() ) { m_undoCheckPoints.remove( depth, excess ); return; }

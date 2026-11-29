@@ -336,6 +336,7 @@ include/ControlExportPresetSupport.h
 include/ControlGrooveSupport.h
 include/ControlHardwareIoSupport.h
 include/ControlInstrumentCommands.h
+include/ControlInterfaceRequirement.h
 include/ControlLayout.h
 include/ControlMasteringSupport.h
 include/ControlMeterSupport.h
@@ -1972,6 +1973,7 @@ src/core/ControlEventHub.cpp
 src/core/ControlExportPresetSupport.cpp
 src/core/ControlGrooveSupport.cpp
 src/core/ControlHardwareIoSupport.cpp
+src/core/ControlInterfaceRequirement.cpp
 src/core/ControlMasteringSupport.cpp
 src/core/ControlMixerSupport.cpp
 src/core/ControlModulationSupport.cpp

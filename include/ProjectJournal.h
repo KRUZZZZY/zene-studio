@@ -127,6 +127,12 @@ public:
 	//! The reason the last redo was declined, or empty; clears it.
 	QString takeRedoDecline();
 
+	//! Rune W6: marks the newest undo step as session-only (CheckPoint::sessionOnly): its undo and redo do not
+	//! mark the project modified. No-op on an empty stack.
+	void markTopStepSessionOnly();
+	//! Rune W4: takes back the newest step when it is still the one with @a serial and changed nothing (a no-op
+	//! edit that had to checkpoint before it could know). False, and nothing done, otherwise.
+	bool withdrawTopStep( quint64 serial );
 	bool canUndo() const;
 	bool canRedo() const;
 
@@ -473,6 +479,9 @@ private:
 		//! redo carry it with the step (a redo issues a fresh serial), and a merge keeps the earliest.
 		quint64 origin = 0;
 		quint64 originSerial() const { return origin != 0 ? origin : serial; }
+		//! Rune W6: a step that changes no project state (a preference: settings.set, audio.device_set). Its undo
+		//! and redo leave the project's modified flag alone. A merge is session-only only when every part is.
+		bool sessionOnly = false;
 		//! WF-033: the whole project as it was before this step - the state its
 		//! undo returns to - when the policy captured one. Survives undo/redo
 		//! (a step's pre-state does not change by being undone) and merges keep

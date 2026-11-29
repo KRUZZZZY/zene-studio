@@ -126,3 +126,44 @@ the report.
 
 **Tests:** `readback-locks-loops`, `readback-sends`, `readback-points`, `readback-notes`,
 `readback-devices`, `readback-surface` (all red on `f8857491cb`, green after).
+
+## 6. Honest declarations (Rune W1, W2, W3, W4, W6)
+
+- **`requires: ["interface"]`.** A new requirement value beside `display`, `device` and `human`: the Qt
+  main window. Every command whose handler answers `requires` without the main window (the GUI layer's
+  `noInterface()` / `noArranger()` refusals and the two that spell the same message: 67 commands - every
+  `window.*` view command, `app.about`, `app.help`, `shortcuts.*`, `task.show`, the arranger's
+  `set_tool` / `zoom*` / `nudge` / `fit_tracks` / `scroll`, ...) now declares it in
+  `control.commands_list`, and the registry refuses it up front in serve mode with the same message the
+  handler gave (`command '<id>' requires an interface: this instance has no main window`). With a main
+  window nothing changes. The list is one table (`src/core/ControlInterfaceRequirement.cpp`); the
+  `serve-interface` check scans `src/gui` for those refusals and fails on an id missing from it.
+- **Undoing a preference no longer marks the project modified.** `settings.set`, `audio.device_set` and the
+  settings presets record their undo steps as session-only (`ProjectJournal::markTopStepSessionOnly`):
+  their undo and redo leave the project's `modified` flag alone. A merge of steps is session-only only when
+  every merged step is.
+- **`mixer.channel_eq` refuses an out-of-range band** (`invalid_args`, from the schema: low / mid / high
+  -18..18 dB, mid_freq 100..10000 Hz) instead of clamping it silently. Not on the by-design list.
+- **`automation.mode_set` is one undo step.** It emitted `project_changed` but left no step, so a
+  client's history and the engine's disagreed. The mode is still runtime state (not saved); a change is now
+  an action step that sets the mode back (reversibility class `true_inverse`, was `irreversible`), and a
+  request for the mode in force records nothing.
+
+**By design, not changed:**
+- `workflow.run` / `workflow.resume` are `mutating: false`: each step is a registry command that records
+  (and undoes) as itself; the run itself writes nothing. `workflow.record_start` only starts listening
+  (interface state) and `task.cancel` stops a background job (session state, the project is untouched),
+  as their reversibility rows say.
+- `crash.enable` / `crash.disable` leave no journal step on purpose: their inverse is the paired COMMAND
+  (`applies: command`), which `control.undo` dispatches; the reporter's signal dispositions are process
+  state no checkpoint can hold.
+
+**Tests:** `serve-interface`, `settings-undo-clean`, `channel-eq-refuses`, `mode-set-undo` (red on
+`c5760110df`, green after; `serve-interface`'s second half - that the commands answer `requires` - held
+before too: it is the evidence the declaration is right).
+- **A no-op edit is never journalled.** `groove.quantize` / `groove.apply` that change nothing take their
+  checkpoint back (`ProjectJournal::withdrawTopStep`) and claim no inverse, as the note commands' no-ops
+  already did - so a client that counts `control.undo_depth` before and after an edit gets one rule. The
+  checkpoint is pushed before the change is known, so a no-op still empties the redo stack (as any edit
+  does); that is the one remaining difference from a call that never ran. Test: `groove-noop`.
+

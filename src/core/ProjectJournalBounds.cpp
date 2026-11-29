@@ -190,6 +190,7 @@ bool ProjectJournal::coalesceTopStepIntoPrevious()
 	}
 	// Every recorded action is kept, in push order.
 	previous.actions += top.actions;
+	previous.sessionOnly = previous.sessionOnly && top.sessionOnly;
 
 	m_retainedBytes -= top.bytes;
 	++m_coalesced;

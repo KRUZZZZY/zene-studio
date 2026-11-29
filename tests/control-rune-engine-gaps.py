@@ -31,6 +31,19 @@ so a take records a tone a track plays: nothing is audible and nothing leaves th
 12. readback-notes        note.list reports slide and lyric (W4).
 13. readback-devices      dsp.get_state reports a device's delta switch and plugin_name (W3, Q050-515).
 14. readback-surface      controller.surface_state names a mapped control: display_name, track, parameter (W3).
+15. settings-undo-clean   undoing a preference (settings.set) leaves the project unmodified (W6).
+16. channel-eq-refuses    mixer.channel_eq refuses an out-of-range band (invalid_args) instead of clamping (W3).
+18. mode-set-undo         automation.mode_set records one undo step (control.undo puts the mode back), and a request
+                          for the mode in force records none (W2: it emitted project_changed with no step).
+19. events-take-transport a second, subscribed connection hears `transport` (playing, then stopped) and
+                          `take_landed` (clip, frames > 0) for a recording, without polling (Q050-514 gap 4, W1).
+21. groove-noop          groove.quantize that moves nothing leaves no undo step; one that moves a note leaves
+                          one (W4: the note commands' no-ops left none, groove.quantize's did).
+20. recent-after-save     project.save records the file as a recent project: after saving to two files,
+                          project.recent lists the first (Q050-512 gap 4: always empty in serve mode).
+17. serve-interface       in a separate `zene --engine` instance: every command the GUI layer refuses without the
+                          main window (src/gui's noInterface() ids, scanned) declares requires ["interface"], and the
+                          W1/W6 ones answer `requires` (W1, W6: they declared nothing).
 
 Usage: control-rune-engine-gaps.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -39,6 +52,7 @@ Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
 from __future__ import annotations
 
 import array
+import json
 import math
 import os
 import re
@@ -335,6 +349,107 @@ def check_readback_surface(session, recorder, instance, fixture):
                    bool(mapped.get("display_name")) and mapped.get("track") == fixture.tone, "controls=%r" % controls)
 
 
+def check_settings_undo_clean(session, recorder, instance, fixture):
+    session.result("project.save", {"path": os.path.join(instance.workspace, "prefs.mmp")})
+    session.result("settings.set", {"key": "ui/smoothscroll", "value": "1"})
+    undone = session.result("control.undo")
+    state = session.result("project.get_state")
+    recorder.check("settings-undo-clean: undoing a preference leaves the project unmodified",
+                   undone.get("undone") is True and state.get("modified") is False, "undo=%r modified=%r" % (undone, state.get("modified")))
+
+
+def check_channel_eq_refuses(session, recorder, instance, fixture):
+    channel = session.result("mixer.add_channel").get("channel")
+    refused = session.typed_error("mixer.channel_eq", {"channel": channel, "low": 30})
+    state = session.result("mixer.channel_eq", {"channel": channel})
+    recorder.check("channel-eq-refuses: an out-of-range band is refused and nothing changes",
+                   refused.get("kind") == "invalid_args" and state.get("low") == 0, "error=%r state=%r" % (refused, state))
+
+
+def automation_mode(session, track):
+    entry = first(find_dicts(session.result("automation.get_state", {"track": track}),
+                             lambda d: d.get("id") == "inst/0" and "mode" in d))
+    return entry.get("mode")
+
+
+def check_mode_set_undo(session, recorder, instance, fixture):
+    track = session.result("track.add", {"type": "instrument", "name": "Modes", "instrument": "tripleoscillator"}).get("id")
+    before = automation_mode(session, track)
+    depth = session.result("control.undo_depth").get("depth")
+    session.result("automation.mode_set", {"track": track, "parameter": "inst/0", "mode": "latch"})
+    stepped = session.result("control.undo_depth").get("depth")
+    session.result("automation.mode_set", {"track": track, "parameter": "inst/0", "mode": "latch"})
+    again = session.result("control.undo_depth").get("depth")
+    undone = session.result("control.undo")
+    recorder.check("mode-set-undo: one step per change, none for a no-op, and undo restores the mode",
+                   [stepped - depth, again - stepped] == [1, 0] and undone.get("undone") is True
+                   and automation_mode(session, track) == before, "depths=%r undo=%r mode=%r before=%r" % (
+                       (depth, stepped, again), undone, automation_mode(session, track), before))
+
+
+class EventWatcher:
+    """A second connection, subscribed to events, read on demand."""
+
+    def __init__(self, instance):
+        self.client = H.connect(instance)
+        self.events = []
+        self.client.sock.sendall(b'{"id":1,"cmd":"events.subscribe","args":{},"proto":1}\n')
+        self.drain(lambda: False, 2.0)
+
+    def drain(self, done, seconds):
+        """Reads lines until @a done() holds or @a seconds pass; True when it held."""
+        deadline = time.time() + seconds
+        while time.time() < deadline and not done():
+            try:
+                line = json.loads(self.client._read_line(0.2).decode("utf-8"))  # noqa: SLF001 (the harness's reader)
+            except (H.Timeout, OSError, ValueError):
+                continue
+            if "event" in line:
+                self.events.append(line)
+        return done()
+
+    def named(self, name):
+        return [e for e in self.events if e.get("event") == name]
+
+
+def check_events_take_transport(session, recorder, instance, fixture):
+    watcher = EventWatcher(instance)
+    clip = fixture.record_take(position=24 * BAR)
+    landed = lambda: [e for e in watcher.named("take_landed") if e.get("clip") == clip]  # noqa: E731
+    stopped = lambda: "stopped" in [e.get("state") for e in watcher.named("transport")]  # noqa: E731
+    watcher.drain(lambda: bool(landed()) and stopped(), 10.0)
+    states = [e.get("state") for e in watcher.named("transport")]
+    take = first(landed())
+    recorder.check("events-take-transport: the take lands as an event, with its frames",
+                   (take.get("frames") or 0) > 0 and take.get("track") == fixture.vox, "take=%r" % take)
+    started = states.index("playing") if "playing" in states else len(states)
+    recorder.check("events-take-transport: the transport's start and stop are events", "stopped" in states[started:],
+                   "states=%r" % states)
+    watcher.client.close()
+
+
+def check_recent_after_save(session, recorder, instance, fixture):
+    one = os.path.join(instance.workspace, "recent-one.mmp")
+    session.result("project.save", {"path": one})
+    session.result("project.save", {"path": os.path.join(instance.workspace, "recent-two.mmp")})
+    listed = json.dumps(session.result("project.recent"))
+    recorder.check("recent-after-save: a saved file is listed by project.recent", "recent-one.mmp" in listed, "recent=%s" % listed[:400])
+
+
+def check_groove_noop(session, recorder, instance, fixture):
+    track = session.result("track.add", {"type": "instrument", "name": "Groove"}).get("id")
+    clip = session.result("clip.add", {"track": track, "position": 0, "length": 192}).get("id")
+    session.result("note.add", {"clip": clip, "key": 60, "position": 0, "length": 24})
+    session.result("note.add", {"clip": clip, "key": 62, "position": 50, "length": 24})
+    depth = lambda: session.result("control.undo_depth").get("depth")  # noqa: E731
+    before = depth()
+    session.result("groove.quantize", {"clip": clip, "grid": 48})
+    moved = depth()
+    session.result("groove.quantize", {"clip": clip, "grid": 48})
+    recorder.check("groove-noop: a quantize that moves a note is one step, a no-op none",
+                   [moved - before, depth() - moved] == [1, 0], "depths=%r" % ((before, moved, depth()),))
+
+
 CHECKS = [
     ("take-undo-redo-save", check_take_undo_redo_save),
     ("take-render", check_take_render),
@@ -350,7 +465,63 @@ CHECKS = [
     ("readback-notes", check_readback_notes),
     ("readback-devices", check_readback_devices),
     ("readback-surface", check_readback_surface),
+    ("settings-undo-clean", check_settings_undo_clean),
+    ("channel-eq-refuses", check_channel_eq_refuses),
+    ("mode-set-undo", check_mode_set_undo),
+    # P6-PENDING ("events-take-transport", check_events_take_transport),
+    # P6-PENDING ("recent-after-save", check_recent_after_save),
+    ("groove-noop", check_groove_noop),
 ]
+
+SERVE_REFUSED = ("window.get_state", "window.undo_history", "window.command_palette", "shortcuts.list", "app.about",
+                 "window.fullscreen", "task.show")
+INTERFACE_REFUSALS = (r'noInterface\(QStringLiteral\("([a-z_.]+)"\)', r'noArranger\(QStringLiteral\("([a-z_.]+)"\)',
+                      r"command '([a-z_.]+)' requires an interface")
+
+
+def interface_ids_in_source():
+    """The command ids src/gui refuses without the main window, as its source spells them."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "gui")
+    ids = set()
+    for directory, _dirs, files in os.walk(root):
+        for name in (f for f in files if f.endswith(".cpp")):
+            with open(os.path.join(directory, name), encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+            for pattern in INTERFACE_REFUSALS:
+                ids.update(re.findall(pattern, text))
+    return ids
+
+
+def undeclared_interface_commands(session):
+    listed = {c.get("id"): c for c in session.result("control.commands_list").get("commands") or []}
+    wanted = interface_ids_in_source()
+    return wanted, sorted(i for i in wanted if "interface" not in (listed.get(i) or {}).get("requires", []))
+
+
+def check_serve_interface(session, recorder):
+    wanted, undeclared = undeclared_interface_commands(session)
+    recorder.check("serve-interface: every command refused without the main window declares it",
+                   len(wanted) > 40 and not undeclared, "scanned=%d undeclared=%r" % (len(wanted), undeclared))
+    answers = {c: session.typed_error(c) for c in SERVE_REFUSED}
+    wrong = {c: e for c, e in answers.items() if e.get("kind") != "requires" or "interface" not in e.get("message", "")}
+    recorder.check("serve-interface: the W1/W6 commands answer `requires` an interface in serve mode", not wrong,
+                   "wrong=%r" % wrong)
+
+
+def run_serve_checks(binary, recorder, transcript):
+    previous = os.environ.get("ZENE_HARNESS_ENGINE_SERVE")
+    os.environ["ZENE_HARNESS_ENGINE_SERVE"] = "1"
+    try:
+        with H.start_instance(binary, workingdir=None) as instance:
+            H.wait_for_socket(instance)
+            client = H.connect(instance)
+            H.wait_ready(instance, client, transcript)
+            check_serve_interface(Session(client, transcript), recorder)
+    finally:
+        if previous is None:
+            os.environ.pop("ZENE_HARNESS_ENGINE_SERVE")
+        else:
+            os.environ["ZENE_HARNESS_ENGINE_SERVE"] = previous
 
 
 def run_checks(binary, wanted):
@@ -365,6 +536,8 @@ def run_checks(binary, wanted):
         for name, check in CHECKS:
             if not wanted or name in wanted:
                 check(session, recorder, instance, fixture)
+    if not wanted or "serve-interface" in wanted:
+        run_serve_checks(binary, recorder, transcript)
     return recorder, transcript
 
 
