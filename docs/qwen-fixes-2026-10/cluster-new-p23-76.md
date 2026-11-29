@@ -2,133 +2,136 @@ FIXED
 
 # cluster new-p23-76 — a v2 container save no longer leaves the document index enabled
 
-## What was wrong (evidence seen in this session)
+Round 2. The round-1 fix was sent back: its cleanup removed every `<z:index>` from the
+in-memory document except the first, so a document that already carried two lost the
+second. This round reviews the QA correction now on the branch, closes the hole in its
+regression, and re-proves the whole change from the base commit.
 
-The finding named `DataFile::writePayload`. At the start of this session the branch
-(`3f0657056d`) had:
+## The defect (evidence)
+
+At the base commit (`3f0657056d`) the branch had:
 
 - `src/core/DataFile.cpp:883-887` — the v2 container branch set the member and never
-  restored it:
+  restored it: `m_documentIndexEnabled = true;` with no reset.
+- `src/core/DataFile.cpp:831` — `write()` renders a `<z:index>` whenever that member is set,
+  so every later write from the same `DataFile` rendered one.
+- `include/DataFile.h:143-158` — the intended contract: "Off by default, so a DataFile that
+  was not asked writes the bytes it wrote before this existed." The caller owns the request.
+- `src/core/DocumentIndex.cpp:273-300` — `writeDocumentIndex()` INSERTS the element into the
+  document's root, and `src/core/DataFile.cpp:832-835` states that a `QDomElement` is a
+  handle onto the node ("writing through it changes this document"). So the index also
+  outlived the write inside the document.
 
-  ```cpp
-  if (m_containerV2 && extension == "mmpz" && type() == Type::SongProject)
-  {
-      // The container is cut along the <z:index>'s sections, so the index is
-      // switched on for this write whatever the caller's preserved set said.
-      m_documentIndexEnabled = true;          // line 887, never reset
-  ```
+Scope note: `Song::saveProjectFile()` (`src/core/Song.cpp:2531-2539`) builds a fresh
+`DataFile` per save, so two consecutive app saves never shared the flag; the leak is a
+state leak against a documented contract, observable on a `DataFile` that writes again.
 
-- `src/core/DataFile.cpp:831` — `write()` renders a `<z:index>` whenever that member is
-  set, so every later write from the same `DataFile` rendered one.
-- `include/DataFile.h:143-158` — the intended contract: "Off by default, so a DataFile
-  that was not asked writes the bytes it wrote before this existed." The caller owns
-  the request; a write may not grant it permanently.
-- `src/core/DocumentIndex.cpp:273-300` — `writeDocumentIndex()` INSERTS the element into
-  the document's root, and `src/core/DataFile.cpp:832-835` states that a `QDomElement`
-  is a handle onto the node ("writing through it changes this document"). So the index
-  also outlived the write inside the document — a second channel by which the next
-  write carried an index nobody asked for.
+## Round 2: the reviewer's point and the QA correction
 
-Both channels are needed for the finding's own claim ("then save again ... the second
-file carries an index that should be opt-in") to be false: with only the flag restored,
-the element left in the DOM still reached the next file. The RED run below failed at
-that exact assertion, and the intermediate state was observed (see "Path to green").
+The round-1 fix (commit `2a4c498095`, `src/core/DataFile.cpp:865-875` there) recorded only
+the FIRST pre-existing index (`root.firstChildElement( documentIndexNodeName() )`) and
+removed every index element that was not it. A document carrying two pre-existing
+`<z:index>` elements therefore lost the second — a crash-or-data-loss defect in the fix
+itself, which the reviewer measured as
+`ProjectContainerSaveTest::indexedWritePreservesExistingIndexElements` exit 1.
 
-Scope note, stated honestly: `Song::saveProjectFile()` (`src/core/Song.cpp:2531-2539`)
-builds a fresh `DataFile` per save, so two consecutive app saves never shared the flag;
-the leak is observable on a `DataFile` that writes again, which is precisely the object
-the per-object flag belongs to. It is a state leak against a documented contract, not a
-corruption of an existing file.
+The branch now carries the QA correction `39b72c2874` ("qa-fix(new-p23-76): preserve
+existing document indexes"). It records the element the write actually inserted, from
+`writeDocumentIndex()`'s documented insertion point, and removes only that one
+(`src/core/DataFile.cpp:843-853, 866-871`):
 
-## The fix
+```cpp
+if( writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root ) )
+{
+        const QDomElement head = root.firstChildElement( QStringLiteral( "head" ) );
+        insertedIndex = head.isNull() ? root.firstChildElement() : head.nextSiblingElement();
+}
+...
+if( !insertedIndex.isNull() ) { root.removeChild( insertedIndex ); }
+```
 
-- `src/core/DataFile.cpp:906-918` — `writePayload()` scopes the request to the write:
-  `const bool indexWasEnabled = m_documentIndexEnabled; ... write( ts ); m_documentIndexEnabled = indexWasEnabled;`
-  The restore sits immediately after `write()`, so the container writer's own failure
-  path (`return false` after `writeDocumentContainer`) also leaves the flag as it was,
-  and the refused-path branches never touch it at all.
-- `src/core/DataFile.cpp:835-844, 863-875` — `write()` records the index the root carried
-  before it renders and removes what the write inserted once the bytes exist, so the
-  document is the caller's again (and a second write with the index asked for carries
-  exactly one index, not two).
+That identity is exact: `DocumentIndex.cpp:288-300` inserts the new element directly after
+`<head>`, or before `firstChild()` when there is no `<head>`, so
+`head.nextSiblingElement()` (or `root.firstChildElement()`) IS the inserted element, and
+pre-existing index elements survive wherever they sit. I reviewed that path and kept it.
 
-No header change, no new command, no undo/realtime surface touched.
+The regression slot `indexedWritePreservesExistingIndexElements`
+(`tests/src/core/ProjectContainerSaveTestParts1.h:175-195`) creates TWO pre-existing
+`<z:index>` elements and asserts, after a write with the index enabled, that both are still
+children of the root and that the document still holds exactly two. I added one assertion
+(`Parts1.h:191-194`) because the slot as it stood would also pass for a writer that renders
+no index at all: the written bytes must carry three `<z:index` (the two empty pre-existing
+ones render self-closing, plus the one the write inserted), against two left in the
+document. Strengthening only; no assertion was removed.
 
 ## Test matrix
 
 | path | case | covered by |
 | --- | --- | --- |
-| normal | container write then a plain `.mmp` write from the same document: the second file carries no `<z:index>`; the container's own reassembled document does carry one | new slot `aContainerWriteLeavesTheIndexRequestAsItFoundIt` |
-| reconfiguration | caller had set `setDocumentIndexEnabled(true)`: the request is RESTORED, so the plain write carries exactly one index (a fix that merely cleared the flag fails here) | same slot, second half |
-| failure | flag is only touched inside the honoured branch; restore precedes the container-writer error return | existing `aContainerIsRefusedForAPathThatIsNotMmpz`, `theSaveAsChoiceDecidesTheFormat`, `anUppercaseSuffixIsRefusedForV2AndNeverMislabelled` (all PASS) |
+| normal | container write then a plain `.mmp` write from the same document: the second file carries no `<z:index>`; the container's own reassembled document does | `aContainerWriteLeavesTheIndexRequestAsItFoundIt` |
+| reconfiguration | caller had set `setDocumentIndexEnabled(true)`: the request is RESTORED, so the plain write carries exactly one index | same slot, second half |
+| pre-existing state | a document already holding two `<z:index>` elements keeps both after an indexed write; the bytes still carry the index the write rendered | `indexedWritePreservesExistingIndexElements` |
+| failure | the flag is only touched inside the honoured branch; the restore precedes the container-writer error return | `aContainerIsRefusedForAPathThatIsNotMmpz`, `theSaveAsChoiceDecidesTheFormat`, `anUppercaseSuffixIsRefusedForV2AndNeverMislabelled` (PASS in test-6-whole.log) |
 | exhaustion | none in this path — no size or count limit is involved | n/a |
-| audio thread | `DataFile::write`/`writeFile` are save-path functions, never reachable from the render thread; the change adds no allocation, lock, wait, I/O or log to any RT function | code reading; no RT file touched |
-| platforms | `QDomElement` handles and `QDomNode::operator!=` are Qt 5 and Qt 6 API; nothing Qt-6-only or Windows-specific added | `git diff` |
+| audio thread | `DataFile::write`/`writeFile` are save-path functions, never reachable from the render thread; the change adds no allocation, lock, wait, I/O or log to any RT function | no RT file touched (`git diff`) |
+| platforms | `QDomElement` handles, `QDomNode::operator==` are Qt 5 and Qt 6 API; nothing Qt-6-only added | `git diff` |
 
 ## Commands and EXIT codes (all run in this session)
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-76.r1/logs`.
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-76.r2/logs`. Every code
+below is the trailing `EXIT=` line of that log, read back after the run.
 
 ```
-# RED: test built and run with NO product change
-cmake --build build --target ProjectContainerSaveTest -j4          -> EXIT 0   (build-1-red.log)
-cd build/tests && ctest -R '^ProjectContainerSaveTest$' --output-on-failure
-                                                                   -> EXIT 8   (test-1-red.log)
-   24 passed, 1 failed: aContainerWriteLeavesTheIndexRequestAsItFoundIt
-   FAIL! '!plain.contains( "<z:index" )' returned FALSE.
-   Loc: [../../tests/src/core/ProjectContainerSaveTestParts1.h(160)]
+# QA tree with the strengthened slot
+cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  build-1-green.log
+ctest -R '^ProjectContainerSaveTest$' --output-on-failure           -> EXIT 0  test-1-green.log
 
-# GREEN
-cmake --build build --target zene ProjectContainerSaveTest -j4      -> EXIT 0   (build-2-green.log)
-cd build/tests && ctest -R '^ProjectContainerSaveTest$' --output-on-failure
-                                                                   -> EXIT 0   (test-2-green.log)
-cd build/tests && ./ProjectContainerSaveTest <the new slot>         -> EXIT 0   (test-3-slot-green.log, PASS)
+# 4b RED: the whole product change reverted (git diff 3f0657056d -- src/core/DataFile.cpp)
+git diff 3f0657056d -- src/core/DataFile.cpp > logs/fix.patch       -> DIFF_EXIT 0
+git apply -R logs/fix.patch                                         -> APPLY_REVERSE_EXIT 0
+cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  build-2-red.log
+./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt \
+    indexedWritePreservesExistingIndexElements                       -> EXIT 2  test-2-red-slots.log
+   FAIL aContainerWriteLeavesTheIndexRequestAsItFoundIt  Parts1.h(160): '!plain.contains( "<z:index" )'
+   FAIL indexedWritePreservesExistingIndexElements       Parts1.h(190): count 3, expected 2
+git apply logs/fix.patch                                            -> APPLY_EXIT 0
+# (the restored file re-hashes to the saved copy: sha256 6c395f1128…)
 
-# the family
+# 4b GREEN
+cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  build-3-green.log
+./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt \
+    indexedWritePreservesExistingIndexElements                       -> EXIT 0  test-3-green-slots.log
+
+# the reviewer's exact case: the ROUND-1 product code (commit 2a4c498095) only
+cp logs/DataFile.round1.cpp src/core/DataFile.cpp                    (sha256 1a1cb75a1b…)
+cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  build-4-round1.log
+./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt \
+    indexedWritePreservesExistingIndexElements                       -> EXIT 1  test-4-round1-slots.log
+   FAIL indexedWritePreservesExistingIndexElements  Parts1.h(189): 'second.parentNode() == root'
+   (aContainerWriteLeavesTheIndexRequestAsItFoundIt PASSED - the two slots cover different defects)
+cp logs/DataFile.final.cpp src/core/DataFile.cpp                     (sha256 6c395f1128…)
+
+# final restore, whole suite, family
+cmake --build build --target zene ProjectContainerSaveTest -j4      -> EXIT 0  build-5-restore.log
+./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt \
+    indexedWritePreservesExistingIndexElements                       -> EXIT 0  test-5-restore-slots.log
+ctest -R '^ProjectContainerSaveTest$' --output-on-failure           -> EXIT 0  test-6-whole.log
 cmake --build build --target DataFileContainerRecoveryTest DataFileFormatTest \
    DataFileSaveIntegrityTest ProjectContainerTest ProjectContainerEntriesTest \
-   ProjectOpenIntegrityTest DocumentIndexTest -j4                   -> EXIT 0   (build-3-siblings.log)
-cd build/tests && ctest -R '^(DataFileContainerRecoveryTest|DataFileFormatTest|DataFileSaveIntegrityTest|DocumentIndexTest|ProjectContainerSaveTest|ProjectContainerTest|ProjectContainerEntriesTest|ProjectOpenIntegrityTest)$' --output-on-failure
-                                                                   -> EXIT 0   (test-4-family.log, 8/8 passed)
-
-# which hunk is required (measured, flag scoped but the DOM insertion left in place)
-cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0   (build-6-flag-only.log)
-cd build/tests && ./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt
-                                                                   -> EXIT 1   (test-7-flag-only.log, FAIL at Parts1.h(160))
-# fix restored (git diff of the file re-hashes to fix.patch), rebuilt, rerun
-cmake --build build --target zene ProjectContainerSaveTest -j4      -> EXIT 0   (build-7-restore.log)
-cd build/tests && ./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt
-                                                                   -> EXIT 0   (test-8-restore.log, PASS)
+   ProjectOpenIntegrityTest DocumentIndexTest -j4                   -> EXIT 0  build-6-siblings.log
+ctest -R '^(DataFileContainerRecoveryTest|DataFileFormatTest|DataFileSaveIntegrityTest|DocumentIndexTest|ProjectContainerSaveTest|ProjectContainerTest|ProjectContainerEntriesTest|ProjectOpenIntegrityTest)$' --output-on-failure
+                                                                    -> EXIT 0  test-7-family.log (8/8 passed)
 ```
 
-## 4b — the test catches the bug (product hunks reverted, rebuilt, rerun)
-
-```
-git diff -- src/core/DataFile.cpp > .../logs/fix.patch               -> DIFF_EXIT 0
-git apply -R .../logs/fix.patch                                      -> APPLY_REVERSE_EXIT 0
-cmake --build build --target ProjectContainerSaveTest -j4            -> EXIT 0   (build-4-reverse.log)
-cd build/tests && ./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt
-                                                                     -> EXIT 1   (test-5-red-reversed.log)
-   FAIL! '!plain.contains( "<z:index" )' returned FALSE.
-git apply .../logs/fix.patch                                         -> APPLY_EXIT 0
-cmake --build build --target zene ProjectContainerSaveTest -j4       -> EXIT 0   (build-5-reapply.log)
-cd build/tests && ./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt
-                                                                     -> EXIT 0   (test-6-green-reapplied.log, PASS)
-```
-
-Path to green, measured: with the flag scoped in `writePayload()` but the DOM insertion
-left in place, the same slot still FAILED on the same line — the second write emitted the
-`<z:index>` the first write had inserted (`build-6-flag-only.log` EXIT 0,
-`test-7-flag-only.log` EXIT 1). Only after both channels were closed did the slot pass
-(`build-7-restore.log` EXIT 0, `test-8-restore.log` EXIT 0). Both hunks are therefore
-required by the finding's own claim, not padding.
+`git diff -- src/core/DataFile.cpp` is empty on a committed branch, so 4b's patch is the
+product file against the fix base (`3f0657056d`); that is the change under test.
 
 ## Gates
 
 ```
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
-                                                                   -> EXIT 0   (gate-1.log)
-feature-check kads-new-p23-76 (base 3f0657056, 3 changed files)
+                                                                    -> EXIT 0  gate-1.log
+feature-check kads-new-p23-76 (base 3f0657056, 5 changed files)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -140,43 +143,49 @@ feature-check kads-new-p23-76 (base 3f0657056, 3 changed files)
 RESULT: PASS
 ```
 
-`src/core/DataFile.cpp` is upstream-inherited and already registered in
-`tests/upstream-modifications.txt` (the `no-upstream-regression` gate reads that list and
-passed); `include/DataFile.h` was not changed, so no rebuild of headers was needed
-beyond the `zene` target rebuilt above. The two test files are existing fork sources
+`src/core/DataFile.cpp` is upstream-inherited and already listed in
+`tests/upstream-modifications.txt` (`no-upstream-regression` reads that list and passed).
+`include/DataFile.h` was not changed. Both test files are existing fork sources
 (`tests/fork-sources.txt:825-826, 2986`), so no registration line changed.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.**
-  Reverted: `git apply -R logs/fix.patch` (EXIT 0) → rebuild (EXIT 0) →
-  `./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt` → EXIT 1
-  (test-5-red-reversed.log, FAIL! at Parts1.h(160)). Restored: `git apply logs/fix.patch`
-  (EXIT 0) → rebuild (EXIT 0) → same slot → EXIT 0 (test-6-green-reapplied.log, PASS).
-- **Deterministic.** No timing, sleep or race: the test drives one `DataFile` through two
-  `writeFile()` calls in one thread and inspects the bytes it wrote; the document is built
-  from the live `Song` (`buildProjectDocument`), so no clock or schedule is involved.
-- **Cause and completeness.** The cause was the member set in `writePayload()` and the
-  element left by `write()`. Callers checked: `setDocumentIndexEnabled` has one production
-  caller (`src/core/Song.cpp:2682`, from the preserved set) and is unaffected; `write()`'s
-  only index path is the one changed; the container branch is the only place that forced
-  the flag on. Siblings that also render the index (`ProjectContainerEntries`,
-  `DocumentIndexTest`, `DataFileContainerRecoveryTest`) still pass.
-- **No collateral damage.** The bytes written by a caller that asked for an index are
-  unchanged (the index is built, rendered, then removed from the DOM, not from the
-  output); a caller that asked for none writes what it always wrote. Old projects:
+- **The regression test FAILS with the product change reverted and PASSES with it.** With
+  `git diff 3f0657056d -- src/core/DataFile.cpp` reversed (`APPLY_REVERSE_EXIT 0`) and
+  rebuilt: both slots fail, exit 2 (`test-2-red-slots.log`; Parts1.h(160) and Parts1.h(190),
+  the latter reporting 3 index elements against 2). Restored (`APPLY_EXIT 0`), rebuilt:
+  both pass, exit 0 (`test-3-green-slots.log`, `test-5-restore-slots.log`). For the
+  reviewer's specific case, the round-1 product code alone gives exit 1 at Parts1.h(189)
+  (`test-4-round1-slots.log`), the second pre-existing element removed.
+- **Deterministic.** No timing, sleeps or races: the slot builds one document in-process,
+  appends two elements with `createElement`/`appendChild`, performs one synchronous
+  `writeFile()` and inspects the DOM and the bytes. No clock or thread is involved.
+- **Cause and complete.** The cause is the member set in `writePayload()` plus the element
+  `write()` leaves behind. `setDocumentIndexEnabled()` has one production caller
+  (`src/core/Song.cpp:2682`, from the preserved set) and is unaffected; the container branch
+  is the only place that forces the flag on; `write()`'s index path is the only place that
+  inserts one. The QA correction's identity (`head.nextSiblingElement()` /
+  `firstChildElement()` fallback) matches `DocumentIndex.cpp:288-300`'s insertion point, so
+  only the element this write inserted is removed. Siblings that also render or read the
+  index (`ProjectContainerEntries`, `DocumentIndexTest`,
+  `DataFileContainerRecoveryTest`) pass.
+- **No collateral damage.** A caller that asked for an index gets the same bytes as before
+  (the index is built, rendered, then removed from the DOM, not from the output); a caller
+  that asked for none writes what it always wrote; a document that already carried index
+  elements keeps every one of them — which is the correction this round adds. Old projects:
   `DataFileFormatTest`, `DataFileSaveIntegrityTest`, `DataFileContainerRecoveryTest`,
   `DocumentIndexTest`, `ProjectContainerTest`, `ProjectContainerEntriesTest`,
-  `ProjectOpenIntegrityTest`, `ProjectContainerSaveTest` — 8/8 PASS (test-4-family.log).
+  `ProjectOpenIntegrityTest`, `ProjectContainerSaveTest` — 8/8 PASS (`test-7-family.log`).
   No limit or check was added, so no other caller is newly rejected.
-- **ALREADY-FIXED / FALSE-POSITIVE**: not claimed; the branch had the defect
-  (`src/core/DataFile.cpp:887` before this commit, quoted above), and the RED run shows it
-  reaching a file.
+- **ALREADY-FIXED / FALSE-POSITIVE**: not claimed. The base commit had the defect
+  (`src/core/DataFile.cpp:883-887`, quoted above) and the RED run shows it reaching a file.
 
 ## Other findings (not fixed here)
 
-- A `DataFile` whose document ALREADY carries a `<z:index>` (only reachable for a document
-  reassembled from a container) still gets a second index element when a write asks for
-  one, because `writeDocumentIndex()` does not replace an existing element. Pre-existing,
-  unreachable from the save path (`Song::buildProjectDocument` builds a fresh document),
-  and outside this finding.
+- A document that already carries a `<z:index>` still gets an additional one in the BYTES
+  when a write asks for an index (`writeDocumentIndex()` inserts unconditionally; the QA
+  slot's 3-versus-2 assertion makes this visible). Pre-existing, unreachable from the save
+  path (`Song::buildProjectDocument` builds a fresh document), and outside this finding.
+- The two untracked `Testing/Temporary` files the reviewer saw are not reported by this
+  branch: `git status --short` was empty at the start of this round, and no untracked file
+  was touched or added by it.

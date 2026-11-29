@@ -834,12 +834,12 @@ void DataFile::write( QTextStream & _strm )
 	// changes this document.
 	QDomElement root = documentElement();
 	// The index a write renders belongs to the BYTES it produces, not to the
-	// document: writeDocumentIndex() inserts the element into the root, so what
-	// the inserted element is recorded here and removed once the bytes exist
-	// (below). A write leaves the index elements it was handed as it
-	// found it - otherwise the next write from the same DataFile carries this
-	// one's index whether or not its caller asked for one, and a second copy
-	// beside it when it did.
+	// document: writeDocumentIndex() inserts the element into the root, so the
+	// inserted element is recorded here and removed once the bytes exist
+	// (below). A write leaves the index elements it was handed as it found it -
+	// otherwise the next write from the same DataFile carries this one's index
+	// whether or not its caller asked for one, and a second copy beside it when
+	// it did.
 	QDomElement insertedIndex;
 	if( m_documentIndexEnabled )
 	{

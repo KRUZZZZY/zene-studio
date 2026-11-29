@@ -188,6 +188,10 @@ void ProjectContainerSaveTest::indexedWritePreservesExistingIndexElements() {
 	QVERIFY( first.parentNode() == root );
 	QVERIFY( second.parentNode() == root );
 	QCOMPARE( root.elementsByTagName( QStringLiteral( "z:index" ) ).count(), 2 );
+	// ...and the write really did insert one: three `<z:index` in the bytes (the
+	// two empty ones render self-closing) against two left in the document.
+	// Without this the slot would also pass for a writer that renders no index.
+	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ).count( "<z:index" ), 3 );
 }
 void ProjectContainerSaveTest::theGlobalSettingMakesBareSavesContainersForMmpzOnly() {
 	QTemporaryDir dir;
