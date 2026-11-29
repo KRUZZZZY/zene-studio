@@ -82,8 +82,9 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-draw-notes-i
 | Reference measurement | the `python3` block in §2, run in `WT` | **0** — `max=4.811051 … samples_over_full_scale=10876` |
 | Gates, with the report in the tree | `python3 …/feature_check.py WT > LOGS/gate-2-final.log 2>&1; echo EXIT=$? >> LOGS/gate-2-final.log` | **0** — `RESULT: PASS` (`gate-2-final.log`) |
 
-Product code changed by this cluster: **none**. `git diff <base>..HEAD -- src include plugins tests` is the
-report file only (`docs/…`), so there is no red/green pair to show: a FALSE-POSITIVE has no fix to revert.
+Product code changed by this cluster: **none**. `git diff --stat <base>..HEAD` lists this report
+(`docs/…`) and nothing else; restricted to `-- src include plugins tests` the diff is empty. There is
+therefore no red/green pair to show: a FALSE-POSITIVE has no fix to revert.
 
 What I did **not** do: I did not re-run the UX sweep or the Piano Roll scenario, and I could not decode the
 perf sample that produced 0.812 → 1.095 from `perf.jsonl` (its lines carry no peak field). The mechanism is
