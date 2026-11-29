@@ -20,12 +20,12 @@ the bottom region, so its detach control never reaches `SubWindow`. The mixer's 
 | Claim | Where |
 | --- | --- |
 | The Mixer's home is the bottom region | `src/gui/shell/ShellLayout.cpp:78` `{"mixer", tr("Mixer"), ShellRegion::Bottom, "Alt+M"}` |
-| The panel's Pop out / Dock button dispatches `window.detach` | `src/gui/shell/ShellFloating.cpp:437` `connect(button, ... dispatchFloat(id, !isDetached(id)))` |
+| The panel's Pop out / Dock button dispatches `window.detach` | `src/gui/shell/ShellFloating.cpp:439` `connect(button, ... dispatchFloat(id, !isDetached(id)))` |
 | View > Float or Dock Panel does the same | `src/gui/shell/ShellFloating.cpp:207-213` (`m_floatAction`) |
 | `window.detach {panel}` goes to `detachPanel` | `src/gui/ControlCommandsLayouts.cpp:222` (`detachTo`) |
 | A tear-off drop goes to `detachPanel` through the same function | `src/gui/shell/ShellTearOff.cpp:337-340` (`setNextFloatGeometry` + `dispatchFloat`) |
-| A saved layout's floating panel goes to `detachPanel` | `src/gui/shell/ShellFloating.cpp:412-427` (`floatOne`) |
-| The pop-out opened exactly at the docked place, at `floatSize` (480x320 at the smallest, 1200x800 at the largest) | `src/gui/shell/ShellFloating.cpp:194-196`, and the unfitted line it replaced (`:260` at base, `:273` now) |
+| A saved layout's floating panel goes to `detachPanel` | `src/gui/shell/ShellFloating.cpp:414-430` (`floatOne`) |
+| The pop-out opened exactly at the docked place, at `floatSize` (480x320 at the smallest, 1200x800 at the largest) | `src/gui/shell/ShellFloating.cpp:194-196`, and the unfitted line it replaced (`:260` at base; the fit is `:270-275` now) |
 | The bottom band is 300 px, the Mixer's own window needs 446 px | `include/DesignTokens.h:127` `bottomHeight = 300`; measured: `probe-1` below and `docs/qwen-fixes-2026-10/cluster-gui-1114-tab-mixer-mute-master.md:41` (474 px for the whole bottom host) |
 
 `SubWindow::detach` is unchanged: the finding's cited line is a different window model, and changing it is not
@@ -294,7 +294,7 @@ Round 2 captured, from the same binary:
   `Shell::detachPanel` (the panel button, View > Float or Dock Panel, `window.detach`, a tear-off drop, a restored
   layout); all five now get the fitted geometry, and the two that pass their own rectangle (`m_nextFloatGeometry`)
   are fitted from that rectangle. The rest of the floating machinery is already consistent or deliberately
-  different: `moveFloatingToScreen` (`ShellFloating.cpp:315-325`) and the layout restore (`floatOne`, `:421`) use
+  different: `moveFloatingToScreen` (`ShellFloating.cpp:317`) and the layout restore (`floatOne`, `:414`) use
   `fitInto`/`clampToVisibleArea`, which only guarantees a 48 px grabbable sliver - after this change `floatOne`
   passes its place through the full fit as well, so a restored floating panel can no longer hang off the screen
   either. `MainWindow::clampToVisibleArea` and `toolwindows::fitted` were not modified.
@@ -303,7 +303,13 @@ Round 2 captured, from the same binary:
   whose saved rectangle hangs off the screen is now moved in instead of staying half off it (the same defect, the
   same rule); no test asserts the old placement, and `ShellTest`/`ShellHomesTest` (the layout save/restore family)
   pass. The `World` size parameter defaults to 1600x1000, so the other 30 shell slots run in exactly the fixture they
-  ran in before.
+  ran in before. Round 2 touches the same load path once more and adds no limit: `floatOne`
+  (`src/gui/shell/ShellFloating.cpp:414-430`) resolves the saved screen *by name* with `screenNamed` and pre-fits
+  the saved rectangle into that screen before handing it to `detachPanel`, so a layout saved with a floating panel
+  on a second monitor restores it onto that monitor, and the centre `detachPanel` resolves from the fitted
+  rectangle is the same screen. A layout with an empty or absent `floating` list (`floatingSnapshot` only writes an
+  entry for a panel that really has a floating window) takes the unchanged route. `tests/CMakeLists.txt` gains one
+  target and `tests/all-sources.txt`/`tests/fork-sources.txt` one line each; no existing entry moved.
 - **Undo, commands, realtime.** No command was added or changed, so no reversibility class changed and the
   `ControlCommandsSnapshot` canary is untouched; undo is not involved (interface state, nothing journalled - the
   shell persists the layout in `ui/shell.*` as before). `detachPanel` allocates a widget and calls `setGeometry` on
@@ -321,7 +327,7 @@ Round 2 captured, from the same binary:
 - **The ALREADY-FIXED / FALSE-POSITIVE item does not apply**: the verdict is FIXED and product code changed. The
   file:line evidence that decides *where* the defect is (the shell's `detachPanel`, not `SubWindow::detach`) is the
   table in "Verdict", and it is backed by the measured floating rectangles in the two probe logs.
-- **The completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $PWD gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f > LOG/submit-1.log 2>&1` reports `RESULT: PASS - submit` (unpiped EXIT 0: commits on the branch, working tree clean, the report, tests added, gates). The proof manifest is `LOG/proof.json` (`unit`, `worktree`, `commit`, `claim`, and the regression-test, screenshot, log and code-reference artifacts with their sha256), written after the last commit.
+- **The completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $PWD gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f > LOG2/submit-1.log 2>&1` reports `RESULT: PASS - submit` (unpiped EXIT 0: commits on the branch, working tree clean, the report, tests added, the new test registered in `tests/CMakeLists.txt`, gates). The proof manifest is `LOG2/proof.json` (`unit`, `worktree`, `commit`, `claim`, and the two regression-test artifacts, three screenshots, the code reference and two logs with their sha256), written after the last commit.
 
 ## Other findings
 
