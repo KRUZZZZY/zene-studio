@@ -48,6 +48,7 @@
 #include <QFile>
 #include <QImage>
 #include <QMenu>
+#include <QPainter>
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -64,8 +65,13 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "MainWindow.h"
+#include "SampleBuffer.h"
+#include "SampleClip.h"
+#include "SampleClipView.h"
+#include "SampleTrack.h"
 #include "Song.h"
 #include "SongEditor.h"
+#include "TimePos.h"
 #include "Track.h"
 #include "TrackGrip.h"
 #include "TrackOperationsWidget.h"
@@ -167,6 +173,66 @@ QString describe(const ContrastReading& reading)
 QRect gripIn(TrackView* view, TrackGrip* grip)
 {
 	return QRect(grip->mapTo(view, QPoint(0, 0)), grip->size());
+}
+
+//! A widget painted into an image of its own size: what a person sees, without a screen.
+QImage renderWidget(QWidget* widget)
+{
+	QCoreApplication::processEvents();
+	QImage image(widget->size(), QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	widget->render(&painter);
+	return image;
+}
+
+//! The clip body a waveform is drawn on, the ink it reached, and their WCAG contrast.
+struct WaveformInk
+{
+	QColor ink;
+	QColor body;
+	qreal contrast = 0.0;
+	int top = -1;  //!< the band's first row, or -1 when no solid run reaches the clip's centre
+};
+
+/*! The waveform's drawn ink against the clip body, in the column at @a column of a rendered clip view.
+ *  The band is the solid vertical run a symmetric signal draws through the clip's centre and the body is
+ *  the fill around it (surfaceUnder: the fill, not the border or the stroke's antialiased fringe). A 1-px
+ *  stroke is antialiased over the one or two columns it straddles, so the ink is the most-inked pixel of
+ *  the three columns it can touch: the ink a person sees drawn, not the pen's nominal value. */
+WaveformInk waveformInk(const QImage& clip, int column)
+{
+	WaveformInk out;
+	const int centre = clip.height() / 2;
+	const QRgb band = clip.pixel(column, centre);
+	int bottom = centre;
+	while (bottom + 1 < clip.height() && clip.pixel(column, bottom + 1) == band) { ++bottom; }
+	out.top = centre;
+	while (out.top > 0 && clip.pixel(column, out.top - 1) == band) { --out.top; }
+	if (out.top == 0 || bottom <= centre) { return out; }
+	const int border = ClipView::BORDER_WIDTH;
+	out.body = surfaceUnder(clip, QRect(QPoint(border, border),
+		QPoint(clip.width() - 1 - border, clip.height() - 1 - border)));
+	for (int x = std::max(0, column - 1); x <= std::min(clip.width() - 1, column + 1); ++x)
+	{
+		for (int y = out.top; y <= bottom; ++y)
+		{
+			const QColor pixel = clip.pixelColor(x, y);
+			const qreal ratio = a11y::contrastRatio(pixel, out.body);
+			if (ratio > out.contrast)
+			{
+				out.contrast = ratio;
+				out.ink = pixel;
+			}
+		}
+	}
+	return out;
+}
+
+QString describeInk(const WaveformInk& ink)
+{
+	return QStringLiteral("waveform %1 on body %2 = %3:1 (band from row %4)")
+		.arg(ink.ink.name(), ink.body.name()).arg(ink.contrast, 0, 'f', 2).arg(ink.top);
 }
 
 } // namespace
@@ -293,6 +359,51 @@ private slots:
 		QCOMPARE(grip->cursor().shape(), Qt::OpenHandCursor);
 		const QImage again = renderRow(view);
 		QCOMPARE(again, released);
+	}
+
+	/*! GUI SWEEP FAILURE (050/m0-train-56): a sample clip's waveform was barely there, and it vanished
+	 *  once the clip was selected - the state a freshly dropped clip is in. The waveform is the clip's
+	 *  CONTENT, drawn as a 1-px stroke on the clip body, so the DRAWN stroke is held to the same
+	 *  WCAG 1.4.11 non-text minimum as the grip (3:1) on the body it is drawn on, in both states.
+	 *  Measured on this clip before the fix: 3.07:1 unselected, 2.19:1 selected (the theme's translucent
+	 *  near-black ink, darkened again with the body); after it: 4.30:1 and 3.36:1. */
+	void theSelectedSampleClipsWaveformIsLegible()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->setAutoResize(false);
+		clip->changeLength(TimePos(DefaultTicksPerBar));
+		// A quiet symmetric signal over the whole bar: every column draws a thin band through the clip's
+		// centre, clear of the dotted gain line above it, so the band holds the waveform and nothing else.
+		const auto rate = Engine::audioEngine()->outputSampleRate();
+		std::vector<SampleFrame> frames(static_cast<std::size_t>(DefaultTicksPerBar) * Engine::framesPerTick(rate));
+		for (std::size_t i = 0; i < frames.size(); ++i)
+		{
+			const sample_t value = i % 2 == 0 ? 0.25f : -0.25f;
+			frames[i] = SampleFrame(value, value);
+		}
+		clip->setSampleBuffer(std::make_shared<SampleBuffer>(frames.data(), frames.size(), static_cast<int>(rate)));
+		QCoreApplication::processEvents();
+		SampleClipView* view = nullptr;
+		for (SampleClipView* candidate : getGUI()->songEditor()->m_editor->findChildren<SampleClipView*>())
+		{
+			if (candidate->getClip() == clip) { view = candidate; }
+		}
+		QVERIFY2(view != nullptr, "the clip has no view in the arranger");
+		const int column = ClipView::BORDER_WIDTH + 1 + view->width() / 2;
+
+		const QImage plain = renderWidget(view);
+		const WaveformInk unselected = waveformInk(plain, column);
+		view->setSelected(true);
+		QVERIFY(view->isSelected());
+		const WaveformInk selected = waveformInk(renderWidget(view), column);
+		const QString measured = describeInk(unselected) + QStringLiteral("  /  selected: ") + describeInk(selected);
+		qInfo().noquote() << QStringLiteral("SAMPLE CLIP WAVEFORM CONTRAST: %1").arg(measured);
+		QVERIFY2(unselected.top > 0 && selected.top > 0, qPrintable(measured));
+		QVERIFY2(a11y::meetsComponentContrast(unselected.ink, unselected.body), qPrintable(measured));
+		QVERIFY2(a11y::meetsComponentContrast(selected.ink, selected.body), qPrintable(measured));
 	}
 
 private:
