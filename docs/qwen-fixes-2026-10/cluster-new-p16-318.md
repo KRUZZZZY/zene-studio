@@ -21,9 +21,10 @@ element being refused.
 * `src/core/ControlCommandsChordEdit.cpp:207-211` - the sibling path into the same enum,
   `chord.follow_set`, already applies the rule the fix adopts: an ABSENT `mode` keeps the
   default (`Chord`), a PRESENT one that does not resolve is refused (`InvalidArgs`).
-* `src/core/ChordTrack.cpp:451-455` before the fix - the loader already SKIPPED a
-  `<follow>` whose `track` number does not parse rather than defaulting it to 0, so
-  skipping an unreadable value is the local rule, not a new one.
+* `src/core/ChordTrack.cpp:450-455` in `HEAD~1` (the finding's historical `:448` for the
+  default above it) - the loader already SKIPPED a `<follow>` whose `track` number does not
+  parse rather than defaulting it to 0, so skipping an unreadable value is the local rule,
+  not a new one.
 
 ## Cause and fix
 
@@ -46,7 +47,7 @@ Callers and siblings checked, all consistent:
   `chord.follow_set` (`src/core/ControlCommandsChordEdit.cpp:208`, already refuses an
   unknown present mode - unchanged) and `ChordTrackTest`. No other code reads a `mode`
   attribute (`kFollowMode` appears only in `src/core/ChordTrack.cpp`).
-* Writers unchanged: `toElement()`/`saveSettings()`/`toXml()` (`src/core/ChordTrack.cpp:345-360`)
+* Writers unchanged: `toElement()`/`saveSettings()`/`toXml()` (`src/core/ChordTrack.cpp:347-353`)
   still emit `off`/`chord`/`scale` only, so every saved project round-trips as before.
 * `ChordTrack::followedKey()` and `include/ChordFollow.h` (the audio-thread read) are not
   touched; `setFollow()` and the `MaxFollowers` bound are not touched.
