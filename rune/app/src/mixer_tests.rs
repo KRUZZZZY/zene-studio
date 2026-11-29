@@ -52,14 +52,27 @@ mod unix {
         nodes(r).into_iter().find(|n| n["key"] == key).unwrap_or_else(|| panic!("no node {key}"))
     }
 
+    /// Focus a text field, select all with the platform's primary modifier (Cmd on macOS, Ctrl
+    /// elsewhere: `Rig::ctrl`), type `text` and press Enter. A Ctrl+Cmd chord is not the edit
+    /// command on macOS (Rune passes it on as an app chord), so the field kept its old value and
+    /// Enter re-applied -2.0 (hosted macOS run on fbd56c8e52; reproduced on Linux by adding the logo
+    /// key, which is the same "primary plus another modifier" case there). The field is checked
+    /// before Enter, so a select-all that does not happen fails here, by name.
     fn type_into(r: &mut Rig, key: &str, text: &str) {
         let k = key.to_string();
         r.rt.update(move |_, tx| tx.focus(k, true));
         r.frames(1);
-        r.key(Key::Command('a'), Mods { ctrl: true, cmd: true, ..Mods::default() });
+        r.ctrl('a', false);
         for ch in text.chars() {
             r.rt.key(rune::KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
         }
+        r.frames(1);
+        let typed = match key {
+            "volume-entry" => r.rt.state.vol_edit.text.clone(),
+            "pan-entry" => r.rt.state.pan_edit.text.clone(),
+            _ => text.to_string(),
+        };
+        assert_eq!(typed, text, "{key} holds only the typed text (select-all replaced the old value)");
         r.key(Key::Enter, Mods::default());
     }
 
