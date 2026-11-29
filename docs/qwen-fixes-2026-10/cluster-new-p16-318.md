@@ -115,6 +115,43 @@ checked with `cmp`). `build-4-4b-red.log` shows `core/ChordTrack.cpp.o` recompil
 `lmmsobjs` in the reverted state, and `ChordTrackTest` links `lmmsobjs`, so the RED run really
 ran the unfixed code.
 
+## Round 2 (send-back: the proof manifest's hash)
+
+The product code, the test and this report are unchanged in behaviour: round 2 re-ran the whole
+RED/GREEN proof on top of commit `0758593226` and rewrote the proof manifest in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-318.r2/logs/proof.json`.
+
+Cause of the send-back: the round-1 manifest's log artifact for `test-2-green.log` carried the
+sha256 `...d23ee009` while the file hashes to
+`21d4601211e027ae255feca406cb0945a704c12039eed72f2fbdcd75323ee009` (five characters of the hex
+were dropped when the value was typed by hand). Every hash in the round-2 manifest was produced
+by `sha256sum` from the file itself, not retyped, and only artifacts that exist are listed.
+
+Round-2 commands, all logged in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-318.r2/logs`
+(the fix is now committed, so `fix.patch` is generated from the commit that introduced it):
+
+| step | command | exit | log |
+|---|---|---|---|
+| 4b patch generated | `git diff 0758593226^ 0758593226 -- src/core/ChordTrack.cpp > $LOGS/fix.patch` | 0 | `fix.patch` |
+| 4b revert-apply check | `git apply -R --check $LOGS/fix.patch` | 0 | - |
+| 4b product change reverted | `git apply -R $LOGS/fix.patch` (`git diff --stat`: 8 insertions, 22 deletions) | 0 | - |
+| 4b RED build | `cmake --build build --target zene ChordTrackTest --parallel 4` | 0 | `build-1-red.log` |
+| 4b RED run, fix reverted | `cd build/tests && ctest -R '^ChordTrackTest$' --output-on-failure` | **8** (1/1 failed) | `test-1-red.log` |
+| 4b patch restored | `git apply $LOGS/fix.patch` (`git status --short`: empty) | 0 | - |
+| 4b GREEN build | `cmake --build build --target zene ChordTrackTest --parallel 4` | 0 | `build-2-green.log` |
+| 4b GREEN run | `cd build/tests && ctest -R '^ChordTrackTest$' --output-on-failure` | **0** (1/1 passed) | `test-2-green.log` |
+| affected family | `cd build/tests && ctest -R '^(ChordTrackTest\|ChordDetectTest\|ChordProgressionTest\|ControlChordCommandsTest\|ControlChordWriteTest)$' --output-on-failure` | **0** (5/5 passed) | `test-3-family.log` |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (8/8 rows PASS) | `feature-1.log` |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-318` | **0** (RESULT: PASS) | `submit-1.log` |
+
+Round-2 RED assertion, identical to round 1:
+
+```
+FAIL!  : ChordTrackTest::unknownFollowerModesAreSkipped() 'track.followers().empty()' returned FALSE. (an unknown follower mode became the default and made the track follow)
+   Loc: [../../tests/src/core/ChordTrackTest.cpp(408)]
+Totals: 18 passed, 1 failed, 0 skipped, 0 blacklisted, 516ms
+```
+
 ## Self-check
 
 * **The regression test FAILS with the product change reverted and PASSES with it.**
