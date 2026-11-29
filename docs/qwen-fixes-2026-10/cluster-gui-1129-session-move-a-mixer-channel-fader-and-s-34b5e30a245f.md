@@ -65,6 +65,11 @@ test): `logs/fader-drag-readout.png`.
 * Registration: `src/gui/widgets/SimpleTextFloat.cpp`, `include/SimpleTextFloat.h` and `tests/src/gui/KnobKeyboardTest.cpp` already have entries in `tests/upstream-modifications.txt`; no new product file; `feature_check.py` fork-sources / no-upstream-regression PASS.
 * New functions: `followWindowOfSource` has 4 branches (CCN under 10, complexity gate PASS); the test slots and helpers are small (complexity gate PASS).
 * No skips (`QSKIP`/`QEXPECT_FAIL`) added.
+* ASK 1 (red/green): with the product change reverted `KnobKeyboardTest` exits 8 (`red2-test.log`: both new slots FAIL, 39 passed 2 failed); with it applied exits 0 (`green2-test.log`, direct run 41 passed 0 failed). Initial RED before any fix: exit 8 (`red-test-1.log`).
+* ASK 2 (deterministic): no timers, sleeps or timeouts; events are injected synchronously with `QTest::mousePress/mouseMove/mouseRelease` and the assertions read `QWindow::transientParent()`, the float's label text and `isVisible()` right after each call (no `showWithDelay`, whose timers are not used). Offscreen platform, no wall clock.
+* ASK 3 (complete): every caller of `SimpleTextFloat::show()` goes through the one changed function (`Fader.cpp:135,205,263`, `SimpleTextFloat::showTimer`, `PianoRoll.cpp:479`, `FloatModelEditorBase`, `Draggable`, `VstPlugin.cpp:879`); only a widget source triggers the new behaviour, others are unchanged. `hide()` is unchanged (it still clears the source).
+* ASK 4 (collateral): no save/load, model, command or core code touched; the main-window case keeps the same transient parent; no limit or check added.
+* ASK 5: not applicable, verdict is FIXED.
 
 Delegation: Haiku ran the RED build+test, the GREEN build+test and the 4b revert/rebuild/reapply sequence (three starts); I read the logs and checked the failing assertions and exit codes myself.
 
