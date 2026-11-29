@@ -287,6 +287,13 @@ fn real_engine_generic_edits_tasks_history_and_workflows() {
     r.sc(SurfaceCmd::WfRemove("w1-broken".into()));
     r.sc(SurfaceCmd::WfConfirm(true));
     r.until("removed", |r| r.call("workflow.list", json!({}))["workflows"].as_array().unwrap().iter().all(|w| w["name"] != "w1-broken"));
+    // CPU diagnostics: the engine's mixer.cpu_load, read while the panel shows.
+    r.sc(SurfaceCmd::Show(DockTab::Cpu));
+    r.until("the CPU load", |r| r.read(ReadKind::CpuLoad)["engine_percent"].is_number());
+    r.settle();
+    let line = r.rt.elements().into_iter().find(|e| e.key.as_deref() == Some("cpu-line")).and_then(|e| e.text).unwrap_or_default();
+    assert!(line.starts_with("Engine ") && line.contains("late periods"), "{line}");
+    m["cpu_line"] = json!(line);
     m["requests_on_commands_connection"] = json!(r.link().surface.requests);
     std::fs::write(r.ev.join("shell.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
 }

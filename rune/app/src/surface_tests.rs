@@ -293,6 +293,18 @@ mod unix {
         assert_eq!(r.fe.tasks(), vec![(id, "cancelled".to_string())]);
         r.settle();
         assert!(r.rt.find(&format!("task-cancel-{id}")).is_none(), "an ended task offers no Cancel");
+        // app.tasks' list (string ids) cancels through app.task_cancel.
+        let other = r.fe.add_task("library_scan", "Scan the library", true);
+        let key = format!("apptask-cancel-library-scan-{other}");
+        let t0 = Instant::now();
+        while r.rt.find(&key).is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(5), "the panel follows the engine's list (read every 500 ms while shown)");
+            r.frames(1);
+        }
+        r.click(&format!("apptask-cancel-library-scan-{other}"), false);
+        r.settle();
+        assert!(r.fe.tasks().contains(&(other, "cancelled".to_string())), "{:?}", r.fe.tasks());
+        assert_eq!(r.fe.count("app.task_cancel"), 1);
         r.click("tasks-clear", false);
         r.settle();
         assert!(r.fe.tasks().is_empty());

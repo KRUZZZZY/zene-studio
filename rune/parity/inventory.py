@@ -11,6 +11,12 @@ overrides, and the Qt-workflow, advertised-feature and platform rows) and the Ru
 for command ids. A command id the sources pass to the engine is "sends"; one they only name in an
 event-handling list, a match pattern or an action/script id is "follows"; else "none".
 
+The generic command form (W1) reaches every command: each command row says so (`generic_form`). It
+makes a command row `equivalent` only where the Qt app itself offers nothing more than such a form: a
+socket-only command, whose id no Qt GUI source names (`src/gui/`) and whose group no Qt workflow row
+lists (`basis: socket-only`, recomputed by `check`). Every other such row stays deferred and says the
+command is reachable through the form until a dedicated Rune UI matches the Qt app's.
+
 Every row is exactly one of: `equivalent` (with evidence a machine can verify: `test:<fn name>` that
 exists, or `<path>:<line>` inside the tree), `deferred` (`owner_accepted: false`; only the owner
 accepts a deferral, recorded as `owner_ref`), or `blocked` (with `blocked_by`).
@@ -73,6 +79,42 @@ def scan(rune, ids):
     return found
 
 
+def qt_gui_ids(tree, ids):
+    """The command ids the Qt GUI sources name as string literals (src/gui/**/*.cpp, *.h)."""
+    named = set()
+    for dp, _, files in os.walk(os.path.join(tree, "src", "gui")):
+        for f in files:
+            if f.endswith((".cpp", ".h")):
+                with open(os.path.join(dp, f), encoding="utf-8", errors="replace") as h:
+                    named.update(m for m in ID.findall(h.read()) if m in ids)
+    return named
+
+
+def socket_only(surface, cls, tree):
+    """Commands the Qt app offers no UI for: no GUI source names them, no Qt workflow row lists their group."""
+    ids = {c["id"] for c in surface["commands"]}
+    qt_groups = {g for r in cls["rows"] if r.get("kind") == "qt_workflow" for g in r.get("groups", [])}
+    gui = qt_gui_ids(tree, ids)
+    return {c["id"] for c in surface["commands"] if c["id"] not in gui and c["group"] not in qt_groups}
+
+
+def generic_row(row, cls, only):
+    """A deferred command row, given the generic form: equivalent when socket-only, else said so."""
+    gf = cls.get("generic_form")
+    if not gf:
+        return row
+    row["generic_form"] = True
+    if row["status"] != "deferred":
+        return row
+    if row["id"] in only:
+        row.pop("owner_accepted", None)
+        row.pop("note", None)
+        row.update(status="equivalent", basis="socket-only", evidence=list(gf["evidence"]))
+    else:
+        row["note"] = gf["deferred_note"]
+    return row
+
+
 def rune_use(found, cid):
     hit = found.get(cid)
     if not hit:
@@ -80,7 +122,7 @@ def rune_use(found, cid):
     return "sends" if hit["sends"] else "follows"
 
 
-def command_row(c, found, cls):
+def command_row(c, found, cls, only=frozenset()):
     use = rune_use(found, c["id"])
     row = {"kind": "command", "id": c["id"], "group": c["group"], "requires": c["requires"], "rune_use": use}
     over = cls["command_overrides"].get(c["id"])
@@ -92,7 +134,7 @@ def command_row(c, found, cls):
         row.update(status="blocked", blocked_by="the engine's serve mode (no interface) answers this command `requires: display`")
     else:
         row.update(status="deferred", owner_accepted=False, note="the Rune UI does not drive this command yet")
-    return row
+    return row if over else generic_row(row, cls, only)
 
 
 def group_rows(commands):
@@ -113,7 +155,8 @@ def group_rows(commands):
 
 
 def build(surface, cls, found):
-    commands = [command_row(c, found, cls) for c in surface["commands"]]
+    only = socket_only(surface, cls, TREE)
+    commands = [command_row(c, found, cls, only) for c in surface["commands"]]
     rows = group_rows(commands) + commands + copy.deepcopy(cls["rows"])
     return {"schema": 1, "engine_version": surface["engine_version"], "surface_captured_at": surface["captured_at"],
             "policy": cls["policy"], "summary": summary(rows), "rows": rows}
@@ -193,16 +236,23 @@ def command_errors(cmds, surface, found):
     return errs
 
 
-def check_coverage(inv, surface, found):
+def socket_only_errors(cmds, only):
+    errs = [f"command {k}: basis socket-only, but it is not socket-only (the Qt GUI names it or a Qt workflow lists its group)" for k, r in sorted(cmds.items()) if r.get("basis") == "socket-only" and k not in only]
+    errs += [f"command {k}: socket-only and reachable through the generic form, so equivalent (rebuild)" for k, r in sorted(cmds.items()) if r.get("generic_form") and k in only and r.get("status") == "deferred"]
+    return errs
+
+
+def check_coverage(inv, surface, found, cls=None):
     cmds = {r["id"]: r for r in inv["rows"] if r.get("kind") == "command"}
     groups = {r["id"] for r in inv["rows"] if r.get("kind") == "group"}
     missing = [f"group {g} is missing from the inventory" for g in sorted(set(surface["groups"]) - groups)]
-    return command_errors(cmds, surface, found) + missing
+    only = socket_only_errors(cmds, socket_only(surface, cls, TREE)) if cls is not None else []
+    return command_errors(cmds, surface, found) + missing + only
 
 
-def check(inv, surface, found, rune, md_text=None):
+def check(inv, surface, found, rune, md_text=None, cls=None):
     tests = test_names(rune)
-    errs = check_coverage(inv, surface, found)
+    errs = check_coverage(inv, surface, found, cls)
     for r in inv["rows"]:
         errs += check_row(r, tests)
     if inv.get("summary") != summary(inv["rows"]):
@@ -272,7 +322,7 @@ def cmd_build(d, rune):
 def cmd_check(d, rune):
     p, surface, found = inputs(d, rune)
     with open(p["md"], encoding="utf-8") as f:
-        errs = check(load(p["inv"]), surface, found, rune, f.read())
+        errs = check(load(p["inv"]), surface, found, rune, f.read(), load(p["cls"]))
     for e in errs:
         print(f"error: parity inventory: {e}")
     print(f"parity inventory: {len(errs)} problem(s)")
@@ -293,8 +343,12 @@ def breakages(inv):
         next(r for r in i["rows"] if r["kind"] == "command" and r["status"] == "equivalent")["evidence"] = ["test:no_such_test_exists"]
     def accepted(i):
         next(r for r in i["rows"] if r["status"] == "deferred")["owner_accepted"] = True
+    def not_socket_only(i):
+        r = next(r for r in i["rows"] if r["kind"] == "command" and r["status"] == "deferred" and r.get("generic_form"))
+        r.update(status="equivalent", basis="socket-only", evidence=["test:real_engine_every_command_has_a_form_and_safe_reads_answer"])
     return [(drop_command, "transport.play is missing"), (drop_group, "group transport is missing"), (no_class, "is not one of"),
-            (no_evidence, "without verifiable evidence"), (bad_test, "no test fn named"), (accepted, "owner_accepted: false")]
+            (no_evidence, "without verifiable evidence"), (bad_test, "no test fn named"), (accepted, "owner_accepted: false"),
+            (not_socket_only, "it is not socket-only")]
 
 
 def cmd_selftest(d, rune):
@@ -309,13 +363,13 @@ def cmd_selftest(d, rune):
             path = os.path.join(tmp, "inventory.json")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(inv, f)
-            errs = check(load(path), surface, found, rune)
+            errs = check(load(path), surface, found, rune, cls=load(p["cls"]))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         hit = any(says in e for e in errs)
         print(f"{'ok  ' if hit else 'FAIL'} broken copy ({broke.__name__}) rejected: {hit}")
         failures += 0 if hit else 1
-    errs = check(good, surface, found, rune)
+    errs = check(good, surface, found, rune, cls=load(p["cls"]))
     print(f"{'ok  ' if not errs else 'FAIL'} the committed inventory passes ({len(errs)} problem(s))")
     return 1 if failures or errs else 0
 
