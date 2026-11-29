@@ -74,7 +74,7 @@ Test matrix (what each path proves):
 |---|---|---|
 | normal (unfrozen track) | `trackMenuBounceInPlaceQueuesTheLanding`, `…LandsTheAudio` | queued job is `bounce_land`; audio lands; one undo restores |
 | the finding's repro (frozen source) | `…LandsAudioFromAFrozenTrack` | lands, source stays frozen and muted |
-| failure/refusal | the menu's refusal path (`isUnattendedRun` → `qWarning`, else a dialog) is unchanged, and `TrackRenderMenuTest::theMenusOfferTheRightItems` still triggers Bounce in place on an empty track and gets a typed refusal, logged | family run below |
+| failure/refusal | the menu's refusal path (`isUnattendedRun` → `qWarning`, else a dialog) is unchanged; `TrackRenderMenuTest::theMenusOfferTheRightItems` still triggers Bounce in place on an empty track and passes, with no dialog and no crash in the unattended run | family run below |
 | exhaustion (queue at capacity) | unchanged code path: `render.queue_bounce` refuses with the queue-full error and the menu shows/logs it; `ControlRenderJobTest` covers the refusal at the command | family run below |
 | reconfiguration | not applicable: this entry always renders the whole track (`Range{}`/whole-track), as before |
 | audio thread | not applicable: the change is GUI-dispatch code on the main thread; the render and the apply stay where they were (`RenderQueue` main-thread completion) |
