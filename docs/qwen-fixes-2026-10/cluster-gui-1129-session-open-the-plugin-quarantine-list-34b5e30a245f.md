@@ -90,7 +90,7 @@ evidence; runs 5-11 are the red/green pair.
 
 The real `build/zene` was started under the sweep's GUI harness (Xvfb/VNC, mouse + keyboard) and the
 **Edit menu** was clicked; the entry shows as "Plugin Quarantine..." with no submenu arrow
-(`gui/shot-6-edit-menu.png`, `gui/shot-9-menu.png`). Clicking it opened the dialog, and each state was
+(`gui/shot-6-edit-menu.png`; the same menu, reopened, is `gui/shot-10-state.png`). Clicking it opened the dialog, and each state was
 captured with the control socket's `window.screenshot {"window": "active"}`:
 
 | Screenshot | sha256 | What it shows |
