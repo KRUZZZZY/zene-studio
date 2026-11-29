@@ -1924,6 +1924,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# (new-p10-26): no self-join, and the worker is still joined afterwards.
 		# It opens no socket, so it may run beside the other tests.
 		src/core/AbletonLinkContextStopTest.cpp
+		# Transport edges between two periods reach the session in order (new-p15-92).
+		# It enables a Link session, so it runs alone (RUN_SERIAL below).
+		src/core/LinkTransportEdgeTest.cpp
 	)
 ENDIF()
 
@@ -9233,7 +9236,7 @@ set_tests_properties(ControlLinkCommandsTest PROPERTIES
 # design: a Link participant in a concurrently running test is a legitimate peer, so
 # these run alone (the same reason ControlLinkSync is RUN_SERIAL).
 IF(LMMS_HAVE_ABLETON_LINK)
-	set_tests_properties(AbletonLinkSessionTest AbletonLinkInteropTest PROPERTIES
+	set_tests_properties(AbletonLinkSessionTest AbletonLinkInteropTest LinkTransportEdgeTest PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
 	target_link_libraries(AbletonLinkInteropTest PRIVATE ableton_link)
 	target_link_libraries(AbletonLinkAllocatorTest PRIVATE ableton_link)
