@@ -6280,3 +6280,4 @@ include/ProjectJournal.h	Rune engine gaps (2026-11-29): declares ProjectJournal:
 src/core/SampleClip.cpp	Rune engine gaps (2026-11-29, Q050-514 gap 3): the take that ends an arming sets the arm-end witness clip.set_record's undo step holds, so its redo leaves the clip disarmed with the take.
 include/SampleClip.h	Rune engine gaps (2026-11-29): setArmEndWitness and its member (see src/core/SampleClip.cpp).
 tests/CMakeLists.txt	Rune engine gaps (2026-11-29): registers tests/control-rune-engine-gaps.py (ControlRuneEngineGaps).
+src/core/CMakeLists.txt	Rune engine gaps (2026-11-29, Q050-512): adds core/ControlUndoRefusal.cpp (control.undo's refusal rules shared with control.undo_depth's can_undo).

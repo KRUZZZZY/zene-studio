@@ -581,6 +581,7 @@ set(LMMS_SRCS
 	# The bounded-undo slice: the depth caps, the coalescing window, and the
 	# commands that expose them (SPEC A16, task #623).
 	core/ControlCommandsUndo.cpp
+	core/ControlUndoRefusal.cpp
 	# WF-033: the undo history saved with the project - the policy and section,
 	# its two commands, and the journal's snapshot carriage.
 	core/UndoHistory.cpp

@@ -31,6 +31,7 @@
 
 #include "ControlReversibility.h"
 #include "SessionCheckpoint.h"
+#include "ControlUndoRefusal.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "MissingDevices.h"
@@ -202,7 +203,9 @@ void registerProjectSave(ControlRegistry& registry)
 		"(a .mmpz ZIP of one entry per section): a LARGER file than the legacy single-blob .mmpz, "
 		"which builds older than this one cannot open (`format_note` says so). Without `format` the "
 		"legacy .mmpz is written unless the setting app/savecontainerv2 is \"1\" or the project was "
-		"opened from a container; \"legacy\" forces the old blob. project.open tells both by content.");
+		"opened from a container; \"legacy\" forces the old blob. project.open tells both by content. A path "
+			"without .mmp/.mmpz/.mpt gets the project extension (.mmpz, or .mmp with app/nommpz): `file` is the "
+			"file written and `requested_path` the name as given.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("path"), stringProperty()},
 		// Q050-007: the opt-in v2 container. Absent, a save writes what the session
@@ -212,6 +215,8 @@ void registerProjectSave(ControlRegistry& registry)
 	});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("file"), stringProperty()},
+		// Q050-512: the path as the caller gave it, present only when the engine added the project extension.
+		{QStringLiteral("requested_path"), stringProperty()},
 		{QStringLiteral("saved"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 		{QStringLiteral("revision_kept"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 		{QStringLiteral("revisions"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
@@ -267,13 +272,18 @@ void registerProjectSave(ControlRegistry& registry)
 		Song::SaveFormat format = Song::SaveFormat::Legacy;
 		ControlResult formatError;
 		if (!requestedSaveFormat(args, *song, target, &format, &formatError)) { return formatError; }
+		// The file the writer really writes (projectPathWithExtension): the format is still decided on the name as
+		// given (an uppercase .MMPZ is no container name), everything after the write is about the written file.
+		// project.save {path:"b.txt"} wrote b.txt.mmpz but answered `file: b.txt, bytes: 0` and set the session's
+		// file to the nonexistent b.txt (Q050-512).
+		const QString written = control::projectPathWithExtension(target);
 
 		// SPEC A16 deliverable 4: keep the previous revision BEFORE it is
 		// overwritten. A file over the per-revision cap is not copied at all (a
 		// truncated project is a corrupt one) and the result says so.
 		bool refused = false;
 		QString refusedReason;
-		const int revisionsKept = control::rotateProjectRevision(target, &refused, &refusedReason);
+		const int revisionsKept = control::rotateProjectRevision(written, &refused, &refusedReason);
 		// A revision was actually retained only when the rotation copied one
 		// (BUG-CTL-6): a first save has no file to replace and a cap refusal
 		// copies nothing, and both return 0 here. Everything the reply claims as
@@ -291,15 +301,16 @@ void registerProjectSave(ControlRegistry& registry)
 		// step this handler used to skip, so its reply said saved:true while
 		// get_state still said modified:true with no file name and the bare save
 		// and control.quit {save:true} then refused (BUG-SAVE-01).
-		song->noteProjectSaved(target);
+		song->noteProjectSaved(written);
 		song->setContainerV2Project(song->lastSavedFormat() == Song::SaveFormat::V2Container);
 
 		QJsonObject result;
-		result.insert(QStringLiteral("file"), target);
+		result.insert(QStringLiteral("file"), written);
+		if (written != target) { result.insert(QStringLiteral("requested_path"), target); }
 		result.insert(QStringLiteral("saved"), true);
-		describeSavedFormat(&result, *song, target);
+		describeSavedFormat(&result, *song, written);
 		result.insert(QStringLiteral("revision_kept"), revisionKept);
-		result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
+		result.insert(QStringLiteral("revisions"), control::projectRevisionState(written));
 		result.insert(QStringLiteral("undo_history"), UndoHistory::instance().lastSave().toJson());
 		if (refused) { result.insert(QStringLiteral("revision_skipped"), refusedReason); }
 		else if (!revisionKept)
@@ -310,7 +321,7 @@ void registerProjectSave(ControlRegistry& registry)
 				"previous revision to keep: this is the file's first save"));
 		}
 
-		result.insert(QStringLiteral("__transaction"), saveTransaction(target, refused, revisionKept));
+		result.insert(QStringLiteral("__transaction"), saveTransaction(written, refused, revisionKept));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -382,6 +393,9 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		// ran, revision N held a different file and the redo wrote THAT over the
 		// live one, undoing nothing the caller could see.
 		const QString restoredSha = sha256OfFile(target);
+		// The session's own file now holds older bytes than the session: it is unsaved (Q050-512 - an undo of a save,
+		// which dispatches this, left `modified:false` with file and session different).
+		control::noteProjectFileReplaced(target);
 		// The recorded halves REPORT their file operation, they do not swallow
 		// it: a journal action's closure is `void`, so a restore that could not
 		// put the file back has no other way to reach the caller - and the

@@ -32,3 +32,38 @@ A render (whose child loads a saved copy) left it out as well.
 `record_before` after such a redo is `false`; the saved file has the clip with its `data`.
 
 **Tests:** `take-undo-redo-save`, `take-render`, `armed-clip-saved` (red on `d8c929cbe0`, green after).
+
+## 2. Save and undo tell the truth (Q050-512 gaps 1-3)
+
+**Decision (maintainer, 2026-11-29): a save stays an undo step.** The Rune lane proposed taking saves off
+the undo stack. That would reverse the A16 contract (`docs/A16-REVERSIBILITY.md`: a save over an existing
+file is undone by dispatching `project.restore_revision`; the FIRST save to a path is `reversible:false`
+with an empty inverse, which `AGENTS.md` lists as by design), which `ReversibilityUndoTest`,
+`RevisionTimelineTest` and `control-reversibility-transcript.py` hold. The contract is kept; what was
+wrong is that the surface around it did not tell the truth, and that is what changed:
+
+- **`can_undo` is what `control.undo` would do.** `control.undo_depth` (and the `can_undo` of the
+  `control.undo` / `control.redo` / `control.set_undo_depth` replies) said `true` after a first save while
+  `control.undo` refused `irreversible`. The refusal rules now live in one function
+  (`undoRefusal`, `src/core/ControlCommandsControl.cpp`) used by both. New, additive, on
+  `control.undo_depth` and `control.set_undo_depth`: `journal_can_undo` (the journal's own answer - what
+  the GUI's Ctrl+Z would unwind), and, only while `control.undo` would refuse, `undo_refused_by` (the
+  command, e.g. `"project.save"`) and `undo_refusal` (the message it would answer).
+- **Undoing a save marks the session modified.** The undo restores the previous file; the session keeps
+  its newer state, so the file and the session differ. `project.restore_revision` (which the undo
+  dispatches) now marks the session modified whenever it restores the session's own file.
+- **The lost redo step was `track.add`'s redo**, not the save: the redo built a NEW track (new `trk-<n>`,
+  new journal ids), so every later step recorded against the original - a rename, a mute - named a dead
+  object and its redo was skipped. `track.add`'s undo now captures the track's document and the redo
+  rebuilds that same track (same id, state and row, on the channel the add made). Measured with
+  `track.add`, `track.rename`, undo x2, redo x2: the rename came back as `redone:true` with the old name.
+- **`project.save {path:"b.txt"}`** wrote `b.txt.mmpz` but answered `file: b.txt, bytes: 0`, rotated
+  revisions of a file it never wrote and set the session's file to `b.txt`. The handler now resolves the
+  name the writer really uses first (`DataFile::nameWithExtension`: `.mmpz`, or `.mmp` with
+  `app/nommpz`): `file` is the file written, `bytes` its size, and the new `requested_path` (present only
+  when an extension was added) the name as given.
+
+`project.restore_revision` / `revisions.*` remain the explicit route to any retained file revision.
+
+**Tests:** `first-save-undo-truth`, `save-undo-modified`, `redo-after-track-add`, `save-extension`
+(each red on `257fc420d1`, green after).

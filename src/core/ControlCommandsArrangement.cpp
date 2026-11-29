@@ -58,6 +58,41 @@ namespace
 //! mechanism text quotes.
 constexpr int MaxTrackSnapshotChars = StructuralSnapshotLimit;
 
+//! A track track.add's undo removed: its document and its row, so the redo can put back THE SAME track.
+struct RemovedTrack
+{
+	QString xml;
+	int index = -1;
+};
+
+//! Captures @a track before track.add's undo removes it. Without it the redo built a NEW track - a new trk-<n> id
+//! and new journal ids - so every later step recorded against the original (a rename, a mute, a clip on it)
+//! named a dead object: its redo was skipped and the redo stack lost it (Q050-512, measured with track.rename).
+void captureRemovedTrack(const Track* track, const Song* song, RemovedTrack* into)
+{
+	into->index = trackIndexIn(song, track);
+	if (!captureTrackXml(track, &into->xml, StructuralSnapshotLimit)) { into->xml.clear(); }
+}
+
+//! track.add's redo: the removed track rebuilt from its document (its trk-<n> id, its journal ids, its state), on
+//! the channel the add made for it, at its row. nullptr when nothing was captured: the caller builds a new one.
+Track* restoreRemovedTrack(const RemovedTrack& removed, Song* song, int* channelId)
+{
+	if (removed.xml.isEmpty()) { return nullptr; }
+	Track* restored = restoreTrackFromXml(removed.xml, song);
+	if (restored == nullptr) { return nullptr; }
+	if (*channelId >= 0)
+	{
+		routeNewTrack(restored, makeNamedChannel(restored->name(), channelId));
+		restored->setLinkedChannelId(*channelId);
+	}
+	if (removed.index >= 0 && removed.index < static_cast<int>(song->tracks().size()))
+	{
+		moveTrackToIndex(restored, removed.index);
+	}
+	return restored;
+}
+
 //! The Track::Type a track.add type name selects - the same mapping the
 //! creation below uses, so the undo step's redo cannot disagree with it.
 Track::Type trackTypeForName(const QString& typeName)
@@ -232,15 +267,20 @@ void registerTrackAdd(ControlRegistry& registry)
 		if (!control::readNewTrackSpec(args, type, &spec, &refusal)) { return refusal; }
 		auto holder = std::make_shared<int>(-1);
 		auto channelHolder = std::make_shared<int>(-1);  // the channel made for it; a redo makes it under the same id
+		auto removed = std::make_shared<RemovedTrack>();  // what the undo took away, for the redo to put back
 		control::addUndoStep(
-			[holder, channelHolder]() {
-				if (Track* live = control::trackWithId(*holder)) { control::removeTrack(live); }
+			[holder, channelHolder, removed, song]() {
+				if (Track* live = control::trackWithId(*holder)) { captureRemovedTrack(live, song, removed.get()); control::removeTrack(live); }
 				*holder = -1;
 				control::deleteChannelWithId(*channelHolder);
 			},
-			[song, type, spec, holder, channelHolder]() {
-				Track* created = createTrackOfType(type, song);
-				if (created != nullptr) { control::finishNewTrack(created, spec, channelHolder.get()); }
+			[song, type, spec, holder, channelHolder, removed]() {
+				Track* created = restoreRemovedTrack(*removed, song, channelHolder.get());
+				if (created == nullptr)
+				{
+					created = createTrackOfType(type, song);
+					if (created != nullptr) { control::finishNewTrack(created, spec, channelHolder.get()); }
+				}
 				*holder = created != nullptr ? created->id() : -1;
 			});
 

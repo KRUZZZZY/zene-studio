@@ -4281,3 +4281,5 @@ tests/control-plugin-editor-state.py
 # 2026-11-29 (Rune engine lane): the engine gaps the Rune UI lanes found, proved through the socket (fork-NEW).
 tests/control-rune-engine-gaps.py
 docs/050-features/RUNE-ENGINE-GAPS.md
+include/ControlUndoRefusal.h
+src/core/ControlUndoRefusal.cpp
