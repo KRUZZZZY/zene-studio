@@ -154,7 +154,8 @@ void HardwareInsert::setSettings(const Settings& settings, f_cnt_t frames)
 		m_ringFill = 0;
 	}
 	const bool routeChanged = settings.send != m_settings.send || settings.ret != m_settings.ret;
-	const bool waitingAtAnotherRate = pingState() == PingState::Waiting && m_pingSampleRate != rate;
+	const bool waitingAtAnotherRate = pingState() == PingState::Waiting
+		&& m_pingSampleRate.load(std::memory_order_relaxed) != rate;
 	if (routeChanged || !settings.enabled || waitingAtAnotherRate) { movePingTo(PingState::Idle); }
 	Settings applied = settings;
 	normalizeMeasurementContext(applied, rate);
@@ -176,6 +177,12 @@ int HardwareInsert::latencyFrames() const
 
 void HardwareInsert::requestPing()
 {
+	requestPingAt(currentOutputSampleRate());
+}
+
+void HardwareInsert::requestPingAt(sample_rate_t rate)
+{
+	m_pingSampleRate.store(rate, std::memory_order_relaxed);
 	movePingTo(PingState::Requested);
 }
 
@@ -224,7 +231,12 @@ void HardwareInsert::process(SampleFrame* buffer, f_cnt_t frames, AudioEngine& e
 	invalidateMeasurementForRate(rate);
 	PingWord word = pingWord();
 	auto state = pingStateOf(word);
-	if (state == PingState::Waiting && m_pingSampleRate != rate)
+	// Load the rate only after the acquiring load of the state word: that edges with the release CAS
+	// in requestPingAt/movePingTo, so the rate published before the CAS is the one seen here.
+	// The rate the ping in flight was asked for: a ping requested or measured at another rate is
+	// dropped here, before the claim, so the click never goes out on a period it cannot measure.
+	const sample_rate_t pingRate = m_pingSampleRate.load(std::memory_order_relaxed);
+	if ((state == PingState::Requested || state == PingState::Waiting) && pingRate != rate)
 	{
 		cancelPing();
 		word = pingWord();
@@ -327,7 +339,7 @@ bool HardwareInsert::claimPing(PingWord expected, sample_rate_t rate) noexcept
 				std::memory_order_acq_rel, std::memory_order_acquire))
 		{
 			m_pingFrames = 0;
-			m_pingSampleRate = rate;
+			m_pingSampleRate.store(rate, std::memory_order_relaxed);
 			return true;
 		}
 		word = current;  // the failed swap wrote the word as it is now back

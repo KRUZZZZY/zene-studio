@@ -106,7 +106,9 @@ public:
 	//! The latency delay compensation counts: 0 while disabled, else the override or the measured figure.
 	int latencyFrames() const;
 
-	//! Interface thread: ask for a ping. The next processed period sends the click.
+	/*! Interface thread: ask for a ping. The next processed period sends the click, at the rate the
+	 *  device runs at when the request is made: a device reset in between drops the request instead
+	 *  of clicking into the new device. */
 	void requestPing();
 
 	/*! Interface thread: call off a ping - a measurement nobody is waiting for any more.
@@ -147,6 +149,11 @@ private:
 	static constexpr int PingStateBits = 3;
 	static constexpr PingWord PingStateMask = (PingWord{1} << PingStateBits) - 1;
 	static_assert(sizeof(int) == sizeof(std::uint32_t), "hardware insert measurements use 32-bit ints");
+
+	/*! Interface thread: ask for a ping at @a rate - the rate the device runs at when the request
+	 *  is made. A device reset changes it, and a ping requested at the old rate must not fire its
+	 *  click into the new device. */
+	void requestPingAt(sample_rate_t rate);
 
 	static PingWord packPing(int measured, PingState state) noexcept
 	{
@@ -198,7 +205,8 @@ private:
 	//! The ping's state and the figure it measured, in one word.
 	std::atomic<PingWord> m_ping{packPing(-1, PingState::Idle)};
 	std::atomic<sample_rate_t> m_measurementRate{0};
-	sample_rate_t m_pingSampleRate = 0;
+	//! The rate the ping was requested or claimed at; the interface thread writes it too.
+	std::atomic<sample_rate_t> m_pingSampleRate{0};
 	int m_pingFrames = 0;
 };
 

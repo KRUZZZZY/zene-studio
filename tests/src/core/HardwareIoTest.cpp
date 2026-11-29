@@ -230,6 +230,13 @@ private slots:
 	 *  makes its move. */
 	void aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest();
 
+	/*! A device reset changes the sample rate under a ping that was requested at the old one.
+	 *  The request is a click waiting for the next period; that period runs at the new rate, and
+	 *  a click sent for a loop measured at the old rate is noise into the new device. The request
+	 *  must be dropped, and no click may reach the send. The same period at the rate the device
+	 *  now runs at still clicks, so the drop is only the reset. */
+	void aDeviceResetDropsAPingRequestedAtTheOldRate();
+
 	void everythingSurvivesASaveAndLoad();
 
 	void nonFiniteCueSettingsSanitizeToDefaults();

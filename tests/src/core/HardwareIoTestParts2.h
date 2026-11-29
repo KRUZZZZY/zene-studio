@@ -280,6 +280,60 @@ void HardwareIoTest::aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest() 
 	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
 	QCOMPARE(insert.settings().measured, -1);
 }
+void HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate() {
+	AudioEngine* engine = Engine::audioEngine();
+	const f_cnt_t frames = engine->framesPerPeriod();
+	QVERIFY(frames > 0);
+	HardwareInsert insert;
+	HardwareInsert::Settings on;
+	on.enabled = true;
+	on.ret = {10000, 2};  // no engine input can accidentally complete the ping
+	insert.setSettings(on, frames);
+
+	// The request carries the rate the device ran at when it was made; the click it asks for is the
+	// next period's. A device reset in between means that period runs at another rate, so the click
+	// would go out into a loop it was never asked for. The request must be dropped instead, and no
+	// click may reach the send. (The reset is injected as the rate the request carries - the field a
+	// request writes and a period reads - because no test backend can restart at another rate.)
+	insert.requestPing();
+	insert.m_pingSampleRate = engine->outputSampleRate() + 1;
+	std::vector<SampleFrame> block(static_cast<std::size_t>(frames), SampleFrame{});
+	insert.process(block.data(), frames, *engine);
+	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
+	QCOMPARE(insert.settings().measured, -1);
+	const SampleFrame* dropped = insert.takeSend();
+	QVERIFY(dropped != nullptr);
+	for (f_cnt_t f = 0; f < frames; ++f)
+	{
+		const SampleFrame& frame = dropped[static_cast<std::size_t>(f)];
+		QVERIFY2(std::abs(frame[0]) < HardwareInsert::PingLevel / 2
+			&& std::abs(frame[1]) < HardwareInsert::PingLevel / 2,
+			"a ping requested at the old rate clicked into the reset device");
+	}
+
+	// A request made at the rate the device now runs at still sends its click and waits for the answer.
+	insert.requestPing();
+	std::vector<SampleFrame> next(static_cast<std::size_t>(frames), SampleFrame{});
+	insert.process(next.data(), frames, *engine);
+	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Waiting));
+	const SampleFrame* click = insert.takeSend();
+	QVERIFY(click != nullptr);
+	QVERIFY2(std::abs(click[0][0] - HardwareInsert::PingLevel) < 1e-6f
+		&& std::abs(click[0][1] - HardwareInsert::PingLevel) < 1e-6f,
+		"a ping at the rate the device runs at no longer clicks");
+
+	// A ping already waiting is dropped the same way when the rate it was claimed at is gone.
+	insert.m_pingSampleRate = engine->outputSampleRate() + 1;
+	std::vector<SampleFrame> reset(static_cast<std::size_t>(frames), SampleFrame{});
+	insert.process(reset.data(), frames, *engine);
+	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
+
+	// And the insert still pings after the reset: the drop is the stale request, not the feature.
+	insert.requestPing();
+	std::vector<SampleFrame> again(static_cast<std::size_t>(frames), SampleFrame{});
+	insert.process(again.data(), frames, *engine);
+	QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Waiting));
+}
 void HardwareIoTest::everythingSurvivesASaveAndLoad() {
 	Mixer* mixer = Engine::mixer();
 	mixer->clear();  // a project with nothing routed
