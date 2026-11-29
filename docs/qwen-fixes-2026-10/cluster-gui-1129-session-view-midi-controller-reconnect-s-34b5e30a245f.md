@@ -48,6 +48,7 @@ The product patch, reversed and reapplied, with the test rebuilt each time. Prod
 | Build, fix restored | `cmake --build build --target zene MidiReconnectActionTest -j4 > logs/build-green-2.log 2>&1` | EXIT=0; "Built target MidiReconnectActionTest" |
 | **GREEN**, fix restored | `ZENE_UI_SHOT=<log>/gui-dialog.png ctest -R '^MidiReconnectActionTest$' -V > logs/test-green-2.log 2>&1` | **EXIT=0**; `Totals: 7 passed, 0 failed, 0 skipped`; all five tests PASS by name |
 | Family | `ctest -R 'MidiReconnect\|ControlMidiReconnect' --output-on-failure > logs/test-family-1.log 2>&1` | EXIT=0; `100% tests passed out of 4` (3 passed, `ControlMidiReconnect` skipped — a pre-existing skip in that socket test, not mine) |
+| Confirmation at the committed tree | `cmake --build build --target zene MidiReconnectActionTest -j4 > logs/build-head-1.log 2>&1`, then `ZENE_UI_SHOT=<log>/gui-dialog.png ctest -R 'MidiReconnect\|ControlMidiReconnect' --output-on-failure > logs/test-head-1.log 2>&1` | build EXIT=0, test EXIT=0; `100% tests passed out of 4`; `gui-dialog.png` re-rendered with the same sha256, so the committed tree is the tested one |
 
 An earlier identical cycle (`build-red-1.log`, `test-red-1.log`, `build-green-1.log`, `test-green-1.log`,
 EXIT=8 then EXIT=0) was run before the last refinement of `showMenuStatus`; the pair above is the final one.
