@@ -172,7 +172,7 @@ void removeThroughMenu(TrackView* ownerView, QMessageBox::StandardButton answer,
 		if (box == nullptr || box->button(answer) == nullptr) { return; }
 		*asked = true;
 		const QString shot = qEnvironmentVariable("ZENE_TEST_SHOT");  // optional: keep a picture of the box
-		if (!shot.isEmpty() && answer == QMessageBox::Cancel) { box->grab().save(shot); }
+		if (!shot.isEmpty()) { box->grab().save(shot); }
 		box->button(answer)->click();
 	});
 	answerTimer.start(0);
@@ -598,6 +598,33 @@ private slots:
 		const QString shot = qEnvironmentVariable("ZENE_TEST_SHOT_RESTORED");  // optional: the arranger after the undo
 		if (!shot.isEmpty()) { getGUI()->songEditor()->parentWidget()->grab().save(shot); }
 		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
+	}
+
+	//! gui-1129 r3, the reported workflow: answer the stock removal confirmation with OK, then press
+	//! Ctrl+Z as a KEY - not the command. The box must hand keyboard focus back to the main window,
+	//! or the application-wide Undo shortcut has no window to arrive in and the owner stays gone.
+	void ctrlZAfterConfirmingTheRemovalRestoresTheOwnerAndLane()
+	{
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
+		getGUI()->mainWindow()->activateWindow();
+		QVERIFY(QTest::qWaitForWindowActive(getGUI()->mainWindow()));
+		const int ownerId = m_track->id();
+		const int laneId = m_lane->id();
+
+		bool asked = false;
+		removeThroughMenu(m_ownerView, QMessageBox::Ok, &asked);
+		QVERIFY2(asked, "the stock removal confirmation was not shown");
+		QVERIFY2(!trackExists(ownerId) && !trackExists(laneId), "the owner and its lane were not removed");
+
+		QWindow* focus = QGuiApplication::focusWindow();
+		QVERIFY2(focus != nullptr, "no window has keyboard focus after the confirmation, so Ctrl+Z goes nowhere");
+		QTest::keyClick(focus, Qt::Key_Z, Qt::ControlModifier);
+		QCoreApplication::processEvents();
+		Track* owner = Engine::getSong()->findTrackById(ownerId);
+		Track* lane = Engine::getSong()->findTrackById(laneId);
+		QVERIFY2(owner != nullptr && lane != nullptr, "Ctrl+Z did not restore the owner and its lane");
+		QVERIFY2(owner->automationLaneChildren() == std::vector<Track*>{lane}, "the restored lane is not under its owner");
+		if (qEnvironmentVariableIsSet("ZENE_TEST_SHOT_RESTORED")) { getGUI()->mainWindow()->grab().save(qEnvironmentVariable("ZENE_TEST_SHOT_RESTORED")); }
 	}
 
 	//! new-p15-270: dropping an automatable model onto a lane in the Pattern Editor

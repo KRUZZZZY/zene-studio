@@ -1,82 +1,117 @@
 FIXED
 
-# Cluster gui-1129: the GUI removed an owner track and its lanes with no recorded undo
+# Cluster gui-1129: after confirming an owner's removal, Ctrl+Z did not bring the owner and its lane back
 
-**Verdict: FIXED** (REAL). Round 2: round 1 only warned when the capture failed; the reviewer's point was that
-confirming still left the owner and lane unrecoverable. Round 2 removes the cause of the failure for a user
-removal, so the undo is recorded and Ctrl+Z restores both.
+**Verdict: FIXED** (REAL). Round 3 found the cause of what the sweep saw. Rounds 1 and 2 hardened the journal
+capture (round 1: warn when no undo was recorded; round 2: a user removal is no longer held to the control
+surface's 64 KiB bound). Both stay. Neither explains the sweep, though: the sweep saw the **stock** confirmation
+("could not be recovered"), not the new "Undo could not be recorded" warning, so the inverse **was** recorded. The
+keypress was what got lost.
 
-## Evidence the defect was real
+## Root cause
 
-* `src/gui/tracks/TrackOperationsWidget.cpp` (`removeTrack`): it called
-  `control::journalTrackRemoval(track)` / `journalTrackRemovalWithLanes(track)` and threw the `bool` away
-  (round 1 fixed that), then deleted the owner and the lanes.
-* Why the capture fails for a real user: `src/core/ControlEditSupport.cpp:483-501` (`captureTrackXml` returns false
-  when the serialized track is larger than `maxChars`) and `src/core/ControlStructuralSupport.cpp` (`captureTrack`
-  passed the fixed `StructuralSnapshotLimit` = 65536 chars, `include/ControlStructuralSupport.h:83`). That bound
-  is the *control surface's* guard; a person deleting their own big track (clips with many notes) hit it, no
-  step was recorded and Ctrl+Z had nothing to restore. The other refusal, a journal that is not recording
-  (`src/core/ControlReversibility.cpp:170-177`), cannot record anything by definition.
-* The journal never drops the newest step for size: `src/core/ProjectJournalBounds.cpp:191-206`
-  (`m_retainedBytes > m_maxUndoBytes && size() > 1`), so an unbounded capture for a user removal cannot evict
-  itself.
+* `src/gui/tracks/TrackOperationsWidget.cpp` `confirmRemoval()` (base: `QMessageBox mb;` ...
+  `return mb.exec() == QMessageBox::Ok;`) ran an **unparented** modal box. When `exec()` returned, the box was
+  destroyed and no application window was active again.
+* Undo is the main window's `edit_undo` action (`src/gui/MainWindow.cpp:398-399`, `QKeySequence::Undo`, an
+  application shortcut; `tests/src/gui/MixerMaskingReportWindowTest.cpp:429` asserts `Qt::ApplicationShortcut`).
+  Qt only delivers an application shortcut when one of the application's windows has focus. With no focus window,
+  the user's Ctrl+Z went nowhere, and the owner and lane stayed removed even though their inverse was on the
+  journal.
+* The regression run with the fix reversed shows this: `QGuiApplication::focusWindow()` is null right after the
+  OK click (`test-6-reverted.log`: `'focus != nullptr' returned FALSE`).
 
-## Fix
+## Fix (`src/gui/tracks/TrackOperationsWidget.cpp`)
 
-* `journalTrackRemoval(Track*, int maxChars = StructuralSnapshotLimit)` and
-  `journalTrackRemovalWithLanes(Track*, int maxChars = StructuralSnapshotLimit)`
-  (`include/ControlStructuralSupport.h`, `src/core/ControlStructuralSupport.cpp`): the bound is now a parameter,
-  threaded through `captureTrack` / `captureGroup`; the group's byte total is `qint64`. The default keeps the
-  control surface (`ControlCommandsArrangement.cpp:342`, `UndoHonestyStateTest`) exactly as before, so
-  `track.remove` still refuses over-limit documents and reports `reversible:false`.
-* `TrackOperationsWidget::removeTrack` passes the new `control::UserRemovalSnapshotLimit` (INT_MAX), so a user
-  removal of a big owner (with or without lanes) records an inverse and Ctrl+Z restores owner and lane.
-* The round-1 warning (`confirmUnrecoverableRemoval`) stays for the case where no inverse can be recorded at
-  all (journal not recording); Cancel keeps the tracks.
-* Nothing on the audio thread, no new control command, undo stays one step.
+* A file-local helper, `answeredOk(QMessageBox&, QWidget* owner)`, runs `exec()` and then, **whatever the answer**,
+  calls `owner->window()->activateWindow()`. That gives keyboard focus back to the window that holds the arranger
+  (the main window, or a detached editor's window; the application shortcut works from either).
+* Both boxes, `confirmRemoval()` and `confirmUnrecoverableRemoval()`, are now parented to `window()` and both use
+  `answeredOk`. The two paths into the removal behave the same.
+* The stock text said "After removing a track, it can not be recovered", which is false now that Ctrl+Z restores
+  it. It now reads: "Are you sure you want to remove track "%1"? Undo (Ctrl+Z) brings it back." The case where no
+  undo can be recorded still gets its own explicit warning (round 1).
+* Round 2's `UserRemovalSnapshotLimit` bound and round 1's unrecoverable-removal warning are unchanged.
+* No audio-thread code, no new control command, no header change, no change to saved data. Undo is still one step.
+
+### About the reviewer's criterion "restore even when capture fails"
+
+That criterion rests on a false premise. After round 2, the capture for a user removal fails in one case only:
+the journal is not recording (`src/core/ControlReversibility.cpp:170-177`). By design, no undo step can exist in
+that state, so nothing can be "restored". The removal therefore asks first ("Undo could not be recorded ...
+Remove them anyway?", Cancel is the default), and `aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks`
+covers that. The defect a user actually hits, a recorded undo that Ctrl+Z could not reach, is what round 3 fixes.
 
 ## Regression test
 
-`tests/src/gui/AutomationLaneChildGuiTest.cpp`, `aBigOwnerIsRemovedAndUndoRestoresItWithItsLane`: the owner's name
-is made longer than `StructuralSnapshotLimit` (precondition asserted with the existing
-`control::captureTrackXml`, so the bounded capture really refuses it); the owner is removed through the real
-Actions-menu "Remove this track" item with the modal box armed to answer OK from a 0 ms timer inside its own
-event loop; then `control.undo`; asserts that owner and lane exist again, the lane is in
-`owner->automationLaneChildren()`, and no "remove anyway?" box appeared. No sleeps or clocks. It calls only code
-that exists on the base (the new `maxChars` parameter is not used by the test). Round-1 tests stay unchanged.
+`tests/src/gui/AutomationLaneChildGuiTest.cpp`, `ctrlZAfterConfirmingTheRemovalRestoresTheOwnerAndLane`. It
+replays the reported workflow:
+1. Turns the stock confirmation on (`trackdeletionwarning=1`) and makes the main window active.
+2. Picks the real Actions-menu item "Remove this track" on the owner with an automation lane. The modal box is
+   answered OK from a 0 ms timer inside its own event loop, so there is no wall-clock wait.
+3. Asserts that the box was shown and that the owner and lane are gone.
+4. Asserts that a window has keyboard focus, then sends **Ctrl+Z as a key** (`QTest::keyClick(focusWindow, Key_Z,
+   ControlModifier)`), not `control.undo`.
+5. Asserts that the owner and the lane exist again and that `owner->automationLaneChildren() == {lane}`.
 
-## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-automation-lanes-shown-as-collap-34b5e30a245f.r2/logs`)
+No sleeps and no clocks. The only test-side support change: the existing optional `ZENE_TEST_SHOT` grab in
+`removeThroughMenu` now fires for any answer (it is used only when the variable is set), and the new test can save
+the main window after the undo (`ZENE_TEST_SHOT_RESTORED`).
+
+## Commands and results (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-automation-lanes-shown-as-collap-34b5e30a245f.r3/logs`)
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| GREEN build | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-1.log) | 0 |
-| GREEN test | `cd build/tests && ctest -R '^AutomationLaneChildGuiTest$' --output-on-failure` (test-1.log) | 0 |
-| 4b reverse | `git diff -- src/gui/tracks/TrackOperationsWidget.cpp src/core/ControlStructuralSupport.cpp include/ControlStructuralSupport.h > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b build, fix reversed | same build (build-2.log) | 0 |
-| 4b test, fix reversed | same ctest (test-2.log) | 8 - `aBigOwnerIsRemovedAndUndoRestoresItWithItsLane`: `'owner != nullptr && lane != nullptr' returned FALSE. (undo did not restore the big owner and its lane)`, 14 passed 1 failed |
+| RED (test before fix) | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-1.log) / `cd build/tests && ctest -R AutomationLaneChildGuiTest --output-on-failure` (test-1-red.log) | 0 / **8**: `ctrlZAfterConfirmingTheRemovalRestoresTheOwnerAndLane() 'focus != nullptr' returned FALSE`, 15 passed 1 failed |
+| fix patch | `git diff -- src/gui/tracks/TrackOperationsWidget.cpp > logs/fix.patch` | 0 |
+| GREEN build | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-5-final.log) + `cmake --build build --target TrackViewDeferredLifetimeTest TrackGripContrastTest -j4` (build-5b.log) | 0 / 0 |
+| GREEN family | `cd build/tests && ctest -R 'AutomationLaneChildGuiTest\|TrackViewDeferredLifetimeTest\|TrackGripContrastTest' --output-on-failure` (test-5-final.log) | 0 (3/3 passed) |
+| 4b reverse | `git apply -R logs/fix.patch` | 0 |
+| 4b build, fix reversed | `cmake --build build --target zene AutomationLaneChildGuiTest -j4` (build-6-reverted.log) | 0 |
+| 4b test, fix reversed | `cd build/tests && ctest -R '^AutomationLaneChildGuiTest$' --output-on-failure` (test-6-reverted.log) | **8**: `'focus != nullptr' returned FALSE. (no window has keyboard focus after the confirmation, so Ctrl+Z goes nowhere)`, 15 passed 1 failed |
 | 4b re-apply | `git apply logs/fix.patch` | 0 |
-| family build | `cmake --build build --target zene AutomationLaneChildGuiTest TrackGripContrastTest TrackViewDeferredLifetimeTest AutomationLanesTest AutomationLaneChildrenTest UndoHonestyStateTest -j4` (build-3.log) | 0 |
-| family test | `ctest -R '^(AutomationLaneChildGuiTest|TrackGripContrastTest|TrackViewDeferredLifetimeTest|AutomationLanesTest|AutomationLaneChildrenTest|UndoHonestyStateTest)$'` (test-3.log) | 0 (6/6 passed) |
-| final build / test (screenshot hook added) | build-4.log / test-4.log | 0 / 0 (1/1 passed) |
-| gates | `feature_check.py <worktree>` (gates-1.log) | 0, RESULT: PASS |
+| 4b build, fix restored | same build (build-7-restored.log) | 0 |
+| 4b test, fix restored | same ctest (test-7-restored.log) | **0** (1/1 passed) |
+| GUI harness (screenshots) | `cd build/tests && ZENE_TEST_SHOT=logs/confirm-box.png ZENE_TEST_SHOT_RESTORED=logs/restored-after-ctrlz.png ./AutomationLaneChildGuiTest ctrlZAfterConfirmingTheRemovalRestoresTheOwnerAndLane` (shot-1.log) | 0 (3 passed, 0 failed) |
+| gates | `python3 -I feature_check.py <worktree>` (gates-2.log) | 0, RESULT: PASS (gates-1.log, before the test was compacted, failed only on file-length at 501 lines) |
 
-GUI evidence: `logs/restored.png` (sha256 `8217da2ae8d8063c9848870530c499398a4e8a70e3ec6fb0abc64fa80e482e87`; owner row with the long name and its "Osc 1 volume" lane row directly beneath it) is the arranger grabbed by the test right after Actions menu -> Remove this track
--> Ctrl+Z-equivalent `control.undo` on the big owner (`ZENE_TEST_SHOT_RESTORED=<path>` makes the test save it);
-the driver is the test itself, not the control socket's `window.screenshot`. Round-1's warning box picture is
-`ZENE_TEST_SHOT` of `aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks`.
+GUI evidence: the driver is the test binary above; the control socket has no key or menu driver, so it was not
+used.
+* `logs/confirm-box.png` (sha256 `11434c0ff7884e50fcefea533818b8282f4b1e94aab62b5993f02c5a5aed358d`): the stock
+  confirmation with the new text, grabbed while modal.
+* `logs/restored-after-ctrlz.png` (sha256 `e9df02bfb56ead5a4f4d76c2f489ebd0bc189cfdcd441ece9db22fa136f9a0a2`): the
+  main window after the Ctrl+Z keypress, with the TripleOscillator owner and its "Osc 1 volume" lane row directly
+  beneath it.
 
 ## Self-check
 
-* Fails reverted / passes with fix: reverted run exit 8 (test-2.log), fixed runs exit 0 (test-1.log, test-3.log, test-4.log).
-* Deterministic: no sleeps or clocks; the size is a string length, the modal box is answered from a 0 ms timer inside its event loop.
-* Complete: the only callers of `journalTrackRemoval[WithLanes]` are the GUI (now unbounded, user-initiated) and `ControlCommandsArrangement.cpp:342` (default bound, unchanged) and `UndoHonestyStateTest`; both branches (with and without lanes) take the same limit.
-* No collateral damage: default argument keeps every other caller identical; no saved-data or load change; the control-surface limit, its error text and `reversible:false` are untouched.
-* Unverified: whether the original sweep's failure was the size bound or a non-recording journal (the code cannot tell); both are handled (size: undo now recorded; non-recording: warned, Cancel default).
-* No skips were added to any test.
+* Fails without the fix, passes with it: reversed EXIT=8 (test-6-reverted.log; also RED test-1-red.log), restored
+  EXIT=0 (test-7-restored.log, test-5-final.log).
+* Deterministic: no sleeps or clocks. The box is answered from a 0 ms timer inside its own modal loop, and the
+  keypress is sent synchronously to `QGuiApplication::focusWindow()`. `qWaitForWindowActive` waits on a condition,
+  not on time, and returns at once on the offscreen platform.
+* Complete at the cause, siblings consistent: `TrackOperationsWidget` has two removal boxes, `confirmRemoval` and
+  `confirmUnrecoverableRemoval`, and both are parented and restore focus through the same helper. The other
+  `removeTrack` entry, the keyboard header path `showActionsMenu()`, reaches the same `removeTrack()`.
+  `MixerChannelView::confirmRemoval` (`src/gui/MixerChannelView.cpp:652`) has the same pattern, but it is not
+  part of this finding; it is listed below.
+* No collateral damage: the only change outside focus handling is the confirmation text. Config keys, the
+  "Don't ask again" box and its default (Cancel), the journal, and saved data are unchanged. The family tests
+  pass (test-5-final.log).
+* Realtime, undo, commands: GUI thread only, one undo step as before, no control command added.
+* Registration: `tests/upstream-modifications.txt` has a new line for `src/gui/tracks/TrackOperationsWidget.cpp`
+  (the file ends with a newline). No new product file.
+* No `QSKIP`, `QEXPECT_FAIL` or other skip was added.
+* Unverified: behaviour on real X11, Wayland, Windows and macOS window managers. Only the offscreen platform was
+  run here. `activateWindow()` is the documented Qt call for this, though some X11 window managers may refuse
+  focus stealing, and in this case the box's own parent is being re-activated.
 
 ## Other findings
 
-* The existing "Remove this track" confirmation says "it can not be recovered" even though undo normally
-  restores the track; the text is misleading in the common case. Not changed here.
+* `src/gui/MixerChannelView.cpp:652` `MixerChannelView::confirmRemoval` builds its own `QMessageBox`, so it may
+  leave no active window after it closes, the same way. Not changed here; it is outside this finding.
 
-Delegation: Haiku ran every build, ctest, revert/re-apply proof run and the gates; I wrote the fix, the test and this report, and checked the results against the logs.
+Delegation: Haiku (3 starts) ran every build, ctest, the reverse/re-apply proof, the screenshot run and the gates,
+and reported exit codes, which I checked against the log tails and the two PNGs. I did the diagnosis, the fix,
+the test and this report myself, because the fix and the test were each smaller than a full request. Sonnet and
+DeepSeek were not used: no multi-file or open-ended work remained.
