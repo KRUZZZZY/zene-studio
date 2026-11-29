@@ -250,6 +250,10 @@ private slots:
 	//! so its note-off keeps its own fallback channel; a note that started on a part still ends on that part.
 	void midiPartsForgetChannelAfterClear();
 
+	//! A project <zone> naming a MIDI channel outside 0..15 is discarded when the parts load, so no note is sent
+	//! on a channel the engine cannot address; the last valid channel (15) still routes, and a reload replaces.
+	void midiPartsRefuseChannelsOutsideTheRange();
+
 	//! MX-112: a layer rack stacks - matchMask reports every matching chain, resolve() still the first zone.
 	void zonesReportEveryMatch();
 
@@ -275,6 +279,7 @@ private slots:
 };
 
 #include "InstrumentRoutingTestParts1.h"
+#include "InstrumentRoutingTestParts2.h"
 
 QTEST_GUILESS_MAIN(InstrumentRoutingTest)
 #include "InstrumentRoutingTest.moc"
