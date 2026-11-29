@@ -88,7 +88,8 @@ Without the fix it fails at step 3 with
 | 12 | GUI harness | `cd tests && QT_QPA_PLATFORM=offscreen python3 LOG/gui/mixer-selection-driver.py ../build/zene LOG/gui` | **0** (`PASS: gui-1129 mixer selection driver`) | `gui-harness-1.log` |
 | 13 | screenshot digest | `sha256sum LOG/gui/mixer-selected-strip.png` | 0 | `gui-sha256.txt` |
 | 14 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gate-1.log` |
-| 15 | Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-touching-a-mixer-strip-s-fader-p-34b5e30a245f` | see `Self-check` | `submit-*.log` |
+| 15 | Pre-submit check, before the commit | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-touching-a-mixer-strip-s-fader-p-34b5e30a245f` | **1** — only "nothing committed", "working tree clean", "report missing" FAILed; gates PASS | `submit-1.log` |
+| 16 | Pre-submit check, after the commit | same command | **0** — `RESULT: PASS - submit`, every row PASS | `submit-2.log` |
 
 For rows 8 and 10 the build exit code is not appended to the log (the log is the `&&` chain's); ctest
 ran, which requires the build to have returned 0, and the build log ends with
@@ -182,6 +183,10 @@ already registered in `tests/all-sources.txt` and `tests/fork-sources.txt`.
   arrow steps now belong to the mixer while PageUp/PageDown/Home/End still step the knob.
 - **If ALREADY-FIXED or FALSE-POSITIVE:** not claimed — the verdict is FIXED, with the code above and the
   RED run as the evidence that the defect existed on this branch.
+- **Pre-submit check** (`submit_check.py`, the command in row 16): `RESULT: PASS - submit`, exit **0**,
+  every mechanical row PASS (`submit-2.log`); the five ASK items above are the five answered here. The
+  run before the commit (`submit-1.log`, exit 1) failed only "nothing committed", "working tree clean"
+  and "report missing".
 
 ## Other findings (not fixed here, outside this finding's scope)
 
