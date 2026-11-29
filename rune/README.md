@@ -927,7 +927,7 @@ engine side, `tools_ui.rs` forms and dispatch, `tool_table.rs` the forms, `tool_
 Measured on the real engine (`real_tools_tests.rs`, `0.4.0-alpha.8823+a400ea3`, Dummy device, evidence
 `$ZENE_ENGINE_EVIDENCE/real-tools/`): each tool step one engine undo step (a no-op none, and no UI step),
 the UI equal to the engine after each, and one Undo per UI step back to the starting notes, properties,
-scale context and key names; every form (54) reaches the engine, 9 refused with the engine's reason
+scale context and key names; every form (54) reaches the engine, 8 refused with the engine's reason
 (no scale set, empty chord track, nothing recorded, no MTS-ESP library, ...); a Scala file with a
 1206-cent octave measured as a 2.0069 ratio in the table; a launched cell shown playing 74-79 frames later
 (the launch waits for the next bar), not an undo step; another client's cell shown; undo of both cells.

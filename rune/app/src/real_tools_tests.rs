@@ -390,6 +390,8 @@ fn real_engine_every_tool_form_reaches_the_engine() {
     r.run(Command::OpenPianoRoll(cid));
     r.rt.update(|s, _| s.show_inspector = true);
     r.settle();
+    // The play head inside the clip (beat 2), where a slice or a typed position defaults to it.
+    r.run(Command::Seek(TPB));
     let skip = ["mts.load_scale", "mts.load_keymap", "session.setlist", "session.setlist_go", "note.split_by_pitch", "groove.apply", "session.capture_to_slot", "session.record_slot"];
     let mut out = Vec::new();
     for tl in crate::tool_table::TOOLS.iter().filter(|t| !skip.contains(&t.cmd) && !matches!(t.target, crate::tool_table::Target::Cell | crate::tool_table::Target::Scene)) {
