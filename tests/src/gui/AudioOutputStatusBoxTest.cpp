@@ -24,18 +24,25 @@
 
 /*! Q050-183.1, over the real Settings dialog: the box shows what audio.device_list reports, its Play and Stop buttons
  *  start and stop the test tone through the commands without touching the project, and the fallback text names the
- *  device that could not start and why. */
+ *  device that could not start and why.
+ *
+ *  Cluster gui-1129: the Audio and MIDI interface selectors of that same dialog offer only the backends this build
+ *  still has - OSS, sndio, libsoundio and ALSA Raw-MIDI are retired - and a config that still names a retired backend
+ *  opens on a choice the build offers instead of on a missing setup widget. */
 
 #include <QtTest>
 
+#include <QComboBox>
 #include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include "AudioEngine.h"
 #include "AudioOutputStatusBox.h"
 #include "AudioTestTone.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -46,6 +53,76 @@
 
 using namespace lmms;
 using namespace lmms::gui;
+
+namespace
+{
+
+//! The audio backends this product retired: OSS, sndio and libsoundio.
+bool isRetiredAudioBackend(const QString& shown)
+{
+	return shown.contains(QStringLiteral("OSS"))
+		|| shown.contains(QStringLiteral("sndio"))
+		|| shown.contains(QStringLiteral("soundio"), Qt::CaseInsensitive);
+}
+
+//! The MIDI clients this product retired: OSS Raw-MIDI, sndio MIDI and ALSA Raw-MIDI.
+bool isRetiredMidiBackend(const QString& shown)
+{
+	return shown.contains(QStringLiteral("OSS"))
+		|| shown.contains(QStringLiteral("sndio"))
+		|| shown.contains(QStringLiteral("Raw-MIDI"));
+}
+
+QStringList itemsOf(const QComboBox* box)
+{
+	QStringList items;
+	for (int i = 0; i < box->count(); ++i) { items << box->itemText(i); }
+	return items;
+}
+
+//! The audio selector offers the Dummy audio device, the MIDI one offers the Dummy MIDI client.
+QComboBox* selectorOffering(SetupDialog& dialog, const QString& item)
+{
+	for (QComboBox* box : dialog.findChildren<QComboBox*>())
+	{
+		if (box->findText(item) >= 0) { return box; }
+	}
+	return nullptr;
+}
+
+const QLatin1String kDummyAudio{"Dummy (no sound output)"};
+const QLatin1String kDummyMidi{"Dummy (no MIDI support)"};
+//! Names a config written by an older build still carries.
+const QLatin1String kRetiredAudio{"OSS (Open Sound System)"};
+const QLatin1String kRetiredMidi{"ALSA Raw-MIDI (Advanced Linux Sound Architecture)"};
+
+//! True when every entry of the audio selector is a backend this build still has.
+bool offersOnlySupportedAudioBackends(const QComboBox* box)
+{
+	for (const QString& item : itemsOf(box))
+	{
+		if (isRetiredAudioBackend(item)) { return false; }
+	}
+	return true;
+}
+
+//! True when every entry of the MIDI selector is a client this build still has.
+bool offersOnlySupportedMidiBackends(const QComboBox* box)
+{
+	for (const QString& item : itemsOf(box))
+	{
+		if (isRetiredMidiBackend(item)) { return false; }
+	}
+	return true;
+}
+
+//! The backend name the config stores for 'key' in the audioengine section.
+QString savedName(const QString& key)
+{
+	return ConfigManager::inst()->value(QStringLiteral("audioengine"), key);
+}
+
+} // namespace
 
 class AudioOutputStatusBoxTest : public QObject
 {
@@ -94,6 +171,46 @@ private slots:
 		QTRY_VERIFY_WITH_TIMEOUT(!audioTestToneActive(), 5000);
 		QCOMPARE(song->isPlaying(), playing);
 		QCOMPARE(song->isModified(), modified);
+	}
+
+	void theInterfaceSelectorsOfferNoRetiredBackend()
+	{
+		SetupDialog dialog;
+		QComboBox* audio = selectorOffering(dialog, kDummyAudio);
+		QComboBox* midi = selectorOffering(dialog, kDummyMidi);
+		QVERIFY2(audio != nullptr, "no audio interface selector found");
+		QVERIFY2(midi != nullptr, "no MIDI interface selector found");
+		QVERIFY(audio != midi);
+
+		QVERIFY2(offersOnlySupportedAudioBackends(audio), qPrintable(itemsOf(audio).join(QLatin1Char(','))));
+		QVERIFY2(offersOnlySupportedMidiBackends(midi), qPrintable(itemsOf(midi).join(QLatin1Char(','))));
+
+		// The fix must retire the six backends only: the ones this build does have stay selectable.
+#ifdef LMMS_HAVE_ALSA
+		QVERIFY(audio->findText(QStringLiteral("ALSA (Advanced Linux Sound Architecture)")) >= 0);
+		QVERIFY(midi->findText(QStringLiteral("ALSA-Sequencer (Advanced Linux Sound Architecture)")) >= 0);
+#endif
+	}
+
+	//! A config that still names a retired backend opens on a choice this build offers, and the choice it settles on
+	//! is saved, so the stale name is not kept as the person's choice.
+	void aSavedRetiredBackendOpensOnAChoiceThisBuildOffers()
+	{
+		auto* config = ConfigManager::inst();
+		config->setValue(QStringLiteral("audioengine"), QStringLiteral("audiodev"), kRetiredAudio);
+		config->setValue(QStringLiteral("audioengine"), QStringLiteral("mididev"), kRetiredMidi);
+
+		SetupDialog dialog;
+		QComboBox* audio = selectorOffering(dialog, kDummyAudio);
+		QComboBox* midi = selectorOffering(dialog, kDummyMidi);
+		QVERIFY(audio != nullptr && midi != nullptr);
+
+		QVERIFY2(!isRetiredAudioBackend(audio->currentText()), qPrintable(audio->currentText()));
+		QVERIFY2(!isRetiredMidiBackend(midi->currentText()), qPrintable(midi->currentText()));
+		QCOMPARE(audio->currentText(), Engine::audioEngine()->audioDevName());
+		QCOMPARE(midi->currentText(), Engine::audioEngine()->midiClientName());
+		QVERIFY2(!isRetiredAudioBackend(savedName(QStringLiteral("audiodev"))), qPrintable(savedName(QStringLiteral("audiodev"))));
+		QVERIFY2(!isRetiredMidiBackend(savedName(QStringLiteral("mididev"))), qPrintable(savedName(QStringLiteral("mididev"))));
 	}
 
 	void describeShowsTheRunningAndConfiguredOutput()
