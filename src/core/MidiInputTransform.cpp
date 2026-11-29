@@ -94,7 +94,8 @@ bool MidiInputTransform::noteOn(MidiEvent* event)
 	std::atomic<int>* held = heldFor(*event);
 	if (held == nullptr) { return passesChannel(*event); }
 	const int key = event->key();
-	if (!passesChannel(*event) || key < m_keyLow.load(Relaxed) || key > m_keyHigh.load(Relaxed))
+	const int range = m_keyRange.load(Relaxed);
+	if (!passesChannel(*event) || key < (range & 0xff) || key > (range >> 8))
 	{
 		// A repeated note-on that is dropped must not overwrite the key a sounding one was given,
 		// or that note's note-off would be dropped with it and the note would hang.
@@ -200,7 +201,7 @@ bool MidiInputTransform::fromJson(const QJsonObject& json, QString* error)
 	}
 	for (const Setting& s : settings())
 	{
-		if (json.contains(QLatin1String(s.key))) { (this->*s.field).store(json.value(QLatin1String(s.key)).toInt(), Relaxed); }
+		if (json.contains(QLatin1String(s.key))) { store(s.field, json.value(QLatin1String(s.key)).toInt()); }
 	}
 	updateActive();
 	return true;
@@ -208,8 +209,14 @@ bool MidiInputTransform::fromJson(const QJsonObject& json, QString* error)
 
 void MidiInputTransform::reset()
 {
-	for (const Setting& s : settings()) { (this->*s.field).store(s.identity, Relaxed); }
+	for (const Setting& s : settings()) { store(s.field, s.identity); }
 	updateActive();
+}
+
+void MidiInputTransform::store(std::atomic<int> MidiInputTransform::*field, int value)
+{
+	(this->*field).store(value, Relaxed);
+	if (m_storeProbe != nullptr) { m_storeProbe(m_storeProbeContext); }
 }
 
 void MidiInputTransform::updateActive()
@@ -217,6 +224,7 @@ void MidiInputTransform::updateActive()
 	bool any = false;
 	for (const Setting& s : settings()) { any = any || (this->*s.field).load(Relaxed) != s.identity; }
 	m_active.store(any, Relaxed);
+	m_keyRange.store(m_keyLow.load(Relaxed) | m_keyHigh.load(Relaxed) << 8, Relaxed);
 }
 
 void MidiInputTransform::save(QDomElement& trackElement) const
@@ -246,7 +254,7 @@ void MidiInputTransform::load(const QDomElement& trackElement)
 	MidiInputTransform candidate;
 	QString ignored;
 	if (!candidate.fromJson(document.object(), &ignored)) { return; }
-	for (const Setting& s : settings()) { (this->*s.field).store((candidate.*s.field).load(Relaxed), Relaxed); }
+	for (const Setting& s : settings()) { store(s.field, (candidate.*s.field).load(Relaxed)); }
 	updateActive();
 }
 
