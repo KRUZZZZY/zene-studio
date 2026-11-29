@@ -954,6 +954,9 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   the same publisher, so JACK feeds the N-channel path and the capture state too, proven against a live
   `jackd -d dummy` by `ControlJackCapture`, and JACK is still the only backend that reports real device
   latencies. SDL and PortAudio publish their own input device; OSS, sndio and PulseAudio have no capture path.
+  The bounds themselves are held: `RecordingInputPathTest` refuses the channel and route counts at the
+  limit, `CapturePublisherTest` carries a captured block into the N-channel path and the stereo bus, and
+  `AudioAlsaCaptureErrorTest` drives the ALSA capture open path on a null device.
   The real-interface half stays hardware-bound and unverified here: whether an interface opens, how many
   channels it grants and whether it delivers frames is this machine's answer - reported by
   `record.input_get_state`, never assumed.
