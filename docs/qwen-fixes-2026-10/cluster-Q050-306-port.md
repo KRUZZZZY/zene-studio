@@ -152,10 +152,11 @@ of dropping it. With the fix, `test-2-green-direct.log` reads
 `PASS   : HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate()` and
 `Totals: 41 passed, 0 failed, 0 skipped, 0 blacklisted, 517ms`.
 
-Gate table (`gates-1.log`), unpiped exit 0:
+Gate table, final tree, unpiped exit 0 (`gates-3.log`; the same eight rows passed in `gates-1.log`
+before the two documents were added and in `gates-2.log` after the first commit):
 
 ```
-feature-check kads-Q050-306-port (base 34b5e30a2, 4 changed files; logs in .../build/feature-check)
+feature-check kads-Q050-306-port (base 34b5e30a2, 6 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -167,7 +168,14 @@ feature-check kads-Q050-306-port (base 34b5e30a2, 4 changed files; logs in .../b
 RESULT: PASS
 ```
 
-Registration: all four changed files are already fork sources
+Pre-submit check: `python3 .../submit_check.py <worktree> Q050-306-port` - `RESULT: PASS - submit`,
+exit 0 (`submit-2.log`); the four rows it leaves at WARN are the GUI path, the GUI test, an agent
+command and the manual for a *new user-facing action*, which this bug-fix port deliberately does
+not add (see `docs/050-features/Q050-306-port.md`), and the first run's two FAILs (the feature
+verdict word and the missing feature record) are fixed in the second commit (`submit-1.log`,
+`submit-2.log`).
+
+Registration: all the changed files are already fork sources
 (`tests/fork-sources.txt`: `include/HardwareInsert.h`, `src/core/HardwareInsert.cpp`,
 `tests/src/core/HardwareIoTest.cpp`, `tests/src/core/HardwareIoTestParts2.h`); no inherited
 file was changed, so `tests/upstream-modifications.txt` is untouched.
