@@ -159,9 +159,19 @@ Each ASK item from `submit_check.py`, answered with the evidence above.
 
 Extra items the check asks for a fix job:
 
-- **Sibling commands in the command file I changed**: `controller.template_save`, `controller.template_list`,
-  `controller.template_apply` (see item 3). Only `template_delete` had the no-op-record defect; `template_apply`'s
-  `bound: 0` case is listed under Other findings and was not changed here.
+- **Sibling commands in the command files I changed** - the checker lists the twelve `controller.*` ids; they live in
+  three files, and only the four template verbs are in a file this change touches:
+  - `controller.template_delete` (fixed), `controller.template_save`, `controller.template_list`,
+    `controller.template_apply` - `src/core/ControlCommandsControllerTemplates.cpp`. `template_save` always writes a
+    file, so it is always a real change and still records; `template_list` is non-mutating; `template_apply` is
+    untouched (its `bound: 0` case is under Other findings and is not this finding).
+  - `controller.map`, `controller.unmap` (`src/core/ControlCommandsControllerMap.cpp`), `controller.feedback`,
+    `controller.soft_takeover`, `controller.surface_state` (`src/core/ControlCommandsController.cpp`) and
+    `controller.script_start`, `controller.script_stop`, `controller.script_state`
+    (`src/core/ControlCommandsControllerScripts.cpp`): none of them replies with a `removed` field at all (the only
+    mention of the word in that group's other files is a comment, `ControlCommandsControllerMap.cpp:147`), so the new
+    `snapshotReportsNoChange` branch cannot fire for them and no handler of theirs was touched. The first five are
+    covered by `ControlSurfaceReferenceTest` and `ControllerSurfaceTest`, both green in `test-9-family.log`.
 - **Realtime / undo / commands**: nothing was added on the audio path - both edits are control-thread code (a
   command handler and the registry's record bookkeeping); no allocation, lock, wait, log or signal was added. Undo
   stays one honest step: the no-op now records no step at all, and a real change still records exactly one.
