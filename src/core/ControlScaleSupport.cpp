@@ -147,6 +147,19 @@ QJsonArray scaleDegreesJson(const std::vector<int>& degrees)
 	return out;
 }
 
+//! \a number as the key index a root names, or -1 when it is not a whole key
+//! index in 0..11. std::clamp alone does not make a NaN finite - every comparison
+//! against a NaN is false, so it comes back unchanged, and converting a NaN to int
+//! is undefined (C++ [conv.fpint]/1) - so the finiteness test comes first, the way
+//! customScaleDegree reads a stored degree. The clamp still bounds the finite
+//! values, whose cast would be undefined outside int's range.
+static int scaleRootIndex(double number)
+{
+	if (!std::isfinite(number)) { return -1; }
+	const int index = static_cast<int>(std::clamp(number, -1.0, 12.0));
+	return number == static_cast<double>(index) && index >= 0 && index <= 11 ? index : -1;
+}
+
 bool readScaleRoot(const QJsonObject& args, const QString& key, int* out, ControlResult* error)
 {
 	if (!args.contains(key)) { return true; }
@@ -154,14 +167,18 @@ bool readScaleRoot(const QJsonObject& args, const QString& key, int* out, Contro
 	if (value.isDouble())
 	{
 		const double number = value.toDouble();
-		// Clamped before the cast (casting a double outside int's range is
-		// undefined); anything clamped is outside 0..11 and refused below.
-		const int index = static_cast<int>(std::clamp(number, -1.0, 12.0));
-		if (number != static_cast<double>(index) || index < 0 || index > 11)
+		const int index = scaleRootIndex(number);
+		if (index < 0)
 		{
-			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("'%1' is %2; a root is a key index in 0..11 (0 = C) or a name such "
-					"as \"C\", \"C#\" or \"Db\"").arg(key).arg(number));
+			// A non-finite value has no key index and no cast: it is refused as what
+			// it is, rather than after a conversion it cannot survive.
+			*error = std::isfinite(number)
+				? ControlResult::failure(ControlErrorKind::InvalidArgs,
+					QStringLiteral("'%1' is %2; a root is a key index in 0..11 (0 = C) or a name such "
+						"as \"C\", \"C#\" or \"Db\"").arg(key).arg(number))
+				: ControlResult::failure(ControlErrorKind::InvalidArgs,
+					QStringLiteral("'%1' is not a finite number; a root is a key index in 0..11 "
+						"(0 = C) or a name such as \"C\", \"C#\" or \"Db\"").arg(key));
 			return false;
 		}
 		*out = index;
