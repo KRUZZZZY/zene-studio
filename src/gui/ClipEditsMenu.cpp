@@ -25,6 +25,7 @@
 #include "ClipEditsMenu.h"
 
 #include <cmath>
+#include <limits>
 
 #include <QActionGroup>
 #include <QApplication>
@@ -79,6 +80,32 @@ bool run(const Clip* clip, const QString& command, QJsonObject args)
 	if (isUnattendedRun()) { qWarning("%s refused: %s", qPrintable(command), qPrintable(result.errorMessage)); }
 	else { QMessageBox::warning(QApplication::activeWindow(), QMenu::tr("Clip edit refused"), result.errorMessage); }
 	return false;
+}
+
+/*! The source offset a slip of @a step ticks writes, or nothing when the sum leaves the tick range.
+ *
+ *  The clip's offset is the `off` attribute a file states and every clip loader takes it unbounded
+ *  (SampleClip::loadSettings, AutomationClip::loadSettings), so the sum is formed in a wider type
+ *  here rather than in the int clip.slip's schema would validate afterwards - the same checked
+ *  addition clip.trim's planTrim makes on the command side.
+ */
+std::optional<tick_t> slippedOffset(const Clip* clip, int step)
+{
+	const qint64 target = static_cast<qint64>(clip->startTimeOffset().getTicks()) + step;
+	if (target < std::numeric_limits<tick_t>::min() || target > std::numeric_limits<tick_t>::max())
+	{
+		return std::nullopt;
+	}
+	return static_cast<tick_t>(target);
+}
+
+//! Slips @a clip by @a step ticks; the item is disabled for an offset no beat fits onto, and a stale
+//! menu that triggers one anyway writes nothing.
+void slipBy(const Clip* clip, int step)
+{
+	const std::optional<tick_t> slipped = slippedOffset(clip, step);
+	if (!slipped) { return; }
+	run(clip, QStringLiteral("clip.slip"), {{QStringLiteral("offset"), static_cast<int>(*slipped)}});
 }
 
 void addFadeMenu(QMenu* parent, Clip* clip, const QString& title, const QString& key, int current)
@@ -179,9 +206,11 @@ void addClipTrimActions(QMenu* menu, Clip* clip)
 	{
 		QAction* slip = menu->addAction(step < 0 ? QMenu::tr("Slip content -1 beat") : QMenu::tr("Slip content +1 beat"));
 		slip->setData(QStringLiteral("clip.slip"));
+		// Nothing to offer for an offset a beat would take past the tick range: the item says so
+		// rather than the sum overflowing.
+		slip->setEnabled(slippedOffset(clip, step).has_value());
 		QObject::connect(slip, &QAction::triggered, menu, [clip, step] {
-			run(clip, QStringLiteral("clip.slip"),
-				{{QStringLiteral("offset"), static_cast<int>(clip->startTimeOffset().getTicks()) + step}});
+			slipBy(clip, step);
 		});
 	}
 }

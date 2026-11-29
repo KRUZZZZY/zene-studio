@@ -27,6 +27,8 @@
  *  chosen length and check it, Fade shape sets both ramps, and one control.undo takes a change
  *  back. A fade longer than the clip is refused and leaves the clip alone. */
 
+#include <limits>
+
 #include <QtTest>
 
 #include <QAction>
@@ -72,6 +74,14 @@ QMenu* editsMenu(QMenu& parent, Clip* clip)
 	parent.clear();
 	addClipEditsMenu(&parent, clip);
 	return submenu(&parent, QStringLiteral("Gain and fades"));
+}
+
+//! The trim/slip part of a fresh menu for @a clip, and the slip item @a text in it.
+QAction* slipItem(QMenu& menu, Clip* clip, const QString& text)
+{
+	menu.clear();
+	addClipTrimActions(&menu, clip);
+	return item(&menu, text);
 }
 
 } // namespace
@@ -227,6 +237,49 @@ private slots:
 		QVERIFY(!item(&outside, QStringLiteral("Trim start to playhead"))->isEnabled());
 		QVERIFY(!item(&outside, QStringLiteral("Trim end to playhead"))->isEnabled());
 		seek(0);
+	}
+
+	/*! BUG 9 (cluster new-p16-323): "Slip content +-1 beat" adds a beat to the clip's own source offset,
+	 *  and that offset is the `off` attribute a file states, which SampleClip::loadSettings and
+	 *  AutomationClip::loadSettings take unbounded (the command's own schema is the only limit). At the
+	 *  edge of the tick range the sum left the int the menu computed it in, so the item is disabled
+	 *  instead - the same checked addition clip.trim's planTrim makes on the command side - and only
+	 *  the offsets that would leave the range lose it. A MIDI clip holds the same `off` through the
+	 *  base Clip without a frame conversion in the way, so it is what an edge offset is driven on. */
+	void slipStopsAtTheTickRange()
+	{
+		const tick_t highest = std::numeric_limits<tick_t>::max();
+		const tick_t lowest = std::numeric_limits<tick_t>::min();
+		const int beat = DefaultTicksPerBar / 4;
+		Track* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		Clip* clip = track->createClip(TimePos(0));
+		QVERIFY(clip != nullptr);
+		QMenu menu;
+
+		// The top edge: one more beat than the tick type can hold is not offered, and not written.
+		clip->setStartTimeOffset(TimePos(highest));
+		QAction* up = slipItem(menu, clip, QStringLiteral("Slip content +1 beat"));
+		QVERIFY(up != nullptr && !up->isEnabled());
+		up->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), highest);
+
+		// The last offset a beat still fits onto keeps its item: the guard rejects only what cannot fit.
+		clip->setStartTimeOffset(TimePos(highest - beat));
+		QVERIFY(slipItem(menu, clip, QStringLiteral("Slip content +1 beat"))->isEnabled());
+
+		// The bottom edge, the other direction.
+		clip->setStartTimeOffset(TimePos(lowest));
+		QAction* down = slipItem(menu, clip, QStringLiteral("Slip content -1 beat"));
+		QVERIFY(down != nullptr && !down->isEnabled());
+		down->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), lowest);
+
+		// An ordinary offset keeps both items and still slips.
+		clip->setStartTimeOffset(TimePos(0));
+		QVERIFY(slipItem(menu, clip, QStringLiteral("Slip content -1 beat"))->isEnabled());
+		item(&menu, QStringLiteral("Slip content -1 beat"))->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), -beat);
 	}
 
 	void noClipNoMenu()
