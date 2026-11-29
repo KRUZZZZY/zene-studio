@@ -80,7 +80,10 @@ EXIT=0        -> one PASS table, RESULT: PASS
 
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-123 \
   > <logs>/submit-1-submit-check.log 2>&1; echo EXIT=$?
-<filled from the run>
+EXIT=0        -> "RESULT: PASS - submit", with every mechanical item PASS
+                 (commits on the branch, working tree clean, report present,
+                 "tests added or changed - claim-only closure: independent QA must verify its cited
+                 "code/contract", gates). The five ASK items are answered in Self-check below.
 ```
 
 `<logs>` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-123.r1/logs`; `<worktree>` is
