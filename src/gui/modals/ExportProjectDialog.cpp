@@ -222,6 +222,10 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	m_loudnessResultArea->setFrameShape(QFrame::NoFrame);
 	m_loudnessResultArea->setWidgetResizable(true);
 	m_loudnessResultArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	// The area must not decide the dialog's minimum height: on a screen shorter than the dialog's
+	// own content plus a scrollbar's worth, that would clip the buttons again. Its height is the cap
+	// below while there is room, and the layout may shrink it when there is not.
+	m_loudnessResultArea->setMinimumHeight(1);
 	m_loudnessResultArea->setWidget(m_loudnessResultLabel);
 	m_loudnessResultArea->hide();
 
@@ -619,15 +623,17 @@ void ExportProjectDialog::onRenderFinished()
 
 	// gui-1129: a bare adjustSize() sized the dialog by the report's whole height, so on a
 	// 1600x1000 screen the report ran past the lower edge and the dialog's own buttons were
-	// clipped. The report area is capped at a third of the screen, and the dialog itself never
-	// grows past the room the screen has for it.
+	// clipped. The report area is capped at a third of the screen, and the dialog is sized to its
+	// content - never past the room the screen has for it. The size is asked for explicitly
+	// because adjustSize() sizes a height-for-width dialog to its minimum, which is now only a
+	// scrollbar's worth for the report.
 	const QRect room = availableRoom();
-	if (!room.isEmpty())
-	{
-		m_loudnessResultArea->setMaximumHeight(std::clamp(room.height() / 3, minReportHeight, maxReportHeight));
-	}
-	adjustSize();
-	if (!room.isEmpty()) { resize(size().boundedTo(room.size())); }
+	m_loudnessResultArea->setMaximumHeight(room.isEmpty()
+		? maxReportHeight
+		: std::clamp(room.height() / 3, minReportHeight, maxReportHeight));
+	QSize wanted = sizeHint();
+	if (!room.isEmpty()) { wanted = wanted.boundedTo(room.size()); }
+	resize(wanted);
 }
 
 //! The room this dialog may take on the screen it is on: the available geometry less the title bar

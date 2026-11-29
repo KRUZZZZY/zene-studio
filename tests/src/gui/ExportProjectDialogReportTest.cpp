@@ -163,6 +163,8 @@ private slots:
 		const QRect room = screen->availableGeometry();
 		dialog.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+		const QSize beforeReport = dialog.size();
+		const QSize beforeMinimum = dialog.minimumSizeHint();
 
 		QCheckBox* reportBox = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
 		QVERIFY2(reportBox != nullptr, "the dialog no longer offers the loudness report");
@@ -185,19 +187,33 @@ private slots:
 		QVERIFY2(QFile::exists(path + QStringLiteral(".loudness.txt")),
 			"no report was written beside the render, so nothing was measured");
 
-		qInfo("screen %dx%d, %s", room.width(), room.height(), qPrintable(sizes(dialog)));
+		qInfo("screen %dx%d, before report %dx%d (minimum %d), after %s", room.width(), room.height(),
+			beforeReport.width(), beforeReport.height(), beforeMinimum.height(), qPrintable(sizes(dialog)));
 
-		// 1. The dialog does not grow past the screen (the sweep: the report extended below it).
-		QVERIFY2(dialog.height() <= room.height(),
-			qPrintable(QStringLiteral("the report made the dialog %1 px tall, past the %2 px screen "
-						  "(%3)")
-					.arg(dialog.height())
-					.arg(room.height())
+		// 1. The report does not make the dialog unable to fit. The bound is the room the screen has,
+		//    unless the dialog's own content already needed more than that before the report (the
+		//    offscreen screen is 800x800 here, a real 1366x768 laptop and hosted CI's 800x600 differ):
+		//    a screen that held the dialog before must still hold it after, and no report may raise
+		//    the dialog's minimum past that.
+		const int fitHeight = qMax(room.height(), beforeMinimum.height());
+		const int fitWidth = qMax(room.width(), beforeReport.width());
+		QVERIFY2(dialog.minimumSizeHint().height() <= fitHeight,
+			qPrintable(QStringLiteral("the report raised the dialog's minimum height to %1 px, past "
+						  "the %2 px it may take (%3)")
+					.arg(dialog.minimumSizeHint().height())
+					.arg(fitHeight)
 					.arg(sizes(dialog))));
-		QVERIFY2(dialog.width() <= room.width(),
-			qPrintable(QStringLiteral("the report made the dialog %1 px wide, past the %2 px screen (%3)")
+		QVERIFY2(dialog.height() <= fitHeight,
+			qPrintable(QStringLiteral("the report made the dialog %1 px tall, past the %2 px it may "
+						  "take (%3)")
+					.arg(dialog.height())
+					.arg(fitHeight)
+					.arg(sizes(dialog))));
+		QVERIFY2(dialog.width() <= fitWidth,
+			qPrintable(QStringLiteral("the report made the dialog %1 px wide, past the %2 px it may "
+						  "take (%3)")
 					.arg(dialog.width())
-					.arg(room.width())
+					.arg(fitWidth)
 					.arg(sizes(dialog))));
 
 		// 2. Its buttons are in reach: the Close button in the dialog, inside the dialog's rect.
