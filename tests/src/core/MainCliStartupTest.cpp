@@ -143,7 +143,35 @@ private slots:
 		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), compressedPath});
 		QCOMPARE(dumped.status, QProcess::NormalExit);
 		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
-		QCOMPARE(dumped.standardOutput, source + '\n');
+		// A v1 round trip is the identity (src/core/main.cpp:149-157): the dump of
+		// a compressed document is the bytes --compress was handed, nothing added.
+		QCOMPARE(dumped.standardOutput, source);
+	}
+
+	// `--dump` is a byte transport: its stdout is the document, so a v1 round trip
+	// (compress then dump) has to return exactly the bytes it was given. The dump
+	// path printed the document with printf("%s\n"), which appended a byte of its
+	// own - visible only on a source that does not already end in '\n', which is
+	// why the round-trip case above (its source ends in '\n') never showed it.
+	void dumpReturnsADocumentWithoutATrailingNewlineByteForByte()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QByteArray source = QByteArrayLiteral("<multimedia-project version=\"1.0\"/>");
+		QVERIFY(!source.endsWith('\n'));
+		const QString sourcePath = QDir(home.path()).filePath(QStringLiteral("no-final-newline.mmp"));
+		QVERIFY(writeFile(sourcePath, source));
+		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("compress"), sourcePath});
+		QCOMPARE(compressed.status, QProcess::NormalExit);
+		QCOMPARE(compressed.exitCode, EXIT_SUCCESS);
+		QVERIFY(!compressed.standardOutput.isEmpty());
+		const QString compressedPath = QDir(home.path()).filePath(QStringLiteral("no-final-newline.mmpz"));
+		QVERIFY(writeFile(compressedPath, compressed.standardOutput));
+		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), compressedPath});
+		QCOMPARE(dumped.status, QProcess::NormalExit);
+		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
+		QCOMPARE(dumped.standardOutput.size(), source.size());
+		QCOMPARE(dumped.standardOutput, source);
 	}
 
 	void failedControlSocketStartupClearsBothSessionMarkers()
