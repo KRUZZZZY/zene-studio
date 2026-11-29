@@ -59,6 +59,7 @@ injected clocks needed: every step is synchronous):
 - Deterministic: no timing, sleeps or races; every action is a synchronous button click or registry call; the recovery file is pointed at a nonexistent path so no autosave enters the list.
 - Fix at the cause and complete: list (`RevisionTimeline.cpp`), command (`ControlCommandsRevisions.cpp`), session reload (`SessionCheckpoint.cpp`, the one place project.open's checkpoint step is built; `project.open`, the interface's open and script.run still use the unchanged paths), GUI summary (`RevisionComparisonText.cpp`), the Restore/list spec (`CommandLists.cpp`). Sibling `project.restore_revision` is untouched (file-only by its own contract).
 - No collateral damage: defaults of `revisions.list` and `revisions.restore` unchanged; no project format change; the new undo step reuses the existing snapshot mechanism and budget; a `live` restore, which previously failed as an unknown id, is now a typed refusal.
+- Sibling commands: `revisions.list` gains the optional `include_current` (default false, output unchanged without it); `revisions.restore` gains `reload` (default false) and refuses `live`; `revisions.compare` is untouched in behaviour (it already accepted `live` as `b`; only its description now says the list can show that row). No FALSE-POSITIVE/ALREADY-FIXED claim is made, so no contract-only citation is needed.
 - Contract: updated in `data/manual/index.html`, `docs/KNOWN-LIMITATIONS.md`, `docs/REVISION-TIMELINE.md` and pinned by `RevisionsDocsTest`.
 
 ## Other findings
