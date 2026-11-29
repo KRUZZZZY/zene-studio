@@ -204,6 +204,7 @@ impl ZeneEngine {
 
     /// Once a frame: read what is wanted and unknown, stale or due.
     pub fn pump_tools(&mut self, conn: &Connection) {
+        self.tools.view.pending = self.tools.busy();
         let want = self.tools.want.clone();
         for k in want {
             if self.tools.inflight.len() >= MAX_READS {

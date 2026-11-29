@@ -291,6 +291,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let now = t0.elapsed().as_secs_f64();
         app.engine.advance(now, &app.project);
         app.follow_link();
+        app.follow_tools();
         if app.lib_on() && app.search.text != app.lib_filter.text {
             app.run(Command::LibQuery);
         }
@@ -427,6 +428,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     if playing || !s.engine.snapshot().meters_idle() {
         tx.wake_after(Duration::from_millis(8));
+    }
+    // W4: answers awaited, or a polled view shown (the launcher's cells, the tuner).
+    if let Some(ms) = s.tools_wake_ms() {
+        tx.wake_after(Duration::from_millis(ms));
     }
     if changed {
         tx.instant();

@@ -140,6 +140,8 @@ pub struct ToolsView {
     /// The answer to the newest edit or command, by command (what it reported: counts, ids, ticks).
     pub last: HashMap<&'static str, Value>,
     pub version: u64,
+    /// Reads or edits are in flight (the window keeps taking frames until they land).
+    pub pending: bool,
 }
 
 impl ToolsView {

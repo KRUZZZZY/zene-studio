@@ -50,7 +50,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             let mut list = col().key("chord-list").role("list").label(format!("Chord track, {} chords", ev.len())).gap(2.0);
             for e in ev {
                 let pos = e["pos"].as_i64().or(e["position"].as_i64()).unwrap_or(0);
-                let name = format!("{}{} at {}", e["root_name"].as_str().map(String::from).unwrap_or_else(|| pitch_name(e["key"].as_i64().unwrap_or(60) as u8)), e["chord"].as_str().or(e["name"].as_str()).unwrap_or(""), bar_beat(pos * crate::tools_ui::TS));
+                let name = format!("{} {} at {}", e["root_name"].as_str().map(String::from).unwrap_or_else(|| pitch_name(e["key"].as_i64().unwrap_or(60) as u8)), e["chord"].as_str().or(e["name"].as_str()).unwrap_or(""), bar_beat(pos * crate::tools_ui::TS));
                 let rm = ToolEdit::new("chord.remove", json!({"pos": pos})).refreshing(vec![ToolKey::Chords]);
                 list = list.child(row().gap(6.0).center_y().role("listitem").label(name.clone())
                     .child(label(name, T_SMALL, t.text).grow(1.0).min_w(0.0))

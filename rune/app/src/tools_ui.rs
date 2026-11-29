@@ -440,6 +440,15 @@ impl App {
         w
     }
 
+    /// How soon the window must take another frame for the tools (`None`: not for them): while
+    /// answers are awaited, and while a view that moves without an event (a launcher cell starting,
+    /// the tuner) is shown.
+    pub fn tools_wake_ms(&self) -> Option<u64> {
+        let v = self.engine.tools()?;
+        let polled = self.tools_wants().iter().map(|k| k.poll_ms()).filter(|ms| *ms > 0).min();
+        if v.pending { Some(30) } else { polled }
+    }
+
     /// Once a frame: tell the engine what is shown; take an engine selection that was asked for.
     pub fn follow_tools(&mut self) -> bool {
         if self.engine.tools().is_none() {
@@ -473,6 +482,11 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<TCmd, String>> {
             Ok(TCmd::Set { tool: c, field: f, value: words[2..].join(" ") })
         }),
         "tools.lane" => Lane::ALL.iter().find(|l| l.name().split(' ').next().unwrap_or("").eq_ignore_ascii_case(rest.trim())).map(|l| TCmd::Lane(*l)).ok_or(format!("{id}: velocity, pan, probability or release")),
+        "tools.cell" => match (words.first().and_then(|c| c.parse().ok()), words.get(1).and_then(|c| c.parse().ok())) {
+            (Some(c), Some(sc)) => Ok(TCmd::Cell(Some((c, sc)))),
+            _ => Err(format!("{id}: COLUMN SCENE (numbers from 0)")),
+        },
+        "tools.open" => cmd_of(words.first()).map(|c| TCmd::Open(Some(c))),
         "view.launcher" => Ok(TCmd::Show(Panel::Launcher)),
         "view.steps" => Ok(TCmd::Show(Panel::Steps)),
         "view.harmony" => Ok(TCmd::Show(Panel::Harmony)),

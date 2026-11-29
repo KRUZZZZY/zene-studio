@@ -324,6 +324,17 @@ fn real_engine_chords_tuning_and_the_clip_launcher() {
     assert!(r.name_of("harmony-mts").contains("ACTIVE"));
     r.tool(TCmd::Run("mts.reset"));
     assert_eq!(call(&second, "mts.get_state", json!({}))["active"], false);
+    // A Scala scale file typed into the form: 12 equal steps of 100.5 cents (A4 stays 440 Hz).
+    let scl = ev.join("stretched.scl");
+    std::fs::write(&scl, "! stretched.scl\nStretched 12\n12\n!\n100.5\n201.0\n301.5\n402.0\n502.5\n603.0\n703.5\n804.0\n904.5\n1005.0\n1105.5\n1206.0\n").unwrap();
+    r.set("mts.load_scale", "path", &scl.display().to_string());
+    r.tool(TCmd::Run("mts.load_scale"));
+    let m = call(&second, "mts.get_state", json!({}));
+    assert_eq!(m["active"], true, "the Scala file activated the table: {}", r.rt.state.status);
+    let (a4, a5) = (m["frequencies"][69].as_f64().unwrap(), m["frequencies"][81].as_f64().unwrap());
+    metrics["scala"] = json!({"a4": a4, "a5": a5, "ratio": a5 / a4});
+    assert!((a5 / a4 - 2f64.powf(1206.0 / 1200.0)).abs() < 1e-3, "an octave of the file is 1206 cents: {a4} {a5}");
+    r.tool(TCmd::Run("mts.reset"));
     let d = depth(&second);
     r.tool(TCmd::Run("tuner.set"));
     assert_eq!(call(&second, "tuner.get_state", json!({}))["source"], "master");
@@ -362,5 +373,8 @@ fn real_engine_chords_tuning_and_the_clip_launcher() {
     let sv = call(&second, "session.get_state", json!({}));
     assert!(sv["slots"].as_array().unwrap().is_empty(), "{sv}");
     assert!(crate::a11y_tests::violations(&r.rt, "real launcher").is_empty(), "{:?}", crate::a11y_tests::violations(&r.rt, "real launcher"));
+    // The fixture the snapshots and a Terra session start from (the riff with its progression).
+    call(&second, "project.save", json!({"path": ev.join("w4.mmpz").display().to_string()}));
+    metrics["fixture"] = json!({"file": ev.join("w4.mmpz").display().to_string(), "clip": clip, "track": track, "keys_column": col});
     std::fs::write(ev.join("metrics.json"), serde_json::to_string_pretty(&metrics).unwrap()).unwrap();
 }
