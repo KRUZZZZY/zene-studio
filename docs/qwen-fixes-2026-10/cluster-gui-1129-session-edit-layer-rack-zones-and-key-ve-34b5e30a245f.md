@@ -154,3 +154,13 @@ lane must not add):
    the test run, and `LMMS_PLUGIN_DIR` may not be set). Coverage of the Layer Zones list, MIDI parts, output
    buses and per-voice modulation is therefore not exercised by `ctest` on this machine — worth knowing when
    reading a green `InstrumentSetupUiTest`.
+
+## Completion check
+
+```
+cd <worktree> && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f
+```
+
+`submit-1.log`, EXIT=0: `RESULT: PASS - submit` — commits on the branch PASS, working tree clean PASS,
+report PASS, "tests added or changed" PASS (claim-only closure), gates PASS. Every ASK item it printed is
+answered in the Self-check section above.
