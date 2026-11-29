@@ -31,9 +31,11 @@
 #include <QMenuBar>
 #include <QTimer>
 
+#include "AccessibilityReportWindow.h"
 #include "ArrangerAids.h"
 #include "CommandForm.h"
 #include "CommandLists.h"
+#include "CommandMetadata.h"
 #include "ControlRegistry.h"
 #include "DeprecationHelper.h"
 #include "GuiApplication.h"
@@ -58,6 +60,24 @@ namespace
 QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonObject& args = {}, bool ask = false, bool show = false)
 {
 	return addCommandAction(menu, label, id, [id, args, ask, show] { return CommandCall{id, args, {}, QString(), ask, show}; });
+}
+
+//! An entry whose answer must outlive its notice (gui-1129): it runs exactly as run() runs it, so the reply notice
+//! is the one every show-result command floats, and then it shows the same answer in a report window that stays until
+//! closed - the notice is closed after eight seconds (src/gui/CommandRun.cpp:111-112), and an answer to read is not a
+//! message. A refusal keeps the notice alone: there is no report to keep.
+QAction* report(QMenu* menu, const QString& label, const QString& id)
+{
+	QAction* action = menu->addAction(label);
+	action->setProperty("controlCommand", id);
+	action->setEnabled(ControlRegistry::instance()->hasCommand(id));
+	QObject::connect(action, &QAction::triggered, menu, [menu, id] {
+		QWidget* host = menu;
+		while (qobject_cast<QMenu*>(host) != nullptr && host->parentWidget() != nullptr) { host = host->parentWidget(); }
+		const ControlResult result = runCommand(host, CommandCall{id, {}, {}, QString(), false, true});
+		if (result.ok) { showAccessibilityReport(host, QObject::tr("Accessibility Check"), resultSummary(result.result, 60)); }
+	});
+	return action;
 }
 
 //! An entry opening the list surface @a make builds (CommandListDialog), declaring the list command it reads.
@@ -162,7 +182,7 @@ void fillHelpMenu(QMenu* help)
 #ifdef ZENE_UPDATE_CHECK_ENABLED
 	addUpdateCheckMenuEntry(help);
 #endif
-	run(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"), {}, false, true);
+	report(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"));
 }
 
 //! WF-141: this version's release notes, once, when a person starts it (never for an agent or a test).

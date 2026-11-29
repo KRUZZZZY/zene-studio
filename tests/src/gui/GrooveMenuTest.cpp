@@ -36,6 +36,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPlainTextEdit>
+#include <QPointer>
 #include <QMenuBar>
 #include <QMenu>
 #include <QMenuBar>
@@ -123,6 +125,65 @@ QRect globalRect(const QWidget* widget) { return QRect(widget->mapToGlobal(QPoin
 
 //! The first floating message over the main window (they are children of it).
 TextFloat* firstMessage() { return getGUI()->mainWindow()->findChild<TextFloat*>(); }
+
+/*! gui-1129: what a Help > Accessibility Check run leaves to read. The report window names itself
+ *  "accessibilityReport" (AccessibilityReportWindow), so the test finds it without depending on the class:
+ *  what matters is that a window of the main window keeps the answer, not the notice's eight seconds. */
+QList<QWidget*> reportsOf(MainWindow* window)
+{
+	QList<QWidget*> found;
+	for (QWidget* child : window->findChildren<QWidget*>(QStringLiteral("accessibilityReport"))) { found.append(child); }
+	return found;
+}
+
+//! The one report window (null when there is none, or more than one).
+QWidget* theReport(MainWindow* window)
+{
+	const QList<QWidget*> found = reportsOf(window);
+	return found.size() == 1 ? found.first() : nullptr;
+}
+
+//! Every line the report shows, read the way a person copying it reads it.
+QString reportText(QWidget* report)
+{
+	QString text;
+	for (QPlainTextEdit* view : report->findChildren<QPlainTextEdit*>()) { text += view->toPlainText() + QLatin1Char('\n'); }
+	return text.trimmed();
+}
+
+//! True when @a text names each of the audit's five checks with a count.
+bool namesEveryCheck(const QString& text)
+{
+	for (const QString& counted : {QStringLiteral("Name"), QStringLiteral("Role"), QStringLiteral("Value"),
+		QStringLiteral("Focus"), QStringLiteral("Duplicates")})
+	{
+		if (!text.contains(counted + QLatin1Char(':'))) { return false; }
+	}
+	return true;
+}
+
+//! The floating message a click added (the notices are children of the main window).
+TextFloat* messageAddedTo(MainWindow* window, const QList<TextFloat*>& before)
+{
+	TextFloat* added = nullptr;
+	for (TextFloat* message : window->findChildren<TextFloat*>()) { if (!before.contains(message)) { added = message; } }
+	return added;
+}
+
+//! The person's path to an entry: open its menu, click the entry, let the menu's close settle.
+void clickInOpenMenu(QMenu* menu, QAction* entry, QWidget* window)
+{
+	menu->popup(window->mapToGlobal(QPoint(10, 10)));
+	QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(entry).center());
+	QCoreApplication::processEvents();
+}
+
+//! The report as it renders, for the run's evidence: written only when the run names a PNG. Never an assertion.
+void saveReportShot(QWidget* report)
+{
+	const QString path = qEnvironmentVariable("ZENE_EVIDENCE_PNG");
+	if (!path.isEmpty()) { report->grab().save(path, "PNG"); }
+}
 
 //! The product's Window menu, installed the way the product installs it (WorkspaceMenus.cpp installWorkspaceMenus,
 //! which the shell runs when the main window is first shown). The Channel Load entry's host is then the main window -
@@ -735,6 +796,43 @@ private slots:
 		{
 			QVERIFY2(shown.contains(checkName + QLatin1Char(':')), qPrintable(checkName + QStringLiteral(" count is not in:\n") + shown));
 		}
+		report->close();
+	}
+
+	//! gui-1129: the notice Help > Accessibility Check floats is closed after eight seconds
+	//! (src/gui/CommandRun.cpp:112) and the answer goes with it. The entry must leave a report to read that is
+	//! still there after the notice has gone. The notice's timer calls close() on the float, and WA_DeleteOnClose
+	//! deletes it; the test calls the same close() instead of waiting eight seconds, so nothing here reads a clock.
+	void theAccessibilityReportIsStillThereAfterItsNoticeCloses()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		window->resize(1000, 700);
+		window->show();
+		QVERIFY(QTest::qWaitForWindowExposed(window));
+		QCoreApplication::processEvents();  // the shell's queued menu install
+		for (TextFloat* old : window->findChildren<TextFloat*>()) { delete old; }
+		for (QWidget* old : reportsOf(window)) { delete old; }
+		QMenu* help = window->menuBar()->actions().last()->menu();
+		QVERIFY2(help != nullptr, "the Help menu is not installed");
+		QAction* check = named(help, QObject::tr("Accessibility Check"));
+		QVERIFY2(check != nullptr && check->isEnabled(), "Help has no usable Accessibility Check entry");
+		const QList<TextFloat*> before = window->findChildren<TextFloat*>();
+		clickInOpenMenu(help, check, window);
+		QPointer<TextFloat> notice = messageAddedTo(window, before);
+		QVERIFY2(notice != nullptr, "the Accessibility Check notice was not floated");
+		QWidget* report = theReport(window);
+		QVERIFY2(report != nullptr, "Help > Accessibility Check left no report to read after its notice");
+		QVERIFY2(report->isVisible(), "the Accessibility Check report is not shown");
+		const QString text = reportText(report);
+		QVERIFY2(namesEveryCheck(text), qPrintable(QStringLiteral("a check's count is not in the report:\n") + text));
+		QVERIFY2(text.count(QLatin1Char('\n')) + 1 > 9,
+			qPrintable(QStringLiteral("the report is no more than the notice's eight lines:\n") + text));
+		saveReportShot(report);
+		notice->close();  // what the notice's 8 s timer does
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		QVERIFY2(notice == nullptr || !notice->isVisible(), "the notice is still shown, so this proves nothing");
+		QVERIFY2(report->isVisible(), "the report went with the notice that carried the same answer");
+		QCOMPARE(reportText(report), text);
 		report->close();
 	}
 };

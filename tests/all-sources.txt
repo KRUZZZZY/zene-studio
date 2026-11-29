@@ -167,6 +167,7 @@ include/AbletonLinkSession.h
 include/AboutDialog.h
 include/Accessibility.h
 include/AccessibilityAudit.h
+include/AccessibilityReportWindow.h
 include/AccessibleCanvas.h
 include/AccessibleWidgets.h
 include/ActionGroup.h
@@ -2422,6 +2423,7 @@ src/core/midi/MpeExpression.cpp
 src/core/midi/MpeStreamSnapshot.cpp
 src/gui/AafImportMenu.cpp
 src/gui/AccessibilityAudit.cpp
+src/gui/AccessibilityReportWindow.cpp
 src/gui/AccessibleAnnouncements.cpp
 src/gui/AccessibleCanvas.cpp
 src/gui/AccessibleMode.cpp

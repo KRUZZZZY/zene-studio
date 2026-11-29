@@ -1029,6 +1029,7 @@ plugins/NeuralAmp/tests/NamHarnessCpuClock.h
 tests/train-43-portability-check.py
 docs/qwen-fixes-2026-10/sol-train-31-hosted-portability.md
 include/AccessibilityAudit.h
+include/AccessibilityReportWindow.h
 
 # Train 39: portable hosted compiler and executable-debug regression probes and repair evidence.
 tests/train-39-portability-check.py
@@ -2338,6 +2339,7 @@ src/gui/AafImportMenu.cpp
 src/gui/ArrangerFileDrop.cpp
 src/gui/ArrangerNavigator.cpp
 src/gui/AccessibilityAudit.cpp
+src/gui/AccessibilityReportWindow.cpp
 src/gui/AccessibleAnnouncements.cpp
 src/gui/AccessibleCanvas.cpp
 src/gui/AccessibleMode.cpp

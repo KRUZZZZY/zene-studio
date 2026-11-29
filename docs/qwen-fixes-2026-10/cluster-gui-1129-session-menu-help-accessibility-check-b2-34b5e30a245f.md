@@ -1,103 +1,136 @@
-FALSE-POSITIVE
+FIXED
 
-# cluster gui-1129-session-menu-help-accessibility-check — "Accessibility Check leaves no persistent report after its timed notice closes"
+# cluster gui-1129-session-menu-help-accessibility-check — the Accessibility Check report now outlives its notice
 
-## Verdict: FALSE-POSITIVE
+## Verdict: REAL, fixed
 
-The finding names `src/gui/CommandRun.cpp:112`, and that line is still what it says: the notice that carries a
-successful command's answer lives for 8 s (`result.ok ? 8000 : 4000, beside);`, `src/gui/CommandRun.cpp:99-114`).
-Two facts make this not a defect of the Accessibility Check:
+The finding is right about the state after the notice, and round 1 was wrong to close it: the Help entry's only
+surface was the notice, so once the notice closed there was nothing to read.
 
-1. **The sweep's observation — "the menu closed but no report, dialog, task, or other visible feedback appeared" — is
-   what its own instance must show.** The flip harness launches Zene with `--control-socket`
-   (`ux-sweep/gui.py:345-346`), and that flag marks the process an agent instance (`src/core/main.cpp:1297-1315`,
-   `lmms::setAgentInstance(true)`), which makes `isUnattendedRun()` true (`src/core/UnattendedRun.cpp:81-84`) and the
-   control registry headless (`src/core/ControlRegistry.cpp:124`, `m_headless = isUnattendedRun();`). `announce()`
-   creates no notice at all in that instance: **`src/gui/CommandRun.cpp:103`** —
-   `if (ControlRegistry::instance()->isHeadless() || getGUI() == nullptr || (result.ok && !call.showResult)) { return; }`.
-   The sweep's own frames agree: `shot-52.png` shows Help open with the Accessibility Check entry, and the two frames
-   after it (`shot-53.png`, the closed menu, and `shot-54.png`) are byte-identical, sha256
-   `4ee7cab6d3f067e5d01b5834103e77bd2b15e07e2da9ce192f15a38a98047835`, with no notice in either; the second attempt
-   (`shot-87.png`, Edit view) has none either. A notice that a person could have seen and that then expired would leave
-   a frame showing it; here the "after" frames never carry one, which is what the code above predicts for this instance.
-   (The frames alone cannot separate "never created" from "the click never reached the entry"; either way the product
-   path a person uses is not what those frames exercise.)
-2. **For an attended session the report is made, survives the Help menu closing, and carries the five counts.** That is
-   the accepted design of this control, fixed by four earlier accepted clusters (gui-1030, gui-1105, gui-1106, gui-1115 —
-   `~/.local/share/zene-bunny-fix/qwen/ACCEPTED.tsv`), and pinned by `tests/src/gui/GrooveMenuTest.cpp:693-739`
-   (`aReportFromTheOpenHelpMenuSurvivesTheMenuClosing`: opens the real Help menu, clicks the entry, then requires the
-   report to be visible, stay-on-top, and to contain `Name:`, `Role:`, `Value:`, `Focus:` and `Duplicates:`). I ran it on
-   this tree: PASS, exit 0 (log 03). The suite has to switch the notice path on explicitly
-   (`tests/src/gui/GrooveMenuTest.cpp:158`, `ControlRegistry::instance()->setHeadless(false);` with the comment "the
-   offscreen platform IS a display here") — the same switch the sweep's instance never flips.
+- `src/gui/WorkspaceMenus.cpp:165` (before this change) ran the audit with `run(...)`, i.e. `addCommandAction`
+  (`src/gui/CommandRun.cpp:138-148`) → `runCommand` (`src/gui/CommandRun.cpp:115-136`) → `announce()`
+  (`src/gui/CommandRun.cpp:99-114`). The only surface was the notice, timed at 8000 ms for a success
+  (`src/gui/CommandRun.cpp:111-112`), and a notice closes and deletes itself on that timer
+  (`src/gui/widgets/TextFloat.cpp:164-168`: `WA_DeleteOnClose` + `QTimer::singleShot(timeout, tf, SLOT(close()))`).
+  After eight seconds the audit's answer was gone, and Help's other entries (Ask…, What's New) all leave a real
+  window — the audit did not.
+- What round 1 showed is still true but is not the finding's substance: the sweep's own instance is an agent
+  instance, which suppresses notices (`--control-socket` → `src/core/main.cpp:1315` → `src/core/UnattendedRun.cpp:81-84`
+  → `src/core/ControlRegistry.cpp:124` → the gate at `src/gui/CommandRun.cpp:103`). That explains why the flip saw
+  nothing immediately; it says nothing about the attended session, where the notice appears and then closes.
 
-The 8 s duration is the shared rule for every command that shows its result (`announce()`, the one notice helper,
-`include/CommandForm.h:172-175`, whose call sites in the command area — `src/gui/CommandRun.cpp:127`,
-`src/gui/CommandForm.cpp:371`, `src/gui/GrooveMenu.cpp:76`, `src/gui/ControlCommandsArrangerView.cpp:378` — all pass
-through the single headless gate at `src/gui/CommandRun.cpp:103`), so it is not something this entry owns, and changing
-it for this entry alone would be a design change, not a bug fix:
-it would also contradict those four accepted regressions. The audit's full per-control lists are the command's reply
-(`include/AccessibilityAudit.h:39-58`, the audit reply's lists), and a persistent read-and-copy surface for the same command does exist — the
-command palette opens the command's form (`src/gui/CommandPalette.cpp:161`, `:242-261`), whose answer panel keeps the
-text on screen "to be read and copied" (`src/gui/CommandForm.cpp:329-337`).
+## The fix (at the cause: the entry had no surface that outlives the notice)
 
-The B24 heuristic the flip failed is "menu item does nothing, opens a blank window, or errors". In an attended session
-the menu item does something visible; nothing in this cluster shows the notice missing where a person could see it.
+- `include/AccessibilityReportWindow.h:38-60` + `src/gui/AccessibilityReportWindow.cpp:37-96`: a read-only,
+  scrollable, copyable report window (`Copy` and `Close`), one per main window — a second run raises the open one
+  and replaces its text instead of stacking windows, the same rule the tuner and the large clock follow.
+- `src/gui/WorkspaceMenus.cpp:69-81`: the `report()` entry helper. It runs the command exactly as `run()` did — same
+  `CommandCall` (no args, `ask=false`, `showResult=true`), so the same notice is floated — and then, when the command
+  succeeded, shows the same answer (`resultSummary(result.result, 60)`) in the report window. A refusal keeps the
+  notice alone: there is no report to keep.
+- `src/gui/WorkspaceMenus.cpp:185`: `fillHelpMenu` uses it for "Accessibility Check" only.
+- `src/gui/CMakeLists.txt:89` builds the new source. `tests/fork-sources.txt` and `tests/all-sources.txt` register the
+  two new product files.
 
-No product code was changed for this verdict, so there is nothing to revert-and-rebuild and no regression test to add:
-the product paths the finding names are covered by the existing gui-1115 regression, which I ran (log 03).
+Nothing else moves: `announce()` and `TextFloat` are untouched, so every other command keeps its notice exactly as
+before; `run()` is untouched; the command `window.accessibility_report` is untouched, so an agent's call still returns
+the reply and opens no window; no undo step, no audio-path code, no control command or reply field (the
+ControlCommandsSnapshot and the reversibility table do not change).
 
-## Commands run (exit codes as printed in the logs)
+## The regression test — `tests/src/gui/GrooveMenuTest.cpp:806`
 
-All logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-menu-help-accessibility-check-b2-34b5e30a245f.r1/logs/`.
+`theAccessibilityReportIsStillThereAfterItsNoticeCloses` drives the person's path: it opens the real Help menu and
+clicks the real entry (`QTest::mouseClick`), then
+
+1. requires the notice to appear (the behaviour gui-1115 pinned), and the report window to appear with the audit's
+   five counts (`Name:`, `Role:`, `Value:`, `Focus:`, `Duplicates:`) and more lines than the notice's eight;
+2. does what the notice's 8 s timer does — `close()` on the float — and delivers the deferred delete
+   (`QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete)`), because `WA_DeleteOnClose` deletes it;
+3. requires the report window still visible, with the same text, after the notice is gone.
+
+No sleeps, timers or wall-clock reads: the notice's own `close()` is the timer's slot, called synchronously. Two
+separate runs produced a byte-identical evidence PNG (`9b2eb1d0…caf`), which is the determinism this test has.
+
+## Commands and exit codes (this round; logs in `…r2/logs/`)
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| build the test that pins the report | `CCACHE_DISABLE=1 cmake --build build --target GrooveMenuTest -j4 > logs/01-build-groovemenu.log 2>&1` | 0 | `01-build-groovemenu.log` (`Built target GrooveMenuTest`) |
-| its ctest family | `ctest -R '^GrooveMenuTest$' --output-on-failure > logs/02-test-groovemenu.log 2>&1` (from `build/tests`) | 0 | `02-test-groovemenu.log` (`100% tests passed out of 1`) |
-| the three Accessibility Check slots, by name | `./GrooveMenuTest aReportFromTheOpenHelpMenuSurvivesTheMenuClosing aMessageOverAMaximizedWindowIsOnScreen aMenuBarCommandsAnswerIsShownOverTheMainWindow > logs/03-test-groovemenu-a11y-slots.log 2>&1` (from `build/tests`) | 0 | `03-test-groovemenu-a11y-slots.log` (`Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted`) |
-| the sweep's launch line, its flip record and the sha256 of the shots it cites | see `05-sweep-evidence.log` (written with `sed -n`/`sha256sum` on `ux-sweep/gui.py`, `m0-train-56/results.jsonl`, `flip/events.jsonl`, `flip/*.png`) | 0 | `05-sweep-evidence.log` |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/04-feature-check.log 2>&1` (re-run on the committed tree as `logs/08-feature-check-final.log`) | 0 and 0 | `04-feature-check.log` and `08-feature-check-final.log`: `RESULT: PASS`, 8/8 both times (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length); the second run sees this report (`1 changed files`) |
-| pre-submit completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-menu-help-accessibility-check-b2-34b5e30a245f > logs/06-submit-check.log 2>&1` | 0 | `06-submit-check.log`: every mechanical item PASS, `RESULT: PASS - submit`; the ASK items are answered in the Self-check below |
+| RED, before the fix existed: build | `CCACHE_DISABLE=1 cmake --build build --target GrooveMenuTest -j4 > logs/01-red-build.log 2>&1` | 0 | `01-red-build.log` |
+| RED: the new slot | `cd build/tests && ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/02-red-test.log 2>&1` | 1 | `02-red-test.log`: `FAIL! … 'report != nullptr' returned FALSE. (Help > Accessibility Check left no report to read after its notice)` at `tests/src/gui/GrooveMenuTest.cpp:824` |
+| GREEN: build | `CCACHE_DISABLE=1 cmake --build build --target zene GrooveMenuTest -j4 > logs/03-green-build.log 2>&1` | 0 | `03-green-build.log` |
+| GREEN: the new slot | `cd build/tests && ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/04-green-test.log 2>&1` | 0 | `04-green-test.log`: `PASS`, `Totals: 3 passed, 0 failed` |
+| GREEN: the notice slots gui-1115/1030/1105 still hold | `cd build/tests && ./GrooveMenuTest aReportFromTheOpenHelpMenuSurvivesTheMenuClosing aMessageOverAMaximizedWindowIsOnScreen aMenuBarCommandsAnswerIsShownOverTheMainWindow > logs/05-green-existing-slots.log 2>&1` | 0 | `05-green-existing-slots.log`: `Totals: 5 passed, 0 failed` |
+| GREEN: the family | `cd build/tests && ctest -R '^GrooveMenuTest$' --output-on-failure > logs/06-green-ctest-family.log 2>&1` | 0 | `06-green-ctest-family.log`: `100% tests passed out of 1` |
+| evidence capture | `ZENE_EVIDENCE_PNG=logs/a11y-report-after-notice.png ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/07-green-test-with-shot.log 2>&1` | 0 | `07-green-test-with-shot.log`; PNG 26,777 bytes, sha256 `9b2eb1d007770c7ef8d197172ec0200f3983c06b59f8c6d0536a569261765caf` |
+| GUI harness (real binary, control socket) | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene logs/harness-shots > logs/08-gui-harness.log 2>&1` | 0 | `08-gui-harness.log`: `PASS: shell control-surface driver (every check held)` |
+| 4b: the product patch | `git diff -- src/gui/AccessibilityReportWindow.cpp include/AccessibilityReportWindow.h src/gui/CMakeLists.txt src/gui/WorkspaceMenus.cpp > logs/fix.patch` (`git add -N` for the two new files first) | 0 | `fix.patch` (236 lines) |
+| 4b: reverse it | `git apply -R logs/fix.patch` | 0 | — |
+| 4b: build without the fix | `CCACHE_DISABLE=1 cmake --build build --target zene GrooveMenuTest -j4 > logs/09-build-reversed.log 2>&1` | 0 | `09-build-reversed.log` |
+| 4b: the test without the fix | `cd build/tests && ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/10-test-reversed.log 2>&1` | 1 | `10-test-reversed.log`: same `report != nullptr` failure at `tests/src/gui/GrooveMenuTest.cpp:824` |
+| 4b: put it back | `git apply logs/fix.patch` | 0 | — |
+| 4b: build with the fix | `CCACHE_DISABLE=1 cmake --build build --target zene GrooveMenuTest -j4 > logs/11-build-restored.log 2>&1` | 0 | `11-build-restored.log` |
+| 4b: the test with the fix | `ZENE_EVIDENCE_PNG=logs/a11y-report-after-notice.png ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/12-test-restored.log 2>&1` | 0 | `12-test-restored.log`: `PASS`, `Totals: 3 passed, 0 failed`; the PNG is byte-identical to log 07's |
+| 4b: the family again | `cd build/tests && ctest -R '^GrooveMenuTest$' --output-on-failure > logs/13-ctest-family-restored.log 2>&1` | 0 | `13-ctest-family-restored.log`: `100% tests passed out of 1` |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/14-feature-check.log 2>&1` | 0 | `14-feature-check.log`: `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+
+Round 1's own runs (the FALSE-POSITIVE submission) are in `…r1/logs/`; they measured only the immediate state and
+are superseded by the RED/GREEN pair above.
+
+## The screenshot
+
+`logs/a11y-report-after-notice.png` (sha256 `9b2eb1d007770c7ef8d197172ec0200f3983c06b59f8c6d0536a569261765caf`)
+shows the driven result: the report window with `Duplicates: 0 / Focus: 21 / Name: 6 / Role: 14 / Value: 0`,
+`Checked: 99`, and the per-check rows (`Roleless: 14 item(s)`, `Unnamed: 6 item(s)`, `Unreachable: 21 item(s)`,
+`Valueless: 0`), with `Copy` and `Close`. It is captured by the regression test itself (`report->grab()`, written
+when `ZENE_EVIDENCE_PNG` is set) after the real Help-menu click and after the notice was closed — the control socket
+has no way to click a menu, and `window.screenshot` grabs the main window or the active top-level window
+(`src/gui/ControlCommandsShell.cpp:406-419`), so a dialog opened by a menu click is only reachable from the test. The
+GUI harness (`tests/control-shell.py`) was run as required and wrote its own three view screenshots to
+`logs/harness-shots/` (log 08, EXIT=0).
 
 ## What I did not verify
 
-- I did not re-drive the flip on a screen: this session has no display (`DISPLAY` empty, no `Xvfb`/`xdotool`), so the
-  sweep's screen behaviour is evidenced by its own PNGs above, not by a new run. The notice itself was exercised through
-  the real widget path by `GrooveMenuTest` instead (offscreen, `QTest::mouseClick` on the open Help menu).
-- No screenshot of an attended session is included, because producing one needs a display; log 03 is the substitute.
+- No real display is available in this session (`DISPLAY` empty, no Xvfb/xdotool), so the report window is captured by
+  a widget grab under `QT_QPA_PLATFORM=offscreen`, not a screen capture of an attended session.
+- I did not re-run the ux-sweep flip. Note that with this fix the report window also opens in an agent instance (the
+  entry opens it regardless of the registry's headless flag), so the same flip would now see a window.
 
 ## Self-check
 
-- **Regression test fails with the product change reverted and passes restored.** Not applicable: the verdict is
-  FALSE-POSITIVE and no product code changed (`git status` clean, no `src/`/`include/` hunk in this branch's diff), so
-  there is no reversed patch to build. The claim-only path is what `submit_check.py` accepts for a FALSE-POSITIVE
-  closure; the evidence is the code and the accepted contract cited above.
-- **Test determinism / seam.** Not applicable (no new test). The existing regression I ran is synchronous: it clicks the
-  entry in the open Help menu with `QTest::mouseClick` and reads the widget tree; no sleeps, timers or wall-clock reads.
-- **Fix at the cause, every caller and sibling checked.** No fix was made. For completeness: `announce()` is the one
-  notice helper (`include/CommandForm.h:172-175`), and its call sites in the command area pass through the same headless
-  gate (`src/gui/CommandRun.cpp:127`, `src/gui/CommandForm.cpp:371`, `src/gui/GrooveMenu.cpp:76`,
-  `src/gui/ControlCommandsArrangerView.cpp:378`; the gate is `src/gui/CommandRun.cpp:103`); the Help entry reaches it
-  through `fillHelpMenu` (`src/gui/WorkspaceMenus.cpp:165`, `ask=false`, `showResult=true`) → `addCommandAction`
-  (`src/gui/CommandRun.cpp:138-148`) → `runCommand` (`src/gui/CommandRun.cpp:115-136`).
-- **No collateral damage.** No product, project-format or saved-data change: the branch adds this report only. Old
-  projects load exactly as before because nothing that reads or writes a project was touched.
-- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Above: `src/gui/CommandRun.cpp:103` (no notice in an agent instance),
-  `src/core/main.cpp:1315` + `src/core/UnattendedRun.cpp:81-84` + `src/core/ControlRegistry.cpp:124` (the sweep's
-  instance is that instance), `src/gui/CommandRun.cpp:112` (the 8 s is the shared notice duration), and the accepted
-  contract + passing regression at `tests/src/gui/GrooveMenuTest.cpp:693-739` (log 03).
-- **Realtime and undo.** No product change: nothing was added to the audio thread, no undo step, no command, and the
-  ControlCommandsSnapshot canary is untouched.
-- **Registration and gates.** No new product file and no inherited file changed, so `tests/fork-sources.txt` and
-  `tests/upstream-modifications.txt` need no entry; the gates pass 8/8 on the committed tree, this report included (`08-feature-check-final.log`, EXIT=0; first run `04-feature-check.log`).
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, measured this
+  session: reverted (`git apply -R logs/fix.patch`, EXIT=0) → build EXIT=0 (log 09) → test EXIT=1 (log 10, the same
+  `tests/src/gui/GrooveMenuTest.cpp:824` assertion); restored (`git apply logs/fix.patch`, EXIT=0) → build EXIT=0
+  (log 11) → test EXIT=0 (log 12) → family EXIT=0 (log 13). The first RED, before the fix existed, is log 02
+  (EXIT=1).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** It uses the existing seams: the notice's own
+  timer slot (`close()`, what `TextFloat.cpp:167` schedules) instead of waiting 8 s, and
+  `sendPostedEvents(DeferredDelete)` instead of waiting for the deferred delete. Fixed geometry, `QMenu::popup`,
+  `QTest::mouseClick`, `processEvents`. Two runs produced a byte-identical PNG (`9b2eb1d0…`).
+- **The fix is at the cause and complete: every caller and sibling checked.** The cause is that the Help entry's answer
+  had no surface but the notice; the fix adds that surface to that entry only. `announce()` keeps both its callers
+  unchanged (`src/gui/CommandRun.cpp:127`, `src/gui/CommandForm.cpp:371` — and the sibling entrances
+  `src/gui/GrooveMenu.cpp:76`, `src/gui/ControlCommandsArrangerView.cpp:378`), `TextFloat` is unchanged, `run()` is
+  unchanged, and the command `window.accessibility_report` is unchanged, so an agent's call still opens no window and
+  returns the same reply. `showAccessibilityReport` has one caller (`src/gui/WorkspaceMenus.cpp:82`), and
+  `fillHelpMenu` one entry using it (`:185`).
+- **No collateral damage: old projects and saved data still load as before, and any limit added does not hit other
+  callers.** No project, song, config or undo data is read or written by this change; the report window holds only the
+  reply of a read-only command. No limit or check was added. The other commands' notices are untouched (proved by the
+  three gui-1115/1030/1105 slots and the whole family, logs 05, 06, 13).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, with the RED/GREEN pair above.
+- **Realtime and undo.** No audio-thread code, no allocation or lock on the audio path (nothing in `src/core/` or any
+  process/render file changed), no undo step (the command is `NotMutating` and stays so), no control command, so the
+  ControlCommandsSnapshot canary does not move.
+- **Registration and gates.** The two new product files are in `tests/fork-sources.txt` and `tests/all-sources.txt`
+  (header order kept), `src/gui/CMakeLists.txt` builds the source, and all 8 gates pass (`14-feature-check.log`,
+  EXIT=0).
+- **The GUI test drives the visible control and checks the same registered command ran.** It opens the real Help menu
+  and clicks the entry with `QTest::mouseClick`; the answer it then reads is `window.accessibility_report`'s own
+  (the five per-check counts and the 17-line reply), which no other command produces.
 
 ## Other findings
 
-- Not fixed here (a design question for the owner, not a regression this cluster proves): the Accessibility Check's reply
-  is only ever floated as an 8 s notice. A report long enough to act on would suit a "read and copy" window as the
-  command form already gives (`src/gui/CommandForm.cpp:329-337`), but the notice is the accepted design of this entry
-  (gui-1030/1105/1106/1115) and changing it belongs in a feature, not this bug fix.
 - The flip harness cannot see any command notice, because `--control-socket` makes the instance headless
-  (`src/gui/CommandRun.cpp:103`). Every future "menu item shows nothing" flip on a show-result command will report a
-  false positive for the same reason.
+  (`src/gui/CommandRun.cpp:103`). That is why this entry looked dead in the sweep; it is a separate harness matter and
+  is not changed here.
+- Not changed: the notice duration (8 s) and `announce()` itself stay as they are for every other command.
