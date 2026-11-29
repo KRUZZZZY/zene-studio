@@ -2,49 +2,62 @@ FIXED
 
 # cluster new-p15-232: Vestige retains MIDI events while no plugin is loaded
 
-## Verdict: REAL, fixed
+new-p15-232: FIXED
+
+## Verdict: REAL, fixed (round 3: producer gate on top of round 1's discards)
 
 Evidence on the base commit 3f0657056d:
-- `plugins/Vestige/Vestige.cpp:448` `handleMidiEvent()` pushes every event into `m_midiHandoff` (and records refusals in `m_midiOverflow`) whether or not `m_plugin` is set.
-- `plugins/Vestige/Vestige.cpp:398-401` `processImpl()` returned `ProcessStatus::Continue` when `m_plugin == nullptr` before the `drainMidi()` call at :405, so the queue kept those events.
-- `plugins/Vestige/Vestige.cpp:507-510` `closePlugin()` deleted the plug-in but left the queue and the owed overflow cuts in place; `loadFile()` (:362-363) then assigned the new plug-in, whose first `processImpl()` drained the stale events into it.
-- The red run (below) shows it: after a period with no plug-in, and after `closePlugin()`, the queue still delivers the events/cuts.
+- `plugins/Vestige/Vestige.cpp:448`: `handleMidiEvent()` pushed every event into `m_midiHandoff` (and recorded refusals in `m_midiOverflow`) whether or not `m_plugin` was set.
+- `plugins/Vestige/Vestige.cpp:398-401`: `processImpl()` returned when `m_plugin == nullptr`, before the `drainMidi()` call, so the queue kept those events.
+- `plugins/Vestige/Vestige.cpp:507-510`: `closePlugin()` deleted the plug-in but left the queue and the owed overflow cuts in place. `loadFile()` then assigned the new plug-in, and its first `processImpl()` drained the stale events into it.
 
-## Fix
+### Why round 1 (da03cbc7bf) was not complete
 
-`VestigeInstrument::discardPendingMidi()` (new private helper, `plugins/Vestige/Vestige.h`, defined after `closePlugin()` in `Vestige.cpp`) drains the hand-off queue and its overflow cuts into no-op callbacks. It is called:
-- in `processImpl()`'s no-plug-in branch (audio thread, under `processLock()`);
-- in `closePlugin()` after `m_plugin` is cleared, under `m_pluginMutex` (covers destruction, reload and replacement);
-- in `loadFile()` under `m_pluginMutex` just before the new plug-in is assigned (covers events queued between a close and the new load, e.g. while the engine is not processing).
+Round 1 discarded the queue in `processImpl()` with no plug-in, in `closePlugin()` and in `loadFile()` before construction. Producers still pushed at any time, which left two holes:
+1. **Load window.** `loadFile()` holds `m_pluginMutex` while `new VstInstrumentPlugin(...)` starts the remote plug-in, which takes a long time. `processImpl()` only runs after `processLock()` (`tryLock`) succeeds, so nothing drains during that time. MIDI from the input, GUI or audio thread queued after the discard reached the new plug-in on its first period. The red run of `aPublishedPluginReceivesOnlyMidiSentAfterPublication` shows this: 2 events were delivered where 1 was expected.
+2. **Producer in flight.** A producer that reserved a slot before a discard but published it afterwards slipped past the drain, which stops at an unpublished slot.
 
-Concurrency: the queue is multi-producer / single-consumer. Every caller holds `m_pluginMutex`, and `processImpl()` only runs after `processLock()` acquired the same mutex (`include/AudioPlugin.h:166`, `:266`), so the consumer role stays exclusive and the mutex orders consumer-private state between threads. Producers (`handleMidiEvent`) are unchanged and lock-free. Local TSan does not run on this box; this is reasoned from the design.
-Realtime: the drain is the existing bounded, allocation-free `drainMidi()` with capture-less lambdas: no allocation, lock, wait or logging. The helper is declared in `tests/rt-safety-scope.txt` and `RtSafetySweep` passes.
-No saved data, commands or undo are touched. Behaviour with a loaded plug-in is unchanged.
+## Fix (`plugins/Vestige/Vestige.h`, `plugins/Vestige/Vestige.cpp`; `include/MidiHandoffQueue.h` is unchanged)
 
-Siblings checked: ZynAddSubFx (`plugins/ZynAddSubFx/ZynAddSubFx.cpp:387`) and Carla (`plugins/CarlaBase/CarlaMidiHandoff.h:80`) always have a local/remote plug-in or host when they drain, so neither has a no-plug-in early return.
+- New members: `std::atomic<bool> m_midiAccepting{false}` and `std::atomic<std::uint32_t> m_midiProducersInFlight{0}` (`Vestige.h:140-143`). The gate starts closed, so MIDI sent before the first load is dropped where it is produced.
+- `produceMidi()` (`Vestige.cpp:475`) is now the only producer entry. `handleMidiEvent()` (:467) and both pushes in the view's `noteOffAll()` (:917, :931) go through it. It increments the in-flight count (seq_cst), pushes with `pushOrRecord()` only if the gate is open (seq_cst load), then decrements (release). It takes no lock, allocates nothing and does not log.
+- `closeMidiGate()` (:491) closes the gate (seq_cst store), yields until no producer is in flight (acquire), then runs `discardPendingMidi()`. `closePlugin()` calls it at the top of its locked section, before `delete m_plugin` (:559), and keeps round 1's discard after the delete. `loadFile()` calls it under `m_pluginMutex` before `new VstInstrumentPlugin` (:366), replacing round 1's bare discard there.
+- `publishLoadedPlugin()` (:506) runs `discardPendingMidi()` as a backstop, then opens the gate (release). `loadFile()` calls it under `m_pluginMutex` only on the success path, after `failed()` was false and `createUI`/`showUI`/`setName` are done, right before the unlock (:389). A failed load goes through `closePlugin()` and leaves the gate closed.
+- Round 1's discard in `processImpl()`'s no-plug-in branch stays as a backstop.
 
-## Regression test
+**Concurrency** (reasoned from the design; local TSan does not run on this box). The gate is a Dekker handshake with seq_cst on both sides: the producer does `fetch_add(inFlight)` then `load(accepting)`, and the closer does `store(accepting=false)` then `load(inFlight)`. Either the producer sees the closed gate and pushes nothing, or the closer sees the producer in flight and waits for its release decrement. Once the closer's acquire load reads 0, every push that passed the gate is visible, so the discard that follows empties the queue, and no later producer can pass the closed gate. The discards run under `m_pluginMutex`, so they never race the consumer `processImpl()`, which runs under `processLock()` on the same mutex.
 
-`tests/src/plugins/VestigeMidiHandoffTest.cpp`: `aNoteQueuedWithoutAPluginIsDiscarded` (a note queued with no plug-in, then one `processImpl()` period: nothing may remain) and `closingThePluginDiscardsPendingMidi` (a note plus an overflowed queue on channel 7, then `closePlugin()`: no events and no cuts may remain). Deterministic: there is no timing or threading; the test calls `processImpl()` directly.
+**Deadlock and realtime.** Producers never take `m_pluginMutex`, so `closeMidiGate()` waiting while holding it cannot deadlock, and each wait lasts one bounded push. `closeMidiGate()` and `publishLoadedPlugin()` run only on the GUI/loader thread (`closePlugin()`, `loadFile()`). The audio-thread path gains two atomic RMWs and an atomic load, with no lock, allocation or logging. `produceMidi`, `closeMidiGate` and `publishLoadedPlugin` are declared in `tests/rt-safety-scope.txt`, and `RtSafetySweep` passes.
 
-## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-232.r1/logs)
+**Siblings and callers.** `m_plugin` is assigned only at `Vestige.cpp:367` (`loadFile`) and :561 (`closePlugin`). `closePlugin()` is called from the destructor, `reloadPlugin()`, `loadFile()`'s replace path and its failed-load path. Every producer (`handleMidiEvent`, `noteOffAll`) goes through `produceMidi()`; I searched for `pushOrRecord` in `plugins/Vestige/`.
+
+**No collateral damage.** Save and load code, file formats, commands and undo are untouched. With a loaded plug-in, MIDI flows as before; all the existing hand-off tests still pass. The one behaviour change is that MIDI is dropped while no plug-in is published, which is the bug's requested fix.
+
+## Regression tests (`tests/src/plugins/VestigeMidiHandoffTest.cpp`)
+
+- `midiSentWhileNoPluginIsPublishedIsDroppedWhereItIsProduced`: after `closePlugin()`, a note-on and a click on "Turn off all notes" must leave `enqueued() == consumed()` and nothing to drain.
+- `aPublishedPluginReceivesOnlyMidiSentAfterPublication`: `closePlugin()`, then a note arrives during the "load" (key 50). The plug-in is published, then a note arrives after (key 51). Exactly one event (key 51) may be delivered.
+- `acceptMidiAsIfLoaded(auto&)` publishes the instrument the way a successful `loadFile()` does. The existing slots that model a loaded plug-in call it first; no existing assertion was changed. It is a template with an `if constexpr (requires ...)` check, so the test file also builds against the reverted product for the 4b proof.
+
+The tests are deterministic: no threads, sleeps or clocks. They call the producers, `closePlugin()` and `drain()` directly, and the engine's audio device is stopped in `initTestCase()`. No test can drive a real VST load: there is no VST binary in the test environment. The test models the load's close-then-publish sequence through the same helpers `loadFile()` calls. Waiting on a producer in flight would need a second thread, so that part of the handshake is argued from the design above rather than tested.
+
+## Commands (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-232.r3/logs`, `L` below)
 
 | Step | Command | EXIT |
 |---|---|---|
-| RED build | `cmake --build build --target VestigeMidiHandoffTest -j4 > logs/01-build-red.log 2>&1` | 0 |
-| RED test | `cd build/tests && ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > logs/02-test-red.log 2>&1` | 8 (7 passed, 2 failed: the two new tests) |
-| GREEN build | `cmake --build build --target zene vestige VestigeMidiHandoffTest -j4 > logs/03-build-green.log 2>&1` | 0 |
-| GREEN test | `ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > logs/04-test-green.log 2>&1` | 0 |
-| Family | `ctest -R 'Vestige\|MidiHandoff\|RtSafety\|rtsafety\|RealtimeSafety' --output-on-failure > logs/05-test-family.log 2>&1` | 8: VestigeMidiHandoffTest, RtSafetySweep and RtSafetySelfTest passed; MidiHandoffQueueTest, CarlaMidiHandoffTest and Lv2MidiHandoffTest were "Not Run" because their executables are not built in this tree. They do not include the changed files. |
-| 4b revert | `git diff -- plugins/Vestige/Vestige.cpp plugins/Vestige/Vestige.h > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
-| 4b build | `cmake --build build --target VestigeMidiHandoffTest -j4 > logs/06-build-reverted.log 2>&1` | 0 |
-| 4b test (no fix) | `ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > logs/07-test-reverted.log 2>&1` | 8 (the 2 new tests FAIL) |
-| 4b re-apply | `git apply logs/fix.patch` | 0 |
-| 4b build | `cmake --build build --target zene VestigeMidiHandoffTest vestige -j4 > logs/08-build-reapplied.log 2>&1` | 0 |
-| 4b test (fix) | `ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > logs/09-test-reapplied.log 2>&1` | 0 |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/10-feature-check.log 2>&1` | 0 |
+| Build (fix) | `cmake --build build --target VestigeMidiHandoffTest -j4 > $L/build-1.log 2>&1` | 0 |
+| Test (fix) | `cd build/tests && ctest -R VestigeMidiHandoff --output-on-failure > $L/test-1.log 2>&1` | 0 |
+| 4b revert | `git diff -- plugins/Vestige/Vestige.cpp plugins/Vestige/Vestige.h > $L/fix.patch && git apply -R $L/fix.patch` | 0 |
+| RED build | `cmake --build build --target VestigeMidiHandoffTest -j4 > $L/build-2-red.log 2>&1` | 0 |
+| RED test | `cd build/tests && ctest -R VestigeMidiHandoff --output-on-failure > $L/test-2-red.log 2>&1` | 8: `FAIL!` for `midiSentWhileNoPluginIsPublishedIsDroppedWhereItIsProduced` ("MIDI produced while no plug-in is published entered the queue") and `aPublishedPluginReceivesOnlyMidiSentAfterPublication` (`Actual (delivered.events.size()): 2`), `Totals: 9 passed, 2 failed, 0 skipped` |
+| 4b re-apply | `git apply $L/fix.patch` | 0 |
+| GREEN build | `cmake --build build --target VestigeMidiHandoffTest -j4 > $L/build-3-green.log 2>&1` | 0 |
+| GREEN test | `cd build/tests && ctest -R VestigeMidiHandoff --output-on-failure > $L/test-3-green.log 2>&1` | 0 (`100% tests passed out of 1`) |
+| Header users | `cmake --build build --target zene vestige -j4 > $L/build-4-zene.log 2>&1` | 0 |
+| Family | `cd build/tests && ctest -R "Vestige\|MidiHandoff\|RtSafety" --output-on-failure > $L/test-4-family.log 2>&1` | 8: `VestigeMidiHandoffTest`, `RtSafetySweep` and `RtSafetySelfTest` passed. `MidiHandoffQueueTest`, `CarlaMidiHandoffTest` and `Lv2MidiHandoffTest` are "Not Run" because their executables are not built in this tree. They do not include the changed files; `MidiHandoffQueue.h` is unchanged. |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gates-1.log 2>&1` | 0 |
 
-Gate table (from `10-feature-check.log`):
+Gate table (`gates-1.log`):
 ```
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
@@ -57,35 +70,19 @@ Gate table (from `10-feature-check.log`):
 RESULT: PASS
 ```
 
-Registration: `tests/upstream-modifications.txt` has new lines for `plugins/Vestige/Vestige.cpp`, `plugins/Vestige/Vestige.h` and `tests/rt-safety-scope.txt`. The test file is already listed in `tests/fork-sources.txt:3572`.
+Registration: in `tests/upstream-modifications.txt`, the `plugins/Vestige/Vestige.cpp` and `Vestige.h` reasons now describe the gate. `tests/rt-safety-scope.txt` declares `produceMidi`, `closeMidiGate` and `publishLoadedPlugin`. The test file is already listed in `tests/fork-sources.txt`.
 
-Delegation: Sonnet wrote the two regression tests and ran the RED build and test. Haiku ran the GREEN build, the family ctest, the 4b revert/re-apply builds and tests, and the gate. I diagnosed the bug, designed and wrote the fix, the registration and the rt-scope line, and reviewed every diff and log.
+Delegation: Sonnet implemented my gate design in Vestige.h/.cpp, wrote the test changes and registrations I specified, and ran the first build and test. Haiku ran the 4b revert/red/re-apply/green builds and tests, the zene/vestige build, the family ctest and the gates. I re-diagnosed why round 1 was incomplete, designed the fix and the tests, reviewed every diff, checked the logs' FAIL!/Totals/RESULT lines myself, and wrote this report and the manifest. DeepSeek was not needed.
 
-## Round 2 re-verification
-
-Round 1 was sent back because its review session committed nothing (the fix was already committed in `da03cbc7bf`). The product code is unchanged since that commit. Round 2 re-ran the whole proof against it, logging to `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-232.r2/logs` (`L` below). The patch is the committed product change against the base, because `git diff --` is empty once the change is committed:
-
-| Step | Command | EXIT |
-|---|---|---|
-| patch | `git diff 3f0657056d HEAD -- plugins/Vestige/Vestige.cpp plugins/Vestige/Vestige.h > $L/fix.patch` | 0 (61 lines) |
-| 4b revert | `git apply -R $L/fix.patch` | 0 |
-| RED build | `cmake --build build --target VestigeMidiHandoffTest -j4 > $L/01-build-red.log 2>&1` | 0 |
-| RED test | `cd build/tests && ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > $L/02-test-red.log 2>&1` | 8: `FAIL!` for `aNoteQueuedWithoutAPluginIsDiscarded` and `closingThePluginDiscardsPendingMidi`, `Totals: 7 passed, 2 failed, 0 skipped` |
-| 4b re-apply | `git apply $L/fix.patch`, then `git status --short` | 0, empty status |
-| GREEN build | `cmake --build build --target zene vestige VestigeMidiHandoffTest -j4 > $L/03-build-green.log 2>&1` | 0 |
-| GREEN test | `ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > $L/04-test-green.log 2>&1` | 0 (`100% tests passed out of 1`) |
-| Family | `ctest -R 'VestigeMidiHandoffTest\|RtSafetySweep\|RtSafetySelfTest' --output-on-failure > $L/05-test-family.log 2>&1` | 0 (`100% tests passed out of 3`) |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/06-feature-check.log 2>&1` | 0 (all 8 gates PASS, `RESULT: PASS`) |
-
-Delegation (round 2): Haiku ran the revert/red/re-apply/green builds and tests, the family ctest and the gates. I built the patch, checked each log line quoted above myself, and updated this report and the proof manifest. Sonnet and DeepSeek were not needed: no code or test changed this round.
+Earlier rounds: round 1 (r1 logs) committed `da03cbc7bf` with the discards and the tests `aNoteQueuedWithoutAPluginIsDiscarded` and `closingThePluginDiscardsPendingMidi`, which still pass. Round 2 re-verified that commit without code changes and was sent back for the load-window and in-flight holes described above.
 
 ## Self-check
-- **Round 2:** the same red (EXIT 8, both new tests `FAIL!`) and green (EXIT 0) results were reproduced in `r2/logs/02-test-red.log` and `r2/logs/04-test-green.log`; the gates passed again (`r2/logs/06-feature-check.log`, EXIT 0).
-- **Fails without the fix, passes with it:** with `plugins/Vestige/Vestige.cpp` and `Vestige.h` reverted (`git apply -R logs/fix.patch`, EXIT 0), `ctest -R '^VestigeMidiHandoffTest$'` gave EXIT 8. `logs/07-test-reverted.log` shows `FAIL!` for `aNoteQueuedWithoutAPluginIsDiscarded` and `closingThePluginDiscardsPendingMidi` and `Totals: 7 passed, 2 failed, 0 skipped`. With the fix re-applied (`git apply logs/fix.patch`, EXIT 0), the same ctest gave EXIT 0 (`logs/09-test-reapplied.log`: `100% tests passed out of 1`).
-- **Deterministic:** the test uses no clocks, sleeps or threads. It calls `handleMidiEvent()` directly, runs one period by calling `processImpl()` with zero-frame `PlanarBufferView`s (`processOnePeriod()`), calls `closePlugin()` directly, and reads the queue back through the existing `drain()` helper. The overflow comes from pushing exactly `capacity() + 1` events (`overflowTheQueueOnChannel()`). The engine's audio device is stopped in `initTestCase()`, so nothing else drains the queue.
-- **At the cause and complete:** the cause is that nothing drained the queue while no plug-in owned it. I checked every path that changes `m_plugin`: `closePlugin()` (callers: the destructor `Vestige.cpp:188`, `reloadPlugin()` :269, and `loadFile()` :350/:367, which covers replacement and failed loads) and the assignment in `loadFile()`. Each now discards under `m_pluginMutex`. The audio-thread consumer `processImpl()` discards when `m_plugin` is null. The producer `handleMidiEvent()` is unchanged. Sibling hosts with the same queue (ZynAddSubFx `ZynAddSubFx.cpp:387`, Carla `CarlaMidiHandoff.h:80`) always have a plug-in or host when they drain, so they have no null-plug-in early return. The new audio-thread callee is declared in `tests/rt-safety-scope.txt`, and `RtSafetySweep` passed (`logs/05-test-family.log`).
-- **No collateral damage:** no save/load code, file format, limit or check was added or changed (`loadSettings`/`saveSettings` are untouched). The only behaviour change is that MIDI with no plug-in to receive it is dropped. With a loaded plug-in, `processImpl()` drains exactly as before, and the 7 existing VestigeMidiHandoffTest cases still pass (`logs/04-test-green.log`). No control command or undo step was added.
-- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED, and the red run above shows the bug.
+- **Fails without the fix, passes with it:** with only `plugins/Vestige/Vestige.cpp` and `Vestige.h` reverted to round 1, the test gave EXIT 8 with the two new slots `FAIL!` (`test-2-red.log`, `Totals: 9 passed, 2 failed`). Re-applied, it gave EXIT 0 (`test-3-green.log`).
+- **Deterministic:** no QSKIP, QEXPECT_FAIL, threads, sleeps or wall-clock time; the inputs are direct calls on the instrument.
+- **Complete at the cause:** every producer goes through the gate, and every path that clears or sets `m_plugin` closes it first. Only a successful load opens it. See "Siblings and callers".
+- **Realtime:** the audio-thread additions are atomics only. The waiting loop is on the GUI thread, and `RtSafetySweep` passes.
+- **Complexity and length:** the gates report no new complexity or file-length item. The new functions are 3-6 statements each.
+- **No control command, undo or saved-data change:** none of those files were touched.
 
 ## Other findings
 - `MidiHandoffQueueTest`, `CarlaMidiHandoffTest` and `Lv2MidiHandoffTest` are registered in ctest but not built in this build tree ("Not Run").

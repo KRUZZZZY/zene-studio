@@ -34,6 +34,7 @@
 #include <QScrollArea>
 #include <QtGlobal>
 #include <memory>
+#include <thread>
 
 #include "AudioEngine.h"
 #include "Clipboard.h"
@@ -360,8 +361,9 @@ void VestigeInstrument::loadFile( const QString & _file )
 	}
 
 	m_pluginMutex.lock();
-	// MIDI queued while no plug-in was loaded is not for the new one.
-	discardPendingMidi();
+	// Nothing produced before or during the construction of the new plug-in is for it: close the gate and drop
+	// what is queued. It opens again only once the loaded plug-in is published below.
+	closeMidiGate();
 	m_plugin = new VstInstrumentPlugin( m_pluginDLL, audioPorts().controller() );
 	if( m_plugin->failed() )
 	{
@@ -384,6 +386,7 @@ void VestigeInstrument::loadFile( const QString & _file )
 		instrumentTrack()->setName( m_plugin->name() );
 	}
 
+	publishLoadedPlugin();
 	m_pluginMutex.unlock();
 
 	emit dataChanged();
@@ -452,17 +455,60 @@ void VestigeInstrument::processUnlock()
 bool VestigeInstrument::handleMidiEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset )
 {
 	// Realtime: this is called from the audio thread too, so it never takes m_pluginMutex. The event is
-	// forwarded by the next processed period (processImpl()). When the queue is full the event's channel
-	// is cut with all-notes-off instead (see processImpl()).
+	// forwarded by the next processed period (processImpl()), unless no plug-in is published, in which case
+	// produceMidi() drops it. When the queue is full the event's channel is cut with all-notes-off instead
+	// (see processImpl()).
 	HandoffMidiEvent queued;
 	queued.type = static_cast<std::uint8_t>( event.type() );
 	queued.channel = event.channel();
 	queued.param1 = event.param( 0 );
 	queued.param2 = event.param( 1 );
 	queued.offset = static_cast<std::uint32_t>( offset );
-	pushOrRecord( m_midiHandoff, m_midiOverflow, queued );
+	produceMidi( queued );
 
 	return true;
+}
+
+
+
+
+void VestigeInstrument::produceMidi(const HandoffMidiEvent& event)
+{
+	// Dekker-style handshake with closeMidiGate(): both sides use seq_cst, so either this producer sees the closed
+	// gate and drops the event, or closeMidiGate() sees this producer in flight and waits for it before it drains.
+	// Realtime: two atomics and a bounded push, no lock, allocation or logging.
+	m_midiProducersInFlight.fetch_add(1, std::memory_order_seq_cst);
+	if (m_midiAccepting.load(std::memory_order_seq_cst))
+	{
+		pushOrRecord(m_midiHandoff, m_midiOverflow, event);
+	}
+	m_midiProducersInFlight.fetch_sub(1, std::memory_order_release);
+}
+
+
+
+
+void VestigeInstrument::closeMidiGate()
+{
+	// The caller holds m_pluginMutex. Once the producers in flight are done nothing can enter the queue, so the
+	// discard below leaves it empty.
+	m_midiAccepting.store(false, std::memory_order_seq_cst);
+	while (m_midiProducersInFlight.load(std::memory_order_acquire) != 0)
+	{
+		std::this_thread::yield();
+	}
+	discardPendingMidi();
+}
+
+
+
+
+void VestigeInstrument::publishLoadedPlugin()
+{
+	// The caller holds m_pluginMutex and the plug-in is loaded. The discard is a backstop; the gate was closed since
+	// before the plug-in was constructed.
+	discardPendingMidi();
+	m_midiAccepting.store(true, std::memory_order_release);
 }
 
 
@@ -509,6 +555,8 @@ void VestigeInstrument::closePlugin( void )
 	}
 
 	m_pluginMutex.lock();
+	// Stop the producers first: from here on no MIDI is queued for the plug-in that is about to go away.
+	closeMidiGate();
 	delete m_plugin;
 	m_plugin = nullptr;
 	// What is still pending was meant for the closed plug-in; its replacement must not receive it.
@@ -858,7 +906,7 @@ void VestigeInstrumentView::toggleGUI( void )
 
 void VestigeInstrumentView::noteOffAll( void )
 {
-	// Through the same queue as the notes it has to end, so no queued note-on can land after it.
+	// Through the same gate and queue as the notes it has to end, so no queued note-on can land after it.
 	for( int key = 0; key <= MidiMaxKey; ++key )
 	{
 		HandoffMidiEvent off;
@@ -866,7 +914,7 @@ void VestigeInstrumentView::noteOffAll( void )
 		off.channel = 0;
 		off.param1 = static_cast<std::int16_t>( key );
 		off.param2 = 0;
-		pushOrRecord( m_vi->m_midiHandoff, m_vi->m_midiOverflow, off );
+		m_vi->produceMidi( off );
 	}
 
 	// A note that is sounding on another MIDI channel has to end as well: the plug-in
@@ -880,7 +928,7 @@ void VestigeInstrumentView::noteOffAll( void )
 		cut.channel = static_cast<std::int8_t>( channel );
 		cut.param1 = 123; // All Notes Off
 		cut.param2 = 0;
-		pushOrRecord( m_vi->m_midiHandoff, m_vi->m_midiOverflow, cut );
+		m_vi->produceMidi( cut );
 	}
 }
 
