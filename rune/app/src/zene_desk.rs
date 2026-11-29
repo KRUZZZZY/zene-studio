@@ -22,7 +22,9 @@ use crate::desk::{DeskView, GROUPS, UNJOURNALLED, rkey};
 
 pub const MAX_READS: usize = 8;
 /// Monitor reads asked again while shown: (command, period).
-pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500))];
+/// W9: `pdc.report` too: a chain's latency settles in the engine after the edit that changed it
+/// (measured: an impulse response loaded, the report 256 frames later), with no event.
+pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500)), ("pdc.report", Duration::from_millis(1000))];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fresh {
@@ -272,6 +274,10 @@ fn summary(label: &str, v: &Value) -> String {
     let missing = v["missing_channels"].as_i64().unwrap_or(0) + v["missing_sends"].as_i64().unwrap_or(0);
     if missing > 0 {
         s.push_str(&format!(" ({missing} channel(s) or send(s) no longer exist and were skipped)"));
+    }
+    // W9: a Recorder's take (`plugin.record`): the only place the engine says whether it records.
+    if let (Some(rec), Some(take)) = (v["recording"].as_bool(), v["take"].as_str()) {
+        s.push_str(&if rec { format!(": recording to {take}") } else { format!(": stopped, {} frames in {take}", v["frames"]) });
     }
     if let Some(n) = v["note"].as_str().filter(|n| n.contains("NEXT scan")) {
         s.push_str(&format!(". {}", n.split(':').next().unwrap_or(n)));

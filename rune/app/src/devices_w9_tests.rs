@@ -14,12 +14,13 @@ use crate::arrange_tests::unix::Rig;
 use crate::command::Command;
 use crate::desk::DeskCmd;
 
-/// Bass (TripleOscillator) and Keys, each on a channel of its own; Bass's channel carries an
+/// Bass (TripleOscillator) and Keys (Audio File Processor), each on a channel of its own; Bass's channel carries an
 /// Amplifier and a BassBooster; an audio track with one clip.
 fn song() -> FProject {
     let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
     let mut p = FProject::with_tracks(&names, 120);
     p.instruments.insert(p.tracks[0].id.clone(), instrument("tripleoscillator"));
+    p.instruments.insert(p.tracks[1].id.clone(), instrument("audiofileprocessor"));
     let ch = p.tracks[0].channel.clone().unwrap();
     p.edit("plugin.load", &json!({"target": ch, "device": "dev-10"})).unwrap();
     p.edit("plugin.load", &json!({"target": ch, "device": "dev-11"})).unwrap();
@@ -444,4 +445,159 @@ fn layer_zones_menu_views_and_the_strip_latency_read() {
     let bass = r.track("Bass").id;
     let help = r.rt.elements().iter().find(|e| e.key.as_deref() == Some(&format!("strip-{bass}"))).and_then(|e| e.help.clone());
     assert_eq!(help.as_deref(), Some("Bass"), "no latency: the name alone, as the Qt strip");
+}
+
+/// Type `text` into the desk field `key` (pressed open first) and submit it.
+fn typed(r: &mut Rig, key: &str, text: &str) {
+    press(r, key);
+    let t = text.to_string();
+    r.rt.update(move |s, _| s.desk.edit = rune::TextEdit::new(&t));
+    keyon(r, &format!("edit-{key}"), Key::Enter, Mods::default());
+}
+
+fn choose_file(r: &mut Rig, path: &'static str) {
+    r.rt.update(move |s, _| s.proj.set_text(crate::drum_ui::FILE, path));
+    r.settle();
+}
+
+#[test]
+fn a_cards_more_section_sets_options_aliases_an_impulse_response_and_a_recorder() {
+    let mut r = rig("chain");
+    let c = ch(&r);
+    let id = r.fe.project().chains.get(&c).unwrap()[0].id.clone();
+    let dev = json!({"target": c, "plugin": id});
+    let opts = |r: &Rig, id: &str| get(r, "plugin.options", json!({"target": c, "plugin": id}));
+    assert_eq!(r.fe.count("plugin.options"), 0, "nothing is read for a closed section");
+    press(&mut r, &format!("card-more-{id}"));
+    assert_eq!(opts(&r, &id)["latency_override"], -1);
+    press(&mut r, &format!("more-keep-{id}"));
+    press(&mut r, &format!("more-generic-{id}"));
+    assert_eq!((opts(&r, &id)["keep_running"].clone(), opts(&r, &id)["generic_editor"].clone()), (json!(true), json!(true)));
+    // The latency delay compensation uses: typed in frames (a fraction refused), then its own again.
+    typed(&mut r, &format!("latency:{c}:{id}"), "1.5");
+    assert!(r.rt.state.status.contains("not a whole number of frames"), "{}", r.rt.state.status);
+    r.rt.update(|s, _| s.desk.edit = rune::TextEdit::new("128"));
+    keyon(&mut r, &format!("edit-latency:{c}:{id}"), Key::Enter, Mods::default());
+    assert_eq!(opts(&r, &id)["latency_override"], 128);
+    press(&mut r, &format!("more-latency-own-{id}"));
+    assert_eq!(opts(&r, &id)["latency_override"], -1);
+    let sent = r.fe.count("plugin.options");
+    typed(&mut r, &format!("scale:{c}:{id}"), "5");
+    assert!(r.rt.state.status.contains("outside 0.5..3"), "refused before sending, never clamped: {}", r.rt.state.status);
+    assert_eq!(r.fe.requests().iter().filter(|q| q["cmd"] == "plugin.options" && q["args"].get("editor_scale").is_some()).count(), 0);
+    let _ = sent;
+    r.rt.update(|s, _| s.desk.edit = rune::TextEdit::new("2"));
+    keyon(&mut r, &format!("edit-scale:{c}:{id}"), Key::Enter, Mods::default());
+    assert_eq!(opts(&r, &id)["editor_scale"], 2.0);
+    // Rename Parameter: an alias, found by Find Parameter, and its own name back with an empty one.
+    typed(&mut r, &format!("alias:{c}:{id}:2"), "Loudness");
+    let mut want = dev.clone();
+    want["index"] = json!(2);
+    want["alias"] = json!("Loudness");
+    assert_eq!(last(&r, "plugin.param_rename"), want);
+    assert_eq!(opts(&r, &id)["aliases"]["Volume"], "Loudness");
+    r.rt.update(|s, _| s.desk.rack.pfind = rune::TextEdit::new("loud"));
+    keyon(&mut r, "cards-find", Key::Enter, Mods::default());
+    assert!(r.rt.find(&format!("cards-found-{id}-2")).is_some(), "found by its alias");
+    typed(&mut r, &format!("alias:{c}:{id}:2"), "");
+    assert_eq!(opts(&r, &id)["aliases"], json!({}));
+    // A Convolution Reverb's impulse response, from the chosen file.
+    for d in ["dev-15", "dev-16"] {
+        r.run(Command::Desk(DeskCmd::Act { cmd: "plugin.load".into(), args: json!({"target": c, "device": d}), label: "Load".into() }));
+        r.settle();
+    }
+    let chain = r.fe.project().chains.get(&c).unwrap().clone();
+    let (rev, rec) = (chain[chain.len() - 2].id.clone(), chain[chain.len() - 1].id.clone());
+    assert!(r.rt.find(&format!("more-impulse-{id}")).is_none(), "only a Convolution Reverb has an impulse response");
+    press(&mut r, &format!("card-more-{rev}"));
+    choose_file(&mut r, "/nope/ir.wav");
+    press(&mut r, &format!("more-impulse-{rev}"));
+    assert!(r.rt.state.status.contains("no such file: /nope/ir.wav"), "{}", r.rt.state.status);
+    choose_file(&mut r, "/fake/ir.wav");
+    press(&mut r, &format!("more-impulse-{rev}"));
+    assert_eq!(last(&r, "plugin.impulse_load")["path"], "/fake/ir.wav");
+    // A Recorder: no take yet; recording makes no undo step; the take lands on a new track.
+    press(&mut r, &format!("card-more-{rec}"));
+    press(&mut r, &format!("more-rec-land-{rec}"));
+    assert!(r.rt.state.status.contains("has no take on disk"), "{}", r.rt.state.status);
+    let d0 = depth(&r);
+    press(&mut r, &format!("more-rec-on-{rec}"));
+    assert!(r.rt.state.status.contains("recording to"), "the engine's answer is said: {}", r.rt.state.status);
+    press(&mut r, &format!("more-rec-off-{rec}"));
+    assert!(r.rt.state.status.contains("stopped"), "{}", r.rt.state.status);
+    assert_eq!(depth(&r), d0, "a take is a file, not a project edit");
+    let tracks = r.fe.project().tracks.len();
+    press(&mut r, &format!("more-rec-land-{rec}"));
+    assert_eq!((r.fe.project().tracks.len(), depth(&r)), (tracks + 1, d0 + 1));
+    assert!(r.reconcile().is_empty());
+    clean(&r, "card More");
+}
+
+#[test]
+fn the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks() {
+    let mut r = rig("instrument");
+    let bass = r.track("Bass").id;
+    let t = format!("trk-{bass}");
+    let ft = |r: &Rig, id: &str| r.fe.project().tracks.iter().find(|x| x.id == id).unwrap().clone();
+    assert!(r.rt.find("trk-col").is_some() && r.rt.find("ins-layers").is_some(), "the track's column beside the layer rack");
+    typed(&mut r, &format!("trk-name:{t}"), "  ");
+    assert!(r.rt.state.status.contains("A name is needed"), "{}", r.rt.state.status);
+    r.rt.update(|s, _| s.desk.edit = rune::TextEdit::new("Sub"));
+    keyon(&mut r, &format!("edit-trk-name:{t}"), Key::Enter, Mods::default());
+    assert_eq!(ft(&r, &t).name, "Sub");
+    assert_eq!(r.rt.state.project.track(bass).unwrap().name, "Sub", "the store follows the engine's event");
+    press(&mut r, "trk-mute");
+    assert!(ft(&r, &t).muted);
+    press(&mut r, "trk-mute");
+    press(&mut r, "trk-solo");
+    assert!(ft(&r, &t).soloed && !ft(&r, &t).muted);
+    press(&mut r, "trk-solo");
+    let ch0 = ft(&r, &t).channel.clone();
+    press(&mut r, "trk-ch-next");
+    assert_ne!(ft(&r, &t).channel, ch0, "the next mixer channel");
+    press(&mut r, "trk-ch-prev");
+    assert_eq!(ft(&r, &t).channel, ch0);
+    // The note delay is the engine's read; typed in milliseconds, refused outside 0..500.
+    assert_eq!(get(&r, "track.set_delay", json!({"track": t}))["delay_ms"], 0);
+    typed(&mut r, &format!("trk-delay:{t}"), "900");
+    assert!(r.rt.state.status.contains("outside 0..500"), "{}", r.rt.state.status);
+    r.rt.update(|s, _| s.desk.edit = rune::TextEdit::new("20"));
+    keyon(&mut r, &format!("edit-trk-delay:{t}"), Key::Enter, Mods::default());
+    assert_eq!(get(&r, "track.set_delay", json!({"track": t}))["delay_ms"], 20);
+    // A file the instrument does not open is the engine's to refuse; a preset saved and put back.
+    choose_file(&mut r, "/fake/kick.wav");
+    press(&mut r, "trk-open-file");
+    assert!(r.rt.state.status.contains("does not open .wav files"), "{}", r.rt.state.status);
+    choose_file(&mut r, "/fake/sub.xpf");
+    press(&mut r, "trk-preset-save");
+    press(&mut r, "trk-preset-load");
+    assert_eq!(last(&r, "track.preset_load"), json!({"track": t, "path": "/fake/sub.xpf"}));
+    assert!(!r.rt.state.status.contains("refused"), "{}", r.rt.state.status);
+    press(&mut r, "trk-effects");
+    assert_eq!(r.rt.state.desk.choice("devices-view"), Some("chain"));
+    clean(&r, "instrument track column");
+    // The Audio File Processor opens the chosen sample from its panel.
+    let keys = r.track("Keys").id;
+    r.run(Command::SelectTrack(keys));
+    r.run(Command::Desk(DeskCmd::View("synth")));
+    r.settle();
+    assert!(r.rt.find("synth-head").is_some());
+    choose_file(&mut r, "/fake/kick.wav");
+    press(&mut r, "synth-open-file");
+    assert_eq!(last(&r, "plugin.open_file"), json!({"target": format!("trk-{keys}"), "path": "/fake/kick.wav"}));
+    assert_eq!(r.fe.project().desk.devices.rackx.files, vec![(format!("trk-{keys}"), "/fake/kick.wav".to_string())]);
+    assert_eq!(r.rt.state.project.track(keys).unwrap().name, "kick", "the engine names the track after the file; the UI follows");
+    // A sample track: its own column (the Qt sample track window), no instrument pages.
+    let drums = r.track("Drums").id;
+    r.run(Command::SelectTrack(drums));
+    r.run(Command::Desk(DeskCmd::View("instrument")));
+    r.settle();
+    assert!(r.rt.find("trk-col").is_some() && r.rt.find("ins-layers").is_none() && r.rt.find("trk-open-file").is_none());
+    assert_eq!(r.fe.requests().iter().filter(|q| q["cmd"] == "track.set_delay" && q["args"]["track"] == format!("trk-{drums}").as_str()).count(), 0, "no note delay is read for a sample track");
+    press(&mut r, "trk-mute");
+    assert!(ft(&r, &format!("trk-{drums}")).muted);
+    typed(&mut r, &format!("trk-name:trk-{drums}"), "Loops");
+    assert_eq!(ft(&r, &format!("trk-{drums}")).name, "Loops");
+    assert!(r.reconcile().is_empty());
+    clean(&r, "sample track column");
 }

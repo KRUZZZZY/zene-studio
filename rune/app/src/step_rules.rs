@@ -28,6 +28,8 @@ pub const NO_STEP: &[&str] = &[
     // W9 (measured on 0.4.0-alpha.8831: a chain's wiring is session state, the undo depth and the
     // modified flag unchanged)
     "patcher.set_wiring",
+    // W9: a Recorder's take is a file, not a project edit (measured: 0 steps).
+    "plugin.record",
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
 ];
 

@@ -30,6 +30,10 @@ pub struct FRacks {
     pub drums: Vec<(String, String, String, Vec<Value>)>,
     /// Folded device cards ("target/plugin").
     pub folded: Vec<String>,
+    /// W9 device options, instrument note delays and opened instrument files (`options.rs`).
+    pub options: Vec<super::options::FOptions>,
+    pub delays: Vec<(String, i64)>,
+    pub files: Vec<(String, String)>,
     /// Authored chain wirings (`patcher.rs`).
     pub wirings: Vec<super::patcher::FWiring>,
 }
@@ -417,12 +421,15 @@ fn param_search(p: &FProject, a: &Value) -> Reply {
         out.extend(i.params.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&q)).map(|(k, x)| json!({"target": t, "plugin": "inst", "device": i.name, "index": k, "name": x.name, "alias": ""})));
     }
     for d in p.chains.get(&t).into_iter().flatten() {
-        out.extend(d.params.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&q)).map(|(k, x)| json!({"target": t, "plugin": d.id, "device": d.name, "index": k, "name": x.name, "alias": ""})));
+        out.extend(d.params.iter().enumerate().filter(|(_, x)| x.name.to_lowercase().contains(&q) || super::options::alias(p, &t, &d.id, &x.name).to_lowercase().contains(&q)).map(|(k, x)| json!({"target": t, "plugin": d.id, "device": d.name, "index": k, "name": x.name, "alias": super::options::alias(p, &t, &d.id, &x.name)})));
     }
     Ok(json!({"count": out.len(), "parameters": out, "query": a["query"], "truncated": false}))
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::options::read(p, cmd, a) {
+        return Some(r);
+    }
     Some(match cmd {
         "plugin.param_search" => param_search(p, a),
         "patcher.get_state" => super::patcher::state(p, a),
@@ -458,6 +465,9 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if let Some(r) = device_tools(p, cmd, a) {
+        return Some(r);
+    }
+    if let Some(r) = super::options::edit(p, cmd, a) {
         return Some(r);
     }
     if cmd == "plugin.unload" {

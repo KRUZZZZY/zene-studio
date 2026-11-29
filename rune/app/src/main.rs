@@ -27,6 +27,8 @@ mod drum_ui;
 mod synth_ui;
 mod clipfx_ui;
 mod devices_w9;
+mod card_more;
+mod track_ui;
 mod art;
 mod brand;
 mod browser;

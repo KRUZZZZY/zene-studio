@@ -119,6 +119,8 @@ mod console;
 pub mod racks;
 /// W9: chain wiring (`patcher.*`).
 pub mod patcher;
+/// W9: device options, the recorder, note delay, files opened in an instrument.
+mod options;
 
 #[cfg(unix)]
 pub use imp::*;

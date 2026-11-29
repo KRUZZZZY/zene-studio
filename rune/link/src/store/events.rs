@@ -205,6 +205,11 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
     match group {
         // A device edit names its chain (`target`); plug-in commands without one (scans, paths,
         // editors) change no chain.
+        // W9: a Recorder's take put on a new audio track.
+        "plugin" if cmd == "plugin.recorder_land" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
+        // W9: a file opened in an instrument names the track after it (measured: the Audio File
+        // Processor's track took the sample's name).
+        "plugin" if cmd == "plugin.open_file" => Effect::Dirty(str_arg(args, "target").map(|t| Scope::Devices(Some(t.to_string()))).into_iter().chain([Scope::Tracks]).collect()),
         "plugin" => match str_arg(args, "target") {
             Some(t) => Effect::Dirty(vec![Scope::Devices(Some(t.to_string()))]),
             None => Effect::Ignore,

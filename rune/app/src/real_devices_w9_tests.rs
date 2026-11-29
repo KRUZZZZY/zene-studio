@@ -292,3 +292,170 @@ fn real_engine_chain_canvas_rewires_a_graph_rendered_chain() {
     assert!(d.is_empty(), "{d:#?}");
     r.finish("canvas.mmpz", &json!({"undo_steps_of_wiring_edits": steps, "cycle_refusal": cycle, "wiring": shown}));
 }
+
+/// Type `text` into the desk field `key` (pressed open first) and submit it.
+fn typed(r: &mut Rig, key: &str, text: &str) {
+    r.press(key);
+    let t = text.to_string();
+    r.rt.update(move |s, _| s.desk.edit = rune::TextEdit::new(&t));
+    keyon(r, &format!("edit-{key}"), Key::Enter, Mods::default());
+}
+
+fn choose_file(r: &mut Rig, path: String) {
+    r.rt.update(move |s, _| s.proj.set_text(crate::drum_ui::FILE, &path));
+    r.settle();
+}
+
+#[test]
+fn real_engine_card_more_and_the_track_column() {
+    let Some(mut r) = Rig::start("real-devices-w9-more") else { return };
+    let (t, ch) = fixture(&mut r);
+    for n in ["convolutionreverb", "insertrecorder"] {
+        let d = device(&r, n);
+        r.call("plugin.load", json!({"target": ch, "device": d}));
+    }
+    r.settle();
+    view(&mut r, "chain");
+    let mut steps = Vec::new();
+    let ids: Vec<String> = r.call("dsp.get_state", json!({"target": ch}))["chains"][0]["devices"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap().to_string()).collect();
+    let (amp, rev, rec) = (ids[0].clone(), ids[2].clone(), ids[3].clone());
+    let opts = |r: &Rig, id: &str| r.call("plugin.options", json!({"target": ch, "plugin": id}));
+    // Compatibility options and the latency delay compensation uses.
+    r.press(&format!("card-more-{amp}"));
+    assert_eq!(step(&mut r, &mut steps, &format!("more-keep-{amp}")), 1);
+    assert_eq!(opts(&r, &amp)["keep_running"], true);
+    let d0 = r.depth();
+    typed(&mut r, &format!("latency:{ch}:{amp}"), "128");
+    assert_eq!((opts(&r, &amp)["latency_override"].as_i64(), r.depth() - d0), (Some(128), 1));
+    assert_eq!(desk(&r, "plugin.options", json!({"target": ch, "plugin": amp})), opts(&r, &amp), "the section shows the engine's options");
+    // Rename Parameter: the engine keeps the alias under the parameter's own name.
+    typed(&mut r, &format!("alias:{ch}:{amp}:5"), "Loudness");
+    assert_eq!(opts(&r, &amp)["aliases"], json!({"Volume": "Loudness"}));
+    // The impulse response of a Convolution Reverb from the chosen file.
+    r.press(&format!("card-more-{rev}"));
+    choose_file(&mut r, sample("kick01.ogg"));
+    assert_eq!(step(&mut r, &mut steps, &format!("more-impulse-{rev}")), 1);
+    // A Recorder: recording is no undo step; its take lands on a new audio track (one step).
+    r.press(&format!("card-more-{rec}"));
+    let tracks = |r: &Rig| r.call("track.list", json!({}))["tracks"].as_array().unwrap().len();
+    let n0 = tracks(&r);
+    assert_eq!(step(&mut r, &mut steps, &format!("more-rec-on-{rec}")), 0);
+    let said = r.rt.state.status.clone();
+    assert!(said.contains("recording to"), "{said}");
+    assert_eq!(step(&mut r, &mut steps, &format!("more-rec-off-{rec}")), 0);
+    assert_eq!(step(&mut r, &mut steps, &format!("more-rec-land-{rec}")), 1);
+    assert_eq!(tracks(&r), n0 + 1);
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    // The Mixer tab: the strip's tooltip says the latency its effects add (the Qt strip's tooltip).
+    // The chain's latency settles in the engine after the edits (the reverb's response adds its own),
+    // with no event: the report is read again every second while shown (a bounded wait here).
+    r.run(Command::ShowMixer);
+    let id = crate::zene_view::ui_id(&t);
+    let (mut help, mut want, mut report) = (String::new(), String::new(), Value::Null);
+    for _ in 0..20 {
+        r.settle();
+        report = r.call("pdc.report", json!({}));
+        let frames = report["channels"].as_array().unwrap().iter().find(|c| c["id"] == ch.as_str()).unwrap()["chain_latency_frames"].as_i64().unwrap();
+        want = format!("Bass\nEffects latency: {frames} frames");
+        help = r.rt.elements().iter().find(|e| e.key.as_deref() == Some(&format!("strip-{id}"))).and_then(|e| e.help.clone()).unwrap_or_default();
+        if help == want && frames >= 128 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    assert_eq!(help, want, "pdc.report: {}", report["channels"]);
+    assert!(help.contains("Effects latency: "), "{help}");
+    // The track's own column: name, mute, note delay, a preset saved and put back.
+    r.run(Command::SelectTrack(id));
+    view(&mut r, "instrument");
+    let st = |r: &Rig| r.call("track.get_state", json!({"track": t}));
+    typed(&mut r, &format!("trk-name:{t}"), "Sub");
+    assert_eq!(st(&r)["name"], "Sub");
+    step(&mut r, &mut steps, "trk-mute");
+    assert_eq!(st(&r)["muted"], true);
+    step(&mut r, &mut steps, "trk-mute");
+    let d0 = r.depth();
+    typed(&mut r, &format!("trk-delay:{t}"), "20");
+    assert_eq!((r.call("track.set_delay", json!({"track": t}))["delay_ms"].as_i64(), r.depth() - d0), (Some(20), 1));
+    assert_eq!(desk(&r, "track.set_delay", json!({"track": t}))["delay_ms"], 20);
+    choose_file(&mut r, sample("kick01.ogg"));
+    step(&mut r, &mut steps, "trk-open-file");
+    let refusal = r.rt.state.status.clone();
+    assert!(refusal.contains("does not open .ogg files"), "{refusal}");
+    let preset = r.ev.join("sub.xpf").display().to_string();
+    choose_file(&mut r, preset);
+    step(&mut r, &mut steps, "trk-preset-save");
+    r.call("plugin.param_set", json!({"target": t, "plugin": "inst", "index": 0, "value": 77}));
+    assert_eq!(step(&mut r, &mut steps, "trk-preset-load"), 1);
+    assert_eq!(r.call("plugin.param_get", json!({"target": t, "plugin": "inst", "index": 0}))["parameter"]["value"], 33.0, "the preset put the instrument back");
+    // A sample track's column, and the Audio File Processor opening a sample from its panel.
+    let a = r.call("track.add", json!({"type": "sample", "name": "Audio"}))["id"].as_str().unwrap().to_string();
+    let afp = r.call("track.add", json!({"type": "instrument", "name": "AFP", "instrument": "audiofileprocessor"}))["id"].as_str().unwrap().to_string();
+    r.settle();
+    r.run(Command::SelectTrack(crate::zene_view::ui_id(&a)));
+    assert!(r.rt.find("trk-col").is_some() && r.rt.find("ins-layers").is_none());
+    typed(&mut r, &format!("trk-name:{a}"), "Loops");
+    assert_eq!(r.call("track.get_state", json!({"track": a}))["name"], "Loops");
+    r.run(Command::SelectTrack(crate::zene_view::ui_id(&afp)));
+    view(&mut r, "synth");
+    choose_file(&mut r, sample("kick01.ogg"));
+    assert_eq!(step(&mut r, &mut steps, "synth-open-file"), 1);
+    assert_eq!(r.rt.state.project.track(crate::zene_view::ui_id(&afp)).map(|t| t.name.clone()).as_deref(), Some("kick01"), "the engine names the track after the file");
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.finish("more.mmpz", &json!({"steps": steps, "recorder_said": said, "open_file_refusal": refusal, "strip_tooltip": help, "pdc": report}));
+}
+
+/// Instruments that take the engine down when put on a track in serve mode (W9 report).
+const CRASHES: &[&str] = &["carlapatchbay", "carlarack"];
+
+#[test]
+fn real_engine_every_builtin_instrument_has_a_grouped_panel() {
+    let Some(mut r) = Rig::start("real-devices-w9-instruments") else { return };
+    view(&mut r, "synth");
+    let list = r.call("plugin.list", json!({"kind": "instrument"}));
+    let names: Vec<String> = list["devices"].as_array().unwrap().iter().filter(|d| d["format"] == "builtin" && d["loadable"] == true).map(|d| d["name"].as_str().unwrap().to_string()).filter(|n| !CRASHES.contains(&n.as_str())).collect();
+    assert!(names.len() >= 15, "the built-in instruments: {names:?}");
+    let mut seen = Vec::new();
+    for name in &names {
+        let t = r.call("track.add", json!({"type": "instrument", "name": name, "instrument": name}))["id"].as_str().unwrap().to_string();
+        r.settle();
+        r.run(Command::SelectTrack(crate::zene_view::ui_id(&t)));
+        // The previous instrument's controls leave over a few frames (their exit transition).
+        for _ in 0..25 {
+            r.frame();
+        }
+        let inst = r.call("dsp.get_state", json!({"target": t}))["chains"][0]["instrument"].clone();
+        let params = inst["parameters"].as_array().cloned().unwrap_or_default();
+        assert!(r.rt.find("synth-head").is_some(), "{name}: its panel");
+        let keys: Vec<String> = r.rt.elements().iter().filter_map(|e| e.key.clone()).filter(|k| k.starts_with("synth-")).collect();
+        // Every parameter the engine publishes has exactly one drawn control.
+        for p in &params {
+            let i = p["index"].as_i64().unwrap();
+            let n = [format!("synth-knob-{i}"), format!("synth-switch-{i}"), format!("synth-sel-{i}"), format!("synth-ro-{i}")].iter().filter(|k| keys.contains(k)).count();
+            assert_eq!(n, 1, "{name}: parameter {i} ({}) has one control: {keys:?}", p["name"]);
+        }
+        let groups: Vec<String> = keys.iter().filter_map(|k| k.strip_prefix("synth-group-")).map(String::from).collect();
+        assert!(params.is_empty() || !groups.is_empty(), "{name}: grouped");
+        // One control worked from the keyboard: the first knob below its maximum goes up a step.
+        let knob = params.iter().find(|p| keys.contains(&format!("synth-knob-{}", p["index"])) && p["value"].as_f64() < p["max"].as_f64());
+        let mut moved = Value::Null;
+        if let Some(p) = knob {
+            let i = p["index"].as_i64().unwrap();
+            let d0 = r.depth();
+            keyon(&mut r, &format!("synth-knob-{i}"), Key::Up, Mods::default());
+            let now = r.call("plugin.param_get", json!({"target": t, "plugin": "inst", "index": i}))["parameter"]["value"].as_f64().unwrap();
+            assert!(now > p["value"].as_f64().unwrap() && now <= p["max"].as_f64().unwrap(), "{name}: {} went from {} to {now}: {}", p["name"], p["value"], r.rt.state.status);
+            assert_eq!(r.depth() - d0, 1, "{name}: one undo step");
+            let shown = r.rt.state.engine.plugins().and_then(|v| v.instrument(&t)).and_then(|d| d.params.iter().find(|x| x.index == i).map(|x| x.value));
+            assert_eq!(shown, Some(now), "{name}: the panel shows the engine's value");
+            moved = json!({"parameter": p["name"], "from": p["value"], "to": now});
+        }
+        eprintln!("real-devices-w9: {name}: {} parameters in {} groups {groups:?}", params.len(), groups.len());
+        seen.push(json!({"instrument": name, "display_name": inst["display_name"], "parameters": params.len(), "groups": groups, "stepped": moved}));
+    }
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.finish("instruments.mmpz", &json!({"instruments": seen, "not_loaded": CRASHES}));
+}

@@ -623,9 +623,10 @@ impl ProjectStore {
                     self.dirty.insert(Scope::Clips(t));
                 }
                 // W9: an instrument track whose instrument the store has not read (a track added
-                // after the first `dsp.get_state`, or its instrument replaced): read its chain.
+                // after the first `dsp.get_state`, or its instrument replaced; the track list names
+                // the instrument by its display name): read its chain.
                 if self.base.chains_known {
-                    let unread: Vec<String> = self.base.tracks.iter().filter(|t| t.kind == "instrument" && !t.instrument.is_empty() && self.base.instruments.get(&t.id).is_none_or(|d| d.plugin != t.instrument)).map(|t| t.id.clone()).collect();
+                    let unread: Vec<String> = self.base.tracks.iter().filter(|t| t.kind == "instrument" && !t.instrument.is_empty() && self.base.instruments.get(&t.id).is_none_or(|d| d.plugin != t.instrument && d.name != t.instrument)).map(|t| t.id.clone()).collect();
                     for t in unread {
                         self.dirty.insert(Scope::Devices(Some(t)));
                     }

@@ -36,6 +36,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     }
     w.retain(|x| x.0 != "plugin.list");
     w.push(("plugin.list".into(), json!({"kind": "instrument"})));
+    w.extend(crate::track_ui::wants(s));
     w
 }
 
@@ -129,7 +130,11 @@ fn mod_col(s: &App, t: &Theme, d: &DeskView, tr: &str) -> El {
 pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
     let r = row().grow(1.0).min_w(0.0).h_full().gap(1.0).scroll_x();
     match track(s) {
-        Some((tr, name)) => r.child(layers_col(s, t, d, &tr, &name)).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr)),
-        None => r.child(column(t, "ins-none", "Instrument", None).child(note(t, "Select an instrument track: its layer rack, MIDI out, controller mappings and modulator triggers show here"))),
+        Some((tr, name)) => r.children(crate::track_ui::track_col(s, t, d)).child(layers_col(s, t, d, &tr, &name)).child(midi_col(s, t, d, &tr)).child(mod_col(s, t, d, &tr)),
+        // W9: a sample track has its own column (the Qt sample track window).
+        None => match crate::track_ui::track_col(s, t, d) {
+            Some(c) => r.child(c),
+            None => r.child(column(t, "ins-none", "Instrument", None).child(note(t, "Select an instrument or sample track: its settings, layer rack, MIDI out, controller mappings and modulator triggers show here"))),
+        },
     }
 }

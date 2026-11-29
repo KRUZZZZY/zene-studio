@@ -32,6 +32,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     if let Some((tg, q)) = search(s) {
         w.push(("plugin.param_search".into(), json!({"target": tg, "query": q})));
     }
+    w.extend(crate::card_more::wants(s));
     w
 }
 
@@ -58,7 +59,7 @@ fn hosting(d: &DeskView, target: &str, id: &str) -> Option<Value> {
     v["chains"].as_array()?.iter().filter(|c| c["id"] == target).flat_map(|c| c["devices"].as_array().cloned().unwrap_or_default()).find(|x| x["id"] == id || x["plugin"] == id).map(|x| x["hosting"].clone())
 }
 
-fn card(t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: &DeviceView) -> El {
+fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: &DeviceView) -> El {
     let (id, name) = (dv.id.clone(), dv.name.clone());
     let dev = json!({"target": target, "plugin": id});
     let with = |k: &str, v: Value| { let mut a = dev.clone(); a[k] = v; a };
@@ -80,7 +81,8 @@ fn card(t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: &DeviceVi
         .child(btn(t, format!("card-fold-{id}"), "Fold", format!("Fold or open {name}'s card (view only, saved with the device)"), act("plugin.fold", dev.clone(), "Fold Device")))
         .child(btn(t, format!("card-rand-{id}"), "Random", format!("Move {name}'s parameters a quarter of the way to random values"), act("plugin.randomise", with("amount", json!(0.25)), "Randomise Device")))
         .child(btn(t, format!("card-blend-{id}"), "Blend A/B", format!("Set {name} half-way between its stored A and B settings"), act("plugin.blend", with("amount", json!(0.5)), "Blend A and B")))
-        .child(btn(t, format!("card-rm-{id}"), "Remove", format!("Remove {name}"), act("plugin.unload", dev.clone(), "Remove Device"))));
+        .child(btn(t, format!("card-rm-{id}"), "Remove", format!("Remove {name}"), act("plugin.unload", dev.clone(), "Remove Device")))
+        .child(crate::card_more::toggle(s, t, target, dv)));
     if let Some(h) = hosting(d, target, &id) {
         let state = h["state"].as_str().unwrap_or("in-process").to_string();
         c = c.child(label(format!("Hosting: {state}"), T_SMALL, t.text_faint).truncate());
@@ -96,12 +98,14 @@ fn chain_row(s: &App, t: &Theme, d: &DeskView, target: &str, title: &str, device
         .child(rune::col().w(70.0).gap(2.0).child(label(title, T_SMALL, t.text_dim).wrap())
             .child(btn(t, format!("cards-add-{target}"), "Add", format!("Add an effect at the end of {title}"), insert_at(target, 0, None))));
     for (i, dv) in devices.iter().enumerate() {
-        r = r.child(card(t, d, target, i, devices.len(), dv));
+        r = r.child(card(s, t, d, target, i, devices.len(), dv));
+        if crate::card_more::open(s).is_some_and(|o| o.0 == target && o.1 == dv.id) {
+            r = r.child(crate::card_more::more(s, t, d, target, dv));
+        }
     }
     if devices.is_empty() {
         r = r.child(note(t, "No devices."));
     }
-    let _ = s;
     r
 }
 

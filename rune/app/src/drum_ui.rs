@@ -28,11 +28,17 @@ pub fn chosen(s: &App) -> String {
     s.proj.text(FILE).trim().to_string()
 }
 
+/// The file chooser shared by the W9 views: a typed path (Enter keeps it), Browse (the system
+/// dialog) and the chosen file said. `kp` prefixes the keys (`<kp>-path`, `<kp>-browse`).
+pub fn file_row(s: &App, t: &Theme, kp: &str) -> El {
+    rune::col().gap(3.0)
+        .child(entry(t, &format!("{kp}-path"), "File path (Enter keeps it)", 230.0, &s.desk.rack.path, |s| &mut s.desk.rack.path, |s, text| { s.proj.set_text(FILE, text.trim()); true }))
+        .child(btn(t, format!("{kp}-browse"), "Browse...", "Choose a file with the system dialog".into(), Command::Proj(crate::proj::ProjCmd::Browse(FILE.into()))))
+        .child(note(t, if chosen(s).is_empty() { "No file chosen.".to_string() } else { format!("Chosen: {}", chosen(s)) }))
+}
+
 fn file_col(s: &App, t: &Theme, folder: Option<&str>) -> El {
-    let mut c = column(t, "drum-file", "Sample file", Some(260.0))
-        .child(entry(t, "drum-path", "Sample file path (Enter keeps it)", 230.0, &s.desk.rack.path, |s| &mut s.desk.rack.path, |s, text| { s.proj.set_text(FILE, text.trim()); true }))
-        .child(btn(t, "drum-browse".into(), "Browse...", "Choose a sample file with the system dialog".into(), Command::Proj(crate::proj::ProjCmd::Browse(FILE.into()))))
-        .child(note(t, if chosen(s).is_empty() { "No file chosen.".to_string() } else { format!("Chosen: {}", chosen(s)) }));
+    let mut c = column(t, "drum-file", "Sample file", Some(260.0)).child(file_row(s, t, "drum"));
     let f = chosen(s);
     match folder {
         Some(fd) => c = c.child(btn(t, "drum-add-pad".into(), "Add pad", "Add a pad playing the chosen file".into(), act("track.drum_rack_pad_add", json!({"track": fd, "sample": f}), "Add Pad"))),

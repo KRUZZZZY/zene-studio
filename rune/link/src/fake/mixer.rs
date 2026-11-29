@@ -54,6 +54,8 @@ pub fn effects() -> Vec<Value> {
         json!({"id": "dev-13", "display_name": "LMMS CLAP Test Gain", "name": "org.lmms.test.clap-gain", "kind": "effect", "format": "clap", "vendor": "LMMS contributors", "loadable": true, "plugin": "clapeffect"}),
         // W9: an effect without an audio-ports model: a chain of these renders through its routing
         // graph and can be re-wired (`super::patcher`).
+        json!({"id": "dev-15", "display_name": "Convolution Reverb", "name": "convolutionreverb", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
+        json!({"id": "dev-16", "display_name": "Recorder", "name": "insertrecorder", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
         json!({"id": "dev-14", "display_name": "Neural Amp Modeler", "name": "neuralamp", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
     ]
 }
@@ -64,6 +66,8 @@ pub fn effects() -> Vec<Value> {
 pub fn instrument(plugin: &str) -> FDevice {
     let p = |name: &str, value: f64, min: f64, max: f64, step: f64, kind: &'static str, read_only: bool| FParam { name: name.into(), value, min, max, step, kind, read_only };
     let (name, params) = match plugin {
+        // W9: the Audio File Processor (it opens a sample file: `plugin.open_file`), abridged.
+        "audiofileprocessor" => ("AudioFileProcessor", vec![p("Amplify", 100.0, 0.0, 500.0, 1.0, "number", false), p("Start of sample", 0.0, 0.0, 1.0, 0.0000001, "number", false), p("Reverse sample", 0.0, 0.0, 1.0, 1.0, "boolean", false), p("Loop mode", 0.0, 0.0, 2.0, 1.0, "number", false)]),
         "vst3instrument" => ("Zene VST3 Test Instrument", vec![p("Level", 0.5, 0.0, 1.0, 0.01, "number", false), p("Meter", 0.0, 0.0, 1.0, 0.01, "number", true)]),
         _ => ("TripleOscillator", vec![
             p("Osc 1 volume", 33.0, 0.0, 200.0, 1.0, "number", false),

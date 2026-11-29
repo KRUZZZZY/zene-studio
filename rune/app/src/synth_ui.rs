@@ -7,8 +7,18 @@
 //! written. A drag streams `plugin.param_set` and is one undo step (the Q050-515 path).
 //!
 //! Groups come from the names: parameters sharing a number token ("Osc 1 volume", "Modulation type
-//! 1") form a group named by their commonest prefix ("Osc 1"); otherwise a first word shared by
-//! two or more parameters ("VCF Cutoff", "VCF Resonance": "VCF"); the rest is "General".
+//! 1") form a group named by their commonest prefix ("Osc 1"); a unit token of a letter and a digit
+//! ("Volume A1", "Panning A1") names its group ("A1"); otherwise a first word shared by two or more
+//! parameters ("VCF Cutoff", "VCF Resonance": "VCF"); a tempo-sync "Numerator" / "Denominator"
+//! stays with the parameter before it; a group of one and the rest are "General".
+//!
+//! The first column is the instrument itself: its name, and the file it opens (`plugin.open_file`:
+//! a sample in the Audio File Processor, an .sfz in the SFZ Player; the engine refuses a file the
+//! instrument does not open, in its words).
+//!
+//! The engine's parameter metadata carries no names for a selector's choices (a wave shape is 0..7)
+//! and none of the instruments' drawn graphs (a wavetable, an envelope picture): the choices are
+//! numbered and the graphs are not shown (W9 report).
 
 use rune::{Cursor, Drag, El, Phase, Tx, canvas, el, row};
 
@@ -28,12 +38,25 @@ fn number_token(name: &str) -> Option<String> {
     name.split_whitespace().find(|w| w.chars().all(|c| c.is_ascii_digit())).map(String::from)
 }
 
+/// A unit named by a capital and a digit: the "A1" of "Volume A1".
+fn unit_token(name: &str) -> Option<String> {
+    name.split_whitespace().find(|w| { let c: Vec<char> = w.chars().collect(); c.len() == 2 && c[0].is_ascii_uppercase() && c[1].is_ascii_digit() }).map(String::from)
+}
+
+fn tempo_sync(name: &str) -> bool {
+    name == "Numerator" || name == "Denominator"
+}
+
 /// The parameters in named groups, in first-appearance order.
 pub fn groups(params: &[ParamView]) -> Vec<(String, Vec<ParamView>)> {
     let mut out: Vec<(String, Vec<ParamView>)> = Vec::new();
     let first = |n: &str| n.split_whitespace().next().unwrap_or("").to_string();
+    let plain = |n: &str| number_token(n).is_none() && unit_token(n).is_none() && !tempo_sync(n);
+    let mut last = "General".to_string();
     for p in params {
         let g = match number_token(&p.name) {
+            _ if tempo_sync(&p.name) => last.clone(),
+            None if unit_token(&p.name).is_some() => unit_token(&p.name).unwrap_or_default(),
             Some(num) => {
                 // The commonest "<words> <num>" prefix among the parameters carrying that number.
                 let mut best: Vec<(String, usize)> = Vec::new();
@@ -47,12 +70,24 @@ pub fn groups(params: &[ParamView]) -> Vec<(String, Vec<ParamView>)> {
                 best.sort_by(|a, b| b.1.cmp(&a.1));
                 best.first().map_or(num, |b| b.0.clone())
             }
-            None if params.iter().filter(|q| number_token(&q.name).is_none() && first(&q.name) == first(&p.name)).count() >= 2 => first(&p.name),
+            None if params.iter().filter(|q| plain(&q.name) && first(&q.name) == first(&p.name)).count() >= 2 => first(&p.name),
             None => "General".to_string(),
         };
+        last = g.clone();
         match out.iter_mut().find(|x| x.0 == g) {
             Some(x) => x.1.push(p.clone()),
             None => out.push((g, vec![p.clone()])),
+        }
+    }
+    // A group of one says nothing: its parameter joins "General" (kept where General first stood,
+    // or at the end).
+    let (many, single): (Vec<_>, Vec<_>) = out.into_iter().partition(|g| g.1.len() > 1 || g.0 == "General");
+    let mut out = many;
+    let loose: Vec<ParamView> = single.into_iter().flat_map(|g| g.1).collect();
+    if !loose.is_empty() {
+        match out.iter_mut().find(|x| x.0 == "General") {
+            Some(x) => { x.1.extend(loose); x.1.sort_by_key(|p| p.index); }
+            None => out.push(("General".to_string(), loose)),
         }
     }
     out
@@ -65,7 +100,7 @@ fn selector(p: &ParamView) -> bool {
 
 /// Drawn as a knob: not read-only, not a switch, not a named selector (a wave shape, a type, a mode).
 fn is_knob(p: &ParamView) -> bool {
-    !p.read_only && !p.boolean && !(selector(p) && p.name.to_lowercase().split_whitespace().any(|w| matches!(w, "shape" | "type" | "mode" | "wave" | "waveform")))
+    !p.read_only && !p.boolean && !(selector(p) && p.name.to_lowercase().split_whitespace().any(|w| matches!(w, "shape" | "type" | "mode" | "wave" | "waveform" | "model" | "pattern")))
 }
 
 fn arc(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
@@ -124,6 +159,9 @@ fn knob(s: &App, t: &Theme, tg: &str, d: &DeviceView, p: &ParamView) -> El {
 
 fn short(name: &str) -> String {
     let w: Vec<&str> = name.split_whitespace().collect();
+    if let Some(u) = unit_token(name).filter(|_| w.len() > 1) {
+        return w.iter().filter(|x| **x != u).copied().collect::<Vec<_>>().join(" ");
+    }
     match w.iter().position(|x| x.chars().all(|c| c.is_ascii_digit())) {
         Some(i) if i + 1 < w.len() => w[i + 1..].join(" "),
         _ => name.to_string(),
@@ -161,7 +199,12 @@ pub fn view(s: &App, t: &Theme) -> El {
     let Some((tg, d)) = found else {
         return r0.child(column(t, "synth-none", "Instrument panel", None).child(note(t, "Select an instrument track: its instrument's controls show here.")));
     };
-    let mut r0 = r0;
+    let f = crate::drum_ui::chosen(s);
+    let mut r0 = r0.child(column(t, "synth-head", &d.name, Some(250.0))
+        .child(note(t, format!("{} parameters in {} groups.", d.params.len(), groups(&d.params).len())))
+        .child(crate::ui::section(t, "File"))
+        .child(crate::drum_ui::file_row(s, t, "synth"))
+        .child(crate::desk_ui::btn(t, "synth-open-file".into(), "Open in instrument", format!("Open the chosen file in {} (a sample, a soundfont, an .sfz)", d.name), crate::desk_ui::act("plugin.open_file", serde_json::json!({"target": tg, "path": f}), "Open File in Instrument"))));
     for (g, ps) in groups(&d.params) {
         let mut c = column(t, &format!("synth-group-{g}"), &format!("{}: {g}", d.name), Some(if ps.len() > 6 { 330.0 } else { 250.0 }));
         let (sel, rest): (Vec<&ParamView>, Vec<&ParamView>) = ps.iter().partition(|p| !is_knob(p));
@@ -190,8 +233,14 @@ mod tests {
     fn parameters_group_by_their_engine_names() {
         let g = groups(&[p("Osc 1 volume"), p("Osc 1 panning"), p("Modulation type 1"), p("Osc 2 volume"), p("VCF Cutoff"), p("VCF Resonance"), p("Distortion")]);
         let names: Vec<&str> = g.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(names, vec!["Osc 1", "Osc 2", "VCF", "General"]);
+        assert_eq!(names, vec!["Osc 1", "VCF", "General"], "a group of one (Osc 2) joins General");
         assert_eq!(g[0].1.len(), 3, "the modulation type of oscillator 1 joins its group");
         assert_eq!(short("Osc 1 wave shape"), "wave shape");
+        // Watsyn's units, and a tempo-sync pair that stays with its parameter.
+        let g = groups(&[p("Volume A1"), p("Volume B1"), p("Panning A1"), p("Panning B1"), p("A-B Mix envelope attack"), p("Numerator"), p("Denominator"), p("A-B Mix")]);
+        let names: Vec<&str> = g.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, vec!["A1", "B1", "A-B"]);
+        assert_eq!(g[2].1.len(), 4);
+        assert_eq!(short("Volume A1"), "Volume");
     }
 }
