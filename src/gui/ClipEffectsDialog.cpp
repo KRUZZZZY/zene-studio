@@ -92,7 +92,12 @@ ClipEffectsDialog::ClipEffectsDialog(SampleClip* clip, QWidget* parent) :
 	m_list->setAccessibleName(tr("Clip effects"));
 	m_list->setColumnCount(2);
 	m_list->setHeaderLabels({tr("Device"), tr("Value")});
-	m_list->header()->setStretchLastSection(true);
+	// The names take the width the window has and the values only what their numbers need. With the last section
+	// stretched instead, the names sat at the header's default width and short parameter names were elided beside a
+	// value column holding the free space.
+	m_list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+	m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+	m_list->header()->setStretchLastSection(false);
 	layout->addWidget(m_list);
 
 	auto* buttons = new QHBoxLayout;
