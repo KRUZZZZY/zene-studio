@@ -279,7 +279,13 @@ ActivePlugin crashSuspect();
 //! place the acknowledgement is written: in an ordinary session it would be
 //! consumed by the NEXT launch, and it would hide the crash marker that launch
 //! finds.
-void acknowledge();
+//! Returns the WRITE's own result, so a caller can report the failure instead of
+//! assuming the decision was recorded: false when this session is not a safe
+//! start, and false when the file could not be written (an unwritable working
+//! directory, a full disk, or a directory occupying the name). The file's
+//! PRESENCE is the signal the next launch reads, so a caller that must be sure
+//! reads acknowledged() back as well.
+bool acknowledge();
 
 //! Clear the marker now: unlink the marker and the acknowledgement, so the next
 //! launch is a normal one, and leave safe-start mode in this session, so a
