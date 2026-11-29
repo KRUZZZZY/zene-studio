@@ -16,8 +16,9 @@ name = "zene-rune"
 path = "src/main.rs"
 
 [dependencies]
-# Rune pinned at b53fe7236ab11225108f6aee837c2d9942f63991 (vendor/rune, branch dev).
-rune = { path = "../vendor/rune/crates/rune" }
+# Rune pinned at b53fe7236ab11225108f6aee837c2d9942f63991 (vendor/rune, branch dev). W5: its system file
+# dialogs (`native-file-dialog`: rfd on macOS and Windows, the desktop portal over zbus on Linux).
+rune = { path = "../vendor/rune/crates/rune", features = ["native-file-dialog"] }
 rune-kit = { path = "../vendor/rune/crates/rune-kit" }
 # The engine link (connection, supervision, status): rune/link, no GUI dependency.
 zene-link = { path = "../link" }

@@ -173,6 +173,8 @@ pub struct ZeneEngine {
     pub arrange: crate::zene_arrange::ArrangeLink,
     /// Note properties and transforms, steps, harmony, tuning, the clip launcher (W4, `zene_tools`).
     pub tools: crate::zene_tools::ToolsLink,
+    /// The Project panel's reads (W5, `zene_proj`); its acts run through the surface's runner.
+    pub proj: crate::zene_proj::ProjLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -250,6 +252,7 @@ impl ZeneEngine {
             desk: Default::default(),
             arrange: Default::default(),
             tools: Default::default(),
+            proj: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -311,6 +314,7 @@ impl ZeneEngine {
             self.desk.on_new_connection();
             self.arrange.connected();
             self.tools.connected();
+            self.proj.on_new_connection();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -336,6 +340,7 @@ impl ZeneEngine {
             self.journal.on_event(ev, &self.history);
             self.editors.on_event(ev);
             self.desk.on_event(ev);
+            self.proj.on_event(ev);
         }
         self.record.on_events(&evs);
         self.arrange.on_events(&evs);
@@ -378,10 +383,14 @@ impl ZeneEngine {
         if !self.awaiting_load {
             // After the frame's edits, so a Save includes them.
             let info = self.session.project();
-            self.files.pump(&conn, info.file.as_deref());
+            // A panel's edit runs on a connection of its own (W1/W5): a file operation waits for it.
+            if !self.surface.mutation_in_flight() {
+                self.files.pump(&conn, info.file.as_deref());
+            }
             if self.files.take_replaced() {
                 self.history = History::default();
                 self.history_reset = true;
+                self.proj.invalidate();
             }
             if self.scan_due && info.known {
                 self.scan_due = false;
@@ -412,6 +421,7 @@ impl ZeneEngine {
             // the desk's own (`DeskLink::invalidate`, as for a project_changed event).
             if !self.surface.take_answered().is_empty() {
                 self.desk.invalidate();
+                self.proj.invalidate();
             }
         }
         self.journal.pump(&conn);
@@ -438,6 +448,9 @@ impl ZeneEngine {
             self.journal.unname(id);
         }
         self.messages.extend(self.desk.take_messages());
+        if !self.awaiting_load {
+            self.proj.pump(&conn);
+        }
         if !self.awaiting_load {
             let before = self.tools.requests;
             self.pump_tools(&conn);
@@ -603,6 +616,9 @@ impl ZeneEngine {
         if self.editors.on_completion(&c, self.session.connection()) {
             return;
         }
+        if self.proj.on_completion(&c) {
+            return;
+        }
         if self.desk.on_completion(&c) {
             self.journal.touch();
             return;
@@ -698,7 +714,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading() || self.surface.busy() || self.arrange.busy() || self.tools.busy()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading() || self.surface.busy() || self.arrange.busy() || self.tools.busy() || self.proj.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1250,6 +1266,18 @@ impl Engine for ZeneEngine {
     }
     fn desk(&self) -> Option<&crate::desk::DeskView> {
         Some(self.desk.view())
+    }
+
+    fn proj(&self) -> Option<&crate::proj::ProjView2> {
+        Some(self.proj.view())
+    }
+
+    fn proj_want(&mut self, reads: &[(String, serde_json::Value)]) {
+        self.proj.want(reads);
+    }
+
+    fn proj_refresh(&mut self) {
+        self.proj.invalidate();
     }
 
     fn desk_want(&mut self, reads: &[(String, serde_json::Value)]) {

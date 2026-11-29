@@ -5,19 +5,19 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone.",
  "summary": {
   "group": {
-   "equivalent": 12,
-   "deferred": 66,
-   "blocked": 0
+   "equivalent": 16,
+   "deferred": 61,
+   "blocked": 1
   },
   "command": {
-   "equivalent": 333,
-   "deferred": 608,
-   "blocked": 7
+   "equivalent": 390,
+   "deferred": 546,
+   "blocked": 12
   },
   "qt_workflow": {
-   "equivalent": 37,
-   "deferred": 120,
-   "blocked": 5
+   "equivalent": 48,
+   "deferred": 107,
+   "blocked": 7
   },
   "advertised": {
    "equivalent": 25,
@@ -161,8 +161,8 @@
    "id": "clip",
    "status": "deferred",
    "counts": {
-    "equivalent": 32,
-    "deferred": 19,
+    "equivalent": 33,
+    "deferred": 18,
     "blocked": 0
    },
    "evidence": [
@@ -259,8 +259,8 @@
    "id": "dawproject",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 4,
+    "equivalent": 3,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
@@ -325,16 +325,15 @@
   {
    "kind": "group",
    "id": "export",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 2,
-    "deferred": 6,
+    "equivalent": 8,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group export"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -383,8 +382,8 @@
    "id": "interchange",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 7,
+    "equivalent": 6,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
@@ -659,9 +658,9 @@
    "id": "project",
    "status": "deferred",
    "counts": {
-    "equivalent": 7,
-    "deferred": 30,
-    "blocked": 1
+    "equivalent": 25,
+    "deferred": 13,
+    "blocked": 0
    },
    "evidence": [
     "command rows of group project"
@@ -687,9 +686,9 @@
    "id": "range",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
-    "deferred": 11,
-    "blocked": 0
+    "equivalent": 3,
+    "deferred": 9,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group range"
@@ -713,16 +712,15 @@
   {
    "kind": "group",
    "id": "reference",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 6,
+    "equivalent": 6,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group reference"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -742,9 +740,9 @@
    "id": "render",
    "status": "deferred",
    "counts": {
-    "equivalent": 1,
-    "deferred": 10,
-    "blocked": 0
+    "equivalent": 6,
+    "deferred": 4,
+    "blocked": 1
    },
    "evidence": [
     "command rows of group render"
@@ -754,16 +752,15 @@
   {
    "kind": "group",
    "id": "revisions",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 3,
+    "equivalent": 3,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group revisions"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -837,16 +834,15 @@
   {
    "kind": "group",
    "id": "script",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 3,
+    "equivalent": 3,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group script"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -894,8 +890,8 @@
    "id": "settings",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 9,
+    "equivalent": 1,
+    "deferred": 8,
     "blocked": 0
    },
    "evidence": [
@@ -920,16 +916,16 @@
   {
    "kind": "group",
    "id": "stem",
-   "status": "deferred",
+   "status": "blocked",
    "counts": {
-    "equivalent": 0,
-    "deferred": 8,
-    "blocked": 0
+    "equivalent": 4,
+    "deferred": 0,
+    "blocked": 4
    },
    "evidence": [
     "command rows of group stem"
    ],
-   "owner_accepted": false
+   "blocked_by": "every command not equivalent is blocked (see its row)"
   },
   {
    "kind": "group",
@@ -2633,10 +2629,16 @@
    "id": "clip.export_musicxml",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:196",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps"
+   ],
    "generic_form": true
   },
   {
@@ -3588,7 +3590,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:886",
+    "rune/link/src/session.rs:887",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ],
@@ -3929,10 +3931,13 @@
    "id": "dawproject.export",
    "group": "dawproject",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:185",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -3940,10 +3945,13 @@
    "id": "dawproject.import",
    "group": "dawproject",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:199",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -3951,10 +3959,14 @@
    "id": "dawproject.read",
    "group": "dawproject",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui2.rs:46",
+    "rune/app/src/proj_ui2.rs:139",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4090,7 +4102,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/session.rs:805",
+    "rune/link/src/session.rs:806",
     "rune/link/src/store/mod.rs:523",
     "test:real_engine_ui_follows_live_state_on_a_representative_project"
    ],
@@ -4130,10 +4142,16 @@
    "id": "export.get_settings",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:150",
+    "rune/app/src/proj_ui3.rs:53",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4141,10 +4159,16 @@
    "id": "export.preset_add",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:19",
+    "rune/app/src/proj_run2.rs:22",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4158,7 +4182,9 @@
     "rune/app/src/export.rs:207",
     "rune/app/src/export.rs:210",
     "test:real_engine_render_export_workflow",
-    "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
    "generic_form": true
   },
@@ -4171,8 +4197,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/export.rs:196",
+    "rune/app/src/proj_ui.rs:150",
     "test:real_engine_render_export_workflow",
-    "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
    "generic_form": true
   },
@@ -4181,10 +4210,15 @@
    "id": "export.preset_remove",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:25",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4192,10 +4226,15 @@
    "id": "export.set_dither",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:28",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4203,10 +4242,15 @@
    "id": "export.set_loudness_report",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:34",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4214,10 +4258,15 @@
    "id": "export.set_src_quality",
    "group": "export",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:31",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -4413,10 +4462,14 @@
    "id": "interchange.aaf_convention",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui2.rs:40",
+    "rune/app/src/proj_ui2.rs:141",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4424,10 +4477,13 @@
    "id": "interchange.aaf_import",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:209",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4435,10 +4491,14 @@
    "id": "interchange.aaf_read",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui2.rs:49",
+    "rune/app/src/proj_ui2.rs:146",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4457,10 +4517,13 @@
    "id": "interchange.smf_export",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:188",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4468,10 +4531,13 @@
    "id": "interchange.smf_import",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:202",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -4479,10 +4545,14 @@
    "id": "interchange.smf_read",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui2.rs:52",
+    "rune/app/src/proj_ui2.rs:150",
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
    "generic_form": true
   },
   {
@@ -5122,7 +5192,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:1193",
+    "rune/app/src/zene.rs:1209",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -5347,7 +5417,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:899",
+    "rune/app/src/zene.rs:915",
     "rune/app/src/zene_telemetry.rs:84",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
@@ -7653,10 +7723,19 @@
    "id": "project.alternative_remove",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:127",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7664,10 +7743,19 @@
    "id": "project.alternative_save",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:123",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7675,10 +7763,20 @@
    "id": "project.alternative_switch",
    "group": "project",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_file.rs:174",
+    "rune/app/src/zene_journal.rs:280",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7686,10 +7784,20 @@
    "id": "project.alternatives",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:138",
+    "rune/app/src/proj_ui.rs:280",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7708,10 +7816,20 @@
    "id": "project.collect_media",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:162",
+    "rune/app/src/proj_run.rs:284",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7752,10 +7870,19 @@
    "id": "project.export_midi",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:182",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7767,10 +7894,15 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/session.rs:597",
-    "rune/link/src/session.rs:825",
+    "rune/link/src/session.rs:826",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7785,7 +7917,12 @@
     "rune/app/src/zene_recovery.rs:142",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7805,10 +7942,19 @@
    "id": "project.import",
    "group": "project",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:257",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7816,10 +7962,20 @@
    "id": "project.import_tracks",
    "group": "project",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:179",
+    "rune/app/src/proj_ui2.rs:43",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7838,10 +7994,20 @@
    "id": "project.media_cleanup",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:254",
+    "rune/app/src/proj_ui2.rs:35",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7849,10 +8015,20 @@
    "id": "project.media_usage",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui2.rs:26",
+    "rune/app/src/proj_ui2.rs:90",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7871,10 +8047,20 @@
    "id": "project.metadata",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:439",
+    "rune/app/src/proj_ui.rs:146",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7885,10 +8071,16 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_file.rs:266",
+    "rune/app/src/proj_ui2.rs:25",
+    "rune/app/src/proj_ui2.rs:62",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7900,10 +8092,16 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_file.rs:149",
+    "rune/app/src/zene_file.rs:156",
+    "rune/app/src/zene_file.rs:168",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7912,10 +8110,20 @@
    "id": "project.new_document",
    "group": "project",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:208",
+    "rune/app/src/zene_file.rs:169",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7926,11 +8134,16 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_file.rs:150",
-    "rune/app/src/zene_file.rs:152",
+    "rune/app/src/zene_file.rs:157",
+    "rune/app/src/zene_file.rs:159",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7951,18 +8164,40 @@
    "group": "project",
    "requires": [],
    "rune_use": "sends",
-   "status": "blocked",
-   "blocked_by": "the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:136",
+    "rune/app/src/proj_ui.rs:225",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
+   "generic_form": true
   },
   {
    "kind": "command",
    "id": "project.relink",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:148",
+    "rune/app/src/proj_run.rs:284",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -7984,11 +8219,16 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_file.rs:156",
-    "rune/app/src/zene_file.rs:159",
+    "rune/app/src/zene_file.rs:163",
+    "rune/app/src/zene_file.rs:166",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -7997,10 +8237,19 @@
    "id": "project.save_as_template",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:248",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -8008,10 +8257,19 @@
    "id": "project.save_version",
    "group": "project",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_file.rs:171",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -8019,10 +8277,20 @@
    "id": "project.set_undo_history",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:133",
+    "rune/app/src/proj_ui.rs:330",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -8034,10 +8302,15 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:446",
-    "rune/app/src/zene_arrange.rs:204",
+    "rune/app/src/proj_run.rs:135",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
    ],
    "generic_form": true
   },
@@ -8090,10 +8363,20 @@
    "id": "project.undo_history",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:146",
+    "rune/app/src/proj_ui.rs:328",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+    "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
+   ],
    "generic_form": true
   },
   {
@@ -8346,11 +8629,9 @@
    "id": "range.bounce",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine"
   },
   {
    "kind": "command",
@@ -8437,10 +8718,14 @@
    "id": "range.get",
    "group": "range",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:150",
+    "rune/app/src/proj_ui3.rs:89",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ],
    "generic_form": true
   },
   {
@@ -8782,10 +9067,13 @@
    "id": "reference.close",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:216",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8793,10 +9081,13 @@
    "id": "reference.copy_clips",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:222",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8804,10 +9095,13 @@
    "id": "reference.copy_devices",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:225",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8815,10 +9109,13 @@
    "id": "reference.copy_tracks",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:219",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8826,10 +9123,14 @@
    "id": "reference.get_state",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:149",
+    "rune/app/src/proj_ui2.rs:181",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8837,10 +9138,13 @@
    "id": "reference.open",
    "group": "reference",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:213",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8939,10 +9243,15 @@
    "id": "render.queue_add",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:56",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8961,10 +9270,15 @@
    "id": "render.queue_cancel",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:59",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8972,10 +9286,15 @@
    "id": "render.queue_clear",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:62",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -8983,10 +9302,16 @@
    "id": "render.queue_list",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:150",
+    "rune/app/src/proj_ui3.rs:70",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -9022,7 +9347,9 @@
     "rune/app/src/export.rs:244",
     "rune/link/src/export.rs:328",
     "test:real_engine_render_export_workflow",
-    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked"
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
    ],
    "generic_form": true
   },
@@ -9031,10 +9358,15 @@
    "id": "render.sections",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:49",
+    "test:real_engine_render_export_workflow",
+    "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -9042,21 +9374,23 @@
    "id": "render.stems",
    "group": "render",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   {
    "kind": "command",
    "id": "revisions.compare",
    "group": "revisions",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:142",
+    "rune/app/src/proj_ui.rs:272",
+    "test:real_engine_files_and_projects_complete",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
+   ],
    "generic_form": true
   },
   {
@@ -9064,10 +9398,14 @@
    "id": "revisions.list",
    "group": "revisions",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:140",
+    "rune/app/src/proj_ui.rs:252",
+    "test:real_engine_files_and_projects_complete",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
+   ],
    "generic_form": true
   },
   {
@@ -9075,10 +9413,13 @@
    "id": "revisions.restore",
    "group": "revisions",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run.rs:251",
+    "test:real_engine_files_and_projects_complete",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
+   ],
    "generic_form": true
   },
   {
@@ -9455,10 +9796,14 @@
    "id": "script.list",
    "group": "script",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:152",
+    "rune/app/src/proj_ui3.rs:153",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -9466,10 +9811,14 @@
    "id": "script.run",
    "group": "script",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:92",
+    "rune/app/src/proj_run2.rs:95",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -9477,10 +9826,14 @@
    "id": "script.set_memory_budget",
    "group": "script",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_run2.rs:101",
+    "rune/app/src/proj_run2.rs:102",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -10173,10 +10526,12 @@
    "id": "settings.get",
    "group": "settings",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:136",
+    "rune/app/src/proj_ui.rs:197"
+   ],
    "generic_form": true
   },
   {
@@ -10349,10 +10704,14 @@
    "id": "stem.get_state",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:151",
+    "rune/app/src/proj_ui3.rs:103",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -10360,43 +10719,44 @@
    "id": "stem.job_cancel",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
   },
   {
    "kind": "command",
    "id": "stem.job_result",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
   },
   {
    "kind": "command",
    "id": "stem.job_start",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_run2.rs:77"
+   ]
   },
   {
    "kind": "command",
    "id": "stem.job_status",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:151",
+    "rune/app/src/proj_ui3.rs:125",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -10404,21 +10764,23 @@
    "id": "stem.model_download",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed"
   },
   {
    "kind": "command",
    "id": "stem.model_get_state",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/proj_ui.rs:151",
+    "rune/app/src/proj_ui3.rs:114",
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
    "generic_form": true
   },
   {
@@ -10426,11 +10788,9 @@
    "id": "stem.tracks_create",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
-   "generic_form": true
+   "rune_use": "sends",
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
   },
   {
    "kind": "command",
@@ -11405,7 +11765,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:264",
+    "rune/app/src/main.rs:277",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -12872,9 +13232,13 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_ui.rs:196"
+   ],
+   "note": "File > New from Template... (the system file dialog) and the Start view's list of the .mpt files in the user template folder (<settings.get paths/workingdir>/templates: no engine command lists templates, so factory templates are reached through Browse)"
   },
   {
    "kind": "qt_workflow",
@@ -12886,8 +13250,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Built: File > Start Hub... (Ctrl+Shift+N) opens the Project panel's Start view: new empty project, the engine's document types, templates, recent projects, Open, and Learn's command palette (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete). Not built: Learn's keyboard-shortcuts page (W6's area) and the online manual (app.online_help answers `requires` a display in serve mode)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -12898,8 +13262,14 @@
    "groups": [
     "project"
    ],
-   "status": "blocked",
-   "blocked_by": "Open by typed path works (test:real_engine_shipped_projects_errors_crash_and_recovery); Recent Projects is empty in serve mode (engine gap, Q050-512 #4); no native file dialog (needs Rune's native-file-dialog feature and a lock-file change)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+   ],
+   "note": "Open by the system file dialog (Rune's native-file-dialog feature; Browse in the Open question) or a typed path; the engine's recent projects in the Open question and the Start view (project.recent lists them once another project has been open: measured on 0.4.0-alpha.8824)"
   },
   {
    "kind": "qt_workflow",
@@ -12910,9 +13280,14 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Save and Save As are built (test:real_engine_project_save_reopen_and_history); Save as v2 Container, Save as New Version and Save as default template are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_project_save_reopen_and_history"
+   ],
+   "note": "Save, Save As (with the versioned save's +/- version buttons and the system dialog), Save as v2 Container, Save as New Version and Save as Default Template (asks first; one engine undo step)"
   },
   {
    "kind": "qt_workflow",
@@ -12924,9 +13299,12 @@
     "project",
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "File > Import... (MIDI or Hydrogen; asks first because the engine records no undo step for an import) and tracks from another project (listed, ticked, imported: one step)"
   },
   {
    "kind": "qt_workflow",
@@ -12937,9 +13315,12 @@
    "groups": [
     "script"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "File > Run Script... (a Lua file by the system dialog), the shipped scripts, a typed line, an instruction budget and the memory budget (refused outside the engine's range before sending)"
   },
   {
    "kind": "qt_workflow",
@@ -12952,8 +13333,8 @@
     "export"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "Render/Export of song, loop or bars to WAV/FLAC/Ogg/MP3 with the engine's presets is built (test:real_engine_render_export_workflow); dither, SRC quality, loudness report, stems, sections and queues are not"
+   "note": "Built: Render/Export of song, loop or bars with the engine's presets (test:real_engine_render_export_workflow); W5 added dither, resampling quality and the loudness report, named sections as files and the background render queue (Project > Render; test:real_engine_files_and_projects_complete). Not built: per-render sample rate, bit depth and stereo mode outside presets, compression level, bit rate (no render.render argument carries them), channels (surround; the engine refuses it unless the master is surround) and the loop-repeat count",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -12964,9 +13345,8 @@
    "groups": [
     "render"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   {
    "kind": "qt_workflow",
@@ -12978,9 +13358,13 @@
     "project",
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews",
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing"
+   ],
+   "note": "File > Export MIDI... (Ctrl+M): the system file dialog, then project.export_midi; replacing a file asks first"
   },
   {
    "kind": "qt_workflow",
@@ -12991,9 +13375,12 @@
    "groups": [
     "dawproject"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "Export (the reply's losses shown), read back before importing (format, tracks, clips, losses), import (one undo step, undone on the real engine)"
   },
   {
    "kind": "qt_workflow",
@@ -13004,9 +13391,12 @@
    "groups": [
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "AAF read first (composition, tracks, clips, embedded and missing media, losses), then imported with an optional media folder; proven on the engine's own fixture tests/data/aaf/PR_WAV_Internal.aaf"
   },
   {
    "kind": "qt_workflow",
@@ -13017,9 +13407,13 @@
    "groups": [
     "export"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "applying the engine's render presets is built (test:a_render_preset_is_the_engines_and_a_named_undo_step); creating or managing them is not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+   ],
+   "note": "Presets applied in the render question (Q050-513); added (sample rate checked against the engine's window, bit depth and stereo mode from its schema) and removed in Project > Render, each one engine undo step"
   },
   {
    "kind": "qt_workflow",
@@ -14662,8 +15056,8 @@
     "export"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "Rune's render question has format, range, the engine's presets, destination and overwrite (test:real_engine_render_export_workflow); dither and resampling controls are not built"
+   "note": "Dither and resampling quality are built (Project > Render, File > Render Presets and Options; test:real_engine_files_and_projects_complete) beside the render question (format, range, presets, file; test:real_engine_render_export_workflow); the dialog's compression level, bit rate, per-render sample rate/bit depth outside presets and surround channels are not",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -14674,9 +15068,14 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj.rs:229"
+   ],
+   "note": "The Save As question's - Version / + Version buttons count like VersionedSaveDialog::changeFileNameVersion; Save as New Version is project.save_version"
   },
   {
    "kind": "qt_workflow",
@@ -14718,8 +15117,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "As file-start-hub: new, document types, templates, recent and the palette are built (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete); Learn's shortcuts page and online manual are not",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -14969,9 +15368,8 @@
    "title": "Project notes window",
    "source": "src/gui/ProjectNotes.cpp:52",
    "groups": [],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "no engine command reads or writes the project notes: project.open reports /song/projectnotes as unclaimed (kept, not modelled) and control.commands_list has none (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #3)"
   },
   {
    "kind": "qt_workflow",
@@ -15074,9 +15472,12 @@
    "groups": [
     "reference"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "Open a project beside this one (read only), browse its tracks, clips and devices, copy tracks (one step), clips and devices onto the selected track, close"
   },
   {
    "kind": "qt_workflow",
@@ -15087,9 +15488,8 @@
    "groups": [
     "stem"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no job can run: start, follow, write the stems and place them on tracks are built in Project > Stems and the engine's refusal is shown (test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   {
    "kind": "qt_workflow",

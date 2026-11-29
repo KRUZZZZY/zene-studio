@@ -55,6 +55,17 @@ pub enum FileOp {
     Recover,
     /// Delete the recovery copy on offer (the user chose to).
     DiscardRecovery,
+    /// W5: a new project from a template file (`project.new {template}`).
+    NewFrom(PathBuf),
+    /// W5: a new document of a type (`project.new_document`: production, mastering, live).
+    NewDocument(String),
+    /// W5: save as the next version of the file (`project.save_version`); that becomes the file.
+    SaveVersion,
+    /// W5: Save As the opt-in v2 container (`project.save {format: v2}`).
+    SaveV2(PathBuf),
+    /// W5: switch to an alternative of the project (`project.alternative_switch`, its own save
+    /// question first, so `save_current` is false).
+    Switch(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +181,11 @@ pub fn with_project_extension(p: PathBuf) -> PathBuf {
     }
 }
 
+/// A v2 container is written only to a path ending in exactly `.mmpz` (the engine refuses others).
+pub fn v2_path(p: PathBuf) -> PathBuf {
+    if p.extension().and_then(|e| e.to_str()) == Some("mmpz") { p } else { p.with_extension("mmpz") }
+}
+
 /// The folder a dialog starts in: the project's own, else the current directory.
 fn start_dir(info: Option<&FileInfo>) -> String {
     let d = info.and_then(|i| i.recovered_from.clone().or_else(|| i.file.clone())).and_then(|f| f.parent().map(Path::to_path_buf)).or_else(|| std::env::current_dir().ok());
@@ -185,7 +201,7 @@ impl App {
             return;
         }
         let info = info.unwrap_or_default();
-        if info.busy.is_some() && !matches!(c, Command::DialogCancel | Command::OpenProject | Command::SaveAs) {
+        if info.busy.is_some() && !matches!(c, Command::DialogCancel | Command::OpenProject | Command::SaveAs | Command::SaveAsV2) {
             self.status = format!("{} - wait for it to finish", info.busy.clone().unwrap_or_default());
             return;
         }
@@ -208,19 +224,25 @@ impl App {
                 _ => self.ask_save_as(&info, None),
             },
             Command::SaveAs => self.ask_save_as(&info, None),
+            Command::SaveAsV2 => {
+                self.ask_save_as(&info, None);
+                self.proj.save_v2 = true;
+            }
             Command::SaveAsPath(text) => {
                 let then = match self.file_dialog.as_ref().map(|d| &d.kind) {
                     Some(DialogKind::SaveAs { then }) => then.clone(),
                     _ => None,
                 };
-                match typed_path(&text).map(with_project_extension) {
+                let v2 = self.proj.save_v2;
+                match typed_path(&text).map(with_project_extension).map(|p| if v2 { v2_path(p) } else { p }) {
                     // Replacing another file is a destructive write: it names the file first.
                     Ok(p) if p.exists() && Some(&p) != info.file.as_ref() => {
                         self.file_dialog = Some(FileDialog::new(DialogKind::Overwrite { path: p, then }, ""));
                     }
                     Ok(p) => {
                         self.file_dialog = None;
-                        self.queue([Some(FileOp::SaveAs(p)), then].into_iter().flatten().collect());
+                        let op = if v2 { FileOp::SaveV2(p) } else { FileOp::SaveAs(p) };
+                        self.queue([Some(op), then].into_iter().flatten().collect());
                     }
                     Err(e) => self.dialog_problem(e),
                 }
@@ -269,7 +291,8 @@ impl App {
             DialogKind::SaveAs { .. } => self.run_file(Command::SaveAsPath(d.path.text.clone())),
             DialogKind::Overwrite { path, then } => {
                 self.file_dialog = None;
-                self.queue([Some(FileOp::SaveAs(path)), then].into_iter().flatten().collect());
+                let op = if self.proj.save_v2 { FileOp::SaveV2(path) } else { FileOp::SaveAs(path) };
+                self.queue([Some(op), then].into_iter().flatten().collect());
             }
             DialogKind::Unsaved { next } => {
                 self.file_dialog = None;
@@ -287,11 +310,26 @@ impl App {
     }
 
     fn ask_save_as(&mut self, info: &FileInfo, then: Option<FileOp>) {
+        self.proj.save_v2 = false;
         let suggestion = match info.recovered_from.as_ref().or(info.file.as_ref()) {
             Some(f) => f.display().to_string(),
             None => format!("{}untitled.mmpz", start_dir(Some(info))),
         };
         self.file_dialog = Some(FileDialog::new(DialogKind::SaveAs { then }, &suggestion));
+    }
+
+    /// W5: a File operation that replaces the project (asks about unsaved changes first).
+    pub fn file_replace(&mut self, op: FileOp) {
+        match self.engine.file_info() {
+            Some(info) if info.busy.is_none() => self.replace_with(&info, op),
+            Some(info) => self.status = format!("{} - wait for it to finish", info.busy.unwrap_or_default()),
+            None => self.status = NO_FILES.into(),
+        }
+    }
+
+    /// W5: a File operation queued as it is.
+    pub fn file_queue(&mut self, op: FileOp) {
+        self.queue(vec![op]);
     }
 
     /// `op` replaces the project: ask first when it has unsaved changes.

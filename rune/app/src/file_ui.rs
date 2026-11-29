@@ -1,8 +1,8 @@
 //! The File commands' questions, drawn as modal dialogs (Q050-512): Open (a path field the app can
 //! drive headless, with the engine's recent projects beside it), Save As, replacing an existing
-//! file, unsaved changes before New/Open, Revert, and a recovery copy on offer. Rune's native file
-//! dialog needs its `native-file-dialog` feature (a lock-file change); a typed path works on every
-//! platform and in every test, so the dialogs take one.
+//! file, unsaved changes before New/Open, Revert, and a recovery copy on offer. Open and Save As also
+//! offer the system file dialog ("Browse...", Rune's `native-file-dialog` feature, W5); the typed
+//! path stays: it works on every platform, from the keyboard and in every test.
 
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 
@@ -38,12 +38,18 @@ fn choice(t: &Theme, key: &str, name: &str, c: Command, primary: bool) -> El {
 
 fn op_words(op: &FileOp) -> String {
     match op {
-        FileOp::New => "starting a new project".into(),
+        FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => "starting a new project".into(),
+        FileOp::Switch(n) => format!("switching to the alternative {n}"),
         FileOp::Open(p) => format!("opening {}", p.display()),
         FileOp::Recover => "opening the recovery copy".into(),
         FileOp::Revert => "reverting".into(),
         _ => "continuing".into(),
     }
+}
+
+/// The system file dialog for the question's path field (it fills the field and answers).
+fn browse(t: &Theme) -> El {
+    choice(t, "file-browse", "Browse...", Command::Proj(crate::proj::ProjCmd::Browse("@file".into())), false)
 }
 
 pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
@@ -65,7 +71,7 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
     match &d.kind {
         DialogKind::Open => {
             body = say(body, "Type the project file's full path (.mmpz or .mmp) and press Enter. The engine opens it; nothing is opened by Rune itself.".into())
-                .child(field(t, d, "Project file path"));
+                .child(row().gap(8.0).center_y().child(field(t, d, "Project file path").grow(1.0)).child(browse(t)));
             let recent = s.engine.recent();
             if recent.is_empty() {
                 body = body.child(label("No recent projects: the engine lists none (it records none in serve mode).", T_SMALL, t.text_dim));
@@ -81,8 +87,12 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
         }
         DialogKind::SaveAs { then } => {
             let after = then.as_ref().map(|op| format!(" Then Zene goes on {}.", op_words(op))).unwrap_or_default();
-            body = say(body, format!("Type the file to save to. .mmpz is added when the name has no project extension; the file becomes this project's file.{after}"))
-                .child(field(t, d, "Save as path"));
+            let v2 = if s.proj.save_v2 { " It is written as the opt-in v2 container (the name must end in .mmpz)." } else { "" };
+            body = say(body, format!("Type the file to save to. .mmpz is added when the name has no project extension; the file becomes this project's file.{v2}{after}"))
+                .child(row().gap(8.0).center_y().child(field(t, d, "Save as path").grow(1.0))
+                    .child(choice(t, "file-version-down", "- Version", Command::Proj(crate::proj::ProjCmd::Version(false)), false))
+                    .child(choice(t, "file-version-up", "+ Version", Command::Proj(crate::proj::ProjCmd::Version(true)), false))
+                    .child(browse(t)));
             buttons = buttons.child(choice(t, "dialog-cancel", "Cancel", Command::DialogCancel, false)).child(choice(t, "dialog-ok", "Save", Command::DialogOk, true));
         }
         DialogKind::Overwrite { path, .. } => {

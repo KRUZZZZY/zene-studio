@@ -282,6 +282,11 @@ impl SurfaceLink {
     pub fn take_messages(&mut self) -> Vec<String> {
         std::mem::take(&mut self.messages)
     }
+    /// A run that changes the project is queued or running (W5: a Save waits for it, so a Save made
+    /// after a panel's edit includes the edit, as it does a store edit).
+    pub fn mutation_in_flight(&self) -> bool {
+        self.view.runs.iter().any(|r| r.mutating && !r.finished())
+    }
     /// Something is in flight: the catalogue, a read, or a run not answered yet.
     pub fn busy(&self) -> bool {
         self.catalog_req.is_some() || self.catalog_wanted || !self.queue.is_empty() || !self.running.is_empty() || self.reads.values().any(|r| r.in_flight.is_some() || r.wanted)

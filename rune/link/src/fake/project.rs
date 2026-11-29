@@ -100,6 +100,8 @@ pub struct FProject {
     pub arr: super::arrange::FArrange,
     /// W4: note properties, scale, key names, lanes, chords, grooves, tuning, the launcher (`tools.rs`).
     pub tools: super::tools::FTools,
+    /// W5: settings, metadata, alternatives, the reference project (`projects.rs`).
+    pub w5: super::projects::FW5,
     next: u64,
     next_ch: u64,
 }
@@ -118,7 +120,7 @@ impl FProject {
     /// A project of instrument tracks, each on a mixer channel of its own, and the master.
     pub fn with_tracks(names: &[String], tempo: i64) -> FProject {
         // The engine's default loop: the first bar, off.
-        let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, overlap: "trim".into(), ripple: "off".into(), library: super::library::default_library(), ..Default::default() };
+        let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, overlap: "trim".into(), ripple: "off".into(), library: super::library::default_library(), w5: super::projects::FW5::fresh(), ..Default::default() };
         p.arr.sig = (4, 4);
         p.channels.push(FChannel { id: "ch-0".into(), name: "Master".into(), master: true, volume: 1.0, pan: 0.0, muted: false, soloed: false });
         for n in names {
@@ -172,6 +174,7 @@ impl FProject {
             p.add_track(kinds.get(i).map_or("instrument", String::as_str), n);
         }
         p.opaque = v["opaque"].clone();
+        p.w5 = super::projects::FW5::from_json(&v["w5"]);
         if let Some(l) = v.get("loop") {
             p.loop_enabled = l["enabled"].as_bool().unwrap_or(false);
             p.loop_start = l["start_ticks"].as_i64().unwrap_or(0);
@@ -183,7 +186,7 @@ impl FProject {
 
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         let kinds: Vec<&str> = self.tracks.iter().map(|t| t.kind.as_str()).collect();
-        std::fs::write(path, json!({"tracks": self.track_names(), "kinds": kinds, "tempo": self.tempo, "loop": self.loop_json(), "opaque": self.opaque}).to_string())?;
+        std::fs::write(path, json!({"tracks": self.track_names(), "kinds": kinds, "tempo": self.tempo, "loop": self.loop_json(), "opaque": self.opaque, "w5": self.w5.to_json()}).to_string())?;
         self.file = Some(path.to_path_buf());
         self.modified = false;
         Ok(())
@@ -312,6 +315,12 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        // W5 first: `project.settings` holds the time signature W2 also sets (one storage, `arr.sig`).
+        if let Some(r) = super::projects_edit::edit(self, cmd, a) {
+            let r = r?;
+            self.modified = true;
+            return Ok(Some(r));
+        }
         if let Some(r) = super::arrange::edit(self, cmd, a) {
             let r = r?;
             if is_edit(cmd) && cmd != "arrangement.modes" {

@@ -4967,8 +4967,3786 @@
 "id": "tuner.set",
 "mutating": false,
 "requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The DAWproject version and convention this build implements, as data: the format's name and version (README.md: \"The format is version 1.0 and is stable\"; Project.xsd declares version=\"1.0\"), the container's two entry names and its text encoding, the time unit every time value is written in, LMMS' o",
+"group": "dawproject",
+"id": "dawproject.convention",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"container": {
+"type": "string"
+},
+"content_type_vocabulary": {
+"type": "string"
+},
+"format_name": {
+"type": "string"
+},
+"format_version": {
+"type": "string"
+},
+"major_version": {
+"type": "integer"
+},
+"metadata_entry": {
+"type": "string"
+},
+"minor_version": {
+"type": "integer"
+},
+"project_entry": {
+"type": "string"
+},
+"stated_losses": {
+"type": "string"
+},
+"text_encoding": {
+"type": "string"
+},
+"tick_rule": {
+"type": "string"
+},
+"ticks_per_quarter": {
+"type": "integer"
+},
+"time_unit": {
+"type": "string"
+},
+"zip_method": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"overwrite": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Write the session as a .dawproject container: a ZIP whose project.xml carries the tracks, their clips and notes, the tempo map and each track's mixer strip, in the published format's own vocabulary at version 1.0. The file is written with STORE entries so every ZIP reader opens it (import reads STOR",
+"group": "dawproject",
+"id": "dawproject.export",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"application_name": {
+"type": "string"
+},
+"application_version": {
+"type": "string"
+},
+"bytes": {
+"type": "integer"
+},
+"clip_count": {
+"type": "integer"
+},
+"format_version": {
+"type": "string"
+},
+"loss": {
+"type": "object"
+},
+"meter_point_count": {
+"type": "integer"
+},
+"mixer_channel_count": {
+"type": "integer"
+},
+"model_digest": {
+"type": "string"
+},
+"note_count": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"sha256": {
+"type": "string"
+},
+"split_map_events": {
+"type": "integer"
+},
+"tempo_point_count": {
+"type": "integer"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Apply a .dawproject container's model to the session: REPLACE the tracks, write the global tempo and time signature, replace the tempo map with the file's two automation timelines and set the mixer strips it carries. One command, one undo: the whole session captured before the import is put back thr",
+"group": "dawproject",
+"id": "dawproject.import",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip_count": {
+"type": "integer"
+},
+"deflated_entry_count": {
+"type": "integer"
+},
+"denominator": {
+"type": "integer"
+},
+"deviation_count": {
+"type": "integer"
+},
+"deviations": {
+"type": "array"
+},
+"entry_count": {
+"type": "integer"
+},
+"format_version": {
+"type": "string"
+},
+"loss": {
+"type": "object"
+},
+"map_active": {
+"type": "boolean"
+},
+"meter_point_count": {
+"type": "integer"
+},
+"mixer_channel_count": {
+"type": "integer"
+},
+"model_digest": {
+"type": "string"
+},
+"note_count": {
+"type": "integer"
+},
+"numerator": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"referenced_file_count": {
+"type": "integer"
+},
+"tempo": {
+"type": "number"
+},
+"tempo_point_count": {
+"type": "integer"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Read a .dawproject container's model WITHOUT touching the session: the format version the file declares, the application that wrote it, every track with its clips and notes, the tempo and time-signature timelines, the mixer strips, the entries the container carries that this module does not use, and",
+"group": "dawproject",
+"id": "dawproject.read",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"application_name": {
+"type": "string"
+},
+"application_version": {
+"type": "string"
+},
+"clip_count": {
+"type": "integer"
+},
+"deflated_entry_count": {
+"type": "integer"
+},
+"deviation_count": {
+"type": "integer"
+},
+"deviations": {
+"type": "array"
+},
+"entry_count": {
+"type": "integer"
+},
+"format_version": {
+"type": "string"
+},
+"has_metadata": {
+"type": "boolean"
+},
+"loss": {
+"type": "object"
+},
+"meter_point_count": {
+"type": "integer"
+},
+"mixer_channel_count": {
+"type": "integer"
+},
+"model": {
+"type": "object"
+},
+"model_digest": {
+"type": "string"
+},
+"note_count": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"referenced_file_count": {
+"type": "integer"
+},
+"split_map_events": {
+"type": "integer"
+},
+"tempo_point_count": {
+"type": "integer"
+},
+"title": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+},
+"unused_entries": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read the render settings that outlive one OutputSettings: whether the next export dithers, which sample-rate-conversion quality it resamples with, and whether it writes an EBU R128 loudness report beside its output. All three are OFF/DEFAULT unless something asked for otherwise - dither is off by de",
+"group": "export",
+"id": "export.get_settings",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"dither": {
+"type": "boolean"
+},
+"dither_mode": {
+"type": "string"
+},
+"dither_mode_choices": {
+"type": "array"
+},
+"loudness_report": {
+"type": "boolean"
+},
+"src_quality": {
+"type": "string"
+},
+"src_quality_choices": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bit_depth": {
+"enum": [
+"16",
+"24",
+"32"
+],
+"type": "string"
+},
+"channels": {
+"enum": [
+"stereo",
+"surround"
+],
+"type": "string"
+},
+"format": {
+"enum": [
+"wav",
+"flac",
+"ogg",
+"mp3"
+],
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"overwrite": {
+"type": "boolean"
+},
+"sample_rate": {
+"maximum": 192000,
+"minimum": 44100,
+"type": "integer"
+},
+"stereo_mode": {
+"enum": [
+"mono",
+"stereo",
+"jointstereo"
+],
+"type": "string"
+}
+},
+"required": [
+"name",
+"sample_rate",
+"bit_depth",
+"stereo_mode"
+],
+"type": "object"
+},
+"description": "Save a named render/export preset: the sample rate, the bit depth and the stereo mode a render is launched with. Writes ONE document in the store (renderpresets/<name>.zrp), outside the project, so the preset can be applied to another project and project.save/project.open cannot lose it. sample_rate",
+"group": "export",
+"id": "export.preset_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bit_depth": {
+"type": "string"
+},
+"bytes": {
+"type": "integer"
+},
+"channels": {
+"type": "string"
+},
+"dir": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+},
+"sample_rate": {
+"type": "integer"
+},
+"sha256": {
+"type": "string"
+},
+"stereo_mode": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Put the render path on a saved preset: the next render (render.render) is started with that preset's sample rate, bit depth and stereo mode. Passing no \"name\" - or an empty one - returns the render path to its OWN defaults (44100 Hz, 16-bit, joint stereo), which is what a render with no apply uses. ",
+"group": "export",
+"id": "export.preset_apply",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"applied_preset": {
+"type": [
+"string",
+"null"
+]
+},
+"bit_depth": {
+"type": "string"
+},
+"channels": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"previous": {
+"type": "object"
+},
+"previous_preset": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"stereo_mode": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Every saved render/export preset in the store and the settings the NEXT render will be started with. A preset is a name plus the three OutputSettings fields a render can be told - sample_rate, bit_depth, stereo_mode - and passing \"name\" returns one of them in full. The store lives OUTSIDE the projec",
+"group": "export",
+"id": "export.preset_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"applied_preset": {
+"type": [
+"string",
+"null"
+]
+},
+"count": {
+"type": "integer"
+},
+"dir": {
+"type": "string"
+},
+"presets": {
+"type": "array"
+},
+"settings": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Delete one render/export preset from the store. The document's bytes are captured before the removal, so one control.undo writes the preset back byte for byte. Removing a preset that is currently APPLIED leaves the render path on the settings it already has - the applied selection is a copy, and wha",
+"group": "export",
+"id": "export.preset_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bit_depth": {
+"type": "string"
+},
+"bytes": {
+"type": "integer"
+},
+"channels": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"dir": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"sample_rate": {
+"type": "number"
+},
+"sha256": {
+"type": "string"
+},
+"stereo_mode": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dither": {
+"type": "boolean"
+},
+"mode": {
+"enum": [
+"off",
+"tpdf",
+"noise_shaped"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Choose the dither the integer export formats get. Pass `mode` - 'off', 'tpdf' or 'noise_shaped' - or the original boolean `dither` (true = 'tpdf', false = 'off'); one of the two is required, and a contradictory pair is refused. TPDF is applied by the WAV encoder immediately before quantisation, at t",
+"group": "export",
+"id": "export.set_dither",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"dither": {
+"type": "boolean"
+},
+"dither_mode": {
+"type": "string"
+},
+"dither_mode_choices": {
+"type": "array"
+},
+"loudness_report": {
+"type": "boolean"
+},
+"previous": {
+"type": "boolean"
+},
+"previous_mode": {
+"type": "string"
+},
+"src_quality": {
+"type": "string"
+},
+"src_quality_choices": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+},
+"description": "Turn the render path's EBU R128 loudness report on or off for the NEXT render (feature row 24 of docs/FEATURE-LIST-0.3.0.md, \"LUFS / loudness metering\"). With it on, the render measures every block it writes with the engine's BS.1770-4 meter (the same LufsMeter `meter.get_state` and `meter.measure_f",
+"group": "export",
+"id": "export.set_loudness_report",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"dither": {
+"type": "boolean"
+},
+"dither_mode": {
+"type": "string"
+},
+"dither_mode_choices": {
+"type": "array"
+},
+"loudness_report": {
+"type": "boolean"
+},
+"previous": {
+"type": "boolean"
+},
+"src_quality": {
+"type": "string"
+},
+"src_quality_choices": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"src_quality": {
+"type": "string"
+}
+},
+"required": [
+"src_quality"
+],
+"type": "object"
+},
+"description": "Choose the sample-rate-conversion converter the render resampler uses: 'linear' (the default, and the converter this engine has always used), 'sinc_fastest', 'sinc_medium' or 'sinc_best' (libsamplerate's sinc converters, in increasing quality and cost). The choice reaches the resampler through Sampl",
+"group": "export",
+"id": "export.set_src_quality",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"dither": {
+"type": "boolean"
+},
+"dither_mode": {
+"type": "string"
+},
+"dither_mode_choices": {
+"type": "array"
+},
+"loudness_report": {
+"type": "boolean"
+},
+"previous": {
+"type": "string"
+},
+"src_quality": {
+"type": "string"
+},
+"src_quality_choices": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Whether this build imports AAF and how, as data: 'available' (false in a build configured without LibAAF), the library and its version, the formats read (AAF; OMF is NOT - LibAAF does not parse its Bento container), the time rule (edit units -> frames at the composition's sample rate -> ticks at the",
+"group": "interchange",
+"id": "interchange.aaf_convention",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"media_dir": {
+"type": "string"
+},
+"media_location": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"start_at_first_clip": {
+"type": "boolean"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Import an AAF file into the session: one new sample track per audio track (name, constant gain as the volume, constant pan, mute), one sample clip per clip whose media is there (position, length, sample-accurate source offset, clip gain, gain curve, fades; crossfades as the fade pair they are) and o",
+"group": "interchange",
+"id": "interchange.aaf_import",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"media_location": {
+"type": "string"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Read an AAF file's composition WITHOUT touching the session or the disk - the dry run of interchange.aaf_import: its audio tracks (name, gain, pan, mute) and clips (position, length and source offset in frames at the composition's sample rate, clip gain, gain curve, fades and their curves, mute), ma",
+"group": "interchange",
+"id": "interchange.aaf_read",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The tick/PPQ and time-signature convention this product's Standard MIDI File interchange uses, as data: the division it writes (ticks per quarter note), LMMS' own ticks per quarter note and the exact ratio between them, the unit the tempo meta event is expressed in, the byte layout of the time-signa",
+"group": "interchange",
+"id": "interchange.smf_convention",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"lmms_ticks_per_quarter": {
+"type": "integer"
+},
+"smf_ticks_per_lmms_tick": {
+"type": "integer"
+},
+"stated_limits": {
+"type": "string"
+},
+"tempo_unit": {
+"type": "string"
+},
+"tick_zero_rule": {
+"type": "string"
+},
+"ticks_per_quarter": {
+"type": "integer"
+},
+"time_signature_encoding": {
+"type": "string"
+},
+"track_shape": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"overwrite": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Write the tempo map as a Standard MIDI File another DAW can read: format 1, one conductor track carrying the tempo and time-signature events, at division 480 ticks per quarter note (LMMS' own 48 ticks per quarter mapped in exactly). The file always names the step in force at tick 0, so a map whose f",
+"group": "interchange",
+"id": "interchange.smf_export",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"bytes": {
+"type": "integer"
+},
+"event_count": {
+"type": "integer"
+},
+"first_tick": {
+"type": "integer"
+},
+"format": {
+"type": "integer"
+},
+"global_tempo": {
+"type": "integer"
+},
+"global_timesig": {
+"type": "string"
+},
+"last_tick": {
+"type": "integer"
+},
+"lmms_ticks_per_quarter": {
+"type": "integer"
+},
+"meter_events": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"seed_events": {
+"type": "integer"
+},
+"sha256": {
+"type": "string"
+},
+"smf_ticks_per_lmms_tick": {
+"type": "integer"
+},
+"tempo_events": {
+"type": "integer"
+},
+"ticks_per_quarter": {
+"type": "integer"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Replace the tempo map with the conductor events of a Standard MIDI File: every track's tempo and time-signature meta events, merged by tick, in LMMS' own tick domain at the file's own division. The imported map is ACTIVE - a conductor track IS a tempo map, so a map switched off would import tempo ch",
+"group": "interchange",
+"id": "interchange.smf_import",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"active": {
+"type": "boolean"
+},
+"event_count": {
+"type": "integer"
+},
+"events": {
+"type": "array"
+},
+"first_tick": {
+"type": "integer"
+},
+"last_tick": {
+"type": "integer"
+},
+"meter_events": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"rounded_events": {
+"type": "integer"
+},
+"tempo_events": {
+"type": "integer"
+},
+"ticks_per_quarter": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Read a Standard MIDI File's conductor events back and report them in LMMS' own tick domain, WITHOUT touching the session: every track's tempo and time-signature meta events, merged by tick (the first the file names at a tick wins, per half), with the file's own division, how many events had to be ro",
+"group": "interchange",
+"id": "interchange.smf_read",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"capacity_events": {
+"type": "integer"
+},
+"event_count": {
+"type": "integer"
+},
+"events": {
+"type": "array"
+},
+"first_tick": {
+"type": "integer"
+},
+"format": {
+"type": "integer"
+},
+"importability_error": {
+"type": "string"
+},
+"importable": {
+"type": "boolean"
+},
+"last_tick": {
+"type": "integer"
+},
+"lmms_ticks_per_quarter": {
+"type": "integer"
+},
+"meter_events": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"rounded_events": {
+"type": "integer"
+},
+"smf_ticks_per_lmms_tick": {
+"type": "integer"
+},
+"superseded_events": {
+"type": "integer"
+},
+"tempo_events": {
+"type": "integer"
+},
+"tempo_unit": {
+"type": "string"
+},
+"ticks_per_quarter": {
+"type": "integer"
+},
+"time_signature_encoding": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Take alternative 'name' off the list (its file stays on disk). One undo step. Refused for the alternative the session is: switch away from it first.",
+"group": "project",
+"id": "project.alternative_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Keep the session as it is now as alternative 'name' of this project: written to <project>-alternatives/<name>.mmp beside the main file and listed in the project (the project must have been saved). Saving under an existing name replaces that alternative's file. One undo step takes it off the list (th",
+"group": "project",
+"id": "project.alternative_save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"save_current": {
+"type": "boolean"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Switch to alternative 'name' ('main' for the main file): the session is saved to its own file first (unless 'save_current' is false), then the other is opened - as project.open, so this is not undoable; switch back instead. The list of alternatives is carried across.",
+"group": "project",
+"id": "project.alternative_switch",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The project's alternatives (name, file, whether it exists) and which one the session is ('main' for the main file).",
+"group": "project",
+"id": "project.alternatives",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"a": {
+"type": "string"
+},
+"b": {
+"type": "string"
+},
+"mix_only": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"a",
+"b"
+],
+"type": "object"
+},
+"description": "Render two project files (through the built binary, as child processes) and report which bars of which track differ, with the RMS and peak difference per run of bars. This is the audible answer to `diff`: it names a bar and a track, not a note. Long-running: it renders both projects, track by track.",
+"group": "project",
+"id": "project.audible_diff",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"differ": {
+"type": "boolean"
+},
+"exit_code": {
+"type": "integer"
+},
+"report": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dir": {
+"type": "string"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [
+"project"
+],
+"type": "object"
+},
+"description": "Make a project portable: copy every file the project file references from outside its own folder into `dir` (default \"media\") beside it, and point each reference at its copy as a project-relative `local:` path, so the folder can be moved or shared whole. A copy whose content matches a file already t",
+"group": "project",
+"id": "project.collect_media",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"copied": {
+"type": "array"
+},
+"dir": {
+"type": "string"
+},
+"failed": {
+"type": "array"
+},
+"missing": {
+"type": "integer"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+}
+},
+"required": [
+"file"
+],
+"type": "object"
+},
+"description": "Re-present the musical conflicts a project file carries: the marker comments the mmpz-git merge driver left behind, read back without re-running the merge. Each conflict names the track, the pattern, the note and the bar, and what each side did. Reads one file and writes nothing; conflict_count 0 me",
+"group": "project",
+"id": "project.conflicts",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"conflict_count": {
+"type": "integer"
+},
+"report": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"tracks"
+],
+"type": "object"
+},
+"description": "Copy 'tracks' (trk-<n> ids) - device, effects, clips and automation - to the system clipboard, for project.paste_tracks in another open project (another instance) or in this one. Writes the clipboard, not the project.",
+"group": "project",
+"id": "project.copy_tracks",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"a": {
+"type": "string"
+},
+"b": {
+"type": "string"
+}
+},
+"required": [
+"a",
+"b"
+],
+"type": "object"
+},
+"description": "Semantic, XML-aware diff of two LMMS project files: which elements were added, removed, changed or moved, named by their musical path. Reads both files and writes nothing. This is the diff the repository configures for .mmpz, so `git diff` and this verb show the same operation list.",
+"group": "project",
+"id": "project.diff",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"added": {
+"type": "integer"
+},
+"changed": {
+"type": "integer"
+},
+"exit_code": {
+"type": "integer"
+},
+"moved": {
+"type": "integer"
+},
+"operations": {
+"type": "array"
+},
+"removed": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Write the session's notes as a Standard MIDI File (the midiexport filter, 480 ppq: track 0 is the tempo-map conductor track - the same events as interchange.smf_export - then one track per instrument with its name, program change, MIDI channel and notes). File > Export MIDI dispatches this after its",
+"group": "project",
+"id": "project.export_midi",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Project file, modified flag, tempo and track count.",
+"group": "project",
+"id": "project.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"missing_device_count": {
+"type": "integer"
+},
+"missing_devices": {
+"type": "array"
+},
+"modified": {
+"type": "boolean"
+},
+"playing": {
+"type": "boolean"
+},
+"revisions": {
+"type": "object"
+},
+"tempo": {
+"type": "integer"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dir": {
+"type": "string"
+}
+},
+"required": [
+"dir"
+],
+"type": "object"
+},
+"description": "Write a folder ('dir', absolute) someone else can open: a copy of the session, every file it uses copied into media/ beside it (the copy names them), and HANDOFF.json - application version, tempo, time signature, length, the devices to install first, the media and any that could not be found. The se",
+"group": "project",
+"id": "project.handoff",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"project": {
+"type": "string"
+}
+},
+"required": [
+"project"
+],
+"type": "object"
+},
+"description": "The same reference list as project.missing_assets, plus a sha256 and a size per reference that is on disk - the identity of the media, so 'the same sample, moved' is distinguishable from 'a different sample with the same name' before anything is rewritten. Also returns one digest over the whole refe",
+"group": "project",
+"id": "project.hash_assets",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"digest": {
+"type": "string"
+},
+"embedded_count": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"hashed_count": {
+"type": "integer"
+},
+"missing_count": {
+"type": "integer"
+},
+"present_count": {
+"type": "number"
+},
+"reference_count": {
+"type": "integer"
+},
+"references": {
+"type": "array"
+},
+"unhashed_present": {
+"type": "integer"
+},
+"unresolved_count": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Import a foreign file INTO the session through the import filters this build carries (a Standard MIDI File's notes, a Hydrogen song): the tracks it yields are added beside the existing ones. File > Import dispatches this. Refused, typed, when no filter takes the file - with no dialog, unlike the men",
+"group": "project",
+"id": "project.import",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks_added": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"list": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Tracks from another project ('path', a .mmp or .mmpz): with 'list' it answers that project's song tracks (index, name, type); otherwise it copies the ones in 'tracks' (indices; every one when left out) into this project - device, effects, clips and automation - each keeping its mixer channel: the ch",
+"group": "project",
+"id": "project.import_tracks",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The tracks and clips locked against editing.",
+"group": "project",
+"id": "project.locks",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"confirm": {
+"type": "boolean"
+},
+"dir": {
+"type": "string"
+},
+"dry_run": {
+"type": "boolean"
+},
+"paths": {
+"type": "array"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [
+"project",
+"paths"
+],
+"type": "object"
+},
+"description": "Remove selected files from a project's managed media folder, but only the ones that are STILL unused: called with the paths a project.media_usage preview listed, it rescans the project document and refuses every file a reference now names, every missing or external path, and every symbolic link. 'di",
+"group": "project",
+"id": "project.media_cleanup",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cleanup_candidates_before": {
+"type": "integer"
+},
+"dry_run": {
+"type": "boolean"
+},
+"file": {
+"type": "string"
+},
+"media_dir": {
+"type": "string"
+},
+"refused": {
+"type": "array"
+},
+"removed": {
+"type": "array"
+},
+"unused_after": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dir": {
+"type": "string"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [
+"project"
+],
+"type": "object"
+},
+"description": "The Project Media inventory of a saved project file: one row per file the project references, with a usage count that adds every clip and every supported instrument reference (repeated references to the same file add up), and one row for each file in the project's managed 'media' folder that nothing",
+"group": "project",
+"id": "project.media_usage",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"external_count": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"file_count": {
+"type": "integer"
+},
+"files": {
+"type": "array"
+},
+"format": {
+"type": "string"
+},
+"media_dir": {
+"type": "string"
+},
+"media_dir_contained": {
+"type": "boolean"
+},
+"media_dir_exists": {
+"type": "boolean"
+},
+"missing_count": {
+"type": "integer"
+},
+"reference_count": {
+"type": "integer"
+},
+"unresolved_count": {
+"type": "integer"
+},
+"unused": {
+"type": "array"
+},
+"unused_count": {
+"type": "integer"
+},
+"usage_total": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"base": {
+"type": "string"
+},
+"ours": {
+"type": "string"
+},
+"report": {
+"type": "string"
+},
+"theirs": {
+"type": "string"
+}
+},
+"required": [
+"base",
+"ours",
+"theirs"
+],
+"type": "object"
+},
+"description": "Three-way (base, ours, theirs) merge of LMMS project files through the mmpz-git merge driver. Operates on FILES, not the running session: the merged document is written to the 'ours' path (which is what git expects of a merge driver). 'conflicts' is 0 for a clean merge and the number of musical conf",
+"group": "project",
+"id": "project.merge",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"conflicts": {
+"type": "integer"
+},
+"exit_code": {
+"type": "integer"
+},
+"merged_file": {
+"type": "string"
+},
+"report": {
+"type": "string"
+},
+"report_path": {
+"type": "string"
+},
+"sidecar": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"album": {
+"type": "string"
+},
+"artist": {
+"type": "string"
+},
+"comment": {
+"type": "string"
+},
+"composer": {
+"type": "string"
+},
+"copyright": {
+"type": "string"
+},
+"genre": {
+"type": "string"
+},
+"title": {
+"type": "string"
+},
+"year": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The project's metadata: 'title', 'artist', 'album', 'genre', 'year', 'composer', 'copyright' and 'comment' (text; an empty one clears the field). A field left out keeps its value; with no arguments it reports them. Saved with the project; one undo step.",
+"group": "project",
+"id": "project.metadata",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"project": {
+"type": "string"
+}
+},
+"required": [
+"project"
+],
+"type": "object"
+},
+"description": "Every file a project file references - sample clips, AudioFileProcessor and SF2 instruments, session-view audio slots - and which of those references have nothing on disk at them. Reads the project FILE, so it needs no session and answers for a project that cannot be loaded; nothing is written. The ",
+"group": "project",
+"id": "project.missing_assets",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"digest": {
+"type": "string"
+},
+"embedded_count": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"missing": {
+"type": "array"
+},
+"missing_count": {
+"type": "integer"
+},
+"present_count": {
+"type": "integer"
+},
+"reference_count": {
+"type": "integer"
+},
+"referenced_elements": {
+"type": "array"
+},
+"references": {
+"type": "array"
+},
+"unresolved_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"template": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Replace the session with a new project: the user's default template (or the factory one), or `template` - an absolute path to an .mpt - when given. File > New and the toolbar's new-project buttons dispatch this. The previous session is gone (unsaved edits included), exactly as project.open replaces ",
+"group": "project",
+"id": "project.new",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"template": {
+"type": "string"
+},
+"track_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"type": {
+"enum": [
+"production",
+"mastering",
+"live"
+],
+"type": "string"
+}
+},
+"required": [
+"type"
+],
+"type": "object"
+},
+"description": "Replace the session with a new document of 'type' (production, mastering or live), from that type's template: the user's own <template dir>/<type>.mpt when there is one; otherwise production is the default template (as project.new), mastering a 'Mix' and a muted 'Reference' sample track with EQ, mul",
+"group": "project",
+"id": "project.new_document",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Paste the tracks project.copy_tracks put on the clipboard into this project, each keeping its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, volume, pan and hardware routing (direct out, cue sends, insert send and return); 'crea",
+"group": "project",
+"id": "project.paste_tracks",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The recently opened projects other than the session's own file, most recent first (index, path, name, whether it still exists) - what project.switch picks from.",
+"group": "project",
+"id": "project.recent",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dry_run": {
+"type": "boolean"
+},
+"expect_sha256": {
+"type": "string"
+},
+"from": {
+"type": "string"
+},
+"project": {
+"type": "string"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [
+"project",
+"from",
+"to"
+],
+"type": "object"
+},
+"description": "Point the references of a project file whose value is 'from' - as stored, or resolved to a path - at the file 'to', so the project finds its media again. 'from' is a value project.missing_assets reported; pass 'expect_sha256' to refuse unless the file really is that media (the hash project.hash_asse",
+"group": "project",
+"id": "project.relink",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"after": {
+"type": "array"
+},
+"before": {
+"type": "array"
+},
+"bytes": {
+"type": "integer"
+},
+"dry_run": {
+"type": "boolean"
+},
+"file": {
+"type": "string"
+},
+"replaced": {
+"type": "integer"
+},
+"sha256": {
+"type": "string"
+},
+"stored_value": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"revision": {
+"maximum": 2,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"revision"
+],
+"type": "object"
+},
+"description": "Restore a retained revision of a project file OVER the live file (policy 'keep-3': revision 0 is the revision the last save replaced). The live file is rotated in first, so the restore is itself recoverable. The session in memory is NOT reloaded: call project.open afterwards to work on the restored ",
+"group": "project",
+"id": "project.restore_revision",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"restored": {
+"type": "boolean"
+},
+"revision": {
+"type": "integer"
+},
+"revisions": {
+"type": "object"
+},
+"sha256": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Write the session as the user's DEFAULT TEMPLATE (<user template dir>/default.mpt) - what every later project.new starts from. File > Save as default template dispatches this after asking before an overwrite. The session itself is unchanged; an existing default template is REPLACED (`replaced` says ",
+"group": "project",
+"id": "project.save_as_template",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Save the session as the NEXT VERSION of its file - <name>-01.mmp, -02, ... the first free one - and make that the project's file; the previous version stays on disk untouched. File > Save as New Version dispatches this. Refused while the session has no file yet (save it once with project.save first)",
+"group": "project",
+"id": "project.save_version",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+},
+"previous_file": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"setting": {
+"type": "string"
+}
+},
+"required": [
+"setting"
+],
+"type": "object"
+},
+"description": "Choose whether THIS project saves its undo history with it (WF-033): 'on' or 'off' overrides the global default (setting undohistory/persist, off unless changed), 'default' follows it. Saved with the project. The newest undo steps (undohistory/steps, 20) are written by project.save and the interface",
+"group": "project",
+"id": "project.set_undo_history",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cap_bytes": {
+"type": "number"
+},
+"default_enabled": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"last_load": {
+"type": "object"
+},
+"last_save": {
+"type": "object"
+},
+"max_steps": {
+"type": "integer"
+},
+"oversize": {
+"type": "boolean"
+},
+"previous_setting": {
+"type": "string"
+},
+"saveable_bytes": {
+"type": "number"
+},
+"saveable_steps": {
+"type": "integer"
+},
+"setting": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"denominator": {
+"maximum": 32,
+"minimum": 1,
+"type": "integer"
+},
+"document_type": {
+"enum": [
+"production",
+"mastering",
+"live"
+],
+"type": "string"
+},
+"master_pitch": {
+"maximum": 12,
+"minimum": -12,
+"type": "integer"
+},
+"master_volume": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"numerator": {
+"maximum": 32,
+"minimum": 1,
+"type": "integer"
+},
+"pan_law": {
+"enum": [
+"balance",
+"constant_power",
+"compromise",
+"linear"
+],
+"type": "string"
+},
+"tempo": {
+"maximum": 999,
+"minimum": 10,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The project's settings in one place - what the Project Settings dialog shows: 'tempo' (BPM), 'numerator' / 'denominator' (the time signature), 'master_volume' (0..200 %), 'master_pitch' (-12..12 semitones), 'pan_law' (as mixer.options takes it) and 'document_type' (production, mastering or live - th",
+"group": "project",
+"id": "project.settings",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"at": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Place another project ('path', a .mmp or .mmpz) in this one: it is rendered (the CLI render, waiting for it) and its audio put on a new track at 'at' (ticks, 0 when left out), linked to the file so it can be rendered again (project.subproject_refresh); edit it by opening its file. A project that con",
+"group": "project",
+"id": "project.subproject_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Render subproject 'track' again from its file into a new audio file and point the track's clips at it. One undo step points them back.",
+"group": "project",
+"id": "project.subproject_refresh",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "This project's subprojects: each track, its project file, the audio it plays, when that was rendered and whether the file changed since ('stale').",
+"group": "project",
+"id": "project.subprojects",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"maximum": 100,
+"minimum": 0,
+"type": "integer"
+},
+"keep_as_reference": {
+"type": "boolean"
+},
+"path": {
+"type": "string"
+},
+"save_current": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Switch to another project: 'path', or 'index' into project.recent (0, the default, is the most recent other one - so repeating it toggles between two projects). The session is saved first when it changed (unless 'save_current' is false; an untitled session with changes is refused rather than lost). ",
+"group": "project",
+"id": "project.switch",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Whether this project saves its undo history with it (WF-033): the project's own setting (on / off / default), the global default and caps (settings undohistory/persist, undohistory/steps, undohistory/capmb), what a save would keep NOW (saveable_steps, saveable_bytes, oversize), and what the last sav",
+"group": "project",
+"id": "project.undo_history",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cap_bytes": {
+"type": "number"
+},
+"default_enabled": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"last_load": {
+"type": "object"
+},
+"last_save": {
+"type": "object"
+},
+"max_steps": {
+"type": "integer"
+},
+"oversize": {
+"type": "boolean"
+},
+"previous_setting": {
+"type": "string"
+},
+"saveable_bytes": {
+"type": "number"
+},
+"saveable_steps": {
+"type": "integer"
+},
+"setting": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Close the reference project.",
+"group": "reference",
+"id": "reference.close",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clips": {
+"type": "array"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"to": {
+"type": "string"
+},
+"track": {
+"maximum": 100000,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"to"
+],
+"type": "object"
+},
+"description": "Copy clips of the reference's track 'track' (index) - 'clips' (indices; every one when left out) - onto this project's track 'to' (trk-<n>): note clips onto an instrument track, audio clips onto a sample track. They keep their positions, or with 'position' (ticks) the first lands there and the rest ",
+"group": "reference",
+"id": "reference.copy_clips",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"maximum": 100000,
+"minimum": 0,
+"type": "integer"
+},
+"devices": {
+"type": "array"
+},
+"to": {
+"type": "string"
+},
+"track": {
+"maximum": 100000,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"to"
+],
+"type": "object"
+},
+"description": "Copy devices - 'devices' (indices; every one when left out) of the reference's track 'track' or mixer channel 'channel' (indices; exactly one of the two, naming the source) - onto the end of the chain of 'to' (trk-<n> or ch-<n>) in this project, with their settings. The chain is rebuilt from its doc",
+"group": "reference",
+"id": "reference.copy_devices",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Copy the reference's 'tracks' (indices; every one when left out) into this project - device, effects, clips and automation - as project.import_tracks does: each keeps its mixer channel (by name, a new one made when this project has none) and gets ids of its own. One undo step removes them.",
+"group": "reference",
+"id": "reference.copy_tracks",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The reference project: its file (and 'stale' when the file changed since it was parsed), its tracks - index, name, type, instrument, clips (index, kind, name, position, length) and devices (index, plugin) - and its mixer channels with their devices.",
+"group": "reference",
+"id": "reference.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Open another project file ('path', .mmp / .mmpz) as the reference, beside the session: parsed, browsable, copied from - several projects at once without a second engine. Answers what reference.get_state does. The reference is read-only interface state: never played, never saved with a project, and i",
+"group": "reference",
+"id": "reference.open",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"a": {
+"type": "string"
+},
+"b": {
+"type": "string"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [
+"a"
+],
+"type": "object"
+},
+"description": "Compare two revisions of a project, or one revision against the file as it is on disk now (the id 'live', which only this command accepts - revisions.list does not report the working file as a revision). The result reports each side's id, source, timestamp, size and sha256, whether the two are byte-",
+"group": "revisions",
+"id": "revisions.compare",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"a": {
+"type": "object"
+},
+"b": {
+"type": "object"
+},
+"comparison": {
+"type": "object"
+},
+"file": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"include_git": {
+"type": "boolean"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The project's revision timeline: every revision this machine still holds, newest first, each with the SOURCE it came from ('rotation' - the keep-3 revision set project.save rotates, '<file>.rev0..rev2'; 'backup' - the '<file>.bak' a save from the interface writes; 'autosave' - the periodic recover.m",
+"group": "revisions",
+"id": "revisions.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"git": {
+"type": "object"
+},
+"revisions": {
+"type": "array"
+},
+"sources": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"id": {
+"type": "string"
+},
+"project": {
+"type": "string"
+}
+},
+"required": [
+"id"
+],
+"type": "object"
+},
+"description": "Restore one revision of the project OVER the file on disk, by the `id` revisions.list reports (rev0..rev2, 'backup', 'autosave', 'autosave_prev' or 'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, so the restore is itself recoverable - control.undo puts the ",
+"group": "revisions",
+"id": "revisions.restore",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"recovered_by": {
+"type": "string"
+},
+"restored": {
+"type": "boolean"
+},
+"revisions": {
+"type": "object"
+},
+"sha256": {
+"type": "string"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The Lua scripts this build ships (data/scripts, resolved through the app's own 'data:' search path) with their sizes and hashes. Reads the filesystem, so it answers before the engine is up.",
+"group": "script",
+"id": "script.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"candidates": {
+"type": "array"
+},
+"count": {
+"type": "integer"
+},
+"dir": {
+"type": "string"
+},
+"scripts": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"budget": {
+"maximum": 2147483647,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Run a Lua script (docs/specs/SPEC-lua-api-v0.md) in this running instance - the same ScriptEngine the run-and-exit `--run-script` CLI flag drives, on its own worker thread with the engine apply side pumped on the UI thread. Returns the Lua log lines, or a typed error carrying them. 'budget' override",
+"group": "script",
+"id": "script.run",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"budget_overridden": {
+"type": "boolean"
+},
+"changed_project": {
+"type": "boolean"
+},
+"checkpoint": {
+"type": "object"
+},
+"instruction_budget": {
+"type": "integer"
+},
+"log": {
+"type": "array"
+},
+"log_lines": {
+"type": "integer"
+},
+"memory_budget": {
+"type": "integer"
+},
+"memory_live_bytes": {
+"type": "integer"
+},
+"memory_peak_bytes": {
+"type": "integer"
+},
+"memory_refusals": {
+"type": "integer"
+},
+"path": {
+"type": "string"
+},
+"ran": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"maximum": 1073741824,
+"minimum": 524288,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Set the block of memory a script run may hold, in bytes (CODE-6): the budget beside the instruction budget. The Lua state is opened with an allocator that refuses any allocation past this cap, so a runaway script fails with 'memory budget exceeded' and its run is aborted - it cannot grow until the m",
+"group": "script",
+"id": "script.set_memory_budget",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"max_memory_budget": {
+"type": "integer"
+},
+"memory_budget": {
+"type": "integer"
+},
+"min_memory_budget": {
+"type": "integer"
+},
+"previous_memory_budget": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {},
+"description": "The offline stem-separation engine's own facts: the inference backend this build drives (`onnxruntime-cpp` when the ONNX Runtime SDK was found at configure time, otherwise `external-process (python onnxruntime)`), whether it can run right now (`available`, with the reason in `error` when it cannot -",
+"group": "stem",
+"id": "stem.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"available": {
+"type": "boolean"
+},
+"backend": {
+"type": "string"
+},
+"default_quality": {
+"type": "string"
+},
+"error": {
+"type": "string"
+},
+"fetch_on_first_use": {
+"type": "boolean"
+},
+"jobs": {
+"type": "object"
+},
+"lookahead_seconds": {
+"type": "number"
+},
+"model_bytes": {
+"type": "number"
+},
+"model_dir": {
+"type": "string"
+},
+"model_path": {
+"type": "string"
+},
+"model_present": {
+"type": "boolean"
+},
+"qualities": {
+"type": "array"
+},
+"realtime": {
+"type": "boolean"
+},
+"realtime_reason": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"segment_frames": {
+"type": "integer"
+},
+"stem_order": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"job_id"
+],
+"type": "object"
+},
+"description": "Ask the worker to stop an outstanding separation job and report its state after the request. Cancellation is cooperative and observed between inference segments, so a running job answers `cancel_requested` first and settles as `cancelled` (poll `stem.job_status`); a job still queued is cancelled imm",
+"group": "stem",
+"id": "stem.job_cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"backend": {
+"type": "string"
+},
+"download_progress": {
+"type": "number"
+},
+"error": {
+"type": "string"
+},
+"fetching_model": {
+"type": "boolean"
+},
+"frames": {
+"type": "integer"
+},
+"hop_frames": {
+"type": "integer"
+},
+"inference_quality": {
+"type": "string"
+},
+"job_id": {
+"type": "integer"
+},
+"overlap": {
+"type": "number"
+},
+"progress": {
+"type": "number"
+},
+"quality": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"seconds": {
+"type": "number"
+},
+"segment_frames": {
+"type": "integer"
+},
+"since_submit_seconds": {
+"type": "number"
+},
+"source": {
+"type": "string"
+},
+"state": {
+"enum": [
+"queued",
+"running",
+"cancel_requested",
+"completed",
+"cancelled",
+"failed"
+],
+"type": "string"
+},
+"task": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"wav"
+],
+"type": "string"
+},
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+},
+"out": {
+"type": "string"
+}
+},
+"required": [
+"job_id",
+"out"
+],
+"type": "object"
+},
+"description": "Write the four stems of a COMPLETED job into an absolute directory as `<stem>.wav` (drums, bass, other, vocals - the model contract's fixed order), float32 RIFF/WAVE, and report each file's name, frames, seconds, bytes and sha256. Refuses a job that is not completed, naming its state (a failed job's",
+"group": "stem",
+"id": "stem.job_result",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"directory": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"job_id": {
+"type": "integer"
+},
+"sample_format": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"source": {
+"type": "string"
+},
+"stems": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"quality": {
+"enum": [
+"fast",
+"standard",
+"high"
+],
+"type": "string"
+},
+"segment_frames": {
+"maximum": 26460000,
+"minimum": 1,
+"type": "integer"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [
+"source"
+],
+"type": "object"
+},
+"description": "Queue one offline 4-stem separation of an absolute audio FILE (drums, bass, other, vocals) and return its job id immediately - the engine runs on its own worker thread, which also decodes and resamples the source, so the control surface keeps answering while the job runs; app.tasks lists it as 'task",
+"group": "stem",
+"id": "stem.job_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"backend": {
+"type": "string"
+},
+"download_progress": {
+"type": "number"
+},
+"error": {
+"type": "string"
+},
+"fetching_model": {
+"type": "boolean"
+},
+"frames": {
+"type": "integer"
+},
+"hop_frames": {
+"type": "integer"
+},
+"inference_quality": {
+"type": "string"
+},
+"job_id": {
+"type": "integer"
+},
+"overlap": {
+"type": "number"
+},
+"progress": {
+"type": "number"
+},
+"quality": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"seconds": {
+"type": "number"
+},
+"segment_frames": {
+"type": "integer"
+},
+"since_submit_seconds": {
+"type": "number"
+},
+"source": {
+"type": "string"
+},
+"state": {
+"enum": [
+"queued",
+"running",
+"cancel_requested",
+"completed",
+"cancelled",
+"failed"
+],
+"type": "string"
+},
+"task": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "One separator job by `job_id`, or every job this instance has run when `job_id` is omitted: each job's `state` (queued, running, cancel_requested, completed, cancelled, failed), `progress` (0..1), `fetching_model` and `download_progress` (0..1) while a first job fetches the model, its source, frame ",
+"group": "stem",
+"id": "stem.job_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"jobs": {
+"type": "array"
+},
+"running": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dest_dir": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"sha256": {
+"type": "string"
+},
+"size_bytes": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+},
+"url": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Fetch a model file into the store (default directory, or `dest_dir`), HTTPS only, verifying the pinned SHA-256 and size BEFORE the file is moved into place - a partial or mismatched download never replaces a good file. With no arguments it fetches the store's own pinned default spec; with any of `ur",
+"group": "stem",
+"id": "stem.model_download",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"type": "number"
+},
+"fetched": {
+"type": "boolean"
+},
+"model_card_url": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"sha256": {
+"type": "string"
+},
+"verified": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"hash": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The model store's own facts: the directory and path it resolves (honouring LMMS_STEM_MODEL and LMMS_STEM_MODEL_DIR), whether the file is present and its size, the spec it would download (`name`, `url`, `sha256`, `size_bytes`, `license`, `license_url`, `model_card_url`, `pinned`) and whether that spe",
+"group": "stem",
+"id": "stem.model_get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"type": "number"
+},
+"dir": {
+"type": "string"
+},
+"download_allowed": {
+"type": "boolean"
+},
+"download_reason": {
+"type": "string"
+},
+"env": {
+"type": "object"
+},
+"hash_error": {
+"type": "string"
+},
+"matches_spec": {
+"type": [
+"boolean",
+"null"
+]
+},
+"path": {
+"type": "string"
+},
+"present": {
+"type": "boolean"
+},
+"sha256": {
+"type": "string"
+},
+"spec": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"job_id": {
+"maximum": 1073741824,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"job_id"
+],
+"type": "object"
+},
+"description": "Materialise the four stems of a COMPLETED job (drums, bass, other, vocals - the model contract's fixed order) as four SampleTracks, each carrying a clip of its stem at `position` (ticks, default 0) and named `name - <stem>`. This is the user-facing 'Split to stems' result and the SAME command the GU",
+"group": "stem",
+"id": "stem.tracks_create",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"job_id": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"position": {
+"type": "number"
+},
+"track_count": {
+"type": "integer"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mute_sources": {
+"type": "boolean"
+},
+"out": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Bounce the selection to a new track: the range's tracks (range.set), over its ticks, rendered together into one file ('out', or beside the project) that lands on a new audio track at the range's start; 'mute_sources' (true when left out) mutes the bounced tracks so the song sounds as before. One und",
+"group": "range",
+"id": "range.bounce",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+}
+},
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+}
+},
+"required": [
+"key"
+],
+"type": "object"
+},
+"description": "Read one UI/engine setting by the key the config file uses, '<class>/<attribute>' (for example audioengine/audiodev, ui/saveinterval, app/configured). 'value' is the config file's own string form and 'present' says whether the key is set at all rather than defaulted.",
+"group": "settings",
+"id": "settings.get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+},
+"present": {
+"type": "boolean"
+},
+"value": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"path"
+],
+"type": "object"
+},
+"description": "Write a MIDI clip as a MusicXML score to 'path' (.musicxml or .xml): one part in the song's time signature, quantised to a 64th, notes starting together as chords, long values tied across bar lines. Muted notes are left out. Writes a file; the project is untouched.",
+"group": "clip",
+"id": "clip.export_musicxml",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"wav",
+"flac",
+"ogg",
+"mp3"
+],
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"tail_bars": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"out"
+],
+"type": "object"
+},
+"description": "Export every unmuted track to its own file in an absolute directory: one stem per track, post-fader and post-effects, including that track's own sends and their tails, each rendered to the project's length plus 'tail_bars' bars (default 1, the whole-project render's own convention). The stems are wr",
+"group": "render",
+"id": "render.stems",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"applied_preset": {
+"type": "string"
+},
+"bit_depth": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"directory": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+},
+"stems": {
+"type": "array"
+},
+"stereo_mode": {
+"type": "string"
+},
+"tail_bars": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"wav",
+"flac",
+"ogg",
+"mp3"
+],
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"sections": {
+"type": "array"
+}
+},
+"required": [
+"out"
+],
+"type": "object"
+},
+"description": "Export the song's named sections (section.add/set/list) as separate files: one file per section, named after the section, each rendered to exactly the section's own start..end ticks (no tail bar). The file name is the section's name with the characters a filesystem refuses (/ \\ : * ? \" < > |) remove",
+"group": "render",
+"id": "render.sections",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"applied_preset": {
+"type": "string"
+},
+"bit_depth": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"directory": {
+"type": "string"
+},
+"files": {
+"type": "array"
+},
+"format": {
+"type": "string"
+},
+"sample_rate": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end_ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"format": {
+"enum": [
+"wav",
+"flac",
+"ogg",
+"mp3"
+],
+"type": "string"
+},
+"operation": {
+"enum": [
+"bounce"
+],
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"project": {
+"type": "string"
+},
+"start": {
+"type": "boolean"
+},
+"start_ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"out"
+],
+"type": "object"
+},
+"description": "Queue a render to 'out' (absolute) as 'format': of the session as it is NOW (a snapshot is taken, so later edits do not change it), another project file ('project'), or one track as an output-only bounce ('operation':'bounce' with 'track'). Project renders may cover one range ('start_ticks' and 'end",
+"group": "render",
+"id": "render.queue_add",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The render queue: every job (render, convert or bounce), its state and phase, bounce progress when known, target ids, file and, once done, its report.",
+"group": "render",
+"id": "render.queue_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"all": {
+"type": "boolean"
+},
+"job": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Cancel render-queue job 'job' (or every open job with 'all'): a queued one is dropped, a running render is stopped.",
+"group": "render",
+"id": "render.queue_cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Remove the jobs that have ended from the render queue.",
+"group": "render",
+"id": "render.queue_clear",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"job": {
+"type": "integer"
+}
+},
+"required": [
+"job"
+],
+"type": "object"
+},
+"description": "One render-queue job's current state, phase, progress and target ids, or its terminal report: bytes, sha256, seconds taken and the loudness meter's reading of the file (meter.measure_file's payload).",
+"group": "render",
+"id": "render.queue_report",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 136,
+"count": 221,
 "proto": 1
 }

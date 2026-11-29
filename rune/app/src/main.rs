@@ -16,6 +16,13 @@ mod browser_engine;
 mod command;
 mod demo;
 mod desk;
+mod pick;
+mod proj;
+mod proj_run;
+mod proj_run2;
+mod proj_ui;
+mod proj_ui2;
+mod proj_ui3;
 mod desk_edit;
 mod desk_ui;
 mod devices_ui;
@@ -69,6 +76,8 @@ mod zene_arrange;
 mod zene_audition;
 #[cfg(unix)]
 mod zene_desk;
+#[cfg(unix)]
+mod zene_proj;
 #[cfg(unix)]
 mod zene_file;
 #[cfg(unix)]
@@ -166,6 +175,10 @@ mod real_journey_tests;
 mod arrange_w2_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_w2_tests;
+#[cfg(test)]
+mod proj_tests;
+#[cfg(all(test, unix))]
+mod real_proj_tests;
 
 use std::time::Duration;
 
@@ -323,6 +336,8 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let now = t0.elapsed().as_secs_f64();
         let wants = crate::desk_ui::wants(app);
         app.engine.desk_want(&wants);
+        let wants = crate::proj_ui::wants(app);
+        app.engine.proj_want(&wants);
         app.engine.advance(now, &app.project);
         app.follow_link();
         // A command picked before the catalogue was read opens (and its queued entries run) here too (W1).
@@ -391,6 +406,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // The desk panels on screen say which engine reads they need (W3); nothing is read for a hidden one.
     let wants = crate::desk_ui::wants(s);
     s.engine.desk_want(&wants);
+    // The Project panel's shown view says which reads it needs (W5); a requested system file dialog
+    // is handed to Rune with this frame's Tx.
+    let wants = crate::proj_ui::wants(s);
+    s.engine.proj_want(&wants);
+    crate::pick::deliver(s, tx);
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -459,6 +479,8 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.desk().map_or(0, |d| d.version),
         crate::arrange_lane::follow(s),
         s.engine.tools().map_or(0, |v| v.version),
+        // W5: the Project panel's reads.
+        s.engine.proj().map_or(0, |v| v.version),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -476,6 +498,13 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     if playing || !s.engine.snapshot().meters_idle() {
         tx.wake_after(Duration::from_millis(8));
+    }
+    // W5: the Project panel's reads awaited, or its polled render queue and stem jobs shown.
+    if s.show_dock && s.dock_tab == DockTab::Project {
+        let polled = matches!(s.proj.view(), proj::ProjView::Render | proj::ProjView::Stems);
+        if polled || !s.engine.idle() {
+            tx.wake_after(Duration::from_millis(if polled { 250 } else { 100 }));
+        }
     }
     // W4: answers awaited, or a polled view shown (the launcher's cells, the tuner).
     if let Some(ms) = s.tools_wake_ms() {
@@ -545,7 +574,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0, 0, 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64, u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0, 0, 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

@@ -209,6 +209,8 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
             Some(t) => Effect::Dirty(vec![Scope::Devices(Some(t.to_string()))]),
             None => Effect::Ignore,
         },
+        // W5: the project settings hold the tempo (the transport's) and the master volume (the mixer's).
+        "project" if cmd == "project.settings" => Effect::Dirty(vec![Scope::Project, Scope::Transport, Scope::Mixer]),
         "project" => Effect::Dirty(vec![Scope::Project]),
         "transport" => Effect::Dirty(vec![Scope::Transport]),
         // Adding, removing or rerouting tracks can make or take channels; solo rewrites other tracks' mutes.

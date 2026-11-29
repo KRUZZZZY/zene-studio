@@ -628,7 +628,8 @@ impl Session {
                 self.last_seq = Some(seq);
             }
             match ev["command"].as_str().unwrap_or("") {
-                "project.save" | "project.open" | "project.new" | "project.switch" => {
+                // W5: a new version is a save; a new document and an alternative replace the session.
+                "project.save" | "project.open" | "project.new" | "project.switch" | "project.save_version" | "project.new_document" | "project.alternative_switch" => {
                     info.changed_since_save = false;
                     self.poll_pending = false; // reread file and flag at once
                 }

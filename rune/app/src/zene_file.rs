@@ -90,6 +90,12 @@ fn write_hint(p: &Path) -> Option<String> {
     }
 }
 
+/// A new document's devices this build does not have (`project.new_document`'s `missing_devices`).
+fn missing_devices(v: &Value) -> String {
+    let m: Vec<&str> = v["missing_devices"].as_array().into_iter().flatten().filter_map(|d| d.as_str()).collect();
+    if m.is_empty() { String::new() } else { format!("; this build lacks its device(s) {}, left out", m.join(", ")) }
+}
+
 fn reason(e: &LinkError) -> String {
     match e {
         LinkError::Remote { message, .. } => message.clone(),
@@ -114,7 +120,8 @@ impl FileLink {
             (FileOp::Save | FileOp::SaveAs(_), Some(n)) => format!("Saving {n}"),
             (FileOp::Save | FileOp::SaveAs(_), None) => "Saving".into(),
             (FileOp::Open(_) | FileOp::Revert | FileOp::Recover, Some(n)) => format!("Opening {n}"),
-            (FileOp::New, _) => "Starting a new project".into(),
+            (FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_), _) => "Starting a new project".into(),
+            (FileOp::SaveVersion | FileOp::SaveV2(_), _) => "Saving".into(),
             _ => "Opening".into(),
         })
     }
@@ -157,6 +164,14 @@ impl FileLink {
                 _ => return self.fail(&op, "This project has no file of its own yet: use Save As".into()),
             },
             FileOp::SaveAs(p) => ("project.save", json!({"path": p}), Some(p.clone())),
+            FileOp::SaveV2(p) => ("project.save", json!({"path": p, "format": "v2"}), Some(p.clone())),
+            FileOp::NewFrom(t) => ("project.new", json!({"template": t}), None),
+            FileOp::NewDocument(kind) => ("project.new_document", json!({"type": kind}), None),
+            FileOp::SaveVersion => match file {
+                Some(f) if self.recovered_from.is_none() => ("project.save_version", json!({}), Some(f.to_path_buf())),
+                _ => return self.fail(&op, "Save as New Version needs a file of its own: save the project first".into()),
+            },
+            FileOp::Switch(name) => ("project.alternative_switch", json!({"name": name, "save_current": false}), None),
             FileOp::Recover => match self.recovery.offer.clone() {
                 Some(o) => ("project.open", json!({"path": o.copy}), Some(o.copy.clone())),
                 None => return self.fail(&op, "There is no recovery copy to open".into()),
@@ -219,9 +234,12 @@ impl FileLink {
         match &c.result {
             Ok(v) => {
                 match &p.op {
-                    FileOp::Save | FileOp::SaveAs(_) => {
+                    FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => {
                         crate::zene::keep(&mut self.save_ms, ms);
                         let file = v["file"].as_str().map(PathBuf::from).unwrap_or(target.clone());
+                        if let Some(prev) = v["previous_file"].as_str() {
+                            self.messages.push(format!("Saved as the new version {} ({} stays as it was)", file.display(), prev));
+                        }
                         let first = v["revision_kept"] == false;
                         self.messages.push(format!("Saved {} ({} bytes, {ms:.0} ms){}", file.display(), v["bytes"].as_i64().unwrap_or(0), if first { "" } else { "; the replaced version is kept as a revision" }));
                         if let Some(orig) = self.recovered_from.take() {
@@ -233,7 +251,7 @@ impl FileLink {
                             self.recovery.saved(p.prev.as_deref());
                         }
                     }
-                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover => {
+                    FileOp::New | FileOp::Open(_) | FileOp::Revert | FileOp::Recover | FileOp::NewFrom(_) | FileOp::NewDocument(_) | FileOp::Switch(_) => {
                         crate::zene::keep(&mut self.open_ms, ms);
                         self.replaced = true;
                         self.read_only = (v["partial"] == true).then(|| {
@@ -243,6 +261,9 @@ impl FileLink {
                         let undo_open = v["checkpoint"]["taken"] == true;
                         let words = match &p.op {
                             FileOp::New => "Started a new project (no file until it is saved)".to_string(),
+                            FileOp::NewFrom(t) => format!("Started a new project from the template {} (no file until it is saved)", t.display()),
+                            FileOp::NewDocument(k) => format!("Started a new {k} document from its template{} (no file until it is saved)", missing_devices(v)),
+                            FileOp::Switch(n) => format!("Switched to the alternative {n} ({})", v["file"].as_str().unwrap_or("")),
                             FileOp::Recover => format!("Opened the recovery copy {}: Save asks where to put it", target.display()),
                             FileOp::Revert => format!("Reverted to {} as last saved", target.display()),
                             _ => format!("Opened {} ({} tracks, {ms:.0} ms)", target.display(), v["track_count"].as_i64().unwrap_or(0)),
@@ -262,8 +283,13 @@ impl FileLink {
                             self.recovery.opened_offer();
                         }
                         self.missing.clear();
-                        if !matches!(p.op, FileOp::New) {
-                            self.missing_req = conn.send("project.missing_assets", json!({"project": target})).ok();
+                        let opened = match &p.op {
+                            FileOp::Switch(_) => v["file"].as_str().map(PathBuf::from),
+                            FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => None,
+                            _ => Some(target.clone()),
+                        };
+                        if let Some(f) = opened {
+                            self.missing_req = conn.send("project.missing_assets", json!({"project": f})).ok();
                         }
                     }
                     _ => {}
@@ -274,7 +300,7 @@ impl FileLink {
             Err(e) => {
                 let mut why = reason(e);
                 let hint = match &p.op {
-                    FileOp::Save | FileOp::SaveAs(_) => write_hint(&target),
+                    FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => write_hint(&target),
                     FileOp::Open(_) | FileOp::Revert | FileOp::Recover => read_hint(&target),
                     _ => None,
                 };
@@ -282,8 +308,8 @@ impl FileLink {
                     why = format!("{why} ({h})");
                 }
                 let what = match &p.op {
-                    FileOp::Save | FileOp::SaveAs(_) => format!("Not saved: {why}. Nothing was written: the project and its file are as they were"),
-                    FileOp::New => format!("No new project: {why}. The project is unchanged"),
+                    FileOp::Save | FileOp::SaveAs(_) | FileOp::SaveV2(_) | FileOp::SaveVersion => format!("Not saved: {why}. Nothing was written: the project and its file are as they were"),
+                    FileOp::New | FileOp::NewFrom(_) | FileOp::NewDocument(_) => format!("No new project: {why}. The project is unchanged"),
                     _ => format!("Not opened: {why}. The project is unchanged"),
                 };
                 self.fail(&p.op, what);

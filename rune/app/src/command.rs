@@ -189,6 +189,10 @@ pub enum Command {
     Arr(crate::arrange_cmd::ArrCmd),
     /// Note tools, step grid, harmony, tuning and the clip launcher (W4, `tools_ui.rs`).
     Tools(crate::tools_ui::TCmd),
+    /// Files and projects beyond New/Open/Save (wave 2, W5, `proj.rs`): the Project panel.
+    Proj(crate::proj::ProjCmd),
+    /// Save As the opt-in v2 container (W5).
+    SaveAsV2,
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -296,6 +300,19 @@ pub static ACTIONS: &[Action] = &[
     act("file.save", "Save", M::File, ctrl('s'), "Save the project to its file (Save As when it has none). The window title says when it is saved", C::SaveProject),
     act("file.save_as", "Save As...", M::File, ctrl_shift('s'), "Save the project to a new file, which becomes its file. Replacing another file asks first", C::SaveAs),
     act("file.revert", "Revert to Saved", M::File, None, "Reopen the project's file, dropping the unsaved changes (asks first)", C::RevertToSaved),
+    // W5: files and projects, complete.
+    act("file.start_hub", "Start Hub...", M::File, ctrl_shift('n'), "Start a new project (empty, a document type or a template), reopen a recent one, or find any action", C::Proj(crate::proj::ProjCmd::Menu("menu.start"))),
+    act("file.new_from_template", "New from Template...", M::File, None, "Start a new project from a template file (.mpt): the system file dialog, or the templates in your template folder", C::Proj(crate::proj::ProjCmd::Menu("menu.template"))),
+    act("file.save_version", "Save as New Version", M::File, None, "Save as the next version of the file (name-01, -02, ...), which becomes the project's file; the previous version stays as it was", C::Proj(crate::proj::ProjCmd::Menu("menu.save_version"))),
+    act("file.save_v2", "Save as v2 Container...", M::File, None, "Save the project as the opt-in v2 container (a .mmpz the engine writes in its newer format)", C::SaveAsV2),
+    act("file.save_template", "Save as Default Template...", M::File, None, "Make this project the default template every new project starts from (asks first; Undo puts the old one back)", C::Proj(crate::proj::ProjCmd::Menu("menu.default_template"))),
+    div(act("file.import", "Import...", M::File, None, "Import a MIDI or Hydrogen file's tracks into the session (asks first: the engine cannot undo an import)", C::Proj(crate::proj::ProjCmd::Menu("menu.import")))),
+    act("file.interchange", "Import / Export Formats...", M::File, None, "Tracks from another project, DAWproject, AAF, MusicXML and tempo maps", C::Proj(crate::proj::ProjCmd::Menu("menu.exchange"))),
+    act("file.export_midi", "Export MIDI...", M::File, ctrl('m'), "Write the session's notes as a Standard MIDI File", C::Proj(crate::proj::ProjCmd::Menu("menu.export_midi"))),
+    act("file.export_stems", "Export Tracks (Stems)...", M::File, ctrl_shift('e'), "Render every unmuted track to its own file in a folder", C::Proj(crate::proj::ProjCmd::Menu("menu.stems"))),
+    act("file.render_options", "Render Presets and Options...", M::File, None, "Named render presets, dither, resampling, the loudness report, sections, the render queue and range bounce", C::Proj(crate::proj::ProjCmd::Menu("menu.render"))),
+    act("file.run_script", "Run Script...", M::File, None, "Run a Lua script in the engine, and set the script memory budget", C::Proj(crate::proj::ProjCmd::Menu("menu.script"))),
+    act("file.settings", "Project Settings...", M::File, None, "Tempo, time signature, master volume and pitch, pan law, document type and the project's metadata", C::Proj(crate::proj::ProjCmd::Menu("menu.settings"))),
     div(act("file.render", "Render / Export...", M::File, ctrl_shift('r'), "Render the project to an audio file through the engine (WAV, FLAC, Ogg, MP3): choose the range, the engine's render preset and the file. It runs in the background and can be cancelled", C::Export(crate::export::ExportCmd::Open))),
     act("file.render_status", "Render Status", M::File, None, "Show the running render, or how the last one ended", C::Export(crate::export::ExportCmd::ShowCard)),
     div(act("file.reset_demo", "Reset Demo Project", M::File, None, "Throw away every edit and reload the demo project", C::ResetDemo)),
@@ -366,6 +383,11 @@ pub static ACTIONS: &[Action] = &[
     act("window.undo_history", "Undo History", M::Window, ctrl_shift('u'), "The engine's undo stack, its record of commands newest first, Undo to Here and the limits", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::History))),
     act("window.workflows", "Workflows", M::Window, None, "Saved workflows: run, record, resume a stopped run, remove, and where they are kept", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Workflows))),
     act("workflow.stop_recording", "Stop Recording the Workflow", M::Window, None, "Stop recording and save the workflow (one undo step)", C::Surface(crate::surface_ui::SurfaceCmd::WfStop)),
+    div(act("window.project", "Project Panel", M::Window, None, "The Project panel in the dock: start, versions, settings, media, import and export, reference, render, stems and scripts", C::Proj(crate::proj::ProjCmd::Show(None)))),
+    act("window.versions", "Versions and Alternatives", M::Window, None, "The saved file's revisions (compare, restore), Save as New Version, and the project's alternatives", C::Proj(crate::proj::ProjCmd::Menu("menu.versions"))),
+    act("window.media", "Media and Missing Files", M::Window, None, "Files the project uses that are missing (relink them), the media in use, unused files and Collect Media", C::Proj(crate::proj::ProjCmd::Menu("menu.media"))),
+    act("window.reference", "Reference Project", M::Window, None, "Open another project beside this one and copy its tracks, clips and devices", C::Proj(crate::proj::ProjCmd::Menu("menu.reference"))),
+    act("window.separation", "Stem Separation", M::Window, None, "Separate an audio file into drums, bass, other and vocals (offline), and place the stems", C::Proj(crate::proj::ProjCmd::Menu("menu.separation"))),
     act("window.cpu", "CPU Diagnostics", M::Window, None, "How much of each audio period every channel, instrument and device takes; late periods; the audio device", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Cpu))),
     // ---- W2: the arrangement complete (arrange_cmd.rs) ----
     act("arr.trim_start", "Trim Start to Play Head", M::Clip, key('h'), "Cut the selected clips' heads off at the play head (the end stays, the audio keeps its place): the engine's clip.trim", C::Arr(AC::TrimStart)),
@@ -595,6 +617,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
+        id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => match crate::arrange_cmd::parse(id, rest) {
@@ -1087,6 +1110,8 @@ impl App {
             C::Desk(c) => self.run_desk(c),
             C::Arr(c) => self.run_arrange(c),
             C::Tools(c) => self.run_tool(c),
+            C::Proj(c) => self.run_proj(c),
+            C::SaveAsV2 => self.run_file(command),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

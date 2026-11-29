@@ -10,10 +10,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rows | equivalent | deferred (none owner-accepted) | blocked |
 |---|---|---|---|
 | advertised | 25 | 30 | 5 |
-| command | 333 | 608 | 7 |
-| group | 12 | 66 | 0 |
+| command | 390 | 546 | 12 |
+| group | 16 | 61 | 1 |
 | platform | 0 | 0 | 8 |
-| qt_workflow | 37 | 120 | 5 |
+| qt_workflow | 48 | 107 | 7 |
 
 ## Platforms (8)
 
@@ -98,18 +98,18 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | id | status | what | source | evidence / blocked by / note |
 |---|---|---|---|---|
 | file-new | equivalent | Create a new empty project (Ctrl+N) | src/gui/MainWindow.cpp:322 | test:real_engine_project_save_reopen_and_history |
-| file-templates | deferred | Start a new project from a template (Templates submenu) | src/gui/MainWindow.cpp:325 | not built in Rune (owner_accepted: false) |
-| file-start-hub | deferred | Open the Start Hub (new, templates, recent, Learn) | src/gui/MainWindow.cpp:328 | not built in Rune (owner_accepted: false) |
-| file-open-recent | blocked | Open a project or pick one from Recent Projects | src/gui/MainWindow.cpp:331 | Open by typed path works (test:real_engine_shipped_projects_errors_crash_and_recovery); Recent Projects is empty in serve mode (engine gap, Q050-512 #4); no native file dialog (needs Rune's native-file-dialog feature and a lock-file change) |
-| file-save-family | deferred | Save, Save As, Save as v2 Container, Save as New Version, Save as default template | src/gui/MainWindow.cpp:336 | Save and Save As are built (test:real_engine_project_save_reopen_and_history); Save as v2 Container, Save as New Version and Save as default template are not (owner_accepted: false) |
-| file-import | deferred | Import a project or file (MIDI etc.) | src/gui/MainWindow.cpp:356 | not built in Rune (owner_accepted: false) |
-| file-run-script | deferred | Run a Lua script and set the script memory budget | src/gui/MainWindow.cpp:362 | not built in Rune (owner_accepted: false) |
-| file-export-audio | deferred | Export the song to audio through the export dialog | src/gui/MainWindow.cpp:367 | Render/Export of song, loop or bars to WAV/FLAC/Ogg/MP3 with the engine's presets is built (test:real_engine_render_export_workflow); dither, SRC quality, loudness report, stems, sections and queues are not (owner_accepted: false) |
-| file-export-tracks | deferred | Export each track as a separate file (stems) | src/gui/MainWindow.cpp:370 | not built in Rune (owner_accepted: false) |
-| file-export-midi | deferred | Export the project as a MIDI file | src/gui/MainWindow.cpp:373 | not built in Rune (owner_accepted: false) |
-| file-dawproject | deferred | Import / export DAWproject files | src/gui/TrackRenderMenu.cpp:230 | not built in Rune (owner_accepted: false) |
-| file-aaf-import | deferred | Import an AAF session | src/gui/AafImportMenu.cpp:40 | not built in Rune (owner_accepted: false) |
-| file-render-presets | deferred | Pick or manage named render presets | src/gui/MainWindow.cpp:379 | applying the engine's render presets is built (test:a_render_preset_is_the_engines_and_a_named_undo_step); creating or managing them is not (owner_accepted: false) |
+| file-templates | equivalent | Start a new project from a template (Templates submenu) | src/gui/MainWindow.cpp:325 | test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects; test:real_engine_files_and_projects_complete; rune/app/src/proj_ui.rs:196 |
+| file-start-hub | deferred | Open the Start Hub (new, templates, recent, Learn) | src/gui/MainWindow.cpp:328 | Built: File > Start Hub... (Ctrl+Shift+N) opens the Project panel's Start view: new empty project, the engine's document types, templates, recent projects, Open, and Learn's command palette (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete). Not built: Learn's keyboard-shortcuts page (W6's area) and the online manual (app.online_help answers `requires` a display in serve mode) (owner_accepted: false) |
+| file-open-recent | equivalent | Open a project or pick one from Recent Projects | src/gui/MainWindow.cpp:331 | test:real_engine_files_and_projects_complete; test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing; test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| file-save-family | equivalent | Save, Save As, Save as v2 Container, Save as New Version, Save as default template | src/gui/MainWindow.cpp:336 | test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives; test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects; test:real_engine_project_save_reopen_and_history |
+| file-import | equivalent | Import a project or file (MIDI etc.) | src/gui/MainWindow.cpp:356 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| file-run-script | equivalent | Run a Lua script and set the script memory budget | src/gui/MainWindow.cpp:362 | test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| file-export-audio | deferred | Export the song to audio through the export dialog | src/gui/MainWindow.cpp:367 | Built: Render/Export of song, loop or bars with the engine's presets (test:real_engine_render_export_workflow); W5 added dither, resampling quality and the loudness report, named sections as files and the background render queue (Project > Render; test:real_engine_files_and_projects_complete). Not built: per-render sample rate, bit depth and stereo mode outside presets, compression level, bit rate (no render.render argument carries them), channels (surround; the engine refuses it unless the master is surround) and the loop-repeat count (owner_accepted: false) |
+| file-export-tracks | blocked | Export each track as a separate file (stems) | src/gui/MainWindow.cpp:370 | the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts) |
+| file-export-midi | equivalent | Export the project as a MIDI file | src/gui/MainWindow.cpp:373 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews; test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing |
+| file-dawproject | equivalent | Import / export DAWproject files | src/gui/TrackRenderMenu.cpp:230 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| file-aaf-import | equivalent | Import an AAF session | src/gui/AafImportMenu.cpp:40 | test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| file-render-presets | equivalent | Pick or manage named render presets | src/gui/MainWindow.cpp:379 | test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts; test:a_render_preset_is_the_engines_and_a_named_undo_step |
 | file-recover-recordings | equivalent | Recover recordings left by an abnormal exit | src/gui/RecordingRecoveryMenu.cpp:177 | test:interruptions_keep_the_take_and_interrupted_captures_are_offered; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
 | file-quit | equivalent | Quit, asking about unsaved work | src/gui/MainWindow.cpp:387 | test:real_engine_exit_paths_save_and_discard; test:quitting_never_discards_unsaved_changes_without_an_explicit_choice |
 | edit-undo-redo | equivalent | Undo / redo the shared journal | src/gui/MainWindow.cpp:398 | test:real_engine_project_save_reopen_and_history; test:an_empty_redo_is_said_to_the_user |
@@ -222,11 +222,11 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | plugin-browser | deferred | Instrument plug-in browser | src/gui/PluginBrowser.cpp:89 | not built in Rune (owner_accepted: false) |
 | inspector-panel | equivalent | Inspector for the selected track/clip/channel | src/gui/shell/InspectorPanel.cpp:253 | test:the_inspector_follows_the_selection_and_edits_it |
 | settings-dialog | deferred | Settings dialog (audio, MIDI, paths, UI) | src/gui/modals/SetupDialog.cpp:97 | no settings dialog; only the audio device and input pair for the engine's next start (Record panel) (owner_accepted: false) |
-| export-dialog | deferred | Export dialog with dither and resampling | src/gui/modals/ExportProjectDialog.cpp:73 | Rune's render question has format, range, the engine's presets, destination and overwrite (test:real_engine_render_export_workflow); dither and resampling controls are not built (owner_accepted: false) |
-| versioned-save | deferred | Versioned save dialog | src/gui/modals/VersionedSaveDialog.cpp:74 | not built in Rune (owner_accepted: false) |
+| export-dialog | deferred | Export dialog with dither and resampling | src/gui/modals/ExportProjectDialog.cpp:73 | Dither and resampling quality are built (Project > Render, File > Render Presets and Options; test:real_engine_files_and_projects_complete) beside the render question (format, range, presets, file; test:real_engine_render_export_workflow); the dialog's compression level, bit rate, per-render sample rate/bit depth outside presets and surround channels are not (owner_accepted: false) |
+| versioned-save | equivalent | Versioned save dialog | src/gui/modals/VersionedSaveDialog.cpp:74 | test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives; test:real_engine_files_and_projects_complete; rune/app/src/proj.rs:229 |
 | command-palette | equivalent | Search and run any command | src/gui/CommandPalette.cpp:305 | test:the_palette_is_a_modal_with_a_named_field_and_selectable_options; test:the_palette_finds_commands_and_runs_them; test:the_palette_finds_engine_commands_and_opens_their_form |
 | shortcuts-page | deferred | Keyboard shortcuts page | src/gui/ShortcutsPage.cpp:86 | not built in Rune (owner_accepted: false) |
-| start-hub | deferred | New, templates, recent, Learn | src/gui/StartHub.cpp:56 | not built in Rune (owner_accepted: false) |
+| start-hub | deferred | New, templates, recent, Learn | src/gui/StartHub.cpp:56 | As file-start-hub: new, document types, templates, recent and the palette are built (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete); Learn's shortcuts page and online manual are not (owner_accepted: false) |
 | help-center | deferred | Manual and command reference | src/gui/HelpCenter.cpp:103 | not built in Rune (owner_accepted: false) |
 | guided-tour | deferred | Guided tour overlay | src/gui/HelpCenter.cpp:338 | not built in Rune (owner_accepted: false) |
 | context-help | deferred | Context help for the focused control | src/gui/ContextHelp.cpp:69 | not built in Rune (owner_accepted: false) |
@@ -245,15 +245,15 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | video-window | deferred | Floating video window | src/gui/VideoWindow.cpp:82 | not built in Rune (owner_accepted: false) |
 | video-lane | deferred | Arranger video lane | src/gui/VideoLane.cpp:67 | not built in Rune (owner_accepted: false) |
 | controller-rack | deferred | Controller rack (LFO/peak controllers) | src/gui/ControllerRackView.cpp:49 | not built in Rune (owner_accepted: false) |
-| project-notes | deferred | Project notes window | src/gui/ProjectNotes.cpp:52 | not built in Rune (owner_accepted: false) |
+| project-notes | blocked | Project notes window | src/gui/ProjectNotes.cpp:52 | no engine command reads or writes the project notes: project.open reports /song/projectnotes as unclaimed (kept, not modelled) and control.commands_list has none (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #3) |
 | microtuner | equivalent | Microtuner config | src/gui/MicrotunerConfig.cpp:58 | test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so; rune/app/src/tool_table.rs:1 |
 | undo-history-panel | deferred | Undo history panel | src/gui/UndoHistoryPanel.cpp:174 | built (rune/app/src/shell_ui.rs:223, test:the_undo_history_lists_the_record_and_undoes_to_a_row, test:real_engine_generic_edits_tasks_history_and_workflows): the engine's counts and bounds, Undo and Redo, the command record newest first ((xN, one step), cannot be undone, its mechanism as the row's help), Undo to Here, the steps-kept and merge-window limits. Not built: the memory (MB) limit and the saved-history settings (project.set_undo_history, settings.set; reachable through the generic form). Undo to Here counts one journal step per record row (the Qt panel's own fallback): control.undo_depth reports no step serial (engine gap, W1 report) (owner_accepted: false) |
 | tempo-map-panel | equivalent | Tempo map panel | src/gui/TempoMapPanel.cpp:183 | test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | modulator-panel | equivalent | Modulator panel | src/gui/ModulatorPanel.cpp:149 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
 | chord-progression | equivalent | Chord progression panel | src/gui/ChordProgressionPanel.cpp:91 | test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so; rune/app/src/tool_table.rs:1 |
 | livecode-panel | deferred | Live code panel | src/gui/LivecodePanel.cpp:63 | not built in Rune (owner_accepted: false) |
-| reference-project | deferred | Reference project panel | src/gui/ReferenceProjectPanel.cpp:104 | not built in Rune (owner_accepted: false) |
-| stem-split | deferred | Stem separation | src/gui/StemSplitController.cpp:70 | not built in Rune (owner_accepted: false) |
+| reference-project | equivalent | Reference project panel | src/gui/ReferenceProjectPanel.cpp:104 | test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| stem-split | blocked | Stem separation | src/gui/StemSplitController.cpp:70 | the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no job can run: start, follow, write the stems and place them on tracks are built in Project > Stems and the engine's refusal is shown (test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts) |
 | item-list-panel | deferred | Generic item list panel (clip list, markers) | src/gui/ItemListPanel.cpp:245 | reachable through the generic command form (Window > Engine Commands): window.item_list answers requires in serve mode; the lists' own commands (note.*, clip.controllers_*, comp.*, automation.*) are other lanes'; deferred until a dedicated Rune UI matches the Qt app's (owner_accepted: false) |
 | task-indicator | deferred | Background task indicator | src/gui/TaskIndicator.cpp:284 | built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing) (owner_accepted: false) |
 | cpu-diagnostics | equivalent | CPU diagnostics dialog | src/gui/shell/CpuDiagnosticsDialog.cpp:101 | test:real_engine_generic_edits_tasks_history_and_workflows; test:the_shell_panels_name_every_control_and_reach_the_window_menu; rune/app/src/shell_ui.rs:323 |
@@ -273,23 +273,23 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | bus | deferred | 0 / 3 / 0 |
 | chain | deferred | 6 / 4 / 0 |
 | chord | equivalent | 10 / 0 / 0 |
-| clip | deferred | 32 / 19 / 0 |
+| clip | deferred | 33 / 18 / 0 |
 | clock | deferred | 0 / 3 / 0 |
 | collab | deferred | 0 / 9 / 0 |
 | comp | deferred | 0 / 14 / 0 |
 | control | deferred | 10 / 3 / 0 |
 | controller | deferred | 5 / 7 / 0 |
 | crash | deferred | 0 / 6 / 0 |
-| dawproject | deferred | 0 / 4 / 0 |
+| dawproject | deferred | 3 / 1 / 0 |
 | detect | deferred | 0 / 3 / 0 |
 | device | deferred | 0 / 7 / 0 |
 | dsp | equivalent | 1 / 0 / 0 |
 | events | equivalent | 3 / 0 / 0 |
-| export | deferred | 2 / 6 / 0 |
+| export | equivalent | 8 / 0 / 0 |
 | feedback | deferred | 0 / 3 / 0 |
 | freeze | deferred | 0 / 6 / 0 |
 | groove | deferred | 4 / 3 / 0 |
-| interchange | deferred | 0 / 7 / 0 |
+| interchange | deferred | 6 / 1 / 0 |
 | key_names | equivalent | 3 / 0 / 0 |
 | link | deferred | 0 / 7 / 0 |
 | livecode | deferred | 0 / 4 / 0 |
@@ -309,26 +309,26 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | pdc | equivalent | 2 / 0 / 0 |
 | plugin | deferred | 21 / 36 / 1 |
 | port | deferred | 2 / 1 / 0 |
-| project | deferred | 7 / 30 / 1 |
+| project | deferred | 25 / 13 / 0 |
 | rack | deferred | 4 / 17 / 0 |
-| range | deferred | 2 / 11 / 0 |
+| range | deferred | 3 / 9 / 1 |
 | record | deferred | 7 / 17 / 0 |
-| reference | deferred | 0 / 6 / 0 |
+| reference | equivalent | 6 / 0 / 0 |
 | remote | equivalent | 5 / 0 / 0 |
-| render | deferred | 1 / 10 / 0 |
-| revisions | deferred | 0 / 3 / 0 |
+| render | deferred | 6 / 4 / 1 |
+| revisions | equivalent | 3 / 0 / 0 |
 | roll | equivalent | 1 / 0 / 0 |
 | routing | deferred | 1 / 2 / 0 |
 | safestart | deferred | 0 / 4 / 0 |
 | sample | deferred | 2 / 11 / 0 |
 | scale | deferred | 6 / 3 / 0 |
-| script | deferred | 0 / 3 / 0 |
+| script | equivalent | 3 / 0 / 0 |
 | section | deferred | 4 / 2 / 0 |
 | selection | equivalent | 4 / 0 / 0 |
 | session | deferred | 21 / 22 / 0 |
-| settings | deferred | 0 / 9 / 0 |
+| settings | deferred | 1 / 8 / 0 |
 | shortcuts | deferred | 0 / 8 / 0 |
-| stem | deferred | 0 / 8 / 0 |
+| stem | blocked | 4 / 0 / 4 |
 | surface | deferred | 0 / 5 / 0 |
 | task | deferred | 3 / 1 / 0 |
 | telemetry | deferred | 0 / 1 / 1 |
@@ -343,7 +343,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | window | deferred | 0 / 49 / 0 |
 | workflow | equivalent | 9 / 0 / 0 |
 
-## Commands the Rune UI drives or that are blocked (340; the other commands are deferred)
+## Commands the Rune UI drives or that are blocked (402; the other commands are deferred)
 
 | command | Rune | status | evidence / blocked by |
 |---|---|---|---|
@@ -397,6 +397,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | clip.crossfade | sends | equivalent | rune/app/src/arrange_model.rs:390; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.delete | sends | equivalent | rune/app/src/zene_record.rs:575; rune/link/src/store/change.rs:176; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.duplicate | sends | equivalent | rune/link/src/store/change.rs:175; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.export_musicxml | sends | equivalent | rune/app/src/proj_run.rs:196; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:212; rune/app/src/zene_record.rs:351; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.import_file | sends | equivalent | rune/link/src/store/change.rs:166; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.join | sends | equivalent | rune/app/src/arrange_model.rs:388; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
@@ -425,7 +426,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | control.commands_list | sends | equivalent | rune/app/src/export.rs:190; rune/app/src/zene_arrange.rs:206; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.history_jump | sends | equivalent | test:the_undo_history_lists_the_record_and_undoes_to_a_row; test:real_engine_generic_edits_tasks_history_and_workflows; rune/app/src/surface_ui.rs:99 |
 | control.ping | sends | equivalent | rune/link/src/conn.rs:384; rune/link/src/conn.rs:505; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
-| control.quit | sends | equivalent | rune/link/src/session.rs:886; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
+| control.quit | sends | equivalent | rune/link/src/session.rs:887; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.redo | sends | equivalent | rune/app/src/zene_tools.rs:105; rune/link/src/store/change.rs:213; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.set_undo_coalescing | sends | equivalent | rune/app/src/shell_ui.rs:112; test:the_undo_history_lists_the_record_and_undoes_to_a_row |
 | control.set_undo_depth | sends | equivalent | test:the_undo_history_lists_the_record_and_undoes_to_a_row; rune/app/src/shell_ui.rs:109 |
@@ -437,16 +438,31 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | controller.template_apply | sends | equivalent | rune/app/src/devices_ui.rs:184; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | controller.template_delete | sends | equivalent | rune/app/src/devices_ui.rs:185; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | controller.template_list | sends | equivalent | rune/app/src/devices_ui.rs:25; rune/app/src/devices_ui.rs:180; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| dawproject.export | sends | equivalent | rune/app/src/proj_run.rs:185; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| dawproject.import | sends | equivalent | rune/app/src/proj_run.rs:199; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| dawproject.read | sends | equivalent | rune/app/src/proj_ui2.rs:46; rune/app/src/proj_ui2.rs:139; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
 | dsp.get_state | sends | equivalent | rune/link/src/store/mod.rs:87; rune/link/src/store/mod.rs:88; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:effects_insert_reorder_bypass_remove_fail_and_undo |
-| events.get_state | sends | equivalent | rune/link/src/session.rs:805; rune/link/src/store/mod.rs:523; test:real_engine_ui_follows_live_state_on_a_representative_project |
+| events.get_state | sends | equivalent | rune/link/src/session.rs:806; rune/link/src/store/mod.rs:523; test:real_engine_ui_follows_live_state_on_a_representative_project |
 | events.subscribe | sends | equivalent | rune/link/src/session.rs:560; test:real_engine_ui_follows_live_state_on_a_representative_project |
 | events.unsubscribe | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
+| export.get_settings | sends | equivalent | rune/app/src/proj_ui.rs:150; rune/app/src/proj_ui3.rs:53; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
+| export.preset_add | sends | equivalent | rune/app/src/proj_run2.rs:19; rune/app/src/proj_run2.rs:22; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
 | export.preset_apply | sends | equivalent | rune/app/src/export.rs:207; rune/app/src/export.rs:210; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
-| export.preset_list | sends | equivalent | rune/app/src/export.rs:196; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
+| export.preset_list | sends | equivalent | rune/app/src/export.rs:196; rune/app/src/proj_ui.rs:150; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step |
+| export.preset_remove | sends | equivalent | rune/app/src/proj_run2.rs:25; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step; test:real_engine_files_and_projects_complete |
+| export.set_dither | sends | equivalent | rune/app/src/proj_run2.rs:28; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step; test:real_engine_files_and_projects_complete |
+| export.set_loudness_report | sends | equivalent | rune/app/src/proj_run2.rs:34; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step; test:real_engine_files_and_projects_complete |
+| export.set_src_quality | sends | equivalent | rune/app/src/proj_run2.rs:31; test:real_engine_render_export_workflow; test:a_render_preset_is_the_engines_and_a_named_undo_step; test:real_engine_files_and_projects_complete |
 | groove.apply | sends | equivalent | rune/app/src/tool_table.rs:124; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
 | groove.extract | sends | equivalent | rune/app/src/tool_table.rs:125; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
 | groove.list | sends | equivalent | rune/app/src/zene_tools.rs:209; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
 | groove.quantize | sends | equivalent | rune/app/src/tool_table.rs:122; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
+| interchange.aaf_convention | sends | equivalent | rune/app/src/proj_ui2.rs:40; rune/app/src/proj_ui2.rs:141; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| interchange.aaf_import | sends | equivalent | rune/app/src/proj_run.rs:209; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| interchange.aaf_read | sends | equivalent | rune/app/src/proj_ui2.rs:49; rune/app/src/proj_ui2.rs:146; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| interchange.smf_export | sends | equivalent | rune/app/src/proj_run.rs:188; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| interchange.smf_import | sends | equivalent | rune/app/src/proj_run.rs:202; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
+| interchange.smf_read | sends | equivalent | rune/app/src/proj_ui2.rs:52; rune/app/src/proj_ui2.rs:150; test:real_engine_files_and_projects_complete; test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews |
 | key_names.get | sends | equivalent | rune/app/src/zene_tools.rs:203; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | key_names.preset | sends | equivalent | rune/app/src/tool_table.rs:154; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | key_names.set | sends | equivalent | rune/app/src/tool_table.rs:153; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
@@ -463,12 +479,12 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | midi.learn_toggle | sends | blocked | the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools) |
 | mixer.add_channel | sends | equivalent | rune/link/src/store/change.rs:204; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.channel_eq | sends | equivalent | rune/app/src/desk_edit.rs:25; rune/app/src/desk_ui.rs:72; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1193; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1209; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.cpu_load | sends | equivalent | test:real_engine_generic_edits_tasks_history_and_workflows; test:the_shell_panels_name_every_control_and_reach_the_window_menu; rune/app/src/surface.rs:54 |
 | mixer.get_state | sends | equivalent | rune/link/src/store/mod.rs:82; rune/link/src/store/model.rs:279; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.listen | sends | equivalent | rune/app/src/desk_ui.rs:247; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.listen_mode | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:240; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.meters | sends | equivalent | rune/app/src/zene.rs:899; rune/app/src/zene_telemetry.rs:84; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.meters | sends | equivalent | rune/app/src/zene.rs:915; rune/app/src/zene_telemetry.rs:84; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.options | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:238; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.remove_channel | sends | equivalent | rune/link/src/store/change.rs:205; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.rename_channel | sends | equivalent | rune/link/src/store/change.rs:146; rune/link/src/store/change.rs:298; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
@@ -563,19 +579,38 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | plugin.unload | sends | equivalent | rune/link/src/store/change.rs:208; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
 | port.get_state | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | port.set_pin | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
-| project.get_state | sends | equivalent | rune/link/src/session.rs:597; rune/link/src/session.rs:825; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.alternative_remove | sends | equivalent | rune/app/src/proj_run.rs:127; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.alternative_save | sends | equivalent | rune/app/src/proj_run.rs:123; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.alternative_switch | sends | equivalent | rune/app/src/zene_file.rs:174; rune/app/src/zene_journal.rs:280; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.alternatives | sends | equivalent | rune/app/src/proj_ui.rs:138; rune/app/src/proj_ui.rs:280; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.collect_media | sends | equivalent | rune/app/src/proj_run.rs:162; rune/app/src/proj_run.rs:284; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.export_midi | sends | equivalent | rune/app/src/proj_run.rs:182; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.get_state | sends | equivalent | rune/link/src/session.rs:597; rune/link/src/session.rs:826; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
 | project.handoff | sends | equivalent | rune/app/src/zene_recovery.rs:142; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
-| project.missing_assets | sends | equivalent | rune/app/src/zene_file.rs:266; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
-| project.new | sends | equivalent | rune/app/src/zene_file.rs:149; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
-| project.open | sends | equivalent | rune/app/src/zene_file.rs:150; rune/app/src/zene_file.rs:152; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
-| project.recent | sends | blocked | the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects |
-| project.save | sends | equivalent | rune/app/src/zene_file.rs:156; rune/app/src/zene_file.rs:159; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
-| project.settings | sends | equivalent | rune/app/src/arrange_model.rs:446; rune/app/src/zene_arrange.rs:204; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.import | sends | equivalent | rune/app/src/proj_run.rs:257; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.import_tracks | sends | equivalent | rune/app/src/proj_run.rs:179; rune/app/src/proj_ui2.rs:43; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.media_cleanup | sends | equivalent | rune/app/src/proj_run.rs:254; rune/app/src/proj_ui2.rs:35; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.media_usage | sends | equivalent | rune/app/src/proj_ui2.rs:26; rune/app/src/proj_ui2.rs:90; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.metadata | sends | equivalent | rune/app/src/proj_run.rs:439; rune/app/src/proj_ui.rs:146; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.missing_assets | sends | equivalent | rune/app/src/proj_ui2.rs:25; rune/app/src/proj_ui2.rs:62; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.new | sends | equivalent | rune/app/src/zene_file.rs:156; rune/app/src/zene_file.rs:168; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.new_document | sends | equivalent | rune/app/src/proj_ui.rs:208; rune/app/src/zene_file.rs:169; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.open | sends | equivalent | rune/app/src/zene_file.rs:157; rune/app/src/zene_file.rs:159; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.recent | sends | equivalent | rune/app/src/proj_ui.rs:136; rune/app/src/proj_ui.rs:225; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.relink | sends | equivalent | rune/app/src/proj_run.rs:148; rune/app/src/proj_run.rs:284; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.save | sends | equivalent | rune/app/src/zene_file.rs:163; rune/app/src/zene_file.rs:166; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.save_as_template | sends | equivalent | rune/app/src/proj_run.rs:248; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.save_version | sends | equivalent | rune/app/src/zene_file.rs:171; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery; test:tempo_map_and_time_signature_are_typed_and_checked |
+| project.set_undo_history | sends | equivalent | rune/app/src/proj_run.rs:133; rune/app/src/proj_ui.rs:330; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.settings | sends | equivalent | rune/app/src/arrange_model.rs:446; rune/app/src/proj_run.rs:135; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.undo_history | sends | equivalent | rune/app/src/proj_ui.rs:146; rune/app/src/proj_ui.rs:328; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
 | rack.add_chain | sends | equivalent | rune/app/src/devices_ui.rs:202; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.get_state | sends | equivalent | rune/app/src/devices_ui.rs:31; rune/app/src/devices_ui.rs:194; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.macro_remove | sends | equivalent | rune/app/src/devices_ui.rs:212; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.set_selected | sends | equivalent | rune/app/src/devices_ui.rs:197; rune/app/src/devices_ui.rs:200; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
+| range.bounce | sends | blocked | the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine |
 | range.delete | sends | equivalent | rune/app/src/arrange_model.rs:548; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
+| range.get | sends | equivalent | rune/app/src/proj_ui.rs:150; rune/app/src/proj_ui3.rs:89; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | range.set | sends | equivalent | rune/app/src/arrange_model.rs:498; rune/app/src/arrange_model.rs:548; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | record.get_state | sends | equivalent | rune/app/src/zene_record.rs:290; rune/app/src/zene_record.rs:323; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.input_get_state | sends | equivalent | rune/app/src/zene_record.rs:289; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
@@ -584,12 +619,27 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | record.recovery_get_state | sends | equivalent | rune/app/src/zene_record.rs:292; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.recovery_place | sends | equivalent | rune/app/src/zene_record.rs:424; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.remaining | sends | equivalent | rune/app/src/zene_record.rs:326; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
+| reference.close | sends | equivalent | rune/app/src/proj_run.rs:216; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| reference.copy_clips | sends | equivalent | rune/app/src/proj_run.rs:222; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| reference.copy_devices | sends | equivalent | rune/app/src/proj_run.rs:225; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| reference.copy_tracks | sends | equivalent | rune/app/src/proj_run.rs:219; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| reference.get_state | sends | equivalent | rune/app/src/proj_ui.rs:149; rune/app/src/proj_ui2.rs:181; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| reference.open | sends | equivalent | rune/app/src/proj_run.rs:213; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
 | remote.connect | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | remote.disconnect | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | remote.page | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | remote.state | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | remote.target | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
+| render.queue_add | sends | equivalent | rune/app/src/proj_run2.rs:56; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked; test:real_engine_files_and_projects_complete |
+| render.queue_cancel | sends | equivalent | rune/app/src/proj_run2.rs:59; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked; test:real_engine_files_and_projects_complete |
+| render.queue_clear | sends | equivalent | rune/app/src/proj_run2.rs:62; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked; test:real_engine_files_and_projects_complete |
+| render.queue_list | sends | equivalent | rune/app/src/proj_ui.rs:150; rune/app/src/proj_ui3.rs:70; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
 | render.render | sends | equivalent | rune/app/src/export.rs:244; rune/link/src/export.rs:328; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked |
+| render.sections | sends | equivalent | rune/app/src/proj_run2.rs:49; test:real_engine_render_export_workflow; test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked; test:real_engine_files_and_projects_complete |
+| render.stems | sends | blocked | the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts) |
+| revisions.compare | sends | equivalent | rune/app/src/proj_ui.rs:142; rune/app/src/proj_ui.rs:272; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |
+| revisions.list | sends | equivalent | rune/app/src/proj_ui.rs:140; rune/app/src/proj_ui.rs:252; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |
+| revisions.restore | sends | equivalent | rune/app/src/proj_run.rs:251; test:real_engine_files_and_projects_complete; test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives |
 | roll.get_state | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | routing.matrix | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:94; test:real_engine_desk_routing_groups_and_device_tools; test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows |
 | sample.peaks | sends | equivalent | rune/app/src/zene_library.rs:231; rune/app/src/zene_record.rs:803; test:real_engine_browser_and_arrangement_composition_flow; test:real_engine_arrangement_complete_w2 |
@@ -600,6 +650,9 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | scale.root_set | sends | equivalent | rune/app/src/tool_table.rs:157; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.set | sends | equivalent | rune/app/src/tool_table.rs:156; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.snap_notes | sends | equivalent | rune/app/src/tool_table.rs:119; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
+| script.list | sends | equivalent | rune/app/src/proj_ui.rs:152; rune/app/src/proj_ui3.rs:153; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| script.run | sends | equivalent | rune/app/src/proj_run2.rs:92; rune/app/src/proj_run2.rs:95; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| script.set_memory_budget | sends | equivalent | rune/app/src/proj_run2.rs:101; rune/app/src/proj_run2.rs:102; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
 | section.add | sends | equivalent | rune/app/src/arrange_model.rs:429; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | section.list | sends | equivalent | rune/app/src/zene_arrange.rs:200; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | section.remove | sends | equivalent | rune/app/src/arrange_model.rs:430; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
@@ -629,6 +682,15 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | session.setlist_go | sends | equivalent | rune/app/src/tool_table.rs:186; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
 | session.stop_all | sends | equivalent | rune/app/src/launcher.rs:88; rune/app/src/tools_ui.rs:399; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
 | session.stop_slot | sends | equivalent | rune/app/src/launcher.rs:116; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
+| settings.get | sends | equivalent | rune/app/src/proj_ui.rs:136; rune/app/src/proj_ui.rs:197 |
+| stem.get_state | sends | equivalent | rune/app/src/proj_ui.rs:151; rune/app/src/proj_ui3.rs:103; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| stem.job_cancel | sends | blocked | needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems) |
+| stem.job_result | sends | blocked | needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems) |
+| stem.job_start | sends | equivalent | test:real_engine_files_and_projects_complete; rune/app/src/proj_run2.rs:77 |
+| stem.job_status | sends | equivalent | rune/app/src/proj_ui.rs:151; rune/app/src/proj_ui3.rs:125; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| stem.model_download | sends | blocked | fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed |
+| stem.model_get_state | sends | equivalent | rune/app/src/proj_ui.rs:151; rune/app/src/proj_ui3.rs:114; test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts |
+| stem.tracks_create | sends | blocked | needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems) |
 | task.cancel | sends | equivalent | rune/app/src/shell_ui.rs:205; rune/link/src/export.rs:260; test:real_engine_render_export_workflow; test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file |
 | task.clear_finished | sends | equivalent | test:the_tasks_panel_shows_and_cancels_the_engines_jobs; rune/app/src/shell_ui.rs:209 |
 | task.list | sends | equivalent | rune/app/src/surface.rs:48; rune/link/src/export.rs:267; test:real_engine_render_export_workflow; test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file |
@@ -656,7 +718,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | transport.audition_start | sends | equivalent | rune/app/src/zene_audition.rs:22; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.audition_stop | sends | equivalent | rune/app/src/zene_audition.rs:23; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.get_state | sends | equivalent | rune/app/src/zene_record.rs:309; rune/app/src/zene_telemetry.rs:114; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
-| transport.loop_get | sends | equivalent | rune/app/src/main.rs:264; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
+| transport.loop_get | sends | equivalent | rune/app/src/main.rs:277; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
 | transport.loop_set | sends | equivalent | rune/link/src/store/change.rs:142; rune/link/src/store/change.rs:296; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
 | transport.play | sends | equivalent | rune/app/src/zene_transport.rs:43; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.record | sends | equivalent | rune/app/src/zene_record.rs:761; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |

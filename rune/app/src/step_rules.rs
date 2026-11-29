@@ -18,6 +18,10 @@ pub const NO_STEP: &[&str] = &[
     "mixer.listen", "mixer.listen_mode", "plugin.delta", "midi.learn_toggle", "plugin.scan_cancel", "plugin.scan_start",
     // W4
     "note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set",
+    // W5 (wave 2): mutating in the catalogue, measured to leave `control.undo_depth` unchanged (the
+    // import filters write with the journal paused; the media verbs rewrite FILES; a script run and
+    // the undo-history setting announce an edit but record no step).
+    "project.import", "project.collect_media", "project.media_cleanup", "project.set_undo_history", "script.run",
 ];
 
 /// Whether `cmd` makes an engine undo step, given the catalogue's `mutating` flag for it.

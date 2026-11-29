@@ -49,6 +49,8 @@ pub enum DockTab {
     Arrange,
     /// The clip launcher, the step grid, harmony and tuning (W4).
     W4(crate::tools_ui::Panel),
+    /// Files and projects (W5): start, versions, settings, media, interchange, reference, render, stems, scripts.
+    Project,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +295,8 @@ pub struct App {
     pub arr: crate::arrange_cmd::ArrangeUi,
     /// Note tools, step grid, harmony and launcher forms and picks (W4).
     pub tools: crate::tools_ui::ToolsUi,
+    /// The Project panel's view, typing, choices and runs; a system file dialog to show (W5).
+    pub proj: crate::proj::ProjUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -409,6 +413,7 @@ impl App {
             desk: Default::default(),
             arr: Default::default(),
             tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
+            proj: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

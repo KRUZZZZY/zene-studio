@@ -515,9 +515,9 @@ before New/Open/Revert (Save / Don't Save / Cancel; Save As when unnamed), repla
 drops what was queued after it, and the status says the engine's reason plus what the link can see
 (permission denied, a missing or read-only folder: the engine words every read failure "could not be
 read or parsed" and every write failure "refused to write"). After an open, `project.missing_assets`
-lists files the project uses that are not on disk (relink is not built). A partial session (opened
-by another client with `sections`) is refused by the engine on save, with its reason. Paths are typed:
-Rune's native file dialog needs its `native-file-dialog` feature (a lock-file change), not built.
+lists files the project uses that are not on disk (relinked in Project > Media, W5). A partial session (opened
+by another client with `sections`) is refused by the engine on save, with its reason. Paths are typed, or
+picked with the system file dialog (Browse..., W5).
 The close question offers Save As with a path field for a project that was never saved (that one
 call still waits, at exit only, as Save and close already did).
 
@@ -1198,6 +1198,74 @@ into view at the minimum window and each scale
 every lane is bound once and reaches its own action
 (`every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`; W1's Undo History moved from
 Ctrl+Shift+H, which W4's Harmony panel uses, to Ctrl+Shift+U).
+
+## Files and projects, complete (wave 2, W5)
+
+The dock's **Project** tab (Window > Project Panel; File and Window menu items open its views) carries
+the File menu's workflows beyond New/Open/Save and Render: `app/src/proj.rs` (types, script lines),
+`proj_run.rs`/`proj_run2.rs` (each action: fields checked, then one engine command, a File operation or
+a question), `proj_ui.rs`/`proj_ui2.rs`/`proj_ui3.rs` (views), `zene_proj.rs` (reads), `pick.rs` (the
+system file dialog); fake engine `link/src/fake/projects*.rs`; tests `proj_tests.rs` (8 against the
+fake engine, 3 pure) and `real_proj_tests.rs` (1 real-engine test).
+
+- **Views**: Start (new empty project, the engine's document types, the `.mpt` files of
+  `<settings.get paths/workingdir>/templates`, any template by path, Save as Default Template, recent
+  projects, the command palette); Versions (Save as New Version, the saved file's revisions with
+  Compare and Restore, Reopen, alternatives kept / switched / removed); Settings (tempo, metre, master
+  volume and pitch typed and range-checked against the schema, pan law, document type, saving the undo
+  history, the eight metadata fields); Media (missing files with a relink target, the engine's dry run
+  as a preview, Relink; media in use, unused files ticked and removed after a question that names them,
+  Collect Media; relink and collect rewrite the saved FILE, so they need no unsaved changes and the
+  project is reopened from it afterwards); Import / Export (a MIDI or Hydrogen import, asked first since
+  the engine records no undo step for it; tracks from another project listed and ticked; MIDI export;
+  DAWproject export, read back and import; AAF read and import; MusicXML of the selected clip; tempo
+  maps as MIDI); Reference (open, browse, copy tracks, clips, devices, close); Render (presets added and
+  removed, dither, resampling, loudness report, stems, sections, the render queue, bounce of the time
+  range); Stems (the separator's state and model, jobs started, followed, cancelled, written, placed);
+  Scripts (shipped scripts, a file, a line of Lua, budgets). **Refresh** rereads the shown view (files on
+  disk change without an event).
+- **File menu**: Start Hub... (Ctrl+Shift+N), New from Template..., Save as New Version, Save as v2
+  Container..., Save as Default Template..., Import..., Import / Export Formats..., Export MIDI...
+  (Ctrl+M), Export Tracks (Stems)... (Ctrl+Shift+E), Render Presets and Options..., Run Script...,
+  Project Settings.... Items that start with a file ask the system dialog first and then act. Save As has
+  the versioned save's - Version / + Version buttons.
+- **System file dialog**: Rune's `native-file-dialog` feature (the lock file gained `rfd` 0.17.2, the
+  version Rune's own lock pins; Linux uses the desktop portal over the zbus Rune already builds). Every
+  path field and the Open / Save As questions have Browse...; the typed path stays the keyboard and
+  headless way, and a dialog that cannot open says why and opens the field for typing. Tests never open a
+  real dialog: a headless runtime keeps the request pending until the test answers it.
+- **Rules**: reads only while the view is shown (at most 6 in flight; stale on `project_changed` /
+  `project_replaced`, answered runs and file operations; the render queue and stem jobs polled every
+  500 ms while shown); acts run through the command surface's runner (W1: own connection, journal name
+  from `step_rules`, store reconcile); session-replacing commands (template, document type, alternative
+  switch) are `FileOp`s with the unsaved-changes question; a file operation waits for a panel edit still
+  running (`SurfaceLink::mutation_in_flight`), so a Save right after includes it. Shared changes: `NO_STEP`
+  gained `project.import`, `collect_media`, `media_cleanup`, `set_undo_history`, `script.run` (measured);
+  the session's dirty rule treats `project.save_version`, `new_document` and `alternative_switch` as
+  save/replace; the journal mirror treats an alternative switch as an open; `project.settings` events
+  reread the transport and mixer (the tempo shows). Script lines: `proj.show VIEW`, `proj.set FIELD
+  TEXT`, `proj.choose`, `proj.toggle`, `proj.act ACTION [ARG]`, `proj.browse FIELD`, `proj.yes`,
+  `proj.no`, `proj.refresh`, `proj.version_up|down`.
+
+Measured on the real engine (`real_proj_tests.rs`, `0.4.0-alpha.8824+d8c929c`, Dummy device; evidence
+`$ZENE_ENGINE_EVIDENCE/real-proj/metrics.json`): every group above driven through the panel's own
+actions, 21 panel reads each equal to the same read on a second connection (0 differences); settings,
+metadata, restore, alternative keep, DAWproject import, tempo import, track import, reference copy,
+default template and each export option one engine undo step; a MIDI import none; Collect copied the
+moved sample into `media/`; the AAF fixture `tests/data/aaf/PR_WAV_Internal.aaf` read and imported;
+the queued render finished and was read back; Save as v2 wrote a ZIP container; File > Export MIDI went
+through the (test-answered) system dialog; about 20 s, 185 panel reads.
+
+Engine gaps (reproductions `~/.cache/zene-tmp/rune-w5/repro_gaps.md`): `render.stems` and `range.bounce`
+start their render child without the instance's `--config` (d8c929cbe0 fixed only `render.render` and
+the queue), so they are NOT run on the real engine from a sandbox; no command lists templates; no
+command reads or writes project notes; `project.set_undo_history` publishes no enumeration; the
+separation model is not bundled (a sandbox cannot run a job). Not built: the export dialog's compression
+level, bit rate, per-render rate/depth outside presets and surround channels; Learn's shortcuts page and
+online manual; project diff/merge/conflicts, subprojects, audible diff, convert, realtime render, render
+queue bounce, copy/paste tracks between instances, `project.switch`.
+
+**Terra human-use review (W5): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
 ## Hosted CI
 

@@ -58,16 +58,22 @@ pub struct Renders {
     lie: Mutex<Lie>,
     presets: Mutex<(Vec<Preset>, Option<String>)>,
     pub applied: AtomicBool,
+    /// W5: the export options that outlive one render: (dither mode, resampling quality, loudness report).
+    opts: Mutex<(String, String, bool)>,
 }
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// The engine's export option choices (`export.get_settings`, measured).
+const DITHER: &[&str] = &["off", "tpdf", "noise_shaped"];
+const SRC: &[&str] = &["linear", "sinc_fastest", "sinc_medium", "sinc_best"];
+
 impl Renders {
     pub fn new(delay: Duration) -> Renders {
         let presets = vec![Preset { name: "Master 48k".into(), rate: 48_000, depth: "24".into(), stereo: "stereo".into() }];
-        Renders { tasks: Mutex::new(Vec::new()), cancel: Mutex::new(Vec::new()), next: AtomicU64::new(1), delay_ms: AtomicU64::new(delay.as_millis() as u64), lie: Mutex::new(Lie::None), presets: Mutex::new((presets, None)), applied: AtomicBool::new(false) }
+        Renders { tasks: Mutex::new(Vec::new()), cancel: Mutex::new(Vec::new()), next: AtomicU64::new(1), delay_ms: AtomicU64::new(delay.as_millis() as u64), lie: Mutex::new(Lie::None), presets: Mutex::new((presets, None)), applied: AtomicBool::new(false), opts: Mutex::new(("off".into(), "linear".into(), false)) }
     }
     pub fn set_delay(&self, d: Duration) {
         self.delay_ms.store(d.as_millis() as u64, Ordering::SeqCst);
@@ -86,6 +92,11 @@ impl Renders {
             Some(x) => (x.rate, x.depth.clone(), x.stereo.clone(), Some(x.name.clone())),
             None => (44_100, "16".into(), "jointstereo".into(), None),
         }
+    }
+
+    fn opts_json(&self) -> Value {
+        let o = self.opts.lock().unwrap();
+        json!({"dither": o.0 != "off", "dither_mode": o.0, "dither_mode_choices": DITHER, "loudness_report": o.2, "src_quality": o.1, "src_quality_choices": SRC})
     }
 
     fn settings_json(&self) -> Value {
@@ -114,7 +125,56 @@ impl Renders {
                     }
                 }
             }
-            "export.get_settings" => Ok(json!({"dither": false, "dither_mode": "off", "loudness_report": false, "src_quality": "linear"})),
+            "export.get_settings" => Ok(self.opts_json()),
+            "export.set_dither" => {
+                let mode = args["mode"].as_str().map(String::from).or_else(|| args["dither"].as_bool().map(|d| if d { "tpdf".into() } else { "off".into() }));
+                match mode {
+                    Some(m) if DITHER.contains(&m.as_str()) => {
+                        self.opts.lock().unwrap().0 = m;
+                        Ok(self.opts_json())
+                    }
+                    Some(m) => Err(("invalid_args", format!("args: property 'mode' must be one of off, tpdf, noise_shaped (got '{m}')"))),
+                    None => Err(("invalid_args", "one of 'mode' or 'dither' is required".into())),
+                }
+            }
+            "export.set_src_quality" => match args["src_quality"].as_str() {
+                Some(q) if SRC.contains(&q) => {
+                    self.opts.lock().unwrap().1 = q.into();
+                    Ok(self.opts_json())
+                }
+                q => Err(("invalid_args", format!("src_quality must be one of {} (got {q:?})", SRC.join(", ")))),
+            },
+            "export.set_loudness_report" => match args["enabled"].as_bool() {
+                Some(on) => {
+                    self.opts.lock().unwrap().2 = on;
+                    Ok(self.opts_json())
+                }
+                None => Err(("invalid_args", "args: missing required property 'enabled'".into())),
+            },
+            "export.preset_add" => {
+                let name = args["name"].as_str().unwrap_or("").trim().to_string();
+                let rate = args["sample_rate"].as_i64().unwrap_or(0);
+                if name.is_empty() {
+                    return Some(Err(("invalid_args", "args: missing required property 'name'".into())));
+                }
+                if !(44_100..=192_000).contains(&rate) {
+                    return Some(Err(("invalid_args", format!("sample_rate {rate} is outside 44100..192000"))));
+                }
+                let mut p = self.presets.lock().unwrap();
+                let replaced = p.0.iter().any(|x| x.name == name);
+                p.0.retain(|x| x.name != name);
+                p.0.push(Preset { name: name.clone(), rate: rate as u32, depth: args["bit_depth"].as_str().unwrap_or("16").into(), stereo: args["stereo_mode"].as_str().unwrap_or("stereo").into() });
+                Ok(json!({"name": name, "replaced": replaced, "sample_rate": rate, "bit_depth": args["bit_depth"], "stereo_mode": args["stereo_mode"]}))
+            }
+            "export.preset_remove" => {
+                let name = args["name"].as_str().unwrap_or("");
+                let mut p = self.presets.lock().unwrap();
+                if !p.0.iter().any(|x| x.name == name) {
+                    return Some(Err(("not_found", format!("no render preset named '{name}'"))));
+                }
+                p.0.retain(|x| x.name != name);
+                Ok(json!({"name": name, "count": p.0.len()}))
+            }
             "export.preset_list" => {
                 let p = self.presets.lock().unwrap();
                 let list: Vec<Value> = p.0.iter().map(|x| json!({"name": x.name, "sample_rate": x.rate, "bit_depth": x.depth, "stereo_mode": x.stereo, "format": "", "channels": ""})).collect();

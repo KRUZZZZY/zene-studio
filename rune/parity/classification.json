@@ -40,11 +40,15 @@
   ],
   "export": [
    "test:real_engine_render_export_workflow",
-   "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+   "test:a_render_preset_is_the_engines_and_a_named_undo_step",
+   "test:real_engine_files_and_projects_complete",
+   "test:reference_render_options_presets_stems_sections_queue_and_scripts"
   ],
   "render": [
    "test:real_engine_render_export_workflow",
-   "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked"
+   "test:a_render_runs_beside_the_commands_connection_and_its_file_is_checked",
+   "test:real_engine_files_and_projects_complete",
+   "test:reference_render_options_presets_stems_sections_queue_and_scripts"
   ],
   "task": [
    "test:real_engine_render_export_workflow",
@@ -65,7 +69,12 @@
   "project": [
    "test:real_engine_project_save_reopen_and_history",
    "test:real_engine_shipped_projects_errors_crash_and_recovery",
-   "test:tempo_map_and_time_signature_are_typed_and_checked"
+   "test:tempo_map_and_time_signature_are_typed_and_checked",
+   "test:real_engine_files_and_projects_complete",
+   "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+   "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+   "test:settings_and_metadata_apply_typed_values_refuse_out_of_range_ones_and_undo_in_the_engine",
+   "test:missing_media_is_previewed_and_relinked_unused_media_removed_after_a_question_and_collected"
   ],
   "record": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
@@ -169,13 +178,33 @@
   "session": [
    "test:real_engine_chords_tuning_and_the_clip_launcher",
    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
+  ],
+  "revisions": [
+   "test:real_engine_files_and_projects_complete",
+   "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
+  ],
+  "interchange": [
+   "test:real_engine_files_and_projects_complete",
+   "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+  ],
+  "dawproject": [
+   "test:real_engine_files_and_projects_complete",
+   "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+  ],
+  "reference": [
+   "test:real_engine_files_and_projects_complete",
+   "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+  ],
+  "script": [
+   "test:real_engine_files_and_projects_complete",
+   "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+  ],
+  "stem": [
+   "test:real_engine_files_and_projects_complete",
+   "test:reference_render_options_presets_stems_sections_queue_and_scripts"
   ]
  },
  "command_overrides": {
-  "project.recent": {
-   "status": "blocked",
-   "blocked_by": "the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects"
-  },
   "app.tasks": {
    "status": "equivalent",
    "evidence": [
@@ -301,6 +330,37 @@
   "midi.learn_toggle": {
    "status": "blocked",
    "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools)"
+  },
+  "render.stems": {
+   "status": "blocked",
+   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+  },
+  "range.bounce": {
+   "status": "blocked",
+   "blocked_by": "the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine"
+  },
+  "stem.job_cancel": {
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+  },
+  "stem.job_result": {
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+  },
+  "stem.tracks_create": {
+   "status": "blocked",
+   "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
+  },
+  "stem.model_download": {
+   "status": "blocked",
+   "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed"
+  },
+  "stem.job_start": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_run2.rs:77"
+   ]
   }
  },
  "rows": [
@@ -328,9 +388,13 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_ui.rs:196"
+   ],
+   "note": "File > New from Template... (the system file dialog) and the Start view's list of the .mpt files in the user template folder (<settings.get paths/workingdir>/templates: no engine command lists templates, so factory templates are reached through Browse)"
   },
   {
    "kind": "qt_workflow",
@@ -342,8 +406,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Built: File > Start Hub... (Ctrl+Shift+N) opens the Project panel's Start view: new empty project, the engine's document types, templates, recent projects, Open, and Learn's command palette (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete). Not built: Learn's keyboard-shortcuts page (W6's area) and the online manual (app.online_help answers `requires` a display in serve mode)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -354,8 +418,14 @@
    "groups": [
     "project"
    ],
-   "status": "blocked",
-   "blocked_by": "Open by typed path works (test:real_engine_shipped_projects_errors_crash_and_recovery); Recent Projects is empty in serve mode (engine gap, Q050-512 #4); no native file dialog (needs Rune's native-file-dialog feature and a lock-file change)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+   ],
+   "note": "Open by the system file dialog (Rune's native-file-dialog feature; Browse in the Open question) or a typed path; the engine's recent projects in the Open question and the Start view (project.recent lists them once another project has been open: measured on 0.4.0-alpha.8824)"
   },
   {
    "kind": "qt_workflow",
@@ -366,9 +436,14 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Save and Save As are built (test:real_engine_project_save_reopen_and_history); Save as v2 Container, Save as New Version and Save as default template are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_project_save_reopen_and_history"
+   ],
+   "note": "Save, Save As (with the versioned save's +/- version buttons and the system dialog), Save as v2 Container, Save as New Version and Save as Default Template (asks first; one engine undo step)"
   },
   {
    "kind": "qt_workflow",
@@ -380,9 +455,12 @@
     "project",
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "File > Import... (MIDI or Hydrogen; asks first because the engine records no undo step for an import) and tracks from another project (listed, ticked, imported: one step)"
   },
   {
    "kind": "qt_workflow",
@@ -393,9 +471,12 @@
    "groups": [
     "script"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "File > Run Script... (a Lua file by the system dialog), the shipped scripts, a typed line, an instruction budget and the memory budget (refused outside the engine's range before sending)"
   },
   {
    "kind": "qt_workflow",
@@ -408,8 +489,8 @@
     "export"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "Render/Export of song, loop or bars to WAV/FLAC/Ogg/MP3 with the engine's presets is built (test:real_engine_render_export_workflow); dither, SRC quality, loudness report, stems, sections and queues are not"
+   "note": "Built: Render/Export of song, loop or bars with the engine's presets (test:real_engine_render_export_workflow); W5 added dither, resampling quality and the loudness report, named sections as files and the background render queue (Project > Render; test:real_engine_files_and_projects_complete). Not built: per-render sample rate, bit depth and stereo mode outside presets, compression level, bit rate (no render.render argument carries them), channels (surround; the engine refuses it unless the master is surround) and the loop-repeat count",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -420,9 +501,8 @@
    "groups": [
     "render"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   {
    "kind": "qt_workflow",
@@ -434,9 +514,13 @@
     "project",
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews",
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing"
+   ],
+   "note": "File > Export MIDI... (Ctrl+M): the system file dialog, then project.export_midi; replacing a file asks first"
   },
   {
    "kind": "qt_workflow",
@@ -447,9 +531,12 @@
    "groups": [
     "dawproject"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "Export (the reply's losses shown), read back before importing (format, tracks, clips, losses), import (one undo step, undone on the real engine)"
   },
   {
    "kind": "qt_workflow",
@@ -460,9 +547,12 @@
    "groups": [
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:interchange_exports_and_imports_midi_dawproject_tempo_and_musicxml_with_previews"
+   ],
+   "note": "AAF read first (composition, tracks, clips, embedded and missing media, losses), then imported with an optional media folder; proven on the engine's own fixture tests/data/aaf/PR_WAV_Internal.aaf"
   },
   {
    "kind": "qt_workflow",
@@ -473,9 +563,13 @@
    "groups": [
     "export"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "applying the engine's render presets is built (test:a_render_preset_is_the_engines_and_a_named_undo_step); creating or managing them is not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts",
+    "test:a_render_preset_is_the_engines_and_a_named_undo_step"
+   ],
+   "note": "Presets applied in the render question (Q050-513); added (sample rate checked against the engine's window, bit depth and stereo mode from its schema) and removed in Project > Render, each one engine undo step"
   },
   {
    "kind": "qt_workflow",
@@ -2118,8 +2212,8 @@
     "export"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "Rune's render question has format, range, the engine's presets, destination and overwrite (test:real_engine_render_export_workflow); dither and resampling controls are not built"
+   "note": "Dither and resampling quality are built (Project > Render, File > Render Presets and Options; test:real_engine_files_and_projects_complete) beside the render question (format, range, presets, file; test:real_engine_render_export_workflow); the dialog's compression level, bit rate, per-render sample rate/bit depth outside presets and surround channels are not",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2130,9 +2224,14 @@
    "groups": [
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_system_file_dialog_fills_the_typed_path_and_a_dialog_that_cannot_open_leaves_typing",
+    "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives",
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj.rs:229"
+   ],
+   "note": "The Save As question's - Version / + Version buttons count like VersionedSaveDialog::changeFileNameVersion; Save as New Version is project.save_version"
   },
   {
    "kind": "qt_workflow",
@@ -2174,8 +2273,8 @@
     "window"
    ],
    "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "As file-start-hub: new, document types, templates, recent and the palette are built (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete); Learn's shortcuts page and online manual are not",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2425,9 +2524,8 @@
    "title": "Project notes window",
    "source": "src/gui/ProjectNotes.cpp:52",
    "groups": [],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "no engine command reads or writes the project notes: project.open reports /song/projectnotes as unclaimed (kept, not modelled) and control.commands_list has none (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #3)"
   },
   {
    "kind": "qt_workflow",
@@ -2530,9 +2628,12 @@
    "groups": [
     "reference"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "test:reference_render_options_presets_stems_sections_queue_and_scripts"
+   ],
+   "note": "Open a project beside this one (read only), browse its tracks, clips and devices, copy tracks (one step), clips and devices onto the selected track, close"
   },
   {
    "kind": "qt_workflow",
@@ -2543,9 +2644,8 @@
    "groups": [
     "stem"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the separation model is not bundled and a sandboxed engine is offline (stem.get_state: Model file not found; stem.model_get_state: download not allowed), so no job can run: start, follow, write the stems and place them on tracks are built in Project > Stems and the engine's refusal is shown (test:real_engine_files_and_projects_complete; test:reference_render_options_presets_stems_sections_queue_and_scripts)"
   },
   {
    "kind": "qt_workflow",

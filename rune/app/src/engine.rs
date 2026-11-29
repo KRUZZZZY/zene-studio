@@ -318,6 +318,15 @@ pub trait Engine {
     fn tool(&mut self, _ask: crate::tools::ToolAsk) -> Result<String, String> {
         Err(crate::tools::NO_TOOLS.into())
     }
+    /// The Project panel's engine answers (W5: recent, revisions, settings, media, interchange
+    /// previews, reference, render options and queue, stems, scripts); `None`: no engine.
+    fn proj(&self) -> Option<&crate::proj::ProjView2> {
+        None
+    }
+    /// The reads the Project panel's shown view needs (once a frame).
+    fn proj_want(&mut self, _reads: &[(String, serde_json::Value)]) {}
+    /// Read everything the Project panel shows again (files on disk changed outside the engine).
+    fn proj_refresh(&mut self) {}
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

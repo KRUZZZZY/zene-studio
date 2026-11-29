@@ -29,7 +29,7 @@ use crate::project_file::{HistoryInfo, UndoTarget};
 use crate::zene_history::History;
 
 /// Commands that replace the session (and so empty the engine's journal).
-const REPLACES: &[&str] = &["project.open", "project.new", "project.new_document", "project.switch"];
+const REPLACES: &[&str] = &["project.open", "project.new", "project.new_document", "project.switch", "project.alternative_switch"];
 /// File-level records the engine's undo does not undo as an edit.
 const SAVES: &[&str] = &["project.save", "project.save_version"];
 
@@ -277,7 +277,7 @@ impl Journal {
             self.stack.clear();
             self.redo.clear();
             self.expect.clear();
-            self.replaced_by_open = cmd == "project.open";
+            self.replaced_by_open = cmd == "project.open" || cmd == "project.alternative_switch";
             return;
         }
         let at = Instant::now();

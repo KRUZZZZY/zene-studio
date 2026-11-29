@@ -90,6 +90,13 @@ pub mod surface;
 pub mod tools;
 #[cfg(unix)]
 pub mod session;
+/// W5 (wave 2): files and projects, complete.
+#[cfg(unix)]
+pub mod projects;
+#[cfg(unix)]
+mod projects_edit;
+#[cfg(unix)]
+mod projects_jobs;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -153,6 +160,8 @@ mod imp {
         pub(super) missing: Vec<String>,
         /// The session was opened without some sections (`project.open {sections}`): saving is refused.
         pub(super) partial: Option<String>,
+        /// W5: the template folder, the render queue (session state, `projects_jobs.rs`).
+        pub(super) w5: super::projects::FW5Session,
     }
 
     struct Shared {
@@ -232,7 +241,7 @@ mod imp {
                 cfg,
                 clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
-                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None, merge_clock: None, born: Instant::now(), save_on_top: None, evicted: 0, recent: Vec::new(), missing: Vec::new(), partial: None }),
+                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None, merge_clock: None, born: Instant::now(), save_on_top: None, evicted: 0, recent: Vec::new(), missing: Vec::new(), partial: None, w5: Default::default() }),
                 subscribers: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -446,6 +455,10 @@ mod imp {
             self.shared.state.lock().unwrap().undo.len()
         }
         /// What `project.missing_assets` reports from now on (paths).
+        /// W5: the engine's working folder (`settings.get paths/workingdir`; templates are under it).
+        pub fn set_workdir(&self, dir: &Path) {
+            self.shared.state.lock().unwrap().w5.workdir = Some(dir.to_path_buf());
+        }
         pub fn set_missing(&self, paths: Vec<String>) {
             self.shared.state.lock().unwrap().missing = paths;
         }
@@ -751,7 +764,7 @@ mod imp {
             return sh.renders.render(&project, args);
         }
         if let Some(r) = sh.renders.handle(cmd, args) {
-            if cmd == "export.preset_apply" && r.is_ok() {
+            if matches!(cmd, "export.preset_apply" | "export.preset_add" | "export.preset_remove" | "export.set_dither" | "export.set_src_quality" | "export.set_loudness_report") && r.is_ok() {
                 // As the engine: a journalled step, announced (the fake does not journal it).
                 emit(sh, "edit", cmd, args.clone());
             }
@@ -775,19 +788,27 @@ mod imp {
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
             return r;
         }
+        // W5: session and file level project commands (no journal step; some announced).
+        if let Some((r, announce)) = super::projects::handle(&mut st, cmd, args) {
+            drop(st);
+            if announce {
+                emit(sh, "edit", cmd, args.clone());
+            }
+            return r;
+        }
         if let Some(r) = st.project.read(cmd, args) {
             return r;
         }
         let reporting = super::clips::REPORTING.contains(&cmd) || super::arrange::REPORTING.contains(&cmd);
         let photo = reporting.then(|| super::clips::photo(&st.project));
         match cmd {
-            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" => {
+            "project.save" | "project.open" | "project.new" | "project.recent" | "project.missing_assets" | "project.handoff" | "control.undo_depth" | "project.save_version" | "project.new_document" | "project.alternative_switch" => {
                 let r = files::handle(&mut st, cmd, args);
                 drop(st);
                 if let Ok(v) = &r {
                     match cmd {
-                        "project.save" => emit(sh, "edit", "project.save", args.clone()),
-                        "project.open" | "project.new" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
+                        "project.save" | "project.save_version" => emit(sh, "edit", cmd, args.clone()),
+                        "project.open" | "project.new" | "project.new_document" | "project.alternative_switch" => emit(sh, "project_replaced", cmd, json!({"path": v["file"]})),
                         _ => {}
                     }
                 }
