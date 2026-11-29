@@ -135,6 +135,13 @@ impl FProject {
         id
     }
 
+    /// An audio clip playing `path` (a file the fake does not read), as `clip.consolidate` leaves one.
+    pub fn add_audio_clip(&mut self, track: &str, start: i64, length: i64, path: &str) -> String {
+        let id = self.id("clip");
+        self.clips.push(FClip { id: id.clone(), track: track.into(), start, length: length.max(1), name: String::new(), kind: "audio".into(), offset: 0, muted: false, gain_db: 0.0, path: Some(path.into()) });
+        id
+    }
+
     pub fn add_track(&mut self, kind: &str, name: &str) -> String {
         let id = self.id("trk");
         let channel = matches!(kind, "instrument" | "sample").then(|| self.add_channel(name));

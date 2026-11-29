@@ -191,6 +191,26 @@ impl Recorder {
                 if on { if !before { p.armed_clips.push(c.clone()); } } else { p.armed_clips.retain(|x| *x != c); }
                 Done { reply: Ok(json!({"clip": c, "record": on, "record_before": before, "song_recording": self.recording()})), event: Some((cmd.into(), a.clone())), journal: true }
             }
+            "clip.consolidate" => {
+                // As the engine, for a region holding exactly one clip with a take (what the link
+                // sends): that clip is replaced by a new one playing a file; the take moves with it.
+                let t = a["track"].as_str().unwrap_or("").to_string();
+                let (s0, e0) = (a["start"].as_i64().unwrap_or(0), a["end"].as_i64().unwrap_or(0));
+                let inside: Vec<String> = p.clips.iter().filter(|c| c.track == t && c.start < e0 && c.start + c.length > s0).map(|c| c.id.clone()).collect();
+                if inside.len() != 1 || p.clips.iter().any(|c| inside.contains(&c.id) && (c.start < s0 || c.start + c.length > e0)) {
+                    return Some(err("refused", format!("clip.consolidate: the region [{s0}, {e0}) on {t} must hold whole clips (this fake: exactly one)")));
+                }
+                let old = inside[0].clone();
+                let out = a["out"].as_str().map(String::from).unwrap_or_else(|| format!("/fake/takes/{t}-{s0}-{e0}.wav"));
+                let take = p.takes.remove(&old);
+                let id = p.add_audio_clip(&t, s0, e0 - s0, &out);
+                p.clips.retain(|c| c.id != old);
+                if let Some(tk) = take {
+                    p.takes.insert(id.clone(), tk);
+                }
+                let frames = take.map_or(0, |t| t.0);
+                Done { reply: Ok(json!({"clip": id, "consolidated": [old], "path": out, "frames": frames, "sample_rate": RATE, "start": s0, "end": e0, "track": t})), event: Some((cmd.into(), a.clone())), journal: true }
+            }
             "record.recovery_get_state" => ok(json!({"count": self.offers.len(), "takes": self.offers, "dir": "/fake/takes", "scanned_for": ".rec-journal", "bound": "a crash loses at most 8506 frames"})),
             "record.recovery_place" => {
                 let take = a["take"].as_str().unwrap_or("").to_string();
@@ -282,7 +302,7 @@ pub fn take_reads(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             v["frames"] = json!(frames);
             v["sample_rate"] = json!(RATE);
             v["channels"] = json!(2);
-            v["path"] = json!("");
+            v["path"] = json!(clip.path.clone().unwrap_or_default());
             Some(Ok(v))
         }
         "sample.peaks" => {
@@ -300,7 +320,7 @@ pub fn take_reads(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let vals: Vec<f32> = (0..n).flat_map(|_| [-level, level]).collect();
             let bytes: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
             Some(Ok(json!({"format": "f32le", "encoding": "base64", "base64": crate::b64::encode(&bytes), "bytes": bytes.len(), "channels": 1, "channel_order": "mix", "buckets": n, "requested_buckets": buckets,
-                "start_frame": start, "end_frame": end, "range_frames": end - start, "frames": frames, "sample_rate": RATE, "clip": c, "path": "", "source": "clip", "frames_per_tick": fpt,
+                "start_frame": start, "end_frame": end, "range_frames": end - start, "frames": frames, "sample_rate": RATE, "clip": c, "path": clip.path.clone().unwrap_or_default(), "source": "clip", "frames_per_tick": fpt,
                 "window": {"source_in": 0, "source_out": frames}, "audible": {"source_in": 0, "source_out": frames}, "position_ticks": clip.start, "start_time_offset_ticks": 0, "lead_frames": 0, "reversed": false, "warped": false, "clip_start_frame": 0, "status": "ready"})))
         }
         _ => None,
