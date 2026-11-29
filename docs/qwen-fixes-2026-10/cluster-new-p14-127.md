@@ -105,7 +105,7 @@ Test matrix:
 | 13 | `ctest -R '^SessionTuningTest$' --output-on-failure` | 0 | `test-6-green-reapplied.log` |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`, 8/8 gates) | `gates-1-feature-check.log` |
 | 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-127` | 1 (pre-commit: no commit, no report - the items this commit closes) | `submit-1-check.log` |
-| 16 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-127` (after the commit) | 0 (`RESULT: PASS - submit`, five PASS, clean tree) | `submit-2-check.log` |
+| 16 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-127` (after the fix commit and again after this report's docs-only follow-ups) | 0 (`RESULT: PASS - submit`, five PASS, clean tree) | `submit-2-check.log`, `submit-3-check.log`, `submit-4-check.log` |
 
 Runs 2 and 10 are the RED proofs: `0% tests passed`, `Totals: 29 passed, 2 failed`, and the eight
 `FAIL!` lines name each unusable value and the usable-frequency slot. Run 13 is the same binary with the
