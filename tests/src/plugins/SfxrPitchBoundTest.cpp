@@ -13,7 +13,9 @@
  *
  * A note low enough that a period needs less than one synth frame rendered none, so the synth never
  * advanced and the note stayed silent for good; the period count now carries its fraction into the next
- * period and a period with no synth frame holds the last frame it played (new-p16-229).
+ * period and a period with no synth frame holds the last frame it played (new-p16-229). The carry
+ * only applies to periods whose count truncates to zero: an ordinary note, even one with a
+ * fractional count per period, renders exactly the truncated count it always did.
  */
 
 #include <algorithm>
@@ -57,6 +59,13 @@ constexpr int LowKey = 0;
 constexpr int LowBaseNote = 108;
 constexpr f_cnt_t LowPitchPeriods = 16;
 constexpr int LowPitchCheckedPeriods = 12;
+
+//! One semitone above the base note: ratio 2^(1/12) = 1.0595, so a period needs a non-integer
+//! count of synth frames (271.x at 256 frames and 44.1 kHz) and the carry must not touch it.
+constexpr int FractionalKey = DefaultKey + 1;
+constexpr int FractionalBaseNote = DefaultKey;
+constexpr f_cnt_t FractionalPeriods = 16;
+constexpr int FractionalCheckedPeriods = 12;
 
 //! 84 semitones above base note 0: ratio 2^7 = 128, twice the bound, and an exact multiple of a
 //! synth block so the period needs no discard call.
@@ -372,6 +381,33 @@ private slots:
 
 		QVERIFY2(reference.rendered() > 0, "the synth must have advanced over the periods");
 		QVERIFY2(audible, "the note must have sounded");
+	}
+
+	//! A note one semitone above the base note needs a non-integer count (271.x synth frames) every
+	//! period. The carry is only for periods whose count truncates to zero, so every period of such a
+	//! note must still render exactly the truncated count it always did.
+	void fractionalPitchedNoteKeepsItsOriginalFrameCounts()
+	{
+		const auto frames = Engine::audioEngine()->framesPerPeriod();
+		HeldNote note{FractionalKey, FractionalBaseNote, frames, FractionalPeriods};
+		note.holdTheSound();
+
+		const double exact = note.exactSynthFramesForPeriod();
+		QVERIFY2(exact - std::floor(exact) > 0.0,
+			qPrintable(QStringLiteral("a period needs %1 synth frames, which is a whole number").arg(exact)));
+
+		SfxrSynth reference{&note.instrument()};
+		for (int period = 0; period < FractionalCheckedPeriods; ++period)
+		{
+			note.playPeriod();
+			const auto pitched = note.synthFramesForPeriod();
+			std::vector<SampleFrame> raw(static_cast<std::size_t>(pitched));
+			reference.update(raw.data(), static_cast<int32_t>(pitched));
+
+			QVERIFY2(sameFrames(note.buffer(), resampled(raw, frames)),
+				qPrintable(QStringLiteral("period %1 must render the %2 synth frames it always did")
+					.arg(period).arg(pitched)));
+		}
 	}
 
 	//! MTS-ESP accepts any finite positive frequency a float holds (`src/core/SessionTuning.cpp:373-381`),
