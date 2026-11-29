@@ -154,10 +154,14 @@ feature-check kads-Q050-306-port (base 34b5e30a2, 13 changed files; logs in .../
 RESULT: PASS
 ```
 
-Registration: `tests/src/core/FixedRateAudioDevice.h` (new fork test support) is appended to
-`tests/fork-sources.txt`; `include/Mixer.h` and `src/core/Mixer.cpp` are inherited files, so their
-two changes are appended to `tests/upstream-modifications.txt` with a reason. Both lists end with
-a newline. The other changed files were already registered as fork sources.
+Registration: `tests/src/core/FixedRateAudioDevice.h` (new fork test support) enters
+`tests/fork-sources.txt` in the position the manifest's own recipe derives, and
+`tests/all-sources.txt` in the same sorted position (both manifests must reproduce: the first
+attempt appended it at the end and the fork-sources gate refused it - `gates-2.log`, both
+manifest rows FAIL; corrected and re-run, `fork-gate-3.log` PASS, `all-sources-1.log` REPRODUCES,
+`gates-3.log` all PASS). `include/Mixer.h` and `src/core/Mixer.cpp` are inherited files, so their
+two changes are appended to `tests/upstream-modifications.txt` with a reason. All three lists end
+with a newline. The other changed files were already registered as fork sources.
 
 ## Round 2 (kept for the record): the rate guard
 
