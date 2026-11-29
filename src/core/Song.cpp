@@ -23,6 +23,7 @@
  */
 
 #include "Song.h"
+#include "ArmedTrackRecordClips.h"
 #include <QTextStream>
 #include <QCoreApplication>
 #include <QDebug>
@@ -1096,6 +1097,8 @@ void Song::startSongPlayback( bool recording )
 	// and playAndRecord's flag was set after this returned, so a period in THAT gap marked
 	// a record clip as playing without starting its handle and the take stayed empty. The
 	// model lock is recursive, so the slots' own requestChangeInModel() nests.
+	// A record pass gives every armed sample track a clip to record into, before the transport runs.
+	if( recording || latched ) { armedtrack::prepareRecordClips( this, TimePos( getPlayPos( PlayMode::Song ).getTicks() ) ); }
 	Engine::audioEngine()->requestChangeInModel();
 	if( recording || latched ) { m_recording = true; }
 
