@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <thread>
 
 #include "AudioDevice.h"
@@ -279,6 +280,9 @@ LinkPeriod LinkAudioFollower::engagedPeriod(AbletonLinkSession& session, Song& s
 	const PeriodClock clock = clockFor(session);
 	const EdgeStep edge = nextEdge(rolling);
 	const LinkAudioChange change = takeChange(song, edge.rolling, edge.edged);
+	// Published BEFORE the commit, so the application thread that sees the
+	// committed state also sees that it is this follower's own (queuedEcho).
+	if (edge.intermediate) { publishQueuedEdge(edge.rolling, clock.hostUs); }
 	const double quantum = m_quantum.load(std::memory_order_relaxed);
 	const LinkTimelinePoint point = session.audioPeriod(clock.hostUs, quantum, change);
 	m_periods.fetch_add(1, std::memory_order_relaxed);
@@ -306,7 +310,10 @@ LinkAudioFollower::EdgeStep LinkAudioFollower::nextEdge(bool rolling) noexcept
 	const std::uint32_t count = edgeCount(log);
 	const EdgeScan scan = scanEdges(log, m_seenEdges, m_wasRolling);
 	EdgeStep step;
-	step.intermediate = scan.changes == 2 || (scan.changes == 1 && scan.state != rolling);
+	// Only start/stop sync sends an edge to Link: without it there is nothing to
+	// put in order, and the transport's state is all a period follows.
+	step.intermediate = m_startStopSync.load(std::memory_order_relaxed)
+		&& (scan.changes == 2 || (scan.changes == 1 && scan.state != rolling));
 	if (!step.intermediate)
 	{
 		// Nothing queued past what this period sees: commit the transport's state.
@@ -320,6 +327,32 @@ LinkAudioFollower::EdgeStep LinkAudioFollower::nextEdge(bool rolling) noexcept
 	step.edged = true;
 	step.rolling = !m_wasRolling;
 	return step;
+}
+
+void LinkAudioFollower::publishQueuedEdge(bool playing, std::int64_t hostUs) noexcept
+{
+	const std::uint32_t next = m_queuedEchoCount.load(std::memory_order_relaxed);
+	m_queuedEchoes[next % QueuedEchoSlots].store(hostUs * 2 + (playing ? 1 : 0), std::memory_order_relaxed);
+	m_queuedEchoCount.store(next + 1u, std::memory_order_release);
+}
+
+bool LinkAudioFollower::queuedEcho(bool playing, std::int64_t startTimeUs) const
+{
+	// Link may carry a start/stop time through its session's beat grid and ghost
+	// time and back (Controller.hpp, mapStartStopStateFromSessionToClient), which
+	// rounds to whole microseconds at each step: a match is the same moment to
+	// within a few microseconds. Two periods' host times are a period (at least
+	// about a millisecond) apart, and a peer's edge does not land there by chance.
+	constexpr std::int64_t ToleranceUs = 10;
+	const std::uint32_t count = m_queuedEchoCount.load(std::memory_order_acquire);
+	const std::uint32_t filled = std::min<std::uint32_t>(count, QueuedEchoSlots);
+	for (std::uint32_t slot = 0; slot < filled; ++slot)
+	{
+		const std::int64_t entry = m_queuedEchoes[slot].load(std::memory_order_relaxed);
+		const bool same = ((entry & 1) != 0) == playing && std::llabs(entry / 2 - startTimeUs) <= ToleranceUs;
+		if (same) { return true; }
+	}
+	return false;
 }
 
 LinkPeriod LinkAudioFollower::holdForEdge(bool rolling) noexcept

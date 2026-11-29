@@ -60,7 +60,7 @@ session. The test:
 It is not placed in `AbletonLinkSessionTest` because that executable segfaults on this host before reaching new slots
 (see Other findings).
 
-## Commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-92.r1/logs`)
+## Round 1 commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-92.r1/logs`)
 
 | step | command | EXIT | log |
 |---|---|---|---|
@@ -83,61 +83,156 @@ way with the fix reverted, so neither is caused by this change:
 - `ControlLinkCommandsTest` reports "Not Run": its python driver's binary was not built here. With the fix reverted the
   log is 27-revert-ControlLinkCommandsTest.log, EXIT 8.
 
+## Round 2: the review's two findings
+
+### 1. Start/stop sync disabled: a restart was held (regression, fixed)
+
+Round 1 took the queued-edge path whatever the sync setting. `nextEdge()` found two changes and returned
+`intermediate`, `engagedPeriod()` returned `holdForEdge()` = `Hold`, and `Song::processNextBuffer()` (`src/core/Song.cpp:496`)
+skipped rendering, even though `takeChange()` sends nothing to Link when sync is off. Now `nextEdge()`
+(`src/core/LinkAudioFollower.cpp:315`) takes the queued path only when `m_startStopSync` is on. With sync off, one period
+consumes every noted edge and follows the transport's own state, exactly as before round 1: a restart reaches the phase lock
+as `started`, and any Hold is the lock's own count-in, counted in `reading().holds`.
+
+### 2. The bridge replayed the follower's own queued stop into the restarted song (fixed)
+
+`AbletonLinkBridge::followStartStop()` (`src/core/AbletonLinkBridge.cpp:200-212`) used to read the queued intermediate STOP,
+committed by the audio thread for a stop+restart, as a session change and call `song->stop()` on the song that had already
+restarted. The fix:
+- **Publish.** Before it commits a queued (intermediate) edge, the follower publishes it with `publishQueuedEdge()`
+  (`src/core/LinkAudioFollower.cpp:285,332`). The ring has 4 slots of `hostUs * 2 + playing`, with an atomic count.
+  The store is a release and happens BEFORE the commit. So the application thread that sees the committed state through
+  Link's FIFO and client-state mutex also sees the entry. On the audio thread this is one relaxed and one release store,
+  with no allocation, lock or log.
+- **Match.** `LinkAudioFollower::queuedEcho(playing, startTimeUs)` (`:339`, declared `include/LinkAudioFollower.h:157`)
+  matches a session start/stop state against those entries, to within 10 µs.
+  - Alone, Link returns the committed time exactly. `AbletonLinkSession.cpp` `applyPlaying()` passes `at`, and `pointOf()`
+    reads `timeForIsPlaying()`.
+  - With peers, Link may carry it through the session's beats and ghost time and back
+    (`src/3rdparty/ableton-link/link/include/ableton/link/Controller.hpp`, `mapStartStopStateFromSessionToClient`). That round
+    trip rounds to whole microseconds at each step.
+  - Two periods' host times are at least a period (about a millisecond) apart.
+- **Ignore.** `followStartStop()` ignores a matching state (`src/core/AbletonLinkBridge.cpp:209`): the song has already left
+  it, and the next period commits the song's real state. Every other session change is followed as before. The check sits
+  after the existing `m_lastSessionPlaying` and `song->isPlaying()` tests, so it only ever stops the bridge from reversing a
+  restarted song.
+
+**A Link behaviour found on the way.** While Link applies an alone start that re-maps the beat grid, its application side
+can show the previous start/stop state again for a moment. `Controller.hpp:355-372` (`updateSessionTiming`) rewrites the
+client start/stop state from the session's before `handleClientState` stores the new one (`:443-457`). After a queued stop,
+that flicker is a mapped-back copy of the queued stop itself, so `queuedEcho()` masks it as well.
+
+### Round 2 tests (`tests/src/core/LinkTransportEdgeTest.cpp`, all in the existing file)
+
+- `aRestartWithoutStartStopSyncIsNotHeld`: sync off, a stop and restart between two periods. The period after it may return
+  Hold only as the phase lock's count-in, i.e. with `reading().holds` incremented. Round 1 returned an uncounted edge Hold.
+- `theBridgeDoesNotReplayAQueuedStop`: the reviewer's sequence, with a real `AbletonLinkBridge` (its own enabled session,
+  start/stop sync on) and `bridge.service()` between the two queued commits.
+  1. Start, then settle and serve, so the bridge knows the session plays.
+  2. Stop and restart. The period commits the queued STOP; the test waits until the application side shows it, then calls
+     `service()`. The song must still be playing.
+  3. The next period commits the START. The test serves it; the song is playing.
+  4. A session START that no queued edge stands behind must still be followed. No peer can be formed on this host
+     (multicast is not delivered; `AbletonLinkInteropTest` skips for that reason), so a period that sees the transport
+     rolling with no noted edge commits a plain start. The test serves until the bridge acts, at most 1000 services (a
+     count, not a clock), because of the flicker described above.
+  Waits are on Link's state (`waitForSessionPlaying`, `settleTheStart`), never on a clock. `settleTheStart` commits a tempo
+  after the first start and waits until the application side shows it. Link applies the audio thread's commits in order,
+  so at that point the start's own update has finished, and step 2 is a real *change* for the bridge in every run. That
+  is what makes the reverted run fail 10/10.
+- The round-1 slot `restartBetweenPeriodsReachesTheSession` is kept unchanged. Only the `period()` helper now returns the
+  `LinkPeriod` and takes the session it reads Link's clock from.
+
+### Round 2 commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-92.r2/logs`)
+
+The product files are `include/LinkAudioFollower.h`, `src/core/LinkAudioFollower.cpp` and `src/core/AbletonLinkBridge.cpp`.
+
+| step | command | EXIT | log |
+|---|---|---|---|
+| build | `cmake --build build --target zene LinkTransportEdgeTest LinkPhaseLockTest -j4` | 0 | 30-build-green.log |
+| GREEN | `cd build/tests && ctest -R LinkTransportEdgeTest -V` | 0 | 31-test-green.log (5 passed, 0 failed) |
+| GREEN ×40 | `ctest -R LinkTransportEdgeTest --repeat until-fail:40 --output-on-failure` | 0 | 32-test-green-repeat40.log (40 runs) |
+| 4b revert | `git diff -- include/LinkAudioFollower.h src/core/LinkAudioFollower.cpp src/core/AbletonLinkBridge.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 | fix.patch |
+| 4b build | `cmake --build build --target zene LinkTransportEdgeTest -j4` | 0 | 33-build-revert.log |
+| 4b RED | `ctest -R LinkTransportEdgeTest -V` | 8 | 34-test-revert.log (3 passed, 2 failed, quoted below) |
+| 4b RED ×10 | `ctest -R LinkTransportEdgeTest --repeat until-pass:10 --output-on-failure` | 8 | 35-test-revert-repeat10.log (10 runs, all failed) |
+| 4b reapply | `git apply logs/fix.patch` | 0 | — |
+| 4b build | `cmake --build build --target zene LinkTransportEdgeTest LinkPhaseLockTest -j4` | 0 | 36-build-reapply.log |
+| 4b GREEN | `ctest -R LinkTransportEdgeTest -V` | 0 | 37-test-reapply.log (5 passed, 0 failed) |
+| family | `ctest -R 'LinkPhaseLockTest\|LinkAudioStreamTest\|LinkAudioCodecTest\|LinkTransportEdgeTest\|AbletonLinkInteropTest' --output-on-failure` | 0 | 39-test-family.log (5/5) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | 40-feature-check.log (all 8 rows PASS) |
+
+The two failures in the RED run (34-test-revert.log):
+- `FAIL! aRestartWithoutStartStopSyncIsNotHeld() 'verdict != LinkPeriod::Hold || after.holds > before.holds' returned FALSE`
+- `FAIL! theBridgeDoesNotReplayAQueuedStop() 'outcome.playingAfterEcho' returned FALSE. (the bridge played this instance's own queued stop back into the restarted song)`
+
+Earlier round-2 attempts are kept in the log folder: 10-29 are runs of the test before the two fixes to it described
+above. With the fix applied, the first draft of the step-4 stand-in, a plain stop, failed
+(`'outcome.followedStop' returned FALSE`, 11-test-green.log): from back-to-back test periods its host time could fall
+inside the first tolerance of 1 ms. That led to the 10 µs tolerance and to the start stand-in. The draft with the start
+stand-in then failed intermittently (22-test-green-repeat.log, `'outcome.followedStart' returned FALSE`) because of the
+Link flicker, which led to the bounded serve loop and `settleTheStart`.
+
 ## Self-check
 
-- **The test fails without the fix and passes with it.** With the product change reverted (`git apply -R` of
-  `fix.patch`) the test gives EXIT 8, failing on `'!stoppedBetween' returned FALSE` (34-test-revert.log). Re-applied,
-  it gives EXIT 0 (36-test-reapply.log). The first RED run also gave EXIT 8 (05-test-red.log).
-- **The test is deterministic.** It has no sleeps and no timeouts, and runs on one thread: the test thread acts as the
-  audio thread, and the edges are noted by direct `noteTransportEdge()` calls between periods. Two properties of Link
-  were made explicit:
-  1. The session is enabled. Only an enabled Link serves this thread's own commits back to its next capture: when it
-     is disabled, `makeRtTimestamp()` returns 0 (`src/3rdparty/ableton-link/link/include/ableton/link/Controller.hpp`,
-     `clientStateRtSafe`/`makeRtTimestamp`), and the capture reads the application state, which another Link thread
-     updates later. That was a real race in an earlier draft.
-  2. Link keeps a start/stop commit only when its microsecond timestamp is strictly later than the previous one
-     (`Controller.hpp:85-92`, `selectPreferredStartStopState`). The helper `period()` (`LinkTransportEdgeTest.cpp:49`)
-     therefore waits until the Link clock has moved past the moment it was called before running the period. That wait
-     always ends within one microsecond tick, and it is ordering, not timing. Real periods are milliseconds apart. An
-     earlier draft without this wait failed 1 run in 4 (22-test-green-repeat.log). With it, 40/40 runs pass
-     (31-test-green-repeat40.log).
+- **The regression tests fail without the fix and pass with it.**
+  - Round 2: with this round's product change reverted (`git apply -R fix.patch`), the run gives EXIT 8, with the two new
+    slots failing (34-test-revert.log). It failed 10 of 10 runs (35-test-revert-repeat10.log, EXIT 8). Re-applied, it gives
+    EXIT 0 with 5/5 slots passing (37-test-reapply.log), and EXIT 0 over 40 repeats (32-test-green-repeat40.log).
+  - Round 1: the original slot `restartBetweenPeriodsReachesTheSession` failed against the base code with EXIT 8
+    (`r1/logs/34-test-revert.log`) and passed with EXIT 0 (`r1/logs/36-test-reapply.log`). It still passes in 37-test-reapply.log.
+- **The tests are deterministic.**
+  - No sleeps and no timeouts.
+  - The test thread plays the audio thread, so periods run exactly when the test calls them.
+  - The tests wait on Link's own state, not on time: `waitForSessionPlaying` waits for the application-side playing state,
+    and `settleTheStart` waits for a tempo committed after the start to show.
+  - `period()` waits only for Link's microsecond clock to tick past the call. Link keeps a start/stop commit only when its
+    timestamp is strictly later (`Controller.hpp:85-92`).
+  - The serve loop in step 4 is bounded by a count (1000 services), not a clock.
 - **The fix is at the cause and complete.**
-  - Producer: the only product producer is the `playbackStateChanged` connection at `src/core/AbletonLinkBridge.cpp:127`.
-    It is unchanged, and its parameterless call now records the state. Song's emitters are `src/core/Song.cpp` lines
-    1111 (start), 1163 (pattern), 1188 (MIDI clip), 1243 (pause toggle) and 1341 (stop). Each emits after its state is
-    set, so the recorded state is the one the audio thread will see.
-  - Consumer: the only consumer is `engagedPeriod()`. The joining path uses `edgeCount()` of the same log
-    (`LinkAudioFollower.cpp`, the `!m_wasEngaged` block), and `disengaged()` does not read edges. The pattern and
-    MIDI-clip play modes record `false`, which is the same predicate `Song::processNextBuffer()` uses for `rolling`, so
-    a pattern restart does not announce a spurious start.
-  - Test call site: the only other caller is `LinkPhaseLockTest.cpp:264`. That test is unchanged and passes.
-  - Siblings: the session's `applyPlaying()` dedup is left as it is. It is still right that a start this engine made
-    *because* the session started is not echoed back.
+  - The queued-edge path is gated by start/stop sync in its single source, `nextEdge()`. `takeChange()` already sent
+    nothing without sync.
+  - Echoes are published only where intermediate commits are made (`engagedPeriod`, `:285`).
+  - The only consumer of a session start/stop change is `AbletonLinkBridge::followStartStop()`; `service()` is its only
+    caller, and it is the one place that turns a session state into `song->playSong()` or `song->stop()`. The tempo path
+    (`followSessionTempo`) is untouched.
+  - `setStartStopSync()` on the bridge already resets `m_lastSessionPlaying`, and the follower reads the sync flag every
+    period, so turning sync on or off between periods takes effect at the next period.
+  - Without Link, the follower compiles against `AbletonLinkSessionStub.cpp`. The new API takes plain values, and
+    `LinkPhaseLockTest` builds and passes (39-test-family.log).
 - **No collateral damage.**
-  - Nothing is saved or loaded: the log is runtime-only follower state, so projects load exactly as before.
-  - No limit or check is added for callers to hit. The 32-edge window only bounds how far back the audio thread can
-    read. More than 32 edges between two periods is not reachable from a UI. If it ever happens, the older edges are
-    treated as past, which is the old collapsing behaviour.
-  - No control command was added. Behaviour with one edge per period, or with no edges, is unchanged.
+  - Nothing is saved or loaded, so projects load as before.
+  - No limit is added for other callers to exceed. The 4-slot ring only bounds how many queued edges the bridge can still
+    recognise. Four restarts within one 25 ms bridge service interval are not reachable by hand.
+  - With sync off, behaviour is the pre-round-1 behaviour.
+  - A session change that is not one of this follower's queued edges is followed as before (step 4 of the bridge test).
+    `AbletonLinkInteropTest` passes, but its peer cases skip on this host for lack of multicast.
+  - No control command was added (no ControlCommandsSnapshot change).
+  - Realtime: the audio thread gains two atomic stores per queued edge.
+  - Concurrency: the release/acquire pair on `m_queuedEchoCount`, ordered before the commit, is argued above. TSan does not
+    run on this box.
 - **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is FIXED.
 
 ## Delegation
 
-- Sonnet (2 starts): wrote the regression slot from my design, then moved it into its own executable and registered it
-  (logs 01-05).
-- Haiku (3 starts): ran every build, test, family run and 4b revert/reapply sequence (logs 10-36), plus the first
-  feature_check run (37-feature-check.log, EXIT 1). Both of its FAIL rows were the manifest recipe not yet deriving the
-  untracked new test file; they passed once the file was staged.
-- DeepSeek (1 call): ran the final feature_check. Its sandbox could not write the log folder, so I copied its log into
-  38-feature-check.log.
-- I diagnosed the bug, designed and wrote the product fix, found both Link-related test artifacts and made the two test
-  edits for them (`session.enable`, `period()`), and wrote this report. I wrote the product fix myself because its
-  lock-free edge-log design had to be exact; the specification would have been as long as the code.
+- Round 1:
+  - Sonnet wrote the first regression slot and moved it into its own executable.
+  - Haiku ran every build and test (r1 logs 10-36).
+  - DeepSeek ran a gate check.
+- Round 2:
+  - Sonnet (1 start) wrote the two new slots and their helpers from my design. Its build stopped on my product typo: a local
+    named `slots`, which collides with Qt's macro. I fixed that myself.
+  - Haiku (4 starts) ran every build, test, repeat, 4b revert/reapply, family run and gate run (r2 logs 10-40).
+  - I wrote the product changes (sync gate, echo ring, bridge check) and both test fixes for Link's behaviour (the start
+    stand-in with the bounded serve loop, and `settleTheStart`). Each was smaller than a request would have been.
 
 ## Other findings
 
-- `tests/src/core/AbletonLinkSessionTest.cpp`: when multicast is not delivered, `joinBoth()` calls `QSKIP` inside a
-  helper. That returns only from the helper, so `twoParticipantsFormOneSession` goes on to call `m_a->numPeers()` on a
-  null session and the executable segfaults (24-test-link-all.log, 27-revert-AbletonLinkSessionTest.log). It happens
-  with and without this fix. It is not fixed here.
-- `ControlLinkCommandsTest` is listed by `ctest -R Link` but its executable was not in this build tree ("Not Run").
+- `tests/src/core/AbletonLinkSessionTest.cpp`: when multicast is not delivered, `joinBoth()` calls `QSKIP` inside a helper.
+  That returns only from the helper, so `twoParticipantsFormOneSession` goes on to dereference a null session and the
+  executable segfaults. This happens with and without this fix (r1 logs 24 and 27).
+- Ableton Link's application-side start/stop flicker while an alone start re-maps the grid (`Controller.hpp:355-372`
+  against `:443-457`, described above). A bridge service that samples it could see the old state for a moment. At the
+  25 ms service interval, two samples cannot land inside a window that lasts microseconds, and after a queued stop
+  `queuedEcho()` masks it. Not changed here.
+- `ControlLinkCommandsTest` was "Not Run" in round 1 because its binary was not in this build tree.
