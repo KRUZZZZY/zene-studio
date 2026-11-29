@@ -150,6 +150,9 @@ files stay at 499 / 352 / 393 code lines now.
 - The reviewer's three points: the lower boundary is defined and tested through the command and the
   playback arithmetic (§1), old projects load and stay editable (§2), and `git status` is clean with
   no untracked `Testing/` (§3).
+- ALREADY-FIXED / FALSE-POSITIVE question: N/A — the verdict is FIXED (REAL), and the reviewable
+  proof is the RED runs in `test-1.log` (product at HEAD, `warp_bpm 1e-307 was accepted`) and
+  `test-5.log` (product patch reversed), not a citation alone.
 
 ## Other findings
 
