@@ -77,7 +77,9 @@ state. The pre-fix failure is the first assertion, `tests/src/core/ChordTrackTes
 
 ## Commands and exit codes
 
-Every log is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-318.r1/logs`.
+Every log is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-318.r1/logs`. The branch is
+`bugs/qwen-new-p16-318`; the fix commit is `0758593226` (product, test and this report), followed
+by `beed42014d` (a line-reference correction in this report only).
 
 | step | command | exit | log |
 |---|---|---|---|
@@ -98,7 +100,7 @@ Every log is in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-318.r1/logs
 | 4b GREEN build | `cmake --build build --target zene ChordTrackTest --parallel 4` | 0 | `build-5-4b-green.log` |
 | 4b GREEN run | `cd build/tests && ctest -R '^ChordTrackTest$' --output-on-failure` | **0** (1/1 passed) | `test-6-4b-green.log` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (8/8 rows PASS) | `feature-1.log` |
-| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-318` | **0** (RESULT: PASS) | `submit-1.log` |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-318` | **0** (RESULT: PASS) | `submit-1.log`, re-run on the committed state in `submit-2.log` (also exit 0) |
 
 The RED assertion was the bug itself:
 
