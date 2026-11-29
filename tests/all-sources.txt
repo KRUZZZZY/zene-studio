@@ -3529,6 +3529,7 @@ tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/MidiCompLaneGuiTest.cpp
 tests/src/gui/MidiControllerMenuTest.cpp
 tests/src/gui/MidiLearnGuiTest.cpp
+tests/src/gui/MidiLearnMenuTest.cpp
 tests/src/gui/MidiReconnectActionTest.cpp
 tests/src/gui/MidiTakeMenuTest.cpp
 tests/src/gui/MidiWorkflowBindingsGuiTest.cpp
