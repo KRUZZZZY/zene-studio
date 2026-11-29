@@ -353,6 +353,12 @@ fn real_engine_every_tools_list_row_actions_and_inherited_devices_w11() {
         pt(&mut r, PtCmd::List(l.id));
         let args = crate::ptools_lists::list_args(l, Some(&file), "");
         let v = same(&mut r, l.list, args, &["counters", "next_bar_ticks", "next_beat_ticks", "position_ticks", "tasks", "count", "live", "elapsed_ms"]);
+        // A row of the real engine carries every field the list's actions take from it.
+        if let Some(row) = crate::ptools_lists::rows(l, &v).first() {
+            for (a, (_, field)) in l.actions.iter().flat_map(|a| a.from_row.iter().map(move |f| (a, f))) {
+                assert!(!row[*field].is_null(), "{} > {}: the engine's row has no '{field}': {row}", l.title, a.label);
+            }
+        }
         let rows = crate::ptools_lists::rows(l, &v).len();
         if l.id != "tasks" {
             assert!(text(&r, "pt-count").starts_with(&format!("{rows} row")), "{}: {}", l.id, text(&r, "pt-count"));

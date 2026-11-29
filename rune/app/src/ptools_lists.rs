@@ -276,6 +276,46 @@ mod tests {
         assert!(matches(&json!({"name": "Bass"}), &["name".into()], "bas") && !matches(&json!({"name": "Bass"}), &["name".into()], "x"));
     }
 
+    /// Each table entry against the engine's own argument schema (the fake's catalogue is cut from the
+    /// real one): every argument it sends is one the command takes, and an act that does not go
+    /// through the form sends everything the command requires.
+    #[test]
+    fn every_row_action_button_and_entry_fits_its_commands_argument_schema() {
+        let cat: Value = serde_json::from_str(include_str!("../../link/src/fake/commands.json")).unwrap();
+        let schema = |cmd: &str| cat["commands"].as_array().unwrap().iter().find(|c| c["id"] == cmd).map(|c| c["args_schema"].clone()).unwrap_or_else(|| panic!("{cmd} is not in the catalogue"));
+        let check = |what: &str, cmd: &str, sent: Vec<String>, asks: bool| {
+            let sc = schema(cmd);
+            for k in &sent {
+                assert!(!sc["properties"][k.as_str()].is_null(), "{what}: {cmd} takes no argument '{k}'");
+            }
+            if !asks {
+                for r in sc["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    assert!(sent.iter().any(|k| k == r), "{what}: {cmd} requires '{r}', which is not sent and not asked for");
+                }
+            }
+        };
+        let keys = |fixed: &str| -> Vec<String> { serde_json::from_str::<Value>(fixed).unwrap().as_object().unwrap().keys().cloned().collect() };
+        for l in LISTS {
+            check(l.title, l.list, keys(l.args), false);
+            if let Some(f) = l.filter_arg {
+                check(l.title, l.list, vec![f.to_string()], true);
+            }
+            for a in l.actions {
+                let sent = keys(a.fixed).into_iter().chain(a.from_row.iter().map(|x| x.0.to_string())).collect();
+                check(&format!("{} > {}", l.title, a.label), a.cmd, sent, a.ask);
+            }
+            for e in l.extras {
+                check(&format!("{} > {}", l.title, e.label), e.cmd, keys(e.fixed), e.ask);
+            }
+        }
+        for e in crate::ptools::ENTRIES {
+            check(e.label, e.cmd, keys(e.fixed), e.ask);
+        }
+        for c in crate::ptools::CHOICES {
+            check(c.label, c.cmd, vec![c.key.to_string()], false);
+        }
+    }
+
     #[test]
     fn every_list_names_real_commands_and_unique_ids() {
         let cat: Value = serde_json::from_str(include_str!("../../link/src/fake/commands.json")).unwrap();

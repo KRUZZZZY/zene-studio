@@ -40,7 +40,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         return body.child(col().grow(1.0).padding(14.0).fill(t.panel).child(label(NO_TOOLS, T_BODY, t.text_dim).wrap()));
     }
     let v = s.ptools.view();
-    let mut chooser = col().key("pt-chooser").role("radiogroup").label("Tools view").w(128.0).h_full().padding(6.0).gap(3.0).fill(t.panel).scroll(rune::ScrollSpec { stick_bottom: false });
+    let mut chooser = col().key("pt-chooser").role("radiogroup").label("Tools view").w(176.0).h_full().padding(6.0).gap(3.0).fill(t.panel).scroll(rune::ScrollSpec { stick_bottom: false });
     for x in PtView::ALL {
         chooser = chooser.child(chip(t, format!("pt-view-{}", x.id()), x.title(), format!("Show {}", x.title()), v == x, pt(PtCmd::Show(Some(x)))));
     }

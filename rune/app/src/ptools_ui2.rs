@@ -130,8 +130,13 @@ pub fn masking_view(s: &App, t: &Theme) -> El {
         Some(v) => {
             let name = |id: &Value| channels(s).into_iter().find(|c| Some(c.0.as_str()) == id.as_str()).map_or(id.as_str().unwrap_or("").to_string(), |c| c.1);
             for (i, k) in v.iter().enumerate() {
-                let text = format!("{} / {}: {:.0}-{:.0} Hz, {} dB on {} ({})", name(&k["a"]), name(&k["b"]), k["low_hz"].as_f64().unwrap_or(0.0), k["high_hz"].as_f64().unwrap_or(0.0), k["cut_db"], name(&k["target"]), k["reason"].as_str().unwrap_or(""));
-                r = r.child(chip(t, format!("pt-clash-{i}"), &text, text.clone(), s.ptools.clash == Some(i), pt(PtCmd::Clash(i))).role("option").w_full());
+                // The clash in the row; the engine's reason under it (wrapped: it is a sentence).
+                let head = format!("{} / {}: {:.0}-{:.0} Hz, {} dB on {}", name(&k["a"]), name(&k["b"]), k["low_hz"].as_f64().unwrap_or(0.0), k["high_hz"].as_f64().unwrap_or(0.0), k["cut_db"], name(&k["target"]));
+                let why = k["reason"].as_str().unwrap_or("");
+                r = r.child(chip(t, format!("pt-clash-{i}"), &head, format!("{head} ({why})"), s.ptools.clash == Some(i), pt(PtCmd::Clash(i))).role("option").w_full());
+                if !why.is_empty() {
+                    r = r.child(note(t, why).key(format!("pt-clash-why-{i}")));
+                }
             }
             r = r.child(btn(t, "pt-apply".into(), "Apply", "Write the selected clash's proposed cut to the target channel's strip EQ (one undo step)".into(), pt(PtCmd::Apply)));
         }
