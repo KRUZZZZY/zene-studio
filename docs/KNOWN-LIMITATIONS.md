@@ -895,9 +895,11 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
     mode, and a project that asks for it loads and renders through WSOLA; even with the library, a pass for
     which both of the clip's two stretcher voices are busy falls back to WSOLA for that pass. `warp.list`
     reports `stretch_algorithm` (`"rubberband"` only when the library actually rendered).
-  The refusals are honest: the pitch-preserving modes (`preserve_pitch`, `rubberband`) are refused for a
-  clip that renders linearly (no markers, no source tempo — there is no rate change to preserve the pitch
-  across), and `rubberband` is refused by a build without the library.
+  A mode is the clip's own setting, stored before its warp exists: a clip that renders linearly (no
+  markers, no source tempo — nothing to preserve the pitch across) renders exactly as it did, and the
+  stored mode renders the rate change from the pass in which a marker or the clip's source tempo gives
+  it one. `renders_linearly` in the `warp.list` / `warp.stretch` reply says which of the two the clip
+  is, and `rubberband` is still refused by a build without the library.
   Verified in the tree: `docs/WARP.md` §0 is the warp lane's report — `WarpMarkers` is a child element of
   `<sampleclip>`, markers are pinned to source frames so a trim moves `sourceIn`/`sourceOut` and the markers stay
   on the audio, the map is monotonic and exact at every marker, with no markers it is the pre-warp arithmetic bit

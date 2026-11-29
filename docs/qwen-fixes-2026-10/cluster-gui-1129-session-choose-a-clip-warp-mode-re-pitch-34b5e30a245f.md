@@ -1,178 +1,199 @@
-FALSE-POSITIVE
+FIXED
 
-# gui-1129 / session: "Warp modes require a clip with a tempo change"
+# gui-1129 / session: choosing a clip's warp mode on a freshly imported clip
 
 Cluster `gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f` (sweep check
 `050/m0-train-56`, the clip menu's "Warp mode" submenu). Finding's anchor:
-`src/core/ControlCommandsWarpEdit.cpp:425`.
+`src/core/ControlCommandsWarpEdit.cpp:425`. Round 1 called this a false positive and was sent back:
+the owner's expected use is the acceptance criterion, and it wins over the reading of the refusal.
 
-The observation is real and I reproduced it. It is the documented contract, not a defect: a
-pitch-keeping stretch mode is refused on a clip that renders linearly (no markers, no source tempo)
-because `SamplePlayHandle` never routes such a clip through the stretcher, so the promise would be
-empty. The sweep's expected steps omitted the clip state the contract requires, and the sweep runs
-an agent instance, where the refusal is a log line by design instead of the modal a person gets.
+## REAL — what the bug was
 
-## What the finding claims, and what the code does
-
-| Finding | Evidence in the tree |
-| --- | --- |
-| "Warp modes require a clip with a tempo change" (the refusal) | `src/core/ControlCommandsWarpEdit.cpp:425` `if (warpModeKeepsPitch(wanted) && clip->rendersLinearly())` returns `ControlErrorKind::Refused` with the next step (`:427-431`) |
-| the refusal was not a slip | `src/core/ControlCommandsWarpEdit.cpp:329-334`: "A clip the mode means nothing for - one that renders linearly ... is REFUSED rather than silently accepted, because the render path deliberately bypasses the stretcher for it and a success here would promise a pitch that the next playback pass would not deliver" |
-| it is the published agent contract, not only an internal comment | the registered `warp.stretch` description says the same: `src/core/ControlCommandsWarpEdit.cpp:592-595` "Refused for a clip that renders linearly - with no marker and no source tempo there is no rate change to render" |
-| why the render path is the reason | `src/core/SamplePlayHandle.cpp:137-141` `rendersThroughStretcher()` requires `!rendersLinearly`; `docs/PITCH-STRETCH.md:66-69` "A clip with no rate change is never routed through the stretcher ... the command *refuses* the meaningless case" |
-| documented for users | `docs/KNOWN-LIMITATIONS.md:898-900` "The refusals are honest: the pitch-preserving modes ... are refused for a clip that renders linearly (no markers, no source tempo ...)"; `docs/PITCH-STRETCH.md:89-90` |
-| the doc wording is itself gated | `tests/warp-docs-agree.py:75` requires the string "are refused for a\n  clip that renders linearly" in `docs/KNOWN-LIMITATIONS.md`; ctest `WarpDocsAgree` (test #1041) passes |
-| the second refusal (Beats / Complex) | `src/core/ControlCommandsWarpEdit.cpp:360-366` refuses a Rubber Band-backed mode when `RubberBandPool::available()` is false (`src/core/RubberBandStretch.cpp:329-335`). This build has the library (`build/CMakeCache.txt`: `WANT_RUBBERBAND:BOOL=ON`, `RUBBERBAND_FOUND:INTERNAL=1`), so on this machine both of the sweep's refusals came from `:425`, not from the library |
-| why the sweep "saw" nothing | the menu item runs `run()` (`src/gui/ClipEditsMenu.cpp:73-81`): a person gets a `QMessageBox::warning` "Clip edit refused" with the command's own message; `isUnattendedRun()` (`include/UnattendedRun.h:44-52`, true for `--control-socket`) logs `qWarning` instead, on purpose (task #625: a modal in an agent instance hangs the instance). The sweep's record carries `zene log: []`, so it captured neither |
-
-The check mark staying on Re-Pitch is the same contract seen from the menu: an item is checked from
-`audio->warpStretchMode()` each time the menu is built (`src/gui/ClipEditsMenu.cpp:191-216`), and a
-refused command writes nothing, so the check returns to Re-Pitch when the submenu is reopened. The
-"Pitch-preserving named WSOLA" remark is the canonical item text, not a mismatch:
-`tests/src/gui/SampleClipWarpModeMenuTest.cpp:111-113` asserts `"Pitch-preserving (WSOLA)"`, and
-`docs/PITCH-STRETCH.md:352-360` names the mode that way.
-
-## The half the sweep did not test is covered, and passes
-
-Both halves of the required behaviour already have committed tests, and I ran them this session:
-
-* `tests/src/gui/SampleClipWarpModeMenuTest.cpp:98-169` — on a clip with a 2x warp (`:104-105`), the
-  six modes are listed and checkable and carry `warp.stretch` (`:111-117`); the default Re-Pitch is
-  checked (`:122-123`); each `item(menu, text)->trigger()` moves the model to that mode and the fresh
-  menu checks it (`:157-163`); one `control.undo` takes the switch back (`:166-168`).
-* `tests/src/gui/SampleClipWarpModeMenuTest.cpp:173-191` — a linear clip keeps `Resample` for all
-  seven pitch-keeping/transient items: exactly the sweep's observation, asserted.
-* `tests/src/tracks/SampleClipWarpModesTest.cpp:289-296` — `beats` and `complex` refused on a linear
-  clip, then `warp.set` two markers (`:301-305`) and every specified mode is accepted (`:307-315`);
-  the file also measures the five distinct renders (`docs/PITCH-STRETCH.md:378-387`).
-* `tests/src/tracks/SampleClipStretchTest.cpp:465-469` — `preserve_pitch` refused on a linear clip,
-  typed, with nothing written.
-
-## Reproduction I ran (not a change)
-
-A live `zene` 0.4.0-alpha.8987+34b5e30 driven over the control socket
-(`tests/control-pitch-stretch-transcript.py`) reproduced the finding's own repro and both paths:
+`warp.stretch` refused **every** mode that keeps pitch when the clip rendered linearly (no warp
+markers, no source tempo): `src/core/ControlCommandsWarpEdit.cpp:425-432` before this fix (those lines now carry the comment
+explaining the new contract) returned
+`ControlErrorKind::Refused` with "Author the warp first (warp.add / warp.set) ...". A freshly imported
+clip is linear, so the clip menu's six modes all bounced: the model never changed and the check went
+back to Re-Pitch on reopen (`src/gui/ClipEditsMenu.cpp:216` derives the check from the clip). With no
+warp UI in the tree (`docs/KNOWN-LIMITATIONS.md:910-915`) an interface-only user could not set any of
+them at all. Reproduced red before touching the product code:
 
 ```
-warp.list            clip-10 -> renders_linearly:true, stretch:"re_pitch"
-warp.stretch {mode:preserve_pitch} -> ok:false, kind:"refused",
-    "this clip has no warp markers and follows the project tempo, so it renders linearly: there is
-     no rate change for a pitch-preserving stretch to render. Author the warp first (warp.add /
-     warp.set), or declare the clip's own source tempo, and then set the stretch mode."
-warp.set {2 markers}  -> renders_linearly:false
-warp.stretch {mode:preserve_pitch} -> ok:true, changed:true, previous_mode:"re_pitch",
-                                      stretch:"preserve_pitch", stretch_algorithm:"wsola"
-control.transactions  -> class "true_inverse", op warp.stretch, inverse re_pitch
-control.undo          -> undone_command:"warp.stretch"; warp.list reads stretch:"re_pitch" again
+FAIL!  : SampleClipWarpModeMenuTest::aLinearClipTakesEveryModeWithOneUndoStepPerGesture()
+   QWARN  : ... warp.stretch refused: this clip has no warp markers and follows the project tempo ...
+   Actual (clip->warpStretchMode()): 0     Expected (mode): 2
+FAIL!  : SampleClipWarpModeMenuTest::aStoredModeBecomesLiveOnceTheClipHasARateChange()
+   Actual (clip->warpStretchMode()): 0     Expected (WarpStretchMode::Tones): 3
 ```
 
-So the mode set, the accepted switch, the renderer it selects and its single undo step all work; only
-the un-warped case is refused, which is the contract above.
+## The corrected contract (one place, everything else follows)
 
-## Commands, with exit codes
+A warp mode is **the clip's own setting**. `warp.stretch` now stores any known mode on any sample
+clip and reports the state; the clip renders exactly what it rendered before until a marker or its
+own source tempo gives it a rate change, and the stored mode renders that change from then on. The
+reply's existing `renders_linearly` says which of the two the clip is.
 
-Run from the worktree unless noted. Logs in
-`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f.r1/logs/`.
+The two refusals that stay are the ones that are still true:
+
+* a `mode` the engine does not know — `invalid_args` (`ControlCommandsWarpEdit.cpp:344-362`);
+* a Rubber Band-backed mode (`beats`, `complex`) in a build configured without the library —
+  `refused` (`:363-369`, owner decision 12: the library is optional).
+
+Changed, at the cause: `src/core/ControlCommandsWarpEdit.cpp` — the refusal at `:425-432` is gone
+(now the comment at `:425-430` explaining why storing is the honest thing), the handler's contract
+comment at `:329-337` and the registered command description at `:589-593` say the new contract.
+18 insertions, 19 deletions; no other product code.
+
+Why that is enough for the whole reported workflow: the render path already reads exactly these two
+values and needs no change. `SamplePlayHandle::rendersThroughStretcher` (`SamplePlayHandle.cpp:137-141`)
+routes a clip through the stretcher only when it is not linear, and the handle snapshots the mode at
+`:191`; a linear clip therefore renders the historical path with any stored mode — **playback of a
+clip that has nothing to stretch is unchanged**, and the stored mode is what the next handle uses once
+markers exist. `SamplePlayHandle.cpp`, `SampleClip.cpp` and every render file are untouched.
+
+Undo is unchanged and still one honest step: the mode lives in the `stretch` attribute of the clip's
+own `<warp>` element, so the call is one clip checkpoint and the A16 record is `true_inverse` with the
+previous mode as its inverse (transcript below). No command was added or removed
+(`ControlCommandsSnapshot` passes; the id set is still 939 / 78 groups).
+
+## The regression test
+
+`tests/src/gui/SampleClipWarpModeMenuTest.cpp` — driven through the real submenu (`item(menu,
+text)->trigger()` on the `QAction` the user clicks), not the handler:
+
+* `aLinearClipTakesEveryModeWithOneUndoStepPerGesture` (`:186-231`): a clip with **no markers and no
+  source tempo** takes all eight items (Beats, Tones, Texture, Complex, the WSOLA stretch, Repeat and
+  Gate transients, Re-Pitch); each gesture lands in the model, `warp.list` reports that mode with
+  `renders_linearly: true`, the reopened menu checks it, and **one** `control.undo` puts Re-Pitch back.
+* `aStoredModeBecomesLiveOnceTheClipHasARateChange` (`:236-260`): the same clip, Tones chosen while
+  linear (`stretch_algorithm: wsola`, `renders_linearly: true`), then two markers: the stored mode is
+  untouched and `warp.list` now reports `renders_linearly: false` — the mode is live, the handle
+  routes by it.
+
+Both fail with the product change reverted and pass with it (step 4b below).
+
+## Commands and exit codes
+
+All logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f.r2/logs/`.
+Builds ran from `build/`, ctest from `build/tests/`, each with a long timeout.
 
 | # | Command | Log | EXIT |
 | --- | --- | --- | --- |
-| 1 | `cmake --build . --target SampleClipWarpModeMenuTest SampleClipWarpModesTest SampleClipStretchTest SampleClipRubberBandTest -j4` (from `build/`) | `build-1.log` | 0 |
-| 2 | `ctest -R "SampleClipWarpModeMenuTest\|SampleClipStretchTest\|SampleClipWarpModesTest\|WarpDocsAgree\|SampleClipRubberBandTest" --output-on-failure` (from `build/tests`) — 5/5 passed | `test-3.log` | 0 |
-| 3 | `env QT_QPA_PLATFORM=offscreen python3 ../../tests/control-pitch-stretch-transcript.py ../zene` (from `build/tests`) — the live reproduction above | `test-2-transcript.log` | 0 |
-| 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — RESULT: PASS | `gates-1.log` | 0 |
-| 5 | `ctest -R "Warp\|Stretch" -N` (from `build/tests`) — 15 tests, `WarpDocsAgree` #1041 among them | (terminal) | 0 |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` after the report commit — RESULT: PASS | `gates-3.log` | 0 |
-| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f` — `RESULT: PASS - submit` | `submit-check-2.log` | 0 |
+| 1 | **RED** `cmake --build . --target SampleClipWarpModeMenuTest -j4` (test added, product unchanged) | `build-red-1.log` | 0 |
+| 2 | **RED** `ctest -R SampleClipWarpModeMenuTest --output-on-failure` — 2 of 7 functions fail on the refusal | `test-red-1.log` | 8 |
+| 3 | **GREEN** `cmake --build . --target zene SampleClipWarpModeMenuTest SampleClipStretchTest SampleClipWarpModesTest -j4` | `build-green-1.log` | 0 |
+| 4 | **GREEN** `ctest -R "SampleClipWarpModeMenuTest\|SampleClipStretchTest\|SampleClipWarpModesTest\|SampleClipRubberBandTest\|WarpDocsAgree" --output-on-failure` — 5/5 passed | `test-green-1.log` | 0 |
+| 5 | `env QT_QPA_PLATFORM=offscreen python3 ../../tests/control-pitch-stretch-transcript.py ../zene` — 12/12 checks, stored-then-warps path | `test-green-transcript.log` | 0 |
+| 6 | `cmake --build . --target ClipWarpPersistenceTest LoopImportWarpTest -j4` | `build-family-2.log` | 0 |
+| 7 | `ctest -R "ClipWarpPersistenceTest\|LoopImportWarpTest\|ControlTransientRepeatTranscript" --output-on-failure` — 3/3 passed | `test-family-3.log` | 0 |
+| 8 | `ctest -R "ControlTransientRepeatTranscript\|ControlCommandsSnapshot\|DocFiguresGate\|WarpDocsAgree\|ControlReversibilityTranscript" --output-on-failure` — 4/5 passed; `ControlReversibilityTranscript` needs the optional `ladspaeffect` plugin this tree does not build (see Other findings) | `test-family-1.log` | 8 |
+| 9 | **4b revert** `git diff -- src/core/ControlCommandsWarpEdit.cpp > logs/fix.patch` (62 lines) then `git apply -R logs/fix.patch` | `fix.patch` | 0 / 0 |
+| 10 | **4b revert** `cmake --build . --target SampleClipWarpModeMenuTest -j4` then `ctest -R SampleClipWarpModeMenuTest` — the two regression tests FAIL again (`Actual 0` vs `Expected 2` / `3`) | `build-4b-reverted.log`, `test-4b-reverted.log` | 0 / 8 |
+| 11 | **4b restore** `git apply logs/fix.patch` | — | 0 |
+| 12 | **4b restore** `cmake --build . --target zene SampleClipWarpModeMenuTest SampleClipStretchTest SampleClipWarpModesTest -j4` then `ctest -R "...the five above..."` — 5/5 passed | `build-4b-restored.log`, `test-4b-restored.log` | 0 / 0 |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — RESULT: PASS | `gates-1.log` | 0 |
+| 14 | live capture + `tools/mcp-zene-control/snapshot_commands.py --socket <live socket>` (regeneration check: only `warp.stretch`'s description differs, ids 939/78 identical) | `snapshot-regen.log` | 0 / 0 |
 
-An earlier `ctest` run (`test-1.log`, EXIT 8) failed only because the four QtTest binaries had not
-been built yet in this fresh build tree ("Could not find executable"); command 1 built them and
-command 2 is the run that counts. `test-2-transcript.log` also has an earlier attempt with EXIT 2 —
-my own wrong relative path (`build/tests/../tests/...` does not exist), fixed in command 3.
+## Reconciled with the corrected contract (nothing weakened, nothing left contradicting the code)
+
+* `tests/src/gui/SampleClipWarpModeMenuTest.cpp` — the old `aLinearClipRefusesThePitchKeepingModes`
+  (which sat at `:173-191`) is replaced by the two tests above: the same gesture now has to land.
+* `tests/src/tracks/SampleClipStretchTest.cpp` — `theStretchCommandStoresTheModeOnALinearClipAndUndoesItself`
+  (renamed from `...RefusesALinearClip...`): the mode is stored and reported `renders_linearly: true`, one
+  undo takes it back; the A16 row, inverse and unknown-name checks are unchanged.
+* `tests/src/tracks/SampleClipWarpModesTest.cpp` — `beats` / `complex` on a linear clip are now asserted
+  to be stored, or refused when `RubberBandPool::available()` is false (both branches still assert).
+* `tests/control-pitch-stretch-transcript.py` — `check_refusal` became
+  `check_a_linear_clip_stores_the_mode` (stored + inert + one undo, then the warped switch as before).
+* `tests/control-transient-repeat-transcript.py` — repeat on a linear clip is stored, not refused.
+* `tests/warp-docs-agree.py:75-76` — the required statement for `docs/KNOWN-LIMITATIONS.md` moved from
+  "are refused for a clip that renders linearly" to the two statements of the new contract ("A mode is
+  the clip's own setting, stored before its warp exists", "renders the rate change from the pass in
+  which a marker"). The gate still requires specific statements (41 of them) and still sweeps the 7
+  blanket claims; it was not relaxed.
+* Docs and the user manual: `docs/PITCH-STRETCH.md` (§2 bullet, §3 refusal list),
+  `docs/KNOWN-LIMITATIONS.md:897-902`, `docs/CAPABILITIES-0.3.0.md` (`warp.stretch` row),
+  `docs/PITCH-STRETCH-TRANSCRIPT.md` (regenerated from run 5), `data/manual/index.html:234-236`, and a
+  dated correction note in `docs/050-features/Q050-148.md:31` and `Q050-162.md:40`.
+* `tools/mcp-zene-control/zene_control/commands_snapshot.json` — the `warp.stretch` description only
+  (1 line). I regenerated the whole snapshot against a live instance first (run 14) and kept only that
+  hunk: a full regeneration also imported an unrelated `record_routes_reset` schema drift from another
+  lane and rewrote the provenance block to this machine, neither of which belongs in this fix.
 
 ## Self-check
 
-The five items `submit_check.py` printed are answered 1-5 in its own order; the rest of the batch's
-questions follow.
-
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
-   No product file is changed, so there is no revert step to run: the verdict rests on committed
-   tests that already encode the behaviour (`SampleClipWarpModeMenuTest:173-191`,
-   `SampleClipStretchTest:465-469`, `SampleClipWarpModesTest:289-296`) and on the live transcript,
-   all green on this commit (commands 2 and 3, EXIT 0). I added no test, because the only test that
-   could fail here would assert the *opposite* of a documented contract, which is a false regression.
+   Runs 1-2 (red, before the fix): build 0, ctest **8**. Run 9-10 (product hunks reversed with
+   `git apply -R fix.patch`): build 0, ctest **8**, same two functions. Run 11-12 (patch re-applied):
+   build 0, ctest **0**, 5/5. The test does not pass without the fix.
 2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
-   values)."** The three tests that carry the verdict inject their state and never wait:
-   `SampleClipWarpModeMenuTest` builds the clip with `setWarpMarkers({{0,0},{88200,96}})` (`:104-105`)
-   and re-drives the menu synchronously per gesture (`:141-163`); `SampleClipWarpModesTest` injects
-   `warp.set` markers `{0,0}` / `{88200,96}` (`:301-305`); `SampleClipStretchTest:465-469` reads only
-   the command reply. No `QTest::qWait`, no timer, no thread. The live transcript's only waiting is
-   `control_socket_harness.wait_ready`, which polls `control.ping` until the engine reports ready;
-   every assertion after it is on a synchronous command reply, and ctest sets
-   `QT_QPA_PLATFORM=offscreen` for the menu test (`tests/CMakeLists.txt:4516`).
+   values)."** The menu test injects its state: the clip is created through `Track::create` /
+   `createClip`, the warped case uses `setWarpMarkers({{0,0},{88200,96}})`, every gesture is a
+   synchronous `QAction::trigger()` and every assertion reads the model or `warp.list` right after it.
+   No `qWait`, no timer, no thread; `QT_QPA_PLATFORM=offscreen` comes from `tests/CMakeLists.txt:4516`.
+   The socket transcript waits only through `control_socket_harness.wait_ready` (a `control.ping` poll
+   until the engine reports ready); every assertion after it is on a synchronous reply.
 3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked
-   and stays consistent."** Nothing was changed, so no caller moved. For completeness: the only
-   product caller of the refusal is `addClipWarpModeMenu` (`src/gui/ClipEditsMenu.cpp:191-221`),
-   whose items all carry `warp.stretch` and route through `run()`; the sibling verbs of the group
-   (`warp.add`, `warp.move`, `warp.remove`, `warp.set`, `warp.list`, and the transient modes'
-   `rate_division` / `rate_ms`) are untouched and were exercised or read this session
-   (`ControlWarpSupport.h`; the transcript calls `warp.set`, `warp.list`, `warp.stretch`,
-   `control.transactions`).
+   and stays consistent."** Callers of the refusal: `addClipWarpModeMenu` (the only GUI caller,
+   `src/gui/ClipEditsMenu.cpp:191-221`) and the agent surface; both go through the same command, so
+   both now store the mode, and the menu's check follows the model with no GUI change. Siblings of
+   `warp.stretch` (`warp.add`, `warp.move`, `warp.remove`, `warp.set`, `warp.list`, `warp.quantize`)
+   are untouched: the shared helpers `warpState` / `warpBefore` / `warpInverse` are reused unchanged,
+   and `ControlWarpCommandsTest` / `LoopImportWarpTest` / `ClipWarpPersistenceTest` pass (runs 7).
+   The wider type the value flows into — `SampleClip::warpStretchMode()` into
+   `SamplePlayHandle` — was read and needs no change: it is exactly the "linear clip renders the
+   historical path" branch (`SamplePlayHandle.cpp:137-141`, `:172-191`).
 4. **"No collateral damage: old projects and saved data still load as before, and any limit or check
-   you added does not hit other callers that legitimately exceed it."** No limit or check was added,
-   and no product file changed, so no legacy behaviour can move: the on-disk format is untouched
-   (`warp.stretch` still writes only the `stretch` attribute of the clip's `<warp>` element, absent
-   still means varispeed — `docs/PITCH-STRETCH.md:63-65`, `:368-372`).
+   you added does not hit other callers that legitimately exceed it."** No limit was added; one was
+   removed. The file vocabulary is untouched (`stretch` attribute of the clip's `<warp>` element,
+   absent still means varispeed — `docs/PITCH-STRETCH.md:61-65`), so a project written before or after
+   loads identically; `ClipWarpPersistenceTest` (save/load round trip) and `LoopImportWarpTest` pass.
+   A linear clip's render is bit-identical to before: the mode is never consulted on that path.
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
-   contract that shows it."** The table at the top: `src/core/ControlCommandsWarpEdit.cpp:329-334`,
-   `:425-431`, `:592-595`; `src/core/SamplePlayHandle.cpp:137-141`; `docs/PITCH-STRETCH.md:66-69`,
-   `:89-90`; `docs/KNOWN-LIMITATIONS.md:898-900`; and the tests that already assert it
-   (`SampleClipWarpModeMenuTest.cpp:173-191`, `SampleClipStretchTest.cpp:465-469`,
-   `SampleClipWarpModesTest.cpp:289-296`), with `WarpDocsAgree` gating the wording
-   (`tests/warp-docs-agree.py:75`).
-* **"Every acceptance criterion proven by a test you ran yourself."** Criterion 1, "the submenu lists
-  six modes": `SampleClipWarpModeMenuTest:111-117` (test #595, EXIT 0). Criterion 2, "the checked
-  mark moves to the chosen mode": `:157-163` (EXIT 0). Criterion 3, "the clip plays with the selected
-  stretch behaviour": `SampleClipWarpModesTest` (#671) measures all six renders distinct, and
-  `doc-figures`/`WarpDocsAgree` keep the numbers honest (EXIT 0). Criterion 4, "Ctrl+Z undoes the
-  mode change": `:166-168` and the transcript's `control.undo` step (EXIT 0). All four hold once the
-  clip has the rate change the contract requires; on a linear clip the command refuses, by contract.
-* **"Each edit is ONE undo step, and every new or changed command has an honest reversibility
-  class."** I changed no command. `warp.stretch` is `true_inverse`; the live
-  `control.transactions` reply shows one record per call with the inverse `warp.stretch` re-issued
-  with `previous_mode`, and one `control.undo` restored `re_pitch` (log `test-2-transcript.log`).
-* **"Nothing you added runs on the audio thread."** Nothing was added to any `src/` file; the only
-  committed file is this report. The invocation chain I exercised
-  (`warp.stretch` -> `SampleClip::setWarpStretchMode` -> the clip's journal checkpoint) is the
-  existing control-thread path, unchanged.
-* **"Old projects still load and render exactly as before; new data round-trips."** See item 4: no
-  product file changed, so the format and every legacy render are the ones already shipped.
-* **"Completeness: the real user path and the agent path, and the edge case tried."** Agent path: the
-  transcript above (refused -> markers -> accepted -> undo). User path: the menu test triggers the
-  real `QAction` of the submenu and reads the model through `SampleClip::warpStretchMode()`. Edge
-  cases covered by the same tests: a MIDI clip gets no submenu (`:252-257`), a build without Rubber
-  Band refuses only Beats/Complex and keeps the previous check (`:146-156`), unknown mode name is
-  `invalid_args` (`SampleClipWarpModesTest:297-299`), and the refusal writes nothing
-  (`SampleClipStretchTest:465-469`).
-* **"The GUI test drives the visible control and checks the SAME registered command ran."**
-  `SampleClipWarpModeMenuTest` triggers each `QAction` (`:145`), asserts the action's `data()` is
-  `warp.stretch` (`:117`), and unwinds through the registry's `control.undo` (`:167`).
-* **"Qt 5.15 / MSVC / macOS portability."** No code was added; the cited code uses `QStringLiteral`,
-  `QActionGroup` and `std::span`/`std::array`, all already in this file.
-
-## Why I did not "fix" it instead
-
-Making `warp.stretch` store a pitch-keeping mode on a linear clip would delete a documented refusal,
-rewrite five documents (`docs/PITCH-STRETCH.md`, `docs/KNOWN-LIMITATIONS.md`,
-`docs/CAPABILITIES-0.3.0.md:1304`, `docs/PITCH-STRETCH-TRANSCRIPT.md:11`, `docs/050-features/Q050-148.md:31`),
-weaken the doc gate `tests/warp-docs-agree.py:75` and reverse four committed assertions. That is a
-product decision about what the menu should do before a warp exists (Live greys the modes out until
-Warp is on; this product refuses with a typed message and a next step), not a bug fix, and AGENTS.md
-draws the line at "change only the buggy behaviour".
+   contract."** Not claimed; the verdict is FIXED and the red/green runs above are the evidence.
+6. **"Each edit is ONE undo step, and every new or changed command has an honest reversibility class."**
+   No command was added or changed in shape; `warp.stretch` keeps `true_inverse`. The transcript (run 5)
+   shows one `control.transactions` record per call with the inverse `warp.stretch` carrying
+   `previous_mode`, and `control.undo` restoring `re_pitch` after the stored-mode call — one gesture,
+   one step — for both the stored-on-a-linear-clip call and the warped switch.
+7. **"Nothing you added runs on the audio thread."** The diff's only product file is the control-side
+   handler; `git diff --numstat src/` is one file (`ControlCommandsWarpEdit.cpp`, 18+/19-). Nothing was
+   added to `SamplePlayHandle`, `SampleClip`, `AudioEngine`, or any render path. The handler runs on the
+   control thread under the registry, as before, and does what it already did (one checkpoint, two
+   setters, one read-back).
+8. **"Every acceptance criterion is proven by a test you ran yourself."** (a) "The submenu lists the six
+   modes": `theSpecifiedModesAreOfferedAndDriveWarpStretch` (test #595, EXIT 0). (b) "The checked mark
+   moves to the chosen mode" on a **freshly imported** clip: `aLinearClipTakesEveryModeWithOneUndoStepPerGesture`
+   (EXIT 0). (c) "The clip plays with the selected stretch behaviour": `aStoredModeBecomesLiveOnceTheClipHasARateChange`
+   shows the stored mode becoming the live one, and the measured renders of all six remain covered by
+   `SampleClipWarpModesTest` (#671, EXIT 0). (d) "Ctrl+Z undoes the mode change": the same menu test
+   undoes each gesture, and the transcript's `control.undo` step (EXIT 0).
+9. **"Completeness: the real user path and the agent path, and the edge case tried."** User path: the
+   real `QAction` of the context submenu (runs 2/4). Agent path: the socket transcript (run 5). Edge
+   cases: a MIDI clip still gets no submenu (`:320-325`); a build without Rubber Band refuses only those
+   two modes and leaves the check alone (asserted in the new test's `refused` branch); an unknown mode
+   name is `invalid_args`; the four-way interaction of mode + repeat rate is still covered by
+   `theTransientModesAndTheirRateDriveWarpStretch` and `ControlTransientRepeatTranscript` (run 7).
+10. **"The GUI test drives the visible control and checks the SAME registered command ran."** It triggers
+    the item the menu builds, asserts the action's `data()` is `warp.stretch` (`:128`), reads the result
+    through the registered `warp.list`, and unwinds with `control.undo` (`:227-229`).
+11. **"Qt 5.15 / MSVC / macOS portability."** No new API: the diff touches no Qt type that was not
+    already in the file (`QStringLiteral`, `QJsonObject`, `QAction`, `std::array`/`std::span` in the
+    tests). Nothing POSIX-only.
+12. **GUI harness.** No file under `src/gui/` changed — the menu needed no change, because its check is
+    derived from the clip's mode — so there is no changed GUI entry point to drive; the interaction is
+    proven by the QtTest above. Say so if the reviewer wants a screenshot instead: it would show the
+    same submenu with a different checked item, which the test now asserts.
 
 ## Other findings
 
-* `docs/KNOWN-LIMITATIONS.md:910-915` still states there is no warp UI at all, so an interface-only
-  user cannot author the markers the refusal asks for; the pitch-preserving modes are reachable from
-  the interface only after a warp exists. Not changed here — that is a feature lane, not this bug.
-* The sweep record's `tooltip: ''` is a property of the catalog entry; the menu items do not set
-  tooltips (only some, e.g. "Invert polarity", do). Cosmetic, unrelated to the refusal.
+* `ControlReversibilityTranscript` (run 8) fails in its section D because this build tree has no
+  `ladspaeffect` LADSPA host plugin (`{"kind":"not_found","message":"the LADSPA host plugin
+  'ladspaeffect' is not in this build"}`). It is a build-configuration gap of this tree, not this
+  change: the failing step creates a LADSPA effect, and no warp command is involved. Not fixed here.
+* `docs/KNOWN-LIMITATIONS.md:910-915` still records that there is no warp-marker UI, so the clip menu
+  and the control surface are the only ways to give a clip the rate change its stored mode renders.
+  Unchanged by this fix.
+* The `record_routes_reset` schema drift visible in a full snapshot regeneration (see above) belongs to
+  another lane's registration change; I left the snapshot's other lines alone.

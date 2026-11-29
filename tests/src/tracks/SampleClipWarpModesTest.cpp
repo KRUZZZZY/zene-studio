@@ -261,9 +261,10 @@ private slots:
 	//! ACCEPTANCE 1 (the agent half): every specified mode is selectable through
 	//! the registered warp.stretch command on a warped clip, appears in the clip
 	//! state (warp.stretch's result and warp.list's read-back alike) and names
-	//! the algorithm that will render it. The refusal rules stay typed: an
-	//! unknown name is invalid_args, a pitch-keeping mode on a linear clip is
-	//! refused, the varispeed default is accepted on one.
+	//! the algorithm that will render it. A linear clip stores any mode too (the
+	//! mode is the clip's own setting and renders once a warp gives it a rate
+	//! change); the refusals that stay typed are an unknown name (invalid_args)
+	//! and a Rubber Band mode in a build without the library (refused).
 	void everySpecifiedModeIsSelectableThroughTheCommandAndReportedBack()
 	{
 		// The mode names live in the command's own schema, so an agent can see
@@ -286,14 +287,26 @@ private slots:
 		QVERIFY(clipAdded.ok);
 		const QString clip = clipAdded.result.value(QStringLiteral("clip")).toString();
 
-		// A linear clip has no rate change for a pitch-keeping mode to render:
-		// REFUSED, typed, exactly as for the older modes.
-		QVERIFY2(!run(QStringLiteral("warp.stretch"),
-			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("beats")}}).ok,
-			"beats was accepted on a clip that renders linearly");
-		QVERIFY2(!run(QStringLiteral("warp.stretch"),
-			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("complex")}}).ok,
-			"complex was accepted on a clip that renders linearly");
+		// The mode is the clip's own setting, so a linear clip stores it too; the
+		// only refusal left is the optional library a Rubber Band mode needs.
+		for (const QString& mode : {QStringLiteral("beats"), QStringLiteral("complex")})
+		{
+			const ControlResult stored = run(QStringLiteral("warp.stretch"),
+				{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), mode}});
+			if (RubberBandPool::available())
+			{
+				QVERIFY2(stored.ok, qPrintable(QStringLiteral("%1 refused: %2").arg(mode, stored.errorMessage)));
+				QCOMPARE(stored.result.value(QStringLiteral("stretch")).toString(), mode);
+				QVERIFY2(stored.result.value(QStringLiteral("renders_linearly")).toBool(),
+					"a stored mode changed the render before the warp");
+			}
+			else
+			{
+				QVERIFY2(!stored.ok, qPrintable(QStringLiteral("%1 accepted without Rubber Band").arg(mode)));
+			}
+			QVERIFY(run(QStringLiteral("warp.stretch"),
+				{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("re_pitch")}}).ok);
+		}
 		// An unknown name is invalid_args, as ever.
 		QVERIFY(!run(QStringLiteral("warp.stretch"),
 			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("vocoder")}}).ok);
