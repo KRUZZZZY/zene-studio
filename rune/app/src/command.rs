@@ -13,6 +13,8 @@ use crate::engine::EngineCommand;
 use crate::model::*;
 use crate::state::*;
 use crate::arrange_cmd::{ArrCmd as AC, Tool};
+use crate::prefs::Page;
+use crate::prefs_cmd::PrefsCmd;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -193,6 +195,8 @@ pub enum Command {
     Proj(crate::proj::ProjCmd),
     /// Save As the opt-in v2 container (W5).
     SaveAsV2,
+    /// The Preferences window: engine settings, devices, keys, appearance, layouts, help (W6, `prefs_cmd.rs`).
+    Prefs(crate::prefs_cmd::PrefsCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -304,6 +308,9 @@ pub static ACTIONS: &[Action] = &[
     act("file.start_hub", "Start Hub...", M::File, ctrl_shift('n'), "Start a new project (empty, a document type or a template), reopen a recent one, or find any action", C::Proj(crate::proj::ProjCmd::Menu("menu.start"))),
     act("file.new_from_template", "New from Template...", M::File, None, "Start a new project from a template file (.mpt): the system file dialog, or the templates in your template folder", C::Proj(crate::proj::ProjCmd::Menu("menu.template"))),
     act("file.save_version", "Save as New Version", M::File, None, "Save as the next version of the file (name-01, -02, ...), which becomes the project's file; the previous version stays as it was", C::Proj(crate::proj::ProjCmd::Menu("menu.save_version"))),
+    act("file.dialog_browse", "Browse in the File Question", M::File, None, "In the Open or Save As question: choose the file with the system file dialog (the typed path works too)", C::Proj(crate::proj::ProjCmd::Menu("menu.dialog_browse"))),
+    act("file.version_up", "Save As: Version Up", M::File, None, "In the Save As question: count the file name's version number up (name-01, -02, ...)", C::Proj(crate::proj::ProjCmd::Version(true))),
+    act("file.version_down", "Save As: Version Down", M::File, None, "In the Save As question: count the file name's version number down", C::Proj(crate::proj::ProjCmd::Version(false))),
     act("file.save_v2", "Save as v2 Container...", M::File, None, "Save the project as the opt-in v2 container (a .mmpz the engine writes in its newer format)", C::SaveAsV2),
     act("file.save_template", "Save as Default Template...", M::File, None, "Make this project the default template every new project starts from (asks first; Undo puts the old one back)", C::Proj(crate::proj::ProjCmd::Menu("menu.default_template"))),
     div(act("file.import", "Import...", M::File, None, "Import a MIDI or Hydrogen file's tracks into the session (asks first: the engine cannot undo an import)", C::Proj(crate::proj::ProjCmd::Menu("menu.import")))),
@@ -490,6 +497,19 @@ pub static ACTIONS: &[Action] = &[
     act("launcher.land", "Land Recorded Launches", M::Launcher, None, "Turn the launches recorded by Arrangement Record into arrangement clips", C::Tools(crate::tools_ui::TCmd::Run("session.arrangement_record_land"))),
     act("launcher.setlist_next", "Next Setlist Entry", M::Launcher, None, "Open the setlist's next project", C::Tools(crate::tools_ui::TCmd::Run("session.setlist_go"))),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
+    // ---- W6: preferences, devices, customisation and help (prefs_cmd.rs) ----
+    div(act("prefs.open", "Preferences...", M::Edit, ctrl(','), "The engine's settings (searchable, by page), presets and backup; audio and MIDI devices; Rune's keys, appearance, layouts and accessibility; privacy, updates and help", C::Prefs(PrefsCmd::Open(Page::Settings)))),
+    act("prefs.audio", "Audio and MIDI Devices...", M::Edit, None, "The engine's audio device (kept for its next start), inputs and outputs, MIDI ports, controller reconnect and feedback routing", C::Prefs(PrefsCmd::Open(Page::Audio))),
+    act("prefs.appearance", "Appearance...", M::View, None, "Theme (system, light, dark, high contrast) and the interface size", C::Prefs(PrefsCmd::Open(Page::Appearance))),
+    act("view.fullscreen", "Full Screen", M::View, None, "Fill the screen with the window, or leave full screen", C::Prefs(PrefsCmd::FullScreen)),
+    act("access.say_position", "Say Play Position", M::View, ctrl_shift('y'), "Say where the play head is, through the screen reader", C::Prefs(PrefsCmd::SayPosition)),
+    act("access.log", "Accessibility and Announcements...", M::View, None, "The announcement level (all, errors only, off) and the log of what was said", C::Prefs(PrefsCmd::Open(Page::Access))),
+    act("window.layouts", "Layouts...", M::Window, None, "Save the panels shown as a named layout, apply or remove one, keep one with this project, full screen", C::Prefs(PrefsCmd::Open(Page::Layouts))),
+    act("help.shortcuts", "Keyboard Shortcuts", M::Help, None, "Every key, changed here: conflicts are caught, the map can be exported, imported and reset", C::Prefs(PrefsCmd::Open(Page::Shortcuts))),
+    act("help.ask", "Ask...", M::Help, None, "Ask a question: the manual's sections and the commands that answer it (offline), What's New, About", C::Prefs(PrefsCmd::Open(Page::Help))),
+    act("help.online", "Online Help", M::Help, None, "Open the product's page in the system browser", C::Prefs(PrefsCmd::Link(String::new()))),
+    act("help.privacy", "Crash Reports and Privacy...", M::Help, None, "The crash reporter (on or off, waiting reports), what telemetry would send, safe start", C::Prefs(PrefsCmd::Open(Page::Privacy))),
+    act("help.updates", "Check for Updates...", M::Help, None, "Whether Zene may check for a newer version, pre-releases, check now, the download page", C::Prefs(PrefsCmd::Open(Page::Updates))),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
 
@@ -519,7 +539,9 @@ pub fn menu_title(m: MenuId) -> &'static str {
     }
 }
 
-/// The action bound to a key event, if any.
+/// The action a key event runs under the DEFAULT bindings (tests). The running app asks Rune's key
+/// map, which adds the person's changes: `KeyMap::action_for` (W6).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn action_for_key(ev: &KeyEvent) -> Option<&'static Action> {
     ACTIONS.iter().find(|a| a.chord.is_some_and(|c| c.matches(ev)))
 }
@@ -615,6 +637,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => None,
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
+        id if id.starts_with("prefs.") && crate::prefs_cmd::parse(id, rest).is_ok() => C::Prefs(crate::prefs_cmd::parse(id, rest)?),
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
@@ -1069,6 +1092,13 @@ impl App {
                     Some(false) => Some(true),
                     Some(true) => None,
                 };
+                // Rune's settings follow (W6): the cycle leaves high contrast for system, light, dark.
+                self.prefs.rune.theme = match self.theme {
+                    None => crate::prefs::ThemeChoice::System,
+                    Some(false) => crate::prefs::ThemeChoice::Light,
+                    Some(true) => crate::prefs::ThemeChoice::Dark,
+                };
+                let _ = self.prefs.persist();
                 self.status = match self.theme {
                     None => "Theme: follow system",
                     Some(false) => "Theme: light",
@@ -1112,6 +1142,7 @@ impl App {
             C::Tools(c) => self.run_tool(c),
             C::Proj(c) => self.run_proj(c),
             C::SaveAsV2 => self.run_file(command),
+            C::Prefs(c) => self.run_prefs(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

@@ -67,6 +67,15 @@ mod steps;
 mod harmony;
 mod note_tools;
 mod roll_extras;
+// W6: preferences, devices, Rune's key map, appearance, layouts, accessibility, help.
+mod access;
+mod appearance;
+mod indicators;
+mod keymap;
+mod prefs;
+mod prefs_cmd;
+mod prefs_engine_ui;
+mod prefs_ui;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -179,12 +188,16 @@ mod real_arrange_w2_tests;
 mod proj_tests;
 #[cfg(all(test, unix))]
 mod real_proj_tests;
+#[cfg(test)]
+mod prefs_tests;
+#[cfg(all(test, unix))]
+mod real_prefs_tests;
 
 use std::time::Duration;
 
 use rune::{AppSpec, Key, KeyEvent, Tx, Waker};
 
-use command::{Command, action_for_key};
+use command::Command;
 use model::Clip;
 use state::*;
 
@@ -310,6 +323,7 @@ fn engine_app(args: &[String]) -> Option<App> {
 fn init() -> App {
     let args = rune::extra_args();
     let mut app = engine_app(&args).unwrap_or_else(App::new);
+    rune_settings(&mut app, &args);
     if let Some(path) = args.iter().position(|a| a == "--commands").and_then(|i| args.get(i + 1)) {
         match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| app.run_script(&text)) {
             Ok(n) => app.status = format!("Ran {n} commands from {path}"),
@@ -326,6 +340,32 @@ fn init() -> App {
     }
     app.sync_live();
     app
+}
+
+/// Rune's own settings (W6): `--rune-settings PATH`, else inside the sandbox for `--engine-sandbox`
+/// (a throwaway run never touches the user's file), else `$XDG_CONFIG_HOME/zene-rune/settings.json`.
+fn rune_settings(app: &mut App, args: &[String]) {
+    let sandbox = args.iter().any(|a| a == "--engine-sandbox").then(|| arg(args, "--engine-log-dir").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("zene-rune-sandbox-{}", std::process::id())).join("rune-settings.json"));
+    let file = arg(args, "--rune-settings").map(std::path::PathBuf::from).or(sandbox).or_else(prefs::default_file);
+    if let Some(f) = &file {
+        match prefs::RuneSettings::load(f) {
+            Ok((r, notes)) => {
+                app.prefs.rune = r;
+                if !notes.is_empty() {
+                    app.status = format!("Rune's settings ({}): {}", f.display(), notes.join("; "));
+                }
+            }
+            Err(e) => app.status = format!("Rune's settings were not read: {e}"),
+        }
+    }
+    app.theme = match app.prefs.rune.theme {
+        prefs::ThemeChoice::Light => Some(false),
+        prefs::ThemeChoice::Dark | prefs::ThemeChoice::HighContrast => Some(true),
+        prefs::ThemeChoice::System => None,
+    };
+    app.prefs.file = file;
+    // Only the window a person runs opens links in the system browser.
+    app.prefs.open_links = arg(args, "--snap").is_none();
 }
 
 /// Follow the engine (bounded) until it is idle: for `--snap` on a real engine.
@@ -452,16 +492,22 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         changed |= reveal_focused(s, &k);
     }
     s.sync_live();
+    // W6: full screen, links and announcements the window's commands asked for.
+    changed |= crate::prefs::poll(s, tx);
+    crate::access::frame();
     // S5 proposal: the readouts are live values the accessibility tree does not follow, so speak
     // what changed: the tempo, and where the playhead is when it stops or is moved while stopped.
     let pos = s.engine.snapshot().position;
     let tempo = s.project.tempo as f64;
+    // Spoken as the announcement level allows, and logged (W6: `prefs::say`).
     A11Y_LAST.with(|last| {
         let (was_playing, was_pos, was_tempo) = last.get();
         if was_tempo.is_some_and(|t| t != tempo) {
-            tx.announce(format!("Tempo {} bpm", s.engine.tempo_rule().text(tempo as f32)), rune::LiveRegion::Polite);
+            let words = format!("Tempo {} bpm", s.engine.tempo_rule().text(tempo as f32));
+            crate::prefs::say(s, tx, words, false);
         } else if !playing && (was_playing || was_pos.is_some_and(|p| p != pos)) {
-            tx.announce(format!("Position {}, {}", s.live.position.get(), s.live.clock.get()), rune::LiveRegion::Polite);
+            let words = format!("Position {}, {}", s.live.position.get(), s.live.clock.get());
+            crate::prefs::say(s, tx, words, false);
             changed = true;
         }
         last.set((playing, Some(pos), Some(tempo)));
@@ -584,11 +630,23 @@ thread_local! {
 const ARROW_GROUPS: &[&str] = &["tab-", "chip-", "root-", "tag-", "record-mon-", "color-", "render-format-", "render-range-", "render-preset-", "mi-", "pal-"];
 
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // W6: the Space a Return was sent on as reached the app: no control took it; it never plays.
+    if access::swallow_sent_space(ev) {
+        return true;
+    }
+    // W6: Shift+arrows are a focused fader's or pan's fine steps (Rune hands them to the app).
+    if s.prefs.open.is_none() && s.menu.is_none() && access::fine_step(s, tx.focused(), ev) {
+        return true;
+    }
     if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) && tx.focused().is_some_and(|k| ARROW_GROUPS.iter().any(|p| k.starts_with(p))) {
         return false;
     }
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
+    }
+    // The Preferences window is modal (W6): its keys, never a project shortcut behind it.
+    if s.prefs.open.is_some() {
+        return prefs_cmd::on_key(s, ev, tx);
     }
     // A file question is modal: Escape cancels, Enter takes the default answer, nothing else edits.
     if s.file_dialog.is_some() {
@@ -597,7 +655,12 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Enter => s.run(Command::DialogOk),
             // Focus moves inside the dialog (a Rune modal keeps it there).
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
-            _ => {}
+            // W5: the question's own actions (Browse, version up/down) keep the key map's chords.
+            _ => {
+                if let Some(a) = s.prefs.rune.keys.action_for(ev).filter(|a| matches!(a.id, "file.dialog_browse" | "file.version_up" | "file.version_down")) {
+                    s.run(a.command.clone());
+                }
+            }
         }
         return true;
     }
@@ -609,6 +672,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             _ => {}
         }
+        return true;
+    }
+    // W6: Return presses the focused control (it goes on as Space), as on Windows and the web.
+    if s.menu.is_none() && access::enter_presses(ev, tx) {
         return true;
     }
     if s.menu.is_some() {
@@ -661,7 +728,8 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.lib_sel = None;
         return true;
     }
-    if let Some(a) = action_for_key(ev) {
+    // Rune's key map (W6): the defaults with the person's changes.
+    if let Some(a) = s.prefs.rune.keys.action_for(ev) {
         s.menu = None;
         s.run(a.command.clone());
         return true;

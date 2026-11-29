@@ -385,6 +385,9 @@ impl App {
     /// A File or Window menu item: show its view; the ones that start with a file ask the system
     /// dialog for it first and then carry the action out (the typed field stays the way without one).
     fn menu_item(&mut self, item: &str) {
+        if item == "menu.dialog_browse" {
+            return self.ask_pick("@file");
+        }
         let now = match item {
             "menu.save_version" => Some("ver.save_version"),
             "menu.default_template" => Some("start.default_template"),

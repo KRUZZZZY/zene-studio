@@ -61,6 +61,11 @@ impl App {
 
     /// The system file dialog answered: the path goes into the field it was asked for.
     pub fn picked(&mut self, to: PickFor, r: Result<Option<PathBuf>, String>) {
+        if self.prefs.open.is_some() {
+            // Answered while the Preferences window is open: applied when it closes (`deliver`).
+            self.proj.held = Some((to, r));
+            return;
+        }
         let path = match r {
             Ok(Some(p)) => p,
             Ok(None) => {
@@ -110,6 +115,13 @@ impl App {
 /// a command on a later frame.
 pub fn deliver(s: &mut App, tx: &mut Tx) {
     s.proj_follow();
+    // The Preferences window (W6) is modal: a system dialog and its answer wait until it closes.
+    if s.prefs.open.is_some() {
+        return;
+    }
+    if let Some((to, r)) = s.proj.held.take() {
+        s.picked(to, r);
+    }
     let Some(p) = s.proj.pick.take() else { return };
     let mut o = FileDialogOptions { title: p.title, directory: p.dir, file_name: p.name, ..Default::default() };
     for (n, e) in &p.filters {

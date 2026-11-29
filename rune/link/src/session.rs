@@ -637,6 +637,9 @@ impl Session {
                 // engine reports `modified: false` and `unsaved_changes: "none"` after seeks
                 // (measured 2026-11-28), so it must not make closing ask about unsaved changes.
                 "transport.seek" => {}
+                // Preferences (W6): the engine's configuration, crash reporter and safe start are not
+                // the project; the engine leaves `modified` false after them (measured 2026-11-29).
+                c if is_preference(c) => {}
                 _ => info.changed_since_save = true,
             }
         }
@@ -1062,4 +1065,12 @@ impl Drop for Session {
             }
         }
     }
+}
+
+/// Commands whose `project_changed` events change nothing a project save keeps (W6, measured on
+/// `0.4.0-alpha.8823`: `project.get_state` stays `modified: false` after each).
+pub fn is_preference(cmd: &str) -> bool {
+    const GROUPS: &[&str] = &["settings", "theme", "crash", "safestart", "telemetry"];
+    const COMMANDS: &[&str] = &["audio.device_set", "app.update_check_set", "view.announcements", "window.appearance", "midi.reconnect_arm"];
+    GROUPS.contains(&cmd.split('.').next().unwrap_or("")) || COMMANDS.contains(&cmd)
 }

@@ -10,7 +10,9 @@
   ],
   "audio": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-   "test:a_device_with_no_input_refuses_to_record_and_says_why"
+   "test:a_device_with_no_input_refuses_to_record_and_says_why",
+   "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
   ],
   "browser": [
    "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
@@ -125,7 +127,9 @@
    "test:modulators_controllers_latency_scan_cache_and_racks"
   ],
   "midi": [
-   "test:modulators_controllers_latency_scan_cache_and_racks"
+   "test:modulators_controllers_latency_scan_cache_and_racks",
+   "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
   ],
   "marker": [
    "test:real_engine_arrangement_complete_w2",
@@ -178,6 +182,30 @@
   "session": [
    "test:real_engine_chords_tuning_and_the_clip_launcher",
    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
+  ],
+  "settings": [
+   "test:engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
+  ],
+  "crash": [
+   "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
+  ],
+  "safestart": [
+   "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
+  ],
+  "feedback": [
+   "test:devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
+  ],
+  "telemetry": [
+   "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
+  ],
+  "app": [
+   "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+   "test:real_engine_preferences_devices_privacy_updates_and_help"
   ],
   "revisions": [
    "test:real_engine_files_and_projects_complete",
@@ -331,13 +359,48 @@
    "status": "blocked",
    "blocked_by": "the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools)"
   },
-  "render.stems": {
+  "app.about": {
    "status": "blocked",
-   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+   "blocked_by": "serve mode answers `requires` (the engine has no main window); Rune's About (Preferences > Help and About) shows app.version and Rune's own version instead (rune/app/src/prefs_engine_ui.rs:280)"
+  },
+  "view.announcements": {
+   "status": "blocked",
+   "blocked_by": "no read of the level: the command's only argument is required and nothing reports it (W6 repro ~/.cache/zene-tmp/rune-w6/probe/repro_gaps.py, gap 3); Rune keeps its own level (Preferences > Accessibility), which its announcements obey"
+  },
+  "window.layout_save": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+  },
+  "window.layout_apply": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+  },
+  "window.layout_project_save": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+  },
+  "window.layout_project_apply": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+  },
+  "window.fullscreen": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own layouts and full screen (Preferences > Layouts and Window)"
+  },
+  "shortcuts.list": {
+   "status": "blocked",
+   "blocked_by": "serve mode answers `requires` (the command acts on the Qt window, measured on 0.4.0-alpha.8824); Rune keeps its own key map (Preferences > Keyboard Shortcuts)"
   },
   "range.bounce": {
    "status": "blocked",
    "blocked_by": "the engine starts range.bounce's render child without the instance's --config (src/core/BounceInPlace.cpp:154-163 and 397-401): from a sandbox in a build tree it would write into the user's real working folder, so it is not run on the real engine (repro_gaps.md #1); Project > Render > Bounce Range is built and tested against the fake engine"
+  },
+  "stem.job_start": {
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_files_and_projects_complete",
+    "rune/app/src/proj_run2.rs:77"
+   ]
   },
   "stem.job_cancel": {
    "status": "blocked",
@@ -351,16 +414,13 @@
    "status": "blocked",
    "blocked_by": "needs a completed separation job: the model is not bundled and a sandboxed engine cannot download it (stem.get_state: Model file not found); Rune's buttons for it are built (Project > Stems)"
   },
+  "render.stems": {
+   "status": "blocked",
+   "blocked_by": "the engine starts render.stems' render child without the instance's --config (src/core/ControlCommandsRenderStems.cpp:176-192, runCliStemExport; d8c929cbe0 fixed only render.render and the queue): in a build tree a sandboxed engine's child would write into the user's real working folder, so it is not run on the real engine (reproduction ~/.cache/zene-tmp/rune-w5/repro_gaps.md #1). Rune's File > Export Tracks (Stems) is built and tested against the fake engine (test:reference_render_options_presets_stems_sections_queue_and_scripts)"
+  },
   "stem.model_download": {
    "status": "blocked",
    "blocked_by": "fetches over HTTPS: the sandboxed engine refuses (offline mode) and the tests never reach the network; Project > Stems offers it only when the engine says download_allowed"
-  },
-  "stem.job_start": {
-   "status": "equivalent",
-   "evidence": [
-    "test:real_engine_files_and_projects_complete",
-    "rune/app/src/proj_run2.rs:77"
-   ]
   }
  },
  "rows": [
@@ -761,7 +821,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
   },
   {
    "kind": "qt_workflow",
@@ -778,7 +838,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): MIDI controller reconnect on/off (Preferences > Audio and MIDI, devices_are_kept_for_the_next_start_lists_are_read_only_and_nothing_is_read_when_closed); not built: MPE input, MIDI Clock, Session Tuning toggle, Plugin Quarantine toggle (the quarantine list is in the Devices panel)"
   },
   {
    "kind": "qt_workflow",
@@ -896,9 +956,13 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the command palette is built (command-palette row, now with every engine command); deferred: no fullscreen toggle"
+   "status": "equivalent",
+   "note": "View > Full Screen asks Rune's window to toggle full screen (tested headless: the request reaches the window; the effect on a real window was not checked); the palette as before",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "rune/app/src/prefs_cmd.rs:291",
+    "test:the_palette_finds_engine_commands_and_opens_their_form"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -911,7 +975,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): settings.set for smooth scroll and note labels; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "the engine's keys (ui/smoothscroll, ui/printnotelabels) are set from Preferences > Settings (W6), but Rune's own editors do not read them: no Rune view toggles smooth scrolling or note labels"
   },
   {
    "kind": "qt_workflow",
@@ -922,9 +986,13 @@
    "groups": [
     "view"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): view.announcements; deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "Rune's own level (All / Errors only / Off) in Preferences > Accessibility, obeyed by every announcement Rune makes and kept in Rune's settings file; the engine's view.announcements has no read (blocked), so the level is Rune's",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "rune/app/src/prefs_cmd.rs:245",
+    "rune/app/src/prefs.rs:327"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1165,7 +1233,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "Rune has its own layout (F6 moves between its regions, tested by landmarks_let_f6_jump_between_the_regions); the engine's window.layout_* / window.crosshair / window.stay_on_top act on the Qt window and answer requires in serve mode; deferred: Rune has no saved layouts, crosshair or keep-on-top"
+   "note": "built (W6): saved layouts (save/apply/remove, one kept per project file) in Rune's settings file, full screen, F6 between regions (layouts_full_screen_announcements_and_links); not built: the crosshair and keep-on-top (the engine's window.* answer requires in serve mode)"
   },
   {
    "kind": "qt_workflow",
@@ -1178,9 +1246,14 @@
     "window",
     "crash"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Help > Online Help (the product's page, the Qt app's kHelpUrl, opened by the system browser; tests only record it), Help > Keyboard Shortcuts (Rune's key map), Help > Crash Reports and Privacy, About in Preferences > Help and About (the engine's app.version and Rune's version)",
+   "evidence": [
+    "test:layouts_full_screen_announcements_and_links",
+    "test:a_key_is_changed_by_pressing_it_a_clash_asks_first_and_the_map_is_kept_exported_and_reset",
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "rune/app/src/prefs_engine_ui.rs:280"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -1191,9 +1264,9 @@
    "groups": [
     "telemetry"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "consent cannot be recorded from a client: telemetry.consent requires a display and a person in serve mode and no other command records consent (W6 repro gap 4); Rune shows what telemetry would send (telemetry.status) in Preferences > Privacy"
   },
   {
    "kind": "qt_workflow",
@@ -1206,7 +1279,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Help > Ask searches the manual and the commands (app.ask, offline) and a command answer opens its form; the command reference is Window > Engine Commands. Not built: What's This? and Help for This (no per-control help mode), the manual's sections browsable (app.help requires a display)"
   },
   {
    "kind": "qt_workflow",
@@ -1217,9 +1290,9 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "app.tour requires a display in serve mode and no command reads a tour's steps (app.tours lists names and step counts only; W6 repro gap 4): Rune lists the tours in Preferences > Help and About but cannot play them"
   },
   {
    "kind": "qt_workflow",
@@ -1232,7 +1305,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Rune's palette (system, light, dark, high contrast at 7:1) and interface size (90-150% page zoom) in Preferences > Appearance, kept in Rune's settings file (high_contrast_and_the_interface_size_apply_at_once_and_are_kept); not built: the comfortable/touch density and the touch workspace (the engine's window.appearance options are its Qt window's, applied at its next start)"
   },
   {
    "kind": "qt_workflow",
@@ -1246,7 +1319,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Ask (app.ask), What's New (app.whats_new), Check for Updates (app.update_check_*) in Preferences > Help and About / Updates (privacy_updates_and_help_show_the_engine_and_never_reach_the_network); not built: the Accessibility Check (window.accessibility_report)"
   },
   {
    "kind": "qt_workflow",
@@ -1260,7 +1333,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Preferences > Updates: allow checks, pre-releases, Check Now (refused while off, in the engine's words), the last result and the download page link (privacy_updates_and_help_show_the_engine_and_never_reach_the_network, real_engine_preferences_devices_privacy_updates_and_help). Not exercised: a check actually made and its 'newer' answer (the tests never allow a request: no network)"
   },
   {
    "kind": "qt_workflow",
@@ -1357,7 +1430,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): shortcuts.*, workflow.* (Workflows panel built), controller.template_*, window.layout_*, surface.mcu_*, osc.*; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "built (W6): Rune's key map editor (conflicts, import/export, reset), layouts; workflows (W1) and MIDI mapping templates (W3). Not built: Mackie Control, OSC, pop-out panels"
   },
   {
    "kind": "qt_workflow",
@@ -1372,7 +1445,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): theme.*, settings.*; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "built (W6): Rune's palette incl. high contrast, the interface size, the engine's settings catalogue with presets and backup; not built: custom theme colours and theme import/export for Rune (the engine's theme.* colour the Qt window, applied at its next start), the touch workspace"
   },
   {
    "kind": "qt_workflow",
@@ -2199,7 +2272,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "no settings dialog; only the audio device and input pair for the engine's next start (Record panel)"
+   "note": "built (W6): Edit > Preferences (Ctrl+,): the engine's settings catalogue searched by the engine (settings.search), by its pages, values typed or switched 1/0, each one engine undo step; presets save/apply/remove; backup export/import; the audio device kept for the engine's next start (as it answers: restart_required), inputs/outputs and MIDI ports listed (engine_settings_are_searched_by_page_set_undone_kept_as_presets_and_never_unsaved_changes, real_engine_preferences_devices_privacy_updates_and_help). Not built: the Paths tab (working and plug-in folders: the engine's catalogue leaves folder paths out, so Rune has no list of them), the MIDI interface choice and auto-assigned controller, sliders for buffer size and sample rate (typed values instead)"
   },
   {
    "kind": "qt_workflow",
@@ -2258,9 +2331,13 @@
    "groups": [
     "shortcuts"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Help > Keyboard Shortcuts: every action with its key and menu, found by name or key, changed by pressing the new key (a clash asks Replace or Cancel), no key, default, reset all, export and import (checked whole), kept in Rune's settings file; the engine's shortcuts.* are its Qt window's (shortcuts.list answers requires in serve mode)",
+   "evidence": [
+    "test:a_key_is_changed_by_pressing_it_a_clash_asks_first_and_the_map_is_kept_exported_and_reset",
+    "rune/app/src/prefs_ui.rs:87",
+    "rune/app/src/prefs_cmd.rs:92"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -2287,7 +2364,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Help > Ask (manual and commands search, app.ask) and the command reference (Window > Engine Commands); not built: the manual browsable by section (app.help requires a display)"
   },
   {
    "kind": "qt_workflow",
@@ -2298,9 +2375,9 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "as help-tours: app.tour requires a display; no command reads a tour's steps"
   },
   {
    "kind": "qt_workflow",
@@ -2328,7 +2405,7 @@
    "evidence": [
     "test:tab_reaches_every_control_with_visible_focus_and_no_trap"
    ],
-   "note": "Rune draws a keyboard focus ring whenever the keyboard moves focus; no mode to switch"
+   "note": "Rune draws a keyboard focus ring whenever the keyboard moves focus; no mode to switch; W6: a high-contrast theme, the interface size, Return presses the focused control, Shift+arrow fine steps on faders and pans (enter_presses_a_focused_button_and_shift_arrows_are_fine_steps_on_faders_and_pans)"
   },
   {
    "kind": "qt_workflow",
@@ -2354,7 +2431,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built (W6): Rune announces tempo changes and where the play head stops, at the chosen level, with a log (Preferences > Accessibility) and Say Play Position (Ctrl+Shift+Y); not built: the Qt app's song-transition announcements"
   },
   {
    "kind": "qt_workflow",
@@ -2669,7 +2746,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing)"
+   "note": "built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing). W6: the status bar now has REC and workflow-recording indicators (the_status_bar_shows_a_take_and_a_workflow_being_recorded); a live task count needs either a task event (the engine has none) or polling while idle, which Rune does not do"
   },
   {
    "kind": "qt_workflow",
@@ -2698,9 +2775,9 @@
    "groups": [
     "telemetry"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "note": "not built in Rune",
+   "blocked_by": "as help-telemetry: telemetry.consent requires display+human; no other command records consent (W6 repro gap 4)"
   },
   {
    "kind": "qt_workflow",
@@ -2711,9 +2788,13 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "Preferences > Help and About: the engine's product, version and protocol (app.version), Rune's version and the licence; app.about itself needs the Qt window (blocked)",
+   "evidence": [
+    "test:privacy_updates_and_help_show_the_engine_and_never_reach_the_network",
+    "test:real_engine_preferences_devices_privacy_updates_and_help",
+    "rune/app/src/prefs_engine_ui.rs:280"
+   ]
   },
   {
    "kind": "advertised",

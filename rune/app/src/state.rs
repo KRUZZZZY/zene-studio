@@ -297,6 +297,8 @@ pub struct App {
     pub tools: crate::tools_ui::ToolsUi,
     /// The Project panel's view, typing, choices and runs; a system file dialog to show (W5).
     pub proj: crate::proj::ProjUi,
+    /// The Preferences window and Rune's own settings: keys, theme, size, layouts (W6, `prefs.rs`).
+    pub prefs: crate::prefs::Prefs,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -414,6 +416,7 @@ impl App {
             arr: Default::default(),
             tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
             proj: Default::default(),
+            prefs: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

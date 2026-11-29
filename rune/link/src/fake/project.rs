@@ -102,6 +102,9 @@ pub struct FProject {
     pub tools: super::tools::FTools,
     /// W5: settings, metadata, alternatives, the reference project (`projects.rs`).
     pub w5: super::projects::FW5,
+    /// W6: the engine's configuration (`prefs.rs`): journalled, never saved in the project, kept
+    /// across `project.new` and `project.open` as the engine keeps its configuration file.
+    pub prefs: super::prefs::FPrefs,
     next: u64,
     next_ch: u64,
 }
@@ -252,6 +255,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::prefs::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::arrange::read(self, cmd, args) {
             return Some(r);
         }
@@ -320,6 +326,10 @@ impl FProject {
             let r = r?;
             self.modified = true;
             return Ok(Some(r));
+        }
+        // W6: preferences are one undo step each but leave `modified` alone, as the engine.
+        if let Some(r) = super::prefs::edit(self, cmd, a) {
+            return r.map(Some);
         }
         if let Some(r) = super::arrange::edit(self, cmd, a) {
             let r = r?;

@@ -35,16 +35,20 @@ fn act(c: &str, args: Value, name: &str) -> Command {
 
 /// The reads the dock's open panel follows.
 pub fn wanted(s: &App) -> HashSet<ReadKind> {
+    // W6: the status bar's workflow-recording indicator follows the status until the recording ends.
+    let indicator: HashSet<ReadKind> = if crate::indicators::wants_workflow_status(s) { [ReadKind::WorkflowStatus].into() } else { HashSet::new() };
     if !s.show_dock {
-        return HashSet::new();
+        return indicator;
     }
-    match s.dock_tab {
+    let mut w: HashSet<ReadKind> = match s.dock_tab {
         DockTab::Tasks => [ReadKind::Tasks, ReadKind::AppTasks].into(),
         DockTab::History => [ReadKind::UndoDepth, ReadKind::Transactions].into(),
         DockTab::Workflows => [ReadKind::Workflows, ReadKind::WorkflowStatus].into(),
         DockTab::Cpu => [ReadKind::CpuLoad].into(),
         _ => HashSet::new(),
-    }
+    };
+    w.extend(indicator);
+    w
 }
 
 /// Once a frame (`poll`): follow what the open panel shows, stop following what it no longer shows.

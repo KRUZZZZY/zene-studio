@@ -97,6 +97,9 @@ pub mod projects;
 mod projects_edit;
 #[cfg(unix)]
 mod projects_jobs;
+/// W6: the Settings catalogue, devices, update checks, crash reporter, safe start, help reads.
+#[cfg(unix)]
+pub mod prefs;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -206,6 +209,8 @@ mod imp {
         surface: Mutex<super::surface::FSurface>,
         /// The listen bus and other desk interface state (W3): never journalled.
         desk_ui: Mutex<super::desk::FDeskUi>,
+        /// The crash reporter, safe start and MIDI reconnect (W6): runtime state, never journalled.
+        prefs_rt: Mutex<super::prefs::FPrefsRt>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -265,6 +270,7 @@ mod imp {
                 editors: Mutex::new(Default::default()),
                 surface: Mutex::new(Default::default()),
                 desk_ui: Mutex::new(Default::default()),
+                prefs_rt: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -506,6 +512,10 @@ mod imp {
             f(&mut self.shared.rec.lock().unwrap())
         }
         /// The recorded take of clip `id`: (frames, silent).
+        /// The crash reporter, safe start and MIDI reconnect state (W6), for a test to set or read.
+        pub fn prefs_rt<R>(&self, f: impl FnOnce(&mut super::prefs::FPrefsRt) -> R) -> R {
+            f(&mut self.shared.prefs_rt.lock().unwrap())
+        }
         pub fn take(&self, id: &str) -> Option<(i64, bool)> {
             self.shared.state.lock().unwrap().project.takes.get(id).copied()
         }
@@ -783,6 +793,14 @@ mod imp {
             let (t, v) = j?;
             let _ = super::transport::handle(sh.cfg.no_meters, &sh.clock, &sh.state, |st: &State| &st.project, "transport.seek", &json!({"ticks": t}));
             return Ok(v);
+        }
+        // W6: runtime preferences (no undo step); crash and safe-start switches announce an edit.
+        let rt = super::prefs::interface(&mut sh.prefs_rt.lock().unwrap(), cmd, args);
+        if let Some((r, announces)) = rt {
+            if announces && r.is_ok() {
+                emit(sh, "edit", cmd, args.clone());
+            }
+            return r;
         }
         let mut st = sh.state.lock().unwrap();
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {

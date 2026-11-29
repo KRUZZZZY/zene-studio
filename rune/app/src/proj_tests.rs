@@ -395,6 +395,79 @@ mod unix {
         r.settle();
     }
 
+    /// W6's high-contrast theme and the 150% interface size at the minimum window: every view of the
+    /// Project tab keeps its controls inside the window, apart (no two overlap) and named.
+    #[test]
+    fn the_project_tab_holds_in_high_contrast_at_150_percent_in_the_minimum_window() {
+        use crate::prefs::ThemeChoice;
+        use crate::prefs_cmd::PrefsCmd;
+        let (mut r, _d) = rig(ProjView::Start);
+        r.rt = {
+            let app = std::mem::replace(&mut r.rt.state, crate::state::App::new());
+            let mut rt = rune::Runtime::new(app, crate::ui::view, (1100.0, 640.0), rune::Env { system_dark: true, scale: 1.0 });
+            rt.on_key = Some(crate::on_key);
+            rt.poll = Some(crate::poll);
+            rt
+        };
+        r.run(Command::Prefs(PrefsCmd::Theme(ThemeChoice::HighContrast)));
+        r.run(Command::Prefs(PrefsCmd::TextSize(1.5)));
+        r.run(Command::Prefs(PrefsCmd::Close));
+        r.settle();
+        assert!((r.rt.zoom() - 1.5).abs() < 1e-4);
+        let t = r.rt.state.theme_now(true);
+        assert_eq!(t.bg, crate::appearance::HIGH_CONTRAST.bg, "the high-contrast tokens are in use");
+        for v in ProjView::ALL {
+            show(&mut r, v);
+            r.frames(3);
+            let els = r.rt.elements();
+            let ancestor = |a: usize, mut b: usize| {
+                while let Some(p) = els[b].parent {
+                    if p == a {
+                        return true;
+                    }
+                    b = p;
+                }
+                false
+            };
+            // The Project tab's own controls (the window's chrome at 150% is W6's scaling test's).
+            let panel = els.iter().position(|e| e.key.as_deref() == Some("project-panel")).expect("the Project tab is shown");
+            let f: Vec<(usize, &rune::ElementInfo)> = els.iter().enumerate().filter(|(i, e)| e.focusable && !e.exiting && e.visible[2] > 0.5 && e.visible[3] > 0.5 && ancestor(panel, *i)).collect();
+            assert!(f.len() > 5, "{v:?}: the panel's controls are on screen");
+            for (n, (i, a)) in f.iter().enumerate() {
+                let x = a.visible;
+                assert!(x[0] >= -0.5 && x[1] >= -0.5 && x[0] + x[2] <= 1100.5 && x[1] + x[3] <= 640.5, "{v:?}: {:?} leaves the window: {x:?}", a.key);
+                for (j, b) in &f[n + 1..] {
+                    let y = b.visible;
+                    let w = (x[0] + x[2]).min(y[0] + y[2]) - x[0].max(y[0]);
+                    let h = (x[1] + x[3]).min(y[1] + y[3]) - x[1].max(y[1]);
+                    assert!(w <= 0.5 || h <= 0.5 || ancestor(*i, *j) || ancestor(*j, *i), "{v:?} at 150%: {:?} overlaps {:?} ({w}x{h})", a.key, b.key);
+                }
+            }
+            names_ok(&r, &format!("{} in high contrast at 150%", v.title()));
+        }
+    }
+
+    /// Every W5 action is in W6's key map: rebound there, its new chord reaches it (menus, palette and
+    /// keys all read the map), and the File question's own controls keep their chords while it asks.
+    #[test]
+    fn w5_actions_are_rebindable_in_the_key_map_and_the_file_questions_controls_answer_their_chords() {
+        use crate::command::{Chord, ChordKey};
+        let (mut r, _d) = rig(ProjView::Start);
+        let ids = ["file.start_hub", "file.new_from_template", "file.save_version", "file.save_v2", "file.save_template", "file.import", "file.interchange", "file.export_midi", "file.export_stems", "file.render_options", "file.run_script", "file.settings", "file.dialog_browse", "file.version_up", "file.version_down", "window.project", "window.versions", "window.media", "window.reference", "window.separation"];
+        for id in ids {
+            assert!(crate::command::action(id).is_some(), "{id} is an action (so the key map and its editor list it)");
+        }
+        let up = Chord { primary: true, shift: true, key: ChordKey::Char('9') };
+        assert!(r.rt.state.prefs.rune.keys.conflict("file.version_up", up).is_none(), "Ctrl+Shift+9 is free");
+        r.rt.update(move |s, _| s.prefs.rune.keys.set("file.version_up", Some(up)));
+        r.run(Command::SaveAs);
+        r.frames(1);
+        r.ctrl('9', true);
+        assert!(r.rt.state.file_dialog.as_ref().unwrap().path.text.ends_with("song-01.mmpz"), "the rebound chord reached Version Up inside the question");
+        r.run(Command::DialogCancel);
+        r.settle();
+    }
+
     #[test]
     fn nothing_is_read_while_the_project_panel_is_hidden_and_every_view_is_named() {
         let (mut r, _d) = rig(ProjView::Versions);

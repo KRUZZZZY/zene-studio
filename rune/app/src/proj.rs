@@ -158,6 +158,8 @@ pub struct ProjUi {
     pub auto: Option<(String, String)>,
     /// A run that rewrites the saved file (relink, collect): when it is done the file is reopened.
     pub reopen: Option<u64>,
+    /// A system dialog's answer that came while the Preferences window was open (applied after).
+    pub held: Option<(PickFor, Result<Option<PathBuf>, String>)>,
 }
 
 impl ProjUi {

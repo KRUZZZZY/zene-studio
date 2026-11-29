@@ -73,6 +73,8 @@ pub(super) fn handle(st: &mut State, cmd: &str, args: &Value) -> Reply {
 fn replace(st: &mut State, mut p: FProject) -> FProject {
     p.library = std::mem::take(&mut st.project.library);
     p.w5.reference = st.project.w5.reference.take();
+    // W6: the engine's configuration is not project state: it stays across new and open.
+    p.prefs = st.project.prefs.clone();
     std::mem::replace(&mut st.project, p)
 }
 
