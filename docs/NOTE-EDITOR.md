@@ -173,7 +173,8 @@ project.
 ## 4. Rows, scale and folding
 
 - **Scale highlight:** rows in the scale context's scale (`scale.get_state`) are tinted, and the
-  key column marks them with an accent bar.
+  key column marks them with an accent bar. The tonic's rows read stronger than the other in-scale
+  rows - a deeper tint in the grid, a wider bar on the key - so the root is findable at a glance.
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
   empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move

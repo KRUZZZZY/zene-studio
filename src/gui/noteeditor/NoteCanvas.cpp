@@ -88,6 +88,18 @@ void paintEdge(QPainter& p, const Note& note, const QRect& r, const QColor& soli
 	p.drawRect(r.adjusted(0, 0, -1, -1));
 }
 
+//! The fill of an in-scale row. The tonic's rows are mixed a third of the way to the accent, so the root reads
+//! stronger than the other in-scale rows at a glance (gui-1129); the mix follows every theme, as both roles do,
+//! where a fixed second tint would not.
+QColor scaleRowFill(const tokens::Palette& pal, bool root)
+{
+	constexpr qreal tonic = 0.35;
+	if (!root) { return pal.scaleRow; }
+	return QColor::fromRgbF(pal.scaleRow.redF() + (pal.accent.redF() - pal.scaleRow.redF()) * tonic,
+		pal.scaleRow.greenF() + (pal.accent.greenF() - pal.scaleRow.greenF()) * tonic,
+		pal.scaleRow.blueF() + (pal.accent.blueF() - pal.scaleRow.blueF()) * tonic);
+}
+
 } // namespace
 
 NoteCanvas::NoteCanvas(NoteEditor* editor)
@@ -295,7 +307,7 @@ void NoteCanvas::paintRows(QPainter& p, const QRect& area) const
 	{
 		const int key = g.rows()[static_cast<std::size_t>(row)];
 		QColor fill = NoteGrid::isBlackKey(key) ? pal.keyBlackRow : pal.keyWhiteRow;
-		if (m_state.highlightScale && g.inScale(key)) { fill = pal.scaleRow; }
+		if (m_state.highlightScale && g.inScale(key)) { fill = scaleRowFill(pal, key % 12 == g.scaleRoot()); }
 		const int y = row * rowH - g.scrollY();
 		p.fillRect(QRect(area.left(), y, area.width(), rowH - 1), fill);
 		if (key % 12 == 0) { p.fillRect(QRect(area.left(), y + rowH - 1, area.width(), 1), pal.gridBeat); }
