@@ -117,6 +117,7 @@ skipping, and makes no claim it cannot measure.
 | 4b GREEN build | `cmake --build build --target zene CrashReportMenuTest -j4` | 0 | build-6-green-4b.log |
 | 4b GREEN test (whole Crash family, capture on) | `ZENE_UITEST_SHOTS=<logs>/gui-test ctest -R 'Crash' --output-on-failure` | **0** | test-6-green-4b.log, 8/8 Passed; the three PNGs regenerated from the final sources |
 | GUI harness | `QT_QPA_PLATFORM=offscreen python3 <r2>/tmp/gui-harness-driver.py build/zene <logs>/gui` | **0** | gui-harness-1.log (surface entry + socket screenshot) |
+| Seam inert in an ordinary run | `env -u ZENE_UITEST_SHOTS ctest -R '^CrashReportMenuTest$' --output-on-failure` | **0** | test-7-plain.log, 1/1 Passed: with no directory named, `saveShot` writes nothing |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | gate-1.log — all eight rows PASS |
 
 ### What went wrong in round 1, and why this run's 4b is different
