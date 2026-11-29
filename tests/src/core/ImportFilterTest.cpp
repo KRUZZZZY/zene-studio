@@ -18,14 +18,18 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <stdexcept>
 
 #include "ConfigManager.h"
 #include "Engine.h"
 #include "ImportFilter.h"
+#include "PatternStore.h"
 #include "PluginFactory.h"
 #include "ProjectJournal.h"
 #include "Song.h"
+#include "Track.h"
+#include "TrackContainer.h"
 
 #ifndef Q_OS_WIN
 #include <sys/resource.h>
@@ -72,6 +76,52 @@ private slots:
 			std::runtime_error);
 
 		QVERIFY(journal->isJournalling());
+	}
+
+	void aFailedImportLeavesNoTracksBehind()
+	{
+		const int songBefore = trackCount(Engine::getSong());
+		const int storeBefore = trackCount(Engine::patternStore());
+
+		QVERIFY(!ImportFilter::tryImportFile(QStringLiteral("fail-after-track"), Engine::getSong()));
+
+		QCOMPARE(trackCount(Engine::getSong()), songBefore);
+		QCOMPARE(trackCount(Engine::patternStore()), storeBefore);
+		QVERIFY(Engine::projectJournal()->isJournalling());
+	}
+
+	void aThrowingImportLeavesNoTracksBehind()
+	{
+		const int songBefore = trackCount(Engine::getSong());
+		const int storeBefore = trackCount(Engine::patternStore());
+
+		QVERIFY_EXCEPTION_THROWN(
+			ImportFilter::tryImportFile(QStringLiteral("throw-on-import"), Engine::getSong()),
+			std::runtime_error);
+
+		QCOMPARE(trackCount(Engine::getSong()), songBefore);
+		QCOMPARE(trackCount(Engine::patternStore()), storeBefore);
+		QVERIFY(Engine::projectJournal()->isJournalling());
+	}
+
+	void aSuccessfulImportKeepsItsTracks()
+	{
+		const TrackContainer::TrackList songBefore = Engine::getSong()->tracks();
+		const TrackContainer::TrackList storeBefore = Engine::patternStore()->tracks();
+
+		QVERIFY(ImportFilter::tryImportFile(QStringLiteral("succeed-with-track"), Engine::getSong()));
+
+		// The song also gains a pattern track when the pattern store's first
+		// track arrives, so the song's additions are checked by type.
+		const TrackContainer::TrackList songAdded = addedSince(Engine::getSong(), songBefore);
+		const TrackContainer::TrackList storeAdded = addedSince(Engine::patternStore(), storeBefore);
+		const bool keptSongTrack = std::any_of(songAdded.begin(), songAdded.end(),
+			[](const Track* t) { return t->type() == Track::Type::Automation; });
+		removeTracks(songAdded);
+		removeTracks(storeAdded);
+
+		QVERIFY(keptSongTrack);
+		QCOMPARE(storeAdded.size(), std::size_t{1});
 	}
 
 	void aBrokenLaunchTemplateCannotReenterFallback()
@@ -132,6 +182,28 @@ private slots:
 	}
 
 private:
+	static int trackCount(TrackContainer* container)
+	{
+		return static_cast<int>(container->tracks().size());
+	}
+
+	static TrackContainer::TrackList addedSince(TrackContainer* container,
+		const TrackContainer::TrackList& before)
+	{
+		TrackContainer::TrackList added;
+		for (Track* track : container->tracks())
+		{
+			if (std::find(before.begin(), before.end(), track) == before.end()) { added.push_back(track); }
+		}
+		return added;
+	}
+
+	//! Newest first, the order the tracks were added in reversed.
+	static void removeTracks(const TrackContainer::TrackList& tracks)
+	{
+		for (auto it = tracks.rbegin(); it != tracks.rend(); ++it) { delete *it; }
+	}
+
 	bool m_engineStarted = false;
 };
 
