@@ -106,19 +106,42 @@ Procedure step 4b, run on the final tree (product diff = `src/gui/editors/PianoR
   restored build-16-green-pertest.log BUILD_EXIT=0, the same two (test-19-green-span.log,
   test-20-green-far.log) EXIT=0 each.
 
-GUI harness for the changed GUI entry point (`PianoRoll::paintEvent`): the driver
-`logs/gui-drive-pianoroll.py` starts the real `build/zene` through `tests/control_socket_harness.py`, adds a clip
-with three notes (two in view, one at tick 1919796 = the last note a project may hold), opens it with
-`window.note_editor_set` (which sets both editors), shows the roll with `window.toggle classic_piano_roll`
-(`visible: true`) and captures it with `window.screenshot`:
+Round 2 (reviewer point test-proves-nothing), logs in
+/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-167.r2/logs: the same cycle with the 800% capture -
+`git show c107db0777 -- src/gui/editors/PianoRoll.cpp > logs/fix.patch` EXIT=0 and
+`git apply -R logs/fix.patch` EXIT=0; `cmake --build build --target zene PianoRollBenchmarkTest -j4`
+(build-2-reverted.log) BUILD_EXIT=0; both regressions (test-1-red.log) TEST_EXIT=2 with the same two
+FAIL lines; the 800% capture (gui-2-before-fix.log) EXIT=0; `git apply logs/fix.patch` EXIT=0;
+`cmake --build build --target zene PianoRollBenchmarkTest -j4` (build-3-restored.log) BUILD_EXIT=0;
+both regressions (test-2-green.log) TEST_EXIT=0, `Totals: 4 passed, 0 failed`; `ctest -R
+"PianoRoll|PianoView|StepRecorder"` (test-3-family.log) CTEST_EXIT=0; the 800% capture
+(gui-3-after-fix.log) EXIT=0.
 
-- `QT_QPA_PLATFORM=offscreen python3 logs/gui-drive-pianoroll.py build/zene logs/shots` (gui-4.log) EXIT=0,
-  shots `shots/piano-roll-active.png` (640x480, the classic piano roll; the two C4 notes paint, the far note does
-  not) sha256 `2f130bd50284b5d07aee4547d28c160e06c4faf96f5eadd5c8c36849f3c1df36` and `shots/piano-roll-main.png`
-  (1600x1000) sha256 `43320920870f0710e6110d7c3a3f083d97c9a6c61a2cf95dd36246891613bcd9`.
-- gui-1.log and gui-2.log are EXIT=1: my first two fixtures asked `note.add_many` for a note past the song limit
-  and the command correctly refused it ("ends at 1919819, past the song limit of 1919808"). The fixture was wrong,
-  not the app; the driver now uses 1919796 + 12.
+GUI capture of the changed entry point (`PianoRoll::paintEvent`) at the zoom the overflow needs. The classic
+roll's horizontal zoom is a persisted preference - `PianoRoll`'s constructor reads `ui/pianorollzoom`
+(`src/gui/editors/PianoRoll.cpp:358`) and its destructor writes it back (`:484`) - so the driver
+`logs/gui-drive-pianoroll-zoom.py` starts the real `build/zene` through `tests/control_socket_harness.py` with
+that preference at its widest level (index 7 = 800% = `8 * 12 * 16 = 1536` pixels per bar), the state a user who
+zoomed the roll to 800% has on the next start. It then drives, over the control socket: `track.add`,
+`clip.add`, `note.add_many` with ONE note (key 60, position 0, length 1919808 = `MaxSongLength`, the longest note
+a project may hold; the log records `clip length=1919808` and the note), `window.note_editor_set {clip}` (opens
+the clip in both editors), `window.toggle {editor: classic_piano_roll}` (`visible: true`) and
+`window.screenshot {path, window: "active"}`.
+
+- With the fix: `shots/piano-roll-800-after-fix.png` (640x480, the roll window itself), sha256
+  `f5b3ab78e9ed468ce11706938ab0b77ff24f889e57167bd29b397f91cff80653`. The zoom combo in the capture reads
+  **800%** and the note paints as a bar across the whole C4 row, i.e. 15358464 pixels of note in a 640-pixel
+  window. Command: `QT_QPA_PLATFORM=offscreen python3 logs/gui-drive-pianoroll-zoom.py build/zene logs/shots
+  after-fix` (gui-3-after-fix.log) EXIT=0.
+- With the product change reverted, the same driver and the same steps: `shots/piano-roll-800-before-fix.png`,
+  sha256 `1e938d43d1e07e7d3ebb781628e9b0a96f4260d46a9f70b95623fadef50e6e31` (gui-2-before-fix.log) EXIT=0. The
+  C4 row is empty: the note's width wrapped to -7011157 pixels and the roll dropped it as "not in the visible
+  area". This pair is the repaired behaviour on screen.
+- The two runs' main-window captures (`shots/piano-roll-800-{before,after}-fix-main.png`) hash identically
+  (`41b3d2ee08da9b574ac570dcc7304b86fc9bd170f73a880bcba4bbd435ac40e3`) because the classic roll floats in a
+  window of its own: the only pixels that differ between the runs are inside the roll, which is the change.
+- The round-1 capture (100% zoom, 12-tick notes) was replaced by these; it showed a normal frame, not the
+  repaired state (reviewer point test-proves-nothing).
 
 Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (gates-1.log)
 GATES_EXIT=0, every row PASS ("RESULT: PASS"); re-run with this report in the worktree before commit
@@ -150,7 +173,9 @@ GATES_EXIT=0, every row PASS ("RESULT: PASS"); re-run with this report in the wo
   positions, the zoom combo's last index); the only wait is `QTest::qWaitForWindowExposed`, which the file's
   existing tests already use to get a laid-out window, and the outcome is a pixel comparison of two `grab()`s of
   the same window, so a repaint race cannot produce a false pass. The GUI harness's screenshots hash identically
-  across two runs (gui-3.log and gui-4.log).
+  across two runs (r1 gui-3.log and gui-4.log), and at 800% the main-window captures of the reverted and
+  the restored run are byte-identical while the roll captures differ: the images are stable and the only
+  difference is the repaired painting.
 - Cause and completeness: the cause is the `int` product of a tick delta and the zoom in the roll's paint path.
   Every such product in that path is converted (nine places, listed above, all in `PianoRoll.cpp`), the header is
   untouched (only `PianoRoll.cpp` changes on the product side), and every caller of the helper is in this file. The
