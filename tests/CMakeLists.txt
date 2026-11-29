@@ -9116,6 +9116,18 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
 	)
+	# The engine gaps the Rune UI lanes found (Q050-512..515, Wave 1): a take kept through undo/redo and save, an
+	# armed clip saved, and the rest of tests/control-rune-engine-gaps.py's list. Dummy loopback, no sound.
+	# Also run in serve mode by tests/serve-mode-suite.py (ZENE_HARNESS_ENGINE_SERVE=1).
+	add_test(NAME ControlRuneEngineGaps
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-gaps.py
+			$<TARGET_FILE:zene>
+	)
+	set_tests_properties(ControlRuneEngineGaps PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+	)
 	# Q050-520 (Rune E4): replies and project_changed events name what changed. Two client models of the
 	# arrangement - one fed only by reply `changes`, one (a second connection) only by event `changes` - follow a
 	# scripted session (moves over neighbours under trim/crossfade/free overlap and ripple, split, delete, dry run,

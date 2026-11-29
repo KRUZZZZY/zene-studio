@@ -203,6 +203,19 @@ void ProjectJournal::notifyChange( Change change )
 	if( s_changeListener ) { s_changeListener( change ); }
 }
 
+/*! Runs one recorded operation of an undo or a redo with journalling off, as restoreState() restores an object.
+ *  Replaying a step must never record a new one: a step pushed mid-replay empties the redo stack (the steps after
+ *  the one being redone are lost) and lands above the step being replayed. Measured with clip.set_record (Q050-514):
+ *  its redo arms the clip, and the arm journals a track checkpoint of its own - so the third of three redos answered
+ *  `redone:false` and the take's clip was left armed. */
+void ProjectJournal::replayAction( const std::function<void()> & action )
+{
+	const bool previous = isJournalling();
+	setJournalling( false );
+	action();
+	setJournalling( previous );
+}
+
 void ProjectJournal::undo()
 {
 	const StackChangeNotice stackNotice( this );
@@ -235,7 +248,7 @@ void ProjectJournal::undo()
 			if( !undoAction ) { continue; }
 			if( redoAction ) { redo.actions.prepend( qMakePair( undoAction, redoAction ) ); }
 			else { redoable = false; }
-			undoAction();
+			replayAction( undoAction );
 			did = true;
 		}
 		if( !did ) { continue; }
@@ -271,7 +284,7 @@ void ProjectJournal::redo()
 		{
 			if( !action.second ) { continue; }
 			undoState.actions.append( action );
-			action.second();
+			replayAction( action.second );
 			if( !m_redoDecline.isEmpty() ) { declined = true; break; }
 			did = true;
 		}
@@ -281,7 +294,7 @@ void ProjectJournal::redo()
 			// replayed before it are taken back, in reverse, and the step goes back on the redo stack: a redo
 			// that did nothing is not an applied step, so the undo stack gets no entry for it.
 			undoState.actions.removeLast();
-			for( int i = undoState.actions.size() - 1; i >= 0; --i ) { undoState.actions.at( i ).first(); }
+			for( int i = undoState.actions.size() - 1; i >= 0; --i ) { replayAction( undoState.actions.at( i ).first ); }
 			m_redoCheckPoints.push( c );
 			break;
 		}

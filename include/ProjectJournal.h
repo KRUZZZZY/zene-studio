@@ -512,6 +512,8 @@ private:
 	bool restoreStep( CheckPoint & step, CheckPoint * redo );
 	//! Captures \a jo's current state into \a into (the redo half of a step).
 	void captureState( JournallingObject * jo, SavedObject * into ) const;
+	//! Runs one recorded undo/redo operation with journalling off (see ProjectJournal.cpp).
+	void replayAction( const std::function<void()> & action );
 	//! Restores \a saved into its object, journalling off.
 	void restoreState( SavedObject & saved );
 

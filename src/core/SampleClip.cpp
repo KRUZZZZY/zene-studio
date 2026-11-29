@@ -328,6 +328,7 @@ void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, st
 	}
 	if (!continues)
 	{
+		if (m_armEndWitness) { *std::exchange(m_armEndWitness, nullptr) = true; }
 		setRecord(false);  // not journalled: the arm's step is the recording's undo step
 	}
 }

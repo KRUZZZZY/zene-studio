@@ -273,6 +273,10 @@ public:
 	//! The arming this clip is in: it changes on every arm, so a take prepared under an earlier
 	//! arming can tell it no longer belongs to the current one.
 	std::uint64_t armGeneration() const noexcept { return m_armGeneration; }
+	//! Main thread: \a ended is set to true when the take that ENDS the current arming lands (the transport
+	//! stopped recording), and is then let go. clip.set_record's undo step holds it, so its redo puts the
+	//! clip back the way the recording left it - disarmed, holding the take - instead of arming it again.
+	void setArmEndWitness(std::shared_ptr<bool> ended) { m_armEndWitness = std::move(ended); }
 	//! Takes this clip holds ready for its next passes (0 to 2). Zero once disarmed.
 	int recordTakesReady() const noexcept { return (m_preparedRecord != nullptr) + (m_spareRecord != nullptr); }
 	//! Frames the last take of this clip lost to capture overflow (0 before any take).
@@ -332,6 +336,8 @@ private:
 	//! Recording passes of the current arming that became takes on the lanes.
 	int m_recordPasses = 0;
 	std::uint64_t m_armGeneration = 0;
+	//! See setArmEndWitness(). Main thread only; never copied with the clip.
+	std::shared_ptr<bool> m_armEndWitness;
 	//! Written on the main thread by the reaper; read by record.get_state, whichever thread asks.
 	std::atomic<std::uint64_t> m_lastTakeDroppedFrames{0};
 	//! Main thread: build the missing takes into m_preparedRecord / m_spareRecord.

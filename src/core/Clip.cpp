@@ -153,7 +153,14 @@ Clip::Clip(const Clip& other):
  */
 QDomElement Clip::saveState( QDomDocument & doc, QDomElement & parent )
 {
+	// A clip is always written. Its journalling switch withholds UNDO STEPS while it is off (a clip armed to
+	// record keeps it off until its take lands, a dragged clip until the drag ends), but
+	// JournallingObject::saveState also writes nothing for an object whose switch is off - so a project saved,
+	// rendered (the render child loads a saved copy) or checkpointed while a clip was armed lost that clip and
+	// whatever audio it already held (Q050-514). The switch is put back exactly as it was.
+	const bool journalling = testAndSetJournalling( true );
 	QDomElement element = JournallingObject::saveState( doc, parent );
+	setJournalling( journalling );
 
 	// The `<warp>` child (SPEC-ARCH-4 census row 5: warp is native to the base
 	// clip; formerly written by SampleClip::saveSettings). Deliberately BEFORE
