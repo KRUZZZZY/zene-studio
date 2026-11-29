@@ -110,7 +110,8 @@ exit code is the one in its log.
 | Restored test, GREEN | `ctest -R AutomationTrackTest --output-on-failure > .../logs/test-6.log 2>&1; rc=$?; echo EXIT=$rc >> .../logs/test-6.log; exit $rc` (`build/tests`) | 0 |
 | Collateral targets build | `cmake --build build --target AutomationModesTest NoteCurvesAcrossTest NotePlaybackTest SlideNotesTest MidiProbabilityPersistenceTest InstrumentTrackRenderPathTest MixerStripTest -j4 > .../logs/build-7.log 2>&1; rc=$?; ...` (worktree) | 0 |
 | Collateral family | `ctest -R "^(AutomationModesTest\|NoteCurvesAcrossTest\|NotePlaybackTest\|SlideNotesTest\|MidiProbabilityPersistenceTest\|InstrumentTrackRenderPathTest\|MixerStripTest)$" --output-on-failure > .../logs/test-9.log 2>&1; ...` (`build/tests`) | 0 |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-1.log 2>&1; rc=$?; echo EXIT=$rc >> .../logs/gate-1.log; exit $rc` | 0 |
+| Gates (first run) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-1.log 2>&1; rc=$?; echo EXIT=$rc >> .../logs/gate-1.log; exit $rc` | 0 |
+| Gates (on the committed tree, report included) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-2.log 2>&1; rc=$?; echo EXIT=$rc >> .../logs/gate-2.log; exit $rc` | 0 |
 
 What the failing runs printed (the same assertion both times):
 
@@ -121,10 +122,26 @@ Totals: 17 passed, 1 failed, 0 skipped, 0 blacklisted, 496ms   (test-1.log)
 Totals: 17 passed, 1 failed, 0 skipped, 0 blacklisted, 493ms   (test-4.log)
 ```
 
-The gate table (`gate-1.log`):
+The gate table (`gate-1.log`, before the report was written):
 
 ```
 feature-check kads-new-p9-183 (base 3f0657056, 3 changed files; logs in .../build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+EXIT=0
+```
+
+The same check re-run on the committed tree, report included (`gate-2.log`):
+
+```
+feature-check kads-new-p9-183 (base 3f0657056, 4 changed files; logs in .../build/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
