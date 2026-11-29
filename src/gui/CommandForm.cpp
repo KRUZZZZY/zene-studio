@@ -98,7 +98,9 @@ void CommandForm::addHeader(QVBoxLayout* layout)
 	m_warning->setVisible(!m_warning->text().isEmpty());
 	layout->addWidget(m_warning);
 	// The whole description (UX 80), not its first sentence: prerequisites and side effects come later in it.
-	auto* about = new QLabel(commandDescription(m_call.id), this);
+	// In the words a musician reads: a command whose help speaks in argument keys and command ids (the scene
+	// forms' Follow Actions) says them as the launcher's own menus name them (gui-1129).
+	auto* about = new QLabel(commandDescriptionInWords(m_call.id), this);
 	about->setWordWrap(true);
 	about->setObjectName(QStringLiteral("commandFormAbout"));
 	layout->addWidget(about);

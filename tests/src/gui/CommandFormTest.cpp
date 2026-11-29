@@ -36,6 +36,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -44,6 +45,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QSet>
 #include <QToolButton>
 
 #include "CommandForm.h"
@@ -54,6 +56,7 @@
 #include "ListTable.h"
 #include "MenuTestSupport.h"
 #include "RenameDialog.h"
+#include "SessionGridMenus.h"
 #include "ShortcutMap.h"
 
 using namespace lmms;
@@ -163,6 +166,44 @@ bool underAdvanced(const QWidget* widget)
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
+}
+
+//! The text of the form's about line, and of the id it keeps at the foot (theme 4).
+QString aboutOf(const CommandForm* form)
+{
+	auto* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+	return about != nullptr ? about->text() : QString();
+}
+
+QString footnoteOf(const CommandForm* form)
+{
+	auto* id = form->findChild<QLabel*>(QStringLiteral("commandFormId"));
+	return id != nullptr ? id->text() : QString();
+}
+
+//! The command forms on screen now: a menu action opens one, shown and WA_DeleteOnClose.
+QSet<QWidget*> shownForms()
+{
+	QSet<QWidget*> out;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		if (qobject_cast<CommandForm*>(widget) != nullptr && widget->isVisible()) { out.insert(widget); }
+	}
+	return out;
+}
+
+//! The form @a action opened: the command form that was not on screen before it ran, or nullptr.
+CommandForm* formOpenedBy(QAction* action)
+{
+	const QSet<QWidget*> before = shownForms();
+	action->trigger();
+	CommandForm* opened = nullptr;
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* form = qobject_cast<CommandForm*>(widget);
+		if (form != nullptr && form->isVisible() && !before.contains(widget)) { opened = form; }
+	}
+	return opened;
 }
 
 } // namespace
@@ -758,6 +799,56 @@ private slots:
 		QVERIFY(menu.defaultAction() != nullptr && menu.defaultAction()->text() == QStringLiteral("Take"));
 		table->sortRows(-1);
 		QCOMPARE(table->item(0, 0)->text(), QStringLiteral("r1"));
+	}
+
+	//! cluster gui-1129 (UX T04): Edit Scene... opens the shared form with the scene's Follow Action
+	//! instructions in words - no `follow_actions`, no session.scene_follow_set, no backticks - while the
+	//! registry keeps the wording the agent surface documents, and the id stays at the foot (theme 4).
+	void theSceneFormSaysItsFollowActionsInWords()
+	{
+		const ControlCommand* scene = ControlRegistry::instance()->command(QStringLiteral("session.set_scene"));
+		QVERIFY(scene != nullptr);
+		QVERIFY2(scene->description.contains(QStringLiteral("follow_actions")), qPrintable(scene->description));
+		QVERIFY2(scene->description.contains(QStringLiteral("session.scene_follow_set")), qPrintable(scene->description));
+		QMenu menu;
+		SessionGridMenus::populateScene(&menu, 0, QJsonObject{{QStringLiteral("name"), QStringLiteral("A")}});
+		QAction* edit = menuAction(&menu, {QStringLiteral("Edit Scene...")});
+		QVERIFY2(edit != nullptr, "the scene's menu offered no Edit Scene...");
+		QCOMPARE(edit->property("controlCommand").toString(), QStringLiteral("session.set_scene"));
+		CommandForm* form = formOpenedBy(edit);
+		QVERIFY2(form != nullptr, "Edit Scene... opened no command form");
+		const QString about = aboutOf(form);
+		QVERIFY2(!about.contains(QStringLiteral("follow_actions")), qPrintable(about));
+		QVERIFY2(!about.contains(QStringLiteral("session.scene_follow_set")), qPrintable(about));
+		QVERIFY2(!about.contains(QLatin1Char('`')), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("Follow Action")), qPrintable(about));
+		QVERIFY2(footnoteOf(form).contains(QStringLiteral("session.set_scene")), qPrintable(footnoteOf(form)));
+		form->close();
+	}
+
+	//! The grid form the sweep opened beside it, the cell form (the scene chain's sibling), and a command
+	//! whose description already reads for a person: that one still shows the registry's own text.
+	void theGridAndCellFormsReadInWordsAndOtherCommandsKeepTheirText()
+	{
+		QMenu menu;
+		SessionGridMenus::populateGrid(&menu, 1, 1);
+		QAction* size = menuAction(&menu, {QStringLiteral("Grid Size...")});
+		QVERIFY2(size != nullptr, "the launcher's menu offered no Grid Size...");
+		CommandForm* grid = formOpenedBy(size);
+		QVERIFY2(grid != nullptr, "Grid Size... opened no command form");
+		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("ProjectJournal")), qPrintable(aboutOf(grid)));
+		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("<session>")), qPrintable(aboutOf(grid)));
+		QVERIFY2(footnoteOf(grid).contains(QStringLiteral("session.set_grid")), qPrintable(footnoteOf(grid)));
+		grid->close();
+
+		CommandForm cell(CommandCall{QStringLiteral("session.set_slot"), {}, {}, QString(), true});
+		QVERIFY2(!aboutOf(&cell).contains(QStringLiteral("follow_actions")), qPrintable(aboutOf(&cell)));
+		QVERIFY2(aboutOf(&cell).contains(QStringLiteral("Follow Action")), qPrintable(aboutOf(&cell)));
+
+		const ControlCommand* sample = ControlRegistry::instance()->command(QStringLiteral("sample.generate"));
+		QVERIFY(sample != nullptr);
+		CommandForm unchanged(CommandCall{QStringLiteral("sample.generate"), {}, {}, QString(), true});
+		QCOMPARE(aboutOf(&unchanged), sample->description);
 	}
 };
 
