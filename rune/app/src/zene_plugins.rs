@@ -34,6 +34,8 @@ use crate::zene::ZeneEngine;
 pub const EDITOR_POLL: Duration = Duration::from_millis(500);
 /// A streamed value held still is sent again this often (inside the engine's 400 ms merge window).
 pub const RESEND: Duration = Duration::from_millis(250);
+/// How long an editor asked for before Rune's window exists waits for the window's id.
+pub const WINDOW_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct EditorLink {
@@ -41,6 +43,8 @@ pub struct EditorLink {
     /// Why the engine has no editors, from `control.ping` (before `plugin.editor_get_state` answers).
     ping_reason: Option<String>,
     state_req: Option<u64>,
+    /// Opens waiting for Rune's window to exist (asked by a script before it was made).
+    deferred: Vec<(DeviceKey, Instant)>,
     /// Requests in flight: id -> (device, "opening"/"closing", the placement asked for).
     pending: Vec<(u64, DeviceKey, &'static str, Placement)>,
     notes: Vec<(DeviceKey, String)>,
@@ -116,6 +120,34 @@ impl EditorLink {
         Some(format!("Plug-in editor windows are off in this engine: {why}. Start Rune with --engine-editors (an X11 or XWayland display is needed), or use the parameter list"))
     }
 
+    fn open_now(&mut self, conn: &Connection, target: &str, plugin: &str) -> Result<(), String> {
+        let w = native_window();
+        let parent = w.x11.filter(|_| matches!(self.state.window_system.as_str(), "x11" | ""));
+        let placement = Placement { parent, on_top: parent.is_none() };
+        let id = conn.send("plugin.editor_open", placement.open_args(target, plugin)).map_err(|e| format!("not sent: {e}"))?;
+        self.pending.push((id, key(target, plugin), "opening", placement));
+        self.version += 1;
+        Ok(())
+    }
+
+    /// Opens asked before Rune's window existed: sent once its id is known (or the wait is over).
+    fn pump_deferred(&mut self, conn: &Connection) {
+        if self.deferred.is_empty() {
+            return;
+        }
+        let w = native_window();
+        let known = w.x11.is_some() || w.other.is_some() || !w.expected;
+        for (k, at) in std::mem::take(&mut self.deferred) {
+            if known || at.elapsed() >= WINDOW_WAIT {
+                if let Err(e) = self.open_now(conn, &k.0, &k.1) {
+                    self.messages.push(format!("The editor did not open: {e}"));
+                }
+            } else {
+                self.deferred.push((k, at));
+            }
+        }
+    }
+
     pub fn ask(&mut self, conn: &Connection, ask: &Ask) -> Result<String, String> {
         match ask {
             Ask::OpenEditor { target, plugin } => {
@@ -123,11 +155,14 @@ impl EditorLink {
                     return Err(why);
                 }
                 let w = native_window();
-                let parent = w.x11.filter(|_| matches!(self.state.window_system.as_str(), "x11" | ""));
-                let placement = Placement { parent, on_top: parent.is_none() };
-                let id = conn.send("plugin.editor_open", placement.open_args(target, plugin)).map_err(|e| format!("not sent: {e}"))?;
-                self.pending.push((id, key(target, plugin), "opening", placement));
-                self.version += 1;
+                if w.expected && w.x11.is_none() && w.other.is_none() {
+                    // Rune's window is not made yet (a command script runs before it): wait for its id,
+                    // at most `WINDOW_WAIT`, so the editor can be placed beside it.
+                    self.deferred.push((key(target, plugin), Instant::now()));
+                    self.version += 1;
+                    return Ok("The editor opens once Rune's window is up".into());
+                }
+                self.open_now(conn, target, plugin)?;
                 Ok(if self.state.open.iter().any(|e| e.is(target, plugin)) { "Bringing its editor to the front".into() } else { "Opening its editor".into() })
             }
             Ask::CloseEditor { target, plugin } => {
@@ -221,6 +256,7 @@ impl EditorLink {
     }
 
     pub fn busy(&self) -> bool {
+        // Not the deferred opens: they wait for Rune's window, which a headless settle never makes.
         !self.pending.is_empty() || self.state_req.is_some() || self.waiting.is_some()
     }
 
@@ -269,6 +305,7 @@ fn instrument_views(p: &zene_link::store::model::EProject) -> Vec<(String, Devic
 impl ZeneEngine {
     /// Once per frame (after the store took the frame's replies and events): stream, poll, rebuild.
     pub fn pump_plugins(&mut self, conn: &Connection) {
+        self.editors.pump_deferred(conn);
         if let Some(w) = self.editors.waiting.clone() {
             if !self.store.pending(|x| same_param(x, &w)) {
                 self.editors.waiting = None;

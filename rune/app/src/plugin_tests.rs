@@ -270,6 +270,23 @@ mod unix {
     }
 
     #[test]
+    fn an_editor_asked_before_runes_window_exists_waits_for_its_id() {
+        let _w = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        // A command script runs before the window is made: the open waits for the window's id.
+        set_native_window(NativeWindow { expected: true, x11: None, other: None });
+        let mut t = rig();
+        let keys = t.keys.clone();
+        t.r.run(Command::Plugin(PluginCmd::OpenEditor { target: keys.clone(), plugin: "inst".into() }));
+        t.r.frames(10);
+        assert_eq!(t.r.fe.count("plugin.editor_open"), 0, "nothing sent before the window's id is known");
+        assert!(t.r.rt.state.status.contains("once Rune's window is up"), "{}", t.r.rt.state.status);
+        set_native_window(NativeWindow { expected: true, x11: Some(0x3c0_0003), other: None });
+        until(&mut t.r, "the deferred open", |r| r.fe.editors().len() == 1);
+        assert_eq!(t.r.fe.editors()[0].parent, Some(0x3c0_0003), "placed beside the window once it exists");
+        set_native_window(NativeWindow::default());
+    }
+
+    #[test]
     fn editors_closed_with_their_device_refused_or_unavailable_are_said() {
         let _w = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
         set_native_window(NativeWindow::default());

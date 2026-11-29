@@ -442,6 +442,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "plugin.unload" => C::RemoveEffect { target: s(0)?, plugin: s(1)? },
         "plugin.bypass" => C::BypassEffect { target: s(0)?, plugin: s(1)?, bypass: n(2)? != 0 },
         "plugin.move" => C::MoveEffect { target: s(0)?, plugin: s(1)?, position: n(2)?.max(0) as usize },
+        "plugin.show" => C::ShowDevice(Some((s(0)?, s(1)?))),
         "plugin.param_set" => C::SetParam { target: s(0)?, plugin: s(1)?, index: n(2)?, value: f(3)? as f64 },
         "browser.kind" => C::LibKind(match rest.trim() {
             "instruments" => Some(crate::library::LibKind::Instrument),
