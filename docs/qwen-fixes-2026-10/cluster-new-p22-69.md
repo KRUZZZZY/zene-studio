@@ -1,175 +1,166 @@
 FIXED
 
-## new-p22-69 — VERDICT: FIXED (REAL)
+## new-p22-69 — VERDICT: FIXED (REAL), round 2
 
 Finding: "session.set_slot warp_bpm is unbounded and accepts NaN"
 (src/core/ControlCommandsSession.cpp, historical line 197; today line 215).
 
-### Why it is real (code evidence, before the change)
+Round 2 answers the reviewer's three points in order, then repeats the evidence.
+
+### 1. The lower boundary: a tiny positive tempo is now refused
+
+Reviewer: `1e-307` was accepted, `120 / 1e-307 = 1.2e309` overflows, and the bake keeps one frame.
+
+- `src/core/SessionAudioBake.cpp:45` computes `warpSpeed = tempo / slot.warpBpm()`; at
+  120 BPM and `warp_bpm 1e-307` that is `1.2e309`, past the double range, i.e. infinite.
+- `src/core/SessionAudioBake.cpp:54` — `stretched()` then allocates
+  `max(1.0, round(frames / speed))` = `max(1, 0)` = **one frame**. That is the review's
+  "one-frame clip", and nothing in the model prevented it, because round 1 only checked
+  `bpm > 0.0`.
+- The new floor is the engine's own minimum tempo:
+  `src/core/ControlCommandsSessionShared.h:243` — `MinWarpBpm = MinTempo` (`Song.h:78`, 10 BPM).
+  No session tempo is below it, so a clip "recorded at" less than that could never play at
+  its own rate; and `tempo / MinWarpBpm` stays finite and bounded (≤ MaxTempo/10).
+- `src/core/ControlCommandsSessionShared.h:242,255-264` — the range is
+  `[MinWarpBpm, MaxWarpBpm]` = [10, 4096] BPM: the lower end from the bake, the upper from the
+  reader (`sessionSerialization::bpmAttribute`, `src/core/SessionModelPrivate.h:91-97`).
+
+### 2. Old projects: they load, and their cells stay editable
+
+Reviewer: preserve the ability to load **and edit** projects holding previously accepted values
+(and the round-1 claim "every accepted value survives reload" was wrong: `warpbpm` is written only
+when warp is on, `src/core/SessionClip.cpp:174-177`).
+
+- The reader is untouched, so a saved `warp_bpm` below the floor still loads with its value
+  (proved by the clip's own save/restore in the new test, below).
+- `src/core/ControlCommandsSessionShared.h:255-264` — `slotWarpBpmValid` now takes the target
+  slot and passes the value the cell **already holds**: `if (usable || (isfinite(bpm) && bpm ==
+  slot.warpBpm()))`. So the cell's form, which re-sends every field (`SessionCellPlaybackMenuTest`
+  drives exactly that), still edits a legacy cell, while a value that is not already there cannot
+  be introduced through the command. A correction inside the range is accepted as usual.
+- The call site passes the slot: `src/core/ControlCommandsSession.cpp:519`.
+
+### 3. The untracked `Testing/` directory
+
+`git status --porcelain` in the worktree is empty (0 lines) — there is no untracked `Testing/`
+at the worktree root now, and none was committed. The only `Testing/` on disk is
+`build/Testing/Temporary`, inside the build tree, which git ignores. Evidence: the `git status`
+runs in the command table below, and the round-2 close-out check.
+
+### Why the bug is real (round 1 evidence, still the same code)
 
 - `src/core/ControlCommandsSession.cpp:215` — `applySlotShape` wrote
   `args.value("warp_bpm").toDouble()` straight into the slot.
-- `include/SessionModel.h:185` — `void setWarpBpm( double bpm ) { m_warpBpm = bpm; }`
-  is a plain assignment: there is no check on the way in anywhere.
-- `src/core/ControlSchema.cpp:49` — the schema's `number` type is `value.isDouble()`
-  and nothing else; `checkRange` (`src/core/ControlSchema.cpp:83-101`) only applies a
-  `minimum`/`maximum` the property declares, and `warp_bpm` is declared with a bare
-  `numberProperty()` (`src/core/ControlCommandsSession.cpp:503`). A NaN or infinite
-  `QJsonValue` is a Double, so the registry's pre-dispatch validation
-  (`src/core/ControlRegistry.cpp:255`) passes it through to the handler.
-- `src/core/SessionAudioBake.cpp:45` — `params.warpSpeed = tempo / slot.warpBpm()`:
-  the stored value is a divisor. NaN fails the `> 0.0` guard, so the cell silently
-  plays unwarped; 1e30 makes the ratio ~0 (a standstill); 0 or a negative silently
-  switches warping off.
-- `src/core/SessionModelPrivate.h:91-97` (`bpmAttribute`) — the project *reader*
-  keeps only a finite value in (0, 4096] and restores 120 for anything else, so a
-  1e30 the command accepted came back as a different clip after save and reload.
-- RED run, product code untouched, test added: `FAIL! '!reply.ok' returned FALSE.
-  (warp_bpm 0 was accepted)` — `logs/test-1.log`, EXIT=8.
+- `include/SessionModel.h:185` — `void setWarpBpm( double bpm ) { m_warpBpm = bpm; }`, a plain
+  assignment: no check anywhere on the way in.
+- `src/core/ControlSchema.cpp:49` — the schema's `number` type is `value.isDouble()` and nothing
+  else; `checkRange` (`:83-101`) only applies a bound the property declares, and `warp_bpm` is a
+  bare `numberProperty()` (`src/core/ControlCommandsSession.cpp:503`). NaN/inf/1e-307 are Doubles,
+  so the registry's pre-dispatch validation (`src/core/ControlRegistry.cpp:255`) lets them through.
+- `src/core/SessionModelPrivate.h:91-97` — the reader keeps only a finite value in (0, 4096] and
+  restores 120 otherwise, so a stored 1e30 also came back as a different clip after a reload
+  (`warpbpm` persists only when warp is on, `src/core/SessionClip.cpp:174-177`; that is pre-existing
+  and unchanged — the round-1 wording "every accepted value survives reload" was wrong, this is
+  the corrected statement).
+- RED run with the product code untouched (`logs/test-1.log`, EXIT=8):
+  `FAIL! aWarpBpmOutsideTheClipsTempoRangeIsRefused() '!reply.ok' returned FALSE.
+  (warp_bpm 1e-307 was accepted)` and `FAIL! aLegacyWarpBpmStaysLoadableAndEditable()`.
 
-### The fix
+### The regression (retained, extended)
 
-- `src/core/ControlCommandsSessionShared.h:238` — `MaxWarpBpm` (4096.0, the reader's
-  own limit) and `slotWarpBpmValid()` at `:247`: an absent key passes; a supplied
-  value must be finite and in (0, 4096]. Same shape as `sceneTempoValid`
-  (`src/core/ControlCommandsSession.cpp:398-407`) for a scene's tempo.
-- `src/core/ControlCommandsSession.cpp:519` — the check runs in the `session.set_slot`
-  handler after the grid/pattern checks and **before** `captureSession` /
-  `recordSessionEdit`, so a refusal writes nothing and records no undo step.
-- The helper lives in the session commands' shared half, not beside that call:
-  `ControlCommandsSession.cpp` was 498 code lines at the base and my first cut (the
-  helper inline in it) took it to 511, which gate 7 reported as a new violation —
-  see "The file-length gate caught the first cut" below. With the helper in the
-  shared header the file is 499 code lines and the header 350.
-- Completeness: `applySlotShape`'s only caller is that handler, and `setWarpBpm`'s
-  only product caller is `applySlotShape` (the GUI's "Playback and Warp" form
-  submits `session.set_slot` args built from the slot's own, already validated
-  values; the GUI reset sends the 120 default). The other ingress of the same field,
-  the project reader, already enforces (0, 4096], so the command's accepted set is a
-  subset of what a save/reload keeps and no now-accepted value can regress.
-- No schema or description change, so `tools/mcp-zene-control/commands_snapshot.json`
-  and the ControlCommandsSnapshot canary are untouched. No new control command.
-  No new product file, so no registration change (both touched files are already in
-  `tests/fork-sources.txt`: `src/core/ControlCommandsSession.cpp` :1946,
-  `src/core/ControlCommandsSessionShared.h` :1957,
-  `tests/src/core/SessionCommandArgsTest.cpp` :3067).
+`tests/src/core/SessionCommandArgsTest.cpp`, all three cases in the area's own file:
 
-### The file-length gate caught the first cut
+- `:459` `aWarpBpmOutsideTheClipsTempoRangeIsRefused` (the round-1 test, kept): accepted
+  `{MinTempo, 97.5, 4096}` read back through `session.get_state`; refused
+  `{1e-307, 1e-300, 0.5, 1.0, 9.999, nextafter(MinTempo, 0), 0, -120, NaN, +inf, -inf, 1e30,
+  4096.5}` as InvalidArgs; the `warp: false` form is refused too; nothing is written, no undo step
+  is recorded, and the edit after the refusals is one undo step.
+- `:517` `theLowestAcceptedWarpTempoStillBakesAClip` — the boundary through playback: the cell is
+  written by `session.set_slot` at `warp_bpm = MinTempo` with tempo 120, `bakeParamsFor` gives
+  `warpSpeed = 12.0` (finite), and `bakeClip` of a 480-frame ramp keeps more than one frame; a slot
+  holding 1e-307 gives a non-finite speed — the case the floor keeps out of the model.
+- `:551` `aLegacyWarpBpmStaysLoadableAndEditable` — a cell set to 1e-307 directly (what an older
+  project holds) survives the clip's save/restore exactly, stays editable with its own warp_bpm
+  re-sent (`{"gain_db": -3, "warp_bpm": 1e-307}` is accepted, gain changes, warp_bpm is unchanged),
+  still refuses a new out-of-range value in that cell and in a fresh cell, and can be corrected to
+  120.0.
+- Determinism: fixed literals through `ControlRegistry::invoke`; no clock, sleep, thread or
+  injected time.
+- Realtime: all three run in the command handler (control thread); the audio thread never calls
+  `setWarpBpm`, and `bakeClip` is model-thread only by its own contract
+  (`include/SessionAudioBake.h:57-59`).
+- Platform: C++20 `<cmath>` + QtCore only; no Qt-6-only API, so the Qt 5 / MSVC hosted build sees
+  the same code.
 
-The first cut put `MaxWarpBpm` and `slotWarpBpmValid` inside
-`src/core/ControlCommandsSession.cpp`. `feature_check.py` passed on the working tree
-(`logs/gates-1.log`), then `submit_check.py` re-ran the gates and reported
-`FAIL file-length - NEW: new file over 500 lines: src/core/ControlCommandsSession.cpp
-(511)` (`logs/submit-2.log`). Measured with the gate's own rule (code lines: blank and
-comment-only lines excluded): base 498, first cut 511 → a genuine new violation, not a
-stale cache. The helper moved to `ControlCommandsSessionShared.h`, which exists for
-exactly this ("the group plus its emitters is over the 500-line file ratchet", header
-comment :28-31) and already holds the sibling argument check `gridContains`; the
-`.cpp` keeps only the call site (499 code lines). `logs/gates-2.log` is PASS.
+### Commands and EXIT codes, round 2 (all seen this session)
 
-### The regression test
-
-`tests/src/core/SessionCommandArgsTest.cpp:431`
-`aWarpBpmOutsideTheClipsTempoRangeIsRefused`, with helpers `cellStateAt` (:72) and
-`transactionCount` (:90). Matrix:
-
-- normal path — 1.0, 97.5 and 4096.0 accepted and read back through
-  `session.get_state`;
-- failure — 0, -120, NaN, +inf, -inf, 1e30 and 4096.5 refused as InvalidArgs, plus
-  `{"warp": false, "warp_bpm": 1e30}` (the value is stored whether or not warping is
-  on, so it is refused either way);
-- exhaustion — both ends of the range: 0 refused / 1.0 accepted, 4096.0 accepted /
-  4096.5 refused;
-- reconfiguration and undo — after the refusals the cell still holds 4096.0, the
-  registry's transaction count has not grown, a later 90.0 is one undo step, and one
-  `control.undo` restores 4096.0;
-- determinism — in-process `ControlRegistry::invoke` on fixed values; no clock,
-  sleep, thread or ordering dependence;
-- realtime — the check is in a command handler (control thread). The audio thread
-  never calls `setWarpBpm`; nothing new allocates, locks, waits or logs per period;
-- platform — plain C++20 `<cmath>` `std::isfinite` plus QtCore; no Qt-6-only API and
-  no platform-specific code, so the Qt 5 / MSVC hosted build sees the same code.
-
-### Commands, with EXIT codes (all seen this session)
-
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-69.r1/logs`.
-Builds, ctests and gates ran as background processes so a shared-build-guard wait could
-not be cut short by a shell timeout; each wrote its own log and echoed `EXIT=<code>`,
-which is what the tables quote. Every ctest ran from `build/tests` with the
-session's `QT_QPA_PLATFORM=offscreen`.
-
-First cut (helper inside `ControlCommandsSession.cpp` — superseded by the move below):
+Log folder `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-69.r2/logs`; every build, ctest and
+gate ran as a background process (shared build queue), each wrote its log and echoed `EXIT=<code>`.
+ctest ran from `build/tests` with the session's `QT_QPA_PLATFORM=offscreen`.
 
 | Step | Command | EXIT |
 |---|---|---|
 | RED build | `cmake --build build --target SessionCommandArgsTest -j4` > `build-1.log` | 0 |
-| RED run | `ctest -R SessionCommandArgsTest --output-on-failure` > `test-1.log` | 8 |
-| GREEN build (fix in) | same build > `build-2.log` | 0 |
-| GREEN run, first attempt | same ctest > `test-2.log` (one assertion of mine was wrong: `warpbpm` is only saved when `warp` is on, `src/core/SessionClip.cpp:174-177`, so an undo while warp is off legitimately restores 120; the test now keeps `warp: true`) | 8 |
-| GREEN build (test fixed) | same build > `build-3.log` | 0 |
-| GREEN run | same ctest > `test-3.log` | 0 |
+| RED run (product at HEAD, tests new) | `ctest -R SessionCommandArgsTest --output-on-failure` > `test-1.log` (`1e-307 was accepted`, plus the legacy case) | 8 |
+| GREEN build | same build > `build-2.log` | 0 |
+| GREEN run | same ctest > `test-2.log` | 0 |
+| GREEN, per-case | `ctest -R SessionCommandArgsTest -V` > `test-3.log`: 11/11 `PASS`, including the three warp cases | 0 |
+| Family build (header changed) | `cmake --build build --target zene SessionMalformedAttributeTest SessionAudioCellPlaybackTest SessionCellPlaybackMenuTest SessionTransitionsTest SessionModelTest ControlSessionRecordLandTest ControlSessionRecordLandUndoTest ControlSessionRecordLandPlaybackTest MidiCommandBindingsTest -j4` > `build-3.log` | 0 |
 | Family run | `ctest -R 'SessionCommandArgsTest\|SessionMalformedAttributeTest\|SessionAudioCellPlaybackTest\|SessionCellPlaybackMenuTest\|SessionTransitionsTest\|SessionModelTest\|ControlSessionRecordLand\|MidiCommandBindingsTest'` > `test-4.log` (10/10) | 0 |
-| 4b patch | `git diff -- src/core/ControlCommandsSession.cpp > logs/fix.patch` | 0 |
-| 4b revert + RED | `git apply -R logs/fix.patch`; build > `build-5.log`; ctest > `test-5.log` | 0 / 0 / 8 |
-| 4b reapply + GREEN | `git apply logs/fix.patch`; build > `build-6.log`; ctest > `test-6.log` | 0 / 0 / 0 |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` > `gates-1.log` | 0 (this run predates the file-length finding) |
-| Pre-submit | `submit_check.py <worktree> new-p22-69` > `submit-2.log` | 1 (file-length: 511) |
+| 4b patch | `git diff -- src/core/ControlCommandsSession.cpp src/core/ControlCommandsSessionShared.h > logs/fix.patch` | 0 |
+| 4b revert | `git apply -R logs/fix.patch` | 0 |
+| 4b RED build | `cmake --build build --target SessionCommandArgsTest -j4` > `build-4.log` | 0 |
+| 4b RED run | `ctest -R SessionCommandArgsTest` > `test-5.log` (`FAIL! aWarpBpmOutsideTheClipsTempoRangeIsRefused`, `FAIL! aLegacyWarpBpmStaysLoadableAndEditable`) | 8 |
+| 4b reapply | `git apply logs/fix.patch` | 0 |
+| 4b GREEN build | same build > `build-5.log` | 0 |
+| 4b GREEN run | `ctest -R SessionCommandArgsTest` > `test-6.log` (1/1) | 0 |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` > `gates-1.log` | 0 (`RESULT: PASS`, 8/8) |
 
-Final (helper in the shared header — this is what is committed):
-
-| Step | Command | EXIT |
-|---|---|---|
-| Move build | `cmake --build build --target zene SessionCommandArgsTest SessionMalformedAttributeTest SessionAudioCellPlaybackTest SessionCellPlaybackMenuTest SessionTransitionsTest SessionModelTest ControlSessionRecordLandTest ControlSessionRecordLandUndoTest ControlSessionRecordLandPlaybackTest MidiCommandBindingsTest -j4` > `build-7.log` | 0 |
-| Family run | same 10-test `ctest -R` family > `test-7.log` (10/10) | 0 |
-| 4b patch (from the base) | `git diff 34b5e30a245fd42db92770b54f8079204dad0a45 -- src/core/ControlCommandsSession.cpp src/core/ControlCommandsSessionShared.h > logs/fix2.patch` | 0 |
-| 4b revert | `git apply -R logs/fix2.patch` (tree then diff-clean against the base for both files) | 0 |
-| 4b RED build | `cmake --build build --target SessionCommandArgsTest -j4` > `build-8.log` | 0 |
-| 4b RED run | `ctest -R SessionCommandArgsTest` > `test-8.log` (`warp_bpm 0 was accepted`) | 8 |
-| 4b reapply | `git apply logs/fix2.patch` | 0 |
-| 4b GREEN build | same build > `build-9.log` | 0 |
-| 4b GREEN run | `ctest -R SessionCommandArgsTest` > `test-9.log` (1/1 passed) | 0 |
-| Gates | `feature_check.py <worktree>` > `gates-2.log` | 0 (`RESULT: PASS`, 8/8 PASS) |
+Round 1 (already on the branch, commits `dba9671611`, `1f1ea9b751`): RED `test-1.log` EXIT=8,
+GREEN `test-3.log` EXIT=0, family `test-4.log` EXIT=0, 4b `test-5.log` EXIT=8 / `test-6.log`
+EXIT=0, gates `gates-2.log` EXIT=0 — logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-69.r1/logs`. Round 1 also moved the helper
+from `ControlCommandsSession.cpp` (498 → 511 code lines, gate 7 FAIL) into the shared header; the
+files stay at 499 / 352 / 393 code lines now.
 
 ## Self-check
 
-- Verdict is REAL with file:line evidence above, and the RED run reproduces it
-  through the public command surface (`warp_bpm 0 was accepted`, `test-1.log`,
-  `test-8.log`).
-- The test fails without the product change and passes with it: `test-8.log` EXIT=8
-  (patch reverted, rebuilt), `test-9.log` EXIT=0 (patch re-applied, rebuilt). Same
-  assertions in both runs; no skip, no weakened check.
-- Cause and completeness: every caller and sibling of the changed field was checked
-  (`applySlotShape` callers, `setWarpBpm` callers, the project reader, the GUI form,
-  the schema). The command's accepted range is the reader's range, so nothing the
-  command now accepts can later be replaced on load.
-- No collateral: the 10-test session family passes (`test-4.log`, `test-7.log`),
-  including `SessionMalformedAttributeTest` (the reader's 4096 boundary) and
-  `SessionCellPlaybackMenuTest` (the GUI form still writes 97.5/98.5/132.0). Old
-  projects are unaffected: the reader is unchanged, so every previously saved
-  `warpbpm` loads exactly as before, and the GUI's warp_bpm values come from the slot
-  and stay inside the new range.
-- Determinism: fixed literal arguments through `ControlRegistry::invoke`; no clock,
-  sleep, thread or injected wall time anywhere. The one seam the test needed is none:
-  the command is synchronous.
-- Realtime and undo: no audio-thread code touched (the validator runs in the command
-  handler), no allocation/lock on the render path; one edit is still one journal step
-  and a refusal records none (asserted through `control.transactions`' own `count`).
-- Registration and gates: PASS (`gates-2.log`), no new files, no schema change, no new
-  control command. The file-length ratchet is respected — the first cut tripped it and
-  the helper moved rather than the gate being changed.
-- ALREADY-FIXED / FALSE-POSITIVE question: N/A — the verdict is FIXED (REAL), proven
-  by the RED runs above rather than by citation alone.
-- `git status` clean after the commit below.
+- Verdict REAL, with file:line evidence and the RED runs (`test-1.log`, `test-5.log`) that reproduce
+  the defect through the command surface.
+- The regression fails without the product change and passes with it: `test-5.log` EXIT=8,
+  `test-6.log` EXIT=0, same test binary, product patch only reversed and re-applied. No skip, no
+  weakened assertion.
+- Cause and completeness: `applySlotShape`'s only caller is the handler, `setWarpBpm`'s only product
+  caller is `applySlotShape`, the other ingress (the reader) is unchanged and bounded, and the GUI
+  form supplies the cell's own values. The command's accepted set is inside what the reader keeps,
+  so nothing accepted here is later replaced on load; the one tolerated value is the cell's own
+  stored one, which cannot be introduced anywhere new.
+- No collateral: the 10-test session family passes (`test-4.log`), including
+  `SessionMalformedAttributeTest` (the reader's boundaries), `SessionAudioCellPlaybackTest` (the
+  bake at 60/240 BPM) and `SessionCellPlaybackMenuTest` (the GUI form's 97.5/98.5/132.0). Old
+  projects load exactly as before — the reader was not touched — and a legacy cell stays editable,
+  which `aLegacyWarpBpmStaysLoadableAndEditable` asserts.
+- Determinism: literal values through `ControlRegistry::invoke`; no wall-clock, sleep or race. No
+  seam was needed: the command and `bakeParamsFor`/`bakeClip` are synchronous and deterministic.
+- Realtime and undo: no audio-thread code touched; the check runs in the command handler before
+  anything is captured, one edit is still one journal step and a refusal records none (asserted via
+  `control.transactions`' own `count`).
+- Registration and gates: PASS (`gates-1.log`), no new files, no schema/description change, no new
+  control command; the file-length ratchet holds (499 / 352 / 393 code lines).
+- The reviewer's three points: the lower boundary is defined and tested through the command and the
+  playback arithmetic (§1), old projects load and stay editable (§2), and `git status` is clean with
+  no untracked `Testing/` (§3).
 
 ## Other findings
 
 - Same handler, same class of defect, different field: `gain_db` still reaches
-  `ClipSlot::setGainDb` unbounded (`src/core/ControlCommandsSession.cpp:209`), while
-  the reader clamps it to [-60, 24] (`sessionSerialization::gainDbAttribute`,
-  `src/core/SessionModelPrivate.h:83-89`). Already reported as an "Other finding" in
-  `docs/qwen-fixes-2026-10/cluster-new-p14-299.md`; not fixed here to keep this change
-  to the reported bug.
-- `tools/mcp-zene-control/zene_control/commands_snapshot.json` documents `warp_bpm` as
-  a bare number, so the range is enforced by the handler only. Regenerating the
-  snapshot to carry a `minimum`/`maximum` would move the snapshot canary and is a
-  contract change, not part of this bug.
+  `ClipSlot::setGainDb` unbounded (`src/core/ControlCommandsSession.cpp:209`) while the reader
+  clamps it to [-60, 24] (`sessionSerialization::gainDbAttribute`,
+  `src/core/SessionModelPrivate.h:83-89`). Already an "Other finding" in
+  `docs/qwen-fixes-2026-10/cluster-new-p14-299.md`; not fixed here.
+- `tools/mcp-zene-control/zene_control/commands_snapshot.json` still documents `warp_bpm` as a bare
+  number, so the range lives only in the handler; adding bounds there would move the snapshot
+  canary and is a contract change, not part of this bug.
+- A saved slot whose `warp` is off persists no `warpbpm` at all (`src/core/SessionClip.cpp:174-177`),
+  so such a cell reloads at the 120 default. Pre-existing and unchanged; noted because it bounds
+  what "the value survives a reload" can mean.
