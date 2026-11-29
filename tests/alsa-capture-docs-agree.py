@@ -190,29 +190,26 @@ def check_code_anchors(root, failures):
                 failures[0] += 1
 
 
+def check_one_bound(root, failures, header, code_pattern, doc, doc_pattern, label):
+    """One constant against one page's sentence: the code's number, then the doc's."""
+    bound = code_number(root, header, code_pattern, failures)
+    claimed = doc_number(root, doc, doc_pattern, failures)
+    if claimed is None:
+        print("FAIL %s: the %s is gone (%r)" % (doc, label, doc_pattern))
+        failures[0] += 1
+        return
+    if bound is None:
+        return
+    if bound != claimed:
+        print("FAIL %s: the %s says %d, %s says %d" % (doc, label, claimed, header, bound))
+        failures[0] += 1
+
+
 def check_bounds(root, failures):
-    for (header, code_pattern, doc_pattern) in BOUNDS:
-        bound = code_number(root, header, code_pattern, failures)
-        claimed = doc_number(root, KL, doc_pattern, failures)
-        if bound is None or claimed is None:
-            if claimed is None:
-                print("FAIL %s: the bound sentence is gone (%r)" % (KL, doc_pattern))
-                failures[0] += 1
-            continue
-        if bound != claimed:
-            print("FAIL %s: the doc says %d, %s says %d" % (KL, claimed, header, bound))
-            failures[0] += 1
-    for (header, code_pattern, doc_pattern) in MANUAL_BOUNDS:
-        bound = code_number(root, header, code_pattern, failures)
-        claimed = doc_number(root, MANUAL, doc_pattern, failures)
-        if bound is None or claimed is None:
-            if claimed is None:
-                print("FAIL %s: the bound is gone (%r)" % (MANUAL, doc_pattern))
-                failures[0] += 1
-            continue
-        if bound != claimed:
-            print("FAIL %s: the manual says %d, %s says %d" % (MANUAL, claimed, header, bound))
-            failures[0] += 1
+    for header, code_pattern, doc_pattern in BOUNDS:
+        check_one_bound(root, failures, header, code_pattern, KL, doc_pattern, "bound sentence")
+    for header, code_pattern, doc_pattern in MANUAL_BOUNDS:
+        check_one_bound(root, failures, header, code_pattern, MANUAL, doc_pattern, "bound")
 
 
 def check_required(root, failures):

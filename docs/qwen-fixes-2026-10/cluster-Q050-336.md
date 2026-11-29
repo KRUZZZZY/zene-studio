@@ -45,13 +45,33 @@ PASS, exit **0**; `python3 tests/doc-figures-gate.py` — exit **0** (`doc-figur
 histogram needed no update; the brief's `snapshot_live.py` path does not exist in this checkout
 (`snapshot-1.log`, exit 2), and with no metadata change a regeneration would rewrite the same file.
 
+## Round 2 — the gate's own complexity ratchet
+
+The external check on round 1 found one regression: `check_bounds` in
+`tests/alsa-capture-docs-agree.py` measured CCN 11 (target 10). The two nested loops with their
+`bound is None or claimed is None` tests are now `check_bounds` (two loops, CCN 3) driving
+`check_one_bound` (one constant against one page, CCN 4); the highest function in the file is
+`main` at CCN 6. Verified with the real tool, not an estimate: `PATH=/tmp/lzvenv/bin:$PATH bash
+tests/complexity-gate.sh --check` exited **0** with lizard installed in a throwaway venv
+(`complexity-2.log`). The default PATH here has no lizard, so that gate exits 2
+(`complexity-1.log`) and the local `feature_check.py` complexity row cannot measure it; the
+lizard run is the measurement. An AST counter that reproduces the checker's 11 on the pre-fix
+function reports 3 and 4 after the split (`ccn-1.log`).
+
+Re-proved after the split: with the three docs files reverted to base (`git apply -R` on
+`docs-change.patch`, the gate and its registration kept), `ctest -R "AlsaCaptureDocs$"` exited
+**8** with **27 checks failed** (`ctest-red-1.log` in `Q050-336.r2/logs/`); restored,
+`ctest -R "AlsaCaptureDocs"` passed 2/2, exit **0** (`ctest-green-1.log`); `--self-test`
+refused all eight controls, exit **0** (`alsa-docs-selftest-1.log`).
+
 ## Self-check
 
 - **Each new test FAILS with the product change reverted, then PASSES restored.** The product
   change is prose; the test is `tests/alsa-capture-docs-agree.py`. Reverted three docs hunks only:
-  `ctest -R "AlsaCaptureDocs$"` exit **8** (27 checks, `ctest-red-1.log`). Restored:
-  `ctest -R "AlsaCaptureDocs"` exit **0** (2/2, `ctest-green-2.log`). The gate's own
-  `AlsaCaptureDocsSelfTest` exit **0** (`alsa-docs-selftest-1.log`).
+  `ctest -R "AlsaCaptureDocs$"` exit **8** (27 checks; round 2's `ctest-red-1.log` in
+  `Q050-336.r2/logs/`, round 1's in `Q050-336.r1/logs/`). Restored: `ctest -R "AlsaCaptureDocs"`
+  exit **0** (2/2; round 2's `ctest-green-1.log`, round 1's `ctest-green-2.log`). The gate's own
+  `AlsaCaptureDocsSelfTest` exit **0** (`alsa-docs-selftest-1.log` in both runs).
 - **Every acceptance criterion is proven by a test I ran.** Criterion 1: `AlsaCaptureDocs`
   (exit 0; reverted exit 8) for the wording and the numbers, `RecordingInputPathTest` and
   `CapturePublisherTest` (exit 0) for the limits' behaviour, `AudioAlsaCaptureErrorTest`
