@@ -96,8 +96,8 @@ tests above; it is recorded under Other findings.
 | --- | --- | --- | --- |
 | build the three pinning tests | `cmake --build build --target CommandFormTest ControlRegistryTest DevicePanelTest -j4` | `logs/build-pins-1.log` | 0 |
 | the contracts above, run on this branch | `cd build/tests && ctest -R '^(CommandFormTest\|DevicePanelTest\|ControlRegistryTest)$' --output-on-failure` | `logs/test-pins-1.log` | 0 (3/3 passed: ControlRegistryTest 0.71 s, DevicePanelTest 1.55 s, CommandFormTest 0.28 s) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `logs/feature-check-1.log` | 0 (PASS 8/8: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `logs/submit-check-1.log` | see Self-check |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `logs/feature-check-2.log` | 0 (PASS 8/8: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length; `feature-check-1.log` is the same run before the report existed) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `logs/submit-check-1.log` | 0 — `RESULT: PASS - submit`, five PASS lines, no FAIL; its five ASK items are answered below |
 
 `git status --porcelain` was empty before the report was written; no file under `src/`, `include/` or
 `plugins/` was touched by this job, so there is no regression test to reverse: the verdict rests on the
