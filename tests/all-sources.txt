@@ -172,6 +172,7 @@ include/AccessibleWidgets.h
 include/ActionGroup.h
 include/AddTrackMenu.h
 include/Appearance.h
+include/ArmedTrackRecordClips.h
 include/ArrangementEdits.h
 include/ArrangementSections.h
 include/ArrangerAids.h
@@ -1593,6 +1594,7 @@ src/core/AbletonLinkBridge.cpp
 src/core/AbletonLinkSession.cpp
 src/core/AbletonLinkSessionStub.cpp
 src/core/Appearance.cpp
+src/core/ArmedTrackRecordClips.cpp
 src/core/ArrangementEdits.cpp
 src/core/ArrangementSections.cpp
 src/core/ArticulationMap.cpp
@@ -2836,6 +2838,7 @@ tests/src/core/AllocationProbe.cpp
 tests/src/core/AllocationProbe.h
 tests/src/core/AllocationProbeTest.cpp
 tests/src/core/AppearanceStartupTest.cpp
+tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/ArrangeToolsTest.cpp
 tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/ArrangementModesTest.cpp

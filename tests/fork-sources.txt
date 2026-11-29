@@ -1038,6 +1038,7 @@ include/AccessibleCanvas.h
 include/AccessibleWidgets.h
 include/AddTrackMenu.h
 include/Appearance.h
+include/ArmedTrackRecordClips.h
 include/ArrangementEdits.h
 include/ArrangementSections.h
 include/ArrangerFileDrop.h
@@ -1683,6 +1684,7 @@ src/core/AbletonLinkBridge.cpp
 src/core/AbletonLinkSession.cpp
 src/core/AbletonLinkSessionStub.cpp
 src/core/Appearance.cpp
+src/core/ArmedTrackRecordClips.cpp
 src/core/ArrangementEdits.cpp
 src/core/ArrangementSections.cpp
 src/core/ArticulationMap.cpp
@@ -2827,7 +2829,6 @@ tests/src/core/CollabPolicyTest.cpp
 tests/src/core/CollabTransportTest.cpp
 tests/src/core/ConsoleStripTest.cpp
 tests/src/core/ControlAutomationScriptTest.cpp
-tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/ControlArmReversibilityTest.cpp
 tests/src/core/ControlTrackRouteNoSongTest.cpp
 tests/src/core/ControlBounceSupportTest.cpp
@@ -3689,16 +3690,15 @@ tests/src/gui/CommandPaletteTest.cpp
 docs/qwen-fixes-2026-10/cluster-5564.md
 # cluster 5110 batch (2026-10): startup-scale, dump/compress and session-marker regressions.
 tests/src/core/AppearanceStartupTest.cpp
+tests/src/core/ArmedTrackRecordClipTest.cpp
 tests/src/core/MainCliStartupTest.cpp
 tests/src/core/MasteringSequenceTest.cpp
 # cluster 5110 batch (2026-10): verdicts, negative-control evidence and completion record.
 docs/qwen-fixes-2026-10/cluster-5110.md
 # 2026-10-20 (Q050-156): record a bounded input take straight into AudioFileProcessor / SlicerT.
 include/SamplerTakeButton.h
-include/ArmedTrackRecordClips.h
 include/SamplerTakeRecorder.h
 src/core/ControlCommandsSamplerTake.cpp
-src/core/ArmedTrackRecordClips.cpp
 src/core/SamplerTakeRecorder.cpp
 src/gui/SamplerTakeButton.cpp
 tests/src/core/SamplerTakeTest.cpp

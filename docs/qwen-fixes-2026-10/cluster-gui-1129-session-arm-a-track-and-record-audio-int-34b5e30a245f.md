@@ -64,3 +64,34 @@ Delegation: Haiku ran every configure/build/ctest (the red/green pair and the si
 
 - `Song::record()` still carries a `// TODO: Implement` comment although it sets the latch (`src/core/Song.cpp:1118-1123`).
 - A fresh `cmake -S . -B build` is refused by the bunny-guard; `cmake --build build --target rebuild_cache` regenerates a tree that predates a new test target.
+
+## Registration note
+
+The three new files are registered in `tests/fork-sources.txt` and `tests/all-sources.txt` in the byte order the recipe derives
+(the first gate run passed while they were untracked; after the commit the derived order put them beside `Appearance*`,
+and the gate, rerun, passes: `gates-3.log`, EXIT=0, RESULT: PASS). `src/core/Song.cpp` and `src/core/CMakeLists.txt` have
+`tests/upstream-modifications.txt` lines.
+
+## Self-check
+
+- **Red without the fix, green with it:** with the `Song.cpp` hook reversed (`git apply -R logs/hook.patch`) the test built (EXIT=0)
+  and failed on its behaviour assertions, ctest EXIT=8 (`test-red-1.log`: `clips` 0 vs 1 at `ArmedTrackRecordClipTest.cpp:143`;
+  undo case 0 vs 1 at `:196`). With the hook restored it passed 6/6, ctest EXIT=0 (`test-green-verbose.log`). The test uses only code
+  that exists on the base (`track.add`, `track.set_arm`, `Song::playAndRecord`, `ProjectJournal::undo`), so the red run is a
+  behaviour failure, not a missing symbol. The new `.cpp` stayed compiled but unused in the red run.
+- **Deterministic:** no sleeps, `qWait`, or timeouts. The test starts and stops the transport synchronously with `playAndRecord()`
+  / `stop()` and reads the track's clip list and `isRecord()` right after the call; nothing waits for the asynchronous take
+  (the test disarms the clip itself). The working directory is a `QTemporaryDir`, so the route capture's take file is private.
+- **Cause and completeness:** the hook is in `Song::startSongPlayback`, the single place every record entry goes through
+  (`playAndRecord`, and `Song::record()` followed by Play, which latch `m_recordLatched`). Siblings checked: `clip.set_record` (a
+  clip the user armed is honoured and gets no extra clip), `track.set_arm` / `set_arm_many` / `record.arm_track` (all end in the
+  same route state `control::trackRecordArmed` reads, so all gain the clip), instrument tracks (untouched: their takes are MIDI
+  takes), pattern-store tracks (not in `Song::tracks()`).
+- **Collateral damage:** nothing is serialized differently, so old projects load as before; the clip exists only after a record
+  pass starts on a route-armed sample track. No limit or check was added. No control command was added and no command
+  description changed. Related tests pass: ControlArmReversibilityTest, UndoHonestyTest, ControlTrackRouteNoSongTest,
+  RecordingRealtimeTest, RecordingLatencyTest, SampleClipRecordTeardownTest, RecordToolsTest (8/8, EXIT=0).
+- **Verdict not ALREADY-FIXED / FALSE-POSITIVE:** n/a, the verdict is FIXED.
+- **Not covered:** the GUI was not driven (no change under `src/gui`); the fix is in core and covers the arm button, the control
+  command and the Record menu alike. TSan does not run here: the hook runs on the main thread before the transport is marked
+  running, and arms the clip through the existing main-thread `SampleClip::prepareRecordTake` path, so no new audio-thread state.
