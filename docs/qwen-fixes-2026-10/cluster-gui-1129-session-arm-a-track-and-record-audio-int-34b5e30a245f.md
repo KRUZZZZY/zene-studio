@@ -88,6 +88,11 @@ Frozen playback note: on a frozen track the new clip is silenced like every sour
   audio thread under the engine change lock (`SampleClip::prepareRecordTake`), and `SampleClip::m_recordInputChannel` is main-thread only.
 - **Collateral damage:** nothing serialized differently, old projects load as before; the channel is transient. No limit added; no
   control command added or changed.
+- **Sibling commands in `ControlCommandsArrangementState.cpp`** (`arrangement.fit_tracks`, `arrangement.get_state`, `arrangement.modes`,
+  `arrangement.modifier`, `track.set_arm`, `track.set_arm_many`): none registers or edits anything here. The only edit in the file is
+  the `control::` tail: the body of `trackRecordArmed` moved into `armedRouteOf` (same three steps: the route the track armed, else its
+  row if armed by nobody else) and `trackRecordInputChannel` was added beside it. `track.set_arm` / `set_arm_many` / `arrangement.get_state`
+  are unchanged (`ControlArmReversibilityTest`, `UndoHonestyTest`, `ControlTrackRouteNoSongTest` pass, `test-family-2.log`).
 - **ALREADY-FIXED / FALSE-POSITIVE:** n/a, the verdict is FIXED.
 - **Unverified:** a real capture device and audible playback; no `src/gui` file changed, so no GUI harness run.
 
