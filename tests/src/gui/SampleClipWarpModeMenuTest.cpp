@@ -24,10 +24,11 @@
 
 /*! The context menu's "Warp mode" submenu offers the five spec modes and the
  *  WSOLA engine, checks the clip's current one, and drives the SAME
- *  registered command the agent surface takes (warp.stretch), so a refusal is
- *  the command's own typed one: a pitch-keeping mode on a clip that renders
- *  linearly changes nothing, and one control.undo takes a switch back. A MIDI
- *  clip gets no menu. */
+ *  registered command the agent surface takes (warp.stretch). The mode is the
+ *  clip's own setting, so a freshly imported clip takes any of them before its
+ *  warp exists: the clip renders linearly until a marker or a source tempo
+ *  gives it a rate change, and the stored mode then renders that change. One
+ *  gesture is one control.undo step. A MIDI clip gets no menu. */
 
 #include <QtTest>
 
@@ -71,6 +72,15 @@ QMenu* warpMenu(QMenu& parent, Clip* clip)
 	addClipWarpModeMenu(&parent, clip);
 	QAction* entry = item(&parent, QStringLiteral("Warp mode"));
 	return entry != nullptr ? entry->menu() : nullptr;
+}
+
+//! One field of the clip's warp state as the registered read-back reports it -
+//! the same values SamplePlayHandle reads when it decides how to render.
+QJsonValue warpField(const Clip* clip, const QString& key)
+{
+	const auto reply = ControlRegistry::instance()->invoke(QStringLiteral("warp.list"),
+		{{QStringLiteral("clip"), control::clipIdOf(clip)}});
+	return reply.ok ? reply.result.value(key) : QJsonValue();
 }
 
 } // namespace
@@ -168,26 +178,85 @@ private slots:
 		QCOMPARE(clip->warpStretchMode(), beforeLastAccepted);
 	}
 
-	//! A clip that renders linearly has no rate change: the pitch-keeping
-	//! items are the command's typed refusal and leave the mode alone.
-	void aLinearClipRefusesThePitchKeepingModes()
+	//! A freshly imported clip - no markers, no source tempo - takes every mode
+	//! from the menu: the mode is the clip's own setting, it is stored with the
+	//! gesture as ONE undo step, and it renders from the pass the clip has a
+	//! rate change (warp.list reports the stretch and `renders_linearly`, which
+	//! is what SamplePlayHandle reads to route the clip through the stretcher).
+	void aLinearClipTakesEveryModeWithOneUndoStepPerGesture()
 	{
 		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
 		QVERIFY(track != nullptr);
 		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
 		QVERIFY(clip != nullptr);
+		QVERIFY2(clip->rendersLinearly(), "the fixture clip is not a linear clip");
+		const bool haveRubberBand = RubberBandPool::available();
 
+		const std::pair<QString, WarpStretchMode> gestures[] = {
+			{QStringLiteral("Beats"), WarpStretchMode::Beats},
+			{QStringLiteral("Tones"), WarpStretchMode::Tones},
+			{QStringLiteral("Texture"), WarpStretchMode::Texture},
+			{QStringLiteral("Complex"), WarpStretchMode::Complex},
+			{QStringLiteral("Pitch-preserving (WSOLA)"), WarpStretchMode::PreservePitch},
+			{QStringLiteral("Repeat transients"), WarpStretchMode::Repeat},
+			{QStringLiteral("Gate transients"), WarpStretchMode::Gate},
+			{QStringLiteral("Re-Pitch"), WarpStretchMode::Resample}};
+		for (const auto& [text, mode] : gestures)
+		{
+			// The Rubber Band library stays optional: a build without it refuses
+			// those two modes and the gesture leaves the clip and the check alone.
+			const bool refused = warpModeUsesRubberBand(mode) && !haveRubberBand;
+			QMenu parent;
+			QMenu* menu = warpMenu(parent, clip);
+			QVERIFY(menu != nullptr);
+			item(menu, text)->trigger();
+			if (refused)
+			{
+				QCOMPARE(clip->warpStretchMode(), WarpStretchMode::Resample);
+				continue;
+			}
+			QCOMPARE(clip->warpStretchMode(), mode);
+			// The clip stays linear, so nothing in the render changed yet - and
+			// the stored mode is exactly the one the handle will route by.
+			QCOMPARE(warpField(clip, QStringLiteral("stretch")), warpStretchModeName(mode));
+			QVERIFY(warpField(clip, QStringLiteral("renders_linearly")).toBool());
+			QMenu reopened;
+			QMenu* fresh = warpMenu(reopened, clip);
+			QVERIFY2(item(fresh, text)->isChecked(),
+				qPrintable(QStringLiteral("'%1' is not the checked mode").arg(text)));
+			// One gesture, one undo step.
+			QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), QJsonObject{}).ok);
+			QCOMPARE(clip->warpStretchMode(), WarpStretchMode::Resample);
+		}
+	}
+
+	//! The mode a linear clip stored renders as soon as the clip has a rate
+	//! change: the same clip, the same stored mode, `renders_linearly` false and
+	//! the algorithm that will render it.
+	void aStoredModeBecomesLiveOnceTheClipHasARateChange()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		QVERIFY(clip->rendersLinearly());
 		QMenu parent;
 		QMenu* menu = warpMenu(parent, clip);
 		QVERIFY(menu != nullptr);
-		for (const QString& text : {QStringLiteral("Beats"), QStringLiteral("Tones"),
-			QStringLiteral("Texture"), QStringLiteral("Complex"),
-			QStringLiteral("Pitch-preserving (WSOLA)"), QStringLiteral("Repeat transients"),
-			QStringLiteral("Gate transients")})
-		{
-			item(menu, text)->trigger();
-			QCOMPARE(clip->warpStretchMode(), WarpStretchMode::Resample);
-		}
+		item(menu, QStringLiteral("Tones"))->trigger();
+		QCOMPARE(clip->warpStretchMode(), WarpStretchMode::Tones);
+		QCOMPARE(warpField(clip, QStringLiteral("stretch_algorithm")).toString(),
+			QStringLiteral("wsola"));
+		QVERIFY(warpField(clip, QStringLiteral("renders_linearly")).toBool());
+
+		const std::array<WarpMarker, 2> markers{ WarpMarker{0, 0}, WarpMarker{88200, 96} };
+		QVERIFY(clip->setWarpMarkers(std::span<const WarpMarker>(markers.data(), markers.size())));
+		QVERIFY2(!clip->rendersLinearly(), "the markers did not warp the clip");
+		QCOMPARE(clip->warpStretchMode(), WarpStretchMode::Tones);
+		QCOMPARE(warpField(clip, QStringLiteral("stretch")).toString(), QStringLiteral("tones"));
+		QCOMPARE(warpField(clip, QStringLiteral("stretch_algorithm")).toString(),
+			QStringLiteral("wsola"));
+		QVERIFY(!warpField(clip, QStringLiteral("renders_linearly")).toBool());
 	}
 
 	//! Q050-162: the two transient modes and their rate, each one menu gesture
