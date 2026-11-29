@@ -75,6 +75,12 @@
 # SongEditorWindow::stop() and Space both reach) period by period with the device thread stopped, so the
 # stopped tick is the transport's own and no wall clock takes part. Emitted in the sorted source list below;
 # no other entry changed.
+# 2026-11-29 (cluster gui-1129, round 2): tests/src/gui/NewProjectStopBehaviourTest.cpp is fork-NEW - the GUI
+# half of the same regression. A new project is loaded from the shipped factory template, whose <timeline>
+# stores no stopbehaviour, and only a GUI build restores it (Song::restoreGuiSection); the test builds the
+# real application over a throwaway home, drives File > New and the arranger's own Play action and Stop
+# button, and asserts the stopped tick is kept - and that a saved BackToStart is still honoured. Emitted in
+# the sorted source list below; no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -4222,3 +4228,7 @@ docs/qwen-fixes-2026-10/cluster-new-p10-333.md
 # cluster new-p12-56 (2026-11): the per-period controller notification is a control-thread timer, not a
 # Qt signal emitted from the render thread - the regression drives the timer by its object name (fork-NEW).
 tests/src/core/ControllerFrameNotificationTest.cpp
+# cluster gui-1129-session-play-and-stop-the-song-from-the--34b5e30a245f (round 2): the GUI half of the
+# Stop regression - a new project loaded from the shipped factory template keeps the stopped position
+# and a saved BackToStart is still honoured (fork-NEW).
+tests/src/gui/NewProjectStopBehaviourTest.cpp

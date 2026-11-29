@@ -45,6 +45,13 @@ public:
 		KeepPosition
 	};
 
+	/*! The behaviour of a timeline that has never stored one: a fresh Song's timelines, and a
+	 *  project or template whose <timeline> carries no `stopbehaviour` attribute (the shipped
+	 *  factory templates, and every project written before the timeline carried one). The
+	 *  loader's fallback in Timeline::loadSettings is this same value, so the two cannot drift -
+	 *  gui-1129: the transport keeps the stopped position out of the box. */
+	static constexpr StopBehaviour DefaultStopBehaviour = StopBehaviour::KeepPosition;
+
 	auto pos() const -> const TimePos& { return m_pos; }
 
 	auto ticks() const -> tick_t { return m_pos.getTicks(); }
@@ -158,7 +165,7 @@ private:
 	// head where it halted instead of sending it back to where playback began. BackToStart and
 	// BackToZero remain the transport bar's own choices (TimeLineWidget's stop-behaviour button),
 	// persist with the project as `stopbehaviour`, and Song::stop still applies them.
-	StopBehaviour m_stopBehaviour = StopBehaviour::KeepPosition;
+	StopBehaviour m_stopBehaviour = DefaultStopBehaviour;
 	TimePos m_playStartPosition = TimePos{-1};
 };
 

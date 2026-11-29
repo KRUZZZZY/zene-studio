@@ -1412,6 +1412,10 @@ set(LMMS_TESTS
 	src/gui/MainWindowTest.cpp
 	# The custom theme's hot reload survives the stylesheet being deleted and recreated.
 	src/gui/LmmsStyleTest.cpp
+	# Cluster gui-1129: a new project loaded from the shipped factory template (File > New) keeps the
+	# transport's stopped position - the GUI section walk is the only path that restores a template's
+	# <timeline>, so the core regression cannot reach it.
+	src/gui/NewProjectStopBehaviourTest.cpp
 	# UI precondition #1 (040/ui-precond): include/WcagContrast.h at the AA
 	# boundary, and include/Accessibility.h on the shell surface the owner
 	# manual-tests - the helper, then the footer switches, the chrome bands and
