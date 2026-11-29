@@ -97,7 +97,7 @@ There is no `fix.patch` red/green pair: no product file changed, so there is not
   instead disproved by the code path above and by the measured frames (`measure-3-cli-frames.log`).
 - **The test is deterministic: no wall-clock timing, sleeps or races.**
   No test was added. The measurement reads WAV header lengths from finish-rendered files; it has
-  no timing element, and the off-line renderer is deterministic here (`src/core/ProjectRenderer.cpp:59-91`).
+  no timing element, and the off-line renderer is deterministic here (`DeterministicRenderScope`, `src/core/ProjectRenderer.cpp:91-105,290-291`).
   The in-process run and the CLI run agree exactly (176,384 frames each).
 - **The fix is at the cause and complete: every caller and sibling checked.**
   There is no fix; the audit above lists every writer of `setExportTailBars` (2 callers), every
