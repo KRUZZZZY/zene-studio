@@ -408,34 +408,35 @@ void registerMasteringRunCommands(ControlRegistry& registry)
 	cmd.id = QStringLiteral("mastering.run");
 	cmd.group = QStringLiteral("mastering");
 	cmd.verb = QStringLiteral("run");
-	cmd.description = QStringLiteral("Auto-master the session, wave 1: render the mix ONCE "
-		"(counted by the render machinery, returned as render_count), branch every candidate of "
-		"MasteringJob::defaultCandidates() off that one render, write one wav per candidate into "
-		"out_dir and measure each with the BS.1770-4 meter - integrated loudness, the loudest 3 s "
-		"window, measured true peak and crest factor, plus the residual against that candidate's "
-		"target and its loudness and true-peak verdicts. `out_dir` is required and absolute. The "
-		"session is not modified (the render runs in a child process on a serialised copy). "
-		"ASYNCHRONOUS, like the stems' own long work: this verb STARTS the render and answers with "
-		"`state: \"running\"` in milliseconds, whatever the render costs - it never waits for it, so "
-		"the control surface (control.ping included) stays answerable while a mastering run is in "
-		"flight. The run's own document - the candidate measurements, the files and the counts - "
-		"appears in `mastering.get_state`'s `last_run` once its `state` leaves \"running\", so the "
-		"caller polls that verb; a run that fails reports `state: \"failed\"` and the child's own "
-		"reason in `error` there. A second run while one is in flight is refused with `busy` rather "
-		"than queued. "
-		"REVERSIBLE through a recorded action checkpoint: the files this run created are removed "
-		"and the revisions the directory already held are written back, byte for byte (bounded at "
-		"64 MiB of pre-existing wav files - beyond that the run is refused rather than performed "
-		"without an inverse). The inverse is recorded when the run COMPLETES, so `control.undo` must "
-		"not be asked to take a run back until `mastering.get_state` reports it completed. "
+	// What a person reads in the Auto-Master form is this paragraph (CommandForm shows the registered
+	// description, and it is the same text the control surface and MCP hand an agent), so it names the
+	// work and its consequences and no machinery: not the engine's class, not a verb id, not a process.
+	cmd.description = QStringLiteral("Auto-master the session: render the mix ONCE (the run's document "
+		"reports how many renders it cost), branch every candidate of the engine's own candidate set "
+		"off that one render, write one wav per candidate into the folder you choose and measure each "
+		"with the BS.1770-4 meter - integrated loudness, the loudest 3 s window, measured true peak "
+		"and crest factor, plus the residual against that candidate's named target and its loudness "
+		"and true-peak verdicts. `out_dir` is required and absolute. The session is not modified: the "
+		"run renders a copy of it, so nothing in the project changes. "
+		"ASYNCHRONOUS: the command starts the render and answers with `state: \"running\"` in "
+		"milliseconds, whatever the render costs - it never waits for it, so the whole session stays "
+		"answerable while a mastering run is in flight. The run's own document - the candidate "
+		"measurements, the files and the counts - arrives in the status answer's `last_run` once its "
+		"`state` leaves \"running\"; a run that fails reports `state: \"failed\"` and says why in "
+		"`error`. A second run while one is in flight is refused with `busy` rather than queued. "
+		"REVERSIBLE: undo takes the files this run created back out and writes back the revisions the "
+		"folder already held, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that "
+		"the run is refused rather than performed with no way back). The undo record is written when "
+		"the run COMPLETES, so undo must not be asked to take a run back until the status reports it "
+		"completed. "
 		"Names no best candidate: there is no validated preference scorer, so "
-		"the choice is the user's. Two optional labels, `genre` and `delivery_target`, let the caller "
-			"record a choice: accepted genres are published by mastering.list_candidates (`genres`, "
-			"`genre_max_length`), and `delivery_target` must be one of its `delivery_targets` (the "
-			"engine's own named targets). An omitted key means no choice and reads back as null; a "
-			"present-but-empty key is refused. Both are retained on the run and on every candidate row, "
-			"and are LABELS ONLY - they change neither the candidate set, nor its measurements, nor "
-			"which candidate is preferred.");
+		"the choice is the user's. Two optional labels, `genre` and `delivery_target`, record a "
+		"choice: the accepted genres are published by the mastering candidate list (`genres`, "
+		"`genre_max_length`), and `delivery_target` must be one of its `delivery_targets` (the "
+		"engine's own named targets). An omitted key means no choice and reads back as null; a "
+		"present-but-empty key is refused. Both are retained on the run and on every candidate row, "
+		"and are LABELS ONLY - they change neither the candidate set, nor its measurements, nor "
+		"which candidate is preferred.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("out_dir"), stringProperty()},
 		{QStringLiteral("genre"), enumProperty(masteringGenreNames())},
