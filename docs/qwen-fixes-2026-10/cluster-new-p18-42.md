@@ -54,8 +54,9 @@ No column in the tree declares a maximum anywhere near `INT_MAX`, so no source c
 
 ## What the panel actually does at the top of the range (probe)
 
-I added a temporary slot to the existing test file, built it, ran it, then reverted it; the tree is clean
-afterwards (log 05). It drives the real list, and it passed with `QCOMPARE` on every value below (log 04):
+I added a temporary slot to the existing test file, built it, ran it, then reverted it (`git checkout --
+tests/src/gui/ItemListPanelTest.cpp`, after which `git status --porcelain` printed nothing). It drives the real
+list, and it passed with `QCOMPARE` on every value below (log 04):
 
 - `length after + at the limit: 1919808` — a note whose length is `MaxSongLength` (position 0, end exactly at the
   limit) keeps its length after `+`; it does not shorten to 1.
@@ -88,7 +89,7 @@ definition of done forbids. With the operands bounded as shown, the widening add
 | Probe alone, values printed | `./ItemListPanelTest probeSteppingAtTheTickLimit -v2 > <logs>/04-probe-values.log 2>&1; echo EXIT=$?` (from `build/tests`) | EXIT=0; length 1919808, position 1919807 (stepped=0), normal 768 |
 | Probe reverted, tree clean | `git checkout -- tests/src/gui/ItemListPanelTest.cpp && git status --porcelain` | no output; clean |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/05-feature-check.log 2>&1; echo EXIT=$?` | EXIT=0; all eight rows PASS (log 05) |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-42 > <logs>/06-submit-check.log 2>&1; echo EXIT=$?` | see log 06 (recorded below) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-42 > <logs>/06-submit-check.log 2>&1; echo EXIT=$?` | EXIT=0; RESULT: PASS - submit (log 06) |
 
 `<logs>` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p18-42.r1/logs`.
 
@@ -100,8 +101,10 @@ No product file changed for this verdict; the only committed file is this report
   the verdict is FALSE-POSITIVE and no product file changed, so there is no product change to revert. The evidence
   is the probe above: the described failure does not occur with the code as it stands (log 04, EXIT=0), and the
   reason is the bound, not a missing test.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** The probe used no timers or waits: it set
-  the values through `note.edit` and `NoteEditor::setGridTicks(768)` and asserted exact ticks (logs 03 and 04).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** The probe used no timers or waits. Its
+  injected values were the note's own ticks (`note.edit` position 0 with length `MaxSongLength`, then position
+  `MaxSongLength - 1` with length 1), the grid through `NoteEditor::setGridTicks(768)` — the same seam the existing
+  fixture uses at `tests/src/gui/ItemListPanelTest.cpp:129` — and the assertions compared exact ticks (logs 03, 04).
   It is not committed, because a probe that passes without a change is not a regression test.
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked.** Nothing was
   changed. All six `ItemListSource` implementations were checked for the two operands (`value()` and `step()`), and
