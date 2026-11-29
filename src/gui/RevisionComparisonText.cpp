@@ -83,11 +83,12 @@ QString sizeLine(const QJsonObject& comparison)
 		.arg(signedDelta(comparison.value(QStringLiteral("size_delta")).toVariant().toLongLong()));
 }
 
-QString elementsLine(const QJsonObject& reply, const QJsonObject& comparison)
+//! The element totals live in the comparison's own per-side objects; the reply's "a" and "b" name the revisions.
+QString elementsLine(const QJsonObject& comparison)
 {
 	return tr("Elements: %1 -> %2 (%3)")
-		.arg(reply.value(QStringLiteral("a")).toObject().value(QStringLiteral("elements")).toInt())
-		.arg(reply.value(QStringLiteral("b")).toObject().value(QStringLiteral("elements")).toInt())
+		.arg(comparison.value(QStringLiteral("a")).toObject().value(QStringLiteral("elements")).toInt())
+		.arg(comparison.value(QStringLiteral("b")).toObject().value(QStringLiteral("elements")).toInt())
 		.arg(signedDelta(comparison.value(QStringLiteral("element_delta")).toInt()));
 }
 
@@ -123,7 +124,7 @@ QString revisionComparisonText(const QJsonObject& reply, int maxLines)
 	};
 	if (comparison.value(QStringLiteral("readable")).toBool())
 	{
-		lines.append(elementsLine(reply, comparison));
+		lines.append(elementsLine(comparison));
 		lines.append(tagsLine(comparison, identical));
 	}
 	else

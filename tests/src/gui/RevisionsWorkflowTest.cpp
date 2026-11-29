@@ -48,7 +48,6 @@
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
 #include "ListTable.h"
-#include "MainWindow.h"
 #include "ShellCommandMenus.h"
 #include "Song.h"
 #include "Track.h"
@@ -229,6 +228,7 @@ private slots:
 		QVERIFY2(text.contains(QStringLiteral("Identical: no")), qPrintable(text));
 		QVERIFY2(text.contains(QStringLiteral("Size:")), qPrintable(text));
 		QVERIFY2(text.contains(QStringLiteral("Elements:")), qPrintable(text));
+		QVERIFY2(!text.contains(QStringLiteral("Elements: 0")), qPrintable(text));  // the project has elements to count
 		shoot(dialog, "-compare");
 	}
 
@@ -244,7 +244,6 @@ private slots:
 		QVERIFY2(!firstTrackMuted(), "the open session still shows the muted track after Restore");
 		QVERIFY(readBytes(m_project) != before);
 		shoot(dialog, "-restored");
-		shoot(getGUI()->mainWindow(), "-session");
 
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY2(firstTrackMuted(), "undo did not put the session back");
