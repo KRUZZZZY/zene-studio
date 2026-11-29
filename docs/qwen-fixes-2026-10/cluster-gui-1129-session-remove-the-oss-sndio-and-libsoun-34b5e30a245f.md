@@ -48,12 +48,40 @@ The backends themselves stay in the tree: deleting `AudioOss`/`AudioSndio`/`Audi
 `MidiAlsaRaw` plus the `AudioEngine`/`ConfigManager`/CMake/doc work is the session feature Q050-479, not this bug.
 See "Other findings".
 
+## Round 2: the selector evidence (the round-1 send-back)
+
+Round 1's capture was `window.settings`' first frame, which is the dialog's General page: it proved the dialog opened
+but showed neither selector. Round 2 drives the same real dialog to its **Audio** and **MIDI** pages - clicking the
+tab button the way a person does (`QTest::mouseClick` on the dialog's `TabButton`, matched by its accessible name) -
+opens each interface selector's list (`QComboBox::showPopup`) and renders it, through the test seam
+`ZENE_GUI_SHOT_DIR` (unset in a normal run, so the test writes nothing and CI is unchanged). The driver is one
+command: `bash logs/gui-selector-driver.sh <worktree> <outdir>` (EXIT=0, `logs/test-selector-driver.log`).
+
+What the images show (paths under the run's log folder, all rendered by this session):
+
+| image | before the fix (`gui-before/`) | after the fix (`gui-selectors/`) |
+|---|---|---|
+| `audio-choices.png` (492x156, the audio selector's open list) | ALSA, Dummy, JACK, **OSS (Open Sound System)**, PortAudio, PulseAudio, SDL, **sndio** | ALSA, Dummy (current), JACK, PortAudio, PulseAudio, SDL - no OSS, no sndio, no soundio |
+| `midi-choices.png` (492x87, the MIDI selector's open list) | **ALSA Raw-MIDI**, ALSA-Sequencer, Dummy, Jack-MIDI, **OSS Raw-MIDI**, **sndio MIDI** | ALSA-Sequencer, Dummy (current), Jack-MIDI - no Raw-MIDI, no sndio |
+| `audio-tab.png` (640x638) | - | the dialog on its Audio page: tab bar with Audio lit, "Audio interface" selector on `Dummy (no sound output)`, the running-output box, sample rate, buffer size |
+| `midi-tab.png` (640x638) | - | the dialog on its MIDI page: tab bar with MIDI lit, "MIDI interface" selector on `Dummy (no MIDI support)`, auto-assign, record behaviour |
+| `audio-choices.txt`, `midi-choices.txt` | the same list as text, with the retired names | the same list as text, retired names absent |
+
+The "before" images come from the same command with the product change reverted (`gui-before/`), so the same driver
+shows the defect and its absence; the two runs print the lists themselves
+(`ALSA...,Dummy...,JACK...,OSS (Open Sound System),PortAudio,PulseAudio,SDL...,sndio` before,
+`ALSA...,Dummy...,JACK...,PortAudio,PulseAudio,SDL (Simple DirectMedia Layer)` after). The live-application capture
+from round 1 is kept as `settings-dialog.png` (the control socket's `window.screenshot` after `window.settings`);
+it shows the dialog as the app opens it, and the socket log records the stale `OSS (Open Sound System)` config being
+settled to `Dummy (no sound output)`.
+
 ## Test matrix
 
 | path | case | where | result |
 |---|---|---|---|
 | normal | fresh project, Dummy audio: the audio selector offers no OSS/sndio/soundio and the MIDI selector no OSS/sndio/Raw-MIDI | `AudioOutputStatusBoxTest::theInterfaceSelectorsOfferNoRetiredBackend` | FAIL before, PASS after |
 | normal | supported backends stay listed: `ALSA (Advanced Linux Sound Architecture)` in audio, `ALSA-Sequencer (Advanced Linux Sound Architecture)` in MIDI (under `LMMS_HAVE_ALSA`) | same test | PASS after |
+| normal, rendered | the dialog is driven to its Audio and MIDI pages, each selector's open list is rendered and its texts written | `ZENE_GUI_SHOT_DIR` seam in the same test, `logs/gui-selector-driver.sh` | EXIT=0, six files written |
 | reconfiguration | a config that names `OSS (Open Sound System)` / `ALSA Raw-MIDI (Advanced Linux Sound Architecture)` opens on the running backend, and the settled name is what the config then holds | `AudioOutputStatusBoxTest::aSavedRetiredBackendOpensOnAChoiceThisBuildOffers` | FAIL before, PASS after |
 | reconfiguration, live | real `zene` over the control socket with `audiodev="OSS (Open Sound System)"`: `window.settings` settles it to `Dummy (no sound output)` and saves it; screenshot of the dialog | `logs/gui-harness-1.log` | EXIT=0 |
 | exhaustion | no cap exists here (a fixed set of interface widgets); the "no offered choice at all" branch is defensive and is *not* driven by a test — `AudioDummy`/`MidiDummy` are registered unconditionally, so the selector always has an entry | reasoning, stated | not covered |
@@ -83,15 +111,44 @@ Siblings — every other test that builds the real `SetupDialog` (`Accessibility
 - `ctest -R 'AudioOutputStatusBoxTest|AccessibilityWalkTest|MainWindowTest|TrackAddRoutingTest|UpdateCheckHiddenTest|UpdateCheckWindowsTest' --output-on-failure` -> **EXIT=0**, 6/6 passed (`logs/test-4-family.log`)
 - `cmake --build build --target zene -j4` -> **EXIT=0** (`logs/build-4-zene.log`)
 
+Round 2 - the test file changed (the capture seam and the tab drive), so the red/green proof was run again, and the
+product change is now committed, so the patch is taken from the branch:
+
+- `git diff HEAD~1 HEAD -- src/gui/modals/SetupDialog.cpp > logs/fix.patch` -> **EXIT=0** (126 lines)
+- `git apply -R logs/fix.patch` -> **EXIT=0**
+- `cmake --build build --target AudioOutputStatusBoxTest -j4` -> **EXIT=0** (`logs/build-before.log`)
+- `cd build/tests && ctest -R AudioOutputStatusBoxTest --output-on-failure` -> **EXIT=8** (`logs/test-red.log`)
+- `cd build/tests && ZENE_GUI_SHOT_DIR=<logs>/gui-before ./AudioOutputStatusBoxTest` -> **EXIT=2**
+  (`logs/test-before.log`: 2 failed, and the captures above show the retired entries)
+- `git apply logs/fix.patch` -> **EXIT=0**
+- `cmake --build build --target AudioOutputStatusBoxTest zene -j4` -> **EXIT=0** (`logs/build-after.log`)
+- `cd build/tests && ctest -R AudioOutputStatusBoxTest --output-on-failure` -> **EXIT=0** (`logs/test-green.log`)
+- `cd build/tests && ZENE_GUI_SHOT_DIR=<logs>/gui-after ./AudioOutputStatusBoxTest` -> **EXIT=0**
+  (`logs/test-after.log`)
+- `bash logs/gui-selector-driver.sh <worktree> <logs>/gui-selectors` -> **EXIT=0**
+  (`logs/test-selector-driver.log`: `Totals: 9 passed, 0 failed`, the six files written, both choice lists printed)
+- `cd build/tests && ctest -R 'AudioOutputStatusBoxTest|AccessibilityWalkTest|MainWindowTest|TrackAddRoutingTest|UpdateCheckHiddenTest|UpdateCheckWindowsTest' --output-on-failure` -> **EXIT=0**, 6/6 (`logs/test-family.log`)
+- the control-socket driver -> **EXIT=0** (`logs/gui-harness.log`)
+- `PYTHONPATH=<lizard> python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> **EXIT=0**,
+  eight rows PASS (`logs/gates-1.log`)
+
+One build and one run failed while I was writing the evidence code, both in the test only and both recorded:
+`logs/build-1.log` (**EXIT=2**: the popup's view needs `<QAbstractItemView>`) and `logs/test-capture-1.log`
+(**EXIT=1**: an icon tab keeps its caption as tooltip and accessible name, not as the button text -
+`TabBar::addTab` with `_text_is_tooltip`), after which `logs/test-capture-2.log` wrote the six files. A third
+attempt failed because the capture directory did not exist yet (its log was overwritten by the fixed run; the test
+now creates the directory with `QDir::mkpath`), so that intermediate state is described, not claimed from a log.
+
 GUI harness (the changed entry point, `window.settings`, driven through `tests/control_socket_harness.py` on the
-real `build/zene`, offscreen):
+real `build/zene`, offscreen; round 1 log `logs/gui-harness-1.log`, round 2 `logs/gui-harness.log`):
 
 - `cd tests && PYTHONPATH=. QT_QPA_PLATFORM=offscreen python3 <logs>/gui-settings-driver.py ../build/zene <logs>` ->
-  **EXIT=0** (`logs/gui-harness-1.log`): `audioengine/audiodev` was `OSS (Open Sound System)` before (and the
+  **EXIT=0** (`logs/gui-harness.log`): `audioengine/audiodev` was `OSS (Open Sound System)` before (and the
   instance log shows `the configured audio device 'OSS (Open Sound System)' could not be opened; the engine is
   running with 'Dummy (no sound output)'`), `window.settings -> {"shown": true}`, and after it the config holds
   `Dummy (no sound output)` / `Dummy (no MIDI support)`. Screenshot: `logs/settings-dialog.png`, 640x455,
-  sha256 `2690d3db4576b5f0b2c3dffab07070af44a489e54c140e7542aee0c216a577d2`.
+  sha256 `2690d3db4576b5f0b2c3dffab07070af44a489e54c140e7542aee0c216a577d2` - the dialog as the application opens
+  it (General page); the Audio and MIDI pages are the captures in "Round 2" above.
 
 Step 4b — prove the test catches the bug:
 
@@ -115,17 +172,29 @@ Gates:
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, Step 4b above:
-  `git apply -R logs/fix.patch` -> rebuild -> `ctest` **EXIT=8** (`test-5-red4b.log`), `git apply logs/fix.patch` ->
-  rebuild -> `ctest` **EXIT=0** (`test-6-green4b.log`). The pre-fix failure names the real defect:
-  `'offersOnlySupportedAudioBackends(audio)' returned FALSE. (ALSA...,OSS (Open Sound System),...,sndio)`.
+- **Round-1 send-back ("the capture shows the General tab").** Addressed in "Round 2" above: the same real dialog is
+  driven to its Audio and MIDI pages by clicking the tab buttons, each selector's list is opened and rendered, and
+  both runs (fix reverted / fix in place) are shown side by side with the choice texts; the one-command driver is
+  `logs/gui-selector-driver.sh` (**EXIT=0**). The manifest now carries those four PNGs with their sha256 values.
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Yes, twice: the
+  round-1 pair (uncommitted product change) `git apply -R logs/fix.patch` -> rebuild -> `ctest` **EXIT=8**
+  (`test-5-red4b.log`), `git apply logs/fix.patch` -> rebuild -> `ctest` **EXIT=0** (`test-6-green4b.log`), and the
+  round-2 pair (the product change is committed now, so the patch comes from the branch) in "Round 2 - ...":
+  `git diff HEAD~1 HEAD -- src/gui/modals/SetupDialog.cpp > logs/fix.patch`, `git apply -R` -> **EXIT=0**,
+  rebuild **EXIT=0**, `ctest` **EXIT=8** (`logs/test-red.log`), `git apply` -> **EXIT=0**, rebuild **EXIT=0**,
+  `ctest` **EXIT=0** (`logs/test-green.log`). The pre-fix failure names the real defect:
+  `'offersOnlySupportedAudioBackends(audio)' returned FALSE. (ALSA...,OSS (Open Sound System),...,sndio)`, and the
+  pre-fix captures show the same two names in the open list.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** It builds the real `SetupDialog` over the real
   `GuiApplication` (`guitest::startGui` with a throwaway `QTemporaryDir` home and `audiodev="Dummy (no sound output)"`)
   and reads the two `QComboBox` item texts. No timer, no `QTest::qWait`, no thread; the only inputs are the config
   values the test sets with `ConfigManager::setValue` (injected values) and the build's own feature flags. The MIDI
   comparison uses `Engine::audioEngine()->midiClientName()`, which the engine resolves to the Dummy client in this
   environment (no ALSA/JACK/OSS MIDI device), and the selector must offer it — the assertion fails loudly if a host
-  ever runs a client the list cannot offer, rather than silently passing.
+  ever runs a client the list cannot offer, rather than silently passing. The evidence capture is behind
+  `ZENE_GUI_SHOT_DIR` (injected path, unset in a normal run, so nothing is written and no check is added); it drains
+  the event queue with `QCoreApplication::processEvents()` after the click and after the popup, never sleeps, and
+  renders deterministic pixels — the two capture runs of the same tree produced identical sha256 values.
 - **The fix is at the cause and complete: every caller and sibling checked.** The cause was registration, and all six
   registrations plus their includes are gone. Siblings: the non-GUI layers that still know the backends
   (`AudioEngine::initAudioDev`, `AudioEngine::tryMidiClients`, `audio.device_list`'s candidate list) describe what the

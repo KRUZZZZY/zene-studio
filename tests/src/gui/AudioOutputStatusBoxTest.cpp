@@ -32,7 +32,11 @@
 
 #include <QtTest>
 
+#include <QAbstractItemView>
+#include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
@@ -50,6 +54,7 @@
 #include "MainWindow.h"
 #include "SetupDialog.h"
 #include "Song.h"
+#include "TabButton.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -122,6 +127,55 @@ QString savedName(const QString& key)
 	return ConfigManager::inst()->value(QStringLiteral("audioengine"), key);
 }
 
+//! Where cluster gui-1129's interface-selector evidence goes. Unset in a plain run, so nothing is written.
+QString shotDir()
+{
+	return QString::fromLocal8Bit(qgetenv("ZENE_GUI_SHOT_DIR"));
+}
+
+//! Clicks the dialog's tab button whose text is 'text' - the way a person switches to Audio or MIDI - and returns
+//! whether the dialog has that tab at all. An icon tab keeps its caption as its tooltip and accessible name
+//! (TabBar::addTab with _text_is_tooltip), not as its button text.
+bool showTab(SetupDialog& dialog, const QString& text)
+{
+	for (TabButton* button : dialog.findChildren<TabButton*>())
+	{
+		if (button->accessibleName() == text || button->toolTip() == text)
+		{
+			QTest::mouseClick(button, Qt::LeftButton);
+			QCoreApplication::processEvents();
+			return true;
+		}
+	}
+	return false;
+}
+
+//! The choices 'selector' offers, one per line, so the evidence the PNG shows can also be read as text.
+bool writeChoiceText(const QString& path, const QComboBox* selector)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	file.write(itemsOf(selector).join(QLatin1Char('\n')).toUtf8() + '\n');
+	return true;
+}
+
+//! Renders the selector with its list of choices open (what a person sees when they click it) and the dialog page it
+//! sits on, under 'dir', prefixed with 'name'. True only when every piece was written.
+bool captureSelector(SetupDialog& dialog, const QString& dir, const QString& name, QComboBox* selector)
+{
+	selector->showPopup();
+	QCoreApplication::processEvents();
+	QWidget* popup = QApplication::activePopupWidget();
+	if (popup == nullptr && selector->view() != nullptr) { popup = selector->view()->window(); }
+	const bool choices = popup != nullptr
+		&& popup->grab().save(QStringLiteral("%1/%2-choices.png").arg(dir, name), "PNG");
+	selector->hidePopup();
+	QCoreApplication::processEvents();
+	const bool page = dialog.grab().save(QStringLiteral("%1/%2-tab.png").arg(dir, name), "PNG");
+	const bool text = writeChoiceText(QStringLiteral("%1/%2-choices.txt").arg(dir, name), selector);
+	return choices && page && text;
+}
+
 } // namespace
 
 class AudioOutputStatusBoxTest : public QObject
@@ -175,12 +229,16 @@ private slots:
 
 	void theInterfaceSelectorsOfferNoRetiredBackend()
 	{
-		SetupDialog dialog;
+		SetupDialog dialog(SetupDialog::ConfigTab::AudioSettings);
 		QComboBox* audio = selectorOffering(dialog, kDummyAudio);
 		QComboBox* midi = selectorOffering(dialog, kDummyMidi);
 		QVERIFY2(audio != nullptr, "no audio interface selector found");
 		QVERIFY2(midi != nullptr, "no MIDI interface selector found");
 		QVERIFY(audio != midi);
+
+		// Evidence first: what the selectors offer is rendered even when the assertions below fail, so a red run shows
+		// the retired entries and a green one shows them gone.
+		captureSelectorEvidence(dialog, audio, midi);
 
 		QVERIFY2(offersOnlySupportedAudioBackends(audio), qPrintable(itemsOf(audio).join(QLatin1Char(','))));
 		QVERIFY2(offersOnlySupportedMidiBackends(midi), qPrintable(itemsOf(midi).join(QLatin1Char(','))));
@@ -265,6 +323,24 @@ private slots:
 	}
 
 private:
+	//! Cluster gui-1129 evidence: drives the real dialog to its Audio and MIDI pages, opens each selector's list of
+	//! choices and renders them under ZENE_GUI_SHOT_DIR. A plain run (variable unset) writes nothing and checks
+	//! nothing here, so the assertions above stay the test.
+	void captureSelectorEvidence(SetupDialog& dialog, QComboBox* audio, QComboBox* midi)
+	{
+		const QString dir = shotDir();
+		if (dir.isEmpty()) { return; }
+		QVERIFY2(QDir().mkpath(dir), qPrintable(dir));
+		dialog.show();
+		QCoreApplication::processEvents();
+		QVERIFY2(showTab(dialog, QStringLiteral("Audio")), "the dialog has no Audio tab");
+		QVERIFY2(captureSelector(dialog, dir, QStringLiteral("audio"), audio),
+			"the audio selector's choices were not rendered");
+		QVERIFY2(showTab(dialog, QStringLiteral("MIDI")), "the dialog has no MIDI tab");
+		QVERIFY2(captureSelector(dialog, dir, QStringLiteral("midi"), midi),
+			"the MIDI selector's choices were not rendered");
+	}
+
 	QTemporaryDir m_home;
 };
 
