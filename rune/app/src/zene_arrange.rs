@@ -341,6 +341,11 @@ impl ZeneEngine {
                 self.arrange.sent_edit(id, r.cmd, r.args);
                 label = Some(r.label);
             } else {
+                if matches!(r.cmd, "marker.jump" | "location.recall" | "arrangement.next_transient") {
+                    // Measured: a jump moves the play head through transport.seek, a journal step
+                    // ("Play-Head Move"), like a ruler click.
+                    self.journal.seek_sent();
+                }
                 self.arrange.send_raw(&conn, r.cmd, r.args)?;
             }
         }
