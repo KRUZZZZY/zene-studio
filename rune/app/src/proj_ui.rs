@@ -237,7 +237,10 @@ fn start_view(s: &App, t: &Theme) -> El {
         Err(e) => recent = recent.child(note(t, e)),
     }
     let learn = column(t, "start-learn", "Learn", Some(220.0)).child(btn(t, "start-palette".into(), "Find any action", "Find any action: the command palette".into(), act("start.palette", "")))
-        .child(note(t, "Every menu item is in the command palette with its shortcut."));
+        .child(note(t, "Every menu item is in the command palette with its shortcut."))
+        // W10: Learn's keyboard-shortcuts page and the manual (its quick start guides).
+        .child(crate::desk_ui::btn(t, "start-shortcuts".into(), "Keyboard shortcuts", "Every key, changed in Preferences".into(), Command::Prefs(crate::prefs_cmd::PrefsCmd::Open(crate::prefs::Page::Shortcuts))))
+        .child(crate::desk_ui::btn(t, "start-manual".into(), "Quick start guides", "The manual's quick start guides".into(), Command::W10(crate::w10::W10Cmd::ManualAt("quickstart"))));
     row().grow(1.0).min_w(0.0).h_full().gap(1.0).child(new).child(recent).child(learn)
 }
 

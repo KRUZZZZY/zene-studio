@@ -348,6 +348,19 @@ mod unix {
     }
 
     #[test]
+    fn the_start_hubs_learn_column_opens_the_shortcuts_page_and_the_quick_start() {
+        let mut r = rig();
+        r.run(Command::Proj(crate::proj::ProjCmd::Show(Some(crate::proj::ProjView::Start))));
+        r.settle();
+        press(&mut r, "start-manual");
+        assert_eq!((r.rt.state.dock_tab, r.rt.state.w10.section.as_str()), (DockTab::W10(Tab::Manual), "quickstart"));
+        r.run(Command::Proj(crate::proj::ProjCmd::Show(Some(crate::proj::ProjView::Start))));
+        r.settle();
+        press(&mut r, "start-shortcuts");
+        assert_eq!(r.rt.state.prefs.open, Some(crate::prefs::Page::Shortcuts));
+    }
+
+    #[test]
     fn the_header_buttons_open_the_files_questions_and_the_render() {
         let mut r = rig();
         r.click("hdr-open", false);
