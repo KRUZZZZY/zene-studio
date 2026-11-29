@@ -74,6 +74,15 @@ void syncMixer()
 	getGUI()->mixerView()->syncWithMixer();
 }
 
+//! Keyboard focus only lives in an active window: the mixer's focus follows a real click.
+bool activateMainWindow()
+{
+	QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+	if (window == nullptr) { return false; }
+	window->activateWindow();
+	return QTest::qWaitForWindowActive(window);
+}
+
 //! Index of the channel named @a name, or -1.
 int indexOf(const QString& name)
 {
@@ -276,6 +285,50 @@ private slots:
 		QVERIFY(selectedWhenMacroActionRan);
 		QCOMPARE(mixer->currentMixerChannel(), targetView);
 		QTest::mouseRelease(macro, Qt::LeftButton, Qt::NoModifier, macro->rect().center());
+	}
+
+	//! gui-1129: a click on the pan knob selects its strip and leaves the knob focused, and the next Up is
+	//! still the mixer's own selected-fader shortcut. The knob nudged its own model and swallowed the key
+	//! (FloatModelEditorBase::keyPressEvent), so the strip's fader never moved while the pointer was over
+	//! the mixer - the sweep's case. The Master fader must never move: the selected strip is the pressed one.
+	void theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader()
+	{
+		QVERIFY(activateMainWindow());
+		MixerView* mixer = getGUI()->mixerView();
+		const int targetIndex = Engine::mixer()->createChannel();
+		Engine::mixer()->mixerChannel(targetIndex)->m_name = QStringLiteral("Focused target");
+		syncMixer();
+		MixerChannelView* targetView = mixer->channelView(targetIndex);
+		QVERIFY(targetView != nullptr);
+		Knob* pan = targetView->panKnob();
+		QVERIFY(pan != nullptr);
+
+		MixerChannel* master = Engine::mixer()->mixerChannel(0);
+		MixerChannel* target = Engine::mixer()->mixerChannel(targetIndex);
+		const float masterVolume = 0.5f;
+		master->m_volumeModel.setValue(masterVolume);
+		target->m_volumeModel.setValue(0.5f);
+		mixer->setCurrentMixerChannel(mixer->channelView(0));
+
+		// The press selects the strip (the finding's first half) and leaves the knob with the keyboard.
+		QTest::mouseClick(pan, Qt::LeftButton, Qt::NoModifier, pan->rect().center());
+		QCOMPARE(mixer->currentMixerChannel(), targetView);
+		QVERIFY2(pan->hasFocus(), "the click left the keyboard outside the pan knob");
+
+		const float panBefore = target->m_panModel.value();
+		const float faderBefore = target->m_volumeModel.value();
+		QTest::keyClick(pan, Qt::Key_Up);
+		QVERIFY2(target->m_volumeModel.value() > faderBefore, "Up did not move the selected strip's fader");
+		QCOMPARE(target->m_panModel.value(), panBefore);        // the knob did not also take the key
+		QCOMPARE(master->m_volumeModel.value(), masterVolume);  // and the Master fader stayed put
+
+		const float raised = target->m_volumeModel.value();
+		QTest::keyClick(pan, Qt::Key_Down);
+		QVERIFY2(target->m_volumeModel.value() < raised, "Down did not move the selected strip's fader");
+		QCOMPARE(master->m_volumeModel.value(), masterVolume);
+
+		mixer->deleteChannel(targetIndex);
+		syncMixer();
 	}
 
 	//! gui-1114-tab-mixer-mute-master: the Master mute button is bound to the channel's mute model, and a
