@@ -71,6 +71,7 @@ previous / next note (Shift adds it to the selection)").
 | GUI harness driver | `QT_QPA_PLATFORM=offscreen python3 $LOG/gui-harness-1129.py $WT/build/zene $LOG > $LOG/gui-harness-6.log 2>&1; echo EXIT=$?` | 0 | `PASS`; `selected after the walk: ['62@192', '64@0']`; `window.screenshot` 1600x1000 |
 | shared note-editor harness | `QT_QPA_PLATFORM=offscreen python3 $WT/tests/control-note-editor.py $WT/build/zene $LOG/note-editor-shots > $LOG/gui-harness-3.log 2>&1; echo EXIT=$?` | 1 | one FAIL unrelated to this cluster: `a real instrument is available for the conversion (devices=[])` - see "Other findings" |
 | gate | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $WT > $LOG/gate-1.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS` (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f > $LOG/submit-1.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS - submit`: commits on the branch, working tree clean, report, tests added or changed, gates - and the five ASK items answered in `## Self-check` below |
 
 ## GUI evidence
 
