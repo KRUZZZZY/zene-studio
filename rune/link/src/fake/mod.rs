@@ -68,6 +68,8 @@ pub mod mixer;
 #[cfg(unix)]
 pub mod project;
 #[cfg(unix)]
+pub mod render;
+#[cfg(unix)]
 pub mod transport;
 
 #[cfg(unix)]
@@ -151,6 +153,8 @@ mod imp {
         event_cut: Mutex<EventCut>,
         /// `control.redo` answers `redone` and changes nothing (`redo_does_nothing`).
         noop_redo: AtomicBool,
+        /// Render tasks, their cancel and the export settings (Q050-513).
+        renders: super::render::Renders,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -181,6 +185,7 @@ mod imp {
         /// Listen at `socket` serving `project` (built by the test).
         pub fn start_with(socket: &Path, cfg: FakeConfig, project: FProject) -> std::io::Result<FakeEngine> {
             let listener = UnixListener::bind(socket)?;
+            let renders = super::render::Renders::new(cfg.render_delay);
             let shared = Arc::new(Shared {
                 cfg,
                 clock: Mutex::new(Clock::default()),
@@ -204,6 +209,7 @@ mod imp {
                 peak_asks: Mutex::new(HashMap::new()),
                 event_cut: Mutex::new(EventCut::None),
                 noop_redo: AtomicBool::new(false),
+                renders,
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -273,6 +279,10 @@ mod imp {
         /// Run `cmd` as another control client would: the project changes and subscribers get the event.
         pub fn apply(&self, cmd: &str, args: Value) -> Result<Value, String> {
             handle(&self.shared, None, cmd, &args).map_err(|(k, m)| format!("{k}: {m}"))
+        }
+        /// The render tasks and export settings (Q050-513 hooks: delay, a lying render).
+        pub fn renders(&self) -> &super::render::Renders {
+            &self.shared.renders
         }
         /// A copy of the fake's project, to compare with what a client shows.
         pub fn project(&self) -> FProject {
@@ -528,8 +538,14 @@ mod imp {
         }
         if cmd == "render.render" {
             let project = sh.state.lock().unwrap().project.clone();
-            std::thread::sleep(sh.cfg.render_delay);
-            return super::transport::render(&project, args);
+            return sh.renders.render(&project, args);
+        }
+        if let Some(r) = sh.renders.handle(cmd, args) {
+            if cmd == "export.preset_apply" && r.is_ok() {
+                // As the engine: a journalled step, announced (the fake does not journal it).
+                emit(sh, "edit", cmd, args.clone());
+            }
+            return r;
         }
         if let Some(r) = library_command(sh, cmd, args) {
             return r;
