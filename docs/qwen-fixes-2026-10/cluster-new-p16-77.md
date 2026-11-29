@@ -128,3 +128,42 @@ DeepSeek was not used.
 - `plugins/MidiImport/MidiImport.cpp:272`: `readSMF()` builds its `QProgressDialog` with
   `gui::getGUI()->mainWindow()` and does not check for a null GUI. A headless
   `--import`/`project.import` of a MIDI file may dereference null. Unverified by a test.
+
+## Self-check
+
+- **The test fails with the product change reverted and passes with it.**
+  - Fix reverted with `git apply -R logs/fix.patch` (EXIT=0), rebuilt (EXIT=0): `ctest -R ImportFilterTest` gave EXIT=8 (log 12).
+    `aFailedImportLeavesNoTracksBehind` failed with Actual 3 / Expected 2, and `aThrowingImportLeavesNoTracksBehind`
+    failed with Actual 4 / Expected 3.
+  - Fix reapplied with `git apply logs/fix.patch` (EXIT=0), rebuilt (EXIT=0): EXIT=0, 100% tests passed (log 14).
+- **The test is deterministic.**
+  - There are no timers, sleeps, threads or waits in the new code.
+  - The seam is the isolated importer plugin module `throwingimportfilter`. `initTestCase` pins it as the only plugin
+    on the search path (`tests/src/core/ImportFilterTest.cpp` initTestCase). Its behaviour is chosen by the injected
+    file name: `fail-after-track`, `throw-on-import` or `succeed-with-track`.
+  - Every assertion compares synchronous track counts, or the identity of the added tracks, before and after one
+    `tryImportFile()` call.
+- **The fix is at the cause and complete.**
+  - The leak lives in the one loop that runs the filters, `ImportFilter::tryImportFile`, and that is where the fix is.
+  - Every caller goes through that loop: `ImportFilter::import()` (from `src/core/main.cpp:1850`,
+    `src/gui/FileBrowser.cpp:1004` and `src/gui/editors/TrackContainerView.cpp:612`) and `project.import`
+    (`src/core/ControlCommandsProjectLifecycle.cpp:409`).
+  - The siblings it must cover are the containers the shipped filters write to:
+    - `tc`
+    - the song (`plugins/MidiImport/MidiImport.cpp:298,300,328`)
+    - the pattern store (`plugins/HydrogenImport/HydrogenImport.cpp:222`)
+    - the song's auto-created pattern track, which the test observed
+  - All of them are covered, on both the false path and the throw path.
+  - The deletion is the one `TrackContainerView::deleteTrackView` uses (`src/gui/editors/TrackContainerView.cpp:462-464`).
+  - Limit, stated above: model changes a filter makes to objects that already existed are not restored.
+- **No collateral damage.**
+  - A successful import is not touched: `aSuccessfulImportKeepsItsTracks` passes (log 14), and the loop still breaks at
+    the first accepting filter.
+  - Project load and save paths are not involved. `tryImportFile` is only the import path, and no file format or
+    serializer changed.
+  - No limit or check was added. The exception still escapes unchanged: `anImporterExceptionRestoresJournalling` passes.
+  - No header changed, no control command was added and nothing runs on the audio thread.
+  - Gates: feature_check RESULT PASS, EXIT=0 (log 15).
+- **ALREADY-FIXED or FALSE-POSITIVE evidence:** not applicable. The verdict is FIXED. The bug was real per
+  `plugins/HydrogenImport/HydrogenImport.cpp:221-222`, followed by `return false` at `:197` and `:330`, and per the RED
+  run (log 02, EXIT=8).
