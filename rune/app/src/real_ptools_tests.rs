@@ -461,6 +461,59 @@ fn real_engine_every_tools_list_row_actions_and_inherited_devices_w11() {
     until(&mut r, "no report listed", |r| text(r, "pt-count").starts_with("0 row"));
     m["crash"] = json!({"listed": listed, "acknowledge": ack, "discard": gone, "sent": "never: crash.upload_report is exercised against the fake engine only"});
 
+    // Grooves: one written from outside is listed and removed (asked first). The preferred plug-in format.
+    r.call("groove.set", json!({"name": "Shuffle", "length_ticks": 192, "step_ticks": 48}));
+    pt(&mut r, PtCmd::List("grooves"));
+    until(&mut r, "the groove listed", |r| text(r, "pt-count").starts_with("1 row"));
+    pt(&mut r, PtCmd::Row(0));
+    pt(&mut r, PtCmd::Act(1));
+    pt(&mut r, PtCmd::Confirm(true));
+    done(&mut r);
+    assert_eq!(r.call("groove.list", json!({}))["count"], 0);
+    pt(&mut r, PtCmd::Show(Some(PtView::Options)));
+    let prefer = crate::ptools::CHOICES.iter().position(|c| c.cmd == "plugin.prefer_format").unwrap();
+    pt(&mut r, PtCmd::Choice(prefer, "lv2".into()));
+    done(&mut r);
+    assert_eq!(same(&mut r, "plugin.prefer_format", json!({}), &[])["format"], "lv2");
+    // Plug-in modules: the first module quarantined through the form (its path filled in), then released.
+    pt(&mut r, PtCmd::List("modules"));
+    let module = r.call("plugin.scan_cache_list", json!({}))["entries"][0]["path"].as_str().map(String::from);
+    if let Some(module) = module {
+        pt(&mut r, PtCmd::Row(0));
+        pt(&mut r, PtCmd::Act(0));
+        assert_eq!((r.rt.state.surface_ui.cmd.as_deref(), form_field(&r, "path")), (Some("plugin.scan_cache_quarantine_add"), module.clone()));
+        r.run(Command::Surface(crate::surface_ui::SurfaceCmd::Set("reason".into(), "W11 test".into())));
+        let q = send_form(&mut r);
+        assert!(matches!(q, RunState::Done(_)), "{q:?}");
+        let listed = r.call("plugin.scan_cache_list", json!({}));
+        let entry = listed["entries"].as_array().unwrap().iter().find(|e| e["path"] == module.as_str()).cloned().unwrap_or(Value::Null);
+        pt(&mut r, PtCmd::List("modules"));
+        r.settle();
+        pt(&mut r, PtCmd::Row(0));
+        pt(&mut r, PtCmd::Act(1));
+        let rel = done(&mut r);
+        m["quarantine"] = json!({"module": module, "quarantined_entry": entry, "released": rel});
+    }
+    // Subprojects: a copy of the saved file placed through the form, listed, rendered again.
+    let sub = ev.join("sub.mmpz");
+    std::fs::copy(&song, &sub).unwrap();
+    pt(&mut r, PtCmd::List("subprojects"));
+    pt(&mut r, PtCmd::Extra(0));
+    assert_eq!(r.rt.state.surface_ui.cmd.as_deref(), Some("project.subproject_add"));
+    r.run(Command::Surface(crate::surface_ui::SurfaceCmd::Set("path".into(), sub.display().to_string())));
+    m["subproject"] = match send_form(&mut r) {
+        RunState::Done(v) => {
+            pt(&mut r, PtCmd::List("subprojects"));
+            until(&mut r, "the subproject listed", |r| text(r, "pt-count").starts_with("1 row"));
+            same(&mut r, "project.subprojects", json!({}), &[]);
+            pt(&mut r, PtCmd::Row(0));
+            pt(&mut r, PtCmd::Act(0));
+            json!({"added": v, "rendered_again": done(&mut r)})
+        }
+        RunState::Failed { kind, message } => panic!("the subproject was refused: {kind}: {message}"),
+        s => panic!("{s:?}"),
+    };
+
     // Insert Test Signal... on the selected sample track: the form holds the track; sent, a clip more.
     let entry = |label: &str| crate::ptools::ENTRIES.iter().position(|e| e.label == label).unwrap();
     r.call("track.set_locked", json!({"track": tone, "locked": false}));
