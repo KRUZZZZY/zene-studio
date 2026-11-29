@@ -2886,6 +2886,7 @@ tests/src/core/AutomationLanesTest.cpp
 tests/src/core/AutomationModesTest.cpp
 tests/src/core/AutomationPreFirstValueTest.cpp
 tests/src/core/AutomationPrepassProofTest.cpp
+tests/src/core/AutomationRampJumpTest.cpp
 tests/src/core/AutomationRenderAllocationTest.cpp
 tests/src/core/AutomationRenderLockTest.cpp
 tests/src/core/AutomationScratchWorkTest.cpp

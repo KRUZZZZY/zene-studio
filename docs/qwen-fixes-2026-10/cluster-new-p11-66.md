@@ -82,6 +82,8 @@ Product files: `include/AutomatableModel.h`, `include/AutomationRamp.h`, `includ
 | family build (rest) | `cmake --build build --target zene AutomationModesTest ControlAutomationScriptTest ControlAutomationModesTest AutomationRenderAllocationTest AutomationScratchWorkTest AutomationPrepassProofTest AutomationLanesTest AutomationLaneChildrenTest AutomationWriteToEndTest AutomationThinTest AudioAutomationToolsTest AutomationModeMenuTest AutomationEditorEditingTest AutomationClipDisconnectTest AutomationLaneChildGuiTest AutomationTrackTest -j4` | 40-build-family.log | 0 |
 | family test | `cd build/tests && ctest -R 'Automation\|Automatable' --output-on-failure` | 41-test-family.log | 0 (`100% tests passed out of 24`) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 42-feature-check.log | 0 (`RESULT: PASS`) |
+| all-sources manifest | `bash tests/all-sources-reproduce.sh` (after adding the new test path) | 45-all-sources.log | 0 (`REPRODUCES`) |
+| gates (final, after commit) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 46-feature-check.log | 0 (`RESULT: PASS`) |
 
 The fix.patch used for 4b matched the final product diff byte for byte (`cmp` exit 0).
 
@@ -93,7 +95,7 @@ FAIL!  : AutomationRampJumpTest::aWrapOutOfAClipHoldsTheValueBeforeTheJump() 'af
 In the second case the first frame after the wrap is already off the held value. The gap then grows by about 1.6e-5 per frame
 up to the end of the block, so it is far outside float round-off. The held value itself is copied exactly.
 
-Gate table (42-feature-check.log):
+Gate table (46-feature-check.log, final; 42 was identical before the all-sources line was needed):
 ```
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
@@ -138,6 +140,25 @@ The headers changed are included widely. I built zene and the 22 automation-fami
   returns, and `aBlockWithoutAJumpKeepsItsRamp` shows the published ramp equals the pre-fix build. No new limit or check
   rejects anything. A spliced ramp beyond `AutomationRamp::MaxKnots` refuses and counts knots, which is the existing
   behaviour. The family run passed 24/24 and the gates passed.
+- **Sibling commands.** The check lists these commands: automation.add_point, add_trim, clear, draw_shape, editor_mode,
+  get_state, lane_add, lanes_set_collapsed, last_touched, latency_compensation, mode_set, move_point, ramp_get, ramp_set and
+  record_mode_set. It names them because `src/core/ControlReversibilityTableAutomationRamp.cpp` changed. That change is ONLY
+  the C++ comment listing where sample accuracy cannot hold (item 5). The row strings, classes and the
+  ControlCommandsSnapshot are untouched, and no command handler changed. None of these commands runs on the render path
+  this fix changes:
+  - They edit clips or flags on the control thread. Their effect reaches the render through the same per-block ramp build
+    as before.
+  - `automation.ramp_get` still reads `AutomatableModel::automationRamp()`, which after a jump returns the spliced ramp the
+    audio path actually uses.
+  - `automation.ramp_set` (the per-clip `sample_accurate` flag) and `automation.latency_compensation` decide which clips
+    publish ramps. The rebase applies exactly the same predicate (`clipPublishesRamp`) as the block build, so the two stay
+    consistent.
+  - `automation.mode_set` Off is honoured by the shared `targetTakesRamp` gate in both paths.
+  - The automation family ctest, including ControlAutomationScriptTest and ControlAutomationModesTest, passed 24/24
+    (41-test-family.log).
+- **Registration follow-up.** After the commit, the gate also required `tests/all-sources.txt` (the derived whole-tree
+  manifest) to list the new test. I added the one line where the recipe's output puts it, and
+  `bash tests/all-sources-reproduce.sh` printed `REPRODUCES` (EXIT 0, 45-all-sources.log).
 - **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is REAL/FIXED, and the RED run shows the defect.
 
 Delegation: Sonnet wrote `AutomationRampJumpTest.cpp` and ran the build, RED/GREEN (4b) and first family runs (logs 30-38).
