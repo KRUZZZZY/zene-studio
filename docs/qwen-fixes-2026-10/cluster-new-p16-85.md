@@ -112,6 +112,9 @@ test binaries and ctest from `build/tests`.
 - `tests/all-sources.txt:3074` - the derived entry added in the recipe's own order (after
   `InstrumentRoutingTestParts1.h`); `python3 .../feature_check.py <worktree> > 22-gates-after-all-sources.log 2>&1`
   -> `GATES_EXIT=0`, `RESULT: PASS` (all eight rows PASS).
+- `python3 .../submit_check.py <worktree> new-p16-85 > 24-submit-check-after-doc-commit.log 2>&1`
+  -> `SUBMIT_EXIT=0`, `RESULT: PASS - submit` (five checks PASS; the same run before the registration fix,
+  log 21, was `SUBMIT_EXIT=1`, and log 23 is the run after it).
 
 Logs 01-12 are the same cycle before the test moved: the first version of the slot lived inside
 `tests/src/core/InstrumentRoutingTestParts1.h`, and `12-gates.log` shows that file crossing the 500-code-line
