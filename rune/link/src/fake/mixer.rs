@@ -52,6 +52,9 @@ pub fn effects() -> Vec<Value> {
         json!({"id": "dev-12", "display_name": "Broken Reverb", "name": "brokenreverb", "kind": "effect", "format": "lv2", "vendor": "", "loadable": false}),
         // A hosted CLAP effect: it has an editor of its own (Q050-515; `super::editors::WITH_EDITOR`).
         json!({"id": "dev-13", "display_name": "LMMS CLAP Test Gain", "name": "org.lmms.test.clap-gain", "kind": "effect", "format": "clap", "vendor": "LMMS contributors", "loadable": true, "plugin": "clapeffect"}),
+        // W9: an effect without an audio-ports model: a chain of these renders through its routing
+        // graph and can be re-wired (`super::patcher`).
+        json!({"id": "dev-14", "display_name": "Neural Amp Modeler", "name": "neuralamp", "kind": "effect", "format": "builtin", "vendor": "Zene Studio", "loadable": true}),
     ]
 }
 
@@ -80,6 +83,7 @@ fn params_of(plugin: &str) -> Vec<FParam> {
     let mut v = vec![p("Effect enabled", 1.0, 0.0, 1.0, 1.0, "boolean"), p("Wet/Dry mix", 1.0, -1.0, 1.0, 0.01, "number")];
     match plugin {
         "amplifier" => v.extend([p("Volume", 100.0, 0.0, 200.0, 0.1, "number"), p("Panning", 0.0, -100.0, 100.0, 0.1, "number")]),
+        "neuralamp" => v.extend([p("Decay", 1.0, 1.0, 8000.0, 100.0, "number"), p("Numerator", 4.0, 1.0, 32.0, 1.0, "number"), p("Denominator", 4.0, 1.0, 32.0, 1.0, "number")]),
         _ => v.extend([p("Frequency", 100.0, 50.0, 200.0, 1.0, "number"), p("Gain", 1.0, 0.1, 5.0, 0.05, "number")]),
     }
     v

@@ -25,6 +25,9 @@ pub const NO_STEP: &[&str] = &[
     // the undo-history setting announce an edit but record no step).
     "project.import", "project.collect_media", "project.media_cleanup", "project.set_undo_history", "script.run",
     // W6 (measured on 0.4.0-alpha.8823: the undo depth unchanged; crash and safe-start announce an edit)
+    // W9 (measured on 0.4.0-alpha.8831: a chain's wiring is session state, the undo depth and the
+    // modified flag unchanged)
+    "patcher.set_wiring",
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
 ];
 

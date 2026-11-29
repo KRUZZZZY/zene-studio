@@ -117,6 +117,8 @@ mod console;
 /// W9: rack zones, split, wrap, macro pair and targets, patcher state, layer zones, drum racks.
 #[cfg(unix)]
 pub mod racks;
+/// W9: chain wiring (`patcher.*`).
+pub mod patcher;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -907,6 +909,8 @@ mod imp {
                 st.project.overlap = cur.overlap.clone();
                 st.project.ripple = cur.ripple.clone();
                 st.project.library = cur.library.clone();
+                // W9: a chain's authored wiring is session state too (`patcher.rs`).
+                st.project.desk.devices.rackx.wirings = cur.desk.devices.rackx.wirings.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
                 let n = if kind == "undo" { st.undo_n.pop() } else { st.redo_n.pop() }.unwrap_or(1);
                 st.last_step = None;

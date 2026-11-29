@@ -9,12 +9,16 @@
 //!   engine says the chain is editable (`editable.editable`); otherwise nothing is sent and the
 //!   engine's reason is said, exactly as the Qt canvas does. Reset Wiring sends `patcher.set_wiring`
 //!   with no edges (the derived wiring).
-//! - **Devices**: a node's Left/Right (or its arrows) move the device (`plugin.move`), Delete removes
-//!   it (`plugin.unload`), Add device opens the effect list (`plugin.load`, at the end).
+//! - **Devices**: a node's Left/Right move the device (`plugin.move`), Delete removes it
+//!   (`plugin.unload`), Add device opens the effect list (`plugin.load`, at the end).
+//! - **Pointer**: a press on a node or on a cable's handle selects it; the buttons above the canvas
+//!   (the Qt canvas's buttons and context menu) act on the selection: Use as output, Move left, Move
+//!   right, Remove, Disconnect.
 //!
-//! On this engine build no chain renders through its routing graph (every device has an audio-ports
-//! model), so the engine reports every chain as not editable: the cables can be seen and the devices
-//! moved and removed, but the wiring cannot be changed (the W9 report has the reproduction).
+//! A chain renders through its routing graph - and is editable - only when none of its effects has
+//! an audio-ports model (of the built-ins: Neural Amp Modeler, RNNoise Denoiser). For every other
+//! chain the engine says so and the cables are shown, never changed. A wiring is session state in
+//! the engine: no undo step, not saved with the project.
 
 use rune::{Cursor, Drag, El, Key, Phase, Tx, canvas, el, row};
 use serde_json::{Value, json};
@@ -110,9 +114,41 @@ fn connect(s: &mut App, from: &str, to: &str) {
     }
 }
 
+/// Make node `i` the chain's output.
+fn use_as_output(s: &mut App, i: usize) {
+    let es = state(s).map(|x| edges(&x.1)).unwrap_or_default();
+    rewire(s, es, Some(node_ref(i)), "Use as Output");
+}
+
+/// Move the device of node `i` (1..=n) one slot left (`by` -1) or right (+1).
+fn move_node(s: &mut App, i: usize, n: usize, plugin: Option<String>, by: i64) {
+    let Some((t, _)) = state(s) else { return };
+    let to = i as i64 - 1 + by;
+    if to < 0 || to as usize >= n {
+        s.status = "The device is at the end of the chain already".into();
+    } else if let Some(p) = plugin {
+        s.run(act("plugin.move", json!({"target": t, "plugin": p, "position": to}), "Move Device"));
+        s.desk.rack.node = Some((i as i64 + by) as usize);
+    }
+}
+
+fn remove_node(s: &mut App, plugin: Option<String>) {
+    let Some((t, _)) = state(s) else { return };
+    if let Some(p) = plugin {
+        s.run(act("plugin.unload", json!({"target": t, "plugin": p}), "Remove Device"));
+        s.desk.rack.node = None;
+    }
+}
+
+fn disconnect(s: &mut App, from: &str, to: &str) {
+    let es: Vec<Edge> = state(s).map(|x| edges(&x.1)).unwrap_or_default().into_iter().filter(|x| !(x.from == from && x.to == to)).collect();
+    rewire(s, es, None, "Disconnect");
+    s.desk.rack.cable = None;
+}
+
 fn node_key(s: &mut App, i: usize, n: usize, plugin: Option<String>, ev: &rune::KeyEvent) -> bool {
     let r = node_ref(i);
-    let Some((t, _)) = state(s) else { return false };
+    if state(s).is_none() { return false; }
     match &ev.key {
         Key::Text(c) if c == "c" || c == "C" => {
             s.desk.rack.cable_from = Some(r.clone());
@@ -123,23 +159,9 @@ fn node_key(s: &mut App, i: usize, n: usize, plugin: Option<String>, ev: &rune::
             Some(from) => connect(s, &from, &r),
             None => return false,
         },
-        Key::Text(c) if (c == "o" || c == "O") && i > 0 => {
-            let es = state(s).map(|x| edges(&x.1)).unwrap_or_default();
-            rewire(s, es, Some(r), "Use as Output");
-        }
-        Key::Left | Key::Right if i > 0 => {
-            let to = if ev.key == Key::Left { i as i64 - 2 } else { i as i64 };
-            if to < 0 || to as usize >= n {
-                s.status = "The device is at the end of the chain already".into();
-            } else if let Some(p) = plugin {
-                s.run(act("plugin.move", json!({"target": t, "plugin": p, "position": to}), "Move Device"));
-            }
-        }
-        Key::Delete | Key::Backspace if i > 0 => {
-            if let Some(p) = plugin {
-                s.run(act("plugin.unload", json!({"target": t, "plugin": p}), "Remove Device"));
-            }
-        }
+        Key::Text(c) if (c == "o" || c == "O") && i > 0 => use_as_output(s, i),
+        Key::Left | Key::Right if i > 0 => move_node(s, i, n, plugin, if ev.key == Key::Left { -1 } else { 1 }),
+        Key::Delete | Key::Backspace if i > 0 => remove_node(s, plugin),
         _ => return false,
     }
     true
@@ -198,9 +220,11 @@ fn graph(s: &App, t: &Theme, tg: &str, v: &Value, names: &[(String, String)]) ->
         let (title, plugin) = if k == 0 { ("Input".to_string(), None) } else { (names[k - 1].1.clone(), Some(names[k - 1].0.clone())) };
         let is_out = r == out;
         let from_me = s.desk.rack.cable_from.as_deref() == Some(r.as_str());
+        let picked = s.desk.rack.node == Some(k);
         let p2 = plugin.clone();
-        let node = el().key(format!("canvas-node-{k}")).absolute(node_x(k), TOP).size(NW, NH).radius(6.0).fill(t.control).border(if from_me { 2.5 } else { 1.0 }, if from_me { t.select } else { t.line })
-            .role("listitem").label(format!("{title}{}{}", if is_out { ", the chain's output" } else { "" }, if from_me { ", a cable starts here" } else { "" })).focusable(true).focus_ring(2.0, 1.0, t.accent)
+        let node = el().key(format!("canvas-node-{k}")).absolute(node_x(k), TOP).size(NW, NH).radius(6.0).fill(t.control).border(if from_me || picked { 2.5 } else { 1.0 }, if from_me || picked { t.select } else { t.line })
+            .role("listitem").label(format!("{title}{}{}{}", if is_out { ", the chain's output" } else { "" }, if from_me { ", a cable starts here" } else { "" }, if picked { ", selected" } else { "" })).focusable(true).focus_ring(2.0, 1.0, t.accent).cursor(Cursor::Pointer)
+            .on_press(move |s: &mut App| { s.desk.rack.node = Some(k); s.desk.rack.cable = None; })
             .child(label(title.clone(), T_SMALL, t.text).absolute(8.0, 8.0).w(NW - 16.0).truncate())
             .child(label(if k == 0 { "source".to_string() } else { format!("slot {k}") }, T_SMALL, t.text_faint).absolute(8.0, 26.0))
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| node_key(s, k, n - 1, p2.clone(), ev));
@@ -221,15 +245,41 @@ fn graph(s: &App, t: &Theme, tg: &str, v: &Value, names: &[(String, String)]) ->
         let (mx, my) = ((node_x(a) + NW + node_x(b)) / 2.0, TOP + NH / 2.0 + if b > a + 1 || b <= a { 30.0 } else { 0.0 });
         let (f, to) = (e.from.clone(), e.to.clone());
         let name = format!("Cable from {} to {}", e.from, e.to);
-        c = c.child(el().key(format!("canvas-cable-{i}")).absolute(mx - 5.0, my - 5.0).size(10.0, 10.0).radius(5.0).fill(t.text_dim).role("listitem").label(name).focusable(true).focus_ring(2.0, 1.0, t.select)
+        let sel = s.desk.rack.cable.as_ref().is_some_and(|c| c.0 == e.from && c.1 == e.to);
+        let (f2, to2) = (f.clone(), to.clone());
+        c = c.child(el().key(format!("canvas-cable-{i}")).absolute(mx - 6.0, my - 6.0).size(12.0, 12.0).radius(6.0).fill(if sel { t.select } else { t.text_dim }).role("listitem").label(format!("{name}{}", if sel { ", selected" } else { "" })).focusable(true).focus_ring(2.0, 1.0, t.select).cursor(Cursor::Pointer)
+            .help("Press to select the cable; Delete disconnects it")
+            .on_press(move |s: &mut App| { s.desk.rack.cable = Some((f2.clone(), to2.clone())); s.desk.rack.node = None; })
             .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| {
                 if !matches!(ev.key, Key::Delete | Key::Backspace) { return false; }
-                let es: Vec<Edge> = state(s).map(|x| edges(&x.1)).unwrap_or_default().into_iter().filter(|x| !(x.from == f && x.to == to)).collect();
-                rewire(s, es, None, "Disconnect");
+                disconnect(s, &f, &to);
                 true
             }));
     }
     c
+}
+
+/// The Qt canvas's buttons and context menu, for the selected device or cable.
+fn selection_bar(s: &App, t: &Theme, names: &[(String, String)]) -> El {
+    let mut r = row().gap(3.0).flex_wrap().key("canvas-selection").role("group").label("The selected device or cable");
+    let n = names.len();
+    if let Some(k) = s.desk.rack.node.filter(|k| *k >= 1 && *k <= n) {
+        let (id, name) = names[k - 1].clone();
+        let b = |key: &str, text: &str, what: String, f: Box<dyn Fn(&mut App)>| crate::ui::on_do(crate::ui::button(t).key(key.to_string()).h(TARGET).label(what.clone()).help(what).child(label(text, T_SMALL, t.text)), f);
+        let (i1, i2, i3) = (id.clone(), id.clone(), id.clone());
+        r = r.child(label(format!("{name}:"), T_SMALL, t.text_dim))
+            .child(b("canvas-sel-output", "Use as output", format!("Make {name} the chain's output"), Box::new(move |s| use_as_output(s, k))))
+            .child(b("canvas-sel-left", "Move left", format!("Move {name} one slot earlier"), Box::new(move |s| move_node(s, k, n, Some(i1.clone()), -1))))
+            .child(b("canvas-sel-right", "Move right", format!("Move {name} one slot later"), Box::new(move |s| move_node(s, k, n, Some(i2.clone()), 1))))
+            .child(b("canvas-sel-remove", "Remove", format!("Remove {name} from the chain"), Box::new(move |s| remove_node(s, Some(i3.clone())))));
+    } else if let Some((f, to)) = s.desk.rack.cable.clone() {
+        let what = format!("Disconnect the cable from {f} to {to}");
+        r = r.child(label(format!("Cable {f} to {to}:"), T_SMALL, t.text_dim))
+            .child(crate::ui::on_do(crate::ui::button(t).key("canvas-sel-disconnect").h(TARGET).label(what.clone()).help(what).child(label("Disconnect", T_SMALL, t.text)), move |s| disconnect(s, &f, &to)));
+    } else {
+        r = r.child(note(t, "Press a device or a cable's handle to select it."));
+    }
+    r
 }
 
 pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
@@ -252,6 +302,7 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
     c = c.child(row().gap(3.0).flex_wrap()
             .child(btn(t, "canvas-add".into(), "Add device...", "Add an effect at the end of this chain".into(), crate::command::Command::Desk(DeskCmd::Choose { slot: "insert".into(), value: format!("{tg};0;") })))
             .child(btn(t, "canvas-reset".into(), "Reset wiring", "Wire the chain in its plain order again".into(), act("patcher.set_wiring", json!({"target": tg}), "Reset Wiring"))))
+        .child(selection_bar(s, t, &names))
         .child(rune::col().scroll_x().child(graph(s, t, &tg, &v, &names)))
         .child(note(t, if editable { "Drag from an output port to an input port to connect; Delete on a cable's handle disconnects it.".to_string() } else { format!("The cables are shown but cannot be changed here: {}", v["editable"]["reason"].as_str().unwrap_or("")) }));
     let r0 = r0.child(c);

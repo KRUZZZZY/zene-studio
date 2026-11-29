@@ -36,8 +36,9 @@ pub struct RackUi {
     pub xy_axes: (Option<String>, Option<String>),
     /// The canvas's cable being drawn from this node (keyboard: C then Enter on the target).
     pub cable_from: Option<String>,
-    /// The canvas's selected cable (from, to) and node.
+    /// The canvas's selected cable (from, to) and node (0: the input).
     pub cable: Option<(String, String)>,
+    pub node: Option<usize>,
 }
 
 impl RackUi {

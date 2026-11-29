@@ -235,3 +235,60 @@ fn real_engine_instrument_panel_layer_zones_and_strip_tooltip() {
     assert!(d.is_empty(), "{d:#?}");
     r.finish("synth.mmpz", &json!({"knob_drag_steps": drag_steps, "zones": z, "pdc": report}));
 }
+
+#[test]
+fn real_engine_chain_canvas_rewires_a_graph_rendered_chain() {
+    let Some(mut r) = Rig::start("real-devices-w9-canvas") else { return };
+    // Three Neural Amp Modelers on a channel of its own: no audio-ports model, so the engine renders
+    // the chain through its routing graph and the cables can be changed.
+    let t = r.call("track.add", json!({"type": "instrument", "name": "Amp", "instrument": "tripleoscillator"}))["id"].as_str().unwrap().to_string();
+    let ch = r.call("mixer.add_channel", json!({}))["channel"].as_str().unwrap().to_string();
+    r.call("track.set_mixer_channel", json!({"track": t, "channel": ch}));
+    let nam = device(&r, "neuralamp");
+    for _ in 0..3 {
+        r.call("plugin.load", json!({"target": ch, "device": nam}));
+    }
+    r.settle();
+    r.run(Command::SelectTrack(crate::zene_view::ui_id(&t)));
+    view(&mut r, "canvas");
+    let wires = |r: &Rig| {
+        let v = r.call("patcher.get_state", json!({"target": ch}));
+        let es: Vec<(String, String)> = v["effective_wiring"]["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_string(), e["to"].as_str().unwrap().to_string())).collect();
+        (es, v["effective_wiring"]["output"].as_str().unwrap().to_string(), v["editable"]["editable"] == true)
+    };
+    let w = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(wires(&r), (vec![w("input", "effect:0"), w("effect:0", "effect:1"), w("effect:1", "effect:2")], "effect:2".to_string(), true));
+    let d0 = r.depth();
+    // Keys: a cable from the input to the second device.
+    keyon(&mut r, "canvas-node-0", Key::Text("c".into()), Mods::default());
+    keyon(&mut r, "canvas-node-2", Key::Enter, Mods::default());
+    assert!(wires(&r).0.contains(&w("input", "effect:1")), "{}", r.rt.state.status);
+    // Pointer: the first device's output onto the third device's input.
+    let from = r.at("canvas-out-1");
+    let to = r.at("canvas-node-3");
+    r.drag(from, (to.0 - from.0 - 40.0, 0.0));
+    assert!(wires(&r).0.contains(&w("effect:0", "effect:2")), "{}", r.rt.state.status);
+    // The engine refuses a cycle in its words; nothing changes.
+    keyon(&mut r, "canvas-node-3", Key::Text("c".into()), Mods::default());
+    keyon(&mut r, "canvas-node-1", Key::Enter, Mods::default());
+    let cycle = r.rt.state.status.clone();
+    assert!(cycle.contains("cycle"), "{cycle}");
+    assert_eq!(wires(&r).0.len(), 5);
+    // Disconnect by the selection's button and by Delete; the second device as the output.
+    let i = wires(&r).0.iter().position(|e| *e == w("input", "effect:1")).unwrap();
+    r.press(&format!("canvas-cable-{i}"));
+    r.press("canvas-sel-disconnect");
+    let i = wires(&r).0.iter().position(|e| *e == w("effect:0", "effect:2")).unwrap();
+    keyon(&mut r, &format!("canvas-cable-{i}"), Key::Delete, Mods::default());
+    keyon(&mut r, "canvas-node-2", Key::Text("o".into()), Mods::default());
+    assert_eq!(wires(&r), (vec![w("input", "effect:0"), w("effect:0", "effect:1"), w("effect:1", "effect:2")], "effect:1".to_string(), true));
+    let shown = desk(&r, "patcher.get_state", json!({"target": ch}))["effective_wiring"].clone();
+    assert_eq!(shown, r.call("patcher.get_state", json!({"target": ch}))["effective_wiring"], "the canvas draws the engine's wiring");
+    let steps = r.depth() - d0;
+    assert_eq!(steps, 0, "a wiring is session state in the engine: no undo step");
+    r.press("canvas-reset");
+    assert_eq!(wires(&r).1, "effect:2");
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.finish("canvas.mmpz", &json!({"undo_steps_of_wiring_edits": steps, "cycle_refusal": cycle, "wiring": shown}));
+}

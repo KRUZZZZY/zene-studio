@@ -9,10 +9,7 @@
 //! - `rack.split` refuses a rack of one chain; `bands` keeps one crossover fewer than the chains;
 //!   the split applies only while the rack routes in parallel (`selected` -1).
 //! - `rack.macro_set_pair` refuses one macro named twice; macros are 0..1.
-//! - `patcher.get_state`: no chain of this build renders through its routing graph (every device
-//!   has an audio-ports model), so the wiring is the derived linear one, never editable, and
-//!   `patcher.set_wiring` with edges is refused (an empty list restores the derived wiring: `changed:
-//!   false`).
+//! - `patcher.get_state` / `patcher.set_wiring`: see `patcher.rs`.
 //! - A drum pad's default key is `min(127, 36 + pads)`, so it may repeat a key (measured).
 
 use serde_json::{Value, json};
@@ -33,6 +30,8 @@ pub struct FRacks {
     pub drums: Vec<(String, String, String, Vec<Value>)>,
     /// Folded device cards ("target/plugin").
     pub folded: Vec<String>,
+    /// Authored chain wirings (`patcher.rs`).
+    pub wirings: Vec<super::patcher::FWiring>,
 }
 
 pub const NOT_ROUTED: &str = "this chain does not render through its routing graph, so there is no wiring to replace: the graph is built for a chain whose effects have no audio-ports model, and it is empty when the chain has no effects, when the block size is not known yet, or when a device routes its own audio ports (an audio-plugin device) - such a chain keeps its plain effect loop (EffectChain::rebuildRoutingGraph)";
@@ -251,18 +250,6 @@ fn chains(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
     }
 }
 
-fn patcher(p: &FProject, a: &Value) -> Reply {
-    let t = s(a, "target");
-    let devs = p.chains.get(&t).map_or(0, |c| c.len());
-    let refs = |i: usize| if i == 0 { "input".to_string() } else { format!("effect:{}", i - 1) };
-    let edges: Vec<Value> = (0..devs).map(|i| json!({"from": refs(i), "from_port": 0, "to": refs(i + 1), "to_port": 0})).collect();
-    let output = if devs == 0 { String::new() } else { format!("effect:{}", devs - 1) };
-    Ok(json!({"target": t, "kind": if t.starts_with("ch-") { "channel" } else { "track" }, "effect_count": devs, "routes_through_graph": false, "wiring": "derived", "patch_dropped": false,
-        "effective_wiring": {"edges": edges, "edge_count": edges.len(), "output": output},
-        "graph": {"nodes": [], "node_count": 0, "connections": [], "connection_count": 0, "processing_order": [], "output_node": -1, "prepared": false, "frames": 0, "channels": 0},
-        "editable": {"editable": false, "node_set": "derived", "persisted": false, "reason": NOT_ROUTED}}))
-}
-
 /// A known pad sample (the real engine decodes the file; the fake takes any path the test names
 /// that ends in an audio extension and does not start with `/nope`).
 fn sample_ok(path: &str, pad: usize) -> Result<(), (&'static str, String)> {
@@ -438,7 +425,7 @@ fn param_search(p: &FProject, a: &Value) -> Reply {
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
     Some(match cmd {
         "plugin.param_search" => param_search(p, a),
-        "patcher.get_state" => patcher(p, a),
+        "patcher.get_state" => super::patcher::state(p, a),
         "rack.zone_resolve" => {
             let ch = s(a, "channel");
             let (k, v) = (a["key"].as_i64().unwrap_or(0), a["velocity"].as_i64().unwrap_or(0));
@@ -473,6 +460,9 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     if let Some(r) = device_tools(p, cmd, a) {
         return Some(r);
     }
+    if cmd == "plugin.unload" {
+        super::patcher::unloading(p, &s(a, "target"), &s(a, "plugin"));
+    }
     let ch_known = |p: &FProject| p.channels.iter().any(|c| c.id == s(a, "channel"));
     Some(match cmd {
         "rack.zone_add" | "rack.zone_remove" | "rack.split" | "rack.macro_set_pair" | "rack.macro_target_add" | "rack.macro_target_remove" | "rack.wrap" | "rack.remove_chain" if !ch_known(p) => Err(("not_found", format!("no mixer channel '{}'", s(a, "channel")))),
@@ -496,8 +486,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             if let Some(r) = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch) { r.1[c as usize - 1] += 1; }
             Ok(json!({"chain": c, "device": a["device"], "id": id, "index": 0, "kind": "effect", "target": ch}))
         }
-        "patcher.set_wiring" if a["edges"].as_array().is_none_or(|e| e.is_empty()) => patcher(p, a).map(|mut v| { v["changed"] = json!(false); v }),
-        "patcher.set_wiring" => Err(bad("the wiring names a node this chain's graph does not have".into())),
+        "patcher.set_wiring" => super::patcher::set(p, a),
         "track.drum_rack" | "track.drum_rack_pad_add" | "track.drum_rack_pad_set" => drums(p, cmd, a),
         _ => return None,
     })

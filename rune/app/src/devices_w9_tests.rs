@@ -204,6 +204,86 @@ fn the_chain_canvas_draws_the_wiring_moves_devices_and_refuses_cable_edits_with_
     clean(&r, "chain canvas");
 }
 
+/// Keys's channel with three Neural Amp Modelers: a chain the engine renders through its graph.
+fn amps(r: &mut Rig) -> String {
+    r.run(Command::SelectTrack(r.track("Keys").id));
+    let c = ch(r);
+    for _ in 0..3 {
+        r.run(Command::Desk(DeskCmd::Act { cmd: "plugin.load".into(), args: json!({"target": c, "device": "dev-14"}), label: "Load".into() }));
+        r.settle();
+    }
+    c
+}
+
+fn wires(r: &Rig, c: &str) -> Vec<(String, String)> {
+    get(r, "patcher.get_state", json!({"target": c}))["effective_wiring"]["edges"].as_array().unwrap().iter().map(|e| (e["from"].as_str().unwrap().to_string(), e["to"].as_str().unwrap().to_string())).collect()
+}
+
+#[test]
+fn the_chain_canvas_rewires_a_graph_rendered_chain_by_pointer_and_keys() {
+    let mut r = rig("canvas");
+    let c = amps(&mut r);
+    let w = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(wires(&r, &c), vec![w("input", "effect:0"), w("effect:0", "effect:1"), w("effect:1", "effect:2")]);
+    let (d0, saved) = (depth(&r), r.fe.project().modified);
+    // Keys: C on the input, Enter on the second device: a cable input > effect:1.
+    keyon(&mut r, "canvas-node-0", Key::Text("c".into()), Mods::default());
+    keyon(&mut r, "canvas-node-2", Key::Enter, Mods::default());
+    assert_eq!(last(&r, "patcher.set_wiring")["edges"].as_array().unwrap().len(), 4, "the whole new wiring in one command: {}", r.rt.state.status);
+    assert!(wires(&r, &c).contains(&w("input", "effect:1")));
+    assert!(r.rt.find("canvas-cable-3").is_some(), "the new cable is drawn");
+    // Pointer: from the first device's output port onto the third device's input side.
+    let from = r.at("canvas-out-1");
+    let to = r.at("canvas-node-3");
+    r.drag(from, (to.0 - from.0 - 40.0, 0.0), false);
+    r.settle();
+    assert!(wires(&r, &c).contains(&w("effect:0", "effect:2")), "{}", r.rt.state.status);
+    // The same cable again is refused before sending, as the Qt canvas does.
+    let sent = r.fe.count("patcher.set_wiring");
+    r.drag(from, (to.0 - from.0 - 40.0, 0.0), false);
+    r.settle();
+    assert!(r.rt.state.status.contains("wired already"), "{}", r.rt.state.status);
+    assert_eq!(r.fe.count("patcher.set_wiring"), sent);
+    // A cycle is the engine's to refuse, in its words; the wiring stays.
+    keyon(&mut r, "canvas-node-3", Key::Text("c".into()), Mods::default());
+    keyon(&mut r, "canvas-node-1", Key::Enter, Mods::default());
+    assert!(r.rt.state.status.contains("the wiring has a cycle"), "{}", r.rt.state.status);
+    assert_eq!(wires(&r, &c).len(), 5);
+    // A cable's handle: selected by a press and disconnected with the button; another with Delete.
+    let i = wires(&r, &c).iter().position(|e| *e == w("input", "effect:1")).unwrap();
+    press(&mut r, &format!("canvas-cable-{i}"));
+    press(&mut r, "canvas-sel-disconnect");
+    assert!(!wires(&r, &c).contains(&w("input", "effect:1")));
+    let i = wires(&r, &c).iter().position(|e| *e == w("effect:0", "effect:2")).unwrap();
+    keyon(&mut r, &format!("canvas-cable-{i}"), Key::Delete, Mods::default());
+    assert_eq!(wires(&r, &c).len(), 3);
+    // The output: O on a node, and the selection's button; the engine refuses an output the input
+    // cannot reach.
+    keyon(&mut r, "canvas-node-2", Key::Text("o".into()), Mods::default());
+    assert_eq!(get(&r, "patcher.get_state", json!({"target": c}))["effective_wiring"]["output"], "effect:1");
+    press(&mut r, "canvas-node-3");
+    press(&mut r, "canvas-sel-output");
+    assert_eq!(get(&r, "patcher.get_state", json!({"target": c}))["effective_wiring"]["output"], "effect:2");
+    let i = wires(&r, &c).iter().position(|e| *e == w("effect:1", "effect:2")).unwrap();
+    keyon(&mut r, &format!("canvas-cable-{i}"), Key::Delete, Mods::default());
+    assert!(r.rt.state.status.contains("cannot reach the output node effect:2"), "{}", r.rt.state.status);
+    assert_eq!(wires(&r, &c).len(), 3, "a refused edit changes nothing");
+    // A wiring is session state in the engine: no undo step, the project not modified by it.
+    assert_eq!((depth(&r), r.fe.project().modified), (d0, saved));
+    // The selection's Move and Remove (the Qt canvas's buttons).
+    let ids: Vec<String> = r.fe.project().chains.get(&c).unwrap().iter().map(|d| d.id.clone()).collect();
+    press(&mut r, "canvas-node-1");
+    press(&mut r, "canvas-sel-right");
+    assert_eq!(r.fe.project().chains.get(&c).unwrap()[1].id, ids[0]);
+    assert_eq!(r.rt.state.desk.rack.node, Some(2), "the selection follows the device");
+    press(&mut r, "canvas-sel-remove");
+    assert_eq!(r.fe.project().chains.get(&c).unwrap().len(), 2);
+    press(&mut r, "canvas-reset");
+    assert_eq!(wires(&r, &c), vec![w("input", "effect:0"), w("effect:0", "effect:1")]);
+    assert!(r.reconcile().is_empty());
+    clean(&r, "chain canvas, editable");
+}
+
 #[test]
 fn device_cards_insert_before_after_move_bypass_fold_and_parallel_chains() {
     let mut r = rig("chain");
