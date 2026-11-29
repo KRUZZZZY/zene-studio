@@ -10,19 +10,19 @@
    "blocked": 3
   },
   "command": {
-   "equivalent": 551,
-   "deferred": 379,
+   "equivalent": 552,
+   "deferred": 378,
    "blocked": 18
   },
   "qt_workflow": {
-   "equivalent": 74,
-   "deferred": 69,
-   "blocked": 19
+   "equivalent": 86,
+   "deferred": 55,
+   "blocked": 21
   },
   "advertised": {
-   "equivalent": 27,
-   "deferred": 28,
-   "blocked": 5
+   "equivalent": 32,
+   "deferred": 22,
+   "blocked": 6
   },
   "platform": {
    "equivalent": 0,
@@ -996,8 +996,8 @@
    "id": "transport",
    "status": "deferred",
    "counts": {
-    "equivalent": 22,
-    "deferred": 6,
+    "equivalent": 23,
+    "deferred": 5,
     "blocked": 0
    },
    "evidence": [
@@ -8149,7 +8149,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:138",
-    "rune/app/src/proj_ui.rs:280",
+    "rune/app/src/proj_ui.rs:283",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8642,7 +8642,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_run.rs:133",
-    "rune/app/src/proj_ui.rs:330",
+    "rune/app/src/proj_ui.rs:333",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -8728,7 +8728,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:146",
-    "rune/app/src/proj_ui.rs:328",
+    "rune/app/src/proj_ui.rs:331",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked",
@@ -9376,7 +9376,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_record.rs:326",
+    "rune/app/src/w10.rs:158",
+    "rune/app/src/w10_ui.rs:279",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
     "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
     "test:real_engine_record_options_and_captures_w7",
@@ -9847,7 +9848,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:142",
-    "rune/app/src/proj_ui.rs:272",
+    "rune/app/src/proj_ui.rs:275",
     "test:real_engine_files_and_projects_complete",
     "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
    ],
@@ -9862,7 +9863,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/proj_ui.rs:140",
-    "rune/app/src/proj_ui.rs:252",
+    "rune/app/src/proj_ui.rs:255",
     "test:real_engine_files_and_projects_complete",
     "test:versions_save_a_new_version_compare_and_restore_revisions_and_switch_alternatives"
    ],
@@ -11458,7 +11459,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/surface.rs:48",
-    "rune/link/src/export.rs:267",
+    "rune/app/src/w10.rs:161",
     "test:real_engine_render_export_workflow",
     "test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file"
    ],
@@ -11894,6 +11895,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:437",
+    "rune/app/src/w10_ui.rs:183",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11911,8 +11913,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/mod.rs:81",
-    "rune/link/src/store/model.rs:278",
+    "rune/app/src/w10.rs:165",
+    "rune/app/src/w10_ui.rs:44",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11967,7 +11969,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:423",
-    "rune/link/src/store/change.rs:158",
+    "rune/app/src/w10_ui.rs:159",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11985,8 +11987,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w10_ui.rs:182",
     "rune/link/src/store/change.rs:143",
-    "rune/link/src/store/change.rs:297",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12180,7 +12182,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/surface_model.rs:101",
-    "rune/link/src/store/change.rs:144",
+    "rune/app/src/w10_ui.rs:156",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12245,6 +12247,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w10_ui.rs:157",
     "rune/link/src/store/change.rs:145",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -12282,6 +12285,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:441",
+    "rune/app/src/w10_ui.rs:158",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12434,6 +12438,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:442",
+    "rune/app/src/w10_ui.rs:188",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -12514,7 +12519,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:340",
+    "rune/app/src/main.rs:348",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -12891,10 +12896,17 @@
    "id": "transport.time_format",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w10.rs:158",
+    "rune/app/src/w10.rs:187",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -13625,7 +13637,7 @@
    "id": "window.large_clock",
    "group": "window",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
@@ -13938,7 +13950,7 @@
    "id": "window.tuner",
    "group": "window",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
@@ -14137,9 +14149,13 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "note": "Built: File > Start Hub... (Ctrl+Shift+N) opens the Project panel's Start view: new empty project, the engine's document types, templates, recent projects, Open, and Learn's command palette (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete). Not built: Learn's keyboard-shortcuts page (W6's area) and the online manual (app.online_help answers `requires` a display in serve mode)",
-   "owner_accepted": false
+   "status": "equivalent",
+   "note": "W5's Start view (new, document types, templates, recent, the palette) and W10's Learn column: Keyboard shortcuts (W6's page) and the quick start guides of the manual. The online manual (app.online_help) needs the Qt window; Help > Online Help opens the product page (W6)",
+   "evidence": [
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_hubs_learn_column_opens_the_shortcuts_page_and_the_quick_start"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -14587,9 +14603,12 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Rune's View menu shows and hides its own panels (browser, inspector, dock tabs); deferred: no Arrange/Mix/Edit view switch and no floating panels"
+   "status": "equivalent",
+   "note": "W10: View > Arrange / Mix / Edit View (Ctrl+1/2/3: Rune's key map cannot bind Alt, the Qt chords): each view keeps its dock tab, Mix and Edit give the centre to the mixer or the piano roll, unpinned side panels give way (Pin Browser / Pin Inspector); Float or Dock Panel (Ctrl+Shift+O) floats the dock's open panel in a layer over the window (moved by its title bar, Dock puts it back). The engine's window.* commands answer requires in serve mode: these are Rune's own",
+   "evidence": [
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again",
+    "test:every_modal_fits_the_minimum_window_at_every_size"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -14600,9 +14619,9 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Rune's dock has Mixer, Piano Roll, Record, Commands, Tasks, History, Workflows and CPU; deferred: Clip Launcher, Devices, Automation and Pattern Editor panels are other lanes' (W2-W4)"
+   "status": "blocked",
+   "note": "the dock has the Clip Launcher (W4), Devices (W3), the automation lanes and editor (W2/W8, Arrangement panel), Mixer, Piano Roll, the browser and inspector; only the Pattern Editor is missing",
+   "blocked_by": "the Pattern Editor needs the pattern container's tracks, which no command reaches (track.list stops at the song container; clip.list on a pattern track answers no clips; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "qt_workflow",
@@ -14613,9 +14632,9 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "deferred: Rune has no floating tool windows"
+   "status": "blocked",
+   "note": "deferred: Rune has no floating tool windows",
+   "blocked_by": "Project Notes has no engine command (no read or write of the project's notes; reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out)). Built: any dock panel floats in an in-window layer with attach (Float or Dock Panel), pins and Keep on Top for the window (test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again): Controller Rack (Devices > Control), Scales and Keymaps (Harmony), the piano roll and Perform Mode (Launcher) float that way. Rune can open secondary OS windows (App::window), but each has its own state and runtime and the panels are views of the one App state, so a panel in a second OS window was not built"
   },
   {
    "kind": "qt_workflow",
@@ -14655,9 +14674,13 @@
    "groups": [
     "settings"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the engine's keys (ui/smoothscroll, ui/printnotelabels) are set from Preferences > Settings (W6), but Rune's own editors do not read them: no Rune view toggles smooth scrolling or note labels"
+   "status": "equivalent",
+   "note": "W10: View > Smooth Scroll and Note Labels in the Piano Roll write the engine's ui/smoothscroll and ui/printnotelabels (settings.set, read back with settings.get); the arranger follows the play head continuously while smooth scroll is on (paging otherwise) and the roll writes note names only while note labels are on",
+   "evidence": [
+    "test:time_format_ui_keys_and_record_time_left_are_the_engines",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10",
+    "test:the_tool_menu_the_clock_and_the_note_labels_toggle"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -14791,7 +14814,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W10: Navigate > Tool Menu at Pointer lists the arranger's tools (Select, Draw, Knife, Range, Audition, Zoom, Smart; test:the_tool_menu_the_clock_and_the_note_labels_toggle); not done: the note editor's tools (Rune's piano roll has no tool modes), and the menu opens at a fixed place, not at the pointer"
   },
   {
    "kind": "qt_workflow",
@@ -14909,9 +14932,13 @@
     "mixer",
     "tuner"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): track.*, mixer.cpu_load (built: CPU Diagnostics), window.large_clock and tuner.* need the engine's window or a dedicated view; Undo History is built (edit-undo-history); deferred until a dedicated Rune UI matches the Qt app's"
+   "status": "equivalent",
+   "note": "W10: Window > Track Manager (track.overview: name, type, channel, CPU share, mute, solo, visibility; Mute, Solo, Hide/Show, Remove (Undo brings it back), Rename, Move up/down, Show All, Channel Load); Large Clock (bar.beat.tick and min:sec, the engine's time format); Tuner (the Harmony panel's tuner, W4); CPU Diagnostics; Undo History. A track's colour and icon are set from the Track menu / Arrangement panel for the selected track, not from the manager's rows",
+   "evidence": [
+    "test:the_track_manager_lists_every_track_and_its_row_actions_are_the_engines",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10",
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -14942,7 +14969,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "built (W6): saved layouts (save/apply/remove, one kept per project file) in Rune's settings file, full screen, F6 between regions (layouts_full_screen_announcements_and_links); not built: the crosshair and keep-on-top (the engine's window.* answer requires in serve mode)"
+   "note": "built: layouts (W6), F6 between regions, Keep on Top (Window > Keep on Top, asked of Rune's window; winit cannot on Wayland); not built: the crosshair cursor (the engine's view.crosshair has no read: each call without an argument toggles and journals, reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "qt_workflow",
@@ -14986,9 +15013,13 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Help > Ask searches the manual and the commands (app.ask, offline) and a command answer opens its form; the command reference is Window > Engine Commands. Not built: What's This? and Help for This (no per-control help mode), the manual's sections browsable (app.help requires a display)"
+   "status": "equivalent",
+   "note": "W10: What's This? (Shift+F1: the next click describes the control and presses nothing), Help for This (F1: the focused control's name, what it does, the command it runs, its shortcut, above the manual at its section), Manual and Command Reference in the Help menu",
+   "evidence": [
+    "test:f1_and_whats_this_describe_a_control_and_open_its_manual_section",
+    "test:the_manual_is_browsable_by_section_found_in_and_follows_its_links",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -15169,7 +15200,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): the tool windows' commands (controller rack, notes, scales, tempo map, live code, modulators, clock, tuner, video, collaboration); deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "not built as a Tools button; its windows: Undo History, Large Clock, Tuner, Modulators (Devices > Control), Tempo Map (Arrangement panel), Scales and Keymaps (Harmony), Video (Audio panel) are reachable from menus; Live Code, Progression and Collaboration have no dedicated Rune panel; Project Notes has no engine command (reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "qt_workflow",
@@ -15182,9 +15213,11 @@
     "render",
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Rune's File menu and transport bar have New, Open (typed path; the recent list is blocked: file-open-recent), Save, Render / Export and the metronome; deferred: no header button row"
+   "status": "equivalent",
+   "note": "W10: the transport bar's New, Open (the Open question lists the engine's recent projects), Save and Export buttons; the metronome toggle (Q050-508)",
+   "evidence": [
+    "test:the_header_buttons_open_the_files_questions_and_the_render"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -15195,9 +15228,13 @@
    "groups": [
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "position, clock and tempo readouts are built (test:real_engine_transport_loop_meters_and_offline_render); remaining time is not; tempo is whole BPM only (engine)"
+   "status": "equivalent",
+   "note": "position (in the engine's time format: bars|beats, ticks or min:sec, View > Show ..., transport.time_format, one undo step), time, tempo (whole BPM: the Qt tempo is an integer model too) and W10's record time left (record.remaining, 'Nm' / 'Hh Mm' / '-', reread on events)",
+   "evidence": [
+    "test:time_format_ui_keys_and_record_time_left_are_the_engines",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10",
+    "test:real_engine_transport_loop_meters_and_offline_render"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -15262,7 +15299,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only Integration: takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are built by W7 (test:real_engine_audio_tools_w7); record is Q050-514's."
+   "note": "automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only Integration: takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are built by W7 (test:real_engine_audio_tools_w7); record is Q050-514's. W10: not changed this wave."
   },
   {
    "kind": "qt_workflow",
@@ -15289,7 +15326,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form"
+   "note": "folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form W10: not changed this wave."
   },
   {
    "kind": "qt_workflow",
@@ -15971,7 +16008,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "not built this wave: Rune's browser is the engine library's (Q050-509: roots, kinds, tags, search, preview, add); the classic tree's per-root tabs, favourites, hidden content, reveal in file manager and the Send to... menu are not"
   },
   {
    "kind": "qt_workflow",
@@ -15984,7 +16021,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "not built this wave: instruments are listed and added from Rune's browser (plugin.list, track.add); the favourites/folders tree (plugin.organise) and its context menu are not"
   },
   {
    "kind": "qt_workflow",
@@ -16093,9 +16130,13 @@
     "project",
     "window"
    ],
-   "status": "deferred",
-   "note": "As file-start-hub: new, document types, templates, recent and the palette are built (test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects, test:real_engine_files_and_projects_complete); Learn's shortcuts page and online manual are not",
-   "owner_accepted": false
+   "status": "equivalent",
+   "note": "W5's Start view (new, document types, templates, recent, the palette) and W10's Learn column: Keyboard shortcuts (W6's page) and the quick start guides of the manual. The online manual (app.online_help) needs the Qt window; Help > Online Help opens the product page (W6)",
+   "evidence": [
+    "test:the_start_view_makes_new_documents_and_templates_and_reopens_recent_projects",
+    "test:real_engine_files_and_projects_complete",
+    "test:the_start_hubs_learn_column_opens_the_shortcuts_page_and_the_quick_start"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16106,9 +16147,14 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (W6): Help > Ask (manual and commands search, app.ask) and the command reference (Window > Engine Commands); not built: the manual browsable by section (app.help requires a display)"
+   "status": "equivalent",
+   "note": "W10: Help > Manual opens the product manual (data/manual/index.html, compiled into Rune: app.help needs the Qt window) in the dock's Manual tab: sections and guides as a list, a find field (Enter next, Shift+Enter previous, wrapping, misses said), links between sections and to anchors, every command the text names opens its form from the engine's catalogue; Help > Command Reference is the Commands panel (every command, its description and arguments)",
+   "evidence": [
+    "test:the_manual_is_browsable_by_section_found_in_and_follows_its_links",
+    "test:the_shipped_manual_reads_into_its_sections_guides_links_and_commands",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10",
+    "rune/app/src/w10_ui.rs:91"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16132,9 +16178,11 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W10: F1 describes the control with the keyboard focus (menu items name their action; transport, mixer, arrangement, roll and browser controls from Rune's table) and opens the manual at its section, as the Qt context box does; a control with no recorded description says so",
+   "evidence": [
+    "test:f1_and_whats_this_describe_a_control_and_open_its_manual_section"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16376,9 +16424,13 @@
    "groups": [
     "control"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built (rune/app/src/shell_ui.rs:223, test:the_undo_history_lists_the_record_and_undoes_to_a_row, test:real_engine_generic_edits_tasks_history_and_workflows): the engine's counts and bounds, Undo and Redo, the command record newest first ((xN, one step), cannot be undone, its mechanism as the row's help), Undo to Here, the steps-kept and merge-window limits. Not built: the memory (MB) limit and the saved-history settings (project.set_undo_history, settings.set; reachable through the generic form). Undo to Here counts one journal step per record row (the Qt panel's own fallback): control.undo_depth reports no step serial (engine gap, W1 report)"
+   "status": "equivalent",
+   "note": "W1's panel plus W10's memory limit in MB (control.set_undo_depth {bytes}) and Save with project (project.set_undo_history default/on/off, settings undohistory/persist, steps, capmb, the saved state from project.undo_history). Undo to Here counts one journal step per record row (engine gap, W1)",
+   "evidence": [
+    "test:the_undo_history_lists_the_record_and_undoes_to_a_row",
+    "test:the_undo_history_sets_its_memory_limit_and_saving_with_the_project",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16479,7 +16531,7 @@
    "groups": [],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "reachable through the generic command form (Window > Engine Commands): window.item_list answers requires in serve mode; the lists' own commands (note.*, clip.controllers_*, comp.*, automation.*) are other lanes'; deferred until a dedicated Rune UI matches the Qt app's"
+   "note": "not built (window.item_list belongs to the Qt window; the lists' edits are other panels' commands)"
   },
   {
    "kind": "qt_workflow",
@@ -16490,9 +16542,13 @@
    "groups": [
     "task"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "built: Window > Background Tasks, the engine's task.list with state, progress and Cancel, Clear finished, app.tasks' other work with Cancel (test:the_tasks_panel_shows_and_cancels_the_engines_jobs, test:real_engine_generic_edits_tasks_history_and_workflows, rune/app/src/shell_ui.rs:189). Not built: the status bar's TASKS n button and the spoken state changes (Rune reads tasks only while the panel shows, so idle sends nothing). W6: the status bar now has REC and workflow-recording indicators (the_status_bar_shows_a_take_and_a_workflow_being_recorded); a live task count needs either a task event (the engine has none) or polling while idle, which Rune does not do"
+   "status": "equivalent",
+   "note": "W10: the status bar's TASKS / TASKS n button (opens Background Tasks) and each task's end spoken once ('<title>: done/failed/cancelled', failed as an error). The engine sends no task event: task.list is read once, again on project events and answered acts, and polled each second only while a task runs, so a task another client starts with no project event shows at the next event",
+   "evidence": [
+    "test:the_task_indicator_counts_running_jobs_and_says_how_they_ended",
+    "test:real_engine_shell_manual_formats_keys_track_manager_undo_and_tasks_w10",
+    "test:the_tasks_panel_shows_and_cancels_the_engines_jobs"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -16551,9 +16607,9 @@
     "note",
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "piano roll and arrangement are built in part; the Beat/Bassline editor is not"
+   "status": "blocked",
+   "note": "piano roll and arrangement are built; shell navigation to them is the views and dock tabs (W10)",
+   "blocked_by": "the Beat/Bassline editor needs the pattern container's tracks (engine gap, reproduction ~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py (output gaps.out))"
   },
   {
    "kind": "advertised",
@@ -17056,9 +17112,11 @@
    "groups": [
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "the Qt app no longer has the Focus Desk: commit abfbb15f3d replaced it (and the MDI workspace) with the single-window shell's Arrange/Mix/Edit views, pins and floating panels; Rune matches that shell (View > Arrange/Mix/Edit, Ctrl+1/2/3, pins, Float or Dock Panel)",
+   "evidence": [
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again"
+   ]
   },
   {
    "kind": "advertised",
@@ -17284,9 +17342,14 @@
     "window",
     "shortcuts"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "command palette and accessibility checks are built (a11y_tests.rs); shortcuts page, start hub and undo history panel are not"
+   "status": "equivalent",
+   "note": "command palette and accessibility checks (a11y_tests.rs), the shortcuts page (W6), the start hub (W5 + W10's Learn), the undo history (W1 + W10); the Focus Desk is rn040-focus-desk",
+   "evidence": [
+    "test:the_three_views_keep_their_panels_and_a_panel_floats_and_docks_again",
+    "test:the_start_hubs_learn_column_opens_the_shortcuts_page_and_the_quick_start",
+    "test:the_undo_history_lists_the_record_and_undoes_to_a_row",
+    "test:the_undo_history_sets_its_memory_limit_and_saving_with_the_project"
+   ]
   },
   {
    "kind": "advertised",
@@ -17343,9 +17406,12 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W10: the six quick start guides (Help > Quick Start Guides, the Start hub's Learn column), numbered steps, their reference links and command forms",
+   "evidence": [
+    "test:the_manual_is_browsable_by_section_found_in_and_follows_its_links",
+    "test:the_shipped_manual_reads_into_its_sections_guides_links_and_commands"
+   ]
   },
   {
    "kind": "advertised",
@@ -17355,9 +17421,12 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W10: all thirteen sections of the shipped manual, browsable and searchable",
+   "evidence": [
+    "test:the_manual_is_browsable_by_section_found_in_and_follows_its_links",
+    "test:the_shipped_manual_reads_into_its_sections_guides_links_and_commands"
+   ]
   },
   {
    "kind": "advertised",
@@ -17367,9 +17436,11 @@
    "groups": [
     "app"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "W10: Help > Report an Accessibility Blocker opens the manual's Access section; its blocker form link opens in the system browser (tests only record it: nothing leaves the machine)",
+   "evidence": [
+    "test:the_manual_is_browsable_by_section_found_in_and_follows_its_links"
+   ]
   },
   {
    "kind": "platform",

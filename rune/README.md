@@ -1555,6 +1555,61 @@ engine, Dummy device) of the saved fixtures are in the W8 evidence folder `snap/
 
 **Terra human-use review (W8): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
+## The shell: manual, help, views, clock, track manager (wave 3, W10)
+
+`app/src/w10.rs` (state, commands, reads, script lines `w10.*`), `w10_ui.rs` (views and layers), `manual.rs`
+(the manual reader); fake engine additions in `link/src/fake/prefs.rs` (`transport.time_format`) and
+`surface.rs` (`control.set_undo_depth {bytes}`); tests `app/src/w10_tests.rs` (4 on the demo app, every
+platform; 6 against the fake engine), the 2 parser tests in `manual.rs`, `app/src/real_w10_tests.rs` (1 real-engine walk).
+
+- **Manual** (Help > Manual, Quick Start Guides, Report an Accessibility Blocker; dock tab Manual): the
+  product's `data/manual/index.html`, compiled in (`app.help` needs a display and the Qt window: serve mode
+  answers `requires`), read into its sections, guides, paragraphs and list items; a find field (Enter next,
+  Shift+Enter previous, wrapping); links go to sections and anchors, outside links open in the system browser
+  (tests only record them); each command the text names opens its form. Help > Command Reference is the
+  Commands panel.
+- **Context help**: F1 (Help for This) describes the focused control (name, what it does, the command it runs,
+  its shortcut) above the manual at its section; Shift+F1 (What's This?) makes the next click describe the
+  control under it without pressing it (Escape leaves). Menu items name their actions; other controls come
+  from a table (`w10::CONTROLS`); a control with nothing recorded says so.
+- **Views** (View > Arrange / Mix / Edit View, Ctrl+1/2/3; the Qt chords are Alt+1/2/3, which Rune's key map
+  cannot bind): each view keeps its dock tab; Mix and Edit give the centre to the mixer or the piano roll and
+  the side panels give way unless pinned (View > Pin Browser / Pin Inspector). **Float or Dock Panel**
+  (Ctrl+Shift+O) floats the dock's open panel in a layer over the window, moved by its title bar, Dock puts it
+  back. Rune can open secondary OS windows, but each has its own state and runtime while the panels are views
+  of the one App state, so floating panels are in-window. **Keep on Top** is asked of Rune's window
+  (`WindowHandle::set_always_on_top`; winit cannot on Wayland).
+- **Window > Track Manager** (`track.overview`, row Mute / Solo / Hide / Remove, Rename, Move, Show All,
+  Channel Load), **Large Clock**, **Tuner** (Harmony); **Navigate > Tool Menu at Pointer** (the arranger's tools).
+- **The engine's preferences honoured**: View > Smooth Scroll (`ui/smoothscroll`: the arranger follows the
+  play head continuously) and Note Labels (`ui/printnotelabels`: note names on the roll's notes), written with
+  `settings.set` and followed from `settings.get`; View > Show Bars|Beats / Ticks / Time (`transport.time_format`,
+  one undo step) sets the position readouts.
+- **Header and status**: New, Open, Save and Export buttons; the record time left (`record.remaining`); the
+  TASKS indicator (opens Background Tasks; a task's end is said once). The engine sends no task event:
+  `task.list` is read once, again on project events and answered acts, and polled each second only while a
+  task runs (`zene_desk::TASK_POLL`); idle, nothing is polled.
+- **Undo history** gains the memory limit (MB) and Save with project (`project.set_undo_history`, the
+  `undohistory/*` settings, the saved state from `project.undo_history`). The Start hub's Learn column gains
+  Keyboard shortcuts and the quick start guides.
+
+Reads go through the desk link (one read/act mechanism; `w10::wants`, merged in `poll`); W10's plain reads do
+not make it read the catalogue (`w10::PLAIN`). Engine gaps (`~/.cache/zene-tmp/rune-w10/probe/repro_gaps.py`,
+output `gaps.out`, on `0.4.0-alpha.8831`): the pattern container's tracks are unreachable (Pattern Editor and
+Beat/Bassline editor blocked); no command reads or writes project notes; `app.help` needs the Qt window;
+`view.crosshair` has no read (a call without an argument toggles and journals), so the crosshair was not built.
+Fractional tempo stays refused by the engine (`bpm: expected integer`); the Qt header's tempo is an integer too.
+Not built: the classic file browser's tree and the plug-in browser's favourites/folders, the Tools button, item
+lists, the crosshair, the note editor's tools in the tool menu, the remaining track-menu items. See the inventory.
+
+Measured on the real engine (`real_w10_tests.rs`, `0.4.0-alpha.8831`, Dummy device; evidence
+`$ZENE_ENGINE_EVIDENCE/real-w10/`): the manual's `track.add` opened its form; the time format was one undo step
+and the readout equalled the engine's `position_ticks`; both ui keys read back; the track manager's overview
+equalled the engine's, a mute was one step; `control.undo_depth` reported the 32 MB cap; the saved-history
+setting, the task count and the record folder equalled a second connection's reads.
+
+**Terra human-use review (W10): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
