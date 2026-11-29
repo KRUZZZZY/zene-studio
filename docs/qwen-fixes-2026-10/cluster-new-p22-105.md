@@ -61,6 +61,8 @@ Both temporary edits were then reversed with `git apply -R logs/probe-current.pa
 
 Probe scaffolding that failed on the way is kept in the log folder rather than hidden: `build-2.log` EXIT=2 (my probe wrote a variable it never read, `-Werror=unused-but-set-variable`) and `probe-2.log` EXIT=1 (that build left the old binary, so the second slot was "Unknown test function"). Both were probe code, not product code, and both were removed.
 
+The gates were run twice: `gates-1.log` on the tree with no changes (`RESULT: PASS`, EXIT=0), and the completion check after this report's commit, `submit-1.log` (`RESULT: PASS - submit`, EXIT=0), which runs `feature_check.py` again. No product file is touched by this commit: `git diff` against HEAD is empty and `git status --short` prints nothing.
+
 ## Why there is no regression test
 
 This is the procedure's not-real branch: no product file changed, so there is no red/green pair to prove - any test on this path passes before and after, and a test that passes without a fix is not regression proof. The verdict rests on the type declarations in section 1, the three-line measurement window in section 2, the runtime probe in section 3, and the history in section 4.
