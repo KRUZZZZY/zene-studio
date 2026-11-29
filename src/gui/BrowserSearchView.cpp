@@ -25,6 +25,7 @@
 #include "BrowserSearchView.h"
 
 #include <algorithm>
+#include <limits>
 
 #include <QAbstractScrollArea>
 #include <QApplication>
@@ -34,12 +35,13 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
@@ -96,12 +98,176 @@ QPushButton* button(QWidget* parent, const QString& text, const char* command)
 	return made;
 }
 
+/*! gui-1129: a row of the search view, which wraps instead of running past the Browser panel's right
+ *  edge. The panel is a side column - 280 px at the shell's default, 220 px at its floor - and the
+ *  filters, the tempo/key facets and the buttons are each wider than that in one line, so a fixed
+ *  horizontal row put everything past the edge where the panel clipped it away. Here a unit (a
+ *  caption with the control it names, or one control) moves to the next row as a whole, and each
+ *  control keeps its own size: nothing is crushed or cut off. The view's QVBoxLayout honours
+ *  height-for-width, so a row that wraps simply gets taller. Wide enough, a row is the one line it was. */
+class BrowserSearchRow : public QLayout
+{
+public:
+	BrowserSearchRow() { setContentsMargins(0, 0, 0, 0); }
+	~BrowserSearchRow() override
+	{
+		while (QLayoutItem* item = takeAt(0)) { delete item; }
+	}
+	BrowserSearchRow(const BrowserSearchRow&) = delete;
+	BrowserSearchRow& operator=(const BrowserSearchRow&) = delete;
+
+	//! @a widgets stay together on one row.
+	void addUnit(const QList<QWidget*>& widgets);
+
+	void addItem(QLayoutItem* item) override
+	{
+		m_items.append(item);
+		m_units.append(1);
+		invalidate();
+	}
+	int count() const override { return static_cast<int>(m_items.size()); }
+	QLayoutItem* itemAt(int index) const override { return m_items.value(index); }
+	QLayoutItem* takeAt(int index) override;
+	Qt::Orientations expandingDirections() const override { return {}; }
+	bool hasHeightForWidth() const override { return true; }
+	int heightForWidth(int width) const override { return arrange(QRect(0, 0, width, 0), false); }
+	QSize sizeHint() const override;
+	QSize minimumSize() const override;
+	void setGeometry(const QRect& rect) override
+	{
+		QLayout::setGeometry(rect);
+		arrange(rect, true);
+	}
+
+private:
+	struct Row { int firstUnit = 0; int width = 0; int height = 0; };
+	//! What a control asks for: its hint, but never less than its own minimum.
+	static QSize itemSize(const QLayoutItem* item) { return item->sizeHint().expandedTo(item->minimumSize()); }
+	int firstItemOf(int unit) const;
+	QSize unitSize(int unit) const;
+	QList<Row> rows(int width) const;
+	int placeUnit(int unit, int x, int y, int rowHeight) const;
+	int arrange(const QRect& rect, bool apply) const;
+
+	QList<QLayoutItem*> m_items;
+	QList<int> m_units;  //!< how many items each unit holds, in order
+};
+
+void BrowserSearchRow::addUnit(const QList<QWidget*>& widgets)
+{
+	for (QWidget* widget : widgets)
+	{
+		// Native buttons and combo boxes may fix their vertical size policy; let them fill their
+		// row's height instead of pinning a pixel height that breaks at another DPI.
+		QSizePolicy policy = widget->sizePolicy();
+		policy.setVerticalPolicy(QSizePolicy::Minimum);
+		widget->setSizePolicy(policy);
+		m_items.append(new QWidgetItem(widget));
+	}
+	m_units.append(static_cast<int>(widgets.size()));
+	invalidate();
+}
+
+QLayoutItem* BrowserSearchRow::takeAt(int index)
+{
+	if (index < 0 || index >= m_items.size()) { return nullptr; }
+	int first = 0;
+	for (int unit = 0; unit < m_units.size(); first += m_units.at(unit++))
+	{
+		if (index >= first + m_units.at(unit)) { continue; }
+		if (--m_units[unit] == 0) { m_units.removeAt(unit); }
+		break;
+	}
+	invalidate();
+	return m_items.takeAt(index);
+}
+
+int BrowserSearchRow::firstItemOf(int unit) const
+{
+	int first = 0;
+	for (int i = 0; i < unit && i < m_units.size(); ++i) { first += m_units.at(i); }
+	return first;
+}
+
+QSize BrowserSearchRow::unitSize(int unit) const
+{
+	QSize size(0, 0);  // not QSize(), whose -1 width would come off every unit
+	for (int i = firstItemOf(unit); i < firstItemOf(unit + 1); ++i)
+	{
+		if (m_items.at(i)->isEmpty()) { continue; }
+		const QSize item = itemSize(m_items.at(i));
+		size = QSize(size.width() + (size.width() > 0 ? spacing() : 0) + item.width(),
+			std::max(size.height(), item.height()));
+	}
+	return size;
+}
+
+QList<BrowserSearchRow::Row> BrowserSearchRow::rows(int width) const
+{
+	QList<Row> laid{Row{}};
+	for (int unit = 0; unit < m_units.size(); ++unit)
+	{
+		const QSize size = unitSize(unit);
+		if (size.width() <= 0) { continue; }  // every widget in it is hidden
+		if (laid.constLast().width > 0 && laid.constLast().width + spacing() + size.width() > width) { laid.append(Row{unit, 0, 0}); }
+		Row& row = laid.last();
+		row.width += (row.width > 0 ? spacing() : 0) + size.width();
+		row.height = std::max(row.height, size.height());
+	}
+	return laid;
+}
+
+int BrowserSearchRow::placeUnit(int unit, int x, int y, int rowHeight) const
+{
+	for (int i = firstItemOf(unit); i < firstItemOf(unit + 1); ++i)
+	{
+		if (m_items.at(i)->isEmpty()) { continue; }
+		const QSize size = itemSize(m_items.at(i));
+		// The whole row's height: their top edges stay aligned even when the platform gives
+		// labels and buttons slightly different size hints.
+		m_items.at(i)->setGeometry(QRect(x, y, size.width(), rowHeight));
+		x += size.width() + spacing();
+	}
+	return x;
+}
+
+int BrowserSearchRow::arrange(const QRect& rect, bool apply) const
+{
+	const QMargins margins = contentsMargins();
+	const QRect area = rect.marginsRemoved(margins);
+	const QList<Row> laid = rows(area.width());
+	int y = area.y();
+	for (int r = 0; r < laid.size(); ++r)
+	{
+		const int end = r + 1 < laid.size() ? laid.at(r + 1).firstUnit : static_cast<int>(m_units.size());
+		int x = area.x();
+		for (int unit = laid.at(r).firstUnit; apply && unit < end; ++unit) { x = placeUnit(unit, x, y, laid.at(r).height); }
+		y += laid.at(r).height + (r + 1 < laid.size() ? spacing() : 0);
+	}
+	return y - area.y() + margins.top() + margins.bottom();
+}
+
+QSize BrowserSearchRow::sizeHint() const
+{
+	const Row row = rows(std::numeric_limits<int>::max() / 2).constFirst();
+	const QMargins m = contentsMargins();
+	return {row.width + m.left() + m.right(), row.height + m.top() + m.bottom()};
+}
+
+QSize BrowserSearchRow::minimumSize() const
+{
+	QSize widest(0, 0);
+	for (int unit = 0; unit < m_units.size(); ++unit) { widest = widest.expandedTo(unitSize(unit)); }
+	const QMargins m = contentsMargins();
+	return {widest.width() + m.left() + m.right(), widest.height() + m.top() + m.bottom()};
+}
+
 } // namespace
 
 BrowserSearchView::BrowserSearchView(QWidget* parent) :
 	SideBarWidget(tr("Search"), embed::getIconPixmap("zoom"), parent)
 {
-	auto* top = new QHBoxLayout;
+	auto* top = new BrowserSearchRow;  // gui-1129: the filters' row, which wraps
 	m_search = new QLineEdit(contentParent());
 	m_search->setPlaceholderText(tr("Search: kick OR snare, -loop, tag:drums, kind:audio, \"bass drum\""));
 	m_search->setAccessibleName(tr("Search the library"));
@@ -138,12 +304,17 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 		"title, artist and the sample rate, channels and length (at most %1 files are "
 		"opened per search)").arg(BrowserMaxProbes));
 	m_probe->setProperty("controlCommand", QStringLiteral("browser.query"));
-	top->addWidget(m_search, 1);
-	top->addWidget(m_kind);
-	top->addWidget(m_root);
-	top->addWidget(m_category);
-	top->addWidget(m_indexed);
-	top->addWidget(m_probe);
+	// gui-1129: the Browser panel is a side column (280 px at the shell's default, 220 px at its
+	// floor), narrower than one row of these controls. In one fixed horizontal row they ran past
+	// its right edge, where it clipped them: the metadata toggle lost its caption and the buttons
+	// their labels. The field takes a line of its own and the filters below it wrap, so every
+	// control keeps its whole size on whichever row the panel's width gives it.
+	addContentWidget(m_search);
+	top->addUnit({m_kind});
+	top->addUnit({m_root});
+	top->addUnit({m_category});
+	top->addUnit({m_indexed});
+	top->addUnit({m_probe});
 	addContentLayout(top);
 
 	buildTempoKeyRow();
@@ -220,10 +391,9 @@ void BrowserSearchView::buildTempoKeyRow()
 	// and on the same measurement the command filters on (the library index's
 	// import detection). 0 is "any" on each tempo side, so both at 0 is no filter
 	// at all - an untouched row restores the broader results, as Any category does.
-	auto* row = new QHBoxLayout;
+	auto* row = new BrowserSearchRow;  // gui-1129: the tempo/key row, which wraps
 	auto* label = new QLabel(tr("Tempo"), contentParent());
 	label->setAccessibleName(tr("Tempo"));
-	row->addWidget(label);
 	m_tempoMin = new QSpinBox(contentParent());
 	m_tempoMin->setAccessibleName(tr("Tempo from"));
 	m_tempoMin->setObjectName(QStringLiteral("browserSearchTempoMin"));
@@ -241,9 +411,6 @@ void BrowserSearchView::buildTempoKeyRow()
 	m_tempoMax->setToolTip(tr("Only the audio files whose measured tempo is at most this"));
 	m_tempoMax->setProperty("controlCommand", QStringLiteral("browser.query"));
 	auto* to = new QLabel(tr("to"), contentParent());
-	row->addWidget(m_tempoMin);
-	row->addWidget(to);
-	row->addWidget(m_tempoMax);
 	m_key = new QComboBox(contentParent());
 	m_key->setAccessibleName(tr("Key"));
 	m_key->setObjectName(QStringLiteral("browserSearchKey"));
@@ -255,14 +422,17 @@ void BrowserSearchView::buildTempoKeyRow()
 		const QString name = browserKeyName(pitchClass);
 		m_key->addItem(name, name);
 	}
-	row->addWidget(m_key);
-	row->addStretch(1);
+	// A caption and the bound it names stay on one row; the key filter wraps on its own so the
+	// panel's 220 px floor still holds each of them whole (gui-1129).
+	row->addUnit({label, m_tempoMin});
+	row->addUnit({to, m_tempoMax});
+	row->addUnit({m_key});
 	addContentLayout(row);
 }
 
 void BrowserSearchView::buildActionRow()
 {
-	auto* actions = new QHBoxLayout;
+	auto* actions = new BrowserSearchRow;  // gui-1129: the action buttons' row, which wraps
 	auto* back = button(contentParent(), tr("Back"), "browser.history_go");  // WF-014
 	auto* forward = button(contentParent(), tr("Forward"), "browser.history_go");
 	auto* save = button(contentParent(), tr("Save as Collection..."), "browser.collection_save");
@@ -277,8 +447,7 @@ void BrowserSearchView::buildActionRow()
 	auto* rescan = button(contentParent(), tr("Rescan Library"), "browser.reindex");
 	auto* gallery = button(contentParent(), tr("Gallery"), "browser.thumbnail");  // WF-018
 	gallery->setCheckable(true);
-	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addWidget(each); }
-	actions->addStretch(1);
+	for (QPushButton* each : {back, forward, save, media, m_unused, m_cleanup, rescan, gallery}) { actions->addUnit({each}); }
 	addContentLayout(actions);
 	connect(back, &QPushButton::clicked, this, [this] { goHistory(-1); });
 	connect(forward, &QPushButton::clicked, this, [this] { goHistory(1); });
