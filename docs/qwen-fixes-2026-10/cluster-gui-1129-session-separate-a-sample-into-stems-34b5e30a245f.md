@@ -50,7 +50,8 @@ first-use fetch to run. A job could not have started in that state on any build.
      `available:false`, `fetch_on_first_use:true`, backend `onnxruntime-cpp 1.28.0`,
      error "Model file not found: .../htdemucs-fp16.onnx (the in-process ONNX Runtime backend was
      compiled in; set LMMS_STEM_MODEL or drop the model into the model directory)".
-     With that state `ensureBackendReady` asks the download question and starts a job on Yes.
+     With that state `ensureBackendReady` takes the ask branch (`:191-207`) and starts a job on
+     Yes (read from the code; the menu was not driven in this session).
    - model absent, `LMMS_STEM_OFFLINE=1` (the harness default): the same error text with
      `fetch_on_first_use:false` - which is the sweep's "not ready ... model-directory remedy"
      message and the path that returns at `:214`.
@@ -93,7 +94,8 @@ EXIT=0
         (claim-only closure) / gates               RESULT: PASS - submit
 ```
 
-The probe output quoted above is `probe-stem-state-2.log` verbatim. `zene` was not rebuilt: nothing
+The probe output summarised above is condensed from `probe-stem-state-2.log`, whose fields and
+messages are quoted exactly. `zene` was not rebuilt: nothing
 in `src/`, `include/` or `tests/` changed in this session (`git status` clean before the report
 commit).
 
@@ -110,7 +112,8 @@ commit).
    `tests/control_socket_harness.py:455-475`) and then read one `stem.get_state` reply. The two
    states differ by one environment variable only (`LMMS_STEM_OFFLINE`), and the model store is
    empty in both, so each run is a pure function of that variable - the outputs in
-   `probe-stem-state-2.log` differ in `fetch_on_first_use` alone.
+   `probe-stem-state-2.log` differ in `fetch_on_first_use` and the instance's own temp paths, and
+   in nothing else.
 3. **The fix is at the cause and complete; every caller and sibling checked.** Nothing was changed.
    For completeness, the refusal has exactly two entry points and both follow the same rule: the
    GUI (`src/gui/StemSplitController.cpp:190-214`) and `stem.job_start`
