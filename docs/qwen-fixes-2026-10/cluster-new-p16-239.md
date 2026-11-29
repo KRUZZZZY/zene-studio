@@ -95,3 +95,17 @@ Round 1 was sent back for lacking a screenshot artifact (the fix is under `src/g
 - `feature_check.py` remains BLOCKED by the bunny-guard (round 1, `feature-check.log` EXIT=1); not retried.
 
 Delegation (round 2): Haiku ran the GUI harness and sha256sum.
+
+## Round 3: diagnostic checkpoint (no product or test change)
+
+Round 2's manifest was bounced because the screenshot artifact had `command`/`exit` keys. No code or test changed this round;
+d585773c2b, 16ad4b77b7 and f3868dada5 are kept, and HEAD includes the train merge a5185614c1. Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-239.r3/logs` ($L).
+
+- `cmake --build build --target zene StemSplitBackgroundTest StemSplitMenuTest StemSplitPipelineTest -j4 > $L/build-green.log 2>&1` => EXIT=0
+- `cd build/tests && ctest -R StemSplit --output-on-failure > $L/test-green.log 2>&1` => EXIT=0 ("100% tests passed out of 3": StemSplitPipelineTest, StemSplitMenuTest, StemSplitBackgroundTest)
+- `cd tests && python3 control-shell.py ../build/zene $L/gui > $L/gui-harness.log 2>&1` => EXIT=0 ("PASS: shell control-surface driver (every check held)")
+- `sha256sum $L/gui/shell-arrange.png` => `87cca134adabfe2421b604fe7a6dd0a7f5f9cec44acec4f089361dcfc2f5b831`. I opened it: the arrange view of the running `build/zene` with the default project. "Split to stems" has no control-socket command, so the split itself is driven by the QtTest `aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check.log 2>&1` => EXIT=0, every gate PASS (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length). This supersedes the round-1 "gates BLOCKED" note.
+- The proof manifest artifacts now use only the allowed keys (regression-test: kind, test_file, test, red_command, red_exit, green_command, green_exit; screenshot: kind, path, sha256, note). The regression-test artifact is unchanged from round 2 (red EXIT=8, green EXIT=0).
+
+Delegation (round 3): Haiku ran the green build, ctest, GUI harness and sha256sum; I checked the logs and the PNG and ran feature_check myself.
