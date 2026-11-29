@@ -306,3 +306,120 @@ fn real_engine_take_lanes_and_comping_w7() {
     assert_eq!(s2["lane_count"], 3, "{s2}");
     r.write(json!({"engine": call(&r.second, "control.ping", json!({}))["version"]}));
 }
+
+/// The largest absolute sample over source frames `[from, to)` of a clip, read on `c`.
+fn peak(c: &Connection, clip: &str, from: i64, to: i64) -> f64 {
+    let v = call(c, "sample.peaks", json!({"clip": clip, "buckets": 64, "encoding": "json", "channels": "mix", "start_frame": from, "end_frame": to}));
+    v["values"].as_array().unwrap().iter().filter_map(|x| x.as_f64()).fold(0.0, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn real_engine_sample_editor_and_warp_w7() {
+    let Some(mut r) = start("real_engine_sample_editor_and_warp_w7", false) else { return };
+    let (_t, c) = audio_track(&mut r, "Vox", &[("tone", 0, 384, 0.5), ("pink", 384, 384, 0.3)]);
+    let a = uid(&c[0]);
+    let state = |c: &str| (WKey::ClipState(uid(c)), "clip.get_state", json!({"clip": c}));
+    let warp = |c: &str| (WKey::Warp(uid(c)), "warp.list", json!({"clip": c}));
+    r.run(Command::SelectClip(a, false));
+    r.w7(WCmd::OpenSample);
+    r.until("the source's peaks", |r| r.rt.state.engine.tools().is_some_and(|v| v.got.keys().any(|k| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _)) if *x == a))));
+    r.check("open the sample editor", 0, Some(state(&c[0])));
+    let frames = r.view(WKey::ClipState(a)).unwrap()["frames"].as_i64().unwrap();
+    let shown = r.rt.state.engine.tools().unwrap().got.iter().find(|(k, _)| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _)) if *x == a)).map(|(_, g)| g.value.clone()).unwrap();
+    let shown_max = shown["values"].as_array().unwrap().iter().filter_map(|x| x.as_f64()).fold(0.0, |m: f64, x| m.max(x.abs()));
+    assert!((shown_max - 0.5).abs() < 0.01, "the drawn peaks are the engine's: {shown_max}");
+    // Select the second quarter by dragging on the waveform.
+    let w = r.rt.presented("wave").unwrap().0;
+    r.drag((w[0] + w[2] * 0.25, w[1] + 60.0), (w[2] * 0.25, 0.0));
+    let (s0, s1) = r.rt.state.w7.sel.expect("a selection");
+    r.check("select a range (nothing sent)", 0, None);
+    // Gain -6 dB on it: half the level inside, the rest untouched.
+    r.w7(WCmd::Gain(-6.0));
+    r.click("wave-op-gain");
+    r.check("range gain -6 dB", 1, Some(state(&c[0])));
+    let (inside, outside) = (peak(&r.second, &c[0], s0 + 100, s1 - 100), peak(&r.second, &c[0], 0, s0 - 100));
+    assert!((inside - 0.5 * 10f64.powf(-6.0 / 20.0)).abs() < 0.01 && (outside - 0.5).abs() < 0.01, "inside {inside}, outside {outside}");
+    r.click("wave-op-silence");
+    r.check("silence the range", 1, Some(state(&c[0])));
+    assert!(peak(&r.second, &c[0], s0 + 100, s1 - 100) < 1e-6, "silent inside");
+    r.undo();
+    r.undo();
+    r.check("undo silence and gain", -2, Some(state(&c[0])));
+    assert!((peak(&r.second, &c[0], s0 + 100, s1 - 100) - 0.5).abs() < 0.01, "the level is back");
+    r.click("wave-op-delete");
+    r.check("delete the range", 1, Some(state(&c[0])));
+    assert_eq!(call(&r.second, "clip.get_state", json!({"clip": c[0]}))["frames"].as_i64(), Some(frames - (s1 - s0)));
+    r.undo();
+    r.check("undo the delete", -1, Some(state(&c[0])));
+    r.click("wave-whole-sample-normalize");
+    r.check("normalize", 1, Some(state(&c[0])));
+    let norm = peak(&r.second, &c[0], 0, frames);
+    assert!((norm - 1.0).abs() < 0.01, "normalized to 0 dBFS: {norm}");
+    r.undo();
+    r.check("undo normalize", -1, Some(state(&c[0])));
+    r.click("wave-whole-sample-fade-in");
+    r.check("fade in the whole source", 1, Some(state(&c[0])));
+    assert!(peak(&r.second, &c[0], 0, frames / 100) < 0.05, "the start is near silence after the fade");
+    // Split stereo: two WAV files beside the project (a saved project: the takes folder).
+    let proj = r.ev.join("project");
+    std::fs::create_dir_all(&proj).unwrap();
+    r.run(Command::SaveAsPath(proj.join("w7.mmpz").display().to_string()));
+    r.until("saved", |r| r.rt.state.engine.file_info().is_some_and(|f| f.file.is_some() && f.busy.is_none()));
+    r.d = depth(&r.second);
+    r.click("wave-split-stereo");
+    r.check("split stereo (writes files, no step)", 0, None);
+    let q = r.rt.state.status.clone();
+    let files: Vec<PathBuf> = std::fs::read_dir(proj.join("w7 takes")).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
+    assert_eq!(files.len(), 2, "{q}: {files:?}");
+    for f in &files {
+        let b = std::fs::read(f).unwrap();
+        assert!(b.len() > 44 && &b[..4] == b"RIFF", "{f:?} is a WAV file");
+    }
+    r.click("wave-whole-mono");
+    r.check("to mono", 1, Some(state(&c[0])));
+    r.click("wave-split-stereo");
+    r.check("split a mono source: refused", 0, None);
+    assert!(r.rt.state.status.contains("mono already"), "{}", r.rt.state.status);
+    r.click("wave-whole-sample-crop");
+    r.check("crop to the window: refused (the clip plays its whole source)", 0, None);
+    assert!(r.rt.state.status.contains("nothing to crop"), "{}", r.rt.state.status);
+    // Warp: a double-click pins a frame where it plays; its flag dragged later; Delete removes it.
+    let x = w[0] + w[2] * 0.4;
+    for _ in 0..2 {
+        r.rt.pointer_move(x, w[1] + 60.0);
+        r.rt.pointer_down(x, w[1] + 60.0);
+        r.rt.pointer_up(x, w[1] + 60.0);
+        r.frame();
+    }
+    r.check("add a warp marker by double-click", 1, Some(warp(&c[0])));
+    let m = call(&r.second, "warp.list", json!({"clip": c[0]}))["markers"][0].clone();
+    let frame = m["source_frame"].as_i64().unwrap();
+    let flag = r.rt.presented(&format!("warp-{frame}")).expect("the marker's flag").0;
+    r.drag((flag[0] + 5.0, flag[1] + 6.0), (40.0, 0.0));
+    r.check("drag the marker later", 1, Some(warp(&c[0])));
+    let m2 = call(&r.second, "warp.list", json!({"clip": c[0]}))["markers"][0].clone();
+    assert!(m2["source_frame"] == frame && m2["offset_ticks"].as_i64() > m["offset_ticks"].as_i64(), "{m} -> {m2}");
+    let k = format!("warp-{frame}");
+    r.rt.update(move |_, tx| tx.focus(&k, true));
+    r.frame();
+    r.rt.key(KeyEvent { key: Key::Delete, mods: Mods::default() });
+    r.check("delete the marker", 1, Some(warp(&c[0])));
+    r.click("wave-warp-stretch");
+    r.check("a stretch mode with nothing to stretch: refused", 0, None);
+    assert!(r.rt.state.status.contains("renders linearly"), "{}", r.rt.state.status);
+    r.click("wave-warp-tempo");
+    r.check("tempo mode: the clip's source tempo", 1, Some(warp(&c[0])));
+    assert_eq!(call(&r.second, "warp.list", json!({"clip": c[0]}))["tempo_mode"], "source");
+    r.click("wave-warp-stretch");
+    r.check("next stretch mode", 1, Some(warp(&c[0])));
+    // The pink take: its transients drawn, quantised onto the grid as markers; the spectrogram.
+    r.run(Command::SelectClip(uid(&c[1]), false));
+    r.until("the pink take's transients", |r| r.view(WKey::Transients(uid(&c[1]))).is_some());
+    r.check("open the pink take", 0, Some((WKey::Transients(uid(&c[1])), "clip.transients", json!({"clip": c[1]}))));
+    r.click("wave-warp-quantize");
+    r.check("quantise its transients to the grid", 1, Some(warp(&c[1])));
+    assert!(call(&r.second, "warp.list", json!({"clip": c[1]}))["marker_count"].as_i64() > Some(0));
+    r.click("wave-spectro");
+    r.check("the spectrogram", 0, Some((WKey::Spectro(uid(&c[1])), "sample.spectrogram", json!({"clip": c[1], "rows": crate::w7::SPECTRO_ROWS, "bands": crate::w7::SPECTRO_BANDS}))));
+    r.write(json!({"frames": frames, "selection": [s0, s1], "normalized_peak": norm, "split_files": files}));
+}
