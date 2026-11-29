@@ -82,9 +82,14 @@ is a test script; `fork-sources`/`all-sources` gates pass.
 
 ## Self-check
 
-- Not-real verdict needed? No: reproduced on the unmodified binary and traced to a call stack.
+- Verdict ALREADY-FIXED/FALSE-POSITIVE? Neither; the verdict is FIXED. Not-real verdict needed? No: reproduced on the unmodified binary and traced to a call stack.
 - Test fails without the fix, passes with it: yes (test-5.log EXIT=8, test-4.log / test-6.log EXIT=0).
 - Test uses only code on the base: yes, it drives existing control commands on the built `zene`.
+- Deterministic: the driver has no sleeps or timing; it reads `project.get_state` after the control socket
+  round trip (the posted events run before the reply), the same ordering the user sees. Seam: the control socket.
+- Collateral: no file format or load path touched; renaming a track by typing still renames it and sets
+  modified (the driver's `track.add` check covers the flag; the typing path is unchanged except for the signal name
+  and was not driven by a test, so that is unverified by test). Nothing was added that limits other callers.
 - No new skips (`QSKIP`/xfail): none.
 - Audio thread / undo / commands: untouched; no control command added.
 - Siblings: instrument and sample track name edits both changed; the Inspector name field
