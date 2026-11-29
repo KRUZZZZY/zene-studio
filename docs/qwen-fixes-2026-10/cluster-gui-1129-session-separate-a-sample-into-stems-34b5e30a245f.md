@@ -84,6 +84,13 @@ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/gate
 EXIT=0
   PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace /
         no-tautology / doc-figures / complexity / file-length    RESULT: PASS
+
+# completion check, on the tree that holds this report (log submit-check-2.log)
+python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> \
+    gui-1129-session-separate-a-sample-into-stems-34b5e30a245f > $L/submit-check-2.log 2>&1; echo EXIT=$?
+EXIT=0
+  PASS  commits on the branch / working tree clean / report / tests added or changed
+        (claim-only closure) / gates               RESULT: PASS - submit
 ```
 
 The probe output quoted above is `probe-stem-state-2.log` verbatim. `zene` was not rebuilt: nothing
