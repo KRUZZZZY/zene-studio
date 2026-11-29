@@ -59,6 +59,11 @@ struct CommandCall
 	//! Show the reply on success - for a command whose answer is the point (a detection, an
 	//! analysis), not just its effect: a form keeps it on screen, a direct run floats it.
 	bool showResult = false;
+	/*! Show the command's id at the foot of the form (theme 4: what a script, the socket or MCP
+	 *  would call). Off for a dialog a person opened from a menu entry that already names the
+	 *  command in words - its title says it, and an id is not a name the interface speaks
+	 *  (gui-1129: the launcher's Grid Size...). Every other form keeps its id. */
+	bool showCommandId = true;
 };
 
 /*! The shell selection's ids under the keys commands take them by: `track`, `clip`, `channel`
