@@ -3945,6 +3945,8 @@ tests/automation-docs-agree.py
 # revisions.list's live sources, columns and row actions held against the manual and known
 # limitations by a GUI test (fork-NEW).
 tests/src/gui/RevisionsDocsTest.cpp
+# gui-1129: Revisions list driven through save / mute / save, compare and restore (fork-NEW).
+tests/src/gui/RevisionsWorkflowTest.cpp
 docs/050-features/Q050-438.md
 docs/qwen-fixes-2026-10/cluster-Q050-438.md
 # Q050-231.1 (2026-11): mixer.masking_report - cross-track masking clashes and cut proposals (fork-NEW).
