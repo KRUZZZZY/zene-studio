@@ -2299,6 +2299,14 @@ list(APPEND LMMS_TESTS src/core/JournalBeginGuardTest.cpp)
 # `ctest -N`, and only the high-numbered ones are visible.
 list(APPEND LMMS_TESTS src/core/ControlSessionRecordLandPlaybackTest.cpp)
 
+# cluster gui-1129-session-c-multichannel-surround-device-c-34b5e30a245f: the Inspector's own
+# "Add Insert..." opened the generic plugin.load command form (its help, 'fx-<n>' and "Command ID:
+# plugin.load" on screen) instead of an effect picker. It now opens the DevicePicker the Device
+# panel and the rack use, and loads the chosen dev-<n> into the chain its button stands under.
+# Registered LAST for the same reason as the tests above: the mechanical negative control
+# (qwen/negctl.py) reads the test NAMES out of `ctest -N`, and only the high-numbered ones are visible.
+list(APPEND LMMS_TESTS src/gui/InspectorChannelRoutingTest.cpp)
+
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
 	get_filename_component(LMMS_TEST_NAME ${LMMS_TEST_SRC} NAME_WE)
@@ -3002,6 +3010,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		OR LMMS_TEST_NAME STREQUAL "DevicePanelTest"
 		# The rack's "Add effect" adds one real effect from the device picker.
 		OR LMMS_TEST_NAME STREQUAL "EffectRackAddTest"
+		# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect from the device picker.
+		OR LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest"
 		# The canvas adds one real effect (amplifier) through the device picker's hook.
 		OR LMMS_TEST_NAME STREQUAL "PatcherCanvasTest"
 		# The compatibility probe loads whatever third-party plug-in it is given through the build's hosting modules.
@@ -3153,6 +3163,13 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		set_target_properties(${LMMS_TEST_NAME} PROPERTIES ENABLE_EXPORTS ON)
 		target_compile_definitions(${LMMS_TEST_NAME} PRIVATE
 			LMMS_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/plugins")
+	endif()
+
+	# cluster gui-1129: the Inspector's "Add Insert..." loads one real effect through plugin.load, so this
+	# build's amplifier module has to exist beside the test binary (the module DevicePanelTest's own loads
+	# reach). Guarded: a build configured without that plug-in is a build where the case cannot run.
+	if(LMMS_TEST_NAME STREQUAL "InspectorChannelRoutingTest" AND TARGET amplifier)
+		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
 	# SfzPlayerTest exercises sfizz's state saver directly, including its Abseil dependencies.
@@ -4336,6 +4353,7 @@ set_tests_properties(MixerStripFeaturesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MixerZonesTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MixerPinnedStripsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

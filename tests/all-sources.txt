@@ -3500,6 +3500,7 @@ tests/src/gui/GuiTestApplication.h
 tests/src/gui/HelpAccessTest.cpp
 tests/src/gui/HybridTrackGuiTest.cpp
 tests/src/gui/HybridTrackRoleGuiTest.cpp
+tests/src/gui/InspectorChannelRoutingTest.cpp
 tests/src/gui/InstrumentSetupUiTest.cpp
 tests/src/gui/ItemListButtonsTest.cpp
 tests/src/gui/ItemListPanelTest.cpp
