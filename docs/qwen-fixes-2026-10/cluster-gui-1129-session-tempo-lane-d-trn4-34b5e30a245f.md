@@ -75,15 +75,22 @@ No audio-thread code touched; the new connection's slot is `QWidget::update()` o
 
 ## Self-check
 
-Filled in from `submit_check.py` (see the run below). Items it asks about are answered here with the evidence above:
+`submit_check.py` (log `submit-check-1.log`, `SUBMIT_CHECK_EXIT=0`) asked five questions; each is answered here with its evidence.
 
-- Verdict with evidence: REAL, `src/gui/ArrangerRulerLanes.cpp:139-144` + `src/gui/ArrangerRulerTempo.cpp:69-73` + `src/core/Song.cpp:410`, and the RED run in item 3.
-- Test fails without the fix and passes with it: item 7 (`RUN_WITHOUT_FIX_EXIT=1`, `RUN_WITH_FIX_EXIT=0`), items 3 and 5.
-- No wall-clock timing in the test: `deliverQueuedRepaints` (`tests/src/gui/ArrangerTimelineTest.cpp:172-176`) delivers only `QEvent::UpdateRequest`; the test never sleeps, never spins the event loop and has no `QTRY_*`.
-- Siblings and callers: table above; the one path deliberately left alone (the time signature) is covered by `TimeLineWidget.cpp:112-113` + `ArrangerRulerLanes.cpp:216-220`.
-- No collateral damage: one connection added; no saved data, no project format, no limit and no other behaviour changes.
-- Gates: item 9, `RESULT: PASS`.
-- `submit_check.py`: see the second commit of this branch for the table and this section's update.
+**? The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+`proof-4b.log`, all exit codes read from the log: `git diff -- src/gui/ArrangerRulerLanes.cpp > <logs>/fix.patch` -> `DIFF_EXIT=0`; `git apply -R <logs>/fix.patch` -> `REVERT_EXIT=0`; `cmake --build build --target ArrangerTimelineTest -j4` -> `BUILD_WITHOUT_FIX_EXIT=0`; `./ArrangerTimelineTest aTempoChangeRepaintsTheTempoLane` -> `RUN_WITHOUT_FIX_EXIT=1` with `FAIL!: ... 'painted.count() > 0' returned FALSE`; `git apply <logs>/fix.patch` -> `REAPPLY_EXIT=0`; rebuild -> `BUILD_WITH_FIX_EXIT=0`; the same run -> `RUN_WITH_FIX_EXIT=0` (`PASS: ArrangerTimelineTest::aTempoChangeRepaintsTheTempoLane()`). The same pair also exists as separate logs: `test-red-1.log` (`EXIT=1`) and `test-green-1.log` (`EXIT=0`).
+
+**? The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
+The seam is `deliverQueuedRepaints` (`tests/src/gui/ArrangerTimelineTest.cpp:172-176`): it delivers *only* the `QEvent::UpdateRequest` events queued for the lanes widget and for its window (`QCoreApplication::sendPostedEvents`), so no timer fires and no event-loop turn runs during the measurement; the queued work of the one other asker (the chord lane's 250 ms revision poll, `ArrangerRulerLanes.cpp:145-147` / `:168-173`) is drained before the count is reset. `PaintCounter` (`tests/src/gui/ArrangerTimelineTest.cpp:150-166`) counts the paint events the widget receives. The test (`tests/src/gui/ArrangerTimelineTestParts1.h:258-277`) contains no `QTRY_*`, no `QTest::qWait`, no `sleep` and no timeout: two injected tempo values (120, then 144) go through the real `transport.set_tempo`, and the assertion is that the second one queued a repaint. It failed on the unfixed binary in both runs this session (`test-red-1.log` and `RUN_WITHOUT_FIX_EXIT=1` in `proof-4b.log`).
+
+**? The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.**
+The cause is the missing connection, and the fix adds it where the other view connections live (`ArrangerRulerLanes.cpp:139-144`). Siblings and callers checked: markers (`:139`), zoom/scroll (`:140-141`), chord track poll (`:145-147`, `:168-173`) - unchanged, still the only other repaint askers; the bar ruler's paint forwarding (`:138`, `:210-215`) stays, which is what covers a time-signature change today (`src/gui/editors/TimeLineWidget.cpp:112-113` repaints the ruler on `timeSignatureChanged`, and the filter forwards it); `Song::tempoChanged` has exactly one emitter, `src/core/Song.cpp:410` in `Song::setTempo()` (`:378-411`), so the new slot only ever runs on the control/GUI thread; the lanes widget is created after the engine's `Song` exists (`src/gui/ArrangerOverlays.cpp:274`) and `Song::clearProject()` keeps the `Song` object ("The Song object survives project replacement", `src/core/Song.cpp:1774`), so a project replacement, load or undo does not leave the connection dangling.
+
+**? No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.**
+The change is one `connect` plus a test: no saved field, no project-format byte, no command, no limit, no quota, no validation. Nothing in the load path is touched (`git diff` of the commit: `src/gui/ArrangerRulerLanes.cpp`, the two test files, the registration list and this report). No control command was added, so the `ControlCommandsSnapshot` canary does not move.
+
+**? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.**
+Not applicable: the verdict is FIXED. The evidence for REAL is above (`ArrangerRulerLanes.cpp:139-141` before the change, `ArrangerRulerTempo.cpp:69-73`, `Song.cpp:410`) and the RED run (`RUN_WITHOUT_FIX_EXIT=1`) shows the defect on this branch.
 
 ## Other findings (not fixed here)
 
