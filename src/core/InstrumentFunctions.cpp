@@ -481,7 +481,9 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 	// used for calculating remaining frames for arp-note, we have to add
 	// arp_frames-1, otherwise the first arp-note will not be setup
 	// correctly... -> arp_frames frames silence at the start of every note!
-	int cur_frame = (arpMode != ArpMode::Free ?
+	// cluster new-p10-173: kept in f_cnt_t (64-bit). It was an int, so once a sustained note had
+	// played past INT_MAX frames it went negative and the step index below was wrong.
+	f_cnt_t cur_frame = (arpMode != ArpMode::Free ?
 						firstNote->totalFramesPlayed() :
 						_n->totalFramesPlayed()) + arp_frames - 1;
 	// used for loop
@@ -522,7 +524,7 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 		// process according to arpeggio-direction...
 		if (dir == ArpDirection::Up || dir == ArpDirection::Down)
 		{
-			cur_arp_idx = (cur_frame / arp_frames) % range;
+			cur_arp_idx = static_cast<int>((cur_frame / arp_frames) % static_cast<f_cnt_t>(range));
 		}
 		else if ((dir == ArpDirection::UpAndDown || dir == ArpDirection::DownAndUp) &&
 			range > repeats)
@@ -531,7 +533,8 @@ void InstrumentFunctionArpeggio::processNote( NotePlayHandle * _n )
 			// once down -> makes 2 * range possible notes...
 			// because we don't play the lower and upper notes
 			// twice, we have to subtract 2
-			cur_arp_idx = (cur_frame / arp_frames) % (range * 2 - (2 * repeats));
+			cur_arp_idx = static_cast<int>((cur_frame / arp_frames)
+				% static_cast<f_cnt_t>(range * 2 - (2 * repeats)));
 			// if greater than range, we have to play down...
 			// looks like the code for arp_dir==DOWN... :)
 			if (cur_arp_idx >= range)
