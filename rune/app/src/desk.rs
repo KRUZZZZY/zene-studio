@@ -19,7 +19,9 @@
 use serde_json::{Value, json};
 
 /// The command groups a desk act may address (the panels' commands; not a generic surface).
-pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modulator", "controller", "pdc", "plugin", "track", "midi"];
+pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modulator", "controller", "pdc", "plugin", "track", "midi",
+    // W6: the Preferences window's engine pages go through this one read/act link too.
+    "settings", "audio", "app", "crash", "telemetry", "safestart", "feedback"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).

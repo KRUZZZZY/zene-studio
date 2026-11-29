@@ -293,6 +293,8 @@ pub struct App {
     pub arr: crate::arrange_cmd::ArrangeUi,
     /// Note tools, step grid, harmony and launcher forms and picks (W4).
     pub tools: crate::tools_ui::ToolsUi,
+    /// The Preferences window and Rune's own settings: keys, theme, size, layouts (W6, `prefs.rs`).
+    pub prefs: crate::prefs::Prefs,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -409,6 +411,7 @@ impl App {
             desk: Default::default(),
             arr: Default::default(),
             tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
+            prefs: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

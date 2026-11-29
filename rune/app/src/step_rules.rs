@@ -18,6 +18,8 @@ pub const NO_STEP: &[&str] = &[
     "mixer.listen", "mixer.listen_mode", "plugin.delta", "midi.learn_toggle", "plugin.scan_cancel", "plugin.scan_start",
     // W4
     "note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set",
+    // W6 (measured on 0.4.0-alpha.8823: the undo depth unchanged; crash and safe-start announce an edit)
+    "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
 ];
 
 /// Whether `cmd` makes an engine undo step, given the catalogue's `mutating` flag for it.

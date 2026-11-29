@@ -100,6 +100,9 @@ pub struct FProject {
     pub arr: super::arrange::FArrange,
     /// W4: note properties, scale, key names, lanes, chords, grooves, tuning, the launcher (`tools.rs`).
     pub tools: super::tools::FTools,
+    /// W6: the engine's configuration (`prefs.rs`): journalled, never saved in the project, kept
+    /// across `project.new` and `project.open` as the engine keeps its configuration file.
+    pub prefs: super::prefs::FPrefs,
     next: u64,
     next_ch: u64,
 }
@@ -249,6 +252,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::prefs::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::arrange::read(self, cmd, args) {
             return Some(r);
         }
@@ -312,6 +318,10 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        // W6: preferences are one undo step each but leave `modified` alone, as the engine.
+        if let Some(r) = super::prefs::edit(self, cmd, a) {
+            return r.map(Some);
+        }
         if let Some(r) = super::arrange::edit(self, cmd, a) {
             let r = r?;
             if is_edit(cmd) && cmd != "arrangement.modes" {

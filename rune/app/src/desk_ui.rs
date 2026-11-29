@@ -61,6 +61,10 @@ pub fn selected_channel(s: &App) -> Option<(TrackId, String, String)> {
 
 /// The reads the shown desk panel needs (none while it is hidden).
 pub fn wants(s: &App) -> Vec<(String, Value)> {
+    // W6: the Preferences window is modal; while it is open its page's reads are the ones wanted.
+    if let Some(w) = crate::prefs_engine_ui::wants(s).filter(|_| s.engine.desk().is_some()) {
+        return w;
+    }
     if !s.show_dock || s.engine.desk().is_none() {
         return Vec::new();
     }

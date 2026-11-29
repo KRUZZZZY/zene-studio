@@ -40,8 +40,10 @@ pub(super) fn handle(st: &mut State, cmd: &str, args: &Value) -> Reply {
         })),
         "project.new" => {
             let lib = std::mem::take(&mut st.project.library);
+            let prefs = std::mem::take(&mut st.project.prefs);
             st.project = FProject::with_tracks(&["Bass".to_string(), "Keys".to_string()], 120);
             st.project.library = lib;
+            st.project.prefs = prefs;
             st.partial = None;
             clear_journal(st);
             Ok(json!({"file": "", "template": "", "track_count": st.project.tracks.len()}))
@@ -83,6 +85,7 @@ fn open(st: &mut State, args: &Value) -> Reply {
     let mut p = FProject::load(&path).map_err(|_| ("refused", format!("{raw}: the project file could not be read or parsed (see the log for the parser's line/column report)")))?;
     let lib = std::mem::take(&mut st.project.library);
     p.library = lib;
+    p.prefs = st.project.prefs.clone();
     let skipped: Vec<String> = args["sections"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|s| *s == "mixer").map(String::from).collect();
     // As the engine (A16, Q050-044): an open over unsaved changes keeps the displaced session as
     // one undo step; over a saved one it keeps nothing.

@@ -3,7 +3,7 @@
 
 use rune::{Cursor, Cx, El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 
-use crate::command::{ACTIONS, Action, Command, action_for_key, menu_title};
+use crate::command::{ACTIONS, Action, Command, menu_title};
 use crate::demo;
 use crate::icons;
 use crate::model::*;
@@ -16,7 +16,8 @@ pub const TRANSPORT_H: f32 = 46.0;
 pub const STATUS_H: f32 = 24.0;
 
 pub fn th(s: &App, cx: &Cx<App>) -> Theme {
-    theme(s.theme.unwrap_or(cx.system_dark()))
+    // W6: Rune's theme choice (high contrast is a third table), else the system's appearance.
+    s.theme_now(cx.system_dark())
 }
 
 // ---- widgets ---------------------------------------------------------------------------
@@ -101,6 +102,8 @@ pub fn cover(s: &App, t: &Theme, pattern: usize, color: usize, w: f32, h: f32, r
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let t = th(s, cx);
+    // W6: the interface size chosen in Preferences > Appearance (a page zoom of the whole window).
+    cx.zoom(s.prefs.rune.text_size);
     cx.focus_ring(2.0, 1.0, t.accent);
     let mut mid = row().grow(1.0).min_h(0.0).w_full();
     if s.show_browser {
@@ -130,6 +133,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root = root.child(el().key("exit-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().fill(t.scrim)).child(exit_dialog(s, &t, p));
     }
     let root = crate::export_ui::layer(root, s, &t);
+    let root = crate::prefs_ui::layer(root, s, &t);
     crate::file_ui::layer(root, s, &t)
 }
 
@@ -140,10 +144,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// press of their own, it plays or stops.
 fn focused_transport_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A menu, the palette or a dialog owns the keyboard while it is open.
-    if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() {
+    if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() || s.prefs.open.is_some() {
         return false;
     }
-    let Some(a) = action_for_key(ev) else { return false };
+    let Some(a) = s.prefs.rune.keys.action_for(ev) else { return false };
     if !is_transport_key(&a.command) || (a.command == Command::TogglePlay && !space_plays_on(tx.focused())) {
         return false;
     }
@@ -488,7 +492,7 @@ fn menu_row(s: &App, t: &Theme, a: &'static Action) -> El {
     };
     let mut r = row().key(format!("mi-{}", a.id)).center_y().gap(8.0).h(26.0).px(8.0).radius(4.0).role(role).disabled(!live)
         .child(tick).child(label(action_title(s, a), T_BODY, c).grow(1.0));
-    if let Some(ch) = a.chord {
+    if let Some(ch) = s.prefs.rune.keys.chord(a) {
         r = r.child(label(ch.label(), T_NUM_SMALL, t.text_faint)).shortcut_hint(ch.label());
     }
     if let Some(on) = checked(s, &a.command) {
@@ -608,11 +612,11 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
         let on = i == picked;
         let live = available(s, &a.command);
         let cmd = a.command.clone();
-        let mut r = row().key(format!("pal-{}", a.id)).role("option").focus_selected(on).disabled(!live).label(format!("{}, {} > {}{}", action_title(s, a), menu_title(a.menu), a.title, a.chord.map_or(String::new(), |c| format!(", {}", c.label())))).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
+        let mut r = row().key(format!("pal-{}", a.id)).role("option").focus_selected(on).disabled(!live).label(format!("{}, {} > {}{}", action_title(s, a), menu_title(a.menu), a.title, s.prefs.rune.keys.chord(a).map_or(String::new(), |c| format!(", {}", c.label())))).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
             .child(col().grow(1.0).min_w(0.0)
                 .child(label(action_title(s, a), T_STRONG, if live { t.text } else { t.text_faint }))
                 .child(label(format!("{} > {}", menu_title(a.menu), a.title), T_SMALL, t.text_faint)));
-        if let Some(ch) = a.chord {
+        if let Some(ch) = s.prefs.rune.keys.chord(a) {
             r = r.child(row().center().h(20.0).px(6.0).radius(4.0).border(1.0, t.line).child(label(ch.label(), T_NUM_SMALL, t.text_dim)));
         }
         r = if on { r.fill(t.control).border(1.0, t.accent) } else { r.hover(t.control_hover) };

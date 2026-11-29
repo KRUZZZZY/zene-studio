@@ -4967,8 +4967,1344 @@
 "id": "tuner.set",
 "mutating": false,
 "requires": []
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"limit": {
+"maximum": 20,
+"minimum": 1,
+"type": "integer"
+},
+"question": {
+"type": "string"
+}
+},
+"required": [
+"question"
+],
+"type": "object"
+},
+"description": "Answer a question about the program from what it ships: the manual's sections and every command's description, best match first ({kind: manual|command, id, title, text, score}; a manual id is an app.help topic, a command id can be run). 'limit' answers (5 when left out, at most 20). Offline: nothing is sent anywhere.",
+"group": "app",
+"id": "app.ask",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The guided tours there are: each one's name, title and step count.",
+"group": "app",
+"id": "app.tours",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Whether Zene may check for a newer release: 'enabled', 'answered' (the question was answered; unanswered is off), 'prereleases'; the 'feed', the 'user_agent' a request sends (all it sends about the program), 'last_check', 'in_progress' and 'result' of the last check this session ('state' none|newer|up_to_date|failed, 'version', 'title', 'notes', 'url' of the download page, 'reason'). Nothing is sent.",
+"group": "app",
+"id": "app.update_check_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Start a check of the feed in the background and return at once; app.update_check_get's 'result' has the answer. Refused while update checks are off: no request is ever made then. One GET naming the version and platform in its User-Agent; nothing is downloaded or installed.",
+"group": "app",
+"id": "app.update_check_run",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"prereleases": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Allow or forbid update checks ('enabled') and whether pre-releases count ('prereleases'; the other stays as it was). Saved in the user's configuration, as Settings does; one undo step. This only changes the preference: app.update_check_run or the daily check makes the request.",
+"group": "app",
+"id": "app.update_check_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The product name, the version string, the control protocol version and the build options the binary was compiled with.",
+"group": "app",
+"id": "app.version",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"build_options": {
+"type": "string"
+},
+"product": {
+"type": "string"
+},
+"proto": {
+"type": "integer"
+},
+"version": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The release notes the program ships for this version ('notes': version, title, items), every version's ('all'), and whether they have been shown here ('seen'; window.whats_new shows them, and the interface does so once per version at start). Nothing is fetched; 'update_check' says whether the separate check for newer releases is on (app.update_check_get).",
+"group": "app",
+"id": "app.whats_new",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The audio backends this build knows, with the one that is running and the one the config file selects. Requires no audio device: the running name is whatever the engine opened, the dummy device when nothing else would open. With an engine running it also says what was requested, why the device could not start (failure_reason) and whether the running backend is a fallback.",
+"group": "audio",
+"id": "audio.device_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"configured": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"current": {
+"type": "string"
+},
+"devices": {
+"type": "array"
+},
+"failure_reason": {
+"type": "string"
+},
+"fallback": {
+"type": "boolean"
+},
+"requested": {
+"type": "string"
+},
+"start_failed": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"device": {
+"type": "string"
+}
+},
+"required": [
+"device"
+],
+"type": "object"
+},
+"description": "Choose the audio backend for the next start: the device name is written to the config file's audioengine/audiodev, the same key the settings dialog writes. The running device is NOT switched - the engine constructs its device in AudioEngine::initDevices() during startup and the product's own settings dialog also only stores the preference and warns that a restart is needed. The result says so explicitly with applied=\"next_start\".",
+"group": "audio",
+"id": "audio.device_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"applied": {
+"type": "string"
+},
+"device": {
+"type": "string"
+},
+"live_switch": {
+"type": "boolean"
+},
+"previous": {
+"type": "string"
+},
+"restart_required": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The audio interface's channels: how many outputs and inputs the running device opened ('granted') against what its I/O setup asks for ('requested'), every channel's name, the stereo and mono buses, and what is routed to each output (channels' hardware outputs, insert sends, cue mixes). 'multichannel' false: this backend opens a stereo pair only, and routes beyond outputs 1/2 play nowhere. Read only.",
+"group": "audio",
+"id": "audio.io_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Acknowledge the pending crash report: write the reporter's `offered` sentinel so the report is not offered again on the next start, and KEEP the file so it can still be attached. Refuses when there is no report. Not reversible - no function in this engine removes the sentinel; control.undo names the sentinel to delete by hand.",
+"group": "crash",
+"id": "crash.acknowledge_report",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"acknowledged": {
+"type": "boolean"
+},
+"offered": {
+"type": "boolean"
+},
+"offered_marker_path": {
+"type": "string"
+},
+"pending": {
+"type": "boolean"
+},
+"report": {
+"type": "object"
+},
+"report_path": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Disarm the crash reporter's signal handlers (crashreporter::uninstall): the default disposition is restored for exactly the signals install() claimed, so a crash is no longer reported and the process dies as it would without the reporter. Deletes NOTHING - the report, its directory and the session marker survive, and crash.list_reports still names them. Refuses when it is not armed. Reversible through control.undo, which dispatches crash.enable with the directory captured before the call.",
+"group": "crash",
+"id": "crash.disable",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"agree": {
+"type": "boolean"
+},
+"armed": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"installed": {
+"type": "boolean"
+},
+"max_report_bytes": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pending": {
+"type": "boolean"
+},
+"report": {
+"type": "object"
+},
+"report_directory": {
+"type": "string"
+},
+"report_path": {
+"type": "string"
+},
+"signals": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Clear the crash reporter's report: delete the report file and the offered sentinel beside it (crashreporter::discardPendingReport). Refuses when there is neither, so a call that would change nothing writes nothing. Not reversible - the report's bytes are gone and nothing writes a report from a caller's bytes; control.undo names the fallback.",
+"group": "crash",
+"id": "crash.discard_report",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"discarded": {
+"type": "boolean"
+},
+"offered": {
+"type": "boolean"
+},
+"pending": {
+"type": "boolean"
+},
+"removed": {
+"type": "array"
+},
+"removed_count": {
+"type": "integer"
+},
+"report": {
+"type": "object"
+},
+"report_path": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"directory": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Arm the crash reporter's signal handlers (crashreporter::install). With no arguments it re-arms to the report directory the reporter remembers; an explicit `directory` arms that one instead. The result reports `armed` from the kernel's own signal dispositions and `installed` from the module's flag, plus the signal set and the report path. Refuses when it is already armed and when the directory does not exist (install() never creates it). Reversible through control.undo, which dispatches crash.disable.",
+"group": "crash",
+"id": "crash.enable",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"agree": {
+"type": "boolean"
+},
+"armed": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"installed": {
+"type": "boolean"
+},
+"max_report_bytes": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"report_directory": {
+"type": "string"
+},
+"report_path": {
+"type": "string"
+},
+"signals": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The crash reporter's state: whether it is installed, where its report directory is, every report it holds (path, existence, size, last-written time), whether a report is still pending an offer, whether the offered sentinel is present, whether a session marker says the previous run exited uncleanly, its two hard bounds, and the upload policy. Read-only, and it answers in every configuration.",
+"group": "crash",
+"id": "crash.list_reports",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"agree": {
+"type": "boolean"
+},
+"armed": {
+"type": "boolean"
+},
+"bounds": {
+"type": "object"
+},
+"installed": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"offered": {
+"type": "boolean"
+},
+"offered_marker_path": {
+"type": "string"
+},
+"pending": {
+"type": "boolean"
+},
+"previous_run_exited_cleanly": {
+"type": "boolean"
+},
+"report_count": {
+"type": "integer"
+},
+"report_directory": {
+"type": "string"
+},
+"report_path": {
+"type": "string"
+},
+"reports": {
+"type": "array"
+},
+"session_marker_path": {
+"type": "string"
+},
+"session_marker_present": {
+"type": "boolean"
+},
+"upload": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Send a crash report somewhere. Refused, always: this build has no upload and no network code of any kind in the reporter (include/CrashReporter.h states it as a design property), so no send is faked. The refusal names the file to attach by hand.",
+"group": "crash",
+"id": "crash.upload_report",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"sent": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Leave the cycle-permitted submode: this RESTORES normal PDC - every cycle-permitted send is removed, the cycle rule is back in force and the next mixer.send_to / mixer.route_to that would close a loop is refused again. `enabled` is the new flag, `removed` counts the sends taken out, `feedback_routes` lists each one with its endpoints, amount and pre-fader flag (exactly what comes back), `pdc_suspended` is false because compensation is normal again, and `note` says so. A no-op (already off) records no undo step. Reversible: ONE control.undo re-enables the mode and re-creates every removed send with its captured amount and pre-fader flag.",
+"group": "feedback",
+"id": "feedback.disable",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"feedback_routes": {
+"type": "array"
+},
+"note": {
+"type": "string"
+},
+"pdc_suspended": {
+"type": "boolean"
+},
+"removed": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Enter the cycle-permitted submode: the next mixer.send_to / mixer.route_to that would close a loop (bus -> effect -> same bus) is ACCEPTED instead of refused, and is flagged as a cycle-permitted send. `enabled` is the new flag, `already_enabled` says the call changed nothing (then no undo step is recorded), `pdc_suspended` is true because compensation is SUSPENDED for every cycle-permitted send (stated again in `suspension`: their compensation is fixed at 0 frames and the alignment solve does not traverse them, the rest of the graph unchanged), `warning` is REAPER's feedback warning verbatim and `note` says how to leave and what leaving restores. Creates nothing by itself. Reversible: one control.undo turns the mode off again.",
+"group": "feedback",
+"id": "feedback.enable",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"already_enabled": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"pdc_suspended": {
+"type": "boolean"
+},
+"suspension": {
+"type": "string"
+},
+"warning": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The cycle-permitted signal-graph submode's live state: `enabled` (whether a loop-closing send would be accepted), `pdc_suspended` (true exactly while enabled - compensation for the loop is off), `feedback_routes` (every loop-closing send with its endpoints, amount, pre-fader flag and its compensation, 0 while suspended), `suspension` (what is suspended and what is not - the rest of the graph keeps its normal PDC), `warning` (REAPER's own feedback warning, verbatim) and `note` (how to leave, and what leaving restores). Read-only: this command writes nothing.",
+"group": "feedback",
+"id": "feedback.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"feedback_routes": {
+"type": "array"
+},
+"note": {
+"type": "string"
+},
+"pdc_suspended": {
+"type": "boolean"
+},
+"suspension": {
+"type": "string"
+},
+"warning": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The MIDI client that is running, the client the config file selects, and every readable/writable port it exposes. With no MIDI backend open the client is the dummy one and both port lists are empty, which is reported as such rather than as an error.",
+"group": "midi",
+"id": "midi.device_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"client": {
+"type": "string"
+},
+"configured": {
+"type": "string"
+},
+"count": {
+"type": "integer"
+},
+"readable": {
+"type": "array"
+},
+"writable": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Arm or disarm automatic MIDI controller re-connection. With no 'enabled' argument the mode is ENABLED (the default); 'enabled': false is its disarm. While enabled the engine re-establishes every remembered controller assignment whose identity comes back at a new address - the device that was unplugged and plugged in again, or whose controlling process exited and restarted. While disarmed the loss is still recorded and reported by midi.reconnect_status, but nothing is re-attached automatically; re-enabling takes effect at the next port-list poll (the ALSA-sequencer client's one-second inventory read). The mode is engine state, not project state: no transaction is recorded and control.undo has nothing to reverse. It is persisted to the config file's midi/reconnect key (not the project file), so it survives a restart, and 'persisted' reports what was stored.",
+"group": "midi",
+"id": "midi.reconnect_arm",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"client": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"notice": {
+"enum": [
+"polled",
+"none"
+],
+"type": "string"
+},
+"persisted": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read-only: what the engine remembers about MIDI controller assignments and what happened to them. A controller is remembered by IDENTITY - the ALSA-sequencer client's NAME and the port's NAME, \"<client name>:<port name>\" - and never by the address in front of them (\"<client>:<port>\"), because that number is handed out when a client opens the sequencer and is different after a replug. So a device that is unplugged and plugged back in is re-attached without user action, and this command is where that is visible: 'assignments' lists every remembered binding with its identity, the full name it currently holds, whether that identity is live, whether it was LOST (the device went away and has not been seen since) and how many times the engine has re-established it. 'reconnects' and 'lost' are the session's totals. 'notice' says whether the RUNNING client class publishes port-list changes at all - \"polled\" for the ALSA-sequencer client, whose one-second inventory poll is what a re-connection is driven by, and \"none\" for every client class this build does not consume changes from, in which case the memory still records the loss but nothing can re-attach automatically. 'enabled' is the mode (midi.reconnect_arm) and 'persisted' is what the config file's midi/reconnect key holds.",
+"group": "midi",
+"id": "midi.reconnect_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"assignment_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"assignments": {
+"type": "array"
+},
+"client": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"live_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"lost": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"lost_count": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"notice": {
+"enum": [
+"polled",
+"none"
+],
+"type": "string"
+},
+"persisted": {
+"type": "boolean"
+},
+"reconnects": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Accept the offer of a normal start: write the acknowledgement the NEXT launch consumes, so it loads with third-party plugins enabled. Keeps the marker and does not change this session (instances already skipped were never created). Refuses unless this session started safe - the offer is made in a safe session and nowhere else. Not reversible - no function in this engine removes the acknowledgement except safestart.clear, which removes the marker with it.",
+"group": "safestart",
+"id": "safestart.acknowledge",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"accepted_a_safe_start": {
+"type": "boolean"
+},
+"acknowledged": {
+"type": "boolean"
+},
+"acknowledgement": {
+"type": "object"
+},
+"acknowledgement_path": {
+"type": "string"
+},
+"marker_path": {
+"type": "string"
+},
+"next_launch": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"safe_start": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Clear the crash marker: delete the marker and the acknowledgement, so the next launch is a normal one, and leave safe-start mode in this session. The verb for 'the cause is known and fixed'. Refuses when there is neither file, so a call that would change nothing writes nothing. Not reversible - the marker's own record of the crashed session is gone; control.undo names the fallback.",
+"group": "safestart",
+"id": "safestart.clear",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"acknowledgement": {
+"type": "object"
+},
+"cleared": {
+"type": "boolean"
+},
+"marker": {
+"type": "object"
+},
+"marker_present": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"removed": {
+"type": "array"
+},
+"removed_count": {
+"type": "integer"
+},
+"safe_start": {
+"type": "boolean"
+},
+"skip_enabled": {
+"type": "boolean"
+},
+"was_safe_start": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Safe-start mode's state: whether the module is installed, the crash marker and the acknowledgement as files (path, existence, size, time), whether a marker says the previous run did not exit cleanly, whether THIS session started safe, how many sessions in a row have, the session-scoped skip switch, every plugin instance the mode skipped and why, the directories the third-party classification treats as this build's own, the previous session's own record and the offer of a normal start. Read-only, and it answers in every configuration.",
+"group": "safestart",
+"id": "safestart.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"acknowledged": {
+"type": "boolean"
+},
+"acknowledgement": {
+"type": "object"
+},
+"acknowledgement_path": {
+"type": "string"
+},
+"bounds": {
+"type": "object"
+},
+"crash_suspect": {
+"type": "object"
+},
+"installed": {
+"type": "boolean"
+},
+"marker": {
+"type": "object"
+},
+"marker_path": {
+"type": "string"
+},
+"marker_present": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"offer": {
+"type": "object"
+},
+"own_plugin_directories": {
+"type": "array"
+},
+"previous_run_exited_cleanly": {
+"type": "boolean"
+},
+"project_path": {
+"type": "string"
+},
+"safe_start": {
+"type": "boolean"
+},
+"safe_start_runs": {
+"type": "integer"
+},
+"session": {
+"type": "object"
+},
+"skip_enabled": {
+"type": "boolean"
+},
+"skipped": {
+"type": "array"
+},
+"skipped_count": {
+"type": "integer"
+},
+"working_directory": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+},
+"description": "Turn the load-time skip of third-party plugin INSTANCES on or off for THIS session - the session-scoped half of the predicate Plugin::instantiate consults. Does not touch the marker: with it off, a project loaded now loads its third-party plugins when it is opened (already-skipped instances are not created by this call). Re-armed by the next session. Not reversible - process-scoped mode state, no journal checkpoint, and nothing puts an already-skipped instance back.",
+"group": "safestart",
+"id": "safestart.set_skip",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"marker_present": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"safe_start": {
+"type": "boolean"
+},
+"skip_enabled": {
+"type": "boolean"
+},
+"was": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+}
+},
+"required": [
+"file"
+],
+"type": "object"
+},
+"description": "Back the settings up to 'file' (JSON): the preferences, the appearance and the interface's customisations - never folder paths or device names. Writes the file only.",
+"group": "settings",
+"id": "settings.export",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+}
+},
+"required": [
+"key"
+],
+"type": "object"
+},
+"description": "Read one UI/engine setting by the key the config file uses, '<class>/<attribute>' (for example audioengine/audiodev, ui/saveinterval, app/configured). 'value' is the config file's own string form and 'present' says whether the key is set at all rather than defaulted.",
+"group": "settings",
+"id": "settings.get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+},
+"present": {
+"type": "boolean"
+},
+"value": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"file": {
+"type": "string"
+}
+},
+"required": [
+"file"
+],
+"type": "object"
+},
+"description": "Put a backup from 'file' (settings.export's format) back; keys that are not known settings are ignored and listed. One undo step.",
+"group": "settings",
+"id": "settings.import",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Switch to settings preset 'name'. Settings read at start take effect at the next start. One undo step.",
+"group": "settings",
+"id": "settings.preset_apply",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The settings presets: each one's name and how many settings it holds.",
+"group": "settings",
+"id": "settings.preset_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Forget settings preset 'name'. One undo step.",
+"group": "settings",
+"id": "settings.preset_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Keep the current settings as preset 'name' (replacing one of that name; at most 32), in the config file. One undo step.",
+"group": "settings",
+"id": "settings.preset_save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"text": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Find settings by any words of their name, page or key ('text'; every setting when empty): key, page, title, value and whether it is set. The keys are settings.get / settings.set's.",
+"group": "settings",
+"id": "settings.search",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+},
+"value": {
+"type": "string"
+}
+},
+"required": [
+"key",
+"value"
+],
+"type": "object"
+},
+"description": "Write one UI/engine setting by its config-file key and persist the config file, exactly as the settings dialog does on OK. 'value' is the config file's own string form (booleans are \"1\"/\"0\"). Settings the engine reads at startup (audioengine/audiodev, samplerate, ...) take effect on the next start. The write is recorded with the previous value as its inverse, but ConfigManager is not journalled, so control.undo cannot reverse it.",
+"group": "settings",
+"id": "settings.set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"type": "string"
+},
+"persisted": {
+"type": "boolean"
+},
+"present": {
+"type": "boolean"
+},
+"previous": {
+"type": "string"
+},
+"value": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Open the telemetry consent screen - the Help menu's \"Telemetry - what we send...\" action, with the live preview of the exact payload. A13/UnattendedRun: this one is a modal screen, so it declares `requires: display, human` and every unattended caller is refused, typed, before the handler runs - an agent can never consent on the user's behalf. Read the state with telemetry.status.",
+"group": "telemetry",
+"id": "telemetry.consent",
+"mutating": false,
+"requires": [
+"display",
+"human"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"consent_version": {
+"type": "integer"
+},
+"crash_counts": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"feature_usage": {
+"type": "boolean"
+},
+"hardware": {
+"type": "boolean"
+},
+"may_send": {
+"type": "boolean"
+},
+"saved": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read-only: whether telemetry is compiled in, whether consent is on, which groups are on, and the exact payload submit() would send (the same bytes the consent screen previews). This is the agent's way to see the telemetry state without being able to change it - consent stays a human act.",
+"group": "telemetry",
+"id": "telemetry.status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"compiled_in": {
+"type": "boolean"
+},
+"consent_version": {
+"type": "integer"
+},
+"crash_counts": {
+"type": "boolean"
+},
+"enabled": {
+"type": "boolean"
+},
+"feature_usage": {
+"type": "boolean"
+},
+"hardware": {
+"type": "boolean"
+},
+"may_send": {
+"type": "boolean"
+},
+"note": {
+"type": "string"
+},
+"notice_version": {
+"type": "integer"
+},
+"payload_fields": {
+"type": "array"
+},
+"payload_json": {
+"type": "string"
+},
+"payload_schema_version": {
+"type": "integer"
+},
+"transport_blocking": {
+"type": "boolean"
+},
+"transport_endpoint": {
+"type": "string"
+},
+"transport_endpoint_allowed": {
+"type": "boolean"
+},
+"transport_endpoint_reason": {
+"type": "string"
+},
+"transport_policy": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
 }
 ],
-"count": 136,
+"count": 173,
 "proto": 1
 }
