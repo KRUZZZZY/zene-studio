@@ -77,6 +77,7 @@ Commands and exit codes (logs in the run's log folder):
 | 4 | `cd build/tests && ctest -R MixerStripFeatures --output-on-failure` (green) | 0 |
 | 5 | `cmake --build build --target MixerMeteringTest MixerModesTest StripMeterModeTest MixerSendsOnFadersTest MixerStripTest -j4` | 0 |
 | 6 | `cd build/tests && ctest -R 'MixerStripFeatures\|MixerMetering\|MixerModes\|StripMeterMode\|MixerSendsOnFaders\|MixerStripTest' --output-on-failure` | 0 (6/6) |
+| 7 | `cmake --build build --target MixerStripFeaturesTest -j4` and `ctest -R MixerStripFeatures` on the final commit (its only later change to this file is a comment) | 0 / 0 |
 
 Red failure (log `test-2-red.log`, and again in the 4b run `test-6-reverted.log`):
 
