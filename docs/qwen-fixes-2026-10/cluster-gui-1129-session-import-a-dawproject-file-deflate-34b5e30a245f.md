@@ -185,7 +185,22 @@ exercised (tests and the end-to-end probe).
 | 4b restore | `ctest -R '^DawProjectDeflateImportTest$' > logs/test-restore-1.log 2>&1` | 0 |
 | end to end | `cd logs && QT_QPA_PLATFORM=offscreen python3 probe-damaged-structure.py > probe-damaged-structure-2.log 2>&1` | 0 |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1` | 0 |
-| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f > logs/submit-check-1.log 2>&1` | see below |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f > logs/submit-check-1.log 2>&1` | 0 |
+
+`submit_check.py` (`logs/submit-check-1.log`, sha256
+`470a037068b7e4209930890bacda888003599c5e4664d909d671ec0daea40350`):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1129-session-import-a-dawproject-file-deflate-34b5e30a245f.md
+  PASS  tests added or changed - tests/src/core/DawProjectDeflateImportTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+No FAIL item; each ASK item is answered in the Self-check above.
 
 ## Other findings (not fixed here)
 
