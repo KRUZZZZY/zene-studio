@@ -32,7 +32,10 @@ linked-clip contract.
    `m_trackView->getTrackContentWidget()->changePosition()` and repaints the track container.
    `TrackContentWidget::changePosition()` (`src/gui/tracks/TrackContentWidget.cpp:235-…`) repositions every
    `ClipView` from `clipView->getClip()->startPosition()`, so the view cannot keep a stale position.
-   The other position consumer, `src/gui/CrossfadeEditorDialog.cpp:176`, reloads on the same signal.
+   The position signal has two further consumers, and both re-read the model on it: the engine's own
+   `src/core/SampleClip.cpp:85` (and the copy constructor at `:139`) connects `positionChanged()` to
+   `updateTrackClips()` under the comment `//care about Clip position`, and
+   `src/gui/CrossfadeEditorDialog.cpp:176` reloads on it.
 
 4. **The GUI drag uses the identical call and emits nothing else.**
    `src/gui/clips/ClipView.cpp:897` (`m_clip->movePosition(newPos);`), `:937` (multi-selection move) and
@@ -111,10 +114,11 @@ and of every connect to the relevant signals in the tree. That is stated as unve
   producer side — `Clip::movePosition` (`src/core/Clip.cpp:284-295`) is the single mutation point for a clip
   start; `grep 'movePosition'` over `src/` and `tests/` shows every mover (drag `ClipView.cpp:897/937/1022`,
   split `:1618`, paste `:510`, `Clip::copyStateTo` `Clip.cpp:341`, the command `ControlCommandsNoteHarmony.cpp:153`)
-  goes through it, so all of them share the one notification. Consumer side — `positionChanged` has exactly two
-  consumers (`ClipView.cpp:179`, `CrossfadeEditorDialog.cpp:176`), both of which refresh from the model;
-  `dataChanged` has exactly four (`NoteEditor.cpp:217`, `StepGridPanel.cpp:316`, `ItemListNoteSources.cpp:74`,
-  `ItemListAutomationSource.cpp:151`), all note/automation content, none of which depends on a clip's start.
+  goes through it, so all of them share the one notification. Consumer side — `Clip::positionChanged` has three
+  consumers (`ClipView.cpp:179`, `SampleClip.cpp:85/139`, `CrossfadeEditorDialog.cpp:176`), every one of which
+  re-reads the model; `dataChanged` has exactly four (`NoteEditor.cpp:217`, `StepGridPanel.cpp:316`,
+  `ItemListNoteSources.cpp:74`, `ItemListAutomationSource.cpp:151`), all note/automation content, none of which
+  depends on a clip's start.
 - **No collateral damage: old projects and saved data still load as before, and any limit or check you added
   does not hit other callers.** No code, no limit, no check and no serialisation was added or changed, so load,
   save and the command schema are byte-identical to HEAD. The control-command snapshot is untouched (no new
