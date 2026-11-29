@@ -1506,6 +1506,8 @@ set(LMMS_TESTS
 	src/gui/ExportQualityControlsTest.cpp
 	# 0.5.0 F7: the export dialog's Channels row (stereo / surround)
 	src/gui/ExportChannelsTest.cpp
+	# gui-1129: a finished render's loudness report must not grow the export dialog past the screen.
+	src/gui/ExportProjectDialogReportTest.cpp
 	# The follow-action chain's rows: what the dialog writes for a loaded chance and for an edited one.
 	src/gui/FollowActionEditorTest.cpp
 	# M0 coverage: the Gate, Modulation and Receiver effects' control dialogs, built over the real modules.
@@ -4531,6 +4533,9 @@ set_tests_properties(RenderRangeMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 # The export-dialog preset proof renders once through the dialog's own RenderManager (a real
 # Engine + ProjectRenderer + AudioFileWave), so it gets the offscreen platform and a render budget.
 set_tests_properties(ExportProjectDialogPresetTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
+# gui-1129's proof renders through the dialog too (the report it then sizes), same budget.
+set_tests_properties(ExportProjectDialogReportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
 set_tests_properties(PluginQuarantineMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CrashReportMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
