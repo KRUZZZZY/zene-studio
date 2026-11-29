@@ -83,6 +83,8 @@ exit codes; I read test-1b.log myself and wrote the fix and test. DeepSeek was n
   change: file-backed clips are now written to a temp WAV on a worker before the job (cancellable, listed in the tasks).
 - **Gates:** `feature_check.py` is refused by the bunny-guard (see Gates above), so the `gates` FAIL in `submit_check.py`
   is that BLOCKED step, not a finding in my files.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED (the bug is REAL: the regression test fails with
+  EXIT=8 when the fix is reverted). Gates: superseded by round 3, `feature_check.py` EXIT=0, all PASS.
 
 ## Round 2: GUI harness evidence
 
