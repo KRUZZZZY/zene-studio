@@ -11,6 +11,10 @@ mod browser;
 mod browser_engine;
 mod command;
 mod demo;
+mod desk;
+mod desk_edit;
+mod desk_ui;
+mod devices_ui;
 mod dock;
 mod engine;
 mod export;
@@ -41,6 +45,8 @@ mod ui;
 mod zene;
 #[cfg(unix)]
 mod zene_audition;
+#[cfg(unix)]
+mod zene_desk;
 #[cfg(unix)]
 mod zene_file;
 #[cfg(unix)]
@@ -116,6 +122,10 @@ mod plugin_tests;
 mod real_plugin_tests;
 #[cfg(test)]
 mod a11y_tests;
+#[cfg(test)]
+mod desk_tests;
+#[cfg(all(test, unix))]
+mod real_desk_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
 
@@ -333,6 +343,9 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if plugins.1 || s.plugins.drag.is_some() {
         tx.wake_after(Duration::from_millis(100));
     }
+    // The desk panels on screen say which engine reads they need (W3); nothing is read for a hidden one.
+    let wants = crate::desk_ui::wants(s);
+    s.engine.desk_want(&wants);
     let lib_version = s.engine.library().map_or(0, |l| l.version);
     if LIB_SEEN.with(|v| v.replace(lib_version)) != lib_version {
         changed = true;
@@ -396,6 +409,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.recording().map_or(0, |r| r.version),
         s.engine.renderer_ref().map_or((0, 0), |r| (r.finished, r.settings_seen)),
         plugins.0,
+        s.engine.desk().map_or(0, |d| d.version),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -474,7 +488,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64)> = const { std::cell::Cell::new((0, (0, 0), 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

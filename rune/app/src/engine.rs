@@ -273,6 +273,17 @@ pub trait Engine {
     fn plugin_ask(&mut self, _ask: crate::plugins::Ask) -> Result<String, String> {
         Err("Plug-ins are the engine's: the demo's simulation has none (start with --engine-bin)".into())
     }
+    /// The desk panels' engine answers (wave 1, W3: sends, routing, VCA, devices, modulators...);
+    /// `None`: no engine (the demo has no desk beyond its strips).
+    fn desk(&self) -> Option<&crate::desk::DeskView> {
+        None
+    }
+    /// The reads the panels on screen need (once a frame).
+    fn desk_want(&mut self, _reads: &[(String, serde_json::Value)]) {}
+    /// One desk command (sent, never waited for). `Err`: why nothing was sent.
+    fn desk_act(&mut self, _cmd: &str, _args: &serde_json::Value, _label: &str) -> Result<(), String> {
+        Err(crate::desk::NO_DESK.into())
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

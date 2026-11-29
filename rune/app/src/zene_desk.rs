@@ -1,0 +1,262 @@
+//! The engine side of the desk panels (wave 1, W3); what they show and why is `desk.rs`.
+//!
+//! - **Reads** are asked for by the panels on screen (`want`, once a frame, from `desk_ui::wants`):
+//!   each is sent once, kept as last answered, and asked again only when it went stale. Nothing is
+//!   read for a panel that is not shown. At most [`MAX_READS`] are in flight.
+//! - **Stale**: any `project_changed` event (this UI's, another connection's, an undo or redo) and
+//!   any answered act make every read stale; the old answer stays on screen until the new one comes,
+//!   so nothing flickers. Monitor reads (`mixer.send_meters`, `plugin.scan_status`) are also asked
+//!   again on a timer while shown ([`PERIODIC`]).
+//! - **Acts** are sent in the frame they are made, never waited for; the reply (or the engine's
+//!   refusal, said in its own words) is reported once. A journalled act is named in the journal
+//!   (`Journal::sent_other`), so Undo shows the panel's name for it.
+//! - **Schemas**: one `control.commands_list` per connection, when a panel first needs it; the
+//!   enumerations of the desk's commands are taken from it (`DeskView::choices`).
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use zene_link::{Completion, Connection, LinkError};
+
+use crate::desk::{DeskView, GROUPS, UNJOURNALLED, rkey};
+
+pub const MAX_READS: usize = 8;
+/// Monitor reads asked again while shown: (command, period).
+pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500))];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fresh {
+    Stale,
+    InFlight { stale: bool },
+    Fresh,
+}
+
+#[derive(Default)]
+pub struct DeskLink {
+    view: DeskView,
+    wanted: Vec<(String, Value)>,
+    /// Per read key: its freshness and when it was last answered.
+    state: Vec<(String, Fresh, Option<Instant>)>,
+    reads: Vec<(u64, String)>,
+    acts: Vec<(u64, String, String)>,
+    queued: Vec<(String, Value, String)>,
+    schema_req: Option<u64>,
+    schema_gen: Option<u64>,
+    messages: Vec<String>,
+    /// Journalled acts sent this frame: (request, command, label), for `Journal::sent_other`.
+    steps: Vec<(u64, String, String)>,
+    /// Acts the engine refused: their journal names go.
+    refused: Vec<u64>,
+    /// Requests sent (measurement).
+    pub sent: u64,
+}
+
+fn sentence(e: &LinkError) -> String {
+    match e {
+        LinkError::Remote { message, .. } => message.clone(),
+        e => e.to_string(),
+    }
+}
+
+/// The enumerations of the desk's commands in a `control.commands_list` answer.
+fn enums_of(v: &Value) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for c in v["commands"].as_array().into_iter().flatten() {
+        let id = c["id"].as_str().unwrap_or("");
+        if !GROUPS.contains(&id.split('.').next().unwrap_or("")) {
+            continue;
+        }
+        for (arg, p) in c["args_schema"]["properties"].as_object().into_iter().flatten() {
+            let list = p["enum"].as_array().or(p["items"]["enum"].as_array());
+            let vals: Vec<String> = list.into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+            if !vals.is_empty() {
+                out.push((format!("{id}.{arg}"), vals));
+            }
+        }
+    }
+    out
+}
+
+impl DeskLink {
+    pub fn on_new_connection(&mut self) {
+        self.reads.clear();
+        self.acts.clear();
+        self.schema_req = None;
+        for s in &mut self.state {
+            s.1 = Fresh::Stale;
+        }
+        self.view.pending.clear();
+        self.view.version += 1;
+    }
+
+    pub fn want(&mut self, wanted: &[(String, Value)]) {
+        if self.wanted.as_slice() != wanted {
+            self.wanted = wanted.to_vec();
+        }
+    }
+
+    pub fn act(&mut self, cmd: &str, args: &Value, label: &str) -> Result<(), String> {
+        if let Some(why) = crate::desk::refuse(cmd) {
+            return Err(why);
+        }
+        self.queued.push((cmd.to_string(), args.clone(), label.to_string()));
+        self.view.pending.push(label.to_string());
+        self.view.version += 1;
+        Ok(())
+    }
+
+    /// Everything shown may have changed: ask again (the old answers stay until the new come).
+    pub fn invalidate(&mut self) {
+        for s in &mut self.state {
+            s.1 = match s.1 {
+                Fresh::InFlight { .. } => Fresh::InFlight { stale: true },
+                _ => Fresh::Stale,
+            };
+        }
+    }
+
+    pub fn on_event(&mut self, ev: &Value) {
+        if ev["event"] == "project_changed" {
+            self.invalidate();
+        }
+    }
+
+    fn due(&self, key: &str, cmd: &str) -> bool {
+        let Some(s) = self.state.iter().find(|s| s.0 == key) else { return true };
+        match s.1 {
+            Fresh::InFlight { .. } => false,
+            Fresh::Stale => true,
+            Fresh::Fresh => PERIODIC.iter().any(|(c, p)| *c == cmd && s.2.is_none_or(|t| t.elapsed() >= *p)),
+        }
+    }
+
+    fn set(&mut self, key: &str, f: Fresh, answered: bool) {
+        let at = if answered { Some(Instant::now()) } else { self.state.iter().find(|s| s.0 == key).and_then(|s| s.2) };
+        self.state.retain(|s| s.0 != key);
+        self.state.push((key.to_string(), f, at));
+    }
+
+    /// Once a frame: send the acts made since the last frame, then the reads that are due.
+    pub fn pump(&mut self, conn: &Connection, generation: u64) {
+        for (cmd, args, label) in std::mem::take(&mut self.queued) {
+            match conn.send(&cmd, args) {
+                Ok(id) => {
+                    self.sent += 1;
+                    if !UNJOURNALLED.contains(&cmd.as_str()) && !cmd.ends_with("get_state") {
+                        self.steps.push((id, cmd.clone(), label.clone()));
+                    }
+                    self.acts.push((id, cmd, label));
+                }
+                Err(e) => {
+                    self.view.pending.retain(|p| *p != label);
+                    self.messages.push(format!("{label}: not sent ({e})"));
+                }
+            }
+        }
+        if !self.wanted.is_empty() && self.schema_gen != Some(generation) && self.schema_req.is_none() {
+            // The enumerations (one read per connection, ~0.9 MB: only once a panel is shown).
+            if let Ok(id) = conn.send("control.commands_list", json!({})) {
+                self.schema_req = Some(id);
+                self.schema_gen = Some(generation);
+                self.sent += 1;
+            }
+        }
+        for (cmd, args) in self.wanted.clone() {
+            if self.reads.len() >= MAX_READS {
+                break;
+            }
+            let key = rkey(&cmd, &args);
+            if !self.due(&key, &cmd) {
+                continue;
+            }
+            if let Ok(id) = conn.send(&cmd, args) {
+                self.sent += 1;
+                self.reads.push((id, key.clone()));
+                self.set(&key, Fresh::InFlight { stale: false }, false);
+            }
+        }
+    }
+
+    /// A reply that is this module's; false otherwise.
+    pub fn on_completion(&mut self, c: &Completion) -> bool {
+        if self.schema_req == Some(c.id) {
+            self.schema_req = None;
+            match &c.result {
+                Ok(v) => self.view.enums = enums_of(v),
+                Err(_) => self.schema_gen = None,
+            }
+            self.view.version += 1;
+            return true;
+        }
+        if let Some(i) = self.reads.iter().position(|r| r.0 == c.id) {
+            let (_, key) = self.reads.remove(i);
+            let was_stale = matches!(self.state.iter().find(|s| s.0 == key).map(|s| s.1), Some(Fresh::InFlight { stale: true }));
+            self.set(&key, if was_stale { Fresh::Stale } else { Fresh::Fresh }, true);
+            self.view.reads.retain(|r| r.0 != key);
+            self.view.failed.retain(|r| r.0 != key);
+            match &c.result {
+                Ok(v) => self.view.reads.push((key, v.clone())),
+                Err(e) => self.view.failed.push((key, sentence(e))),
+            }
+            self.view.version += 1;
+            return true;
+        }
+        let Some(i) = self.acts.iter().position(|a| a.0 == c.id) else { return false };
+        let (id, _, label) = self.acts.remove(i);
+        if let Some(p) = self.view.pending.iter().position(|p| *p == label) {
+            self.view.pending.remove(p);
+        }
+        match &c.result {
+            Ok(v) => {
+                self.messages.push(summary(&label, v));
+                self.view.last = Some((label, None));
+            }
+            Err(e) => {
+                let why = sentence(e);
+                self.messages.push(format!("{label}: the engine refused it: {why}"));
+                self.view.last = Some((label, Some(why)));
+                self.refused.push(id);
+            }
+        }
+        self.invalidate();
+        self.view.version += 1;
+        true
+    }
+
+    pub fn take_messages(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.messages)
+    }
+    pub fn take_steps(&mut self) -> Vec<(u64, String, String)> {
+        std::mem::take(&mut self.steps)
+    }
+    pub fn take_refused(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.refused)
+    }
+
+    pub fn view(&self) -> &DeskView {
+        &self.view
+    }
+
+    /// Acts unanswered, the schemas, and reads of something not shown yet (a monitor read of a
+    /// value already shown is not waited for: it repeats while its panel is open).
+    pub fn busy(&self) -> bool {
+        let first = |k: &String| !self.view.reads.iter().any(|r| r.0 == *k) && !self.view.failed.iter().any(|r| r.0 == *k);
+        !self.acts.is_empty() || !self.queued.is_empty() || self.schema_req.is_some() || self.reads.iter().any(|r| first(&r.1) || !PERIODIC.iter().any(|(c, _)| r.1.starts_with(c)))
+    }
+}
+
+/// The status line for an answered act: its name and what the engine said that matters.
+fn summary(label: &str, v: &Value) -> String {
+    let mut s = label.to_string();
+    if v["warning"].as_str().is_some_and(|w| !w.is_empty()) {
+        s.push_str(&format!(": {}", v["warning"].as_str().unwrap_or("")));
+    }
+    let missing = v["missing_channels"].as_i64().unwrap_or(0) + v["missing_sends"].as_i64().unwrap_or(0);
+    if missing > 0 {
+        s.push_str(&format!(" ({missing} channel(s) or send(s) no longer exist and were skipped)"));
+    }
+    if let Some(n) = v["note"].as_str().filter(|n| n.contains("NEXT scan")) {
+        s.push_str(&format!(". {}", n.split(':').next().unwrap_or(n)));
+    }
+    s
+}

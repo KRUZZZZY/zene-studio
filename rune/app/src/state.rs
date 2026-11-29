@@ -34,6 +34,10 @@ pub enum DockTab {
     PianoRoll,
     /// The input, armed tracks, takes and interrupted recordings (Q050-514).
     Record,
+    /// Sends, returns, sidechains, the routing matrix, solo/listen, snapshots, EQ, VCA groups (W3).
+    Routing,
+    /// Device presets, A/B, chain presets, modulators, controllers, latency, scan cache, racks (W3).
+    Devices,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +264,8 @@ pub struct App {
     pub export: crate::export::ExportUi,
     /// Plug-in parameters and editors (Q050-515): a drag in progress, the filter, the typed entry.
     pub plugins: crate::plugins::PluginUi,
+    /// The desk panels' typing and choices (W3).
+    pub desk: crate::desk::DeskUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -372,6 +378,7 @@ impl App {
             file_dialog: None,
             export: Default::default(),
             plugins: Default::default(),
+            desk: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

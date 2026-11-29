@@ -165,6 +165,8 @@ pub struct ZeneEngine {
     pub render: crate::export::Renderer,
     /// Plug-in editor windows and parameter streaming (Q050-515).
     pub editors: crate::zene_plugins::EditorLink,
+    /// The desk panels' reads and acts: sends, routing, VCA, devices, modulators (wave 1, W3).
+    pub desk: crate::zene_desk::DeskLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -238,6 +240,7 @@ impl ZeneEngine {
             record: Default::default(),
             render: Default::default(),
             editors: Default::default(),
+            desk: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -295,6 +298,7 @@ impl ZeneEngine {
             self.record.connected(self.session.ready_kind() != ReadyKind::Reconnected);
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
+            self.desk.on_new_connection();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -317,6 +321,7 @@ impl ZeneEngine {
         for ev in &evs {
             self.journal.on_event(ev, &self.history);
             self.editors.on_event(ev);
+            self.desk.on_event(ev);
         }
         self.record.on_events(&evs);
         for (id, r) in self.store.take_journal_results() {
@@ -384,6 +389,16 @@ impl ZeneEngine {
             self.pump_plugins(&conn);
         }
         self.messages.extend(self.editors.take_messages());
+        if !self.awaiting_load {
+            self.desk.pump(&conn, self.conn_gen);
+            for (id, cmd, label) in self.desk.take_steps() {
+                self.journal.sent_other(id, &cmd, &label);
+            }
+        }
+        for id in self.desk.take_refused() {
+            self.journal.unname(id);
+        }
+        self.messages.extend(self.desk.take_messages());
         self.pump_record(&conn);
         self.publish(ui, deferred);
         self.build_mixer();
@@ -513,6 +528,10 @@ impl ZeneEngine {
         if self.editors.on_completion(&c, self.session.connection()) {
             return;
         }
+        if self.desk.on_completion(&c) {
+            self.journal.touch();
+            return;
+        }
         if let Some(m) = self.audition.on_completion(&c) {
             self.messages.push(m);
             return;
@@ -602,7 +621,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.desk.busy() || self.render.reading()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1115,6 +1134,21 @@ impl Engine for ZeneEngine {
 
     fn plugin_ask(&mut self, ask: crate::plugins::Ask) -> Result<String, String> {
         self.plugin_ask_impl(ask)
+    }
+
+    fn desk(&self) -> Option<&crate::desk::DeskView> {
+        Some(self.desk.view())
+    }
+
+    fn desk_want(&mut self, reads: &[(String, serde_json::Value)]) {
+        self.desk.want(reads);
+    }
+
+    fn desk_act(&mut self, cmd: &str, args: &serde_json::Value, label: &str) -> Result<(), String> {
+        if self.session.connection().is_none() {
+            return Err("the engine is not connected".into());
+        }
+        self.desk.act(cmd, args, label)
     }
 
     fn restart(&mut self) {

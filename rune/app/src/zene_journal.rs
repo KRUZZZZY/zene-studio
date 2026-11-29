@@ -186,6 +186,10 @@ impl Journal {
         self.named.push_back((cmd.to_string(), id, label.to_string()));
         self.touch();
     }
+    /// The engine refused a request named with `sent_other`: its name goes (W3, the desk panels).
+    pub fn unname(&mut self, id: u64) {
+        self.named.retain(|n| n.1 != id);
+    }
     /// The engine refused request `id`: no journal step will come for it.
     pub fn refused(&mut self, id: u64) {
         self.expect.retain(|e| e.2 != id);
