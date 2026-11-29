@@ -42,10 +42,11 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 202 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 217 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 202: 36 link unit tests (5 of them the project store's pure tests, 3 the
+On Linux and macOS the count is 217 (Q050-515 added 3 link unit tests for `editors.rs`, 3 for `app/src/plugins.rs`, 7 plug-in UI
+tests in `app/src/plugin_tests.rs` and 1 real-engine test in `app/src/real_plugin_tests.rs`; Q050-513's fix 1 export test). Before them: 36 link unit tests (5 of them the project store's pure tests, 3 the
 `changes` report, 2 the WAV measurements, 1 base64, 3 the render check and 2 the file headers and SHA-256),
 13 deterministic lifecycle tests, 21 deterministic project-store tests and 3 render-job tests against the
 fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`, `link/tests/export.rs`), 7
@@ -57,9 +58,9 @@ waveforms, `app/src/wave_tests.rs`; 8 on the mixer and effects, `app/src/mixer_t
 measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
-`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 17 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7,
+`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 18 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7, `real_plugin_tests.rs`,
 `real_roll_tests.rs` and `real_export_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 83 tests (`MIN_TESTS`; counted
+unix-socket tests compile to one test each that prints why it was skipped: 90 tests (`MIN_TESTS`; counted
 from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
 `#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
@@ -651,12 +652,99 @@ with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on that 
 (`render.open`, `render.path P`, `render.start`). A render short enough to finish before Cancel can be
 pressed is likely on small projects (0.4 s); use a longer project for the cancel case.
 
+## Plug-in editors and parameters (Q050-515)
+
+Every device has two ways in, shown in the inspector under the selected strip (`app/src/plugin_panel.rs`;
+rules in `app/src/plugins.rs`, engine side in `app/src/zene_plugins.rs`, parsing in `link/src/editors.rs`):
+
+- **The generic parameter list** (built-ins included, which have no editor of their own): an instrument
+  track's instrument first (`Instrument: <name>`, its parameters behind the sliders button; the store reads
+  `dsp.get_state`'s `instrument`, id `inst`), then each effect's (the device's sliders button). Each parameter
+  shows its whole name and value in the engine's own range and step; a slider (drag; arrows on the focused
+  slider step by the engine's step; Shift-drag is fine), minus and plus buttons (one step, a single-pointer
+  alternative to the drag), the value (press it to type one: checked against the range, a refusal keeps the text
+  and says why, never clamped), an On/Off switch for a boolean, and read-only parameters (a plug-in's meter)
+  shown, never written. Past 8 parameters a name filter appears (`param.filter TEXT`).
+- **The plug-in's own editor** (hosted CLAP, VST3): `Open editor` / `Bring to front` / `Close editor` under its
+  parameters. The editor is a native window of the ENGINE process (`plugin.editor_open`). When Rune's window is
+  an X11 window (X11, or XWayland) it is made transient for it (`parent`: the window manager keeps it above
+  Rune; focus moves both ways); otherwise it is asked to stay on top (`on_top`). An editor asked for by a command
+  script before Rune's window exists waits (at most 5 s) for the window's id. The state line says what the
+  engine says: open beside Rune or on top, opening, closed from its own window, closed with its device or
+  project, the engine's refusal (a built-in: "this plug-in has no editor of its own"), or that the engine has no
+  editors and why (`control.ping`'s `editors_reason`; start Rune with `--engine-editors`).
+
+`--engine-editors` (with `--engine-bin`) starts `zene --engine --editors` on Qt's xcb platform (a sandbox's
+`offscreen` is replaced); the engine decides, from the DISPLAY Rune has, whether editors can open. An engine
+attached with `--engine` keeps whatever it was started with. Script lines: `plugin.show T P`, `editor.open T P`,
+`editor.close T P`, `editor.refresh`, `param.filter TEXT`, `param.type T P INDEX VALUE`.
+
+Rules (the engine is the source of truth):
+
+- Values are the store's: own edits from their replies, other clients' from their events (a `plugin.*` event
+  rereads that target's devices). The only UI-side value is the one under a drag in progress.
+- **A plug-in's own window changes its parameters with no event at all**, so while an editor is open its
+  target is reread (`dsp.get_state {target}`, through the store) every 500 ms; nothing is read while none is
+  open (tested: idle reads 0; open, at most 2.5 a second).
+- **One undo step per drag.** The engine merges `plugin.param_set` runs (same command, same target, inside 400
+  ms). A drag streams: at most one request in flight per parameter, the newest value waiting, a held value
+  resent every 250 ms; at the end the last value goes at once and the UI records ONE step. Keys, minus/plus,
+  typed values and switches are one step each.
+- Editors are interface state: nothing is journalled or saved. The mirror of open editors is rebuilt from
+  `plugin.editor_get_state` on every new connection (a restarted engine has none), the replies, and the
+  `plugin_editor` event lines (which carry no `seq` and are not project changes).
+
+Measured on the real engine (`real_plugin_tests.rs`, 2026-11-29, `0.4.0-alpha.8823+a400ea3`, Dummy device,
+`--engine --editors` on a private Xvnc the test starts; evidence `$ZENE_ENGINE_EVIDENCE/real-plugins/metrics.json`):
+11 steps compared with `dsp.get_state` read afresh on a second connection, 0 differences; a key step seen by
+the engine in 39 ms; a 61-frame drag sent 60 `plugin.param_set` (acks p50 1.4 ms, p95 2.8 ms, max 13 ms), ONE
+engine undo step and one UI step, final value equal to the engine's, one Undo restored it; another client's
+edit shown in 45 ms; playing, the TripleOscillator track's channel RMS 0.69, and 0.0 with its three oscillator
+volumes set to 0 from the UI (no render: the engine's meters); the VST3 editor open in 142 ms, brought to the
+front (same window), closed by button, by another client (seen in 47 ms), the CLAP editor closed with its
+device; the Amplifier refused; the last edited parameter is the engine's `automation.last_touched`, takes a lane,
+and the lane and the parameters survive save and reopen; a killed engine restarts with the saved file and the
+UI shows no editor open.
+
+Beside Rune's REAL window (`ci/editor_check.py --session kwin`, headless `kwin_wayland --virtual` + Xwayland
+started through the product's `tests/private_x_display.py`, which refuses any other display): Rune attached
+with a script that opens the VST3 instrument's editor; the engine made it transient for Rune's window
+(WM_TRANSIENT_FOR, a dialog-type window, the engine's pid); Rune activated, the editor stays above; focus moves
+both ways; closed through the window manager, the engine lists none and Rune says "closed from its own window".
+6 of 6. `--session xvnc` cannot run Rune's window on this machine (no software Vulkan for Xvnc: "the window's GPU
+surface refused its configuration"), so only KWin was run.
+
+```sh
+python3 rune/ci/editor_check.py --rune target/debug/zene-rune --zene $B --x-helpers <product>/tests --session kwin --out DIR
+```
+
+Not proven here: Wayland-native parenting (a native-Wayland Rune has no X11 id: editors stay on top, and on
+native Wayland the engine has no editors at all), Windows (the engine refuses `parent` there; on top only;
+unverified), macOS (no cross-process parent; on top; unverified), real third-party plug-ins (only the in-tree
+CLAP and VST3 fixtures; Q050-522 ran LSP Compressor by hand), HiDPI, a person's clicks inside an editor.
+
+Engine gaps found here (reproductions in the Q050-515 report): parameters carry no display text, unit or
+choice names (TripleOscillator's wave shape is 0..7); a hosted instrument's `dsp.get_state` `display_name` is
+the wrapper's (`VST3`, `CLAP`), the plug-in's own name only in `plugin.editor_get_state`; no event when a
+plug-in's own window or automation playback changes a parameter (so the panel polls while an editor is open and
+does not follow automation during playback); `plugin.editor_open`'s reply names the wrapper too.
+
+**Terra human-use review (Q050-515): PENDING TERRA (skipped by owner 2026-11-28)**, not run and not passed. What
+it needs: a perf build of this branch; an engine with editors (`--engine-bin $B --engine-sandbox
+--engine-editors`, on an X11 or XWayland session; Dummy device: hearing a parameter change needs a safe real
+device arranged separately), a representative native plug-in installed (or the in-tree fixtures through
+`plugin.paths_set`), the scenario `rune-q050-515` in `plans/rune-review-scenarios.json` (load a native plug-in
+and a built-in instrument/effect, open and focus the native editor, change parameters both ways, save and
+reopen, check it is still usable), and the reference images: `rune-with-editor.png` and `rune-after-close.png`
+from `ci/editor_check.py`, and two `--snap --settle-ms 8000` shots of the parameter list (an instrument's with
+`param.filter osc 1`, an Amplifier's).
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 83 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 90 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.

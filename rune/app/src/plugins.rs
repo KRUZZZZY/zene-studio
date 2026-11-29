@@ -222,6 +222,7 @@ pub struct NativeWindow {
 
 static WINDOW: std::sync::Mutex<NativeWindow> = std::sync::Mutex::new(NativeWindow { expected: false, x11: None, other: None });
 
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn native_window() -> NativeWindow {
     *WINDOW.lock().unwrap_or_else(|e| e.into_inner())
 }
