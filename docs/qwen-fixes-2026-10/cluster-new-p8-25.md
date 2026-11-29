@@ -104,19 +104,52 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p8-25.r1/logs`.
 | `test-5.log` | the same five-test `ctest -R` family after the rebuild | 0 (5/5 passed) |
 | `gates-1.log` | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`, 8/8) |
 | `gates-2.log` | the same gate run after the report was written | 0 (`RESULT: PASS`) |
+| `gates-3.log` | the same gate run after the mutant section was added to this report | 0 (`RESULT: PASS`, 8/8) |
+| `build-4-mutant.log` | `cmake --build build --target NoteToolsValidationTest -j4` with the temporary product mutation below | 0 |
+| `test-6-mutant.log` | `cd build/tests && ctest -R '^NoteToolsValidationTest$' --output-on-failure` (mutant) | 8 (2 failed) |
+| `build-5-restored.log` | `git checkout -- src/core/ControlCommandsNoteTools.cpp` then the same build | 0 |
+| `test-7-restored.log` | the same `ctest -R '^NoteToolsValidationTest$'` after the restore | 0 (1/1 passed) |
 
 Procedure step 4b (reverse the product diff, rebuild, see RED) does not apply: there is
 no product hunk to reverse. `git diff -- src include plugins | wc -l` printed `0`, so
 the only artefact of this cluster is the test file and this report.
 
+### The test catches the bug it denies (temporary mutant, reverted)
+
+With no fix to reverse, the RED half is shown the other way round: a temporary product
+mutation that makes `generate()` do what the finding describes - `note.setPos(TimePos(i
+* step))` changed to `note.setPos(TimePos(i * step * 5))` in
+`src/core/ControlCommandsNoteTools.cpp:460`, so the grid runs to tick 1953792, past
+1919808 - and the test fails (`test-6-mutant.log`, EXIT=8):
+
+```
+FAIL!  : NoteToolsValidationTest::theLargestGenerateRequestEndsInsideTheSongLimit() Compared values are not the same
+   Actual   (largestNoteEnd(euclid)): 1953792
+   Expected (qint64{128} * 3072)    : 393216
+   Loc: [../../tests/src/core/NoteToolsValidationTest.cpp(262)]
+FAIL!  : NoteToolsValidationTest::theLargestRandomGenerateRequestEndsInsideTheSongLimit() Compared values are not the same
+   Actual   (largestNoteEnd(clip)): 1953792
+Totals: 6 passed, 2 failed, 0 skipped, 0 blacklisted, 768ms
+```
+
+`1953792 > 1919808`, which is the finding's scenario. The mutant trips the exact-value
+`QCOMPARE` first (it returns from the slot on failure, so the `QVERIFY2(... <=
+MaxSongLength)` on the next line is not reached in that run; a grid that satisfied the
+`QCOMPARE` but still ended past 1919808 would be refused by it). The mutation was reverted with
+`git checkout -- src/core/ControlCommandsNoteTools.cpp`, rebuilt (`build-5-restored.log`,
+EXIT=0) and the same test passed again (`test-7-restored.log`, EXIT=0); `git status`
+was clean afterwards.
+
 ## Self-check
 
 * **The regression test FAILS with the product change reverted and PASSES with it.** No
-  product change exists, so there is nothing to revert (`git diff -- src include plugins`
-  is empty, `wc -l` = 0). The added slots are not a regression test for a fix; they
-  measure the current contract and pass: `test-4.log`, EXIT=0. Their assertions are exact
-  (`largestNoteEnd == 128 * 3072`, `MaxSongLength == 9999 * 192`, `notes().size() == 128`),
-  so a wider grid or a moved limit fails them. `test-4.log` prints the measured numbers.
+  product change exists, so there is nothing of mine to revert (`git diff -- src include
+  plugins` is empty, `wc -l` = 0). The equivalent proof is the temporary mutant above:
+  with `generate()` writing `i * step * 5` the two largest-grid slots FAIL
+  (`test-6-mutant.log`, ctest EXIT=8, actual 1953792 > the 1919808 limit), and after
+  `git checkout` of the product file and a rebuild the same slots PASS
+  (`test-7-restored.log`, EXIT=0). On the unmutated tree the slots pass and print the
+  measured numbers (`test-4.log`: 393216 vs 1919808, EXIT=0).
 * **The test is deterministic.** No timing, sleeps, threads or races: the seed is fixed
   (default), and with `pulses == steps` every one of the 128 steps is a hit under both
   kinds, so nothing depends on the draw. Values are injected as JSON arguments; the only
