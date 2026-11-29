@@ -92,7 +92,13 @@ src/core/ControlCommandsArrangementState.cpp src/core/ControlCommandsFreeze.cpp 
   `aFrozenRowArmedByRouteNumberGetsNoClip` "clipCountOf(id) Actual 1", `freezingAnArmedTrackIsRefused` "'!one.ok' returned FALSE
   (freeze.track froze an armed track)". `git apply logs/fix-r3-only.patch` EXIT=0; build EXIT=0 (`build-green-r3-only.log`);
   `ctest -R ArmedTrackRecordClipTest --output-on-failure` EXIT=0 (`test-green-r3-only.log`).
-FULLRED_PLACEHOLDER
+- RED, full product reversal (step 4b, on the committed test, after commit 38e97ce8ab): `git apply -R logs/fix.patch` EXIT=0;
+  `cmake --build build --target zene ArmedTrackRecordClipTest -j4` EXIT=0 (`build-red-final.log`); `cd build/tests && ctest -R
+  ArmedTrackRecordClipTest --output-on-failure` EXIT=8 (`test-red-final.log`, 5 passed 5 failed): `eachArmedTrackRecordsItsSelectedInputChannel`
+  (:290), `armingAFrozenTrackIsRefused` (:304), `freezingAnArmedTrackIsRefused` (:235), `theRecordedTakePlaysBack` (:366, no clip at all),
+  `oneUndoTakesBackTheWholePass` (:388). (`aFrozenRowArmedByRouteNumberGetsNoClip` passes here because base code makes no clip at all; it
+  fails in the round-3-only red above.) GREEN: `git apply logs/fix.patch` EXIT=0; build EXIT=0 (`build-green-final.log`);
+  `ctest -R ArmedTrackRecordClipTest --output-on-failure` EXIT=0 (`test-green-final.log`, 10 passed); `git status --short` empty.
 - Family: `ctest -N -R 'Freeze|Arm|SampleRecord|RecordTools|Bounce|SampleTrack|TakeLane|ProjectJournal'` EXIT=0, 24 tests
   (`ctest-list-r3.log`); `cmake --build build --target zene <the 19 that are build targets> -j4` EXIT=0 (`build-r3-family.log`);
   `ctest -R '<same regex>' --output-on-failure -j4` EXIT=8 (`test-r3-family.log`): 21 passed, 2 skipped (`ControlFreezeTracksTranscript`,
