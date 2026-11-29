@@ -50,6 +50,8 @@ struct PunchFrames
  *  - No armed region: every frame is captured, exactly as before the gate existed.
  *  - An armed region while the song is not playing: nothing (a punch records a pass of the
  *    timeline; with the transport stopped there is no position to be inside).
+ *  - An unusable tempo or position - zero, negative, NaN or infinite: nothing, since there
+ *    is no frame to convert to. This is a shut gate, not a guess.
  *  - Otherwise the intersection, which makes pre-roll and post-roll free: the transport
  *    runs before punch-in and after punch-out while the gate stays shut.
  *
@@ -58,7 +60,19 @@ inline PunchFrames punchFramesForPeriod(bool armed, bool songPlaying, double per
 	double framesPerTick, f_cnt_t frames, tick_t punchBegin, tick_t punchEnd) noexcept
 {
 	if (!armed) { return {0, frames}; }
-	if (!songPlaying || framesPerTick <= 0.0 || punchEnd <= punchBegin) { return {0, 0}; }
+	// The finiteness of both inputs is part of this test, not an extra one: every comparison
+	// with a NaN is false, so `NaN <= 0.0` let a NaN tempo or position through, `std::clamp`
+	// returned the NaN unchanged and `static_cast<f_cnt_t>` of it is undefined behaviour -
+	// on x86-64 the integer-indefinite value, 2^63, a frame index far outside the period
+	// (cluster 3393). An infinite tempo passes `<= 0.0` as well, and 0 frames/tick times an
+	// infinite rate is a NaN, so the check has to name finiteness. Only the INPUTS are
+	// rejected: an infinite bound is left to the clamp, where a region end beyond the range
+	// of a double correctly means "past the end of this period", not "unusable".
+	if (!songPlaying || !std::isfinite(periodStartFrame) || !std::isfinite(framesPerTick)
+		|| framesPerTick <= 0.0 || punchEnd <= punchBegin)
+	{
+		return {0, 0};
+	}
 	const double from = std::ceil(static_cast<double>(punchBegin) * framesPerTick - periodStartFrame);
 	const double to = std::ceil(static_cast<double>(punchEnd) * framesPerTick - periodStartFrame);
 	const auto clampFrame = [frames](double value) {

@@ -89,7 +89,10 @@ namespace lmms::safestart
 // would be consumed by the next launch and would hide the crash marker that
 // launch finds. The next launch CONSUMES it - reads it, deletes it, and loads
 // with third-party plugins enabled - so a second crash cannot be masked by a
-// decision taken about the first. A clean exit clears both files; that is the
+// decision taken about the first. Only a DELETION that succeeded consumes it: an
+// acknowledgement that cannot be unlinked stays on disk, where every later
+// launch would read it again, so that launch runs safe instead and keeps doing
+// so until the file is really gone. A clean exit clears both files; that is the
 // whole lifecycle.
 //
 // ---------------------------------------------------------------------------
@@ -191,7 +194,8 @@ std::string markerPath();
 std::string acknowledgedPath();
 
 //! Start a session: READ the marker an earlier run left behind (if any), CONSUME
-//! the acknowledgement if one is present, then write THIS session's marker.
+//! the acknowledgement if one is present and can really be removed, then write
+//! THIS session's marker.
 //! Main thread, once per run, before any project is loaded - main() calls it
 //! beside the crash reporter's own beginSession().
 void beginSession();
@@ -214,7 +218,9 @@ bool acknowledged();
 //! disk", which is the same question asked before the marker is rewritten.
 bool previousRunExitedCleanly();
 //! Is THIS session a safe start? True only when the previous run left a marker
-//! and no acknowledgement was found. This is the flag the predicate reads.
+//! and no acknowledgement was consumed. This is the flag the predicate reads.
+//! An acknowledgement that could not be unlinked was not consumed, so it does
+//! not suppress the safe start either.
 bool safeStartActive();
 //! The record read at beginSession() (present=false when there was no marker).
 SessionRecord lastSession();

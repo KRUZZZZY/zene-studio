@@ -216,12 +216,44 @@ public:
 	 *  production. */
 	static void setPublicationStartHook( PublicationHook _hook );
 
+	/*! The stages of the teardown, in the order the destructor reaches them:
+	 *  the start of the wait for the readers that still hold a snapshot, the
+	 *  wait itself (ReaderStillHeld fires from inside the wait loop, each time
+	 *  it finds a claim still out), the free of the snapshots, the free of the
+	 *  LFO shape cache. A test uses them to decide on the order of events
+	 *  instead of on a clock. */
+	enum class TeardownStage
+	{
+		WaitingForReaders,
+		ReaderStillHeld,
+		SnapshotsFreed,
+		CacheFreed
+	};
+
+	/*! TEST SEAM. The destructor calls this hook on the thread that destroys
+	 *  the parameters, once per teardown stage, so a test can see that nothing
+	 *  a reader uses is freed while a reader still holds a snapshot. Empty in
+	 *  production. */
+	using TeardownHook = std::function<void( TeardownStage )>;
+	static void setTeardownHook( TeardownHook _hook );
+
+	/*! TEST SEAM. fillLfoLevel() calls this probe before it uses the cached LFO
+	 *  shape data, so a test can hold an audio-path reader inside the call and
+	 *  watch what the teardown does meanwhile. Null in production, so the audio
+	 *  path pays one null-pointer test and nothing else. */
+	static void setLfoCacheProbe( void ( * _probe )() );
+
+	/*! TEST SEAM. acquireAudioState() calls this probe right after its claim
+	 *  succeeded and before it loads the published snapshot, so a test can hold
+	 *  a reader between the two while the teardown runs. Null in production. */
+	static void setClaimProbe( void ( * _probe )() );
+
 	/*! TEST SEAM. How many readers hold a published snapshot right now (the
 	 *  audio path, and the seam above). A test uses it to see whether the
 	 *  audio path claimed the snapshot while the publisher was held. */
 	int audioStateReaders() const
 	{
-		return m_audioStateReaders.load(std::memory_order_seq_cst);
+		return m_audioStateReaders.load(std::memory_order_seq_cst) & ~ClosedBit;
 	}
 
 public slots:
@@ -289,7 +321,9 @@ private:
 	//! built from one of them can be recognised as stale.
 	std::atomic<std::uint64_t> m_publicationCounter;
 	//! How many readers hold a published snapshot (the audio thread, and the
-	//! test seam above). A snapshot is freed only when this is zero.
+	//! test seam above), with ClosedBit set once the teardown has begun. A
+	//! snapshot is freed only when the count part is zero and no new claim can
+	//! be taken any more.
 	mutable std::atomic<int> m_audioStateReaders;
 	//! The published snapshots that may still be held by a reader.
 	std::vector<AudioState*> m_retiredAudioStates;
@@ -316,6 +350,14 @@ private:
 	void rebuildAudioState();
 	void publishAudioState( std::unique_ptr<AudioState> _state );
 	void reclaimRetiredAudioStates();
+	//! The high bit of m_audioStateReaders: set once the teardown has begun, so
+	//! that no new reader can claim a snapshot while the readers that still
+	//! hold one are waited for. The low bits count those readers.
+	constexpr static int ClosedBit = 1 << 30;
+	//! The teardown's side: refuse new claims, then wait until no reader holds
+	//! a snapshot any more.
+	void closeAudioState();
+	void drainAudioStateReaders();
 	std::vector<sample_t> takeEnvBuffer( std::size_t _samples );
 
 

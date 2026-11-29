@@ -1,7 +1,9 @@
 /*
  * MidiSurfaceInputTest.cpp - a MIDI surface reaches the audio engine's MIDI client only through a null
  *                            check: with no engine (early startup, teardown) it stays closed and reports
- *                            "not subscribed" instead of dereferencing a null engine.
+ *                            "not subscribed" instead of dereferencing a null engine. The remote-control
+ *                            page on top of it (RemoteControls) also stays on MIDI's ordinary controller
+ *                            numbers: cluster new-p18-89, CC 120-127 are the channel-mode messages.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -26,9 +28,11 @@
 
 #include <QtTest>
 
+#include "ControlRegistry.h"
 #include "Engine.h"
 #include "MidiEvent.h"
 #include "MidiSurfaceInput.h"
+#include "RemoteControls.h"
 
 using namespace lmms;
 
@@ -50,6 +54,29 @@ protected:
 	bool decode(const MidiEvent&, TestItem*) override { return false; }
 	void apply(const TestItem&) override {}
 };
+
+//! An engine and a ready agent surface for one slot, torn down on every exit path a QVERIFY takes.
+struct EngineForOneSlot
+{
+	EngineForOneSlot()
+	{
+		Engine::init(true);
+		ControlRegistry::setReady(true);
+	}
+	~EngineForOneSlot()
+	{
+		RemoteControls::disconnect();
+		ControlRegistry::setReady(false);
+		Engine::destroy();
+	}
+};
+
+ControlResult run(const QString& id, const QJsonObject& args = {})
+{
+	return ControlRegistry::instance()->invoke(id, args);
+}
+
+int firstCcOf(RemoteControls* remote) { return remote->state().value(QStringLiteral("first_cc")).toInt(); }
 
 } // namespace
 
@@ -94,6 +121,52 @@ private slots:
 			QVERIFY(!surface.subscribed());
 		}
 		Engine::destroy();
+	}
+
+	//! Cluster new-p18-89: CC 120-127 are MIDI's channel-mode messages (All Sound Off, All Notes Off,
+	//! Omni off/on, mono/poly mode), not controls, so the eight remote knobs are ordinary controller
+	//! numbers 0-119 only and the last page starts at CC 112 (112..119). The command's schema, the
+	//! clamp a direct caller reaches, and the decoder agree on that one bound.
+	void remoteKnobsStayOffTheChannelModeControllers()
+	{
+		EngineForOneSlot engine;
+		RemoteControls::disconnect();
+		// 113..120 would put knobs on CC 120..127: refused as invalid arguments, connecting nothing.
+		for (const int channelMode : {113, 120, 127})
+		{
+			QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), channelMode}}).errorKind,
+				ControlErrorKind::InvalidArgs);
+		}
+		QVERIFY(RemoteControls::instance() == nullptr);
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), -1}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		QVERIFY(RemoteControls::instance() == nullptr);
+		// The highest page there is: 112..119. The ordinary path - the default 16, a mid-range first CC,
+		// and reconfiguring the page - is untouched.
+		const ControlResult highest = run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 112}});
+		QVERIFY2(highest.ok, qPrintable(highest.errorMessage));
+		QCOMPARE(highest.result.value(QStringLiteral("first_cc")).toInt(), 112);
+		QCOMPARE(run(QStringLiteral("remote.connect")).result.value(QStringLiteral("first_cc")).toInt(), 16);
+		QCOMPARE(run(QStringLiteral("remote.connect"), {{QStringLiteral("first_cc"), 20}})
+			.result.value(QStringLiteral("first_cc")).toInt(), 20);
+		// A direct caller bypasses the schema; the clamp keeps the same bound at both ends.
+		QCOMPARE(firstCcOf(RemoteControls::connect(QString(), QString(), 0, 120)), 112);
+		QCOMPARE(firstCcOf(RemoteControls::connect(QString(), QString(), 0, 127)), 112);
+		QCOMPARE(firstCcOf(RemoteControls::connect(QString(), QString(), 0, 112)), 112);
+		QCOMPARE(firstCcOf(RemoteControls::connect(QString(), QString(), 0, 20)), 20);
+		QCOMPARE(firstCcOf(RemoteControls::connect(QString(), QString(), 0, -5)), 0);
+		// The input side: from the clamped page CC 119 is the last knob and a channel-mode CC is not a
+		// knob turn - before the fix CC 123 (All Notes Off) arrived as knob 3 and moved a parameter.
+		RemoteControls* remote = RemoteControls::connect(QString(), QString(), 0, 120);
+		auto eventsInAfter = [&](int controller) {
+			remote->processInEvent(MidiEvent(MidiControlChange, 0, static_cast<int16_t>(controller), 100));
+			remote->drainPending();  // the UI-thread seam: no timer tick, no wall-clock wait
+			return remote->state().value(QStringLiteral("events_in")).toInt();
+		};
+		QCOMPARE(eventsInAfter(112), 1);  // knob 0
+		QCOMPARE(eventsInAfter(119), 2);  // knob 7: the last ordinary controller
+		for (const int channelMode : {120, 123, 127}) { QCOMPARE(eventsInAfter(channelMode), 2); }
+		QCOMPARE(eventsInAfter(112), 3);  // a knob CC of the page still decodes after the ignored ones
 	}
 };
 

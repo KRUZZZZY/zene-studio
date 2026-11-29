@@ -519,6 +519,7 @@ include/LfoGraph.h
 include/LibraryCellAudio.h
 include/LibraryCommandMenus.h
 include/LinkAudioFollower.h
+include/LinkAudioSend.h
 include/LinkAudioStream.h
 include/LinkPeerTransport.h
 include/LinkPhaseLock.h
@@ -760,6 +761,7 @@ include/ProjectMarkers.h
 include/ProjectNotes.h
 include/ProjectRecovery.h
 include/ProjectRenderer.h
+include/ProjectRevisionUndo.h
 include/ProjectRevisions.h
 include/ProjectSection.h
 include/ProjectSectionRegistry.h
@@ -1077,6 +1079,7 @@ plugins/Bitcrush/BitcrushControls.h
 plugins/CarlaBase/Carla.cpp
 plugins/CarlaBase/Carla.h
 plugins/CarlaBase/CarlaConfig/config.h
+plugins/CarlaBase/CarlaKnobCleanup.h
 plugins/CarlaBase/CarlaMidiHandoff.h
 plugins/CarlaBase/CarlaRenderBuffers.h
 plugins/CarlaBase/CarlaVst2Discovery.cpp
@@ -1619,6 +1622,7 @@ src/core/AutomationSwitches.cpp
 src/core/BandLimitedWave.cpp
 src/core/BatchFreeze.cpp
 src/core/BounceInPlace.cpp
+src/core/BounceOutputs.cpp
 src/core/BrowserCatalog.cpp
 src/core/BrowserFeatures.cpp
 src/core/BrowserIndex.cpp
@@ -2234,6 +2238,7 @@ src/core/ProjectKey.cpp
 src/core/ProjectMarkers.cpp
 src/core/ProjectRecovery.cpp
 src/core/ProjectRenderer.cpp
+src/core/ProjectRevisionUndo.cpp
 src/core/ProjectRevisions.cpp
 src/core/ProjectSectionRegistry.cpp
 src/core/ProjectVersion.cpp
@@ -2865,6 +2870,7 @@ tests/src/core/AudioFileProcessorWaveViewTest.cpp
 tests/src/core/AudioJackPortRestartTest.cpp
 tests/src/core/AudioOssDeviceConfigTest.cpp
 tests/src/core/AudioOssWriteTest.cpp
+tests/src/core/AudioPortAudioInputPathTest.cpp
 tests/src/core/AudioPortsModelTest.cpp
 tests/src/core/AudioPortsTest.cpp
 tests/src/core/AudioResamplerPoolMemoryTest.cpp
@@ -2891,6 +2897,7 @@ tests/src/core/BatchFreezeTest.cpp
 tests/src/core/BenchmarkBaseline.h
 tests/src/core/BiquadSectionTest.cpp
 tests/src/core/BounceInPlaceTest.cpp
+tests/src/core/BounceOutputsTest.cpp
 tests/src/core/BrowserCatalogQueryTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserCollectionStoreWriteTest.cpp
@@ -3255,6 +3262,7 @@ tests/src/core/RemotePluginClientE2ETest.cpp
 tests/src/core/RemotePluginShmFifoNoSysIpcProbe.cpp
 tests/src/core/RemotePluginShmFifoTest.cpp
 tests/src/core/RenderJobQueueTest.cpp
+tests/src/core/RenderQueueFreezeRefusalTest.cpp
 tests/src/core/RenderSourceGuardTest.cpp
 tests/src/core/RenderTaskLifecycleTest.cpp
 tests/src/core/RetroAudioCaptureTest.cpp
@@ -3333,6 +3341,7 @@ tests/src/core/SmfInterchangeRoundTripTest.cpp
 tests/src/core/SmfInterchangeTest.cpp
 tests/src/core/SmfInterchangeTestSupport.h
 tests/src/core/SmfNoteReadTest.cpp
+tests/src/core/SongEmptyLoopRangeTest.cpp
 tests/src/core/StableTrackIdsTest.cpp
 tests/src/core/StemExportTest.cpp
 tests/src/core/StemExportTestSupport.h
@@ -3641,6 +3650,7 @@ tests/src/plugins/AudioPluginTest.cpp
 tests/src/plugins/BitInvaderAllocationTest.cpp
 tests/src/plugins/BitInvaderLoadSettingsTest.cpp
 tests/src/plugins/BusesTestInstrument.cpp
+tests/src/plugins/CarlaKnobCleanupTest.cpp
 tests/src/plugins/CarlaMidiHandoffTest.cpp
 tests/src/plugins/CarlaParamFloatModelTest.cpp
 tests/src/plugins/CarlaPlayImplTest.cpp
@@ -3765,6 +3775,7 @@ tests/src/tracks/SampleClipSourceSwapTest.cpp
 tests/src/tracks/SampleClipStretchTest.cpp
 tests/src/tracks/SampleClipTransientRepeatSafetyTest.cpp
 tests/src/tracks/SampleClipTransientRepeatTest.cpp
+tests/src/tracks/SampleClipWarpCrossingTest.cpp
 tests/src/tracks/SampleClipWarpModesTest.cpp
 tests/src/tracks/SampleClipWarpTest.cpp
 tests/src/tracks/SampleClipWindowRemainderTest.cpp

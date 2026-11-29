@@ -42,6 +42,9 @@
  * Boston, MA 02110-1301 USA.
  */
 
+#include <cmath>
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonArray>
@@ -481,6 +484,52 @@ private slots:
 		foreign.remove(QStringLiteral("id"));
 		QVERIFY(!LinkSyncEngine::decodePacket(QJsonDocument(foreign).toJson(QJsonDocument::Compact),
 			&decoded));
+	}
+
+	/*! A non-finite session tempo is refused at the model's own door.
+	 *  `std::clamp` cannot constrain NaN - both of its comparisons are false,
+	 *  so it returns the NaN it was given - and the value was stored as the
+	 *  session tempo, published to peers and handed to `lround`. A refusal
+	 *  moves nothing: not the session tempo, not the revision, not the
+	 *  engine's own tempo.
+	 */
+	void nonFiniteSessionTempoIsRefusedAtTheModel()
+	{
+		setEnabledForTest(false);
+		setEnabledForTest(true);
+		LinkSyncEngine* sync = LinkSyncEngine::instance();
+		const double before = sync->sessionTempo();
+		const QJsonObject beforeState = state();
+		const quint32 revision = revisionOf(beforeState);
+		const int engineBpm = engineTempo();
+		const bool wasLocal = beforeState.value(QStringLiteral("tempo_is_local")).toBool();
+		QVERIFY2(std::isfinite(before), qPrintable(QStringLiteral("the fixture's session tempo is %1").arg(before)));
+
+		const double refused[] = {
+			std::numeric_limits<double>::quiet_NaN(),
+			std::numeric_limits<double>::infinity(),
+			-std::numeric_limits<double>::infinity()};
+		for (const double bpm : refused)
+		{
+			sync->setSessionTempo(bpm);
+			const double sessionTempo = sync->sessionTempo();
+			QVERIFY2(std::isfinite(sessionTempo),
+				qPrintable(QStringLiteral("setSessionTempo(%1) stored a session tempo of %2")
+					.arg(bpm).arg(sessionTempo)));
+			QVERIFY2(sessionTempo == before,
+				qPrintable(QStringLiteral("setSessionTempo(%1) moved the session tempo to %2 (was %3)")
+					.arg(bpm).arg(sessionTempo).arg(before)));
+			QCOMPARE(revisionOf(state()), revision);
+			QCOMPARE(state().value(QStringLiteral("tempo_is_local")).toBool(), wasLocal);
+			QCOMPARE(state().value(QStringLiteral("session_tempo")).toDouble(), before);
+			QCOMPARE(engineTempo(), engineBpm);
+		}
+
+		// The refusal is for non-finite values ONLY: a finite value outside the
+		// session range keeps the old behaviour and is clamped, not refused.
+		sync->setSessionTempo(link::MinSessionTempo - 10.0);
+		QCOMPARE(sync->sessionTempo(), link::MinSessionTempo);
+		QCOMPARE(revisionOf(state()), revision + 1);
 	}
 
 	//! Every refusal is typed and changes nothing: the quantum range, the tempo
