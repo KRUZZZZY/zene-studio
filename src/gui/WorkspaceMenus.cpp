@@ -24,6 +24,8 @@
 
 #include "WorkspaceMenus.h"
 
+#include <utility>
+
 #include <QApplication>
 #include <QJsonArray>
 #include <QKeySequence>
@@ -32,6 +34,7 @@
 #include <QTimer>
 
 #include "ArrangerAids.h"
+#include "Appearance.h"
 #include "CommandForm.h"
 #include "CommandLists.h"
 #include "ControlRegistry.h"
@@ -72,9 +75,10 @@ void list(QMenu* menu, const QString& label, ListSpec (*make)())
 	});
 }
 
-void choices(QMenu* menu, const QString& label, const QString& id, const QString& key)
+//! A submenu of @a key's values; with @a current, the entry holding what @a current reads is the one ticked.
+void choices(QMenu* menu, const QString& label, const QString& id, const QString& key, std::function<QJsonValue()> current = {})
 {
-	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; });
+	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; }, std::move(current));
 }
 
 //! A disabled line saying what the entries below keep; it declares the list command it reads (A15).
@@ -182,16 +186,20 @@ void populateCustomiseExtras(QMenu* menu)
 	QMenu* theme = menu->addMenu(QObject::tr("Theme"));
 	// Theme 20: a section heading, not an entry - it runs nothing, so it declares no command.
 	theme->addSection(QObject::tr("Changes apply at the next start"));
-	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"));
+	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"),
+		[] { return QJsonValue(appearance::options().palette); });
 	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets - chosen beside the palette; one command.
-	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"));
+	// Ticked from the preference in force, so reopening the submenu says which workspace the next start draws.
+	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"),
+		[] { return QJsonValue(appearance::options().workspace); });
 	// 0.5.0 UX decision (theme 23): one global zoom sizes everything; accessible mode replaces the density presets.
 	QMenu* zoom = theme->addMenu(QObject::tr("Interface Zoom"));
 	for (const int percent : {75, 100, 125, 150, 175, 200})
 	{
 		run(zoom, QObject::tr("%1%").arg(percent), QStringLiteral("window.appearance"), {{QStringLiteral("scale"), percent / 100.0}});
 	}
-	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"));
+	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"),
+		[] { return QJsonValue(appearance::options().accessible); });
 	list(theme, QObject::tr("Colours..."), CommandLists::themeColors);
 	run(theme, QObject::tr("Export Theme..."), QStringLiteral("theme.export"), {}, true);
 	run(theme, QObject::tr("Import Theme..."), QStringLiteral("theme.import"), {}, true);
