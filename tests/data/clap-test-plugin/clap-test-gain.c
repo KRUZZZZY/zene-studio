@@ -95,6 +95,9 @@ typedef struct gain_plugin
 	uint32_t gui_width;
 	uint32_t gui_height;
 	bool gui_scale_finite;
+	/* cluster new-p16-320: CLAP_TEST_GAIN_LATENCY_REPORT makes this instance announce its latency with
+	   clap_host_latency.changed(), once, so a test can prove the host acts on the report. */
+	bool latency_reported;
 } gain_plugin_t;
 
 static const clap_plugin_descriptor_t s_descriptor = {
@@ -176,6 +179,12 @@ static bool gain_params_get_info(const clap_plugin_t* plugin, uint32_t index, cl
 	if (index == 0)
 	{
 		gain_param_info(info, PARAM_GAIN, self->renamed ? "Level" : "Gain", 1.0, 1.0);
+		/* cluster new-p12-345: once the info rescan is under way (renamed), Gain's DEFAULT changes while its
+		   shape - the range and the flags - stays the same, so the host takes the in-place
+		   refreshParamInfo path and writes the descriptor's default field while the audio thread may be
+		   processing the effect. */
+		const char* rescanDefault = getenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+		if (self->renamed && rescanDefault != NULL) { info->default_value = atof(rescanDefault); }
 		return true;
 	}
 	if (self->extended) { return gain_params_get_extended_info(index, info); }
@@ -646,6 +655,7 @@ static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint3
 	self->host_flushes = 0;
 	self->in_process = 0;
 	self->return_pending = 0;
+	self->latency_reported = false;
 	if (getenv("CLAP_TEST_GAIN_MAIN_THREAD") != NULL || getenv("CLAP_TEST_GAIN_RESCAN") != NULL
 		|| getenv("CLAP_TEST_GAIN_REQUEST_FLUSH") != NULL || getenv("CLAP_TEST_GAIN_CLOSE_GUI") != NULL)
 	{
@@ -775,6 +785,16 @@ static clap_process_status gain_process(const clap_plugin_t* plugin, const clap_
 	{
 		self->recorded[self->recorded_count] = frames;
 		self->recorded_count += 1;
+	}
+	/* cluster new-p16-320: the plug-in announces that its latency changed - clap_host_latency.changed(),
+	   the plug-in's own notification - once per activation. Reported from process() so the host's answer
+	   is exercised on a thread that is not the host's control thread. */
+	if (!self->latency_reported && getenv("CLAP_TEST_GAIN_LATENCY_REPORT") != NULL)
+	{
+		const clap_host_latency_t* latency =
+			(const clap_host_latency_t*)self->host->get_extension(self->host, CLAP_EXT_LATENCY);
+		if (latency != NULL && latency->changed != NULL) { latency->changed(self->host); }
+		self->latency_reported = true;
 	}
 	self->in_process = 0;
 	return CLAP_PROCESS_CONTINUE;

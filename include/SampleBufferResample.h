@@ -40,7 +40,8 @@ namespace lmms
  *
  *  Contract: returns nullptr on a null @a input or a zero @a rate (failure; callers fall back to
  *  the source). Returns @a input itself, unchanged, when it is empty, has a zero source rate, or
- *  is already at @a rate. */
+ *  is already at @a rate. An unusable @a rate - above INT_MAX, which a buffer cannot store, or
+ *  outside the resampler's [1/256, 256] conversion window - is passed through unchanged as well. */
 LMMS_EXPORT auto resampleBuffer(const std::shared_ptr<const SampleBuffer>& input, sample_rate_t rate)
 	-> std::shared_ptr<const SampleBuffer>;
 

@@ -124,6 +124,17 @@ public:
 	void setRatio(double ratio) { m_ratio = ratio; }
 
 	/**
+	 * @brief Sets the ratio and makes the next `process()` use it from its first frame.
+	 *
+	 * `setRatio()` lets libsamplerate glide from the previous ratio to the new one
+	 * across the next block; this (`src_set_ratio`) makes the change a step - what a
+	 * warp marker is (cluster new-p8-212). No allocation, no lock.
+	 *
+	 * @throws `std::runtime_error` if libsamplerate refuses the ratio, as `process()` does.
+	 */
+	void setRatioNow(double ratio);
+
+	/**
 	 * @brief Sets the resampling ratio to `output / input`.
 	 * @param input Input sample rate.
 	 * @param output Output sample rate.
@@ -168,6 +179,9 @@ public:
 	//! Count converter states created while RealtimeScope is active.
 	static auto realtimeConverterAllocationsForTest() noexcept -> std::uint64_t;
 	static void resetRealtimeConverterAllocationsForTest() noexcept;
+	//! Count converter states dropped while RealtimeScope is active.
+	static auto realtimeConverterDeletionsForTest() noexcept -> std::uint64_t;
+	static void resetRealtimeConverterDeletionsForTest() noexcept;
 	static auto realtimeVoiceConverterCapacityForTest() noexcept -> std::size_t;
 	static auto freeRealtimeVoiceConvertersForTest() noexcept -> std::size_t;
 #endif

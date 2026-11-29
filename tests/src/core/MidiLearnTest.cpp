@@ -37,6 +37,7 @@
 #include "MidiController.h"
 #include "MidiEvent.h"
 #include "MidiLearn.h"
+#include "MeterModel.h"
 #include "MidiPort.h"
 #include "Song.h"
 #include "TimePos.h"
@@ -108,6 +109,39 @@ private slots:
 		QCOMPARE(TimePos::fromFrames(1024, -1.0f).getTicks(), tick_t{0});
 		QCOMPARE(TimePos::fromFrames(1024, std::numeric_limits<float>::quiet_NaN()).getTicks(), tick_t{0});
 		QCOMPARE(TimePos::fromFrames(1024, std::numeric_limits<float>::infinity()).getTicks(), tick_t{0});
+	}
+
+	//! Cluster new-p14-338: TimePos::ticksPerBar(TimeSig) divides integers, so a
+	//! hand-built TimeSig{1, 256} would give zero. The product never builds one:
+	//! every TimeSig comes from a MeterModel, whose numerator and denominator
+	//! are clamped to 1..32. This pins that contract - out-of-range values are
+	//! clamped, and every signature the model can hold leaves a nonzero bar and
+	//! beat, so the modulo and division helpers have a nonzero divisor.
+	void everyMeterModelSignatureHasNonzeroTicksPerBarAndBeat()
+	{
+		MeterModel meter(nullptr);
+		meter.numeratorModel().setValue(0);
+		meter.denominatorModel().setValue(256);
+		QCOMPARE(meter.getNumerator(), 1);
+		QCOMPARE(meter.getDenominator(), 32);
+
+		const TimePos pos(1000);
+		for (int num = 1; num <= 32; ++num)
+		{
+			for (int den = 1; den <= 32; ++den)
+			{
+				meter.numeratorModel().setValue(num);
+				meter.denominatorModel().setValue(den);
+				QCOMPARE(meter.getNumerator(), num);
+				QCOMPARE(meter.getDenominator(), den);
+				const TimeSig sig(meter);
+				QVERIFY2(TimePos::ticksPerBar(sig) >= 6, qPrintable(QStringLiteral("%1/%2").arg(num).arg(den)));
+				QVERIFY2(pos.ticksPerBeat(sig) >= 6, qPrintable(QStringLiteral("%1/%2").arg(num).arg(den)));
+				QVERIFY(pos.getTickWithinBar(sig) < TimePos::ticksPerBar(sig));
+				QVERIFY(pos.getBeatWithinBar(sig) >= 0);
+				QVERIFY(pos.getTickWithinBeat(sig) < pos.ticksPerBeat(sig));
+			}
+		}
 	}
 
 	//! Cluster new-p15-273: replacing a controller connection gives up the old

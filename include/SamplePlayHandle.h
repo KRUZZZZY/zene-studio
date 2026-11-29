@@ -29,6 +29,7 @@
 #include "Sample.h"
 #include <atomic>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <limits>
@@ -68,6 +69,27 @@ public:
 	 *  #611: docs/CLIP-CAPTURE-DESIGN.md §2.5, invariant I1). */
 	SamplePlayHandle( SampleClip* clip, const SampleWindow& window );
 	~SamplePlayHandle() override;
+
+	/*! Cluster new-p15-181: the engine frees a handle where it disposes it, and it disposes finished handles on
+	 *  the audio thread (AudioEngine::renderStageEffects). Destroying this handle is not free: it hands the clip's
+	 *  comp-slip readers (a heap object) and its pre-fade / loop Sample snapshots back to the allocator. A handle
+	 *  that owns such state therefore asks the engine NOT to delete it: it is pushed on a lock-free retire list
+	 *  (one compare-and-swap, no allocation, no lock, no wait) and deleted by reclaimRetired() on the control
+	 *  thread - the contract SampleVoicePool and MpeStreamSnapshot already use. A handle without that state -
+	 *  every handle of a clip with no comp slip, no pre-fades and no audio loop - returns false and is deleted
+	 *  exactly where it always was. See also PlayHandle::handOverToOwner(). */
+	bool handOverToOwner() noexcept override;
+
+	//! Whether destroying this handle frees heap memory: the comp-slip readers, or a Sample snapshot.
+	bool ownsHeapBackedState() const noexcept
+	{
+		return m_compSlip != nullptr || m_preFadeSample.has_value() || m_loopSample.has_value();
+	}
+
+	/*! Delete the handles the render path retired. Does nothing and frees nothing while a RealtimeScope is active;
+	 *  the list is kept for the next call. Returns how many handles it freed. Called by the engine's
+	 *  control-thread service point (AudioEngine::serviceAudioBusHandlesOnControlThread) and its destructor. */
+	static std::size_t reclaimRetired() noexcept;
 
 	inline bool affinityMatters() const override
 	{
@@ -214,21 +236,42 @@ private:
 	std::uint16_t m_poolSlot = NotPooled;
 	bool m_frozenTakePoolVoice = false;
 
-	//! The resampler ratio for the period about to be rendered: the local
-	//! warp rate at the source frame this period starts on, over the natural
-	//! rate. Exactly 1.0 for every clip with no markers and no source tempo.
-	float warpRatio() const;
+	//! The resampler ratio at source frame \a position: the natural rate over
+	//! the local warp rate there. Exactly 1.0 for every clip with no markers
+	//! and no source tempo.
+	float warpRatioAt(double position) const;
 	//! ED-152 / ED-179: the clip's speed this period (clipSpeedAt); exactly 1 for a clip that keeps its speed.
 	float speedHere() const;
+
+	/*! cluster new-p8-212: a render is split at every warp marker it crosses.
+	 *
+	 *  `framesBeforeNextMarker` is how many of the next \a frames output frames
+	 *  lie before the first marker after source frame \a position, read at
+	 *  \a speed source frames per output frame - at least 1, and \a frames when
+	 *  no marker lies ahead (a clip with fewer than two markers has one rate).
+	 *  `sourceSpeedFor` turns a converter ratio into that speed, with the
+	 *  sample's own rate and tuning, exactly as the stretcher path always has.
+	 *  `resampledPosition` is the source frame the converter has read up to:
+	 *  `Sample::play` stages frames ahead of it, and those are not heard yet. */
+	f_cnt_t framesBeforeNextMarker(double position, double speed, f_cnt_t frames) const;
+	double sourceSpeedFor(double ratio) const;
+	double resampledPosition() const;
+	//! The resample render of \a frames frames, one `Sample::play` per warp
+	//! segment; \a periodOffset is where they start inside this period.
+	void renderResampled(SampleFrame* dst, f_cnt_t frames, f_cnt_t periodOffset);
+	//! The pitch-preserving render's spans; returns the frames the stretcher wrote.
+	f_cnt_t renderStretchedSpans(const SampleFrame* window, f_cnt_t windowFrames, SampleFrame* dst, f_cnt_t frames);
+	//! The warp ratio the last resampled span used; a different one next is a crossed marker.
+	float m_spanWarpRatio = 0.0f;
 
 	/*! Renders \a frames output frames of a clip whose rate change is
 	 *  pitch-preserving (row 30), reading the clip's window through
 	 *  `m_stretcher` instead of `Sample::play`'s resampler.
 	 *
 	 *  The source frames per output frame are
-	 *  `(speedHere() / warpRatio()) / (sampleRateRatio * freqRatio)` — the
+	 *  `(speedHere() / warpRatioAt()) / (sampleRateRatio * freqRatio)` — the
 	 *  reciprocal of the converter ratio the resample path would hand
-	 *  `AudioResampler` (`warpRatio() / speedHere()` times the sample's own
+	 *  `AudioResampler` (`warpRatioAt() / speedHere()` times the sample's own
 	 *  ratios), so both modes put the same source frames on the same timeline
 	 *  and differ only in what they do to the waveform's period. The handle's
 	 *  playback state is advanced to the stretcher's own analysis cursor, which
@@ -316,6 +359,12 @@ private:
 	void snapshotAudioLoop(const SampleClip* clip, const SampleWindow& window);
 	std::optional<Sample> m_loopSample;
 	Sample::Loop m_loopMode = Sample::Loop::Off;
+
+	/*! Cluster new-p15-181: push this handle on the retire list (see handOverToOwner()). One compare-and-swap;
+	 *  the link lives in the handle, so a retire allocates nothing. */
+	bool retireSelf() noexcept;
+	//! The retire list's link: written only while the handle is unreachable to every other thread.
+	SamplePlayHandle* m_retiredNext = nullptr;
 } ;
 
 

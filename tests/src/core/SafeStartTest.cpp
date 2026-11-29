@@ -620,6 +620,92 @@ private slots:
 	}
 
 	// -----------------------------------------------------------------------
+	// 4b. A FAILED CONSUMPTION IS NOT A CONSUMPTION. An acknowledgement that
+	//     cannot be unlinked stays on disk, where every later launch reads it
+	//     again - so treating the decision as taken would mask the crash it was
+	//     meant to answer, and every crash after it (cluster 5298). The launch
+	//     that cannot consume it runs SAFE, the reading this module takes
+	//     everywhere else, and the launches after it keep starting safe until
+	//     the file is really gone.
+	// -----------------------------------------------------------------------
+	void acknowledgementThatCannotBeRemovedDoesNotMaskLaterCrashes()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+
+		// A marker left by a crashed run, planted the way the cases above do.
+		{
+			QFile marker(QString::fromStdString(markerPath()));
+			QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+			marker.write("Zene Studio safe-start marker v1\npid=4248\ntime_unix=1700000003\n");
+		}
+		const QString acknowledgedFile = QString::fromStdString(acknowledgedPath());
+
+		// The safe session that accepts the offer.
+		beginSession();
+		QVERIFY2(safeStartActive(), "the precondition broke: this launch is not the safe one");
+		acknowledge();
+		QVERIFY2(acknowledged(), "the precondition broke: the offer was not accepted");
+
+		// The acknowledgement cannot be unlinked: a NON-EMPTY DIRECTORY sits at
+		// its path, which unlink() (EISDIR) cannot remove and rmdir() refuses
+		// (ENOTEMPTY). That failure is the same for every uid and on every
+		// platform, unlike a read-only parent directory, whose unlink root is
+		// still allowed to perform.
+		QVERIFY(QFile::remove(acknowledgedFile));
+		QVERIFY(QDir().mkpath(acknowledgedFile + QStringLiteral("/blocker")));
+		QVERIFY2(QFileInfo(acknowledgedFile).isDir(),
+			"the precondition broke: the obstruction is not a directory");
+		QVERIFY2(!QFile::remove(acknowledgedFile),
+			"the precondition broke: this uid CAN remove a non-empty directory");
+
+		// THE ACKNOWLEDGED LAUNCH. It could not consume the decision, so it must
+		// not act as if it had.
+		beginSession();
+		QVERIFY2(safeStartActive(),
+			"an acknowledgement that could not be removed must not suppress the safe start");
+		QVERIFY2(acknowledged(), "the file that could not be removed is still on disk");
+		QVERIFY2(shouldSkipPluginInstance("totallythirdparty", ThirdPartyPath),
+			"a launch that could not consume the acknowledgement must skip third-party plugins");
+
+		// The launch above crashed: its marker is on disk, and so is the
+		// acknowledgement that was never consumed. Every launch after it must
+		// still start safe - this masking is what the finding describes.
+		for (int launch = 0; launch < 2; ++launch)
+		{
+			beginSession();
+			QVERIFY2(safeStartActive(),
+				"an unconsumed acknowledgement must not mask the crash of a later launch");
+		}
+
+		// The obstruction goes away and the machine behaves exactly as it did: a
+		// safe session may still accept the offer, and the next launch consumes it.
+		QVERIFY2(QDir(acknowledgedFile).removeRecursively(),
+			"the obstruction must be removable for the recovery half to mean anything");
+		acknowledge();
+		QVERIFY2(acknowledged(), "the acknowledgement must be writable again");
+		beginSession();
+		QVERIFY2(!acknowledged(), "a removable acknowledgement is CONSUMED by its launch");
+		QVERIFY2(!safeStartActive(), "the acknowledged launch must be a normal one");
+		endSession();
+		QVERIFY(!markerExists());
+		QVERIFY(!acknowledged());
+
+		// The narrower rule must not become a wider one: an unremovable
+		// acknowledgement with no marker behind it is not a crash, so it makes no
+		// safe start - the marker is still the signal.
+		QVERIFY(QDir().mkpath(acknowledgedFile + QStringLiteral("/blocker")));
+		beginSession();
+		QVERIFY2(!safeStartActive(),
+			"no marker was behind it: an unconsumed acknowledgement alone is not a safe start");
+		endSession();
+		QVERIFY(QDir(acknowledgedFile).removeRecursively());
+		QVERIFY2(QDir(dir.path()).entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+			"the session left a file of its own behind");
+	}
+
+	// -----------------------------------------------------------------------
 	// 5. THE PREDICATE'S CLASSIFICATION. "Third-party" is a definition, so it is
 	//    asserted: a file under a directory this build ships from is NOT
 	//    third-party (LMMS_PLUGIN_DIR is how the build tree names one), anything
