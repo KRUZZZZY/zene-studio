@@ -57,8 +57,8 @@ Sibling owners of the same list pass their own count, so the shared loader is co
 ## The test that pins it
 
 `tests/src/core/InstrumentRoutingTestParts2.h:41` - `InstrumentRoutingTest::midiPartsRefuseChannelsOutsideTheRange`
-(declared `tests/src/core/InstrumentRoutingTest.cpp:253-255`, included at `:282`, registered
-`tests/fork-sources.txt:820`).
+(declared `tests/src/core/InstrumentRoutingTest.cpp:253-255`, included at `:282`; registered in
+`tests/fork-sources.txt:820` and, as the whole-tree scope requires, `tests/all-sources.txt:3074`).
 
 It loads a project document with four `<zone>` elements - `chain="16"` (keys 0..127, first), `chain="-1"`
 (keys 0..127, second), `chain="15"` (keys 30..40) and `chain="0"` (keys 50..60) - then asserts:
@@ -105,6 +105,13 @@ test binaries and ctest from `build/tests`.
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 20-gates-final-layout.log 2>&1`
   -> `GATES_EXIT=0`, `RESULT: PASS` (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
   no-tautology, doc-figures, complexity, file-length all PASS)
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-85 > 21-submit-check.log 2>&1`
+  -> `SUBMIT_EXIT=1`: one FAIL, `gates (feature_check.py) - FAIL fork-sources exit 1 | FAIL all-sources-reproduce exit 1`.
+  The new header was untracked when log 20 ran, so the recipe could not derive it; after the commit it was derived
+  and `tests/all-sources.txt` was missing the entry the recipe emits.
+- `tests/all-sources.txt:3074` - the derived entry added in the recipe's own order (after
+  `InstrumentRoutingTestParts1.h`); `python3 .../feature_check.py <worktree> > 22-gates-after-all-sources.log 2>&1`
+  -> `GATES_EXIT=0`, `RESULT: PASS` (all eight rows PASS).
 
 Logs 01-12 are the same cycle before the test moved: the first version of the slot lived inside
 `tests/src/core/InstrumentRoutingTestParts1.h`, and `12-gates.log` shows that file crossing the 500-code-line
@@ -163,9 +170,10 @@ None: this job changes no command file, so there are no sibling commands to reco
 
 ### Other completion-check items
 
-- Registration: `tests/src/core/InstrumentRoutingTestParts2.h` is in `tests/fork-sources.txt` (line 820, the file
-  still ends with a newline); no product file and no upstream-inherited file changed, so
-  `tests/upstream-modifications.txt` is unchanged. `fork-sources` gate PASS.
+- Registration: `tests/src/core/InstrumentRoutingTestParts2.h` is in `tests/fork-sources.txt` (line 820) and in
+  `tests/all-sources.txt` (line 3074), both in the order their header recipes emit and both files still end with a
+  newline; no product file and no upstream-inherited file changed, so `tests/upstream-modifications.txt` is
+  unchanged. `fork-sources` and `all-sources-reproduce` gates PASS (`GATES_EXIT=0`, log 22).
 - Undo: nothing added; the parts' three commands keep their recorded steps. No new control command, so
   `ControlCommandsSnapshot` does not move.
 - Realtime: no product change, and the test's `noteOnChannel` calls run on the test thread; nothing added to the
