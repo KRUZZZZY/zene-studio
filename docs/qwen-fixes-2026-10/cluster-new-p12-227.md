@@ -124,5 +124,5 @@ the note wraps in 32-bit snapping, the score is not refused, and the test fails 
   listed in `docs/qwen-fixes-2026-10/cluster-3471.md`.
 - The time-signature leg of the refusal (`barTicksOf` returning 0 for a bar longer than `INT_MAX/4`,
   `src/core/ScoreExport.cpp:55-59` and `:317-319`) has no test of its own.
-- `Note::endPos()` (`include/Note.h:343-347`) still wraps a `TimePos` for positions near `INT_MAX`; `ScoreExport`
+- `Note::endPos()` (`include/Note.h:344-348`) still wraps a `TimePos` for positions near `INT_MAX`; `ScoreExport`
   stopped using it, but its other callers were not audited here.
