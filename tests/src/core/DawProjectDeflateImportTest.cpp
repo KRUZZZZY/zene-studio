@@ -246,6 +246,28 @@ QStringList kindsOf(const QJsonArray& deviations)
 	return kinds;
 }
 
+//! A document in the writer's own shape for one track (docs/DAWPROJECT-INTERCHANGE.md section 2),
+//! except that the caller gives the structure element its NAME - so a damaged document and a good one
+//! differ in exactly that name and nothing else. No <Arrangement>: the track is the whole content, and
+//! a lane would refuse a clip whose track id is not in the document (a different finding, not this one).
+QByteArray oneTrackDocument(const QByteArray& structureName)
+{
+	return QByteArray("<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"140\"/><TimeSignature numerator=\"4\" denominator=\"4\"/></Transport>"
+		"<") + structureName + ">"
+		"<Track contentType=\"notes\" id=\"track0\" name=\"Bass\">"
+		"<Channel id=\"strip1\" name=\"Bass\"/></Track>"
+		"</" + structureName + ">"
+		"</Project>";
+}
+
+//! The smallest document Project.xsd allows: a root and the required <Application>.
+QByteArray minimalDocument()
+{
+	return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>");
+}
+
 } // namespace
 
 class DawProjectDeflateImportTest : public QObject
@@ -696,6 +718,89 @@ private slots:
 		QVERIFY2(dawProjectZipReadTolerant(below, &entries, &report, &error), qPrintable(error));
 		QCOMPARE(entries.size(), static_cast<std::size_t>(65534));
 		QVERIFY(report.deviations.empty());
+	}
+
+	//! Queue cluster gui-1129: a WELL-FORMED document whose structure element does not carry the name the
+	//! format declares. The reader does not know the name, so the tracks inside it cannot be read - and
+	//! the import used to apply what was left (no tracks at all) with `deviation_count` 0 and no word
+	//! about the content it had dropped. The skip is now REPORTED, through the import path the GUI drives.
+	void aStructureUnderAForeignNameIsReportedByTheImport()
+	{
+		const QString path = containerOf(QStringLiteral("damaged-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), oneTrackDocument("Structur"))});
+		const ControlResult result = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("track_count")).toInt(), 0);  // the track could not be read
+		QCOMPARE(result.result.value(QStringLiteral("deviation_count")).toInt(), 1);
+		const QJsonArray deviations = result.result.value(QStringLiteral("deviations")).toArray();
+		QCOMPARE(kindsOf(deviations), (QStringList{QStringLiteral("damaged_structure|project.xml")}));
+		const QString detail = deviations.at(0).toObject().value(QStringLiteral("detail")).toString();
+		QVERIFY2(detail.contains(QStringLiteral("Structur")), qPrintable(detail));
+		QVERIFY2(detail.contains(QStringLiteral("Track")), qPrintable(detail));
+	}
+
+	//! The same document through `dawproject.read`: reported, and the session is not touched by a read.
+	void aStructureUnderAForeignNameIsReportedByTheRead()
+	{
+		const QString path = containerOf(QStringLiteral("damaged-structure-read.dawproject"),
+			{stored(QStringLiteral("project.xml"), oneTrackDocument("Structur"))});
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QCOMPARE(read.result.value(QStringLiteral("deviation_count")).toInt(), 1);
+		QCOMPARE(kindsOf(read.result.value(QStringLiteral("deviations")).toArray()),
+			(QStringList{QStringLiteral("damaged_structure|project.xml")}));
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
+	}
+
+	//! The documents that must stay silent: the format's own name (the track imports, nothing reported),
+	//! the smallest document Project.xsd allows, and <Resources> - content this module never carries.
+	void supportedDocumentsCarryNoStructureDeviation()
+	{
+		const QString good = containerOf(QStringLiteral("good-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), oneTrackDocument("Structure"))});
+		const ControlResult imported = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), good}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("track_count")).toInt(), 1);
+		QCOMPARE(imported.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+
+		const QString minimal = containerOf(QStringLiteral("minimal-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), minimalDocument())});
+		const ControlResult readMinimal = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), minimal}});
+		QVERIFY2(readMinimal.ok, qPrintable(readMinimal.errorMessage));
+		QCOMPARE(readMinimal.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+
+		QByteArray withResources = oneTrackDocument("Structure");
+		withResources.replace("</Project>", "<Resources><Audio><File path=\"audio/present.wav\"/>"
+			"</Audio></Resources></Project>");
+		const QString resources = containerOf(QStringLiteral("resources-structure.dawproject"),
+			{deflated(QStringLiteral("project.xml"), withResources),
+			 stored(QStringLiteral("audio/present.wav"), QByteArray("RIFF....WAVE-data"))});
+		const ControlResult readResources = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), resources}});
+		QVERIFY2(readResources.ok, qPrintable(readResources.errorMessage));
+		QCOMPARE(readResources.result.value(QStringLiteral("deviation_count")).toInt(), 0);
+		QCOMPARE(readResources.result.value(QStringLiteral("referenced_file_count")).toInt(), 1);
+		QCOMPARE(readResources.result.value(QStringLiteral("track_count")).toInt(), 1);
+	}
+
+	//! A document with many structures under names the reader does not know: reported, and BOUNDED - a
+	//! mangled or hostile document must not choose how large the deviation report grows.
+	void structureDeviationsAreBounded()
+	{
+		QByteArray many = "<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>";
+		for (int index = 0; index < 40; index++)
+		{
+			const QByteArray ordinal = QByteArray::number(index);
+			many += "<Lost" + ordinal + "><Channel id=\"strip" + ordinal + "\"/></Lost" + ordinal + ">";
+		}
+		many += "</Project>";
+		const QString path = containerOf(QStringLiteral("many-damaged-structures.dawproject"),
+			{deflated(QStringLiteral("project.xml"), many)});
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		const int count = read.result.value(QStringLiteral("deviation_count")).toInt();
+		QVERIFY2(count > 0, "no damaged structure was reported at all");
+		QVERIFY2(count < 40, "the report is unbounded: one deviation per damaged element");
 	}
 };
 
