@@ -98,7 +98,8 @@ from the worktree root, `ctest` from `build/tests`.
 | build the family targets | `bash .../logs/build-family.sh` | 0 | `build-6-family.log` |
 | MIDI family, all built | `ctest -R 'Midi' --output-on-failure` | 0 | `test-8-midi-family.log` (51/51 passed) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
-| gates after the commit | same command | see `## Self-check` | `gates-2.log` |
+| gates after the commit | same command | 0 | `gates-2.log` (8 PASS, RESULT: PASS) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-135` | 0 | `check-1.log` (RESULT: PASS - submit, no FAIL) |
 
 `test-1-red.log` ends `Totals: 21 passed, 2 failed, 0 skipped` and `EXIT=8`;
 `test-5-reverted-red.log` fails the same two slots; `test-2-green.log` and
