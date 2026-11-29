@@ -183,6 +183,15 @@ already registered in `tests/all-sources.txt` and `tests/fork-sources.txt`.
   arrow steps now belong to the mixer while PageUp/PageDown/Home/End still step the knob.
 - **If ALREADY-FIXED or FALSE-POSITIVE:** not claimed — the verdict is FIXED, with the code above and the
   RED run as the evidence that the defect existed on this branch.
+- **Gates, environment note (stated, not hidden).** The complexity gate could not measure in this
+  container: `bash tests/complexity-gate.sh --check` exits **2** with `complexity-gate: lizard is not
+  installed - run: pip install lizard` (`gate-complexity-direct.log`), so `feature_check.py`'s
+  `complexity` row reads PASS because it finds no REGRESSION line to filter, not because the ratchet
+  ran. The new code is small by inspection - `isSelectedFaderKey` (a four-case switch) about CCN 5, the
+  regression case CCN 1 (no branches), `activateMainWindow()` CCN 3 - and the file the fix changes,
+  `src/gui/MixerChannelView.cpp`, is inherited code outside `tests/fork-sources.txt`, so the fork-scope
+  ratchet does not measure it (the divergence ledger entry covers it instead). The other seven gates ran
+  and passed with exit 0.
 - **Pre-submit check** (`submit_check.py`, the command in row 16): `RESULT: PASS - submit`, exit **0**,
   every mechanical row PASS (`submit-2.log`); the five ASK items above are the five answered here. The
   run before the commit (`submit-1.log`, exit 1) failed only "nothing committed", "working tree clean"
