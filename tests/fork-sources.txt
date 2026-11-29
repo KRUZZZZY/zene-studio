@@ -70,6 +70,10 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-29 (cluster new-p12-135): include/MidiAppleFullName.h enters the list - the platform-neutral
+# "device:endpoint" formatting that MidiApple::getFullName() used to inline in the Apple-only translation
+# unit, so the portable MIDI test suite can reach it. It is under include/, so the recipe below derives it
+# with no pathspec change; the entry is emitted in the sorted source list and no other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -1269,6 +1273,7 @@ include/McuProtocol.h
 include/McuSurface.h
 include/MenuBarExtras.h
 include/MetronomeOptions.h
+include/MidiAppleFullName.h
 include/MidiClipControllers.h
 include/MidiClock.h
 include/MidiClockMenu.h
