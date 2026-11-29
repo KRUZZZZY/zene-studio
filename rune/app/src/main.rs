@@ -16,6 +16,8 @@ mod tempo_lane;
 mod arrange_extra;
 mod crossfade;
 mod nav_tools;
+mod mixer_extra;
+mod instrument_ui;
 mod art;
 mod brand;
 mod browser;
@@ -186,6 +188,8 @@ mod launcher_w8_tests;
 #[cfg(all(test, unix))]
 mod arrange_w8_tests;
 #[cfg(all(test, unix))]
+mod mixer_w8_tests;
+#[cfg(all(test, unix))]
 mod real_w8_rig;
 #[cfg(all(test, unix))]
 mod real_auto_lane_tests;
@@ -195,6 +199,8 @@ mod real_ctl_lane_tests;
 mod real_launcher_w8_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_w8_tests;
+#[cfg(all(test, unix))]
+mod real_mixer_w8_tests;
 
 use std::time::Duration;
 

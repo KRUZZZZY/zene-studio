@@ -63,13 +63,14 @@ pub struct FArrange {
     pub tempo_ramps: std::collections::BTreeSet<i64>,
     pub smf: BTreeMap<String, Vec<(i64, i64, i64, i64)>>,
     pub extra: super::extras::FExtra,
+    pub console: super::console::FConsole,
     pub(super) next: u64,
 }
 
 /// Commands whose replies and events carry `changes`.
 pub const REPORTING: &[&str] = &["range.fade", "clip.slip", "clip.repeat", "clip.time_scale", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize", "range.split", "range.delete", "range.crop", "range.insert_time", "range.duplicate", "range.paste"];
 /// Interface or session state: answered, never journalled or announced.
-pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "automation.mode_set", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient", "interchange.smf_export", "track.preset_save"];
+pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "automation.mode_set", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient", "interchange.smf_export", "track.preset_save", "window.mixer_view", "meter.arm", "meter.set_peak_watch", "oop.set_mode"];
 pub(super) const FADE_SHAPES: &[&str] = &["linear", "exponential", "logarithmic", "s_curve", "equal_power"];
 const LOCK_CHECKED: &[&str] = &["clip.move", "clip.resize", "clip.trim", "clip.delete", "clip.set_mute", "clip.split", "clip.slip", "clip.set_fade", "clip.set_gain"];
 

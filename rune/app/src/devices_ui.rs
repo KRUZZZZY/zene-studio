@@ -40,8 +40,8 @@ pub fn view(s: &App, t: &Theme) -> El {
     };
     let v = s.desk.choice("devices-view").unwrap_or("device").to_string();
     let cols = row().grow(1.0).min_w(0.0).h_full().gap(1.0);
-    let cols = if v == "control" { cols.child(control_column(s, t, d)).child(system_column(s, t, d)) } else { cols.child(device_column(s, t, d)).child(modulator_column(s, t, d)) };
-    body.child(crate::desk_ui::views(t, "devices-view", &v, &[("device", "Device"), ("control", "Control")])).child(cols)
+    let cols = if v == "instrument" { cols.child(crate::instrument_ui::view(s, t, d)) } else if v == "control" { cols.child(control_column(s, t, d)).child(system_column(s, t, d)) } else { cols.child(device_column(s, t, d)).child(modulator_column(s, t, d)) };
+    body.child(crate::desk_ui::views(t, "devices-view", &v, &[("device", "Device"), ("control", "Control"), ("instrument", "Instrument")])).child(cols)
 }
 
 fn device_column(s: &App, t: &Theme, d: &DeskView) -> El {

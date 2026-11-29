@@ -19,7 +19,7 @@
 use serde_json::{Value, json};
 
 /// The command groups a desk act may address (the panels' commands; not a generic surface).
-pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modulator", "controller", "pdc", "plugin", "track", "midi"];
+pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modulator", "controller", "pdc", "plugin", "track", "midi", "window", "meter", "oop"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).
@@ -53,6 +53,8 @@ pub struct DeskUi {
     pub edit: rune::TextEdit,
     /// Lit choice chips by slot.
     pub choices: Vec<(String, String)>,
+    /// W8: the Devices panel's Instrument view (`instrument_ui.rs`).
+    pub instr: crate::instrument_ui::InstrUi,
 }
 
 impl DeskUi {

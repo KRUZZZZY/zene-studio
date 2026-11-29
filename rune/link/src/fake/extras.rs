@@ -33,6 +33,9 @@ fn identity() -> Value {
 }
 
 pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::console::read(p, cmd, a) {
+        return Some(r);
+    }
     let x = &p.arr.extra;
     Some(match cmd {
         "track.visibility_set_list" => Ok(json!({"active": "", "count": x.sets.len(), "sets": x.sets.iter().map(|(n, t)| json!({"name": n, "track_count": t.len(), "tracks": t, "active": false})).collect::<Vec<_>>()})),
@@ -53,6 +56,9 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 }
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    if let Some(r) = super::console::edit(p, cmd, a) {
+        return Some(r);
+    }
     Some(match cmd {
         "track.visibility_set_save" => {
             let ts: Vec<String> = a["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();

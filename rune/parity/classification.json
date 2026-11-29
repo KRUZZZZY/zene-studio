@@ -1722,9 +1722,8 @@
     "chain",
     "bus"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "sends, sidechains (tap point from the engine's schema), returns are built (Routing panel, real_engine_desk_routing_groups_and_device_tools); post-fader inserts, the phase scope and route-many (mixer.send_many) are not"
+   "status": "blocked",
+   "blocked_by": "the phase scope: window.phase_scope is refused in serve mode ('requires an interface: this instance has no main window', W8 probe ~/.cache/zene-tmp/rune-w8/p11.py) and no other command reads a channel's goniometer frames. Built: sends, sidechains, returns (W3) and W8's post-fader inserts (mixer.post_inserts; effects added to ch-<n>/post from the inspector's effect list, removed) and route many (mixer.send_many: ticked channels sent or routed to the selected one) in the Routing panel's Console view (test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views)"
   },
   {
    "kind": "qt_workflow",
@@ -1752,7 +1751,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W8 sets the engine's mixer view options from the Console view (window.mixer_view: strip width, meter scale, falloff, peak hold, density, sends/inserts/pan/console/meter info/numbers shown; no undo step, measured) and the strip settings (mixer.set_strip) (test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting, test:real_engine_console_and_instrument_views). Not equivalent: these are the engine's Qt mixer preferences and Rune's own strips do not yet draw with them (width, meter scale/falloff/peak hold, hidden sections), and the zones (window.mixer_zones) are not built"
   },
   {
    "kind": "qt_workflow",
@@ -1763,9 +1762,12 @@
    "groups": [
     "mixer"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "solo mode and the listen bus (AFL/PFL, per channel, clear) are built; unmute all, clear solos and the console section are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_console_view_sets_strips_console_view_options_meters_and_vca_nesting",
+    "test:real_engine_console_and_instrument_views"
+   ],
+   "note": "solo mode and the listen bus (W3) plus W8's Unmute All and Clear Solos (mixer.set_many {all}) and the Console section (mixer.console_strip: trim, EQ low/mid/high, drive, glue) in the Routing panel's Console view, with the strip settings (mixer.set_strip: trim, width, polarity, mono, swap, mono input, solo safe, meter mode, pan mode)"
   },
   {
    "kind": "qt_workflow",
@@ -1937,7 +1939,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "presets, replace, A/B, delta, copy, chain presets, copy chain, bypass all and clean are built (Devices panel, device_presets_ab_delta_replace_copy_and_chain_presets); the hosting mode (oop) is not"
+   "note": "presets, replace, A/B, delta, copy, chain presets (W3) and W8's hosting mode per device (oop.get_state, oop.set_mode in the Console view's Device hosting column, the engine's reason shown where a device cannot choose) are built; not exercised: no device of this build offers a separate-process client (every one answers can_choose_mode false), so choosing a mode was never sent to a real engine"
   },
   {
    "kind": "qt_workflow",
@@ -1982,7 +1984,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W8's Devices > Instrument view: MIDI out to one of the engine's writable ports (track.midi_out; the port list from midi.device_list is read, no test opens a port), MIDI controller maps of the track's parameters (controller.map/unmap), the layer rack (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the instrument window's envelopes/LFO tabs, its tuning and its functions (arpeggio, chord stacking) pages (their parameters are reachable through the inspector's parameter list and the generic form)"
   },
   {
    "kind": "qt_workflow",
@@ -2008,7 +2010,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W8: the layer rack of the selected instrument track in Devices > Instrument: layers with level (not the track's own instrument: the engine refuses it, its level is the track's volume), mute, solo, add a catalogue instrument, remove (rack.layers, rack.layer_add/set/remove; test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views); the key and velocity zones (rack.layer_zone_add/remove) are not built"
   },
   {
    "kind": "qt_workflow",
@@ -2448,7 +2450,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "built: MIDI controller maps from automation parameter ids (controller.map/unmap, W8) and modulators with rate, shape, routes (W3) plus formula and note trigger (modulator.formula_set/trigger_set, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views). Not built: the LMMS controller rack itself (LFO and peak controller objects with their knobs and connections)"
   },
   {
    "kind": "qt_workflow",

@@ -96,6 +96,9 @@ mod curves;
 /// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
 #[cfg(unix)]
 mod extras;
+/// W8: mixer console, view options, meters, VCA nesting, hosting, layers, MIDI ports, controller maps, modulator formulas.
+#[cfg(unix)]
+mod console;
 
 #[cfg(unix)]
 pub use imp::*;
