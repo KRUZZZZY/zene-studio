@@ -115,9 +115,11 @@ struct RevisionEntry
 	QString note;
 };
 
-//! The compare baseline: the project file as it is on disk right now. Only
-//! `compare` accepts it - a timeline lists revisions, and the live file is not
-//! one until a save replaces it.
+//! The project file as it is on disk right now. `compare` takes it as a baseline;
+//! a timeline lists revisions, and the live file is not one until a save replaces
+//! it, so it is listed only when the caller asks (\a includeCurrent below, the
+//! interface's list) - as the entry the older revisions are chosen against.
+//! Restoring it is refused: it is what is already there.
 LMMS_EXPORT QString revisionLiveId();
 
 //! The entries of \a projectPath's timeline, newest first. Never throws, never
@@ -125,8 +127,10 @@ LMMS_EXPORT QString revisionLiveId();
 //! simply absent. \a recoveryFile is the autosave file to look at (the caller
 //! passes ConfigManager::inst()->recoveryFile(), and a test its own), and the
 //! `git` half runs only when \a includeGit and a `git` executable is present.
+//! With \a includeCurrent and a project file on disk, that file is listed too, as
+//! the entry "live" (source "project").
 LMMS_EXPORT QVector<RevisionEntry> listProjectRevisions(const QString& projectPath,
-	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport);
+	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport, bool includeCurrent = false);
 
 //! \a entry on the wire.
 LMMS_EXPORT QJsonObject revisionEntryJson(const RevisionEntry& entry);
@@ -134,7 +138,7 @@ LMMS_EXPORT QJsonObject revisionEntryJson(const RevisionEntry& entry);
 //! The whole `revisions.list` body: the file, the count, the per-source counts,
 //! the entries and the git half's own report.
 LMMS_EXPORT QJsonObject revisionTimelineState(const QString& projectPath,
-	const QString& recoveryFile, bool includeGit);
+	const QString& recoveryFile, bool includeGit, bool includeCurrent = false);
 
 //! The entry \a id names, or an invalid entry (empty id) when nothing does.
 LMMS_EXPORT RevisionEntry findRevision(const QString& projectPath,
