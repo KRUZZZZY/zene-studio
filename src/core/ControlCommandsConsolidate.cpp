@@ -43,6 +43,7 @@
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "MusicalTime.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
 #include "Song.h"
@@ -103,9 +104,13 @@ QString sortIntoRegion(const std::vector<SampleClip*>& clips, Region* region)
 		if (clip->isMuted()) { ++region->mutedKept; continue; }
 		if (from < region->start || to > region->end)
 		{
-			return QStringLiteral("%1 (%2..%3) crosses the region's edge (%4..%5); split it there "
-				"first (clip.split) - which half belongs to the consolidated clip is the caller's call")
-				.arg(control::clipIdOf(clip)).arg(from).arg(to).arg(region->start).arg(region->end);
+			// The refusal is read in the GUI's status line (TakeLanesPanel), so it names the clip
+			// and the range the way the panel does - in the user's time format - and not by the
+			// engine's clip id or the split command's key.
+			return QStringLiteral("a clip from %1 to %2 crosses the edge of %3 to %4: split it at "
+				"the edge first - which half belongs to the consolidated clip is your call")
+				.arg(musicaltime::positionText(from)).arg(musicaltime::positionText(to))
+				.arg(musicaltime::positionText(region->start)).arg(musicaltime::positionText(region->end));
 		}
 		region->inside.push_back(clip);
 	}
@@ -135,8 +140,8 @@ QString collectRegion(SampleTrack* track, const QJsonObject& args, Region* regio
 	if (region->inside.empty())
 	{
 		*kind = ControlErrorKind::Refused;
-		return QStringLiteral("no unmuted clip of %1 lies in %2..%3: nothing to consolidate")
-			.arg(control::trackIdOf(track)).arg(region->start).arg(region->end);
+		return QStringLiteral("nothing to consolidate: no unmuted clip lies between %1 and %2")
+			.arg(musicaltime::positionText(region->start)).arg(musicaltime::positionText(region->end));
 	}
 	return QString();
 }
@@ -169,9 +174,9 @@ QString compositeRefusal(SampleTrack* track, const Region& region)
 	const TakeLaneModel& lanes = track->takeLanes();
 	if (lanes.laneCount() == 0 || lanes.segments().empty()) { return QString(); }
 	if (lanes.canSelect(region.start, region.end, lanes.baseLane())) { return QString(); }
-	return QStringLiteral("%1's composite cannot take the consolidated clip over %2..%3 on its base "
-		"lane: that lane would exceed %4 spans; shorten or remove its selections on that lane first")
-		.arg(control::trackIdOf(track)).arg(region.start).arg(region.end)
+	return QStringLiteral("the comp cannot take the consolidated clip from %1 to %2 on its base "
+		"lane: that lane would exceed %3 spans; shorten or remove its selections on that lane first")
+		.arg(musicaltime::positionText(region.start)).arg(musicaltime::positionText(region.end))
 		.arg(TakeLaneModel::MaxCompositeSpansPerLane);
 }
 
@@ -216,8 +221,8 @@ ControlResult clipConsolidate(const QJsonObject& args)
 	if (track->isFrozen())
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("%1 is frozen: its clips are not what plays; freeze.unfreeze first")
-				.arg(control::trackIdOf(track)));
+			QStringLiteral("the track is frozen: its clips are not what plays; unfreeze it first "
+				"(Unfreeze track, in the track's menu)"));
 	}
 	Region region;
 	ControlErrorKind kind = ControlErrorKind::InvalidArgs;
