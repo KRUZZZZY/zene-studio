@@ -100,6 +100,11 @@ mod projects_jobs;
 /// W6: the Settings catalogue, devices, update checks, crash reporter, safe start, help reads.
 #[cfg(unix)]
 pub mod prefs;
+/// W7: take lanes, warp, sample bakes (`w7.rs`); punch, options, captures, freeze, stems, video (`w7_rec.rs`).
+#[cfg(unix)]
+pub mod w7;
+#[cfg(unix)]
+pub mod w7_rec;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -511,6 +516,10 @@ mod imp {
         pub fn recorder<R>(&self, f: impl FnOnce(&mut super::record::Recorder) -> R) -> R {
             f(&mut self.shared.rec.lock().unwrap())
         }
+        /// W7's state in the project (a stem job in place, retained capture frames, the bakes done).
+        pub fn w7<R>(&self, f: impl FnOnce(&mut super::w7::FW7) -> R) -> R {
+            f(&mut self.shared.state.lock().unwrap().project.w7)
+        }
         /// The recorded take of clip `id`: (frames, silent).
         /// The crash reporter, safe start and MIDI reconnect state (W6), for a test to set or read.
         pub fn prefs_rt<R>(&self, f: impl FnOnce(&mut super::prefs::FPrefsRt) -> R) -> R {
@@ -759,6 +768,19 @@ mod imp {
             "events.get_state" => return Ok(json!({"seq": *sh.seq.lock().unwrap(), "session": session, "overflows": 0})),
             _ => {}
         }
+        if let Some(r) = w7_command(sh, cmd, args) {
+            return r;
+        }
+        // W7: punch reads and Punch Here act at the play head, which the fake's clock holds.
+        let owned;
+        let args = if matches!(cmd, "transport.punch_here" | "transport.punch_get_state") {
+            let st = sh.state.lock().unwrap();
+            let at = sh.clock.lock().unwrap().position(&st.project) as i64;
+            owned = super::w7::with_position(args, at);
+            &owned
+        } else {
+            args
+        };
         if let Some(r) = record_command(sh, cmd, args) {
             return r;
         }
@@ -946,6 +968,38 @@ mod imp {
                     None => Err(("not_found", format!("no command '{cmd}'"))),
                 }
             }
+        }
+    }
+
+    /// W7 commands that need the shared state beyond the project: the waveform's JSON peaks (the
+    /// library's are base64 only), and Arm All / Disarm All, which arm each route as `track.set_arm`.
+    fn w7_command(sh: &Shared, cmd: &str, args: &Value) -> Option<Reply> {
+        match cmd {
+            "sample.peaks" if args["encoding"] == "json" => {
+                let st = sh.state.lock().unwrap();
+                super::w7::peaks_json(&st.project, args)
+            }
+            "track.set_arm_many" => {
+                let armed = args["armed"].as_bool().unwrap_or(true);
+                let (mut routes, mut refused) = (Vec::new(), Vec::new());
+                for t in args["tracks"].as_array().into_iter().flatten().filter_map(|t| t.as_str()) {
+                    match record_command(sh, "track.set_arm", &json!({"track": t, "armed": armed})) {
+                        Some(Ok(v)) => routes.push(v),
+                        Some(Err(e)) => refused.push(json!({"track": t, "reason": e.1})),
+                        None => {}
+                    }
+                }
+                Some(Ok(json!({"armed": armed, "refused": refused, "routes": routes})))
+            }
+            "record.disarm_all" => {
+                let tracks: Vec<String> = sh.state.lock().unwrap().project.tracks.iter().map(|t| t.id.clone()).collect();
+                let armed: Vec<String> = tracks.into_iter().filter(|t| sh.rec.lock().unwrap().armed(t).is_some()).collect();
+                for t in &armed {
+                    let _ = record_command(sh, "track.set_arm", &json!({"track": t, "armed": false}));
+                }
+                Some(Ok(json!({"armed_before": armed.len(), "route_count": 64})))
+            }
+            _ => None,
         }
     }
 

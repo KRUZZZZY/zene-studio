@@ -214,27 +214,31 @@ fn scrim(fill: Option<rune::Color>) -> El {
     }
 }
 
-const MENUS: [(MenuId, &str); 13] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Clip, "menu-clip"), (MenuId::Track, "menu-track"), (MenuId::Navigate, "menu-navigate"), (MenuId::Range, "menu-range"), (MenuId::Notes, "menu-notes"), (MenuId::Launcher, "menu-launcher"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
+pub const MENUS: [(MenuId, &str); 14] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Clip, "menu-clip"), (MenuId::Track, "menu-track"), (MenuId::Navigate, "menu-navigate"), (MenuId::Range, "menu-range"), (MenuId::Notes, "menu-notes"), (MenuId::Launcher, "menu-launcher"), (MenuId::Record, "menu-record"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
 
 fn menu_bar(s: &App, t: &Theme) -> El {
     let mut bar = row().center_y().w_full().h(MENU_H).px(8.0).gap(2.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
         .child(row().key("brand").center_y().gap(6.0).mr(8.0).label("Zene Studio, Rune prototype").help("Zene Studio: Rune UI prototype (simulated playback)")
             .child(icon(&crate::brand::SONGBIRD, 18.0).color(t.accent))
             .child(label("Zene", T_STRONG, t.text)));
+    // Fourteen menus and the panel buttons do not fit a narrow window (or a large interface size):
+    // the menus scroll sideways in their strip (a focused menu is scrolled into view, as the dock's
+    // tabs are) and the panel buttons are icons with their names as accessible names and tooltips.
+    let mut strip = row().key("menu-strip").center_y().gap(2.0).scroll_x().shrink().min_w(0.0);
     for (m, key) in MENUS {
         let open = s.menu == Some(m);
         // A width from the title, not from measured text: eleven menus no longer drift across scales.
         let b = row().key(key).center().h(22.0).w((menu_title(m).chars().count() as f32 * 7.6 + 16.0).ceil()).radius(4.0).role("button").expanded(open).focusable(true).cursor(Cursor::Pointer)
             .hover(t.control_hover).child(label(menu_title(m), T_BODY, t.text));
-        bar = bar.child(on_cmd(if open { b.fill(t.control) } else { b }, Command::OpenMenu(m)));
+        strip = strip.child(on_cmd(if open { b.fill(t.control) } else { b }, Command::OpenMenu(m)));
     }
+    bar = bar.child(strip);
     // The project's file and its saved state in words (Q050-512): never colour alone.
     let title = s.file_title().unwrap_or_else(|| s.project.name.clone());
-    bar = bar.child(row().grow(1.0).center().child(label(title.clone(), T_LABEL, t.text_dim).key("project-title").label(title)));
+    bar = bar.child(row().grow(1.0).min_w(0.0).center().child(label(title.clone(), T_LABEL, t.text_dim).truncate().key("project-title").label(title)));
     let panel = |ic: &'static Icon, name: &str, on: bool, c: Command, what: &'static str| {
-        let b = toggle(t, on, t.control).h(22.0).label(name)
-            .child(icon(ic, 14.0).color(if on { t.text } else { t.text_faint }))
-            .child(label(name, T_LABEL, if on { t.text } else { t.text_faint }));
+        let b = toggle(t, on, t.control).h(22.0).w(28.0).px(0.0).label(name)
+            .child(icon(ic, 14.0).color(if on { t.text } else { t.text_faint }));
         let b = if on { b.border(1.0, t.text_dim) } else { b };
         hint(on_cmd(b, c), s, what)
     };

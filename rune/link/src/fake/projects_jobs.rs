@@ -1,5 +1,5 @@
 //! The fake engine's W5 jobs (wave 2): stems and sections renders, the background render queue, the
-//! default template, Lua scripts and the stem separator, as the real engine answers them (measured on
+//! default template, Lua scripts and two of the stem separator's replies (the rest are W7's), as the real engine answers them (measured on
 //! `0.4.0-alpha.8823+a400ea3`; the separator as a sandbox with no model answers). Session or file
 //! level: no journal step here (`projects.rs` says why).
 
@@ -90,11 +90,9 @@ pub fn handle(st: &mut State, cmd: &str, a: &Value) -> Option<(Reply, bool)> {
             Some(b) => Ok(json!({"bytes": b})),
             None => Err(err("invalid_args", "args: missing required property 'bytes'")),
         },
-        "stem.get_state" => Ok(json!({"available": false, "backend": "onnxruntime-cpp", "error": NO_MODEL, "qualities": ["fast", "standard", "high"], "lookahead_seconds": 7.8, "realtime": false})),
-        "stem.model_get_state" => Ok(json!({"present": false, "path": "models/stems/htdemucs-fp16.onnx", "download_allowed": false, "download_reason": "offline mode (LMMS_STEM_OFFLINE is set): nothing is fetched", "spec": {"name": "htdemucs-fp16", "pinned": true}})),
-        "stem.job_status" => Ok(json!({"count": 0, "jobs": [], "running": 0})),
-        "stem.job_start" | "stem.model_download" => Err(err("refused", NO_MODEL)),
-        "stem.job_cancel" | "stem.job_result" | "stem.tracks_create" => Err(err("not_found", format!("no stem job {}", a["job_id"]))),
+        // The separator's state, model, status, start, cancel and tracks are W7's (`w7_rec.rs`); these two are W5's.
+        "stem.model_download" => Err(err("refused", NO_MODEL)),
+        "stem.job_result" => Err(err("not_found", format!("no stem job {}", a["job_id"]))),
         _ => return None,
     };
     Some((r, false))

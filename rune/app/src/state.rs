@@ -91,6 +91,8 @@ pub enum MenuId {
     Range,
     /// The clip launcher's commands (W4).
     Launcher,
+    /// W7: recording, takes, the sample editor and audio tools.
+    Record,
 }
 
 /// A context menu opened at a window point.
@@ -299,6 +301,8 @@ pub struct App {
     pub proj: crate::proj::ProjUi,
     /// The Preferences window and Rune's own settings: keys, theme, size, layouts (W6, `prefs.rs`).
     pub prefs: crate::prefs::Prefs,
+    /// W7: the take lanes', sample editor's and Record extras' interface state.
+    pub w7: crate::w7_ui::W7Ui,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -417,6 +421,7 @@ impl App {
             tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
             proj: Default::default(),
             prefs: Default::default(),
+            w7: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

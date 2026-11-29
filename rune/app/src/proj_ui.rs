@@ -188,7 +188,9 @@ pub fn view(s: &App, t: &Theme) -> El {
     if let Some(q) = &s.proj.confirm {
         right = right.child(confirm(t, q));
     }
-    body.child(chooser).child(right.child(row().grow(1.0).min_h(0.0).w_full().gap(1.0).child(content)))
+    // A view wider than the dock (several columns at a large interface size) scrolls sideways; a
+    // focused control is scrolled into view.
+    body.child(chooser).child(right.child(row().key("proj-content").grow(1.0).min_h(0.0).w_full().gap(1.0).scroll_x().child(content)))
 }
 
 /// The `.mpt` files in the user's template folder (`<working dir>/templates`, the folder the Qt

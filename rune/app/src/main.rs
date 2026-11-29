@@ -192,6 +192,19 @@ mod real_proj_tests;
 mod prefs_tests;
 #[cfg(all(test, unix))]
 mod real_prefs_tests;
+// W7: recording, takes and audio editing.
+mod audio_view;
+mod rec_extras;
+mod takes_view;
+mod w7;
+mod w7_ui;
+mod wave_edit;
+#[cfg(all(test, unix))]
+mod w7_tests;
+#[cfg(all(test, unix))]
+mod real_w7_tests;
+#[cfg(all(test, unix))]
+mod real_w7b_tests;
 
 use std::time::Duration;
 
@@ -378,6 +391,8 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         app.engine.desk_want(&wants);
         let wants = crate::proj_ui::wants(app);
         app.engine.proj_want(&wants);
+        // W5: the Project panel asks for the catalogue (its choices) and reopens after file acts.
+        app.proj_follow();
         app.engine.advance(now, &app.project);
         app.follow_link();
         // A command picked before the catalogue was read opens (and its queued entries run) here too (W1).

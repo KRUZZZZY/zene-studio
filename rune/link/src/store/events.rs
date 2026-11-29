@@ -214,7 +214,13 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         "project" => Effect::Dirty(vec![Scope::Project]),
         "transport" => Effect::Dirty(vec![Scope::Transport]),
         // Adding, removing or rerouting tracks can make or take channels; solo rewrites other tracks' mutes.
+        // W7: a region freeze cuts and mutes the clips at its edges.
+        "freeze" if str_arg(args, "track").is_some() => Effect::Dirty([vec![Scope::Tracks, Scope::Mixer], clip_scopes(cmd, args, p)].concat()),
         "track" | "bus" | "vca" | "freeze" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
+        // W7: take lanes, warp maps and baked sample edits change one track's clips (lane tags,
+        // windows, frames); a detection writes the tempo map.
+        "comp" | "warp" | "sample" => Effect::Dirty(clip_scopes(cmd, args, p)),
+        "detect" => Effect::Dirty(vec![Scope::Transport, Scope::Project]),
         "mixer" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks]),
         "chain" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks, Scope::Devices(None)]),
         "clip" => Effect::Dirty(clip_scopes(cmd, args, p)),

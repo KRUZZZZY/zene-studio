@@ -118,7 +118,7 @@ pub fn violations(rt: &Runtime<App>, stage: &str) -> Vec<String> {
 #[test]
 fn every_action_lives_in_a_menu_with_its_shortcut_shown_and_in_the_palette() {
     let mut rt = demo((1366.0, 768.0), 1.0);
-    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
+    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::Record, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
     let mut seen = std::collections::BTreeSet::new();
     for m in menus {
         rt.update(move |s, _| s.run(Command::OpenMenu(m)));
@@ -320,6 +320,12 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         ("steps", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Steps))),
         ("harmony", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
         ("launcher menu", Command::OpenMenu(MenuId::Launcher)),
+        // W7: the take lanes, sample editor and audio tools tabs (the demo has no engine: each says so) and the Record menu.
+        ("takes", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Takes))),
+        ("sample", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Sample))),
+        ("audio", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio))),
+        ("capture", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Capture))),
+        ("record menu", Command::OpenMenu(MenuId::Record)),
         ("record again", Command::ShowRecord),
     ];
     for (stage, c) in stages {
@@ -330,7 +336,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 9, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony (W1's five need an engine): {tabs:?}");
+    assert_eq!(tabs.len(), 13, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony, W7's Takes, Sample, Audio and Rec Options (W1's five need an engine): {tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");
@@ -588,4 +594,67 @@ mod unix {
         }
         assert!(all.is_empty(), "{all:#?}");
     }
+}
+
+
+/// The menu bar at the minimum window, at 100% and at W6's 150% interface size in high contrast
+/// (the view then lays out in a window 1/1.5 as many points across): no top-bar control is drawn
+/// outside the window, and every menu is reached by focus and scrolled fully into it.
+#[test]
+fn the_menu_bar_fits_the_minimum_window_at_100_and_150_percent_in_high_contrast() {
+    use crate::prefs::ThemeChoice;
+    use crate::prefs_cmd::PrefsCmd;
+    for z in [1.0f32, 1.5] {
+        let mut rt = demo(MIN, 1.0);
+        rt.update(move |s, _| {
+            s.run(crate::command::Command::Prefs(PrefsCmd::Theme(ThemeChoice::HighContrast)));
+            s.run(crate::command::Command::Prefs(PrefsCmd::TextSize(z)));
+            s.run(crate::command::Command::Prefs(PrefsCmd::Close));
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!((rt.zoom() - z).abs() < 1e-4);
+        let w = MIN.0 / z + 0.5;
+        for e in rt.elements().iter().filter(|e| e.focusable && !e.exiting && e.visible[1] < 26.0 && e.visible[2] > 0.5) {
+            let v = e.visible;
+            assert!(v[0] >= -0.5 && v[0] + v[2] <= w, "at {z}x the top bar's {:?} ({:?}) is drawn outside the window: {v:?}", e.key, e.label);
+        }
+        // Tab walks the menus from the first; each one Tab reaches is scrolled fully into the window.
+        rt.update(|_, tx| tx.focus("menu-file", true));
+        for (i, (_, k)) in crate::ui::MENUS.iter().enumerate() {
+            if i > 0 {
+                rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+            }
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(focused(&rt).as_deref(), Some(*k), "Tab reaches the menus in order at {z}x");
+            let r = rt.presented(k).unwrap_or_else(|| panic!("{k} at {z}x")).0;
+            assert!(r[0] >= -0.5 && r[0] + r[2] <= w, "{k} focused at {z}x is not scrolled into the window: {r:?}");
+        }
+        for name in ["Browser", "Mixer", "Piano Roll", "Inspector"] {
+            assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some(name) && e.visible[2] > 0.5), "the {name} button is on screen and named at {z}x");
+        }
+    }
+}
+
+/// A control pressed twice in quick succession (inside the double-click interval) runs twice: a
+/// stepper, a toggle and a panel button never swallow the second press.
+#[test]
+fn a_control_pressed_twice_quickly_runs_twice() {
+    let mut rt = demo((1366.0, 768.0), 1.0);
+    let tempo = rt.state.project.tempo;
+    let (x, y) = rt.find("tempo-up").expect("the tempo stepper");
+    for _ in 0..2 {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.project.tempo, tempo + 2.0, "two quick presses, two steps");
 }

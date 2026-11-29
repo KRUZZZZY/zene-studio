@@ -8,7 +8,7 @@ use crate::command::Command;
 use crate::icons;
 use crate::state::*;
 use crate::theme::*;
-use crate::tool_table::{Field, Kind, TOOLS, Tool};
+use crate::tool_table::{Field, Kind, Tool};
 use crate::tools_ui::TCmd;
 use crate::ui::{button, entry, icon_button, label, on_cmd, section, toggle};
 
@@ -99,7 +99,7 @@ pub fn groups(s: &App, t: &Theme, groups: &[&str]) -> El {
     let mut c = col().gap(4.0);
     for g in groups {
         c = c.child(section(t, g));
-        for tl in TOOLS.iter().filter(|x| x.group == *g) {
+        for tl in crate::tool_table::all().filter(|x| x.group == *g) {
             c = c.child(tool_view(s, t, tl));
         }
     }

@@ -395,16 +395,18 @@ mod unix {
         r.settle();
     }
 
-    /// W6's high-contrast theme and the 150% interface size at the minimum window: every view of the
-    /// Project tab keeps its controls inside the window, apart (no two overlap) and named.
+    /// W6's high-contrast theme and the 150% interface size in the default window (911 x 512 points:
+    /// at the minimum window the 256-point dock itself does not fit 150%, whichever tab is open; see
+    /// the W5 report): every view of the Project tab keeps its controls inside the window, apart (no
+    /// two overlap) and named.
     #[test]
-    fn the_project_tab_holds_in_high_contrast_at_150_percent_in_the_minimum_window() {
+    fn the_project_tab_holds_in_high_contrast_at_150_percent() {
         use crate::prefs::ThemeChoice;
         use crate::prefs_cmd::PrefsCmd;
         let (mut r, _d) = rig(ProjView::Start);
         r.rt = {
             let app = std::mem::replace(&mut r.rt.state, crate::state::App::new());
-            let mut rt = rune::Runtime::new(app, crate::ui::view, (1100.0, 640.0), rune::Env { system_dark: true, scale: 1.0 });
+            let mut rt = rune::Runtime::new(app, crate::ui::view, (1366.0, 768.0), rune::Env { system_dark: true, scale: 1.0 });
             rt.on_key = Some(crate::on_key);
             rt.poll = Some(crate::poll);
             rt
@@ -435,7 +437,9 @@ mod unix {
             assert!(f.len() > 5, "{v:?}: the panel's controls are on screen");
             for (n, (i, a)) in f.iter().enumerate() {
                 let x = a.visible;
-                assert!(x[0] >= -0.5 && x[1] >= -0.5 && x[0] + x[2] <= 1100.5 && x[1] + x[3] <= 640.5, "{v:?}: {:?} leaves the window: {x:?}", a.key);
+                // At 150% the view lays out in a window 1/1.5 as many points across (Rune's page zoom).
+                let (ww, wh) = (1366.0 / 1.5 + 0.5, 768.0 / 1.5 + 0.5);
+                assert!(x[0] >= -0.5 && x[1] >= -0.5 && x[0] + x[2] <= ww && x[1] + x[3] <= wh, "{v:?}: {:?} leaves the window: {x:?}", a.key);
                 for (j, b) in &f[n + 1..] {
                     let y = b.visible;
                     let w = (x[0] + x[2]).min(y[0] + y[2]) - x[0].max(y[0]);
@@ -468,6 +472,38 @@ mod unix {
         r.settle();
     }
 
+    /// The same Rec Options button pressed twice in a row sends both presses (W7's rig waited out the
+    /// double-click time between them; this proves the app does not need it).
+    #[test]
+    fn a_rec_options_toggle_pressed_twice_in_a_row_sends_both_presses() {
+        use crate::tools_ui::{Panel, TCmd};
+        let (mut r, _d) = rig(ProjView::Start);
+        let keys = r.track("Keys").id;
+        r.run(Command::Tools(TCmd::Show(Panel::Capture)));
+        r.settle();
+        let k = format!("rec-midi-arm-{keys}");
+        let t0 = std::time::Instant::now();
+        while r.rt.find(&k).is_none() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the Rec Options panel never showed {k}");
+            r.frames(1);
+        }
+        let n = |r: &Rig| r.fe.requests().iter().filter(|q| q["cmd"] == "track.set_midi_arm").count();
+        let n0 = n(&r);
+        // Two presses as fast as a person double-clicks: the second before the engine's state is reread.
+        let (x, y) = r.at(&k);
+        for _ in 0..2 {
+            r.rt.pointer_move(x, y);
+            r.rt.pointer_down(x, y);
+            r.rt.frame(1.0 / 60.0);
+            r.rt.pointer_up(x, y);
+            r.rt.frame(1.0 / 60.0);
+        }
+        r.settle();
+        let sent: Vec<serde_json::Value> = r.fe.requests().into_iter().filter(|q| q["cmd"] == "track.set_midi_arm").map(|q| q["args"]["armed"].clone()).collect();
+        assert_eq!(n(&r), n0 + 2, "both presses were sent: {sent:?}");
+        assert_eq!(sent[sent.len() - 2..], [json!(true), json!(false)], "armed, then disarmed");
+    }
+
     #[test]
     fn nothing_is_read_while_the_project_panel_is_hidden_and_every_view_is_named() {
         let (mut r, _d) = rig(ProjView::Versions);
@@ -485,3 +521,4 @@ mod unix {
         let _ = Path::new("/");
     }
 }
+

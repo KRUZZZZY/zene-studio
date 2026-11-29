@@ -55,7 +55,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Arrangement", &icons::LAYERS, DockTab::Arrange, "tab-arrange"))
         .child(tab("Launcher", &icons::GRID_2X2, DockTab::W4(crate::tools_ui::Panel::Launcher), "tab-launcher"))
         .child(tab("Steps", &icons::DRUM, DockTab::W4(crate::tools_ui::Panel::Steps), "tab-steps"))
-        .child(tab("Harmony", &icons::GUITAR, DockTab::W4(crate::tools_ui::Panel::Harmony), "tab-harmony"));
+        .child(tab("Harmony", &icons::GUITAR, DockTab::W4(crate::tools_ui::Panel::Harmony), "tab-harmony"))
+        .child(tab("Takes", &icons::LAYERS, DockTab::W4(crate::tools_ui::Panel::Takes), "tab-takes"))
+        .child(tab("Sample", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Sample), "tab-sample"))
+        .child(tab("Audio", &icons::SLIDERS_HORIZONTAL, DockTab::W4(crate::tools_ui::Panel::Audio), "tab-audio"))
+        .child(tab("Rec Options", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Capture), "tab-capture"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
