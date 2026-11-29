@@ -286,3 +286,12 @@ mod tests {
         assert!(g.polyline(&l).len() >= 4);
     }
 }
+
+/// The UI id of an engine object id (`~N`, a not-yet-named local object, keeps N). Here, not in `zene_view`,
+/// because the drawn lanes need it on every platform and `zene_view` is unix-only.
+pub fn ui_id(eid: &str) -> u32 {
+    match eid.strip_prefix('~') {
+        Some(n) => n.parse().unwrap_or(0),
+        None => zene_link::store::model::id_number(eid).unwrap_or(0),
+    }
+}

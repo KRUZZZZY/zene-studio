@@ -45,13 +45,7 @@ pub fn vel_from_engine(v: i64) -> u8 {
     ((v as f64 * 127.0 / 100.0).round() as i64).clamp(1, 127) as u8
 }
 
-/// The UI id of an engine object id (`~N`, a not-yet-named local object, keeps N).
-pub fn ui_id(eid: &str) -> u32 {
-    match eid.strip_prefix('~') {
-        Some(n) => n.parse().unwrap_or(0),
-        None => id_number(eid).unwrap_or(0),
-    }
-}
+pub use crate::auto_lanes::ui_id;
 
 /// From UI ids back to engine ids, for the edits. Built with every projection.
 #[derive(Clone, Debug, Default)]

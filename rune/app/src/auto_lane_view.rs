@@ -129,7 +129,7 @@ pub fn geo(s: &App, l: &Lane, at: At) -> Geo {
 }
 
 fn owner_ui(l: &Lane) -> TrackId {
-    crate::zene_view::ui_id(&l.owner)
+    crate::auto_lanes::ui_id(&l.owner)
 }
 
 fn val_text(v: f64) -> String {
