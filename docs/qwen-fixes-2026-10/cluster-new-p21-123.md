@@ -81,11 +81,12 @@ EXIT=0        -> one PASS table, RESULT: PASS
                  ("no new item in your files"), PASS file-length ("no new item in your files")
 
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-123 \
-  > <logs>/submit-1-submit-check.log 2>&1; echo EXIT=$?
-EXIT=0        -> "RESULT: PASS - submit", with every mechanical item PASS
-                 (commits on the branch, working tree clean, report present,
+  > <logs>/submit-N-submit-check.log 2>&1; echo EXIT=$?
+EXIT=0        -> "RESULT: PASS - submit", run four times this session (submit-1 on f4f2256e5,
+                 submit-2 on c97bd0f10, submit-3 on 09f8c7e23, submit-4 on this commit), every run with
+                 the same table: commits on the branch, working tree clean, report present,
                  "tests added or changed - claim-only closure: independent QA must verify its cited
-                 "code/contract", gates). The five ASK items are answered in Self-check below.
+                 code/contract", gates. The five ASK items are answered in Self-check below.
 ```
 
 `<logs>` is `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-123.r1/logs`; `<worktree>` is
