@@ -231,6 +231,14 @@ public:
 	 *  same realtime contract as buildAutomationRamps(): no allocation, and no clip lock waited for. */
 	void rebaseAutomationRampsAfterJump(const TrackList& trackList, tick_t expectedTicks, f_cnt_t atFrame,
 		f_cnt_t framesPerPeriod, int frameOffsetInTick, const AutomationLatency::ReadSnapshot& latencySnapshot);
+#ifdef LMMS_TESTING
+	/*! new-p11-66 test seam: @a probe is called on the render thread at the end of every stretch of
+	 *  processNextBuffer()'s tick loop (after the tracks played it, before the frame counters move on)
+	 *  with the stretch's first frame. A test moves the play head from it to land a seek at a known
+	 *  point of the block, the way the GUI's Timeline::setTicks can land one at any point. nullptr
+	 *  clears it. Test builds only. */
+	static void setTickStretchProbeForTest(void (*probe)(Song*, f_cnt_t));
+#endif
 
 	inline int getLoadingTrackCount() const
 	{

@@ -92,6 +92,30 @@ namespace lmms
 // 0.4 build wrote into after refusing the first as unclaimed (two provenance elements in one file) - is kept
 // verbatim as unclaimed and re-emitted on save: adopting it would REPLACE the first's entries in memory
 // (Section::load clears first), and the next save would lose them. Reset at the start of every load walk.
+namespace
+{
+#ifdef LMMS_TESTING
+//! new-p11-66 test seam (see Song::setTickStretchProbeForTest). Test builds only: a plain pointer
+//! test, never set in the product, allocating and locking nothing.
+void (*s_tickStretchProbeForTest)(Song*, f_cnt_t) = nullptr;
+#endif
+
+//! Calls the test seam, if one is set, with the first frame of the stretch the tick loop just played.
+inline void tickStretchProbe([[maybe_unused]] Song* song, [[maybe_unused]] f_cnt_t stretchStart)
+{
+#ifdef LMMS_TESTING
+	if (s_tickStretchProbeForTest != nullptr) { s_tickStretchProbeForTest(song, stretchStart); }
+#endif
+}
+} // namespace
+
+#ifdef LMMS_TESTING
+void Song::setTickStretchProbeForTest(void (*probe)(Song*, f_cnt_t))
+{
+	s_tickStretchProbeForTest = probe;
+}
+#endif
+
 static bool s_provenanceAdoptedThisLoad = false;
 static std::atomic<quint64> s_nextDocumentIdentity{0};
 
@@ -697,6 +721,7 @@ void Song::processNextBuffer()
 				track->play(getPlayPos(), framesToPlay, frameOffsetInPeriod, clipNum);
 			}
 		}
+		tickStretchProbe(this, frameOffsetInPeriod);
 
 		// Update frame counters
 		frameOffsetInPeriod += framesToPlay;
