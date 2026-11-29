@@ -156,6 +156,10 @@ mod unix {
     #[test]
     fn a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step() {
         let mut t = rig();
+        // The engine's 400 ms merge on a clock this test drives: the reply held below for 20
+        // frames took more than 400 ms of wall time on the hosted macOS runner (8b2d014a65), which
+        // made two engine steps; whether requests fall inside the window is said, not raced.
+        t.r.fe.manual_merge_clock();
         let lead = t.lead.clone();
         show(&mut t, "Lead", &lead, "inst");
         let (x, y) = t.r.at(&format!("param-slider-{lead}-inst-0"));
@@ -187,6 +191,77 @@ mod unix {
         t.r.run(Command::Undo);
         t.r.settle();
         assert_eq!(param(&t, &t.lead, 0), 33.0, "one Undo restores the value from before the drag");
+    }
+
+    /// A reply that comes after the engine's merge window (a busy engine, a slow machine) splits
+    /// the drag into two engine steps, as the real engine does; the UI still has ONE step and one
+    /// Undo unwinds both (the history counts the commands the step sent: `zene_history.rs`).
+    #[test]
+    fn a_drag_whose_reply_comes_after_the_merge_window_is_still_one_undo() {
+        let mut t = rig();
+        t.r.fe.manual_merge_clock();
+        let lead = t.lead.clone();
+        show(&mut t, "Lead", &lead, "inst");
+        let (x, y) = t.r.at(&format!("param-slider-{lead}-inst-0"));
+        t.r.fe.hold_replies(Some("plugin.param_set"));
+        t.r.rt.pointer_move(x, y);
+        t.r.rt.pointer_down(x, y);
+        for i in 1..=10 {
+            t.r.rt.pointer_move(x + i as f32 * 2.0, y);
+            t.r.frames(1);
+        }
+        t.r.fe.advance_merge_clock(zene_link::fake::MERGE_WINDOW + std::time::Duration::from_millis(50));
+        t.r.fe.release_replies();
+        t.r.fe.hold_replies(None);
+        for i in 11..=20 {
+            t.r.rt.pointer_move(x + i as f32 * 2.0, y);
+            t.r.frames(1);
+        }
+        t.r.rt.pointer_up(x + 40.0, y);
+        t.r.settle();
+        let after = param(&t, &t.lead, 0);
+        assert!(after > 33.0);
+        assert_eq!(t.r.fe.undo_depth(), 2, "the engine journalled two steps: its merge window closed while a reply was out");
+        assert_eq!(t.r.rt.state.undo.len(), 1, "one UI step");
+        t.r.run(Command::Undo);
+        t.r.settle();
+        assert_eq!(param(&t, &t.lead, 0), 33.0, "one Undo restores the value from before the drag");
+        assert_eq!(t.r.fe.undo_depth(), 0, "both engine steps were unwound");
+        t.r.run(Command::Redo);
+        t.r.settle();
+        assert_eq!(param(&t, &t.lead, 0), after, "one Redo replays both");
+    }
+
+    /// A drag held still longer than the merge window stays one engine step: the value is sent
+    /// again inside the window (`zene_plugins::RESEND`), as the mixer's fader does (`keep_run`).
+    #[test]
+    fn a_drag_held_still_past_the_merge_window_stays_one_engine_step() {
+        let mut t = rig();
+        t.r.fe.manual_merge_clock();
+        let lead = t.lead.clone();
+        show(&mut t, "Lead", &lead, "inst");
+        let (x, y) = t.r.at(&format!("param-slider-{lead}-inst-0"));
+        t.r.rt.pointer_move(x, y);
+        t.r.rt.pointer_down(x, y);
+        t.r.rt.pointer_move(x + 20.0, y);
+        t.r.frames(2);
+        // Held still: each resend is waited for (bounded), then the engine's clock moves on by
+        // more than half the window, so without the resends the run would have ended.
+        for round in 0..3 {
+            let before = t.r.fe.count("plugin.param_set");
+            let t0 = std::time::Instant::now();
+            while t.r.fe.count("plugin.param_set") == before {
+                assert!(t0.elapsed() < std::time::Duration::from_secs(5), "round {round}: the held value was not sent again");
+                t.r.frames(1);
+            }
+            t.r.fe.advance_merge_clock(std::time::Duration::from_millis(300));
+        }
+        t.r.rt.pointer_up(x + 20.0, y);
+        t.r.settle();
+        assert_eq!(t.r.fe.undo_depth(), 1, "900 ms on the engine's clock and still one step");
+        t.r.run(Command::Undo);
+        t.r.settle();
+        assert_eq!(param(&t, &t.lead, 0), 33.0);
     }
 
     #[test]

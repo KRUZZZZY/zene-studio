@@ -98,6 +98,16 @@ mod imp {
 
     type Writer = Arc<Mutex<UnixStream>>;
 
+    /// The engine merges a run of the same command on the same target inside this window
+    /// (docs/UNDO-BOUNDS.md in the engine tree).
+    pub const MERGE_WINDOW: Duration = Duration::from_millis(400);
+
+    impl State {
+        fn merge_now(&self) -> Duration {
+            self.merge_clock.unwrap_or_else(|| self.born.elapsed())
+        }
+    }
+
     pub(super) struct State {
         pub(super) project: FProject,
         pub(super) undo: Vec<FProject>,
@@ -109,8 +119,13 @@ mod imp {
         /// command on the same target inside 400 ms into one step: its `undone_commands`).
         pub(super) undo_n: Vec<u32>,
         pub(super) redo_n: Vec<u32>,
-        /// The newest step's (command, target, when), for that merge.
-        pub(super) last_step: Option<(String, String, Instant)>,
+        /// The newest step's (command, target, when on the merge clock), for that merge.
+        pub(super) last_step: Option<(String, String, Duration)>,
+        /// The clock the 400 ms merge reads: wall time since the engine started (`None`, as the
+        /// engine), or a time a test sets and advances (`merge_clock`), so a test can say whether
+        /// two requests fell inside the window instead of depending on how fast the machine is.
+        pub(super) merge_clock: Option<Duration>,
+        pub(super) born: Instant,
         /// The newest record is a `project.save` (Q050-512): `Some(false)` for a file's first save
         /// (the engine refuses to undo it: irreversible), `Some(true)` for a later one (the engine's
         /// undo then puts the previous revision back on disk and records that as a new step).
@@ -198,7 +213,7 @@ mod imp {
                 cfg,
                 clock: Mutex::new(Clock::default()),
                 started: Instant::now(),
-                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None, save_on_top: None, evicted: 0, recent: Vec::new(), missing: Vec::new(), partial: None }),
+                state: Mutex::new(State { project, undo: Vec::new(), redo: Vec::new(), undo_cmds: Vec::new(), redo_cmds: Vec::new(), undo_n: Vec::new(), redo_n: Vec::new(), last_step: None, merge_clock: None, born: Instant::now(), save_on_top: None, evicted: 0, recent: Vec::new(), missing: Vec::new(), partial: None }),
                 subscribers: Mutex::new(HashMap::new()),
                 streams: Mutex::new(HashMap::new()),
                 writers: Mutex::new(HashMap::new()),
@@ -396,6 +411,16 @@ mod imp {
             self.shared.noop_redo.store(on, Ordering::SeqCst);
         }
         /// Steps on the fake's undo stack (`control.undo_depth`'s `depth`).
+        /// Put the 400 ms merge on a clock the test drives: it starts at zero and moves only by
+        /// [`FakeEngine::advance_merge_clock`]. Without this the merge reads wall time, as the engine.
+        pub fn manual_merge_clock(&self) {
+            self.shared.state.lock().unwrap().merge_clock = Some(Duration::ZERO);
+        }
+        pub fn advance_merge_clock(&self, by: Duration) {
+            let mut st = self.shared.state.lock().unwrap();
+            let now = st.merge_clock.expect("manual_merge_clock first");
+            st.merge_clock = Some(now + by);
+        }
         pub fn undo_depth(&self) -> usize {
             self.shared.state.lock().unwrap().undo.len()
         }
@@ -735,7 +760,7 @@ mod imp {
                             // `plugin.param_set` merges per parameter (Q050-515, `control.undo_depth`'s coalescing list).
                             let target = if cmd == "plugin.param_set" { format!("{}/{}/{}", args["target"].as_str().unwrap_or(""), args["plugin"].as_str().unwrap_or(""), args["index"]) } else { args["channel"].as_str().unwrap_or("").to_string() };
                             let merge = matches!(cmd, "mixer.set_volume" | "mixer.set_pan" | "plugin.param_set")
-                                && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && at.elapsed() < std::time::Duration::from_millis(400))
+                                && st.last_step.as_ref().is_some_and(|(c, t, at)| c == cmd && *t == target && st.merge_now().saturating_sub(*at) < MERGE_WINDOW)
                                 && !st.undo.is_empty();
                             if merge {
                                 if let Some(n) = st.undo_n.last_mut() { *n += 1; }
@@ -744,7 +769,8 @@ mod imp {
                                 st.undo_cmds.push(cmd.to_string());
                                 st.undo_n.push(1);
                             }
-                            st.last_step = Some((cmd.to_string(), target, Instant::now()));
+                            let now = st.merge_now();
+                            st.last_step = Some((cmd.to_string(), target, now));
                             st.save_on_top = None;
                             if st.undo.len() > 100 {
                                 st.evicted += 1;
