@@ -27,9 +27,9 @@ the reviewer asked for, and the RED run below lists eight of them from those thr
 
 One rendering path, two surfaces, no registry change:
 
-- `commandDescriptionInWords(id)` — `src/gui/CommandMetadata.cpp:358` — now passes the text it returns through
+- `commandDescriptionInWords(id)` — `src/gui/CommandMetadata.cpp:357` — now passes the text it returns through
   `proseText()`:
-  - `proseText` (`src/gui/CommandMetadata.cpp:201`) walks the Markdown code spans: text between backticks goes
+  - `proseText` (`src/gui/CommandMetadata.cpp:202`) walks the Markdown code spans: text between backticks goes
     through `codeSpanText`, text outside goes through `spacedWords`, and the backticks are dropped.
   - `codeSpanText` (`:176`) says an identifier that is words joined by underscores as words; a dotted id or a
     path is left whole, because it names a thing and not two words.
@@ -49,12 +49,12 @@ One rendering path, two surfaces, no registry change:
 - The registry strings are untouched, so `control.commands_list`, the MCP text, `commands_snapshot.json` and the
   `ControlCommandsSnapshot` canary do not move. `commandDescription(id)` still returns the registry's own words.
 
-**The only raw id left on screen is the footer, and it is contractual.** `src/gui/CommandForm.cpp:204-207`
+**The only raw id left on screen is the footer, and it is contractual.** `src/gui/CommandForm.cpp:205-207`
 prints `Command ID: <id>` in a caption label, selectable, secondary — `include/CommandForm.h:70-73` says the
 form "is titled by the command's name with its id secondary at the foot … the whole description is shown". The
 two screenshots show it: `Command ID: session.set_grid` and `Command ID: session.set_scene`. That id is the
-footer the reviewer established as intended (`tests/src/gui/DevicePanelTest.cpp:674`,
-`tests/src/gui/CommandFormTest.cpp:672`); it is not the instructions text this finding is about.
+footer the reviewer established as intended (`tests/src/gui/DevicePanelTest.cpp:673`,
+`tests/src/gui/CommandFormTest.cpp:734`); it is not the instructions text this finding is about.
 
 ## The regression
 
@@ -74,7 +74,7 @@ commands fail: `session.set_playlist`, `session.launch_scene`, `session.record_s
 | --- | --- |
 | normal | the property test opens every menu-reachable form and reads its label: no backtick, no snake_case word |
 | sibling entry | the same test covers the scene menu (`Edit Scene...`), the cell menu (`Edit Cell...`) and the grid menu (`Grid Size...`); the second round-2 test pins those three by name |
-| fallback / other commands | a command with no registry override still shows its registry text: `sample.generate` compares equal to `commandDescription` (round-2 test `:852` end, and `tests/src/gui/DevicePanelTest.cpp:674`), and `proseText` leaves a description without a code span or a snake_case word untouched |
+| fallback / other commands | a command with no registry override still shows its registry text: `sample.generate` compares equal to `commandDescription` (round-2 test `:852` end, and `tests/src/gui/DevicePanelTest.cpp:673`), and `proseText` leaves a description without a code span or a snake_case word untouched |
 | failure / exhaustion / reconfiguration | not applicable: the change is the wording of a label; it holds no state, opens no file, allocates nothing per period |
 | audio thread | none of `CommandMetadata`, `CommandForm` or `CommandPalette` runs on the audio thread; no render, play-handle or mixer code is touched |
 | platforms | `QHash`, `QString`, `QRegularExpression`, `QT_TRANSLATE_NOOP`; no Qt-6-only API, so the Qt 5.15 / MSVC jobs see the same code |
@@ -127,7 +127,7 @@ reverses this in one step." — footer "Command ID: session.set_scene". Neither 
 | GREEN build | `cmake --build build --target CommandFormTest CommandPaletteTest DevicePanelTest zene -j4` | `build-green-2.log` | 0 |
 | **GREEN run** | `cd build/tests && ctest -R '^(ControlRegistryTest\|DevicePanelTest\|CommandPaletteTest\|CommandFormTest)$' --output-on-failure` | `test-green-2.log` | **0** (4/4: ControlRegistryTest, DevicePanelTest, CommandPaletteTest, CommandFormTest) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 — `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length), 8 changed files |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-1.log` | see Self-check |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-1.log` | 0 — `RESULT: PASS - submit`, five PASS lines (commits on the branch, working tree clean, report, tests added or changed, gates) and five ASK items, all answered in Self-check below |
 
 The RED run's ctest line reports `CommandFormTest (SEGFAULT)`: Qt printed the FAIL and the totals, then the
 process crashed on the way out in the failing configuration. The round-2 code has no such crash in the passing
@@ -148,4 +148,54 @@ Both failing runs exit non-zero, which is what RED needs.
 
 ## Self-check
 
-(to be completed from `submit-check-1.log`)
+`submit_check.py` (`submit-check-1.log`, EXIT 0) prints `RESULT: PASS - submit` and five ASK items. Each is
+answered here with the log it comes from.
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted:
+  `git diff -- include/CommandMetadata.h src/gui/CommandMetadata.cpp > logs/fix.patch` EXIT 0 (93 lines),
+  `git apply -R logs/fix.patch` EXIT 0, `cmake --build build --target CommandFormTest -j4` EXIT 0
+  (`build-red-2.log`), `cd build/tests && ctest -R '^CommandFormTest$' --output-on-failure` **EXIT 8**
+  (`test-red-2.log`: `FAIL! : CommandFormTest::noMenuReachableFormShowsCodeSyntax() 'bad.isEmpty()' returned
+  FALSE`, `Loc: [../../tests/src/gui/CommandFormTest.cpp(899)]`, "Totals: 33 passed, 1 failed"). Restored:
+  `git apply logs/fix.patch` EXIT 0, build EXIT 0 (`build-green-2.log`),
+  `ctest -R '^(ControlRegistryTest|DevicePanelTest|CommandPaletteTest|CommandFormTest)$'` **EXIT 0**, 4/4
+  (`test-green-2.log`).
+- **The test is deterministic — no wall clock, sleeps or races.** The seam is the product's own menu builder:
+  the test calls `SessionGridMenus::populateScene/populateCell/populateGrid` in the test process, collects the
+  `controlCommand` property of every entry (recursing into submenus), constructs a `CommandForm` per id and
+  reads its `commandFormAbout` label. No widget is shown, no event loop is spun, no timer or `QTest::qWait` is
+  used. The values it injects are the menu inputs only: scene name "A", a `1×1` grid, an empty cell object, and
+  `Engine::init(true)` when no song exists. `QVERIFY` (not `Q_ASSERT`) carries the assertions.
+- **The fix is at the cause and complete; every caller and sibling was checked.** The cause was the label text:
+  `src/gui/CommandForm.cpp:103` (about) and `src/gui/CommandPalette.cpp:164` (palette detail) are the only two
+  surfaces that show a command description, and both now read `commandDescriptionInWords`, which applies
+  `proseText`. Searched for every other reader: `commandDescription(` appears only at
+  `include/CommandMetadata.h:52` (declaration), `src/gui/CommandMetadata.cpp:351` (definition) and `:360`
+  (inside `commandDescriptionInWords`), so no surface still prints the raw registry string. The siblings are
+  covered by the same property test — the three menus' `Edit Scene...`, `Edit Cell...` and `Grid Size...` plus
+  the row-header entries (`Follow Action Chain...`, `Play Scenes in Order...`, `Launch a Folder's Cells Here...`,
+  `Sub-scenes`, `Launch Scene`) — and a command with no override keeps its registry text (`sample.generate`,
+  asserted at `tests/src/gui/CommandFormTest.cpp:852` and `tests/src/gui/DevicePanelTest.cpp:673`). The
+  declaration and its definition changed together (`include/CommandMetadata.h:53-57`,
+  `src/gui/CommandMetadata.cpp:357`) and every target that includes the header was rebuilt (`zene`,
+  `CommandFormTest`, `CommandPaletteTest`, `DevicePanelTest` — `build-green-2.log` EXIT 0).
+- **No collateral damage.** No save, load, schema, wire, transport or undo code is touched; the registry strings
+  are unchanged, so `control.commands_list`, `tools/mcp-zene-control/zene_control/commands_snapshot.json` and
+  the `ControlCommandsSnapshot` canary are byte-identical, and a project saved before this change loads and
+  renders as it did. No limit or check was added: `proseText` rewrites only text it recognises (a code span, or
+  a snake_case word that is not part of a dotted id or a path), so a description that legitimately carries an id
+  keeps it. The existing assertions on this surface still pass in the same run — `tests/src/gui/DevicePanelTest.cpp:673`
+  (`about == description` for `sample.generate`), `tests/src/gui/CommandFormTest.cpp:734` (the id footer) and
+  `tests/src/gui/CommandPaletteTest.cpp:319-320` — see `test-green-2.log`, 4/4.
+- **Verdict REAL, not already fixed and not a false positive.** The registry's own words for the scene form are
+  `src/core/ControlCommandsSession.cpp:426-431` ("`follow_actions` replaces the scene's own Follow Action chain
+  … `session.scene_follow_set` arms it"), the cell form `:482-486` and the grid form `:321-323`; the form that
+  prints them is opened by `src/gui/SessionGridMenus.cpp:237`, `:184` and `:309`, and the printing line was
+  `src/gui/CommandForm.cpp:103`. Before the change the property test listed eight such commands
+  (`test-red-2.log`); after it, `scene-form.png` shows the scene form saying "Follow Action Chain... in the
+  scene's menu sets them" with no `follow_actions`, no `session.scene_follow_set` and no `<session>`.
+- **GUI harness (proof for the `src/gui` change).** Driven with the unit-private harness copy: `gui-unit.py start
+  <worktree>/build/zene` (EXIT 0, `start-1.log`), `click`/`shot` steps in `gui-drive.log` (each EXIT 0),
+  `gui-unit.py stop` (EXIT 0, `stop-1.log`). Two screenshots with their sha256 are in
+  `<logs>/proof.json`: `grid-size-form.png` (`f421555f79a26727cf501fedde48f85764ddba2c6f8132596e356627f5cac771`)
+  and `scene-form.png` (`2253dd82121200cc75198077cefc3502c03a08b0e6c813e970a29fc7154b2cee`).
