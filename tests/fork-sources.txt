@@ -4258,3 +4258,8 @@ docs/qwen-fixes-2026-10/cluster-new-p14-51.md
 # Stop regression - a new project loaded from the shipped factory template keeps the stopped position
 # and a saved BackToStart is still honoured (fork-NEW).
 tests/src/gui/NewProjectStopBehaviourTest.cpp
+# cluster gui-1129 (2026-11): a finished render's loudness report must not grow the export dialog
+# past the screen - the regression drives the real render through the dialog's own Start button
+# (fork-NEW test source).
+tests/src/gui/ExportProjectDialogReportTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1129-session-loudness-report-b09-34b5e30a245f.md

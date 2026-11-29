@@ -24,6 +24,8 @@
 
 #include "ExportProjectDialog.h"
 
+#include <algorithm>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -38,6 +40,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QLineEdit>
+#include <QScrollArea>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -59,6 +63,14 @@ constexpr auto defaultBitRate = SUPPORTED_BITRATES[2];
 constexpr auto defaultBitDepth = OutputSettings::BitDepth::Depth24Bit;
 constexpr auto defaultStereoMode = OutputSettings::StereoMode::Stereo;
 constexpr auto maxLoopRepeat = std::numeric_limits<int>::max();
+
+//! gui-1129: the report area's height band. Tall enough for the verdict and the measurements, and
+//! never more than a third of the screen, so showing a report cannot make the dialog a full page.
+constexpr int minReportHeight = 96;
+constexpr int maxReportHeight = 320;
+//! Room kept for a dialog's title bar and frame, which lie outside the geometry a widget reports -
+//! the reservation MainWindowGeometry and ToolWindowMemory make for the same reason (kTitleRoom).
+constexpr int windowFrameRoom = 32;
 
 //! 0.5.0 L12 (Q050-009): the name "Save Preset..." asks for. A test replaces it, so a preset can be
 //! created from the dialog without a modal; empty means the default QInputDialog.
@@ -197,9 +209,25 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	m_loudnessReportBox->setChecked(true);
 
 	m_loudnessResultLabel = new QLabel();
+	m_loudnessResultLabel->setObjectName(QStringLiteral("exportLoudnessReportText"));
 	m_loudnessResultLabel->setWordWrap(true);
+	m_loudnessResultLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 	m_loudnessResultLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_loudnessResultLabel->hide();
+
+	// gui-1129: the report scrolls in an area of its own. Laid out directly, a wrapped report's
+	// height became the dialog's minimum height, so the dialog grew taller than the screen and
+	// its own buttons ended up under the lower edge.
+	m_loudnessResultArea = new QScrollArea();
+	m_loudnessResultArea->setObjectName(QStringLiteral("exportLoudnessReportArea"));
+	m_loudnessResultArea->setFrameShape(QFrame::NoFrame);
+	m_loudnessResultArea->setWidgetResizable(true);
+	m_loudnessResultArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	// The area must not decide the dialog's minimum height: on a screen shorter than the dialog's
+	// own content plus a scrollbar's worth, that would clip the buttons again. Its height is the cap
+	// below while there is room, and the layout may shrink it when there is not.
+	m_loudnessResultArea->setMinimumHeight(1);
+	m_loudnessResultArea->setWidget(m_loudnessResultLabel);
+	m_loudnessResultArea->hide();
 
 	auto exportSettingsGroupBox = new QGroupBox(tr("Export settings"));
 	auto exportSettingsLayout = new QVBoxLayout{exportSettingsGroupBox};
@@ -233,7 +261,7 @@ ExportProjectDialog::ExportProjectDialog(const QString& path, Mode mode, QWidget
 	// Dither and resampling, through export.set_dither / export.set_src_quality.
 	mainLayout->addWidget(makeExportQualityControls(this));
 	mainLayout->addStretch();
-	mainLayout->addWidget(m_loudnessResultLabel);
+	mainLayout->addWidget(m_loudnessResultArea);
 	mainLayout->addLayout(startCancelButtonsLayout);
 	mainLayout->addWidget(m_progressBar);
 
@@ -588,11 +616,43 @@ void ExportProjectDialog::onRenderFinished()
 		text += tr("The report could not be written: %1").arg(m_renderManager->loudnessReportError());
 	}
 	m_loudnessResultLabel->setText(text);
-	m_loudnessResultLabel->show();
+	m_loudnessResultArea->show();
 	m_startButton->setEnabled(false);
 	m_cancelButton->setText(tr("Close"));
 	setWindowTitle(tr("Export finished - EBU R128 loudness report"));
-	adjustSize();
+
+	// gui-1129: a bare adjustSize() sized the dialog by the report's whole height, so on a
+	// 1600x1000 screen the report ran past the lower edge and the dialog's own buttons were
+	// clipped. The report area is capped at a third of the screen, and the dialog is sized to its
+	// content - never past the room the screen has for it. The size is asked for explicitly
+	// because adjustSize() sizes a height-for-width dialog to its minimum, which is now only a
+	// scrollbar's worth for the report.
+	const QRect room = availableRoom();
+	m_loudnessResultArea->setMaximumHeight(room.isEmpty()
+		? maxReportHeight
+		: std::clamp(room.height() / 3, minReportHeight, maxReportHeight));
+	QSize wanted = sizeHint();
+	if (!room.isEmpty()) { wanted = wanted.boundedTo(room.size()); }
+	resize(wanted);
+	if (const QScreen* target = screen())
+	{
+		const QRect available = target->availableGeometry();
+		const QRect frame = frameGeometry();
+		const int x = std::clamp(frame.left(), available.left(),
+			qMax(available.left(), available.right() - frame.width() + 1));
+		const int y = std::clamp(frame.top(), available.top(),
+			qMax(available.top(), available.bottom() - frame.height() + 1));
+		move(pos() + QPoint(x - frame.left(), y - frame.top()));
+	}
+}
+
+//! The room this dialog may take on the screen it is on: the available geometry less the title bar
+//! and frame. Empty when there is no screen to measure (then the dialog sizes as it always did).
+QRect ExportProjectDialog::availableRoom() const
+{
+	const QScreen* target = screen();
+	if (target == nullptr) { return QRect(); }
+	return target->availableGeometry().adjusted(0, 0, 0, -windowFrameRoom);
 }
 
 } // namespace lmms::gui
