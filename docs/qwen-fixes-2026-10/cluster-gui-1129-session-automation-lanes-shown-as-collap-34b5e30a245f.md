@@ -61,7 +61,11 @@ is the warning box grabbed by the test while it drove Actions menu -> Remove thi
 
 ## Self-check
 
-* Every ASK item is answered by the sections above; the test fails without the fix (4b rows) and passes with it.
+* Fails reverted / passes with fix: RED exit 8 (test-1.log), reversed-fix exit 8 (test-4.log), GREEN exit 0 (test-2.log, test-5.log).
+* Deterministic: no sleeps or clocks. The seam is the engine's own journalling flag (`ProjectJournal::setJournalling`); the modal box is answered by a 0 ms `QTimer` that fires inside the box's own event loop, and the deletion is flushed with `processEvents()`.
+* Complete: the only other caller of `journalTrackRemoval[WithLanes]` is `ControlCommandsArrangement.cpp:341`, which already uses the result. Both owner-with-lanes and lane-less branches share the one `recorded` check.
+* No collateral damage: a successful capture takes the old path unchanged (`removingTheOwnerThroughTheMenuIsOneUndoStep`); saved data and loading untouched; a track whose capture is refused (over the limit) is still removable after OK, so no caller is rejected.
+* ALREADY-FIXED / FALSE-POSITIVE: not applicable (verdict FIXED).
 * Unverified: the exact reason capture failed in the original sweep (journal off or over-limit document) -
   the code cannot tell; both are covered by the same `false` return, only the journal-off case is exercised.
 * No skips were added to any test; no new function over CCN 10 (complexity gate PASS).
