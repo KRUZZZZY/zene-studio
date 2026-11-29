@@ -35,8 +35,9 @@ cannot happen: before the device exists the tap still carries 44100/48000/... an
   value is the constructor argument for the object's lifetime.
 - `src/core/AudioEngine.cpp:537` - `m_masterLoudness =
   std::make_unique<MasterLoudnessTap>(m_baseSampleRate, DEFAULT_CHANNELS)`: the ONLY
-  construction of a tap in the product (`make_unique<MasterLoudnessTap>`,
-  `new MasterLoudnessTap` and `MasterLoudnessTap{` each have this one hit).
+  construction of a tap in the product (searched for `make_unique<MasterLoudnessTap>`,
+  `new MasterLoudnessTap` and `MasterLoudnessTap{`; the `make_unique` spelling is the
+  only hit).
 - `src/core/AudioEngine.cpp:492-493` - `m_baseSampleRate =
   std::max(ConfigManager ... "samplerate".toInt(), SUPPORTED_SAMPLERATES.front())`.
 - `include/AudioEngine.h:86` - `SUPPORTED_SAMPLERATES = {44100, 48000, 88200, 96000,
@@ -70,12 +71,14 @@ cannot happen: before the device exists the tap still carries 44100/48000/... an
   for a non-defect, and changing `LufsMeter::setSampleRate` to clamp would alter
   every other `LufsMeter` caller (`LoudnessReport`, the render path) for a value they
   never pass.
-- The sample-rate floor is the intended contract, not an accident: the same floor is
-  what `cluster-new-p12-150` cited when it declined to treat `SUPPORTED_SAMPLERATES`
-  as unbounded, and `include/AudioEngine.h:401` (`baseSampleRate()`) is the value the
-  engine publishes everywhere.
+- The sample-rate floor is the intended contract, not an accident: `baseSampleRate()`
+  (`include/AudioEngine.h:401`) is the value the engine publishes, and
+  `docs/qwen-fixes-2026-10/cluster-new-p10-342-port.md` used the same fact in its own
+  reasoning ("the engine's own rate is always positive (`m_baseSampleRate` is at least
+  `SUPPORTED_SAMPLERATES.front()` = 44100)").
 - Precedent for a claim-only closure on constants: `docs/qwen-fixes-2026-10/cluster-new-p12-150.md`
-  (FALSE-POSITIVE, no product code and no test).
+  (FALSE-POSITIVE, no product code and no test; it cited the same supported-rate set
+  when it declined to call the set unbounded).
 
 ## Commands run, with their EXIT codes
 
@@ -94,7 +97,6 @@ All commands from the worktree root unless a directory is named; logs in
   ControlMeterCommands ... Passed 14.58 sec", "100% tests passed out of 1". This run
   includes the `sample_rate in (44100, 48000)` assertion on the unarmed tap quoted
   above and the whole live readout (`blocks_fed`, `frames_fed`, the null readings).
-
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-25 >
   .../logs/gate-1.log 2>&1; echo EXIT=$?` - **EXIT=0**. Every gate PASS:
@@ -117,12 +119,14 @@ reverse-patch step (procedure 4b) to run and no build of a changed target.
 ## Other findings
 
 - `ControlCommandsMeterFile.cpp:292-293` divides `frames / samplerate` for
-  `duration_seconds`, guarded at `:232-236`; libsndfile already refuses files whose
-  rate it cannot read. Same shape as the live half, already safe.
+  `duration_seconds`, guarded at `:232-236` (`frames <= 0 || samplerate <= 0` ->
+  `Refused`). Same shape as the live half, and already safe by its own check.
 - `LufsMeter::setSampleRate` (`src/core/LufsMeter.cpp:95-102`) stores whatever rate it
-  is given, including 0; a direct `LufsMeter(0)` user would divide by zero inside
-  `kWeightingCoefficients`. The engine and the file reader never pass 0, so this is a
-  latent class contract, not a reachable defect on any registered path.
+  is given, including 0, but nothing inside the meter divides by it: the K-weighting
+  design clamps (`const double fs = std::max<double>(sampleRate, 1.0)`,
+  `src/core/LufsMeter.cpp:119`) and `subBlockFrames` is at least 1. The only place a
+  reported rate becomes a divisor is the two readouts cited above, so a zero-rate
+  `LufsMeter` would be odd but not a division by zero anywhere in the tree.
 - `m_baseSampleRate` has a floor but no ceiling (`src/core/AudioEngine.cpp:492-493`);
   a hand-edited config above the supported set is accepted. Reported, not changed
   (same observation as cluster-new-p12-150).
