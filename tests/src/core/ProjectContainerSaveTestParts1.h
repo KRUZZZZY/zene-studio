@@ -172,6 +172,23 @@ void ProjectContainerSaveTest::aContainerWriteLeavesTheIndexRequestAsItFoundIt()
 	QVERIFY( asked.writeFile( dir.filePath( QStringLiteral( "asked.mmp" ) ) ) );
 	QCOMPARE( readBytes( dir.filePath( QStringLiteral( "asked.mmp" ) ) ).count( "<z:index>" ), 1 );
 }
+void ProjectContainerSaveTest::indexedWritePreservesExistingIndexElements() {
+	QTemporaryDir dir;
+	QVERIFY( dir.isValid() );
+	buildSession();
+	DataFile document( DataFile::Type::SongProject );
+	Engine::getSong()->buildProjectDocument( document );
+	QDomElement root = document.documentElement();
+	QDomElement first = document.createElement( QStringLiteral( "z:index" ) );
+	QDomElement second = document.createElement( QStringLiteral( "z:index" ) );
+	root.appendChild( first );
+	root.appendChild( second );
+	document.setDocumentIndexEnabled( true );
+	QVERIFY( document.writeFile( dir.filePath( QStringLiteral( "indexed.mmp" ) ) ) );
+	QVERIFY( first.parentNode() == root );
+	QVERIFY( second.parentNode() == root );
+	QCOMPARE( root.elementsByTagName( QStringLiteral( "z:index" ) ).count(), 2 );
+}
 void ProjectContainerSaveTest::theGlobalSettingMakesBareSavesContainersForMmpzOnly() {
 	QTemporaryDir dir;
 	QVERIFY( dir.isValid() );

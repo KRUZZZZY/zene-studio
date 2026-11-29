@@ -835,18 +835,21 @@ void DataFile::write( QTextStream & _strm )
 	QDomElement root = documentElement();
 	// The index a write renders belongs to the BYTES it produces, not to the
 	// document: writeDocumentIndex() inserts the element into the root, so what
-	// the root carried before it is recorded here and the insertion undone once
-	// the bytes exist (below). A write leaves the document it was handed as it
+	// the inserted element is recorded here and removed once the bytes exist
+	// (below). A write leaves the index elements it was handed as it
 	// found it - otherwise the next write from the same DataFile carries this
 	// one's index whether or not its caller asked for one, and a second copy
 	// beside it when it did.
-	const QDomElement indexBeforeWrite =
-		root.firstChildElement( documentIndexNodeName() );
+	QDomElement insertedIndex;
 	if( m_documentIndexEnabled )
 	{
 		const int documentVersion = root.attribute(
 			QStringLiteral( "version" ) ).toInt();
-		writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root );
+		if( writeDocumentIndex( documentIndex( content(), documentVersion ), *this, root ) )
+		{
+			const QDomElement head = root.firstChildElement( QStringLiteral( "head" ) );
+			insertedIndex = head.isNull() ? root.firstChildElement() : head.nextSiblingElement();
+		}
 	}
 
 	// ...and the `<!DOCTYPE ...>` a legacy file carries is dropped, because a file
@@ -862,16 +865,9 @@ void DataFile::write( QTextStream & _strm )
 	}
 	// ...and the index this write inserted is removed again, so the document is
 	// the caller's once more: the bytes above are the only thing that carries it.
-	if( m_documentIndexEnabled )
+	if( !insertedIndex.isNull() )
 	{
-		for( QDomElement element = root.firstChildElement( documentIndexNodeName() );
-				!element.isNull(); )
-		{
-			const QDomElement next =
-				element.nextSiblingElement( documentIndexNodeName() );
-			if( element != indexBeforeWrite ) { root.removeChild( element ); }
-			element = next;
-		}
+		root.removeChild( insertedIndex );
 	}
 	if( xml.contains( QLatin1String( "<!DOCTYPE" ) ) )
 	{
