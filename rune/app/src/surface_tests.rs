@@ -167,6 +167,18 @@ mod unix {
     }
 
     #[test]
+    fn a_command_picked_before_the_catalogue_opens_and_replays_what_followed() {
+        let mut r = rig();
+        assert_eq!(r.fe.count("control.commands_list"), 0, "not read at start-up");
+        r.run(sc(SurfaceCmd::Pick("transport.set_tempo".into())));
+        set(&mut r, "bpm", "128");
+        r.run(sc(SurfaceCmd::Send));
+        r.settle();
+        assert_eq!(r.rt.state.surface_ui.cmd.as_deref(), Some("transport.set_tempo"));
+        assert_eq!(r.fe.project().tempo, 128, "the queued entry and Send ran once the form opened");
+    }
+
+    #[test]
     fn a_mutating_command_from_the_form_joins_the_history_and_the_store() {
         let mut r = rig();
         pick(&mut r, "transport.set_tempo");
