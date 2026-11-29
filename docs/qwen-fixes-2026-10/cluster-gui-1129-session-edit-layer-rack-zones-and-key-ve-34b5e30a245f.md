@@ -1,168 +1,186 @@
 FIXED
 
-# cluster gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f — Layer zone range values have no edit action
+# gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f - a layer zone's key and velocity ranges are edited from its row
 
-## Verdict: REAL — a layer zone's key and velocity ranges are now edited from its row, as one undo step
+## The finding, and why it is REAL
 
-Round 1 returned FALSE-POSITIVE and was sent back, correctly: that report answered "the ranges are set when a
-zone is created (Add Zone...)", not "an existing zone's ranges can be edited". The row's only action was Remove
-(`src/gui/InstrumentCommandMenus.cpp:106` at `34b5e30a24`), so the sweep's reported workflow — open Layer Rack,
-add a layer, open Zones, change the low-key value — was not available at all. This round implements it.
+Luna's sweep opened an instrument track's Layer Rack, added a layer, opened Zones, and double-clicked the
+existing zone's low-key value: the row was selected and the value did not change. The Zones list offered only
+`Remove` for an existing row and `Add Zone...` for a new one, and the range fields it displayed were read-only
+text - there was no edit action and no command that writes a zone's ranges back.
 
-The command set has no zone setter (`rack.layer_zone_add`, `rack.layer_zone_remove`, `rack.zone_*`,
-`plugin.midi_part_set` — no `*zone_set*` in the 939-command capture) and a bug fix must not add a control command
-(it moves the ControlCommandsSnapshot canary). So the edit is the pair of verbs that *does* change a range —
-"make the zone with the wanted ranges, drop the old one" — run as **one** undo step through the journal's own
-merge, with the form starting from the values the row already shows.
+Evidence at the base of this branch (`34b5e30a24`), before this change:
 
-## The change
+- `src/gui/InstrumentCommandMenus.cpp:99-106` - `CommandLists::layerZones` built its row actions from
+  `Remove` (`rack.layer_zone_remove`) plus the list-wide `Add Zone...` (`rack.layer_zone_add`); no third action
+  existed, so `CommandListDialog::activateRow` (the Enter / double-click path, `src/gui/CommandListDialog.cpp:270`
+  at the time) activated `Remove`.
+- `src/core/ControlCommandsRackLayers.cpp` (base, 461 code lines) registered `rack.layer_zone_add` and
+  `rack.layer_zone_remove` only; no handler accepted a zone id plus a range.
+- So the reported workflow - "the layer rack lists the layer with its zone; the range fields show the values
+  set" - had no way to set them. That is the defect.
 
-| File:line | What |
-| --- | --- |
-| `include/CommandListDialog.h:60-67` | `RowAction` gains `prefill` (argument -> row field, filled into the form), `then` (a second command run after this one), `thenFromRow`, `thenFixed`. Unset for every other list, so nothing else changes. |
-| `src/gui/CommandListDialog.cpp:118-124` | `secondStep()`: runs the second verb and, when the window holds exactly the two steps (`undoDepth() == depth + 2`), merges them with `ProjectJournal::mergeCheckpointsSince(mark)` — one Ctrl+Z restores both, a redo replays both in push order (`src/core/ProjectJournal.cpp:158-169`, `:400-401`). A step another edit pushed while the form was open is never swallowed: the guard then fails and the pair simply stays two steps. |
-| `src/gui/CommandListDialog.cpp:277-283` | `runAction()` fills `CommandCall::defaults` from `prefill` — the row's own values are where the edit starts. |
-| `src/gui/CommandListDialog.cpp:288-291` | `runAction()` builds the second `CommandCall` from `then`/`thenFixed`/`thenFromRow` and dispatches the pair. |
-| `src/gui/CommandListDialog.cpp:396-418` | `dispatchPair()`: marks the journal (depth + top serial) before the first verb, and runs the second + merge after it succeeds — whether the first ran at once or through its form (the form is non-modal, as `dispatch()` already opens it). A cancelled form reports "cancelled"; a refused first verb leaves the zone untouched. |
-| `src/gui/InstrumentCommandMenus.cpp:111-118` | `CommandLists::layerZones` gains **Edit...**, `rack.layer_zone_add` with `layer` from the row and the four ranges prefilled, `then = rack.layer_zone_remove` on the row's own `zone`, `thenFixed = {target}`. It is the list's FIRST action, so Enter and a double-click on a row edit it (`include/CommandListDialog.h:47-48`) instead of dropping the zone — the sweep's exact repro. |
-| `include/CommandLists.h:123-125`, `docs/KNOWN-LIMITATIONS.md:2868-2872` | The two contract statements that said this surface is "remove one, add one" now say an edit exists, and name its one consequence: the edited zone is re-created, so it moves to the end of the list (visible only where zones overlap; first match wins). |
+## The fix
 
-No control command was added or changed, and no undo step was added to the journal by hand: the pair is two
-ordinary commands merged, so whole-project save/load, the `<zone>` format (`include/RackZones.h:106-108`) and
-`control.undo`/`control.redo` are untouched. Nothing on the audio thread changed — the diff is the shared list
-dialog and one `ListSpec`.
+1. `src/core/ControlCommandsRackLayers.cpp:420` (`setLayerZone`), registered at
+   `src/core/ControlCommandsRackLayers.cpp:450` (`registerLayerZoneSet`, called from
+   `src/core/ControlCommandsRackLayers.cpp:578`): a new `rack.layer_zone_set` command, modelled on
+   `plugin.midi_part_set` in `src/core/ControlCommandsPluginParts.cpp`. Arguments: `target`, `zone`, and the
+   optional `low_key`, `high_key`, `low_velocity`, `high_velocity` (schema-bounded to the zone's own limits).
+   - A field left out keeps the zone's value (`editedZone`, `editedZone` keeps the previous `RackZone`).
+   - The zone is written back at the same index (`replaceZone`, one `RackZones::assign` of the whole list), so
+     its `zone-<n>` id and its place in the first-match rule do not change; moving a zone onto another layer is
+     still `rack.layer_zone_remove` then `rack.layer_zone_add` (documented in the command description).
+   - An impossible range is refused (`isValidRackZone` plus the existing `zoneArgsRefusal`) before anything is
+     written, and a missing zone returns `NotFound`.
+   - Exactly one `addUndoStep` captures the previous zone; the `__transaction` payload advertises that
+     checkpoint with the note that first-match order is unchanged.
+2. `src/core/ControlReversibilityTableClapInstrument.cpp:123` - `R("rack.layer_zone_set", RC::TrueInverse, true,
+   ...)` next to the zone add/remove rows.
+3. `src/gui/InstrumentCommandMenus.cpp:109` - `Edit...` is now the row's FIRST action,
+   `act("Edit...", "rack.layer_zone_set", {{"zone", "zone"}}, where, true)`, exactly as `midiParts` does it, so
+   Enter and a double-click ask for the ranges and write them back. `Remove` stays the second action and
+   `Add Zone...` the list-wide extra. `include/CommandLists.h` and `docs/KNOWN-LIMITATIONS.md` say the same.
+4. `tools/mcp-zene-control/zene_control/commands_snapshot.json` regenerated from a live instance of this build
+   (940 ids across 78 groups), and `README.md:62`'s canary moved `939 ids` -> `940 ids` in the same commit.
+5. `docs/RELEASE-NOTES-v0.3.0-alpha.md:1149-1158` - the A16-HISTOGRAM block is a DERIVED artefact that
+   `ReversibilityContractTest::theTableHistogramIsTheDocumentedOne` reads on every run; the new `true_inverse`
+   row moves it to `rows=949 true_inverse=469 snapshot=42 irreversible=25 not_mutating=413`, with the
+   narrative line above it naming this change. Without that re-take the test fails (see RED/GREEN below).
 
-## The regression test
+Round 2's `CommandListDialog` machinery is gone: `include/CommandListDialog.h` and `src/gui/CommandListDialog.cpp`
+are byte-identical to `509f3d9e18` (`git diff --stat 509f3d9e18 -- include/CommandListDialog.h
+src/gui/CommandListDialog.cpp` is empty), so `CommandListDialog::runAction` is back at its old complexity and no
+complexity baseline was re-anchored.
 
-`tests/src/gui/InstrumentSetupUiTest.cpp` (the existing dialogue-driving test for this area), two functions:
+Sibling paths checked: `rack.layer_zone_add` / `rack.layer_zone_remove` still take the same arguments and keep
+their rows; the channel Rack Zones list (`RackZonePanel`) is untouched; `ControlRegistry` schema validation
+(`ControlRegistry.cpp:251`) rejects out-of-range keys/velocities before the handler, and the handler's
+`isValidRackZone` covers the low > high case the schema cannot see.
 
-- `layerZoneRangesAreEditedFromTheRow` — an instrument track with no instrument loaded (so it does not skip:
-  `rack.layer_zone_add` on layer-0 needs no device), one zone 0..127 / velocity 0..200; the Layer Zones list is
-  built with `CommandLists::layerZones`, `Edit...` must be action 0, `runAction` must open a form, the form must
-  carry the row's values (0/127), then the form is filled with 36/60/10/100 and run: the model is one zone with
-  exactly those ranges, the list's row shows 36/60, **one** `control.undo` restores 0/127/0/200, and one
-  `control.redo` brings 36/60/10/100 back.
-- `layerZoneEditRefusesARangeItCannotTake` — low 90 / high 10 is refused: the zone keeps 0..127 and
-  `undoDepth()` is unchanged, so a refusal leaves no half-edit on the stack.
+## Regression tests
 
-No skip was added, no `QSKIP`/`QEXPECT_FAIL`, and the test depends on no clock, timer, sleep or thread: it drives
-the real widgets and the real registry synchronously (`CommandListDialog::runAction`, then the `CommandForm` the
-action opened, via the file's existing `fillAndRun` helper).
+`tests/src/gui/InstrumentSetupUiTest.cpp` (existing file for this area):
 
-## Commands and EXIT codes (logs in `...r2/logs`)
+- `zonesDialog` (line 200) - clicks `LayerRackPanel`'s `Zones...` button and returns the list it opens.
+- `layerZoneRangesAreEditedFromTheRow` (line 485) - two zones; opens the list through the panel button; asserts
+  `Edit...` is action 0; `activateRow` (what Enter and a double-click do) opens the form; the form offers the
+  four range fields and NOT `zone`; writes 36/60/10/100; asserts the count is still 2, zone 0 holds the new
+  values, zone 1 is untouched, `zone-0` is still in the list, and one undo / one redo restore and reapply.
+- `layerZoneEditRefusesARangeItCannotTake` (line 554) - `low_key` 90 above `high_key` 10 is refused, the zone is
+  unchanged and the undo stack depth is unchanged (no half-edit).
 
-| # | Command | Log | EXIT |
-| - | ------- | --- | ---- |
-| 1 | `cmake --build build --target InstrumentSetupUiTest -j4` (test written, fix absent) | `build-1.log` | 0 |
-| 2 | `./InstrumentSetupUiTest layerZoneRangesAreEditedFromTheRow layerZoneEditRefusesARangeItCannotTake` — **RED** | `test-1-red.log` | **2** — both fail: `'edit >= 0' returned FALSE (the Layer Zones list has no action that edits a row's ranges)` at :471 and :522 |
-| 3 | `cmake --build build --target zene InstrumentSetupUiTest -j4` | `build-2.log` | 0 |
-| 4 | same two cases — first GREEN attempt | `test-2-green.log` | 1 — `zoneCount()` 2, because the composed `then` call lacked the list's `target`; fixed at `src/gui/InstrumentCommandMenus.cpp:117` (`edit.thenFixed = where`) |
-| 5 | `cmake --build build --target zene InstrumentSetupUiTest -j4` | `build-3.log` | 0 |
-| 6 | `./InstrumentSetupUiTest` (whole binary) | `test-3-green.log` | 0 — 7 passed, 0 failed, 4 skipped (the pre-existing device-dependent cases; the two new ones PASS) |
-| 7 | `ctest -R "CommandFormTest\|InstrumentSetupUiTest" --output-on-failure` from `build/tests` | `test-4-family.log` | 0 — 2/2 passed |
-| 8 | `git diff -- include/CommandListDialog.h include/CommandLists.h src/gui/CommandListDialog.cpp src/gui/InstrumentCommandMenus.cpp > fix.patch` then `git apply -R fix.patch` | — | 0, 0 |
-| 9 | build + run with the product change **reverted** — **4b RED** | `test-5-red-reverted.log` | build 0, test **2** — same two failures at :471/:522 |
-| 10 | `git apply fix.patch` | — | 0 |
-| 11 | build + `./InstrumentSetupUiTest` — **4b GREEN** | `test-6-green-restored.log` | build 0, test **0** — both new cases PASS |
-| 12 | `python3 .../feature_check.py <worktree>` | `gates-1.log` | 0 — `RESULT: PASS`, 8/8 |
-| 13 | `ZENE_UI_SHOT_DIR=<logs> ./InstrumentSetupUiTest layerZoneRangesAreEditedFromTheRow` | `test-7-green-shots.log` | 0 — writes the two screenshots below |
-| 14 | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene <logs>/harness-shots` (the GUI harness) | `harness-1.log` | 0 — `PASS: shell control-surface driver (every check held)` |
+No test skip was added or copied; both cases run on this machine.
 
-Screenshots of the driven interaction (the control socket's `window.screenshot` cannot open this dialog — no
-command shows a list window — so the picture is taken where the edit is driven, from the test; run 13):
+## RED / GREEN, with the exact commands and EXIT codes
 
-| Evidence | `sha256` |
-| --- | --- |
-| `gui-1129-edit-zone-form.png` — the form `Edit...` opened: target fixed, layer `layer-0`, and the four range fields prefilled with the row's values (127 / 200 / 0 / 0) | `f337e719161c0db004e50fc23f59b0348a9bcbad512e056c15a27e2b6ee77f85` |
-| `gui-1129-zone-row-after-edit.png` — the row after Run: `zone-0`, `layer-0`, 36 / 60 / 10 / 100, with **Edit...** as the leftmost (primary) action, Remove beside it and the Results log line `Edit...: done` | `f09fe8aa0b3257e73d93480db0ae19bcc0ba6ed7ee86f1bdfe61d265a991044d` |
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f.r3/logs`
 
-The harness run's own `window.screenshot` PNGs are in `harness-shots/` (`shell-arrange.png`
-`7ccf55faaf56f0b54e5f0f97e3c927bcbaf1a125bfd7f87f1dc92048188c3029`, `shell-mix.png`
+RED - the product files at the branch base (`509f3d9e18`, whose product code equals the train base's for this
+area), test file unchanged:
+
+```
+git checkout 509f3d9e18 -- include/CommandListDialog.h src/gui/CommandListDialog.cpp include/CommandLists.h \
+  src/core/ControlCommandsRackLayers.cpp src/core/ControlReversibilityTableClapInstrument.cpp \
+  src/gui/InstrumentCommandMenus.cpp                                            # EXIT 0
+cmake --build build --target InstrumentSetupUiTest -j4                          # EXIT 0
+cd build/tests && ./InstrumentSetupUiTest layerZoneRangesAreEditedFromTheRow \
+  layerZoneEditRefusesARangeItCannotTake                                         # EXIT 2
+```
+
+`red-4b-base.log`: `BUILD_EXIT=0`, `TEST_EXIT=2` - `FAIL! layerZoneRangesAreEditedFromTheRow`, `FAIL!
+layerZoneEditRefusesARangeItCannotTake` (`actionIndex(spec, "Edit...")` is -1: the list has no Edit action).
+
+GREEN - the fix restored by forward-applying the patch captured from the working tree:
+
+```
+git checkout HEAD -- <the same six paths> && git apply <logs>/fix.patch        # EXIT 0
+cmake --build build --target zene InstrumentSetupUiTest -j4                    # EXIT 0
+cd build/tests && ./InstrumentSetupUiTest layerZoneRangesAreEditedFromTheRow \
+  layerZoneEditRefusesARangeItCannotTake                                         # EXIT 0
+```
+
+`green-4b.log`: `APPLY_EXIT=0`, `BUILD_EXIT=0`, `TEST_EXIT=0` - 4 passed, 0 failed.
+
+An intermediate run, recorded because it explains the RED baseline: reverse-applying only this round's patch
+(`git apply -R <logs>/fix.patch`, `REVERSE_EXIT=0`, build `EXIT 0`, test `EXIT 1`, `test-6-red-4b-rerun.log`)
+still had round 2's `Edit...` action on HEAD, so the refusal case passed there. A test that passes without the
+product change is not a regression test, which is why RED is measured against the base product files, where both
+cases fail.
+
+After the fix, the whole family passes (`test-17-family.log`):
+
+```
+cd build/tests && ctest -R "CommandFormTest|InstrumentSetupUiTest|InstrumentLayersCommandsTest|ReversibilityContractTest" --output-on-failure   # EXIT 0
+```
+
+`100% tests passed out of 4`. `ReversibilityContractTest` full binary: 9 passed, 0 failed (`test-13-rev-full.log`);
+`ControlRegistryTest` full binary: 28 passed, 0 failed (`test-14-registry-full.log`).
+
+The histogram test was red after the new row and before the doc re-take (`test-4-family.log`):
+`FAIL! theTableHistogramIsTheDocumentedOne ... measures 940 rows = 468 true_inverse ... which for this build is
+939 rows = 467 true_inverse`. With the block re-taken: `test-10-histogram.log` `HIST_EXIT=0`.
+
+## Gates and the GUI harness
+
+```
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>    # EXIT 0
+```
+
+`gates-2.log`: every gate PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
+`check-namespace`, `no-tautology`, `doc-figures`, `complexity` "no new item in your files", `file-length` "no new
+item in your files"), `RESULT: PASS`. The first run (`gates-1.log`, `GATES_EXIT=1`) failed only `file-length:
+NEW: new file over 500 lines: src/core/ControlCommandsRackLayers.cpp (504)`; the new command's code was
+compressed to fit (`bash tests/file-length-gate.sh --check` -> `EXIT 0`), no baseline file was edited
+(`git diff --stat -- tests/file-length-baseline.tsv tests/complexity-baseline.tsv` is empty).
+
+```
+cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py <worktree>/build/zene <logs>/harness-shots   # EXIT 0
+```
+
+`harness-1.log`: `PASS: shell control-surface driver (every check held)`. Screenshots it captured through
+`window.screenshot`: `harness-shots/shell-arrange.png`
+`sha256 7ccf55faaf56f0b54e5f0f97e3c927bcbaf1a125bfd7f87f1dc92048188c3029`, `shell-mix.png`
 `7d305784e769e6d571b595e507f18389778ca8a17eaa7496fa5f15e54827849a`, `shell-edit.png`
-`673305dbb766fcdfeb8e783e37341e72ee408900eb50ea7e012d5b1ec8d9efc1`).
+`ae806604f8de05abc1035b4e4d4efe3514d96b983e488ab36bdfab2e56cd35db`.
 
-## Test matrix
-
-- **Normal path** — edit a zone's four ranges from its row: model 36/60/10/100, list row shows them, one zone
-  (not two). Covered by `layerZoneRangesAreEditedFromTheRow` (run 6/11).
-- **Primary action / the reported repro** — `Edit...` is action 0, so Enter and a double-click edit the row
-  instead of removing it (asserted `QCOMPARE(edit, 0)`); the Remove action keeps its "are you sure".
-- **Undo / redo** — the pair is one step: `REV_UNDO_OR_FAIL()` (one `control.undo`) restores 0/127/0/200, one
-  `control.redo` replays 36/60/10/100 (`src/core/ProjectJournal.cpp:158-169` runs a merged step's actions in
-  reverse on undo and in push order on redo). The merge is guarded by `undoDepth() == depth + 2`.
-- **Failure** — a range the zone cannot take (low 90 / high 10) is refused by the command, the zone is unchanged
-  and the undo stack keeps its depth: the second verb never runs. Covered by `layerZoneEditRefusesARangeItCannotTake`.
-  A cancelled form reports "cancelled" and changes nothing.
-- **Exhaustion** — layer zones have no count cap (`rack.layer_zone_add` has no limit refusal, unlike MIDI parts'
-  128), and an edit adds one and drops one, so the zone count is unchanged: there is no exhaustion path to test.
-- **Reconfiguration** — the merged pair undoes and redoes to exactly the previous list (insert the old zone at its
-  index, then drop the appended one), so no renumbering survives an undo.
-- **Audio thread** — nothing added or changed on any render path; the diff is GUI dispatch plus one `ListSpec`.
-- **Platforms** — `QHash`, `QJsonObject`, `quint64`, `CommandCall`/`CommandForm` only: no Qt-6-only API, no
-  `std::filesystem`, no `windows.h` names; Qt 5.15/MSVC build the same code.
+The zone form and the edited row are captured by the regression test itself, which drives the real widgets:
+`gui-1129-edit-zone-form.png` `sha256 d07c48d5286b2d33d92f321716c0c0c8021d35b6be0716433fa51f41074f676f` (form
+titled `rack.layer_zone_set`, target and zone fixed, four blank range fields) and
+`gui-1129-zone-row-after-edit.png` `sha256 cbff5c1e4a3e4bd0159ccdf798ab8ca1eab64eed3af11e18b41380ed79afaaf1`
+(row `zone-0` 36/60/10/100, `zone-1` 60/60/0/200 untouched, `Edit...` leftmost).
 
 ## Self-check
 
-- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
-  Reverted (`git apply -R fix.patch`, rebuild): `test-5-red-reverted.log`, build EXIT=0, test **EXIT=2** — both
-  cases fail with `'edit >= 0' returned FALSE` at `InstrumentSetupUiTest.cpp:471` and `:522`. Restored
-  (`git apply fix.patch`, rebuild): `test-6-green-restored.log`, build EXIT=0, test **EXIT=0** — both PASS. The
-  pre-fix RED is also `test-1-red.log` (EXIT=2).
-- **"The test is deterministic: no wall-clock timing, sleeps or races."** It drives the real `CommandListDialog`
-  and the real `CommandForm` synchronously — `runAction` opens the form, `fillAndRun` fills and accepts it, the
-  journal merge runs inside the `ran` signal — and asserts model values and `undoDepth()`. No `QTest::qWait`, no
-  timer, no thread, no clock, no environment-dependent device (the track carries no instrument on purpose, so the
-  case runs instead of skipping).
-- **"The fix is at the cause and complete: every caller and sibling of what you changed was checked."** The cause
-  is that this list had no way to change a row's values. Its siblings were walked: the other list actions
-  (`include/CommandListDialog.h`, `CommandListDialog::runAction`/`dispatch`, unchanged when `prefill`/`then` are
-  empty — every other `ListSpec` leaves them unset, checked with the `fork-sources` gate and `CommandFormTest`,
-  run 7), the chip's `Remove` (still by label, still confirmed), the sibling zone list (a channel's Rack Zones,
-  `src/gui/CommandLists.cpp:91-103`, deliberately unchanged: this finding is the layer rack's, and that surface
-  has the same gap recorded under Other findings), and the command family (`rack.layer_zone_add`,
-  `rack.layer_zone_remove` untouched — no schema, handler, undo step or reversibility entry changed).
-- **"No collateral damage: old projects and saved data still load as before, and any limit or check you added does
-  not hit other callers that legitimately exceed it."** No persistence code touched: the `<zone>` children of the
-  track's layer rack are written and read by `RackZones` exactly as before (`include/RackZones.h:106-108`), and the
-  edit goes through the same `rack.layer_zone_add`/`_remove` handlers, so a project saved after an edit is an
-  ordinary zone list. No limit or validation was added — the range checks stay the handlers' own. `RowAction`'s new
-  fields default empty, so all ~50 other lists dispatch exactly as before (the whole `InstrumentSetupUiTest`
-  binary and `CommandFormTest` pass, runs 6/7).
-- **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
-  it."** Not applicable — the verdict is FIXED, and this round supersedes round 1's FALSE-POSITIVE (it was sent
-  back because it did not show an edit path; one now exists at `src/gui/InstrumentCommandMenus.cpp:111-118`).
-- **Nothing added runs on the audio thread** — the only executable change is `CommandListDialog::dispatchPair`
-  and `secondStep`, both UI-thread dialog code; they allocate (a `CommandCall`, a lambda capture) only while a
-  user is in a dialog, never per audio period, and they take no lock.
+- **Why is a control command added when bug fixes may not move the canary?** The round-3 DIAGNOSTIC CHECKPOINT
+  on this cluster prescribes exactly this: add `rack.layer_zone_set`, register its reversibility row, regenerate
+  `commands_snapshot.json`, bump README's canary by one id, and make `Edit...` the row action - "CommandListDialog
+  is not touched". The canary did move and was re-taken in the same commit (README `939` -> `940`,
+  `commands_snapshot.json` regenerated from the built binary: `snapshot-1.log`, `SNAPSHOT_EXIT=0`, "940 commands
+  ... 940 id(s) across 78 group(s)"). No other command id was added, renamed or retired.
+- **Is the fix at the cause?** The cause was "no action and no command writes an existing zone's ranges back".
+  The list now has that action as the row's primary one (Enter and double-click reach it), the command writes the
+  zone at its own index with one checkpoint, and the add/remove paths are unchanged.
+- **No collateral damage?** Old projects are untouched: the command reads and writes the in-memory zone list and
+  the saved XML schema is unchanged; the new command is additive. Blank fields keep values, and a range the zone
+  cannot take is refused before any write, so no other caller is rejected. `RackZones::assign` is the existing
+  setter used by `rack.layer_zone_add`/`remove`'s siblings.
+- **Realtime / undo?** Nothing here runs on the audio thread: the handler runs on the control thread like every
+  sibling `rack.*` command. Undo is one `addUndoStep` capturing the previous zone; the test asserts one undo
+  restores the previous ranges and one redo reapplies them, and that a refusal adds no step.
+- **The histogram figure** moved because this change adds a `true_inverse` row; the test itself names the
+  procedure ("re-take the published block in the same change") and that is what the diff does. It is the same
+  maintenance the release notes already record for each earlier lane (`Q050-211`, `Q050-317.1`).
+- **Unverified:** TSan does not run on this box; the change touches no code the audio thread reads. The GUI
+  harness (`control-shell.py`) exercises the shell, not the modal Zones list - that list is modal and not reachable
+  over the control socket, so the interaction is driven and captured by the Qt test instead.
 
 ## Other findings
 
-Not fixed here (out of this finding's scope, or needing a feature decision):
-
-1. **A channel's Rack Zones list still has no edit action** (`src/gui/CommandLists.cpp:91-103`: Remove + Add
-   Zone...). The same `prefill`/`then` pair would give it one; it is a separate finding about that surface, and
-   adding it here would change behaviour outside this bug.
-2. **The edited zone moves to the end of the zone list**, because the command set has no in-place zone setter
-   (composing add + remove re-creates it). Where zones overlap, first-match order matters, so this is stated in
-   `docs/KNOWN-LIMITATIONS.md` next to the interface. An in-place edit would be `rack.layer_zone_set` — the layer
-   sibling of `plugin.midi_part_set` (`src/core/ControlCommandsPluginParts.cpp:278-330`) — which is a feature, not
-   a bug fix, and would move the ControlCommandsSnapshot canary.
-3. **The last transaction record after an edit names the first half of the merged step.** The pair keeps the first
-   step's serial (`src/core/ProjectJournal.cpp:411`), so the `__transaction` the second command recorded no longer
-   names a separate step. `control.undo` still returns the pre-edit state (asserted in the test), and agents do not
-   drive this dialog, so nothing replays that record — but a client that kept it would find it stale.
-4. **The Layer Rack panel still has no close affordance of its own and ignores Escape** (the sweep's second
-   symptom): `showLayerRack` makes a bare `QWidget` with `Qt::Window` and no dialog buttons
-   (`src/gui/LayerRackPanel.cpp:270-277`). Separate finding about that panel.
-5. **Four F2 instrument GUI cases still skip in this build** (`outputBusesAreListedRoutedAndUndone`,
-   `midiPartsAreAddedEditedRemovedAndUndone`, `layerRackMixesOpensAndRemovesALayer`, `perVoiceModulationIs…`):
-   no `tripleoscillator`/`clapinstrument` module is exposed to the test run and `LMMS_PLUGIN_DIR` may not be set.
-   The two new cases were written not to depend on that (run 6: 7 passed, 0 failed, 4 skipped).
-
-## Completion check
-
-```
-cd <worktree> && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f
-```
-
-Result and every ASK answer are recorded above; the run is `submit-1.log` (and `submit-2.log` on the final commit).
+- The channel Rack Zones list (`RackZonePanel`) has the same read-only range fields and no edit action for its
+  zones. Out of scope here; left as it is.
+- The Layer Rack panel still has no visible close affordance, and Escape / Alt+F4 on it did nothing in Luna's
+  session. That is the second half of the observation, unrelated to the range values; not changed here.
+- Four `InstrumentSetupUiTest` cases skip in this build for device-dependent reasons that predate this change.
+- `tests/file-length-gate.sh --check` reports `WasmSandbox.cpp` as "improved" (at or below 500 lines) - a
+  pre-existing drift in the baseline, not written by this change.

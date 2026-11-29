@@ -121,8 +121,7 @@ LMMS_EXPORT ListSpec outputBuses(const QString& track);
 //! MX-114: its MIDI parts (a key/velocity zone sent on one MIDI channel) - edit one in place, remove one, add one.
 LMMS_EXPORT ListSpec midiParts(const QString& track);
 //! MX-112: its layer rack's key/velocity zones (which layers a note plays on) - edit one's key and velocity
-//! ranges (gui-1129: the pair of verbs that changes a range, as one undo step), remove one, add one. The layers
-//! themselves are LayerRackPanel's.
+//! ranges in place, remove one, add one. The layers themselves are LayerRackPanel's.
 LMMS_EXPORT ListSpec layerZones(const QString& track);
 //! MX-120: the modulators, each with its source and whether it is per-voice - make one per-voice on the track's notes
 //! (or not), bind one to a parameter of the track's instrument, remove one; create a new one.

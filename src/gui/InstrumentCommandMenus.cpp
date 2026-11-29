@@ -103,19 +103,10 @@ ListSpec layerZones(const QString& track)
 		QStringLiteral("low_key"), QStringLiteral("high_key"), QStringLiteral("low_velocity"), QStringLiteral("high_velocity")}, where);
 	out.title = titled("Layer Zones", track);
 	out.summaryKeys = QStringList{QStringLiteral("layer_count"), QStringLiteral("max_layers")};
-	// gui-1129: a zone carries the values it was created with, and the command set has no zone setter (adding
-	// one would move the ControlCommandsSnapshot canary for a bug fix), so the edit is the pair of verbs that
-	// does change a range - "make the wanted zone, drop the old one" - run as ONE undo step, its form starting
-	// from the row's own values. It is the list's first action, so Enter and a double-click on a row edit it
-	// (theme 18) instead of dropping the zone.
-	RowAction edit = act("Edit...", "rack.layer_zone_add", {{QStringLiteral("layer"), QStringLiteral("layer")}}, where, true);
-	edit.prefill = {{QStringLiteral("low_key"), QStringLiteral("low_key")},
-		{QStringLiteral("high_key"), QStringLiteral("high_key")},
-		{QStringLiteral("low_velocity"), QStringLiteral("low_velocity")},
-		{QStringLiteral("high_velocity"), QStringLiteral("high_velocity")}};
-	edit.then = "rack.layer_zone_remove";
-	edit.thenFixed = where;
-	edit.thenFromRow = {{QStringLiteral("zone"), QStringLiteral("zone")}};
+	// gui-1129: a zone's key and velocity ranges are edited where the list shows them: the row's first action
+	// asks for them with rack.layer_zone_set, which writes the zone back at its own index, so Enter and a
+	// double-click on a row edit it (theme 18) instead of dropping the zone.
+	RowAction edit = act("Edit...", "rack.layer_zone_set", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where, true);
 	RowAction remove = act("Remove", "rack.layer_zone_remove", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where);
 	remove.confirm = true;
 	remove.caution = QObject::tr("A layer left with no zone plays no note.");

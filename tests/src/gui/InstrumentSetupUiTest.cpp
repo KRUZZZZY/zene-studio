@@ -195,6 +195,22 @@ void captureInteraction(QWidget* widget, const QString& name)
 	widget->grab().save(QDir(dir).filePath(name));
 }
 
+//! The Layer Zones list the panel's Zones... button opens, the way a person gets it: the panel shows the list
+//! non-modally (showCommandList), so the dialog is a child of the panel after the click.
+CommandListDialog* zonesDialog(LayerRackPanel& panel)
+{
+	QToolButton* zones = nullptr;
+	for (QToolButton* button : panel.findChildren<QToolButton*>())
+	{
+		if (button->text() == QStringLiteral("Zones...")
+			&& button->property("controlCommand").toString() == QStringLiteral("rack.layers")) { zones = button; }
+	}
+	if (zones == nullptr) { return nullptr; }
+	QTest::mouseClick(zones, Qt::LeftButton);
+	QCoreApplication::processEvents();  // the click shows the list
+	return panel.findChild<CommandListDialog*>();
+}
+
 const RackZone* partOf(const QString& track, int index)
 {
 	return trackOf(track)->midiParts().zones().zone(index);
@@ -462,9 +478,10 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
-	//! gui-1129: a layer zone's key and velocity ranges are edited from the row that shows them. The row's
-	//! primary action (Enter, a double-click) is that edit rather than a removal, the form starts from the
-	//! row's own values, and the two verbs the edit composes are ONE undo step - and one redo.
+	//! gui-1129: a layer zone's key and velocity ranges are edited from its own row. The panel's Zones... button
+	//! opens the list, Enter or a double-click on a row (activateRow, the list's primary action) asks for the ranges,
+	//! and rack.layer_zone_set writes the zone back where it is: its index and its zone-<n> id do not change, no zone
+	//! is added or dropped, and one undo / one redo take the ranges back and forth.
 	void layerZoneRangesAreEditedFromTheRow()
 	{
 		const QString track = revtest::addTrack();
@@ -473,42 +490,55 @@ private slots:
 			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 0},
 			{QStringLiteral("high_key"), 127}, {QStringLiteral("low_velocity"), 0},
 			{QStringLiteral("high_velocity"), 200}}).ok, "rack.layer_zone_add refused the fixture zone");
+		// A second zone, so "the edited zone kept its place" is a real statement: zone-0 must stay zone-0.
+		QVERIFY(run(QStringLiteral("rack.layer_zone_add"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-0")}, {QStringLiteral("low_key"), 60},
+			{QStringLiteral("high_key"), 60}}).ok);
 		RackZones& zones = trackOf(track)->layers().zones();
-		QCOMPARE(zones.zoneCount(), 1);
+		QCOMPARE(zones.zoneCount(), 2);
 
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
+		QCOMPARE(dialog->rowCount(), 2);
 		const ListSpec spec = CommandLists::layerZones(track);
-		CommandListDialog dialog(spec);
-		QCOMPARE(dialog.rowCount(), 1);
-		const int edit = actionIndex(spec, QStringLiteral("Edit..."));
-		QVERIFY2(edit >= 0, "the Layer Zones list has no action that edits a row's ranges");
-		QCOMPARE(edit, 0);  // Enter and a double-click edit the row; dropping the zone stays a chosen action
+		QCOMPARE(actionIndex(spec, QStringLiteral("Edit...")), 0);  // Enter / a double-click edits the row
+		const int row = rowWhere(*dialog, QStringLiteral("zone"), QStringLiteral("zone-0"));
+		QVERIFY(row >= 0);
 
-		QCOMPARE(dialog.runAction(0, edit).errorKind, ControlErrorKind::Busy);  // a form is open
-		const QList<CommandForm*> forms = dialog.findChildren<CommandForm*>();
+		QCOMPARE(dialog->activateRow(row).errorKind, ControlErrorKind::Busy);  // a form is open
+		const QList<CommandForm*> forms = dialog->findChildren<CommandForm*>();
 		QVERIFY2(!forms.isEmpty(), "Edit... opened no form");
-		QJsonObject prefilled;
-		QString prefillError;
-		QVERIFY2(forms.last()->collect(&prefilled, &prefillError), qPrintable(prefillError));
-		QCOMPARE(prefilled.value(QStringLiteral("low_key")).toInt(), 0);  // the row's values are the start
-		QCOMPARE(prefilled.value(QStringLiteral("high_key")).toInt(), 127);
+		// The form asks for the zone's ranges; the row's zone is fixed rather than editable, and the fields start
+		// blank (a field left blank keeps its value - the MIDI parts' Edit form works the same way).
+		const QStringList offered = forms.last()->fields();
+		for (const char* key : {"low_key", "high_key", "low_velocity", "high_velocity"})
+		{
+			QVERIFY2(offered.contains(QLatin1String(key)), key);
+		}
+		QVERIFY2(!offered.contains(QStringLiteral("zone")), "the row's zone must be fixed, not typed again");
 		captureInteraction(forms.last(), QStringLiteral("gui-1129-edit-zone-form.png"));
 
-		const ControlResult edited = fillAndRun(&dialog, {{QStringLiteral("low_key"), 36},
+		const ControlResult edited = fillAndRun(dialog, {{QStringLiteral("low_key"), 36},
 			{QStringLiteral("high_key"), 60}, {QStringLiteral("low_velocity"), 10},
 			{QStringLiteral("high_velocity"), 100}});
 		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
-		QCOMPARE(zones.zoneCount(), 1);  // re-created with the wanted ranges, not a second zone
-		QCOMPARE(zones.zone(0)->lowKey, 36);
+		QCOMPARE(zones.zoneCount(), 2);  // edited in place: no zone added, none dropped
+		QCOMPARE(zones.zone(0)->lowKey, 36);  // the zone kept its index ...
 		QCOMPARE(zones.zone(0)->highKey, 60);
 		QCOMPARE(zones.zone(0)->lowVelocity, 10);
 		QCOMPARE(zones.zone(0)->highVelocity, 100);
-		dialog.refresh();
-		QCOMPARE(dialog.row(0).value(QStringLiteral("low_key")).toInt(), 36);  // the row shows what was set
-		QCOMPARE(dialog.row(0).value(QStringLiteral("high_key")).toInt(), 60);
-		captureInteraction(&dialog, QStringLiteral("gui-1129-zone-row-after-edit.png"));
+		QCOMPARE(zones.zone(1)->lowKey, 60);  // ... and its neighbour is untouched
+		QCOMPARE(zones.zone(1)->highKey, 60);
+		dialog->refresh();
+		const int stillThere = rowWhere(*dialog, QStringLiteral("zone"), QStringLiteral("zone-0"));
+		QVERIFY2(stillThere >= 0, "the edited zone lost its id");
+		QCOMPARE(dialog->row(stillThere).value(QStringLiteral("low_key")).toInt(), 36);  // the row shows what was set
+		QCOMPARE(dialog->row(stillThere).value(QStringLiteral("high_key")).toInt(), 60);
+		captureInteraction(dialog, QStringLiteral("gui-1129-zone-row-after-edit.png"));
 
-		REV_UNDO_OR_FAIL();  // ONE step, though the edit runs two verbs
-		QCOMPARE(zones.zoneCount(), 1);
+		REV_UNDO_OR_FAIL();  // one step for one edit
+		QCOMPARE(zones.zoneCount(), 2);
 		QCOMPARE(zones.zone(0)->lowKey, 0);
 		QCOMPARE(zones.zone(0)->highKey, 127);
 		QCOMPARE(zones.zone(0)->lowVelocity, 0);
@@ -519,8 +549,8 @@ private slots:
 		QCOMPARE(zones.zone(0)->highVelocity, 100);
 	}
 
-	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack
-	//! as they were - the second verb never runs, so no half-edit is left behind.
+	//! gui-1129: the edit refuses a range a zone cannot take, and a refusal leaves the zone and the undo stack as
+	//! they were - no half-edit and no step.
 	void layerZoneEditRefusesARangeItCannotTake()
 	{
 		const QString track = revtest::addTrack();
@@ -530,12 +560,13 @@ private slots:
 			{QStringLiteral("high_key"), 127}}).ok);
 		RackZones& zones = trackOf(track)->layers().zones();
 		const int depth = Engine::projectJournal()->undoDepth();
+		LayerRackPanel panel(track);
+		CommandListDialog* dialog = zonesDialog(panel);
+		QVERIFY2(dialog != nullptr, "the panel's Zones... button opened no list");
 		const ListSpec spec = CommandLists::layerZones(track);
-		CommandListDialog dialog(spec);
-		const int edit = actionIndex(spec, QStringLiteral("Edit..."));
-		QVERIFY2(edit >= 0, "the Layer Zones list has no action that edits a row's ranges");
-		QCOMPARE(dialog.runAction(0, edit).errorKind, ControlErrorKind::Busy);
-		QVERIFY(!fillAndRun(&dialog, {{QStringLiteral("low_key"), 90}, {QStringLiteral("high_key"), 10}}).ok);
+		QCOMPARE(actionIndex(spec, QStringLiteral("Edit...")), 0);
+		QCOMPARE(dialog->activateRow(0).errorKind, ControlErrorKind::Busy);
+		QVERIFY(!fillAndRun(dialog, {{QStringLiteral("low_key"), 90}, {QStringLiteral("high_key"), 10}}).ok);
 		QCOMPARE(zones.zoneCount(), 1);
 		QCOMPARE(zones.zone(0)->lowKey, 0);
 		QCOMPARE(zones.zone(0)->highKey, 127);
