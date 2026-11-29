@@ -14,7 +14,6 @@ use crate::arrange_model::ArrOp;
 use crate::arrange_tests::unix::{Rig, arrangement};
 use crate::command::Command;
 use crate::model::*;
-use crate::state::*;
 
 fn ready() -> Rig {
     let mut r = Rig::new(arrangement());

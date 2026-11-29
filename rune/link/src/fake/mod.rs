@@ -60,6 +60,8 @@ impl FakeConfig {
 #[cfg(unix)]
 pub mod arrange;
 #[cfg(unix)]
+mod arrange_edit;
+#[cfg(unix)]
 pub mod clips;
 #[cfg(unix)]
 pub mod editors;

@@ -5,18 +5,18 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row.",
  "summary": {
   "group": {
-   "equivalent": 1,
-   "deferred": 77,
+   "equivalent": 4,
+   "deferred": 74,
    "blocked": 0
   },
   "command": {
-   "equivalent": 100,
-   "deferred": 842,
+   "equivalent": 162,
+   "deferred": 780,
    "blocked": 6
   },
   "qt_workflow": {
-   "equivalent": 11,
-   "deferred": 149,
+   "equivalent": 18,
+   "deferred": 142,
    "blocked": 2
   },
   "advertised": {
@@ -50,8 +50,8 @@
    "id": "arrangement",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
-    "deferred": 13,
+    "equivalent": 4,
+    "deferred": 11,
     "blocked": 0
    },
    "evidence": [
@@ -78,8 +78,8 @@
    "id": "automation",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 23,
+    "equivalent": 9,
+    "deferred": 14,
     "blocked": 0
    },
    "evidence": [
@@ -162,8 +162,8 @@
    "id": "clip",
    "status": "deferred",
    "counts": {
-    "equivalent": 15,
-    "deferred": 36,
+    "equivalent": 30,
+    "deferred": 21,
     "blocked": 0
    },
    "evidence": [
@@ -439,30 +439,28 @@
   {
    "kind": "group",
    "id": "location",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 4,
+    "equivalent": 4,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group location"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
    "id": "marker",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 5,
+    "equivalent": 5,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group marker"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -665,8 +663,8 @@
    "id": "project",
    "status": "deferred",
    "counts": {
-    "equivalent": 6,
-    "deferred": 31,
+    "equivalent": 7,
+    "deferred": 30,
     "blocked": 1
    },
    "evidence": [
@@ -693,8 +691,8 @@
    "id": "range",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 13,
+    "equivalent": 2,
+    "deferred": 11,
     "blocked": 0
    },
    "evidence": [
@@ -819,8 +817,8 @@
    "id": "sample",
    "status": "deferred",
    "counts": {
-    "equivalent": 1,
-    "deferred": 12,
+    "equivalent": 2,
+    "deferred": 11,
     "blocked": 0
    },
    "evidence": [
@@ -861,8 +859,8 @@
    "id": "section",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 6,
+    "equivalent": 4,
+    "deferred": 2,
     "blocked": 0
    },
    "evidence": [
@@ -873,16 +871,15 @@
   {
    "kind": "group",
    "id": "selection",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 4,
+    "equivalent": 4,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group selection"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -1001,8 +998,8 @@
    "id": "track",
    "status": "deferred",
    "counts": {
-    "equivalent": 10,
-    "deferred": 46,
+    "equivalent": 20,
+    "deferred": 36,
     "blocked": 0
    },
    "evidence": [
@@ -1015,8 +1012,8 @@
    "id": "transport",
    "status": "deferred",
    "counts": {
-    "equivalent": 11,
-    "deferred": 17,
+    "equivalent": 16,
+    "deferred": 12,
     "blocked": 0
    },
    "evidence": [
@@ -1275,9 +1272,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/store/mod.rs:85",
-    "rune/link/src/store/model.rs:460",
+    "rune/link/src/store/model.rs:471",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:zoom_history_and_clip_stepping"
    ]
   },
   {
@@ -1285,10 +1284,16 @@
    "id": "arrangement.modes",
    "group": "arrangement",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:253",
+    "rune/app/src/arrange_model.rs:254",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:zoom_history_and_clip_stepping"
+   ]
   },
   {
    "kind": "command",
@@ -1315,10 +1320,16 @@
    "id": "arrangement.next_transient",
    "group": "arrangement",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:472",
+    "rune/app/src/zene_arrange.rs:344",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:zoom_history_and_clip_stepping"
+   ]
   },
   {
    "kind": "command",
@@ -1330,7 +1341,9 @@
    "evidence": [
     "rune/link/src/store/mod.rs:1069",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:zoom_history_and_clip_stepping"
    ]
   },
   {
@@ -1484,10 +1497,13 @@
    "id": "automation.add_point",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:448",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
@@ -1504,20 +1520,27 @@
    "id": "automation.clear",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:457",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
    "id": "automation.draw_shape",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:257",
+    "rune/app/src/arrange_model.rs:456",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
@@ -1534,20 +1557,26 @@
    "id": "automation.get_state",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:202",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
    "id": "automation.lane_add",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:447",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
@@ -1584,20 +1613,27 @@
    "id": "automation.mode_set",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:255",
+    "rune/app/src/arrange_model.rs:458",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
    "id": "automation.move_point",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:452",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
@@ -1634,20 +1670,27 @@
    "id": "automation.remove_point",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:454",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
    "id": "automation.set_curve",
    "group": "automation",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:256",
+    "rune/app/src/arrange_model.rs:455",
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "command",
@@ -1857,7 +1900,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:150",
+    "rune/link/src/store/change.rs:155",
     "test:the_browser_shows_the_engines_library_and_its_filters_narrow_it",
     "test:real_engine_browser_and_arrangement_composition_flow"
    ]
@@ -2277,9 +2320,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_record.rs:480",
-    "rune/link/src/store/change.rs:151",
+    "rune/link/src/store/change.rs:156",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2300,10 +2345,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/arrange_model.rs:389",
     "rune/app/src/zene_record.rs:509",
-    "rune/app/src/zene_record.rs:866",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2351,10 +2398,15 @@
    "id": "clip.crossfade",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:390",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2365,9 +2417,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_record.rs:575",
-    "rune/link/src/store/change.rs:167",
+    "rune/link/src/store/change.rs:172",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2378,9 +2432,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:166",
+    "rune/link/src/store/change.rs:171",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2431,10 +2487,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/zene_arrange.rs:198",
     "rune/app/src/zene_record.rs:351",
-    "rune/app/src/zene_record.rs:523",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2445,9 +2503,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:157",
+    "rune/link/src/store/change.rs:162",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2455,20 +2515,30 @@
    "id": "clip.join",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:388",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
    "id": "clip.link_create",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:404",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2495,10 +2565,15 @@
    "id": "clip.link_remove",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:406",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2519,9 +2594,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/store/mod.rs:83",
-    "rune/link/src/store/model.rs:274",
+    "rune/link/src/store/model.rs:281",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2533,9 +2610,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_history.rs:322",
-    "rune/link/src/store/change.rs:160",
+    "rune/link/src/store/change.rs:165",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2563,10 +2642,15 @@
    "id": "clip.quantize",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:392",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2586,10 +2670,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:168",
-    "rune/link/src/store/change.rs:291",
+    "rune/link/src/store/change.rs:173",
+    "rune/link/src/store/change.rs:298",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2597,10 +2683,15 @@
    "id": "clip.repeat",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:382",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2613,7 +2704,9 @@
     "rune/app/src/zene_record.rs:438",
     "rune/app/src/zene_record.rs:850",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2631,20 +2724,31 @@
    "id": "clip.set_fade",
    "group": "clip",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:244",
+    "rune/app/src/arrange_model.rs:374",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
    "id": "clip.set_formant",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:407",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2654,9 +2758,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:169",
+    "rune/link/src/store/change.rs:174",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2664,20 +2770,31 @@
    "id": "clip.set_locked",
    "group": "clip",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:385",
+    "rune/app/src/zene_arrange.rs:137",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
    "id": "clip.set_loop",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:386",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2687,10 +2804,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:170",
-    "rune/link/src/store/change.rs:290",
+    "rune/link/src/store/change.rs:175",
+    "rune/link/src/store/change.rs:297",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2698,10 +2817,15 @@
    "id": "clip.set_polarity",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:387",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2711,10 +2835,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/arrange_model.rs:410",
     "rune/app/src/zene_record.rs:744",
-    "rune/link/src/store/change.rs:171",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2732,10 +2858,15 @@
    "id": "clip.set_transpose",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:384",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2752,10 +2883,15 @@
    "id": "clip.slip",
    "group": "clip",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:376",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2785,9 +2921,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:165",
+    "rune/link/src/store/change.rs:170",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -2795,20 +2933,31 @@
    "id": "clip.split_at",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:258",
+    "rune/app/src/arrange_model.rs:391",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
    "id": "clip.time_scale",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:383",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ]
   },
   {
    "kind": "command",
@@ -2828,9 +2977,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:164",
+    "rune/app/src/arrange_model.rs:380",
+    "rune/app/src/arrange_model.rs:546",
     "test:real_engine_browser_and_arrangement_composition_flow",
-    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them"
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
    ]
   },
   {
@@ -3102,6 +3254,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/export.rs:190",
+    "rune/app/src/zene_arrange.rs:192",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ]
@@ -3161,7 +3314,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:204",
+    "rune/link/src/store/change.rs:209",
     "rune/link/src/store/mod.rs:1010",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
@@ -3215,7 +3368,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:203",
+    "rune/link/src/store/change.rs:208",
     "rune/link/src/store/mod.rs:1010",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
@@ -3229,7 +3382,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_journal.rs:351",
+    "rune/app/src/zene_journal.rs:357",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ]
@@ -4075,90 +4228,119 @@
    "id": "location.list",
    "group": "location",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:187",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "location.recall",
    "group": "location",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:470",
+    "rune/app/src/zene_arrange.rs:344",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "location.remove",
    "group": "location",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:433",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "location.save",
    "group": "location",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:432",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "marker.add",
    "group": "marker",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:421",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "marker.jump",
    "group": "marker",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:468",
+    "rune/app/src/zene_arrange.rs:344",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "marker.list",
    "group": "marker",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:185",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "marker.remove",
    "group": "marker",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:422",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "marker.set",
    "group": "marker",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:427",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
@@ -4421,7 +4603,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:195",
+    "rune/link/src/store/change.rs:200",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4474,7 +4656,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:1072",
+    "rune/app/src/zene.rs:1096",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4588,7 +4770,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/store/mod.rs:82",
-    "rune/link/src/store/model.rs:272",
+    "rune/link/src/store/model.rs:279",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4671,7 +4853,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:778",
+    "rune/app/src/zene.rs:802",
     "rune/app/src/zene_telemetry.rs:84",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
@@ -4715,7 +4897,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:196",
+    "rune/link/src/store/change.rs:201",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4728,8 +4910,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:137",
-    "rune/link/src/store/change.rs:287",
+    "rune/link/src/store/change.rs:142",
+    "rune/link/src/store/change.rs:294",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4812,8 +4994,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:140",
-    "rune/link/src/store/change.rs:141",
+    "rune/link/src/store/change.rs:145",
+    "rune/link/src/store/change.rs:146",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4826,8 +5008,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:139",
-    "rune/link/src/store/change.rs:289",
+    "rune/link/src/store/change.rs:144",
+    "rune/link/src/store/change.rs:296",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -4850,8 +5032,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:138",
-    "rune/link/src/store/change.rs:288",
+    "rune/link/src/store/change.rs:143",
+    "rune/link/src/store/change.rs:295",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ]
@@ -5167,7 +5349,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:176",
+    "rune/link/src/store/change.rs:181",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5179,7 +5361,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:178",
+    "rune/link/src/store/change.rs:183",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5231,7 +5413,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:191",
+    "rune/link/src/store/change.rs:196",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5354,7 +5536,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/store/mod.rs:84",
-    "rune/link/src/store/model.rs:276",
+    "rune/link/src/store/model.rs:283",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5506,7 +5688,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:193",
+    "rune/link/src/store/change.rs:198",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5518,7 +5700,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:194",
+    "rune/link/src/store/change.rs:199",
     "test:real_engine_piano_roll_note_editing"
    ]
   },
@@ -5890,7 +6072,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:200",
+    "rune/link/src/store/change.rs:205",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
    ]
@@ -6022,7 +6204,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:198",
+    "rune/link/src/store/change.rs:203",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
    ]
@@ -6075,7 +6257,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:201",
+    "rune/link/src/store/change.rs:206",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
    ]
@@ -6188,7 +6370,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:202",
+    "rune/link/src/store/change.rs:207",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
    ]
@@ -6472,7 +6654,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:199",
+    "rune/link/src/store/change.rs:204",
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle",
     "test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step"
    ]
@@ -6618,7 +6800,8 @@
     "rune/link/src/session.rs:597",
     "rune/link/src/session.rs:825",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6631,7 +6814,8 @@
    "evidence": [
     "rune/app/src/zene_recovery.rs:142",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6724,7 +6908,8 @@
    "evidence": [
     "rune/app/src/zene_file.rs:266",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6737,7 +6922,8 @@
    "evidence": [
     "rune/app/src/zene_file.rs:149",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6761,7 +6947,8 @@
     "rune/app/src/zene_file.rs:150",
     "rune/app/src/zene_file.rs:152",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6814,7 +7001,8 @@
     "rune/app/src/zene_file.rs:156",
     "rune/app/src/zene_file.rs:159",
     "test:real_engine_project_save_reopen_and_history",
-    "test:real_engine_shipped_projects_errors_crash_and_recovery"
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -6852,10 +7040,15 @@
    "id": "project.settings",
    "group": "project",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:446",
+    "rune/app/src/zene_arrange.rs:190",
+    "test:real_engine_project_save_reopen_and_history",
+    "test:real_engine_shipped_projects_errors_crash_and_recovery",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
@@ -7142,7 +7335,7 @@
    "id": "range.consolidate",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7152,7 +7345,7 @@
    "id": "range.copy",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7162,7 +7355,7 @@
    "id": "range.crop",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7172,17 +7365,20 @@
    "id": "range.delete",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:548",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ]
   },
   {
    "kind": "command",
    "id": "range.duplicate",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7192,7 +7388,7 @@
    "id": "range.fade",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7212,7 +7408,7 @@
    "id": "range.insert_time",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7222,7 +7418,7 @@
    "id": "range.paste",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7232,17 +7428,21 @@
    "id": "range.set",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:498",
+    "rune/app/src/arrange_model.rs:548",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ]
   },
   {
    "kind": "command",
    "id": "range.split",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "follows",
    "status": "deferred",
    "owner_accepted": false,
    "note": "the Rune UI does not drive this command yet"
@@ -7923,7 +8123,9 @@
    "evidence": [
     "rune/app/src/zene_library.rs:231",
     "rune/app/src/zene_record.rs:803",
-    "test:real_engine_browser_and_arrangement_composition_flow"
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade"
    ]
   },
   {
@@ -7951,10 +8153,15 @@
    "id": "sample.reverse",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:395",
+    "rune/app/src/zene_arrange.rs:120",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade"
+   ]
   },
   {
    "kind": "command",
@@ -8101,20 +8308,26 @@
    "id": "section.add",
    "group": "section",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:429",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "section.list",
    "group": "section",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:186",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
@@ -8131,10 +8344,13 @@
    "id": "section.remove",
    "group": "section",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:430",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
@@ -8151,50 +8367,65 @@
    "id": "section.set",
    "group": "section",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:431",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "selection.apply",
    "group": "selection",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:471",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "selection.list",
    "group": "selection",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:188",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "selection.remove",
    "group": "selection",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:435",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
    "id": "selection.save",
    "group": "selection",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:434",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "command",
@@ -9052,10 +9283,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/proto.rs:114",
-    "rune/link/src/store/change.rs:147",
+    "rune/app/src/arrange_model.rs:252",
+    "rune/app/src/arrange_model.rs:397",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9163,10 +9396,15 @@
    "id": "track.folder_set_collapsed",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:419",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9233,10 +9471,15 @@
    "id": "track.get_state",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:213",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9268,7 +9511,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:291",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9286,10 +9531,15 @@
    "id": "track.move",
    "group": "track",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:412",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9300,9 +9550,11 @@
    "status": "equivalent",
    "evidence": [
     "rune/link/src/store/mod.rs:81",
-    "rune/link/src/store/model.rs:271",
+    "rune/link/src/store/model.rs:278",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9333,9 +9585,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:149",
+    "rune/app/src/arrange_model.rs:398",
+    "rune/link/src/store/change.rs:154",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9346,10 +9601,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:134",
-    "rune/link/src/store/change.rs:286",
+    "rune/link/src/store/change.rs:139",
+    "rune/link/src/store/change.rs:293",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9362,7 +9619,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:405",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9380,10 +9639,15 @@
    "id": "track.set_color",
    "group": "track",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:413",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9400,30 +9664,45 @@
    "id": "track.set_folder",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:418",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
    "id": "track.set_icon",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:414",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
    "id": "track.set_locked",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:415",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9443,9 +9722,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:197",
+    "rune/link/src/store/change.rs:202",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9458,7 +9739,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:411",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9469,10 +9752,12 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:135",
+    "rune/link/src/store/change.rs:140",
     "rune/link/src/store/events.rs:53",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9480,10 +9765,15 @@
    "id": "track.set_pinned",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:420",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9513,9 +9803,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:136",
+    "rune/link/src/store/change.rs:141",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
-    "test:real_engine_mixer_effects_routing_and_offline_renders"
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
    ]
   },
   {
@@ -9533,10 +9825,15 @@
    "id": "track.set_visible",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:416",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9633,10 +9930,15 @@
    "id": "track.visibility_show_all",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:417",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ]
   },
   {
    "kind": "command",
@@ -9647,7 +9949,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_audition.rs:22",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9659,7 +9963,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_audition.rs:23",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9672,7 +9978,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:309",
     "rune/app/src/zene_telemetry.rs:114",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9693,9 +10001,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:214",
+    "rune/app/src/main.rs:226",
     "rune/link/src/store/mod.rs:80",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9706,9 +10016,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:133",
-    "rune/link/src/store/change.rs:285",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "rune/link/src/store/change.rs:138",
+    "rune/link/src/store/change.rs:292",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9762,7 +10074,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_transport.rs:43",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9816,7 +10130,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_record.rs:761",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9837,9 +10153,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_journal.rs:283",
+    "rune/app/src/zene_journal.rs:289",
     "rune/app/src/zene_transport.rs:45",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9851,7 +10169,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_transport.rs:46",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9862,9 +10182,11 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/link/src/store/change.rs:132",
-    "rune/link/src/store/change.rs:284",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "rune/link/src/store/change.rs:137",
+    "rune/link/src/store/change.rs:291",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9876,7 +10198,9 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_transport.rs:44",
-    "test:real_engine_transport_loop_meters_and_offline_render"
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
    ]
   },
   {
@@ -9884,20 +10208,28 @@
    "id": "transport.tempo_map_add",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:441",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
    "id": "transport.tempo_map_clear",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:444",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
@@ -9914,30 +10246,42 @@
    "id": "transport.tempo_map_get",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:189",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
    "id": "transport.tempo_map_remove",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:443",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
    "id": "transport.tempo_map_set_active",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the Rune UI does not drive this command yet"
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:445",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "command",
@@ -11172,7 +11516,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "the tempo map itself is built (row tempo-map-panel); SMF import/export of the map is not"
   },
   {
    "kind": "qt_workflow",
@@ -11468,7 +11812,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "zoom in, out and fit song are built; zoom back/forward/toggle and fit loop/selection/tracks are not"
+   "note": "zoom in/out, back, forward, toggle, fit song, loop and selection are built (test:zoom_history_and_clip_stepping); fit tracks picks the tallest of Rune's three track heights that fits, where the Qt app sets exact heights (arrangement.fit_tracks, not sent)"
   },
   {
    "kind": "qt_workflow",
@@ -11479,9 +11823,12 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "nudge left/right (grid and fine) is built (test:clips_and_track_rows_are_focusable_named_objects); next/previous clip is not"
+   "status": "equivalent",
+   "note": "nudge left/right (grid and fine), next/previous clip (W and Y)",
+   "evidence": [
+    "test:zoom_history_and_clip_stepping",
+    "test:clips_and_track_rows_are_focusable_named_objects"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -11492,9 +11839,12 @@
    "groups": [
     "marker"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "add at the play head (U, named from the panel), next/previous (' and ;) through the engine's marker.jump, list with go and remove in the Arrangement panel, drawn on the ruler",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -11507,7 +11857,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "select, draw, knife and range tools (1-4), overlap and ripple modes, snap to clip edges and next/previous transient are built (W2 tests); the audition, zoom and smart tools, snap to zero crossings, show transients and the navigator are not"
   },
   {
    "kind": "qt_workflow",
@@ -11534,7 +11884,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "range by the Range tool, from the loop or the selection; split, delete, delete time, crop, insert time, duplicate, copy/paste (Ctrl+C/X/V on clips), fade and consolidate are built (test:the_range_tool_and_range_operations, test:real_engine_arrangement_complete_w2); bounce and render range are not"
   },
   {
    "kind": "qt_workflow",
@@ -11657,9 +12007,12 @@
     "location",
     "selection"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "memory locations saved, recalled (the engine's location.recall moves the play head) and removed; saved selections saved, applied and removed",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -11949,9 +12302,14 @@
     "clip",
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "select, move (also across tracks), resize, duplicate, split, mute, delete, rename, loop and zoom are built (test:real_engine_browser_and_arrangement_composition_flow); range selection, marquee and left-edge trim are not"
+   "status": "equivalent",
+   "note": "select (click, Shift, rubber band), move (also across tracks), Ctrl+drag copy (onto the clip's own track: the engine's clip.duplicate), resize and left-edge trim, duplicate, split, knife, mute, delete, rename, range selection, loop and zoom (W2)",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:a_range_drag_and_a_rubber_band_select_what_they_cross",
+    "test:ctrl_drag_copies_the_left_edge_trims_and_the_knife_splits",
+    "test:real_engine_browser_and_arrangement_composition_flow"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -11981,7 +12339,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's)"
   },
   {
    "kind": "qt_workflow",
@@ -11996,7 +12354,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "lock/unlock is built (Track menu); the engine reports no lock state, so Rune shows only a lock it set (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP1); flatten, copy to another project and spacers are not"
   },
   {
    "kind": "qt_workflow",
@@ -12009,7 +12367,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "folder tracks: add, put a track in the folder above, take out, collapse/expand (the lanes hide), pin are built (test:track_commands_add_colour_hide_fold_move_and_remove, test:real_engine_arrangement_complete_w2); track role / assign instrument is not"
   },
   {
    "kind": "qt_workflow",
@@ -12022,7 +12380,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "hide a track and show all are built; named visibility sets are not"
   },
   {
    "kind": "qt_workflow",
@@ -12036,7 +12394,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "a right-click opens the Clip menu: move (Shift+Up/Down), duplicate, repeat, time scale, transpose, formants, link/unlink, lock, loop, split at bars/beats/transients/markers, join, consolidate, reverse, polarity are built (W2 tests); VCA edit-group edits and the time-scale amount dialog (x2 and x0.5 only) are not"
   },
   {
    "kind": "qt_workflow",
@@ -12079,9 +12437,14 @@
    "groups": [
     "clip"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "clip gain (inspector), fades with the engine's shapes (menu and typed), trim either edge to the play head, slip (typed), record into clip",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:fades_are_typed_with_the_engines_shapes_and_a_refusal_keeps_the_text",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:links_formants_record_into_clip_and_range_fade"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -12107,7 +12470,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "Crossfade (two selected overlapping audio clips, the engine's default equal-power over the overlap) is built; the editor dialog with lengths, shapes and the container mode is not"
   },
   {
    "kind": "qt_workflow",
@@ -12226,7 +12589,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "lanes, points typed (position and value, range-checked), point curves, removal, clear and drawn shapes over the range are built as a list in the Arrangement panel (test:automation_lanes_points_and_modes_of_the_selected_track, test:real_engine_arrangement_complete_w2); there is no graphical lane editor and no point move gesture; point curves are not reported by the engine (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP4)"
   },
   {
    "kind": "qt_workflow",
@@ -12237,9 +12600,12 @@
    "groups": [
     "automation"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "the engine's modes (off, read, touch, latch, write) per parameter; runtime state with no undo, as in the engine",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:automation_lanes_points_and_modes_of_the_selected_track"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -13021,9 +13387,12 @@
    "groups": [
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "note": "events listed, Active switch, add at the play head (tempo, time signature or both, typed and checked), remove, clear; each one engine undo step",
+   "evidence": [
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked"
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -13800,7 +14169,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "folders, clip gain, fades, trim and slip are built (W2: test:real_engine_arrangement_complete_w2); take lanes, visibility sets, freeze and DAWproject are not"
   },
   {
    "kind": "advertised",
