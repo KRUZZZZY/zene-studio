@@ -122,11 +122,9 @@ const ReversibilityRow kStemRows[] = {
 		"project state",
 		"the project is unchanged. A download is not a project action, so there "
 		"is nothing for a checkpoint to capture, and no inverse removes a model "
-		"a caller deliberately fetched. Its DECLARED BOUND is stated rather than "
-		"hidden: the transfer runs on the control thread, so the surface does "
-		"not answer - control.ping included - until it finishes or fails (the "
-		"bound docs/RENDER-CHILD-WAIT.md:120-126 records for the child-process "
-		"renders, docs/KNOWN-LIMITATIONS.md)",
+		"a caller deliberately fetched. The transfer runs as a background task "
+		"(app.tasks kind model_download, cancellable with app.task_cancel), so "
+		"the control surface keeps answering while it runs",
 		""),
 	R("stem.tracks_create", RC::TrueInverse, true,
 		"it edits the project: the four stems of a COMPLETED job become four "

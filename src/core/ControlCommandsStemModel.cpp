@@ -62,12 +62,14 @@ ControlResult stemModelGetState(const QJsonObject& args)
  *
  *  With no arguments it fetches the pinned default spec (owner decision 14);
  *  with any pin argument it fetches a caller spec that must be pinned in full.
- *  A performing call's transfer BLOCKS the control surface
- *  for its duration: a declared bound, the same category as the child-process
- *  renders, stated in the command's own description, in its A16 row and in
- *  docs/KNOWN-LIMITATIONS.md. A stem job needs none of this: it fetches on its
- *  own worker thread. No registered proof performs a transfer (the proof runs
- *  offline); the refusal paths and the verified-in-place success are what it covers.
+ *  A performing call returns at once with a `task` (model-download-<id>): the
+ *  transfer runs on a worker, app.tasks lists it as kind model_download with
+ *  its progress, app.task_cancel stops it, and it ends done, failed or
+ *  cancelled (cluster new-p11-65). A file already in place, and a call the
+ *  store refuses offline, need no transfer and still answer synchronously.
+ *  A stem job needs none of this: it fetches on its own worker thread. The
+ *  registered proof runs offline (CI never fetches 166 MB); the transfer is
+ *  covered by StemModelDownloadTaskTest against a local HTTPS server.
  *
  *  Named ...Command because the engine function it wraps has the same name and
  *  an unqualified call would find this one first.
@@ -152,11 +154,12 @@ void registerStemModelDownload(ControlRegistry& registry)
 		"`size_bytes` it fetches a caller spec, which must be pinned in full. A file already in "
 		"place that verifies against the pinned spec is not fetched again (`fetched: false`), "
 		"offline or not; any other call is refused in offline mode (LMMS_STEM_OFFLINE). A stem job does not need this verb: it fetches the default "
-		"model itself on first use, on the job's worker thread. DECLARED BOUND: a performing call is a real "
-		"network transfer on the control surface's own thread, so the surface does not answer - "
-		"`control.ping` included - until it finishes or fails (the same defect the child-process "
-		"renders carry, docs/RENDER-CHILD-WAIT.md); the transfer is not exercised by any "
-		"registered proof, which runs offline so CI never fetches 166 MB.");
+		"model itself on first use, on the job's worker thread. A call that has to transfer returns at once "
+			"with `task` (and `task_id`, `verified: false`): the transfer runs as a background task that "
+			"app.tasks lists as kind `model_download` with its progress, app.task_cancel stops, and that "
+			"ends done, failed (with the reason) or cancelled, so the control surface keeps answering "
+			"while it runs; the file is in place only once the task is done. A file already in place "
+			"and an offline refusal need no transfer and still answer synchronously.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("url"), stringProperty()},
 		{QStringLiteral("sha256"), stringProperty()},
@@ -172,6 +175,9 @@ void registerStemModelDownload(ControlRegistry& registry)
 		{QStringLiteral("verified"), booleanProperty()},
 		{QStringLiteral("fetched"), booleanProperty()},
 		{QStringLiteral("model_card_url"), stringProperty()},
+		// only a call that started a background transfer carries these two.
+		{QStringLiteral("task"), stringProperty()},
+		{QStringLiteral("task_id"), integerProperty()},
 	});
 	cmd.handler = [](const QJsonObject& args) { return stemModelDownloadCommand(args); };
 	registry.registerCommand(cmd);
