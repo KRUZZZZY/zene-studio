@@ -2,8 +2,9 @@ FIXED
 
 # gui-1129-session-create-a-folder-track-and-move-t-34b5e30a245f - folder row has no collapse arrow
 
-Round 2 added the other half of the finding: dragging a track onto a folder row now makes it a child.
-Round 1 added the collapse arrow.
+Round 3 (this round) finishes the other half of the finding: dragging a track onto a folder row makes it a child
+and moves its row under the folder, in one undo step. Round 1 added the collapse arrow; round 2's drag set membership
+only and left the row where the drag ended, which the reviewer sent back.
 
 ## Decision: REAL (collapse arrow)
 
@@ -29,62 +30,91 @@ Round 1 added the collapse arrow.
 - The existing `TrackView` indent code moves every direct child of the settings widget by the folder depth,
   so the arrow indents with the label in nested folders.
 
-## Round 2: dragging a track onto a folder (reviewer: "does not make it a child")
+## Decision: REAL (drag onto a folder)
 
-Cause: `TrackView::mouseMoveEvent` (`src/gui/tracks/TrackView.cpp`, Action::Move branch) only swapped rows with
-`moveTrackViewUp/Down`; nothing set membership, which only `track.set_folder` / Folder > Move to folder did.
+- Before round 2, `TrackView::mouseMoveEvent` (`src/gui/tracks/TrackView.cpp`, Action::Move branch, now line 541)
+  only swapped rows with `moveTrackViewUp/Down`, and the grip release (`onTrackGripReleased`, now line 653) only
+  cleared the action. Membership came only from Folder > Move to folder / `track.set_folder`.
+- Round 2 (commit c006e6ae64) set membership through `track.set_folder` but left the row where the drag ended, so a
+  track dragged down onto a folder stayed above it as a "child" (rev-test-2 below shows that: row 5, folder row 6).
 
-Fix (GUI only, no new control command):
-- `TrackView::mouseMoveEvent` first asks `aimAtFolder()`. Over a folder row this track is not in and may join
-  (`TrackFolder::canHold`: not itself, not one of its own ancestors), the drag aims at the folder instead of swapping,
-  except in the row's far quarter (the quarter the pointer reaches last: top quarter when dragging up, bottom when
-  dragging down), which still swaps - so a track can still be dragged past a folder. A pointer over a plain row,
-  over the track itself, or over a folder it is already in behaves exactly as before.
-- `TrackView::onTrackGripReleased` (the grip's release ends the drag) calls `dropIntoFolder()` if the drag was aimed at a
-  folder; that calls the new `moveTrackIntoFolder()` (`src/gui/TrackFolderMenu.cpp`, declared in
-  `include/TrackFolderMenu.h`), which runs `track.set_folder` - the menu's own command, so one undo step, the project
-  marked modified, a refusal shown like the menu's.
-- Membership only: the track keeps its row (docs/TRACK-FOLDER-DESIGN.md 8.3). I first also moved the row under the folder
-  and the undo test caught that `TrackContainer::moveTrack` (`src/core/TrackContainer.cpp:368-390`) journals every reorder
-  as its own undo step, so the drop became two steps; that repositioning was removed. A drag that swaps rows before the drop
-  journals those moves as it always did.
+## Fix (round 3, GUI only; no control command, wire schema or TRACK-FOLDER-DESIGN 8.3 change)
 
-Test (`tests/src/gui/TrackFolderMenuTest.cpp`) - real Qt events: a press on the track's grip, a move over the folder's row, a
-release on the grip:
-- `draggingATrackOntoAFolderMakesItAChildThatTheArrowCollapses`: drop at the middle of the folder's row; the track's
-  `parentFolder()` is the folder, its row is under the folder's, the arrow hides it and shows it again.
-- `aDragIntoAFolderIsOneUndoStep`: the same from above (dragging down), then one `control.undo` takes it back out.
-- `draggingPastAFolderOnlyReorders`: a drag to the far quarter swaps the rows and leaves the track out of the folder.
-It uses only code on the base (grip, `QMouseEvent`s, `Track::create`), so with the product change reverted it builds and
-fails on its behaviour assertion.
+`src/gui/tracks/TrackView.cpp`:
+- `aimAtFolder` (line 664) and its quarter-row rule are unchanged: over a folder row the track may join, the drag
+  aims at the folder instead of swapping; the row's far quarter still swaps, so a track can pass a folder. Plain
+  reorders are unchanged.
+- `TrackView::dropIntoFolder` (line 728) no longer runs `track.set_folder`. It checks the folder still exists and
+  `canHold` the track, then records ONE step with `control::addUndoStep(undo, redo)` and applies the forward half:
+  - `indexUnderFolder` (line 690): the index just after the folder's last descendant (recursive, via the
+    `parentFolder()` chain), or just after the folder when it has none, counted with the dragged track left out of
+    the list - the index `control::moveTrackToIndex` takes.
+  - `applyFolderDrop(id, folderId, index)` (line 707), by track id (an undo step never holds a Track*): 
+    `setParentFolder(folder)` (nullptr for the root), then `control::moveTrackToIndex` (records no undo step: it holds
+    the structural-replay guard), then the song editor's `TrackContainerView::moveTrackView(view, index)` moves the
+    on-screen row. The model is already at that index, so `TrackContainer::moveTrack` journals nothing
+    (`src/core/TrackContainer.cpp:368-390`, `from != indexTo` guard) - the same pattern as `placeRowView`
+    (`src/core/ControlCommandsTrackRole.cpp:179-195`).
+  - Forward = `applyFolderDrop(id, folder, target)`; undo = `applyFolderDrop(id, previousFolder, originalIndex)`, where
+    `originalIndex` is the row at release (rows the drag swapped on the way were journalled as their own steps, as before).
+  - `Song::setModified()`.
+- `include/TrackView.h`: the `dropIntoFolder` comment updated. `include/TrackFolderMenu.h` / `src/gui/TrackFolderMenu.cpp`:
+  round 2's `moveTrackIntoFolder` helper (its only caller was the old drop) is removed, so both files are back to their
+  base content.
+- GUI thread only; nothing on the audio thread. Saved data unchanged (membership was already saved; order was too).
 
-## Commands (copied from my logs; LOGDIR2 = /home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-create-a-folder-track-and-move-t-34b5e30a245f.r2/logs)
+## Test (`tests/src/gui/TrackFolderMenuTest.cpp`, real Qt events: press on the grip, move over the folder row, release)
+
+- `draggingATrackOntoAFolderMakesItAChildThatTheArrowCollapses` (r2): drag up onto a folder; child, row under it; the arrow hides/shows it.
+- `aDragIntoAFolderIsOneUndoStep` (extended): drag DOWN onto a folder; parent is the folder, row == folder row + 1, model index
+  == view row; ONE `control.undo` restores parent null AND the original row; `control.redo` puts it back in and under the folder.
+- `aDroppedTrackLandsUnderTheFoldersLastChild` (new): T, F, C with C in F; drag T down onto F; T's row == C's row + 1, both in F;
+  the arrow hides both and shows both.
+- `draggingPastAFolderOnlyReorders` (r2, unchanged): the far quarter still only reorders.
+- `saveShot` (evidence only, active only with `ZENE_GUI1129_SHOT_DIR`) now processes events before `grab()` so the picture shows the
+  re-laid-out rows.
+
+## Commands (round 3; LOG3 = /home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-create-a-folder-track-and-move-t-34b5e30a245f.r3/logs)
+
+All builds from the worktree, all ctest runs from `build/tests`. Subagents ran them; I checked the logs' summary/FAIL lines.
 
 | Step | Command | EXIT |
 |---|---|---|
-| GREEN build #1 (before the repositioning was removed) | `cmake --build build --target zene TrackFolderMenuTest TrackFolderTest FolderSummaryLaneTest MixerSendsOnFadersTest -j4 > LOGDIR2/green-build-1.log` | 0 |
-| test #1 | `ctest -R '^TrackFolderMenuTest$' > LOGDIR2/green-test-1.log` | 8 (`aDragIntoAFolderIsOneUndoStep`: undo took the row move, not the membership) |
-| GREEN build | `cmake --build build --target zene TrackFolderMenuTest TrackFolderTest FolderSummaryLaneTest MixerSendsOnFadersTest -j4 > LOGDIR2/green-build-2.log` | 0 |
-| GREEN test | `ZENE_GUI1129_SHOT_DIR=LOGDIR2/shots ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOGDIR2/green-test-2.log` | 0 |
-| family | `ctest -R '^(TrackFolderMenuTest\|TrackFolderTest\|FolderSummaryLaneTest\|MixerSendsOnFadersTest)$' > LOGDIR2/green-family-2.log` | 0 |
-| 4b revert | `git diff -- include/TrackFolderMenu.h include/TrackView.h src/gui/TrackFolderMenu.cpp src/gui/tracks/TrackView.cpp > LOGDIR2/fix.patch && git apply -R LOGDIR2/fix.patch` | 0 |
-| 4b build | `cmake --build build --target TrackFolderMenuTest -j4 > LOGDIR2/rev-build-2.log` | 0 |
-| 4b reverted test | `ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOGDIR2/rev-test-2.log` | 8 |
-| 4b reapply | `git apply LOGDIR2/fix.patch` | 0 |
-| 4b build | `cmake --build build --target zene TrackFolderMenuTest -j4 > LOGDIR2/restored-build-2.log` | 0 |
-| 4b restored test | `ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOGDIR2/restored-test-2.log` | 0 |
-| gates | `python3 .../feature_check.py <worktree> > LOGDIR2/gates-1.log` | 0 (8 PASS) |
+| GREEN build | `cmake --build build --target zene TrackFolderMenuTest TrackFolderTest FolderSummaryLaneTest MixerSendsOnFadersTest -j4 > LOG3/green-build-1.log 2>&1` | 0 |
+| GREEN test | `ZENE_GUI1129_SHOT_DIR=LOG3/shots ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG3/green-test-1.log 2>&1` | 0 |
+| family | `ctest -R '^(TrackFolderMenuTest\|TrackFolderTest\|FolderSummaryLaneTest\|MixerSendsOnFadersTest)$' --output-on-failure > LOG3/green-family-1.log 2>&1` | 0 (4/4) |
+| RED vs pre-drag base | `git diff c006e6ae64~1 -- include/TrackView.h src/gui/tracks/TrackView.cpp include/TrackFolderMenu.h src/gui/TrackFolderMenu.cpp > LOG3/fix.patch && git apply -R LOG3/fix.patch` | 0 |
+| | `cmake --build build --target zene TrackFolderMenuTest -j4 > LOG3/rev-build-1.log 2>&1` / `ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG3/rev-test-1.log 2>&1` | 0 / **8** |
+| | `git apply LOG3/fix.patch` | 0 |
+| RED vs round 2 (membership only, HEAD) | `git diff HEAD -- <same 4 files> > LOG3/fix-vs-head.patch && git apply -R LOG3/fix-vs-head.patch`; build `rev-build-2.log`; test `rev-test-2.log`; `git apply LOG3/fix-vs-head.patch` | 0; 0; **8**; 0 |
+| restored | build `restored-build-1.log` / test `restored-test-1.log` | 0 / 0 |
+| shots added to the test | build `green-build-3.log`; `ZENE_GUI1129_SHOT_DIR=LOG3/shots ctest -R '^TrackFolderMenuTest$' --output-on-failure -V > LOG3/green-test-3.log 2>&1`; family `green-family-3.log` | 0; 0 (`Totals: 11 passed, 0 failed, 0 skipped`); 0 (4/4) |
+| final 4b (final test file) | `git diff c006e6ae64~1 -- include/TrackView.h src/gui/tracks/TrackView.cpp include/TrackFolderMenu.h src/gui/TrackFolderMenu.cpp > LOG3/fix-final.patch && git apply -R LOG3/fix-final.patch` | 0 |
+| | `cmake --build build --target zene TrackFolderMenuTest -j4 > LOG3/rev-build-3.log 2>&1` | 0 |
+| | `ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG3/rev-test-3.log 2>&1` | **8** |
+| | `git apply LOG3/fix-final.patch` | 0 |
+| | `cmake --build build --target zene TrackFolderMenuTest -j4 > LOG3/restored-build-3.log 2>&1` | 0 |
+| | `ctest -R '^TrackFolderMenuTest$' --output-on-failure > LOG3/restored-test-3.log 2>&1` | 0 |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOG3/gates-1.log 2>&1` (final product code; gates-2.log repeats it after the test-only shot change, run with `python3 -I`) | 0 (8 PASS, `RESULT: PASS`); 0 |
 
-The reverted run fails exactly the two drag-into-folder tests and passes the reorder test (`rev-test-2.log`):
-`FAIL! draggingATrackOntoAFolderMakesItAChildThatTheArrowCollapses() Compared QObject pointers are not the same, Actual (rows.track->parentFolder()): <null>` (TrackFolderMenuTest.cpp:209) and the same for `aDragIntoAFolderIsOneUndoStep` (:230); `Totals: 8 passed, 2 failed`.
+`rev-test-3.log` (fix reverted to the pre-drag base): `Totals: 8 passed, 3 failed, 0 skipped`:
+- `FAIL! draggingATrackOntoAFolderMakesItAChildThatTheArrowCollapses() ... Actual (rows.track->parentFolder()): <null>` (TrackFolderMenuTest.cpp:212)
+- `FAIL! aDragIntoAFolderIsOneUndoStep() ... Actual (rows.track->parentFolder()): <null>` (:234)
+- `FAIL! aDroppedTrackLandsUnderTheFoldersLastChild() ... Actual (track->parentFolder()): <null>` (:262)
 
-GUI evidence: the test, run with `ZENE_GUI1129_SHOT_DIR` set, writes `grab()` PNGs of the main window after the drag and after the arrow click
-(the control socket has no mouse command and I may not add one, so `window.screenshot` cannot drive a drag):
-`LOGDIR2/shots/drag-folder-child.png` sha256 cdb44206519e7aee84a5b0165cb1b51538717a16bd6aef886b2d709e34406069 (folder row with the down arrow and the dropped track below it),
-`LOGDIR2/shots/drag-folder-collapsed.png` sha256 fc341d60b62655bb48601bd82be601c778b361650225e154817134547cfc8031 (right arrow, the child row gone).
-The round-1 shots (`logs` of the r1 run) show the arrow driven over the socket.
+`rev-test-2.log` (round 2's membership-only drop): `Totals: 9 passed, 2 failed`:
+- `FAIL! aDragIntoAFolderIsOneUndoStep() Actual (rowOf(rows.track)): 5 Expected (rowOf(rows.folder) + 1): 7` (:233)
+- `FAIL! aDroppedTrackLandsUnderTheFoldersLastChild() Actual (rowOf(track)): 7 Expected (rowOf(child) + 1): 10` (:261)
 
-Design choices a reviewer may want to change: the quarter-row zone rule, and no row move on drop.
+GUI evidence. The control socket has no mouse command and a bug fix may not add one, so `window.screenshot` cannot drive a drag.
+The Qt test drives the real drag and, with `ZENE_GUI1129_SHOT_DIR` set, saves `grab()` of the main window (green-test-3.log run, EXIT 0):
+- `LOG3/shots/drag-down-under-last-child.png` sha256 d7417dc68e2fb61ca2b42a7db67226e170577227fb671f75a24d109d55c71bae: the
+  dragged track (selected in the inspector, trk-10) is indented under the folder's existing child, below the folder row with the down arrow.
+- `LOG3/shots/drag-down-under-last-child-collapsed.png` sha256 bddd32fbaa57013593225228a74f458f765f347dc0cd5bd6ac29962b848144b1:
+  the same folder with the right arrow and both child rows hidden.
+- `LOG3/shots/drag-folder-child.png` sha256 654548a688ded254bc5a5c41bf83f5efe068a2a1cf411839b52b91ae6d845dec and
+  `LOG3/shots/drag-folder-collapsed.png` sha256 5a6a5d90d35dffb34077e75c2de89b9e9fc264e6cbfa900c338fce150f1829e4 (drag up, expanded / collapsed).
+I viewed the two drag-down images myself.
 
 ## Round 1 commands (collapse arrow; LOGDIR = /home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-create-a-folder-track-and-move-t-34b5e30a245f.r1/logs)
 
@@ -122,20 +152,37 @@ The click handler itself is exercised by the Qt test (`arrow->click()` folds and
 
 ## Self-check
 
-- Regression fails without the fix and passes with it (exit codes): round 2 - rev-test-2 EXIT=8 (two drag tests fail), restored-test-2 EXIT=0, green-test-2 EXIT=0; round 1 - red-test-1 EXIT=8, green-test-1 EXIT=0 (r1 logs).
-- Deterministic: no sleeps, timestamps or races. The drag is three `QApplication::sendEvent` calls with chosen positions (press on the grip, move over the folder row, release on the grip); `QTRY_*` only waits for the event loop to apply the queued arrow/list updates.
-- Fix at the cause and complete: the missing membership step is `TrackView::onTrackGripReleased` -> `dropIntoFolder` -> the Folder menu's own command, so drag, menu and socket cannot disagree. Siblings checked: the grip is the only thing that sets Action::Move (`TrackView.cpp` `onTrackGripGrabbed`); Ctrl+grip starts a copy drag (`TrackGrip.cpp:80-95`) and never reaches Move, so it is untouched; a folder dragged over its own descendants is refused by `canHold`, and a track already in the folder reorders as before.
-- Undo: the drop is exactly the one `track.set_folder` step (`aDragIntoAFolderIsOneUndoStep`); I removed an extra row move that made it two steps (see Round 2).
-- No collateral damage: GUI event handling only; no save format, schema or control command changes; plain-row drags are unchanged; passing a folder still works through the row's far quarter (`draggingPastAFolderOnlyReorders`). Folder tests (TrackFolderTest, FolderSummaryLaneTest, MixerSendsOnFadersTest) pass.
-- Realtime: GUI thread only; nothing on the audio thread.
-- Skips: none added.
-- Complexity / file length: gate `complexity` and `file-length` PASS (no new item in my files).
-- Registration: all changed files are already registered (gate `fork-sources` PASS).
-- Unverified: the Qt 5 / MSVC build (only the local Qt 6 / gcc build ran); the drag was driven with synthetic events, not a physical mouse.
+- Regression fails without the fix and passes with it: rev-test-3 EXIT=8 (3 drag tests fail on membership), restored-test-3 EXIT=0,
+  green-test-3 EXIT=0; against round 2's product rev-test-2 EXIT=8 (fails on the row). Round 1: red-test-1 EXIT=8, green-test-1 EXIT=0 (r1 logs).
+- Deterministic: no sleeps, timestamps or races. The drag is three `QApplication::sendEvent` calls with chosen positions; `QTRY_*`
+  only waits for the event loop to apply the queued arrow/list updates.
+- Fix at the cause and complete: the drop is `onTrackGripReleased` -> `dropIntoFolder`. Siblings: the grip is the only thing that sets
+  Action::Move (`onTrackGripGrabbed`); Ctrl+grip starts a copy drag and never reaches Move; the Folder menu and `track.set_folder`
+  stay membership-only by design (TRACK-FOLDER-DESIGN 8.3) and are untouched. Undo/redo of the drop look the track and folders up by id
+  (`control::trackWithId`), so a step survives the objects being rebuilt by other steps.
+- Undo: one honest step - `aDragIntoAFolderIsOneUndoStep` undoes membership AND row with a single `control.undo` and redoes both with one
+  `control.redo`; `moveTrackToIndex` holds the replay guard and `moveTrackView` finds the model already at the index, so no extra reorder step.
+- No collateral damage: no save format, schema or control command change; plain-row drags and passing a folder are unchanged
+  (`draggingPastAFolderOnlyReorders`); folder tests TrackFolderTest, FolderSummaryLaneTest, MixerSendsOnFadersTest pass.
+- Realtime: GUI thread only; nothing new on the audio thread (`moveTrackToIndex` -> `TrackContainer::moveTrack` is the product's own reorder path).
+- Skips: none added (no QSKIP/QEXPECT_FAIL).
+- Complexity / file length: gates `complexity` and `file-length` PASS (no new item in my files).
+- Registration: all changed files already registered; `fork-sources` PASS. TrackFolderMenu.h/.cpp end identical to their base.
+- No `src/core/Song*`, `*Record*`, `*Undo*`, `*Transport*`, `Take*` or `AudioEngine*` file changed, so no state-sequence is needed.
+- Unverified: the Qt 5 / MSVC build (only local Qt 6 / gcc ran); the drag was driven with synthetic Qt events, not a physical mouse.
+- Design limits a reviewer may want to change: a dragged FOLDER moves alone (its children keep their rows, though they stay its members);
+  the quarter-row zone rule is unchanged from round 2.
 
-Delegation: Haiku ran the green build/test, then the green, revert-red, restore sequence in round 2 (and the round-1 builds/tests); I read the logs for the key lines and the screenshots myself.
+Delegation: Sonnet extended the regression test (my scenarios and assertions) and ran the GREEN, revert-to-base RED, revert-to-round-2 RED
+and restore sequence; Haiku ran the gates twice, the rebuild/test after I added the screenshot calls, and the final 4b revert/restore.
+I designed and wrote the product change (per the diagnostic checkpoint), reviewed the test diff, read the logs' result lines and viewed the screenshots.
 
 ## Other findings
 
-- The folder row's header label shows an empty name for a folder made with `track.add type=folder` (screenshot shows a blank label); not touched.
-- The `createView` docstring's 0.3.0 history (no pin or indent affordance, "no chevron") and the `track.folder_set_collapsed` description ("no chevron is drawn", tools/mcp-zene-control/zene_control/commands_snapshot.json:33604, and include/TrackFolder.h:121) are now stale; I only annotated the docstring because changing a command description moves the ControlCommandsSnapshot canary.
+- The folder row's header label shows an empty name for a folder made with `track.add type=folder`; not touched.
+- Stale text: the `createView` docstring's 0.3.0 history ("no chevron") and the `track.folder_set_collapsed` description
+  (tools/mcp-zene-control/zene_control/commands_snapshot.json, include/TrackFolder.h:121) still say no chevron is drawn; changing the
+  command description moves the ControlCommandsSnapshot canary, so it is left alone.
+- `TrackContainerView::moveTrackView` calls `PatternTrack::swapPatternTracks` with the track at the destination index, which assumes an
+  adjacent swap; a long move of a pattern track (from this drop, or the existing `placeRowView`) would swap pattern indices with a non-neighbour.
+  Not changed here.

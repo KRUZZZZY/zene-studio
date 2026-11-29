@@ -184,7 +184,7 @@ private:
 
 	//! Whether the pointer at @a global, over the row @a under, aims this drag at a folder - see mouseMoveEvent().
 	bool aimAtFolder(const TrackView* under, const QPoint& global, bool movingUp);
-	//! The drag ended on a folder: the track joins it (membership only; its row stays where the drag left it).
+	//! The drag ended on a folder: the track joins it and its row moves under the folder's last descendant (one undo step).
 	void dropIntoFolder(int folderId);
 
 	virtual FadeButton * getActivityIndicator()

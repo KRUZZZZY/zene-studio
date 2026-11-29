@@ -42,6 +42,7 @@
 #include <QToolButton>
 
 #include "ControlRegistry.h"
+#include "ControlStructuralSupport.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -139,7 +140,9 @@ DragRows makeDragRows(bool trackAbove)
 void saveShot(const char* name)
 {
 	const QString dir = qEnvironmentVariable("ZENE_GUI1129_SHOT_DIR");
-	if (!dir.isEmpty()) { getGUI()->mainWindow()->grab().save(dir + QLatin1Char('/') + QLatin1String(name)); }
+	if (dir.isEmpty()) { return; }
+	QCoreApplication::processEvents(); // the row moves' queued re-layout, so the picture shows the rows where they are
+	getGUI()->mainWindow()->grab().save(dir + QLatin1Char('/') + QLatin1String(name));
 }
 
 } // namespace
@@ -220,17 +223,54 @@ private slots:
 	}
 
 	//! gui-1129: a track dragged down onto a folder joins it too, and the drop is one undo step - the folder
-	//! move's own - that takes it back out.
+	//! move's own - that takes it back out and puts its row back where it was; redo moves it in again.
 	void aDragIntoAFolderIsOneUndoStep()
 	{
 		const DragRows rows = makeDragRows(true);
 		QVERIFY(rows.folder != nullptr && viewOf(rows.track) != nullptr && viewOf(rows.folder) != nullptr);
 		QVERIFY(rowOf(rows.track) < rowOf(rows.folder));
+		const int before = rowOf(rows.track);
 		dragGripOnto(viewOf(rows.track), viewOf(rows.folder), 0.5);
 		QCOMPARE(rows.track->parentFolder(), rows.folder);
+		QCOMPARE(rowOf(rows.track), rowOf(rows.folder) + 1);
+		QCOMPARE(control::trackIndexIn(Engine::getSong(), rows.track), rowOf(rows.track));
 
 		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.undo")).ok);
 		QVERIFY(rows.track->parentFolder() == nullptr);
+		QCOMPARE(rowOf(rows.track), before);
+		QCOMPARE(control::trackIndexIn(Engine::getSong(), rows.track), rowOf(rows.track));
+
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("control.redo")).ok);
+		QCOMPARE(rows.track->parentFolder(), rows.folder);
+		QCOMPARE(rowOf(rows.track), rowOf(rows.folder) + 1);
+	}
+
+	//! gui-1129: a track dropped on a folder that already has a child lands under that child, the folder's
+	//! last descendant, and the arrow still hides and shows both.
+	void aDroppedTrackLandsUnderTheFoldersLastChild()
+	{
+		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		auto* folder = dynamic_cast<TrackFolder*>(Track::create(Track::Type::Folder, Engine::getSong()));
+		Track* child = Track::create(Track::Type::Sample, Engine::getSong());
+		QVERIFY(folder != nullptr);
+		child->setParentFolder(folder);
+		QCoreApplication::processEvents();
+		QVERIFY(viewOf(track) != nullptr && viewOf(folder) != nullptr && viewOf(child) != nullptr);
+		QVERIFY(rowOf(track) < rowOf(folder) && rowOf(folder) < rowOf(child));
+
+		dragGripOnto(viewOf(track), viewOf(folder), 0.5);
+		QCOMPARE(track->parentFolder(), folder);
+		QCOMPARE(rowOf(track), rowOf(child) + 1);
+		QCOMPARE(child->parentFolder(), folder);
+		saveShot("drag-down-under-last-child.png");
+
+		QToolButton* arrow = collapseArrowOf(viewOf(folder));
+		QVERIFY(arrow != nullptr);
+		arrow->click();
+		QTRY_VERIFY(!viewOf(track)->isVisible() && !viewOf(child)->isVisible());
+		saveShot("drag-down-under-last-child-collapsed.png");
+		arrow->click();
+		QTRY_VERIFY(viewOf(track)->isVisible() && viewOf(child)->isVisible());
 	}
 
 	//! gui-1129: a drag that reaches the far side of the folder's row still only reorders, so a track can pass a folder.
