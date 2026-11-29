@@ -153,9 +153,10 @@ accent colour and a check glyph. That is the on/off distinction the sweep could 
 The interactive harness (`ux-sweep/gui.py`, the sweep's own driver) was tried first and does
 not settle the question on this box:
 
-* the first start aborted before the window appeared — `Xvnc` died in the nvidia/EGL GL init
-  ("Could not find any render nodes / Failed to initialize DRI3 extension", the server's own
-  backtrace in `logs/gui-2.log`), and the instance exited `-6`;
+* the first start produced no window: `Xvnc` aborted in the nvidia/EGL GL init ("Could not
+  find any render nodes", "Failed to initialize DRI3 extension" — the server's own log was
+  scratch and has been removed), and the app then aborted with no display available
+  (`logs/gui-2.log`, EXIT=134);
 * a later start did come up (`logs/gui-harness-1.log`, `GUI_HARNESS_EXIT=0`, window at
   0,0 1600x1000 on `:60`), and `gui.py click` + `gui.py shot` opened the Edit menu
   (`logs/gui-shot-edit-open2.png`, popup at 58,27 302x657). That instance's menu still painted
