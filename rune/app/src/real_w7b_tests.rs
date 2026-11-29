@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::command::Command;
-use crate::engine::Engine;
 use crate::model::*;
 use crate::real_w7_tests::{Rig, audio_track, call, depth, start, uid};
 use crate::tools_ui::{Panel, TCmd};
@@ -158,6 +157,13 @@ fn sampler_capture(r: &mut Rig) -> Value {
     json!({"file": land, "status": call(&r.second, "record.sampler_capture_status", json!({}))})
 }
 
+/// The largest absolute sample of a clip's whole source.
+fn peak(c: &zene_link::Connection, clip: &str) -> f64 {
+    let n = call(c, "clip.get_state", json!({"clip": clip}))["frames"].as_i64().unwrap_or(1);
+    let v = call(c, "sample.peaks", json!({"clip": clip, "buckets": 64, "encoding": "json", "start_frame": 0, "end_frame": n}));
+    v["values"].as_array().map_or(0.0, |a| a.iter().filter_map(|x| x.as_f64()).fold(0.0, |m, x| m.max(x.abs())))
+}
+
 fn make_video(dir: &std::path::Path) -> Option<PathBuf> {
     let out = dir.join("clip.mp4");
     let ok = std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-shortest", "-pix_fmt", "yuv420p"]).arg(&out)
@@ -203,9 +209,22 @@ fn real_engine_audio_tools_w7() {
     r.set("clip.speed", "from", "50");
     r.form("clip.speed");
     r.check("varispeed 50%", 1, None);
+    r.set("clip.process", "from", &vox);
     r.form("clip.process");
     r.check("process through a chain with no devices: refused", 0, None);
-    assert!(r.rt.state.status.contains("refused"), "{}", r.rt.state.status);
+    assert!(r.rt.state.status.contains("no devices"), "{}", r.rt.state.status);
+    // An Amplifier at 50% on Vox's chain (made on the second connection): the clip printed through it.
+    let fx = call(&r.second, "plugin.list", json!({"kind": "effect"}))["devices"].as_array().unwrap().iter().find(|d| d["display_name"] == "Amplifier" && d["format"] == "builtin").and_then(|d| d["id"].as_str().map(String::from)).expect("the Amplifier");
+    let plug = call(&r.second, "plugin.load", json!({"target": vox, "device": fx}));
+    let pid = plug["id"].as_str().unwrap_or("").to_string();
+    call(&r.second, "plugin.param_set", json!({"target": vox, "plugin": pid, "index": 5, "value": 50.0}));
+    r.settle();
+    let before = peak(&r.second, &c[0]);
+    r.d = depth(&r.second);
+    r.form("clip.process");
+    r.check("process the clip through Vox's chain", 1, None);
+    let after = peak(&r.second, &c[0]);
+    assert!(after < before * 0.75, "the printed clip is quieter: {before} -> {after}");
     call(&r.second, "sample.edit_range", json!({"clip": c[0], "op": "silence", "from": 40000, "to": 90000}));
     r.settle();
     r.d = depth(&r.second);
@@ -217,6 +236,28 @@ fn real_engine_audio_tools_w7() {
     r.set("clip.slice_to_instrument", "at", "beats");
     r.form("clip.slice_to_instrument");
     r.check("slice to an instrument", 1, None);
+    // Tempo detection written into the project from Keys' bounce (a note on every beat).
+    let kb = r.ev.join("keys-bounce.wav");
+    r.run(Command::SelectTrack(uid(&keys)));
+    r.set("bounce.in_place", "out", kb.to_str().unwrap());
+    r.form("bounce.in_place");
+    r.check("bounce Keys to a file", 0, None);
+    r.set("detect.apply", "path", kb.to_str().unwrap());
+    r.set("detect.apply", "key", "false");
+    r.form("detect.apply");
+    let applied = r.rt.state.status.clone();
+    let wrote = !applied.contains("refused");
+    r.check("apply the detected tempo", if wrote { 1 } else { 0 }, Some((WKey::Detect, "detect.get_state", json!({}))));
+    // A bus: the engine's own new bus (track.add_to_new_bus) is refused by freeze.bus ("only a bus can
+    // be frozen"): an engine gap (repro_gaps.py step 7). The UI sends it and says the engine's words.
+    let bus = call(&r.second, "track.add_to_new_bus", json!({"count": 1, "type": "instrument", "instrument": "tripleoscillator"}))["channel"].as_str().map(String::from).unwrap_or_default();
+    r.settle();
+    r.d = depth(&r.second);
+    r.set("freeze.bus", "channel", &bus);
+    r.form("freeze.bus");
+    r.check("freeze the engine's own new bus: refused (engine gap)", 0, None);
+    let bus_freeze = r.rt.state.status.clone();
+    assert!(bus_freeze.contains("only a bus can be frozen"), "{bus_freeze}");
     // Detection on the bounced file: a read, no step.
     r.set("detect.analyze", "path", bounce.to_str().unwrap());
     r.form("detect.analyze");
@@ -230,7 +271,7 @@ fn real_engine_audio_tools_w7() {
     r.check("split to stems without the model: refused", 0, None);
     assert!(r.rt.state.status.contains("Model file not found"), "{}", r.rt.state.status);
     let video = video_steps(&mut r);
-    r.write(json!({"detect": det, "video": video, "keys": keys}));
+    r.write(json!({"detect": det, "detect_apply": applied, "bus_freeze": bus_freeze, "video": video, "keys": keys}));
 }
 
 /// The video track with a real (tiny, generated) file: add, move, frames, the window, extract, remove.
@@ -260,4 +301,43 @@ fn video_steps(r: &mut Rig) -> Value {
     r.click(&format!("video-remove-{id}"));
     r.check("remove the video clip", 1, Some(vid()));
     json!({"file": file, "frames_written": pngs, "playback": "not proven: headless, no video window (serve mode refuses video.window_show)"})
+}
+
+#[test]
+fn real_engine_loop_recording_take_groups_w7() {
+    use crate::record_model::{Phase, RecordOp};
+    let Some(mut r) = start("real_engine_loop_recording_take_groups_w7", true) else { return };
+    tone_track(&mut r, "Tone", "tripleoscillator");
+    let (lp, _) = audio_track(&mut r, "Loop", &[]);
+    call(&r.second, "transport.loop_set", json!({"enabled": true, "start_ticks": 0, "end_ticks": 192}));
+    r.settle();
+    r.run(Command::ShowRecord);
+    r.run(Command::Record(RecordOp::Arm { track: uid(&lp), on: true }));
+    r.until("Loop armed", |r| r.rt.state.engine.recording().is_some_and(|v| v.armed_track(uid(&lp)).is_some()));
+    // Record about three passes of the looped bar through the loopback fixture, then stop.
+    r.run(Command::Rewind);
+    r.run(Command::Record(RecordOp::Record { at: 0 }));
+    r.until("recording", |r| r.rt.state.engine.recording().is_some_and(|v| v.recording()));
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(4500) {
+        r.frame();
+    }
+    r.run(Command::Record(RecordOp::Record { at: 0 }));
+    r.until("the pass landed", |r| r.rt.state.engine.recording().is_some_and(|v| v.phase == Phase::Idle && !v.takes.is_empty()));
+    r.settle();
+    r.d = depth(&r.second);
+    // The take lanes show the recorded take group; Use plays another pass.
+    r.run(Command::SelectTrack(uid(&lp)));
+    r.run(Command::Tools(TCmd::Show(Panel::Takes)));
+    r.until("the take group", |r| r.view(WKey::Comp(uid(&lp))).is_some_and(|v| v["take_groups"].as_array().is_some_and(|g| !g.is_empty())));
+    let g = r.view(WKey::Comp(uid(&lp))).unwrap()["take_groups"][0].clone();
+    let gid = g["group"].as_i64().unwrap();
+    let other = g["takes"].as_array().unwrap().iter().map(|t| t["lane"].as_i64().unwrap()).find(|l| Some(*l) != g["active_lane"].as_i64()).expect("another pass");
+    r.click(&format!("take-use-{gid}-{other}"));
+    r.check("use another pass of the loop recording", 1, Some((WKey::Comp(uid(&lp)), "comp.get_state", json!({"track": lp}))));
+    let now = call(&r.second, "comp.get_state", json!({"track": lp}))["take_groups"][0].clone();
+    assert_eq!((now["active_lane"].as_i64(), now["user_chosen"].as_bool()), (Some(other), Some(true)), "{now}");
+    r.undo();
+    r.check("undo the choice", -1, Some((WKey::Comp(uid(&lp)), "comp.get_state", json!({"track": lp}))));
+    r.write(json!({"take_group": g, "input": "Dummy device with LMMS_DUMMY_LOOPBACK=1 (test fixture): no real input was used"}));
 }

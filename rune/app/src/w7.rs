@@ -21,8 +21,8 @@ pub enum WKey {
     Comp(TrackId),
     /// `clip.get_state {clip}`: frames, rate, channels, the source window, the file.
     ClipState(ClipId),
-    /// `sample.peaks {clip, buckets, start_frame 0, end_frame}`: the whole source, min/max pairs.
-    Peaks(ClipId, u32, i64),
+    /// `sample.peaks {clip, buckets, start_frame, end_frame}`: the frames in view, min/max pairs.
+    Peaks(ClipId, u32, i64, i64),
     /// `warp.list {clip}`: markers, tempo mode, stretch mode.
     Warp(ClipId),
     /// `clip.transients {clip}`.
@@ -80,7 +80,7 @@ impl WKey {
         Ok(match self {
             WKey::Comp(t) => ("comp.get_state", json!({"track": track(*t)?})),
             WKey::ClipState(c) => ("clip.get_state", json!({"clip": clip(*c)?})),
-            WKey::Peaks(c, b, end) => ("sample.peaks", json!({"clip": clip(*c)?, "buckets": b, "encoding": "json", "channels": "mix", "start_frame": 0, "end_frame": end})),
+            WKey::Peaks(c, b, from, to) => ("sample.peaks", json!({"clip": clip(*c)?, "buckets": b, "encoding": "json", "channels": "mix", "start_frame": from, "end_frame": to})),
             WKey::Warp(c) => ("warp.list", json!({"clip": clip(*c)?})),
             WKey::Transients(c) => ("clip.transients", json!({"clip": clip(*c)?})),
             WKey::Spectro(c) => ("sample.spectrogram", json!({"clip": clip(*c)?, "rows": SPECTRO_ROWS, "bands": SPECTRO_BANDS})),
@@ -131,6 +131,8 @@ pub static W7_TOOLS: &[Tool] = &[
     t("midi.retro_capture_to_clip", "Capture MIDI into a Clip", "Capture", SelTrack, &[f("length", "Length (empty: all)", Ticks, "")], "Write the MIDI retrospective capture holds into a new clip on the selected instrument track. One undo step"),
     plain(t("record.sampler_capture", "Sampler Capture", "Capture", SelTrack, &[f("seconds", "Seconds (max 30)", Num, "2")], "Record the input straight into the selected track's AudioFileProcessor or SlicerT (bounded; Stop ends it early, Land keeps it)")),
     t("record.sampler_capture_land", "Land Sampler Take", "Capture", Project, &[f("file", "WAV file (empty: Recordings)", Text, "")], "Keep the finished sampler take as a WAV file (the engine journals it: one undo step, measured)"),
+    // ---- the sample editor's typed range ----
+    t("sample.edit_range", "Edit a Range (typed)", "Sample range", AudioClip, &[f("op", "Operation", Choice(Src::Schema), "gain"), f("from", "From frame (empty: the selection)", Int, ""), f("to", "To frame", Int, ""), f("gain_db", "Gain dB", Num, "-6")], "One range operation on source frames typed here, or on the selection drawn on the waveform when they are left empty. One undo step"),
     // ---- the Audio panel ----
     t("clip.time_scale", "Time Scale", "Clip audio", AudioClip, &[f("factor", "Factor 0.125..8", Num, "2")], "Scale the selected clip's content in time (2 = twice as long; pitch kept when its stretch mode keeps it)"),
     t("clip.speed", "Speed (Varispeed)", "Clip audio", AudioClip, &[f("from", "From %", Int, "100"), f("to", "To %", Int, ""), f("fade_in", "Tape start", Ticks, ""), f("fade_out", "Tape stop", Ticks, "")], "The clip's speed with the pitch going with it, ramped from one percentage to another"),

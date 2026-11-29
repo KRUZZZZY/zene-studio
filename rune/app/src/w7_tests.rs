@@ -145,6 +145,15 @@ fn take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step() {
     assert_eq!(q["tick"], e0);
     assert_eq!(q["to"], e0 + 48, "{q}");
     assert_eq!(r.rt.state.undo.last().map(|s| s.1), Some("Move Comp Edge"));
+    // Record > Next Take Here: the take at the play head cycles (comp.cycle at the play head's tick).
+    r.run(Command::Seek(10 * 10));
+    r.settle();
+    r.run(Command::W7(WCmd::TakeHere("next")));
+    r.settle();
+    let q = last_req(&r, "comp.cycle");
+    assert_eq!((q["tick"].as_i64(), q["direction"].as_str()), (Some(10), Some("next")), "{q}");
+    r.run(Command::Undo);
+    r.settle();
     // Audition: monitoring state, no undo step.
     let d = r.fe.undo_depth();
     r.click("take-audition-0", false);
@@ -177,7 +186,7 @@ fn the_sample_editor_selects_edits_and_warps_the_source() {
     assert_eq!(r.rt.state.w7_panel(), Some(Panel::Sample));
     wait(&mut r, "the clip's frames", |r| view(r, WKey::ClipState(a)).is_some_and(|v| v["frames"].as_i64().is_some()));
     let frames = view(&r, WKey::ClipState(a)).unwrap()["frames"].as_i64().unwrap();
-    wait(&mut r, "the peaks", |r| r.rt.state.engine.tools().is_some_and(|v| v.got.keys().any(|k| matches!(k, ToolKey::W7(WKey::Peaks(c, _, f)) if *c == a && *f == frames))));
+    wait(&mut r, "the peaks", |r| r.rt.state.engine.tools().is_some_and(|v| v.got.keys().any(|k| matches!(k, ToolKey::W7(WKey::Peaks(c, _, 0, f)) if *c == a && *f == frames))));
     let pk = r.fe.requests().into_iter().rfind(|q| q["cmd"] == "sample.peaks").unwrap()["args"].clone();
     assert_eq!((pk["start_frame"].as_i64(), pk["end_frame"].as_i64(), pk["encoding"].as_str()), (Some(0), Some(frames), Some("json")), "the whole source: {pk}");
     // Select a quarter of the source by dragging; nothing is sent for a selection.
@@ -187,6 +196,15 @@ fn the_sample_editor_selects_edits_and_warps_the_source() {
     let sel = r.rt.state.w7.sel.expect("a selection");
     assert!((sel.0 - frames / 4).abs() < frames / 50 && (sel.1 - frames / 2).abs() < frames / 50, "{sel:?} of {frames}");
     assert!(r.fe.requests()[n0..].iter().all(|q| q["cmd"] != "sample.edit_range"), "a selection sends no edit");
+    // Zoom to the selection: the engine is asked for those frames' peaks; Whole Source shows all again.
+    r.click("wave-zoom-in", false);
+    r.settle();
+    assert_eq!(r.rt.state.w7.view, Some(sel));
+    let pk = last_req(&r, "sample.peaks");
+    assert_eq!((pk["start_frame"].as_i64(), pk["end_frame"].as_i64()), (Some(sel.0), Some(sel.1)), "{pk}");
+    r.click("wave-zoom-fit", false);
+    r.settle();
+    assert_eq!(r.rt.state.w7.view, None);
     // Silence it: one sample.edit_range over exactly the selection, one undo step.
     let d = r.fe.undo_depth();
     r.click("wave-op-silence", false);
@@ -199,6 +217,13 @@ fn the_sample_editor_selects_edits_and_warps_the_source() {
     r.click("wave-op-delete", false);
     r.settle();
     wait(&mut r, "the shorter source", |r| view(r, WKey::ClipState(a)).is_some_and(|v| v["frames"].as_i64() == Some(frames - (sel.1 - sel.0))));
+    // The typed range form: frames typed, the operation from the engine's schema.
+    r.run(Command::Tools(TCmd::Set { tool: "sample.edit_range", field: "op", value: "reverse".into() }));
+    r.run(Command::Tools(TCmd::Set { tool: "sample.edit_range", field: "from", value: "100".into() }));
+    r.run(Command::Tools(TCmd::Set { tool: "sample.edit_range", field: "to", value: "2000".into() }));
+    r.run(Command::Tools(TCmd::Run("sample.edit_range")));
+    r.settle();
+    assert_eq!(last_req(&r, "sample.edit_range"), json!({"clip": format!("clip-{a}"), "op": "reverse", "from": 100, "to": 2000}));
     // Normalize the whole source; Undo takes it back.
     r.click("wave-whole-sample-normalize", false);
     r.settle();

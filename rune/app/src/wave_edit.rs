@@ -66,6 +66,18 @@ fn frames(s: &App, c: ClipId) -> i64 {
     got(s, WKey::ClipState(c)).and_then(|v| v["frames"].as_i64()).unwrap_or(0)
 }
 
+/// The source frames in view: the zoom, kept inside the source (`None` before the frames are known).
+pub fn span(s: &App, c: ClipId) -> Option<(i64, i64)> {
+    let n = frames(s, c);
+    if n <= 0 {
+        return None;
+    }
+    Some(match s.w7.view {
+        Some((a, b)) if b > a => (a.clamp(0, n - 1), b.clamp(1, n)),
+        _ => (0, n),
+    })
+}
+
 fn secs(fr: i64, rate: i64) -> String {
     format!("{:.3} s", fr as f64 / rate.max(1) as f64)
 }
@@ -81,11 +93,12 @@ pub fn side_text(s: &App) -> String {
     })
 }
 
-fn x_of(s: &App, fr: i64, total: i64) -> f32 {
-    (fr as f64 / total.max(1) as f64) as f32 * s.w7.wave_rect[2]
+/// x in the waveform of a source frame, and back, through the frames in view `(a, b)`.
+fn x_of(s: &App, fr: i64, v: (i64, i64)) -> f32 {
+    ((fr - v.0) as f64 / (v.1 - v.0).max(1) as f64) as f32 * s.w7.wave_rect[2]
 }
-fn frame_at(s: &App, x: f32, total: i64) -> i64 {
-    ((x / s.w7.wave_rect[2].max(1.0)).clamp(0.0, 1.0) as f64 * total as f64).round() as i64
+fn frame_at(s: &App, x: f32, v: (i64, i64)) -> i64 {
+    v.0 + ((x / s.w7.wave_rect[2].max(1.0)).clamp(0.0, 1.0) as f64 * (v.1 - v.0) as f64).round() as i64
 }
 
 /// Carry out an action of the editor on clip `cid` (engine id `ec`).
@@ -98,6 +111,17 @@ pub fn act(s: &mut App, cid: ClipId, ec: String, c: WCmd) {
     let (ask, label): (ToolAsk, &'static str) = match c {
         WCmd::SelectAll => {
             s.w7.sel = (total > 0).then_some((0, total));
+            return;
+        }
+        WCmd::Zoom(dir) => {
+            let (a, b) = span(s, cid).unwrap_or((0, total));
+            s.w7.view = match (dir, s.w7.sel) {
+                (0, _) => None,
+                (1, Some((x, y))) if y - x >= 64 && (x, y) != (a, b) => Some((x, y)),
+                (1, _) => Some((a + (b - a) / 4, b - (b - a) / 4)).filter(|(x, y)| y - x >= 64),
+                _ => Some(((a - (b - a) / 2).max(0), (b + (b - a) / 2).min(total))).filter(|v| *v != (0, total)),
+            }
+            .or(if dir == 1 { Some((a, b)) } else { None });
             return;
         }
         WCmd::RangeOp(op) => {
@@ -116,7 +140,10 @@ pub fn act(s: &mut App, cid: ClipId, ec: String, c: WCmd) {
             let title = WHOLE.iter().find(|o| o.0 == id).map_or("Edit Sample", |o| o.1);
             match id {
                 "mono" => (edit("sample.edit_range", json!({"clip": ec, "op": "mono", "from": 0, "to": total})), title),
-                "sample.fade:in" | "sample.fade:out" => (edit("sample.fade", json!({"clip": ec, "direction": if id.ends_with("in") { "in" } else { "out" }})), title),
+                "sample.fade:in" | "sample.fade:out" => {
+                    let dir = if id.ends_with("in") { "in" } else { "out" };
+                    (edit("sample.fade", json!({"clip": ec, "direction": dir})), title)
+                }
                 "sample.amplify" => (edit("sample.amplify", json!({"clip": ec, "gain_db": s.w7.gain_db})), title),
                 "sample.normalize" => (edit("sample.normalize", json!({"clip": ec, "target_db": 0})), title),
                 "sample.reverse" => (edit("sample.reverse", json!({"clip": ec})), title),
@@ -178,12 +205,12 @@ fn linear_offset(s: &App, c: ClipId, frame: i64) -> i64 {
 }
 
 fn peaks(s: &App, c: ClipId) -> Option<&Value> {
-    let fr = frames(s, c);
-    got(s, WKey::Peaks(c, buckets(s), fr))
+    let (a, b) = span(s, c)?;
+    got(s, WKey::Peaks(c, buckets(s), a, b))
 }
 
-fn wave_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, total: i64) {
-    let at = frame_at(s, d.x, total);
+fn wave_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, v: (i64, i64)) {
+    let at = frame_at(s, d.x, v);
     match d.phase {
         Phase::Down => {
             if d.clicks == 2 {
@@ -211,8 +238,8 @@ fn wave_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, total: i64) {
 
 fn flag_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, frame: i64, offset: i64) {
     let fpt = peaks(s, c).and_then(|p| p["frames_per_tick"].as_f64()).unwrap_or(393.75);
-    let total = frames(s, c).max(1);
-    let per_px = total as f64 / s.w7.wave_rect[2].max(1.0) as f64;
+    let (a, b) = span(s, c).unwrap_or((0, 1));
+    let per_px = (b - a) as f64 / s.w7.wave_rect[2].max(1.0) as f64;
     match d.phase {
         Phase::Down => s.w7.marker = Some((frame, offset)),
         Phase::Move => s.w7.marker = Some((frame, offset + (d.dx as f64 * per_px / fpt).round() as i64)),
@@ -228,6 +255,7 @@ fn flag_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, c: ClipId, frame: i64, offs
 
 fn wave(s: &App, t: &Theme, c: ClipId) -> El {
     let total = frames(s, c);
+    let v = span(s, c).unwrap_or((0, total.max(1)));
     let w = s.w7.wave_rect[2].max(64.0);
     let mut area = el().key("wave").w_full().h(WAVE_H).fill(t.bg).border(1.0, t.line).clip_rounded(3.0).cursor(Cursor::Crosshair)
         .role("group").label(format!("Waveform of the clip's source, {total} frames")).a11y_value(side_text(s))
@@ -250,33 +278,39 @@ fn wave(s: &App, t: &Theme, c: ClipId) -> El {
         }
         // What the clip plays: outside its window is shaded.
         if let (Some(a), Some(b)) = (p["window"]["source_in"].as_i64(), p["window"]["source_out"].as_i64()) {
-            let (xa, xb) = (x_of(s, a, total), x_of(s, b, total));
+            let (xa, xb) = (x_of(s, a, v).clamp(0.0, w), x_of(s, b, v).clamp(0.0, w));
             sh = sh.fill(vec![[0.0, 0.0], [xa, 0.0], [xa, WAVE_H], [0.0, WAVE_H]], t.bar.alpha(0.6)).fill(vec![[xb, 0.0], [w, 0.0], [w, WAVE_H], [xb, WAVE_H]], t.bar.alpha(0.6));
         }
     } else {
-        area = area.child(label(why(s, WKey::Peaks(c, buckets(s), total)), T_SMALL, t.text_dim).absolute(6.0, 6.0));
+        area = area.child(label(why(s, WKey::Peaks(c, buckets(s), v.0, v.1)), T_SMALL, t.text_dim).absolute(6.0, 6.0));
     }
     for tr in got(s, WKey::Transients(c)).and_then(|v| v["transients"].as_array()).into_iter().flatten() {
-        let x = x_of(s, tr["frame"].as_i64().unwrap_or(0), total);
+        let x = x_of(s, tr["frame"].as_i64().unwrap_or(0), v);
+        if !(0.0..=w).contains(&x) {
+            continue;
+        }
         sh = sh.line([x, WAVE_H - 8.0], [x, WAVE_H], 1.5, LineCap::Butt, t.solo);
     }
     area = area.child(canvas(sh).absolute(0.0, 0.0).size(w, WAVE_H).inert());
     if let Some((a, b)) = s.w7.sel {
-        let (xa, xb) = (x_of(s, a.min(b), total), x_of(s, a.max(b), total));
+        let (xa, xb) = (x_of(s, a.min(b), v).clamp(0.0, w), x_of(s, a.max(b), v).clamp(0.0, w));
         area = area.child(el().key("wave-sel").absolute(xa, 0.0).size((xb - xa).max(1.0), WAVE_H).fill(t.select.alpha(0.18)).border(1.0, t.select).inert());
     }
-    area = markers(s, t, c, total, area);
-    area.on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| wave_drag(s, d, tx, c, total))
+    area = markers(s, t, c, v, area);
+    area.on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| wave_drag(s, d, tx, c, v))
 }
 
-fn markers(s: &App, t: &Theme, c: ClipId, total: i64, mut area: El) -> El {
+fn markers(s: &App, t: &Theme, c: ClipId, v: (i64, i64), mut area: El) -> El {
     let start = got(s, WKey::ClipState(c)).and_then(|v| v["start_frame"].as_i64()).unwrap_or(0);
     let fpt = peaks(s, c).and_then(|p| p["frames_per_tick"].as_f64()).unwrap_or(393.75);
     for m in got(s, WKey::Warp(c)).and_then(|v| v["markers"].as_array()).into_iter().flatten() {
         let frame = m["source_frame"].as_i64().unwrap_or(0);
         let off0 = m["offset_ticks"].as_i64().unwrap_or(0);
         let off = match s.w7.marker { Some((f, o)) if f == frame => o, _ => off0 };
-        let (x, xl) = (x_of(s, frame, total), x_of(s, start + (off as f64 * fpt) as i64, total));
+        let (x, xl) = (x_of(s, frame, v), x_of(s, start + (off as f64 * fpt) as i64, v));
+        if !(0.0..=s.w7.wave_rect[2]).contains(&x) {
+            continue;
+        }
         area = area.child(el().absolute(x, 12.0).size(1.5, WAVE_H - 12.0).fill(t.select).inert());
         area = area.child(el().key(format!("warp-{frame}")).absolute((xl - 5.0).max(0.0), 0.0).size(10.0, 12.0).radius(2.0).fill(t.select).cursor(Cursor::ResizeColumn)
             .role("slider").focusable(true).label(format!("Warp marker: source frame {frame} lands at {} ticks into the clip", off)).a11y_value(format!("{off} ticks"))
@@ -343,6 +377,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tool_button(t, "wave-warp-stretch", "Next Stretch Mode", "How the rate change renders (the engine's modes)", WCmd::StretchNext))
         .child(tool_button(t, "wave-warp-tempo", "Tempo Mode", "Follow the project tempo, or lead with the clip's source tempo", WCmd::TempoMode))
         .child(tool_button(t, "wave-select-all", "Select All", "Select every source frame", WCmd::SelectAll))
+        .child(tool_button(t, "wave-zoom-in", "Zoom In", "Show the selection (else the middle half) across the waveform", WCmd::Zoom(1)))
+        .child(tool_button(t, "wave-zoom-out", "Zoom Out", "Show twice as many frames", WCmd::Zoom(-1)))
+        .child(tool_button(t, "wave-zoom-fit", "Whole Source", "Show every source frame", WCmd::Zoom(0)))
         .child(on_cmd(toggle(t, s.w7.spectro, t.accent).key("wave-spectro").h(22.0).label(format!("Spectrogram: {}", if s.w7.spectro { "on" } else { "off" })).child(label("Spectrogram", T_SMALL, if s.w7.spectro { t.on_accent } else { t.text_dim })), cmd(WCmd::Spectro)));
-    body.child(ops).child(whole).child(warp).child(wave(s, t, c)).child(label(side_text(s), T_SMALL, t.text_dim).key("wave-info").truncate())
+    let view = span(s, c).map_or(String::new(), |(a, b)| format!("Showing frames {a} to {b}"));
+    body.child(ops).child(whole).child(warp).child(wave(s, t, c)).child(label(format!("{} · {view}", side_text(s)), T_SMALL, t.text_dim).key("wave-info").truncate())
+        .child(crate::tool_form::groups(s, t, &["Sample range"]))
 }

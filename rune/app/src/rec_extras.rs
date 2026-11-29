@@ -125,6 +125,7 @@ pub fn act(s: &mut App, c: WCmd) {
             (edit("video.set_offset", json!({"clip": id, "offset": at}), vec![], vec![WKey::Video]), Some("Move Video Clip"))
         }
         WCmd::StemCancel(job) => (plain("stem.job_cancel", json!({"job_id": job}), vec![WKey::StemJobs]), None),
+        WCmd::StemDownload => (plain("stem.model_download", json!({}), vec![WKey::Stem, WKey::StemModel]), None),
         WCmd::StemTracks(job) => (edit("stem.tracks_create", json!({"job_id": job}), vec![Scope::Tracks, Scope::Mixer], vec![WKey::StemJobs]), Some("Stems to Tracks")),
         _ => return,
     };

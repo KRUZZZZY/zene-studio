@@ -240,6 +240,23 @@ fn lane_row(s: &App, t: &Theme, v: &Value, row_i: usize, l: &Value) -> El {
     row().gap(0.0).child(head).child(strip)
 }
 
+/// The passes of each loop recording (a recorded take group): which plays, and Use for the others.
+fn take_groups(t: &Theme, v: &Value) -> El {
+    let mut c = col().gap(3.0).key("take-groups");
+    for g in v["take_groups"].as_array().into_iter().flatten() {
+        let gid = g["group"].as_i64().unwrap_or(0);
+        let active = g["active_lane"].as_i64();
+        let mut r = row().gap(4.0).center_y().flex_wrap().child(label(format!("Loop recording {gid}: lane {} plays{}", active.map_or("?".into(), |a| (a + 1).to_string()), if g["user_chosen"] == true { " (chosen)" } else { "" }), T_SMALL, t.text_dim));
+        for tk in g["takes"].as_array().into_iter().flatten() {
+            let (lane, clip) = (tk["lane"].as_i64().unwrap_or(0), tk["clip"].as_str().unwrap_or("").to_string());
+            let on = active == Some(lane);
+            r = r.child(on_cmd(toggle(t, on, t.accent).key(format!("take-use-{gid}-{lane}")).h(20.0).label(format!("Loop recording {gid}: play the pass on lane {}{}", lane + 1, if on { " (playing)" } else { "" })).child(label(format!("Pass {}", lane + 1), T_SMALL, if on { t.on_accent } else { t.text_dim })), cmd(WCmd::UseTake { clip, lane })));
+        }
+        c = c.child(r);
+    }
+    c
+}
+
 fn strip_key(s: &mut App, ev: &rune::KeyEvent) -> bool {
     use rune::Key;
     let bar = ev.mods.shift;
@@ -288,6 +305,6 @@ pub fn view(s: &App, t: &Theme) -> El {
     for (i, l) in lanes_v.iter().enumerate() {
         area = area.child(lane_row(s, t, &v, i, l));
     }
-    body = body.child(col().grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(area));
+    body = body.child(col().grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(area).child(take_groups(t, &v)));
     body.child(label(cursor_text(s, &v, &rows), T_SMALL, t.text_dim).key("takes-cursor"))
 }

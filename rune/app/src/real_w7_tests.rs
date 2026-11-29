@@ -9,7 +9,7 @@
 //! edit, none for monitoring state, a refusal or a read). Evidence under
 //! `$ZENE_ENGINE_EVIDENCE/real-w7/<test>/` (`metrics.json`, the protocol logs, files written).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -319,6 +319,31 @@ fn real_engine_take_lanes_and_comping_w7() {
     r.check("split a three-pass take", 1, Some(comp(&t2)));
     let s2 = call(&r.second, "comp.get_state", json!({"track": t2}));
     assert_eq!(s2["lane_count"], 3, "{s2}");
+    // MIDI comping: two MIDI takes on an instrument track's lanes, a range comped from lane 1.
+    call(&r.second, "arrangement.modes", json!({"overlap": "free"}));
+    let k = call(&r.second, "track.add", json!({"type": "instrument", "name": "Keys", "instrument": "tripleoscillator"}))["track"].as_str().unwrap().to_string();
+    let m: Vec<String> = (0..2).map(|i| {
+        let c = call(&r.second, "clip.add", json!({"track": k, "position": 0, "length": 192}))["clip"].as_str().unwrap().to_string();
+        call(&r.second, "note.add_many", json!({"clip": c, "notes": [{"key": 60 + i * 7, "position": 0, "length": 96, "velocity": 100}]}));
+        c
+    }).collect();
+    r.until("the MIDI takes", |r| r.rt.state.project.clip(uid(&m[1])).is_some());
+    r.settle();
+    r.d = depth(&r.second);
+    r.run(Command::SelectTrack(uid(&k)));
+    r.click("takes-add");
+    r.click("takes-add");
+    r.check("two lanes on Keys", 2, Some(comp(&k)));
+    r.run(Command::SelectClip(uid(&m[1]), false));
+    r.click("take-assign-1");
+    r.run(Command::SelectTrack(uid(&k)));
+    r.w7(WCmd::Comp { lane: 1, begin: 0, end: 96 });
+    r.check("MIDI: put a take on lane 1 and comp it", 2, Some(comp(&k)));
+    let km = call(&r.second, "comp.get_state", json!({"track": k}));
+    assert_eq!(km["composite"]["resolved"][0]["clip"], m[1].as_str(), "the MIDI comp plays lane 1's take: {km}");
+    // The fixture for the reference snapshots (README): this session saved.
+    r.run(Command::SaveAsPath(r.ev.join("takes.mmpz").display().to_string()));
+    r.until("saved", |r| r.rt.state.engine.file_info().is_some_and(|f| f.file.is_some() && f.busy.is_none()));
     r.write(json!({"engine": call(&r.second, "control.ping", json!({}))["version"]}));
 }
 
@@ -337,10 +362,10 @@ fn real_engine_sample_editor_and_warp_w7() {
     let warp = |c: &str| (WKey::Warp(uid(c)), "warp.list", json!({"clip": c}));
     r.run(Command::SelectClip(a, false));
     r.w7(WCmd::OpenSample);
-    r.until("the source's peaks", |r| r.rt.state.engine.tools().is_some_and(|v| v.got.keys().any(|k| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _)) if *x == a))));
+    r.until("the source's peaks", |r| r.rt.state.engine.tools().is_some_and(|v| v.got.keys().any(|k| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _, _)) if *x == a))));
     r.check("open the sample editor", 0, Some(state(&c[0])));
     let frames = r.view(WKey::ClipState(a)).unwrap()["frames"].as_i64().unwrap();
-    let shown = r.rt.state.engine.tools().unwrap().got.iter().find(|(k, _)| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _)) if *x == a)).map(|(_, g)| g.value.clone()).unwrap();
+    let shown = r.rt.state.engine.tools().unwrap().got.iter().find(|(k, _)| matches!(k, ToolKey::W7(WKey::Peaks(x, _, _, _)) if *x == a)).map(|(_, g)| g.value.clone()).unwrap();
     let shown_max = shown["values"].as_array().unwrap().iter().filter_map(|x| x.as_f64()).fold(0.0, |m: f64, x| m.max(x.abs()));
     assert!((shown_max - 0.5).abs() < 0.01, "the drawn peaks are the engine's: {shown_max}");
     // Select the second quarter by dragging on the waveform.
@@ -436,5 +461,7 @@ fn real_engine_sample_editor_and_warp_w7() {
     assert!(call(&r.second, "warp.list", json!({"clip": c[1]}))["marker_count"].as_i64() > Some(0));
     r.click("wave-spectro");
     r.check("the spectrogram", 0, Some((WKey::Spectro(uid(&c[1])), "sample.spectrogram", json!({"clip": c[1], "rows": crate::w7::SPECTRO_ROWS, "bands": crate::w7::SPECTRO_BANDS}))));
+    r.run(Command::SaveProject);
+    r.until("saved", |r| r.rt.state.engine.file_info().is_some_and(|f| !f.modified && f.busy.is_none()));
     r.write(json!({"frames": frames, "selection": [s0, s1], "normalized_peak": norm, "split_files": files}));
 }

@@ -34,6 +34,8 @@ pub struct W7Ui {
     /// A warp marker dragged: (its source frame, the clip-relative offset now, engine ticks).
     pub marker: Option<(i64, i64)>,
     pub spectro: bool,
+    /// The source frames the waveform shows (`None`: all of them).
+    pub view: Option<(i64, i64)>,
     /// The range gain the sample editor applies (dB).
     pub gain_db: f64,
     /// The newest file retrospective capture wrote.
@@ -59,12 +61,16 @@ pub enum WCmd {
     SplitPasses,
     Rebuild,
     Consolidate,
+    /// Choose which pass of a recorded take group plays (`comp.take_select`).
+    UseTake { clip: String, lane: i64 },
     /// At the play head on the selected track (the Record menu's Next/Previous Take Here).
     TakeHere(&'static str),
     // the sample editor (`wave_edit.rs`)
     OpenSample,
     Select(Option<(i64, i64)>),
     SelectAll,
+    /// Zoom the waveform: 1 in (to the selection, else half), -1 out (twice), 0 the whole source.
+    Zoom(i32),
     RangeOp(&'static str),
     Gain(f64),
     Whole(&'static str),
@@ -97,6 +103,8 @@ pub enum WCmd {
     VideoHere(String),
     StemCancel(i64),
     StemTracks(i64),
+    /// Fetch the separation model the engine names (it refuses when offline; tests never press it).
+    StemDownload,
 }
 
 pub fn key(k: WKey) -> ToolKey {
@@ -170,8 +178,8 @@ impl App {
 
     pub fn run_w7(&mut self, c: WCmd) {
         match c {
-            WCmd::LaneRow(_) | WCmd::Cursor(_) | WCmd::Mark | WCmd::CompMarked | WCmd::CycleHere(_) | WCmd::Comp { .. } | WCmd::MoveEdge { .. } | WCmd::Audition(_) | WCmd::AddLane | WCmd::RemoveLane(_) | WCmd::Assign(_) | WCmd::PlayAll(_) | WCmd::SplitPasses | WCmd::Rebuild | WCmd::Consolidate | WCmd::TakeHere(_) => self.run_takes(c),
-            WCmd::OpenSample | WCmd::Select(_) | WCmd::SelectAll | WCmd::RangeOp(_) | WCmd::Gain(_) | WCmd::Whole(_) | WCmd::SplitStereo | WCmd::Spectro | WCmd::WarpAdd | WCmd::WarpMove { .. } | WCmd::WarpRemove(_) | WCmd::WarpQuantize | WCmd::StretchNext | WCmd::TempoMode => self.run_sample(c),
+            WCmd::LaneRow(_) | WCmd::Cursor(_) | WCmd::Mark | WCmd::CompMarked | WCmd::CycleHere(_) | WCmd::Comp { .. } | WCmd::MoveEdge { .. } | WCmd::Audition(_) | WCmd::AddLane | WCmd::RemoveLane(_) | WCmd::Assign(_) | WCmd::PlayAll(_) | WCmd::SplitPasses | WCmd::Rebuild | WCmd::Consolidate | WCmd::UseTake { .. } | WCmd::TakeHere(_) => self.run_takes(c),
+            WCmd::OpenSample | WCmd::Select(_) | WCmd::SelectAll | WCmd::Zoom(_) | WCmd::RangeOp(_) | WCmd::Gain(_) | WCmd::Whole(_) | WCmd::SplitStereo | WCmd::Spectro | WCmd::WarpAdd | WCmd::WarpMove { .. } | WCmd::WarpRemove(_) | WCmd::WarpQuantize | WCmd::StretchNext | WCmd::TempoMode => self.run_sample(c),
             _ => self.run_record_audio(c),
         }
     }
@@ -249,6 +257,10 @@ impl App {
                 let scopes = self.clip_scopes(cid);
                 self.w7_send(edit("comp.split_passes", json!({"clip": ec}), scopes, self.comp_keys()), Some("Split Passes into Takes"));
             }
+            WCmd::UseTake { clip, lane } => {
+                let scopes = self.takes_track().and_then(etrack).map(Scope::Clips).into_iter().collect();
+                self.w7_send(edit("comp.take_select", json!({"clip": clip, "lane": lane}), scopes, self.comp_keys()), Some("Use Take"));
+            }
             WCmd::Rebuild => {
                 let Some(t) = self.w7_need_track() else { return };
                 self.w7_send(edit("comp.rebuild", json!({"track": t}), vec![], self.comp_keys()), Some("Rebuild Comp"));
@@ -279,6 +291,7 @@ impl App {
                 Some(id) => {
                     self.w7.sample_clip = Some(id);
                     self.w7.sel = None;
+                    self.w7.view = None;
                     if self.w7_panel() != Some(Panel::Sample) {
                         self.show_w4(Panel::Sample);
                     }
@@ -349,6 +362,16 @@ pub fn complete(s: &App, tl: &Tool, e: &mut ToolEdit) -> Result<(), String> {
         "stem.job_start" => Some("source"),
         _ => None,
     };
+    if tl.cmd == "sample.edit_range" && (e.args.get("from").is_none() || e.args.get("to").is_none()) {
+        let (a, b) = s.w7.sel.ok_or("Edit a Range: type From and To, or select a range on the waveform")?;
+        e.args["from"] = json!(a);
+        e.args["to"] = json!(b);
+    }
+    if tl.cmd == "sample.edit_range" && e.args["op"] != "gain" {
+        if let Some(o) = e.args.as_object_mut() {
+            o.remove("gain_db");
+        }
+    }
     if let Some(a) = file_arg.filter(|a| e.args.get(*a).is_none()) {
         let path = s.sel_audio_clip().and_then(|c| got(s, WKey::ClipState(c))).and_then(|v| v["path"].as_str()).filter(|p| !p.is_empty());
         e.args[a] = json!(path.ok_or_else(|| format!("{}: type the audio file, or select an audio clip that plays a file", tl.title))?);
@@ -401,8 +424,8 @@ pub fn wants(s: &App) -> Vec<ToolKey> {
         Some(Panel::Sample) => {
             if let Some(c) = s.sample_clip() {
                 w.extend([WKey::ClipState(c), WKey::Warp(c), WKey::Transients(c)]);
-                if let Some(frames) = got(s, WKey::ClipState(c)).and_then(|v| v["frames"].as_i64()).filter(|f| *f > 0) {
-                    w.push(WKey::Peaks(c, crate::wave_edit::buckets(s), frames));
+                if let Some((a, b)) = crate::wave_edit::span(s, c) {
+                    w.push(WKey::Peaks(c, crate::wave_edit::buckets(s), a, b));
                 }
                 if s.w7.spectro {
                     w.push(WKey::Spectro(c));

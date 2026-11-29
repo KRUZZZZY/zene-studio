@@ -1199,6 +1199,93 @@ every lane is bound once and reaches its own action
 (`every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`; W1's Undo History moved from
 Ctrl+Shift+H, which W4's Harmony panel uses, to Ctrl+Shift+U).
 
+## Recording, takes and audio editing (wave 2, W7)
+
+Four dock tabs and the **Record** menu (`app/src/w7.rs` the views and forms, `w7_ui.rs` the state, commands,
+targets and script lines, `takes_view.rs`, `wave_edit.rs`, `rec_extras.rs`, `audio_view.rs` the panels; fake
+engine `link/src/fake/w7.rs` and `w7_rec.rs`; tests `app/src/w7_tests.rs` (4 against the fake engine),
+`app/src/real_w7_tests.rs` and `real_w7b_tests.rs` (5 real-engine tests)). Everything goes through the W4 tools
+link (`ToolKey::W7`, read once and again on its groups' events, an undo/redo or an own edit; captures and the
+input level polled only while shown) and the W4 forms (`tool_table`, one table more): a journalled command is one
+engine undo step and one UI step, a refusal keeps the engine's words and leaves no step.
+
+- **Takes** (Record > Take Lanes, Ctrl+Shift+G), drawn: the selected track's take lanes (`comp.get_state`), each a
+  row with its takes where they sit and, bright, the part of the composite it supplies; above them the comp strip,
+  segments coloured by lane, a handle on every boundary. Drag along a lane comps that range from it (`comp.select`,
+  once at the release, on the grid; Alt bypasses it), double-click cycles the take there (`comp.cycle`), drag a
+  handle moves the cut (`comp.move_edge`); keys on the focused strip: Up/Down lane, Left/Right a beat (Shift a bar),
+  M marks, Enter comps, N/P cycle. Per lane: audition (`comp.audition`: monitoring state, no undo step), Put (the
+  selected clip onto the lane, `comp.assign`), remove. Add lane, play all takes, split passes (a loop-recorded
+  clip into one lane per pass), rebuild, consolidate the comp (`clip.consolidate` over the composite's span, as the
+  Qt panel sends it: refused while takes cross that span, in the engine's words), and each loop recording's take
+  group with Use per pass (`comp.take_select`). Record > Next/Previous Take Here cycles at the play head.
+- **Sample** (Record > Sample Editor, Ctrl+Shift+E; Clip > Open in Sample Editor), drawn: the selected audio
+  clip's source from `sample.peaks` (JSON, the frames in view, buckets for the width), its window shaded, its
+  transients (`clip.transients`) as ticks, its warp markers (`warp.list`) as a line at the pinned frame with a flag
+  where it lands; or its spectrogram (`sample.spectrogram`). Drag selects source frames (nothing sent); zoom to
+  the selection, out, whole source. Range: gain (stepped dB), silence, delete, reverse, fade in/out, crop
+  (`sample.edit_range`), also typed in frames with the operation from the engine's schema; whole source:
+  normalize, amplify, fades, reverse, to mono, crop to the window, make unique (`sample.*`); Split Stereo writes
+  two mono WAVs beside the project. Warp: double-click pins a frame where it plays (`warp.add`), drag a flag
+  (`warp.move`), Delete on a focused flag (`warp.remove`), quantise to the grid (`warp.quantize`), the next
+  stretch mode (the engine's enumeration, `warp.stretch`), follow/source tempo (`warp.set`).
+- **Rec Options** (Record > Record Options; the Record menu's "..." items open its forms): count-in, pre-roll and
+  record mode (`transport.record_options`), the metronome's sound, level, accent and record-only
+  (`transport.metronome_options`), punch in/out here, punch = loop, clear, punch region typed
+  (`transport.punch_*`), record source (`record.route_source`), arm all audio / disarm all
+  (`track.set_arm_many`, `record.disarm_all`), MIDI arm per instrument track and the capture state
+  (`track.set_midi_arm`, `record.midi_capture_*`), retrospective audio capture (arm, what it holds, write the take
+  beside the project, put it on the selected audio track) and MIDI capture (arm, into a clip on the selected
+  track), the input level (`meter.input`), arm with a chosen input channel (`track.set_arm {input_channel}`), the
+  track's latency offset (`pdc.set_offset`) beside the delay compensation total, sampler capture into an
+  AudioFileProcessor/SlicerT (start, stop, land), and Restore for an interrupted capture
+  (`record.recovery_restore`).
+- **Audio**: the selected track's frozen state (`track.list`), freeze track / region / bus, unfreeze, freeze all
+  as one task, bounce to a file and bounce in place (`freeze.*`, `bounce.*`); clip time scale, varispeed, remove
+  silence, audio to MIDI, slice to an instrument, print through a chain (`clip.*`); tempo and key detection
+  (`detect.*`, the selected clip's file when none is typed); stems: the engine's own words on the model (not
+  present, offline), the download offered only when the engine allows it, jobs with progress, Cancel and To tracks
+  (`stem.*`); the video track's clips with Move here and Remove, add/attach/detach, extract the sound, render
+  frames (`video.*`).
+- Script lines: `view.takes|sample|audio|capture`, `takes.comp LANE BEGIN END`, `takes.edge TICK TO`,
+  `takes.audition LANE|-`, `takes.add`, `sample.open`, `sample.select FROM TO`, `sample.op OP`, `sample.whole CMD`,
+  `sample.spectro`; the forms through `tools.set`/`tools.run`.
+
+**What is and is not proven.** Every test runs the engine on the Dummy device: no sound. Where an input is
+needed (retrospective and sampler capture, a loop recording's passes, a route's input channel) the engine runs with
+its loopback TEST FIXTURE (`LMMS_DUMMY_LOOPBACK=1`): regression evidence, not proof that a microphone or line input
+records. No MIDI was played (no hardware): MIDI arming and MIDI capture are exercised to the engine's state and its
+empty-window refusal. No stem model is on this machine and none is downloaded (the sandbox is offline): a real
+separation was not run; jobs, Cancel and To tracks are tested against the fake engine only. Headless there is no
+video playback, and serve mode refuses the video window (`video.window_show` answers `requires`).
+
+Measured on the real engine (`0.4.0-alpha.8823`, Dummy device, debug build; evidence
+`$ZENE_ENGINE_EVIDENCE/real-w7/<test>/metrics.json`): every step through the UI's own controls, then the engine
+read afresh on a second connection: the view equal to the engine's answer (comp state, clip state, warp map,
+transients, spectrogram, options, punch, captures, frozen state, video) and the undo depth moved by exactly one per
+edit, none for audition, arming, captures and refusals. Levels from the engine's peaks: a -6 dB range gain halved the
+selected frames only (0.25 inside, 0.5 outside), silence 0, normalize 1.0 (0 dBFS), each undone; delete shrank the
+source by the selection; a clip printed through an Amplifier at Volume 50% came back quieter; a detected tempo
+from a bounce was written into the project (one step). A loop recording through the
+fixture made a take group whose other pass Use selected (one step, undone). Retrospective capture held about 3 s
+and wrote a 24-bit WAV beside the saved project, placed on Vox as one step.
+
+Engine behaviour found here (reproductions `~/.cache/zene-tmp/rune-w7/repro_gaps.py`, output `gaps.out`, on
+the engine rebuilt 2026-11-29 05:21): `transport.metronome_options` (described as preferences) and
+`record.sampler_capture_land` each make a project undo step (Rune names them as steps); `transport.punch_here {edge:
+out}` at or before the punch start clears the region instead of refusing; `freeze.bus` refuses even the engine's own
+new bus (`track.add_to_new_bus`: "only a bus can be frozen"; `mixer.get_state` reports `is_bus: false` for every
+channel), so bus freezing cannot be shown working; `video.window_show` needs the engine's window; the store ignores
+`video.*` events (another client's `video.extract_audio` track appears at the next resync). By design, not gaps:
+`warp.stretch` is refused on an unwarped clip that follows the project tempo (nothing to stretch), and
+`clip.consolidate` is refused while takes cross the span asked for.
+
+Not built here: the sample track window, a drawn video lane in the arranger (the clips are a list in the Audio
+panel), a real stem separation run, typed range units other than frames, a waveform zoom by wheel or pinch, and
+take lanes drawn inside the arrangement's own lanes (they are a dock panel). See the inventory.
+
+**Terra human-use review (W7): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04

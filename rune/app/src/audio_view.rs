@@ -63,7 +63,12 @@ fn stems(s: &App, t: &Theme, mut c: El) -> El {
             c = c.child(label(format!("Not ready: {}", v["error"].as_str().unwrap_or("the engine gives no reason")), T_SMALL, t.mute).wrap().key("stem-state"));
             if let Some(m) = got(s, WKey::StemModel) {
                 let spec = &m["spec"];
-                c = c.child(label(format!("The model {} ({:.0} MB, {} licence, {}) is not in {}. {}", spec["name"].as_str().unwrap_or("?"), spec["size_bytes"].as_f64().unwrap_or(0.0) / 1e6, spec["license"].as_str().unwrap_or("?"), spec["model_card_url"].as_str().unwrap_or(""), m["dir"].as_str().unwrap_or("?"), m["download_reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("")), T_SMALL, t.text_faint).wrap().key("stem-model"));
+                let mb = spec["size_bytes"].as_f64().unwrap_or(0.0) / 1e6;
+                c = c.child(label(format!("The model {} ({mb:.0} MB, {} licence, {}) is not in {}. {}", spec["name"].as_str().unwrap_or("?"), spec["license"].as_str().unwrap_or("?"), spec["model_card_url"].as_str().unwrap_or(""), m["dir"].as_str().unwrap_or("?"), m["download_reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("")), T_SMALL, t.text_faint).wrap().key("stem-model"));
+                // As the Qt app's question: the download is offered only when the engine allows it.
+                if m["download_allowed"] == true {
+                    c = c.child(small(t, "stem-download".into(), &format!("Download the model ({mb:.0} MB)"), format!("Download the stem separation model ({mb:.0} MB, {} licence) into {}", spec["license"].as_str().unwrap_or("?"), m["dir"].as_str().unwrap_or("?")), WCmd::StemDownload));
+                }
             }
         }
         None => c = c.child(label(why(s, WKey::Stem), T_SMALL, t.text_faint)),

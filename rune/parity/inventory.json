@@ -5,23 +5,23 @@
  "policy": "Each row is exactly one of: equivalent (verifiable evidence), deferred (not owner-accepted: owner_accepted is false on every deferred row; only the owner can accept a deferral), or blocked (with the blocking engine gap or missing piece). A command is equivalent when the Rune UI sends it in a tested workflow (send site and tests as evidence); that is parity of the command's use, not of every Qt option around it. A Qt workflow or advertised feature is equivalent only when its whole described scope is covered; partly built ones are deferred and say what exists. Rows marked basis absent-in-both are claims of absence in the Qt app that Rune matches; engine-level rows are served by the same engine. Real-engine tests print DID NOT RUN without ZENE_ENGINE_BIN; they ran locally on Linux only. Terra human-use review was NOT run for any row. The generic command form (W1) reaches every command of the surface (a form generated from the command's schema, checked before sending; the real-engine walk generates a form for every command): each command row carries generic_form: true. That is evidence the command is usable from Rune; it makes the row equivalent only where the Qt app itself offers nothing more (basis socket-only: no Qt GUI source names the command and no Qt workflow row lists its group, recomputed by the checker); every other row stays deferred, saying the command is reachable through the form, until a dedicated Rune UI matches the Qt app's. Qt workflow rows are judged on their own scope, never by the generic form alone.",
  "summary": {
   "group": {
-   "equivalent": 12,
-   "deferred": 66,
+   "equivalent": 18,
+   "deferred": 60,
    "blocked": 0
   },
   "command": {
-   "equivalent": 333,
-   "deferred": 608,
+   "equivalent": 417,
+   "deferred": 524,
    "blocked": 7
   },
   "qt_workflow": {
-   "equivalent": 37,
-   "deferred": 120,
-   "blocked": 5
+   "equivalent": 45,
+   "deferred": 109,
+   "blocked": 8
   },
   "advertised": {
-   "equivalent": 25,
-   "deferred": 30,
+   "equivalent": 27,
+   "deferred": 28,
    "blocked": 5
   },
   "platform": {
@@ -90,16 +90,15 @@
   {
    "kind": "group",
    "id": "bounce",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 1,
-    "deferred": 1,
+    "equivalent": 2,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group bounce"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -161,8 +160,8 @@
    "id": "clip",
    "status": "deferred",
    "counts": {
-    "equivalent": 32,
-    "deferred": 19,
+    "equivalent": 38,
+    "deferred": 13,
     "blocked": 0
    },
    "evidence": [
@@ -203,8 +202,8 @@
    "id": "comp",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 14,
+    "equivalent": 12,
+    "deferred": 2,
     "blocked": 0
    },
    "evidence": [
@@ -271,16 +270,15 @@
   {
    "kind": "group",
    "id": "detect",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 3,
+    "equivalent": 3,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group detect"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -353,16 +351,15 @@
   {
    "kind": "group",
    "id": "freeze",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 6,
+    "equivalent": 6,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group freeze"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -478,8 +475,8 @@
    "id": "meter",
    "status": "deferred",
    "counts": {
-    "equivalent": 1,
-    "deferred": 7,
+    "equivalent": 2,
+    "deferred": 6,
     "blocked": 0
    },
    "evidence": [
@@ -492,8 +489,8 @@
    "id": "midi",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 8,
+    "equivalent": 3,
+    "deferred": 5,
     "blocked": 1
    },
    "evidence": [
@@ -701,8 +698,8 @@
    "id": "record",
    "status": "deferred",
    "counts": {
-    "equivalent": 7,
-    "deferred": 17,
+    "equivalent": 19,
+    "deferred": 5,
     "blocked": 0
    },
    "evidence": [
@@ -811,8 +808,8 @@
    "id": "sample",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
-    "deferred": 11,
+    "equivalent": 10,
+    "deferred": 3,
     "blocked": 0
    },
    "evidence": [
@@ -920,16 +917,15 @@
   {
    "kind": "group",
    "id": "stem",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 8,
+    "equivalent": 8,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group stem"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -992,8 +988,8 @@
    "id": "track",
    "status": "deferred",
    "counts": {
-    "equivalent": 20,
-    "deferred": 36,
+    "equivalent": 22,
+    "deferred": 34,
     "blocked": 0
    },
    "evidence": [
@@ -1006,8 +1002,8 @@
    "id": "transport",
    "status": "deferred",
    "counts": {
-    "equivalent": 16,
-    "deferred": 12,
+    "equivalent": 22,
+    "deferred": 6,
     "blocked": 0
    },
    "evidence": [
@@ -1045,16 +1041,15 @@
   {
    "kind": "group",
    "id": "video",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 9,
+    "equivalent": 9,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group video"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -1073,16 +1068,15 @@
   {
    "kind": "group",
    "id": "warp",
-   "status": "deferred",
+   "status": "equivalent",
    "counts": {
-    "equivalent": 0,
-    "deferred": 7,
+    "equivalent": 7,
+    "deferred": 0,
     "blocked": 0
    },
    "evidence": [
     "command rows of group warp"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "group",
@@ -1808,10 +1802,13 @@
    "id": "bounce.in_place",
    "group": "bounce",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:148",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -1819,16 +1816,14 @@
    "id": "bounce.land",
    "group": "bounce",
    "requires": [],
-   "rune_use": "none",
+   "rune_use": "sends",
    "status": "equivalent",
-   "generic_form": true,
-   "basis": "socket-only",
    "evidence": [
-    "test:real_engine_every_command_has_a_form_and_safe_reads_answer",
-    "test:a_mutating_command_from_the_form_joins_the_history_and_the_store",
-    "test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown",
-    "rune/app/src/surface_ui.rs:161"
-   ]
+    "rune/app/src/w7.rs:149",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
+   "generic_form": true
   },
   {
    "kind": "command",
@@ -2339,7 +2334,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:161",
+    "rune/app/src/tool_table.rs:171",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2354,7 +2349,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/harmony.rs:64",
-    "rune/app/src/tool_table.rs:162",
+    "rune/app/src/tool_table.rs:172",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2368,7 +2363,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:163",
+    "rune/app/src/tool_table.rs:173",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2382,7 +2377,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:166",
+    "rune/app/src/tool_table.rs:176",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2410,7 +2405,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:164",
+    "rune/app/src/tool_table.rs:174",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2439,7 +2434,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/harmony.rs:54",
-    "rune/app/src/tool_table.rs:160",
+    "rune/app/src/tool_table.rs:170",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2453,7 +2448,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:159",
+    "rune/app/src/tool_table.rs:169",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2467,7 +2462,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:165",
+    "rune/app/src/tool_table.rs:175",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -2487,7 +2482,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2496,10 +2493,19 @@
    "id": "clip.audio_to_midi",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:140",
+    "rune/app/src/w7_ui.rs:390",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -2511,12 +2517,14 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:389",
-    "rune/app/src/zene_record.rs:509",
+    "rune/app/src/w7_ui.rs:272",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2544,7 +2552,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2556,12 +2566,14 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:151",
+    "rune/app/src/tool_table.rs:161",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2589,7 +2601,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2607,7 +2621,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2624,7 +2640,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2680,13 +2698,15 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w7.rs:82",
     "rune/app/src/zene_arrange.rs:212",
-    "rune/app/src/zene_record.rs:351",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2698,12 +2718,15 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/rec_extras.rs:114",
     "rune/link/src/store/change.rs:166",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2720,7 +2743,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2737,7 +2762,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2776,7 +2803,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2805,7 +2834,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2823,7 +2854,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2843,10 +2876,18 @@
    "id": "clip.process",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:142",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -2862,7 +2903,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2871,10 +2914,18 @@
    "id": "clip.remove_silence",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:139",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -2891,7 +2942,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2908,7 +2961,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2926,7 +2981,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2955,7 +3012,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2972,7 +3031,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -2989,7 +3050,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3007,7 +3070,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3024,7 +3089,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3042,7 +3109,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3059,7 +3128,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3077,7 +3148,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3105,7 +3178,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3114,10 +3189,19 @@
    "id": "clip.slice_to_instrument",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:141",
+    "rune/app/src/w7_ui.rs:390",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -3133,7 +3217,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3153,10 +3239,18 @@
    "id": "clip.speed",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:138",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -3172,7 +3266,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3190,7 +3286,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3203,11 +3301,14 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:383",
+    "rune/app/src/w7.rs:137",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3216,10 +3317,18 @@
    "id": "clip.transients",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:85",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -3236,7 +3345,9 @@
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
     "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-    "test:real_engine_note_tools_properties_scale_and_steps"
+    "test:real_engine_note_tools_properties_scale_and_steps",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
    ],
    "generic_form": true
   },
@@ -3377,10 +3488,13 @@
    "id": "comp.assign",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:246",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3388,10 +3502,14 @@
    "id": "comp.audition",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/takes_view.rs:207",
+    "rune/app/src/w7_ui.rs:228",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3399,10 +3517,14 @@
    "id": "comp.cycle",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:214",
+    "rune/app/src/w7_ui.rs:219",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3410,10 +3532,13 @@
    "id": "comp.get_state",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:81",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3421,10 +3546,13 @@
    "id": "comp.lane_add",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:234",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3443,10 +3571,13 @@
    "id": "comp.lane_remove",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:238",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3454,10 +3585,13 @@
    "id": "comp.move_edge",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:223",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3465,10 +3599,13 @@
    "id": "comp.play_all_takes",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:250",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3476,10 +3613,13 @@
    "id": "comp.rebuild",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:266",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3487,10 +3627,13 @@
    "id": "comp.select",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:209",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3509,10 +3652,13 @@
    "id": "comp.split_passes",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:258",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3520,10 +3666,13 @@
    "id": "comp.take_select",
    "group": "comp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7_ui.rs:262",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+   ],
    "generic_form": true
   },
   {
@@ -3962,10 +4111,13 @@
    "id": "detect.analyze",
    "group": "detect",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:150",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -3973,10 +4125,13 @@
    "id": "detect.apply",
    "group": "detect",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:151",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -3984,10 +4139,13 @@
    "id": "detect.get_state",
    "group": "detect",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:101",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4258,10 +4416,13 @@
    "id": "freeze.bus",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:146",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4269,10 +4430,13 @@
    "id": "freeze.region",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:144",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4280,10 +4444,13 @@
    "id": "freeze.track",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:143",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4291,10 +4458,13 @@
    "id": "freeze.tracks",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:120",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4302,10 +4472,13 @@
    "id": "freeze.unfreeze",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:145",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4313,10 +4486,13 @@
    "id": "freeze.unfreeze_bus",
    "group": "freeze",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:147",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4327,7 +4503,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:124",
+    "rune/app/src/tool_table.rs:134",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent"
    ],
@@ -4341,7 +4517,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:125",
+    "rune/app/src/tool_table.rs:135",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent"
    ],
@@ -4369,7 +4545,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:122",
+    "rune/app/src/tool_table.rs:132",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent"
    ],
@@ -4507,7 +4683,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:154",
+    "rune/app/src/tool_table.rs:164",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -4521,7 +4697,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:153",
+    "rune/app/src/tool_table.rs:163",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -4891,10 +5067,14 @@
    "id": "meter.input",
    "group": "meter",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:94",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -4907,7 +5087,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:313",
     "rune/app/src/zene_record.rs:319",
-    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take"
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -5024,10 +5206,14 @@
    "id": "midi.retro_capture_arm",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:98",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -5035,10 +5221,14 @@
    "id": "midi.retro_capture_status",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:92",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -5046,10 +5236,14 @@
    "id": "midi.retro_capture_to_clip",
    "group": "midi",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:131",
+    "test:modulators_controllers_latency_scan_cache_and_racks",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -5875,7 +6069,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:169",
+    "rune/app/src/tool_table.rs:179",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -5889,7 +6083,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:168",
+    "rune/app/src/tool_table.rs:178",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -5903,7 +6097,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:172",
+    "rune/app/src/tool_table.rs:182",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -5917,7 +6111,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:171",
+    "rune/app/src/tool_table.rs:181",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -5931,7 +6125,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:170",
+    "rune/app/src/tool_table.rs:180",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -5997,7 +6191,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:139",
+    "rune/app/src/tool_table.rs:149",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6034,7 +6228,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:135",
+    "rune/app/src/tool_table.rs:145",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6065,7 +6259,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:150",
+    "rune/app/src/tool_table.rs:160",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6095,7 +6289,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:149",
+    "rune/app/src/tool_table.rs:159",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6132,7 +6326,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:138",
+    "rune/app/src/tool_table.rs:148",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6147,7 +6341,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:120",
+    "rune/app/src/tool_table.rs:130",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6162,7 +6356,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:141",
+    "rune/app/src/tool_table.rs:151",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6177,7 +6371,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:142",
+    "rune/app/src/tool_table.rs:152",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6192,7 +6386,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:143",
+    "rune/app/src/tool_table.rs:153",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6207,7 +6401,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:118",
+    "rune/app/src/tool_table.rs:128",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6238,8 +6432,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:147",
-    "rune/app/src/tools_ui.rs:252",
+    "rune/app/src/tool_table.rs:157",
+    "rune/app/src/tools_ui.rs:259",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6302,7 +6496,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:148",
+    "rune/app/src/tool_table.rs:158",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6350,7 +6544,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:128",
+    "rune/app/src/tool_table.rs:138",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6365,7 +6559,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:137",
+    "rune/app/src/tool_table.rs:147",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6443,7 +6637,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:136",
+    "rune/app/src/tool_table.rs:146",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6469,7 +6663,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:123",
+    "rune/app/src/tool_table.rs:133",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6484,7 +6678,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:126",
+    "rune/app/src/tool_table.rs:136",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6499,7 +6693,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:127",
+    "rune/app/src/tool_table.rs:137",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6514,7 +6708,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_tools.rs:285",
+    "rune/app/src/zene_tools.rs:286",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6529,8 +6723,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:133",
-    "rune/app/src/tools_ui.rs:343",
+    "rune/app/src/tool_table.rs:143",
+    "rune/app/src/tools_ui.rs:352",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6545,7 +6739,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:140",
+    "rune/app/src/tool_table.rs:150",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6560,7 +6754,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:145",
+    "rune/app/src/tool_table.rs:155",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6627,7 +6821,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:152",
+    "rune/app/src/tool_table.rs:162",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6658,7 +6852,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:132",
+    "rune/app/src/tool_table.rs:142",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6673,7 +6867,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:116",
+    "rune/app/src/tool_table.rs:126",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6688,8 +6882,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:117",
-    "rune/app/src/tools_ui.rs:396",
+    "rune/app/src/tool_table.rs:127",
+    "rune/app/src/tools_ui.rs:405",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6704,7 +6898,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:144",
+    "rune/app/src/tool_table.rs:154",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6719,7 +6913,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:131",
+    "rune/app/src/tool_table.rs:141",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6734,7 +6928,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:130",
+    "rune/app/src/tool_table.rs:140",
     "test:real_engine_piano_roll_note_editing",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:a_note_tool_runs_once_on_the_selection_as_one_undo_step"
@@ -6886,6 +7080,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/desk_edit.rs:52",
+    "rune/app/src/w7.rs:129",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:modulators_controllers_latency_scan_cache_and_racks"
    ],
@@ -8507,10 +8702,15 @@
    "id": "record.disarm_all",
    "group": "record",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:89",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8535,7 +8735,9 @@
     "rune/app/src/zene_record.rs:290",
     "rune/app/src/zene_record.rs:323",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8549,7 +8751,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:289",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8563,7 +8767,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:420",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8605,10 +8811,15 @@
    "id": "record.midi_capture_commit",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:96",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8616,10 +8827,15 @@
    "id": "record.midi_capture_status",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:90",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8632,7 +8848,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:428",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8646,7 +8864,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:292",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8660,7 +8880,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:424",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8669,10 +8891,15 @@
    "id": "record.recovery_restore",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:117",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8685,7 +8912,9 @@
    "evidence": [
     "rune/app/src/zene_record.rs:326",
     "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -8694,10 +8923,15 @@
    "id": "record.retro_capture_arm",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:97",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8705,10 +8939,15 @@
    "id": "record.retro_capture_status",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:91",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8716,10 +8955,16 @@
    "id": "record.retro_capture_to_take",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:106",
+    "rune/app/src/w7.rs:130",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8727,10 +8972,15 @@
    "id": "record.route_source",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:127",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8738,10 +8988,15 @@
    "id": "record.sampler_capture",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:132",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8749,10 +9004,15 @@
    "id": "record.sampler_capture_land",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:133",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8760,10 +9020,15 @@
    "id": "record.sampler_capture_status",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:93",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -8771,10 +9036,15 @@
    "id": "record.sampler_capture_stop",
    "group": "record",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:116",
+    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -9183,10 +9453,16 @@
    "id": "sample.amplify",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:45",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9194,10 +9470,16 @@
    "id": "sample.crop",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:50",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9205,10 +9487,17 @@
    "id": "sample.edit_range",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:135",
+    "rune/app/src/w7_ui.rs:365",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9216,10 +9505,16 @@
    "id": "sample.fade",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:145",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9238,10 +9533,17 @@
    "id": "sample.make_unique",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:51",
+    "rune/app/src/wave_edit.rs:151",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9249,10 +9551,16 @@
    "id": "sample.normalize",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:44",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9263,11 +9571,13 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w7.rs:83",
     "rune/app/src/zene_library.rs:231",
-    "rune/app/src/zene_record.rs:803",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
-    "test:links_formants_record_into_clip_and_range_fade"
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
    "generic_form": true
   },
@@ -9302,10 +9612,12 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/arrange_model.rs:395",
-    "rune/app/src/zene_arrange.rs:134",
+    "rune/app/src/wave_edit.rs:48",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
-    "test:links_formants_record_into_clip_and_range_fade"
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
    ],
    "generic_form": true
   },
@@ -9314,10 +9626,16 @@
    "id": "sample.spectrogram",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:86",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9325,10 +9643,16 @@
    "id": "sample.split_stereo",
    "group": "sample",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:161",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:real_engine_arrangement_complete_w2",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -9362,7 +9686,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/harmony.rs:43",
-    "rune/app/src/tool_table.rs:158",
+    "rune/app/src/tool_table.rs:168",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -9416,7 +9740,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:157",
+    "rune/app/src/tool_table.rs:167",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -9430,7 +9754,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:156",
+    "rune/app/src/tool_table.rs:166",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -9444,7 +9768,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:119",
+    "rune/app/src/tool_table.rs:129",
     "test:real_engine_note_tools_properties_scale_and_steps",
     "test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show"
    ],
@@ -9625,7 +9949,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:183",
+    "rune/app/src/tool_table.rs:193",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9639,7 +9963,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:184",
+    "rune/app/src/tool_table.rs:194",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9665,7 +9989,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/launcher.rs:89",
-    "rune/app/src/tools_ui.rs:400",
+    "rune/app/src/tools_ui.rs:409",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9734,7 +10058,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:182",
+    "rune/app/src/tool_table.rs:192",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9748,7 +10072,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:178",
+    "rune/app/src/tool_table.rs:188",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9773,7 +10097,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:176",
+    "rune/app/src/tool_table.rs:186",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9860,7 +10184,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/launcher.rs:107",
-    "rune/app/src/tools_ui.rs:401",
+    "rune/app/src/tools_ui.rs:410",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9902,7 +10226,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:177",
+    "rune/app/src/tool_table.rs:187",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9974,7 +10298,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:180",
+    "rune/app/src/tool_table.rs:190",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -9999,7 +10323,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:181",
+    "rune/app/src/tool_table.rs:191",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -10013,7 +10337,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:179",
+    "rune/app/src/tool_table.rs:189",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -10027,7 +10351,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:175",
+    "rune/app/src/tool_table.rs:185",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -10041,7 +10365,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:185",
+    "rune/app/src/tool_table.rs:195",
     "rune/app/src/zene_tools.rs:213",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
@@ -10056,7 +10380,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:186",
+    "rune/app/src/tool_table.rs:196",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -10071,7 +10395,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/launcher.rs:88",
-    "rune/app/src/tools_ui.rs:399",
+    "rune/app/src/tools_ui.rs:408",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
    ],
@@ -10349,10 +10673,13 @@
    "id": "stem.get_state",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:98",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10360,10 +10687,13 @@
    "id": "stem.job_cancel",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:127",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10371,10 +10701,13 @@
    "id": "stem.job_result",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:153",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10382,10 +10715,13 @@
    "id": "stem.job_start",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:152",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10393,10 +10729,13 @@
    "id": "stem.job_status",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:100",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10404,10 +10743,13 @@
    "id": "stem.model_download",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:128",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10415,10 +10757,13 @@
    "id": "stem.model_get_state",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:99",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10426,10 +10771,14 @@
    "id": "stem.tracks_create",
    "group": "stem",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:129",
+    "rune/app/src/w7.rs:154",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -10632,7 +10981,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10758,7 +11109,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10840,7 +11193,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10874,11 +11229,14 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w7.rs:96",
     "rune/app/src/zene_record.rs:291",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10905,7 +11263,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10922,7 +11282,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10961,7 +11323,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10978,7 +11342,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -10990,11 +11356,14 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/w7.rs:128",
     "rune/app/src/zene_record.rs:405",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11003,10 +11372,17 @@
    "id": "track.set_arm_many",
    "group": "track",
    "requires": [],
-   "rune_use": "follows",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:87",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11021,7 +11397,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11048,7 +11426,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11064,7 +11444,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11080,7 +11462,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11089,10 +11473,17 @@
    "id": "track.set_midi_arm",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:94",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11107,7 +11498,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11123,7 +11516,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11140,7 +11535,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11156,7 +11553,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11194,7 +11593,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11221,7 +11622,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11336,7 +11739,9 @@
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
-    "test:track_commands_add_colour_hide_fold_move_and_remove"
+    "test:track_commands_add_colour_hide_fold_move_and_remove",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11351,7 +11756,9 @@
     "rune/app/src/zene_audition.rs:22",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11366,7 +11773,9 @@
     "rune/app/src/zene_audition.rs:23",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11382,7 +11791,9 @@
     "rune/app/src/zene_telemetry.rs:114",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11405,11 +11816,13 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:264",
+    "rune/app/src/main.rs:277",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11425,7 +11838,9 @@
     "rune/link/src/store/change.rs:296",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11445,10 +11860,17 @@
    "id": "transport.metronome_options",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:89",
+    "rune/app/src/w7.rs:125",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11486,7 +11908,9 @@
     "rune/app/src/zene_transport.rs:43",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11495,10 +11919,16 @@
    "id": "transport.punch_clear",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:72",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11506,10 +11936,16 @@
    "id": "transport.punch_get_state",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:87",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11517,10 +11953,16 @@
    "id": "transport.punch_here",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:71",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11528,10 +11970,17 @@
    "id": "transport.punch_set",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:78",
+    "rune/app/src/w7.rs:126",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11547,7 +11996,9 @@
     "rune/app/src/zene_record.rs:761",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11556,10 +12007,17 @@
    "id": "transport.record_options",
    "group": "transport",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:88",
+    "rune/app/src/w7.rs:124",
+    "test:real_engine_transport_loop_meters_and_offline_render",
+    "test:real_engine_arrangement_complete_w2",
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -11574,7 +12032,9 @@
     "rune/app/src/zene_transport.rs:45",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11589,7 +12049,9 @@
     "rune/app/src/zene_transport.rs:46",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11605,7 +12067,9 @@
     "rune/link/src/store/change.rs:295",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11620,7 +12084,9 @@
     "rune/app/src/zene_transport.rs:44",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11635,7 +12101,9 @@
     "rune/app/src/arrange_model.rs:441",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11650,7 +12118,9 @@
     "rune/app/src/arrange_model.rs:444",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11676,7 +12146,9 @@
     "rune/app/src/zene_arrange.rs:203",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11691,7 +12163,9 @@
     "rune/app/src/arrange_model.rs:443",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11706,7 +12180,9 @@
     "rune/app/src/arrange_model.rs:445",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
-    "test:tempo_map_and_time_signature_are_typed_and_checked"
+    "test:tempo_map_and_time_signature_are_typed_and_checked",
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines"
    ],
    "generic_form": true
   },
@@ -11743,7 +12219,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/tool_table.rs:173",
+    "rune/app/src/tool_table.rs:183",
     "test:real_engine_chords_tuning_and_the_clip_launcher",
     "test:the_chord_track_and_tuning_are_the_engines_and_say_so"
    ],
@@ -12008,10 +12484,13 @@
    "id": "video.attach",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:156",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12019,10 +12498,13 @@
    "id": "video.clip_add",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:155",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12030,10 +12512,13 @@
    "id": "video.clip_remove",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:122",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12041,10 +12526,13 @@
    "id": "video.detach",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:157",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12052,10 +12540,13 @@
    "id": "video.extract_audio",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:158",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12063,10 +12554,13 @@
    "id": "video.get_state",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:97",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12074,10 +12568,13 @@
    "id": "video.render_frames",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:159",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12085,10 +12582,13 @@
    "id": "video.set_offset",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/rec_extras.rs:125",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12096,10 +12596,13 @@
    "id": "video.window_show",
    "group": "video",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:160",
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+   ],
    "generic_form": true
   },
   {
@@ -12129,10 +12632,14 @@
    "id": "warp.add",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:171",
+    "rune/app/src/wave_edit.rs:220",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12140,10 +12647,13 @@
    "id": "warp.list",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w7.rs:84",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12151,10 +12661,13 @@
    "id": "warp.move",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:173",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12162,10 +12675,13 @@
    "id": "warp.quantize",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:177",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12173,10 +12689,13 @@
    "id": "warp.remove",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:174",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12184,10 +12703,13 @@
    "id": "warp.set",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:192",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -12195,10 +12717,14 @@
    "id": "warp.stretch",
    "group": "warp",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/wave_edit.rs:180",
+    "rune/app/src/wave_edit.rs:188",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source"
+   ],
    "generic_form": true
   },
   {
@@ -13281,9 +13807,13 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/command.rs:487"
+   ],
+   "note": "W7: Record > Arm MIDI Capture and Capture MIDI into Clip (midi.retro_capture_*); no MIDI was played (no hardware): exercised to the engine's state and its empty-window refusal"
   },
   {
    "kind": "qt_workflow",
@@ -13333,9 +13863,8 @@
    "groups": [
     "video"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the Video Window part needs the engine's window (video.window_show answers `requires` in serve mode); adding a clip at the play position is built in the Audio panel (test:real_engine_audio_tools_w7)"
   },
   {
    "kind": "qt_workflow",
@@ -13495,9 +14024,14 @@
     "record",
     "meter"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "record, metronome, input level and input device are built (test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take); count-in, pre-roll, punch, record modes and per-track input channel are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/command.rs:473",
+    "rune/app/src/rec_extras.rs:153"
+   ],
+   "note": "W7: the Record menu and the Rec Options panel: record (Q050-514), count-in/pre-roll/mode and metronome options (forms from the engine's schema), input level (meter.input), record from master or a channel (record.route_source), punch in/out here, punch = loop, clear; input is the Dummy loopback test fixture only, no real device"
   },
   {
    "kind": "qt_workflow",
@@ -13508,9 +14042,13 @@
    "groups": [
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/w7.rs:124"
+   ],
+   "note": "W7: the record mode is the engine's enumeration (overdub, replace, keep history) in the Count-In, Pre-Roll and Record Mode form; the engine's own words for what each keeps are shown"
   },
   {
    "kind": "qt_workflow",
@@ -13523,9 +14061,15 @@
     "record",
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "arming per track is built; arm all/disarm all, takes and comping are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "rune/app/src/command.rs:480"
+   ],
+   "note": "W7: Arm All Audio Tracks (track.set_arm_many), Disarm All (record.disarm_all), Next/Previous Take Here (comp.cycle at the play head)"
   },
   {
    "kind": "qt_workflow",
@@ -13928,7 +14472,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's)"
+   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are W7's (test:real_engine_audio_tools_w7); input transform, articulations and track presets are not (record is Q050-514's)"
   },
   {
    "kind": "qt_workflow",
@@ -13997,9 +14541,15 @@
     "sample",
     "detect"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source",
+    "rune/app/src/audio_view.rs:116"
+   ],
+   "note": "W7: warp (the sample editor), slice to instrument, tempo/key detection (analyse, apply), process through a chain (printed through an Amplifier, measured), time scale, varispeed, remove silence, audio to MIDI; crossfade is W2's"
   },
   {
    "kind": "qt_workflow",
@@ -14304,9 +14854,8 @@
    "groups": [
     "freeze"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine's freeze.bus refuses every channel, even its own new bus from track.add_to_new_bus ('only a bus can be frozen'; mixer.get_state reports is_bus false for all): Rune's Freeze Bus / Unfreeze Bus (Audio panel) send it and show the refusal (test:real_engine_audio_tools_w7). Reproduction: ~/.cache/zene-tmp/rune-w7/repro_gaps.py step 7"
   },
   {
    "kind": "qt_workflow",
@@ -14547,9 +15096,13 @@
    "groups": [
     "sample"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source",
+    "rune/app/src/wave_edit.rs:349"
+   ],
+   "note": "W7: drawn waveform of the clip's source (engine peaks), drag selection, zoom, range gain/silence/delete/reverse/fades/crop (also typed in frames), whole-source normalize/amplify/fades/reverse/mono/crop/make unique, split stereo, spectrogram, warp markers drawn and dragged; range units other than frames are not offered"
   },
   {
    "kind": "qt_workflow",
@@ -14560,9 +15113,15 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "test:real_engine_loop_recording_take_groups_w7",
+    "rune/app/src/takes_view.rs:278",
+    "rune/app/src/takes_view.rs:244"
+   ],
+   "note": "W7: drawn take lanes: add/remove lanes, put a clip on a lane, per-lane audition, play all takes, comp a range (drawn, keyboard), consolidate the comp, each loop recording's take group with Use per pass; MIDI takes comp too"
   },
   {
    "kind": "qt_workflow",
@@ -14573,9 +15132,13 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "rune/app/src/takes_view.rs:278"
+   ],
+   "note": "W7: drag along a lane comps that range, double-click cycles the take, a boundary drag moves the cut, keys Up/Down/Left/Right/M/Enter/N/P on the focused strip"
   },
   {
    "kind": "qt_workflow",
@@ -14932,9 +15495,8 @@
    "groups": [
     "video"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "serve mode answers video.window_show `requires` (no interface: this instance has no main window); Rune has no video decoder of its own. Reproduction: ~/.cache/zene-tmp/rune-w7/repro_gaps.py step 5"
   },
   {
    "kind": "qt_workflow",
@@ -14947,7 +15509,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built"
   },
   {
    "kind": "qt_workflow",
@@ -15089,7 +15651,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W7: the stem engine's state and model facts in its own words, Split to Stems (stem.job_start, quality from the schema), jobs with progress, Cancel and To tracks, the download offered only when the engine allows it; no model is on this machine (offline sandbox), so a real separation was not run: jobs/Cancel/To tracks are tested against the fake engine only (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines)"
   },
   {
    "kind": "qt_workflow",
@@ -15468,7 +16030,7 @@
    "evidence": [
     "README.md:139"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for warp markers and stretch modes (the sample editor)"
   },
   {
    "kind": "advertised",
@@ -15604,7 +16166,7 @@
    "evidence": [
     "README.md:175"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for stem jobs (the Audio panel; no model on this machine, a real separation not run)"
   },
   {
    "kind": "advertised",
@@ -15663,7 +16225,7 @@
    "evidence": [
     "README.md:186"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for comping, punch and freeze (the Takes, Rec Options and Audio panels)"
   },
   {
    "kind": "advertised",
@@ -15717,7 +16279,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "monitoring Off/Auto/In is built (test:arm_and_monitoring_are_the_engines_from_every_path); punch and latency measurement are not; no real input device was used"
+   "note": "monitoring Off/Auto/In (Q050-514), punch in/out and the latency offset with the delay-compensation total (W7: test:real_engine_record_options_and_captures_w7) are built; latency-compensated recording is the engine's; no real input device was used (Dummy loopback test fixture only)"
   },
   {
    "kind": "advertised",
@@ -15727,9 +16289,13 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "test:real_engine_loop_recording_take_groups_w7"
+   ],
+   "note": "W7: take lanes play back (audition, play all, comp), consolidate the comp, MIDI takes comped from a lane"
   },
   {
    "kind": "advertised",
@@ -15795,9 +16361,15 @@
     "record",
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:arm_and_monitoring_are_the_engines_from_every_path",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+   ],
+   "note": "record into clip (W2), the monitor button (Q050-514), punch (W7), MIDI capture (W7), Recover Recordings (Q050-514); on the Dummy device and its loopback test fixture only"
   },
   {
    "kind": "advertised",
@@ -15811,7 +16383,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folders, clip gain, fades, trim and slip are built (W2: test:real_engine_arrangement_complete_w2); take lanes, visibility sets, freeze and DAWproject are not"
+   "note": "folders, clip gain, fades, trim and slip (W2: test:real_engine_arrangement_complete_w2), take lanes and freeze (W7: test:real_engine_take_lanes_and_comping_w7, test:real_engine_audio_tools_w7) are built; visibility sets and DAWproject are not"
   },
   {
    "kind": "advertised",

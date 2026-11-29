@@ -21,7 +21,9 @@
    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
    "test:real_engine_arrangement_complete_w2",
    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
-   "test:real_engine_note_tools_properties_scale_and_steps"
+   "test:real_engine_note_tools_properties_scale_and_steps",
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
   ],
   "control": [
    "test:real_engine_project_save_reopen_and_history",
@@ -51,7 +53,9 @@
    "test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file"
   ],
   "meter": [
-   "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take"
+   "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
+   "test:real_engine_record_options_and_captures_w7",
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
   ],
   "mixer": [
    "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -69,23 +73,31 @@
   ],
   "record": [
    "test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take",
-   "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+   "test:interruptions_keep_the_take_and_interrupted_captures_are_offered",
+   "test:real_engine_record_options_and_captures_w7",
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
   ],
   "sample": [
    "test:real_engine_browser_and_arrangement_composition_flow",
    "test:real_engine_arrangement_complete_w2",
-   "test:links_formants_record_into_clip_and_range_fade"
+   "test:links_formants_record_into_clip_and_range_fade",
+   "test:real_engine_sample_editor_and_warp_w7",
+   "test:the_sample_editor_selects_edits_and_warps_the_source"
   ],
   "track": [
    "test:real_engine_ui_follows_live_state_on_a_representative_project",
    "test:real_engine_mixer_effects_routing_and_offline_renders",
    "test:real_engine_arrangement_complete_w2",
-   "test:track_commands_add_colour_hide_fold_move_and_remove"
+   "test:track_commands_add_colour_hide_fold_move_and_remove",
+   "test:real_engine_record_options_and_captures_w7",
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
   ],
   "transport": [
    "test:real_engine_transport_loop_meters_and_offline_render",
    "test:real_engine_arrangement_complete_w2",
-   "test:tempo_map_and_time_signature_are_typed_and_checked"
+   "test:tempo_map_and_time_signature_are_typed_and_checked",
+   "test:real_engine_record_options_and_captures_w7",
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
   ],
   "vca": [
    "test:real_engine_desk_routing_groups_and_device_tools",
@@ -116,7 +128,9 @@
    "test:modulators_controllers_latency_scan_cache_and_racks"
   ],
   "midi": [
-   "test:modulators_controllers_latency_scan_cache_and_racks"
+   "test:modulators_controllers_latency_scan_cache_and_racks",
+   "test:real_engine_record_options_and_captures_w7",
+   "test:record_options_punch_midi_arming_and_captures_are_the_engines"
   ],
   "marker": [
    "test:real_engine_arrangement_complete_w2",
@@ -169,6 +183,34 @@
   "session": [
    "test:real_engine_chords_tuning_and_the_clip_launcher",
    "test:the_launcher_defines_cells_launches_without_a_step_and_follows_others"
+  ],
+  "comp": [
+   "test:real_engine_take_lanes_and_comping_w7",
+   "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step"
+  ],
+  "warp": [
+   "test:real_engine_sample_editor_and_warp_w7",
+   "test:the_sample_editor_selects_edits_and_warps_the_source"
+  ],
+  "freeze": [
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+  ],
+  "bounce": [
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+  ],
+  "detect": [
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+  ],
+  "stem": [
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
+  ],
+  "video": [
+   "test:real_engine_audio_tools_w7",
+   "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines"
   ]
  },
  "command_overrides": {
@@ -737,9 +779,13 @@
    "groups": [
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/command.rs:487"
+   ],
+   "note": "W7: Record > Arm MIDI Capture and Capture MIDI into Clip (midi.retro_capture_*); no MIDI was played (no hardware): exercised to the engine's state and its empty-window refusal"
   },
   {
    "kind": "qt_workflow",
@@ -789,9 +835,8 @@
    "groups": [
     "video"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the Video Window part needs the engine's window (video.window_show answers `requires` in serve mode); adding a clip at the play position is built in the Audio panel (test:real_engine_audio_tools_w7)"
   },
   {
    "kind": "qt_workflow",
@@ -951,9 +996,14 @@
     "record",
     "meter"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "record, metronome, input level and input device are built (test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take); count-in, pre-roll, punch, record modes and per-track input channel are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/command.rs:473",
+    "rune/app/src/rec_extras.rs:153"
+   ],
+   "note": "W7: the Record menu and the Rec Options panel: record (Q050-514), count-in/pre-roll/mode and metronome options (forms from the engine's schema), input level (meter.input), record from master or a channel (record.route_source), punch in/out here, punch = loop, clear; input is the Dummy loopback test fixture only, no real device"
   },
   {
    "kind": "qt_workflow",
@@ -964,9 +1014,13 @@
    "groups": [
     "transport"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "rune/app/src/w7.rs:124"
+   ],
+   "note": "W7: the record mode is the engine's enumeration (overdub, replace, keep history) in the Count-In, Pre-Roll and Record Mode form; the engine's own words for what each keeps are shown"
   },
   {
    "kind": "qt_workflow",
@@ -979,9 +1033,15 @@
     "record",
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "arming per track is built; arm all/disarm all, takes and comping are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "rune/app/src/command.rs:480"
+   ],
+   "note": "W7: Arm All Audio Tracks (track.set_arm_many), Disarm All (record.disarm_all), Next/Previous Take Here (comp.cycle at the play head)"
   },
   {
    "kind": "qt_workflow",
@@ -1384,7 +1444,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's)"
+   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); takes (the Takes panel) and freeze/bounce (Track > Freeze Track, Unfreeze Track, Bounce in Place) are W7's (test:real_engine_audio_tools_w7); input transform, articulations and track presets are not (record is Q050-514's)"
   },
   {
    "kind": "qt_workflow",
@@ -1453,9 +1513,15 @@
     "sample",
     "detect"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_audio_tools_w7",
+    "test:audio_tools_freeze_bounce_stems_and_video_are_the_engines",
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source",
+    "rune/app/src/audio_view.rs:116"
+   ],
+   "note": "W7: warp (the sample editor), slice to instrument, tempo/key detection (analyse, apply), process through a chain (printed through an Amplifier, measured), time scale, varispeed, remove silence, audio to MIDI; crossfade is W2's"
   },
   {
    "kind": "qt_workflow",
@@ -1760,9 +1826,8 @@
    "groups": [
     "freeze"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "the engine's freeze.bus refuses every channel, even its own new bus from track.add_to_new_bus ('only a bus can be frozen'; mixer.get_state reports is_bus false for all): Rune's Freeze Bus / Unfreeze Bus (Audio panel) send it and show the refusal (test:real_engine_audio_tools_w7). Reproduction: ~/.cache/zene-tmp/rune-w7/repro_gaps.py step 7"
   },
   {
    "kind": "qt_workflow",
@@ -2003,9 +2068,13 @@
    "groups": [
     "sample"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_sample_editor_and_warp_w7",
+    "test:the_sample_editor_selects_edits_and_warps_the_source",
+    "rune/app/src/wave_edit.rs:349"
+   ],
+   "note": "W7: drawn waveform of the clip's source (engine peaks), drag selection, zoom, range gain/silence/delete/reverse/fades/crop (also typed in frames), whole-source normalize/amplify/fades/reverse/mono/crop/make unique, split stereo, spectrogram, warp markers drawn and dragged; range units other than frames are not offered"
   },
   {
    "kind": "qt_workflow",
@@ -2016,9 +2085,15 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "test:real_engine_loop_recording_take_groups_w7",
+    "rune/app/src/takes_view.rs:278",
+    "rune/app/src/takes_view.rs:244"
+   ],
+   "note": "W7: drawn take lanes: add/remove lanes, put a clip on a lane, per-lane audition, play all takes, comp a range (drawn, keyboard), consolidate the comp, each loop recording's take group with Use per pass; MIDI takes comp too"
   },
   {
    "kind": "qt_workflow",
@@ -2029,9 +2104,13 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "rune/app/src/takes_view.rs:278"
+   ],
+   "note": "W7: drag along a lane comps that range, double-click cycles the take, a boundary drag moves the cut, keys Up/Down/Left/Right/M/Enter/N/P on the focused strip"
   },
   {
    "kind": "qt_workflow",
@@ -2388,9 +2467,8 @@
    "groups": [
     "video"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "serve mode answers video.window_show `requires` (no interface: this instance has no main window); Rune has no video decoder of its own. Reproduction: ~/.cache/zene-tmp/rune-w7/repro_gaps.py step 5"
   },
   {
    "kind": "qt_workflow",
@@ -2403,7 +2481,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W7: the video track's clips are listed in the Audio panel with add/attach, Move here (video.set_offset), Remove, detach, extract audio and render frames (test:real_engine_audio_tools_w7); a drawn lane in the arranger with thumbnails is not built"
   },
   {
    "kind": "qt_workflow",
@@ -2545,7 +2623,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "not built in Rune"
+   "note": "W7: the stem engine's state and model facts in its own words, Split to Stems (stem.job_start, quality from the schema), jobs with progress, Cancel and To tracks, the download offered only when the engine allows it; no model is on this machine (offline sandbox), so a real separation was not run: jobs/Cancel/To tracks are tested against the fake engine only (test:audio_tools_freeze_bounce_stems_and_video_are_the_engines)"
   },
   {
    "kind": "qt_workflow",
@@ -2924,7 +3002,7 @@
    "evidence": [
     "README.md:139"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for warp markers and stretch modes (the sample editor)"
   },
   {
    "kind": "advertised",
@@ -3060,7 +3138,7 @@
    "evidence": [
     "README.md:175"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for stem jobs (the Audio panel; no model on this machine, a real separation not run)"
   },
   {
    "kind": "advertised",
@@ -3119,7 +3197,7 @@
    "evidence": [
     "README.md:186"
    ],
-   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune"
+   "note": "advertised as absent (or socket-only) in the Qt app; also absent in Rune; W7 has since added Rune UIs beyond the Qt app's for comping, punch and freeze (the Takes, Rec Options and Audio panels)"
   },
   {
    "kind": "advertised",
@@ -3173,7 +3251,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "monitoring Off/Auto/In is built (test:arm_and_monitoring_are_the_engines_from_every_path); punch and latency measurement are not; no real input device was used"
+   "note": "monitoring Off/Auto/In (Q050-514), punch in/out and the latency offset with the delay-compensation total (W7: test:real_engine_record_options_and_captures_w7) are built; latency-compensated recording is the engine's; no real input device was used (Dummy loopback test fixture only)"
   },
   {
    "kind": "advertised",
@@ -3183,9 +3261,13 @@
    "groups": [
     "comp"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_take_lanes_and_comping_w7",
+    "test:take_lanes_are_drawn_and_a_swipe_comps_one_range_as_one_step",
+    "test:real_engine_loop_recording_take_groups_w7"
+   ],
+   "note": "W7: take lanes play back (audition, play all, comp), consolidate the comp, MIDI takes comped from a lane"
   },
   {
    "kind": "advertised",
@@ -3251,9 +3333,15 @@
     "record",
     "midi"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_record_options_and_captures_w7",
+    "test:record_options_punch_midi_arming_and_captures_are_the_engines",
+    "test:links_formants_record_into_clip_and_range_fade",
+    "test:arm_and_monitoring_are_the_engines_from_every_path",
+    "test:interruptions_keep_the_take_and_interrupted_captures_are_offered"
+   ],
+   "note": "record into clip (W2), the monitor button (Q050-514), punch (W7), MIDI capture (W7), Recover Recordings (Q050-514); on the Dummy device and its loopback test fixture only"
   },
   {
    "kind": "advertised",
@@ -3267,7 +3355,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folders, clip gain, fades, trim and slip are built (W2: test:real_engine_arrangement_complete_w2); take lanes, visibility sets, freeze and DAWproject are not"
+   "note": "folders, clip gain, fades, trim and slip (W2: test:real_engine_arrangement_complete_w2), take lanes and freeze (W7: test:real_engine_take_lanes_and_comping_w7, test:real_engine_audio_tools_w7) are built; visibility sets and DAWproject are not"
   },
   {
    "kind": "advertised",
