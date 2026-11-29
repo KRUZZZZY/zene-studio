@@ -137,7 +137,9 @@ new product file, so `tests/fork-sources.txt` is unchanged.
 Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-106`
 printed `RESULT: PASS - submit` with no FAIL row (`SUBMIT_EXIT=0`, `$L/submit-check-1.log`):
 `commits on the branch`, `working tree clean`, `report …cluster-new-p23-106.md`, `tests added or changed`,
-`gates (feature_check.py)` all PASS. Each ASK item follows.
+`gates (feature_check.py)` all PASS. Each ASK item follows. Both were rerun on the final committed
+tree: `$L/gates-3-final.log` (`RESULT: PASS`, `GATES_EXIT=0`, 8 of 8 rows) and
+`$L/submit-check-3.log` (`RESULT: PASS - submit`, `SUBMIT_EXIT=0`, `git status` empty).
 
 - **The regression test fails with the product change reverted and passes with it.**
   4b above: reverted `TEST_EXIT=8` (`test-10-nofix.log`, "a GIG file that cannot be
