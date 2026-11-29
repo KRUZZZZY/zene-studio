@@ -150,11 +150,12 @@ a test binary cannot be produced from a tree with the mismatch.
   matches ...`); with the branch's declaration (restored, md5 identical to the branch copy)
   → `EXIT=0` (`logs/build-3-declaration-restored.log`). The first build of the untouched
   branch also passed, `EXIT=0` (`logs/build-1-bassbooster.log`).
-- **"The test is deterministic: no wall-clock timing, sleeps or races."** The check is a
-  single C++ translation unit compiled with the project's flags; no timestamps, waits,
-  threads or injected values are involved, and no test binary was added.
-- **"The fix is at the cause and complete: every caller and sibling checked."** No fix was
-  needed; the pair was checked anyway. Callers: only `BassBooster.cpp:25` and
+- **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or
+  injected values it uses)."** The check is a single C++ translation unit compiled with the
+  project's flags; no timestamps, waits, threads or injected values are involved, and no
+  test binary was added that could depend on them.
+- **"The fix is at the cause and complete: every caller and sibling of what you changed was
+  checked and stays consistent."** No fix was needed; the pair was checked anyway. Callers: only `BassBooster.cpp:25` and
   `BassBoosterControls.cpp:28` include the header, and the only two `processImpl`
   occurrences in `plugins/BassBooster/` are the matching declaration (`.h:56`) and
   definition (`.cpp:72`). Siblings: `plugins/Amplifier/Amplifier.h:47` uses the identical
@@ -162,8 +163,9 @@ a test binary cannot be produced from a tree with the mismatch.
   bridged once by the `final` adapter at `include/AudioPlugin.h:319`. The pre-migration
   reference copy (`tests/reference/BassBooster/`) is separate and internally consistent.
 - **"No collateral damage: old projects and saved data still load as before, and any limit
-  or check you added does not hit other callers."** No file under `src/`, `include/`,
-  `plugins/` or `tests/` differs from HEAD: `git status --porcelain` printed no lines after
+  or check you added does not hit other callers that legitimately exceed it."** No file
+  under `src/`, `include/`, `plugins/` or `tests/` differs from HEAD: `git status
+  --porcelain` printed no lines after
   the temporary edit was restored (the header's md5 equals the branch copy's,
   `0ab3cf963428b296b71b7a7821b1f07c`). Save/load, the audio path and every other caller are
   byte-identical to the branch, so there is no behavioural or persistence delta. No limit or
