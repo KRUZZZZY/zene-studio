@@ -85,6 +85,11 @@ exit codes; I read test-1b.log myself and wrote the fix and test. DeepSeek was n
   is that BLOCKED step, not a finding in my files.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable; the verdict is FIXED (the bug is REAL: the regression test fails with
   EXIT=8 when the fix is reverted). Gates: superseded by round 3, `feature_check.py` EXIT=0, all PASS.
+- **GUI proof (round 4, supersedes the "Not done" GUI note above):** the real "Split to stems → Standard" context menu was
+  driven in `build/zene` on a clip whose file had been replaced. Fixed binary: drive.py EXIT=0, stems follow the loaded
+  audio (`$L/gui-split/4-after.png`). Unfixed binary: EXIT=1, stems follow the replaced file (`$L/gui-split-red/4-after.png`).
+  See "Round 4" below. Gates rerun this round: `feature_check.py` EXIT=0, RESULT: PASS (`$L/feature-check.log`).
+- **No skips, no new functions:** no test or product code changed this round. The harness is scratch, outside the repo.
 
 ## Round 2: GUI harness evidence
 
@@ -111,3 +116,56 @@ d585773c2b, 16ad4b77b7 and f3868dada5 are kept, and HEAD includes the train merg
 - The proof manifest artifacts now use only the allowed keys (regression-test: kind, test_file, test, red_command, red_exit, green_command, green_exit; screenshot: kind, path, sha256, note). The regression-test artifact is unchanged from round 2 (red EXIT=8, green EXIT=0).
 
 Delegation (round 3): Haiku ran the green build, ctest, GUI harness and sha256sum; I checked the logs and the PNG and ran feature_check myself.
+
+## Round 4: the Split to stems GUI workflow, driven and captured
+
+Round 3 was sent back because its screenshot (`control-shell.py`) showed an empty arrange view, not the split. This round
+drives the real clip context menu in the real `build/zene`. No product or test code changed: the fix is still
+d585773c2b. Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-239.r4/logs` ($L). The harness is scratch and lives
+outside the repo under `$L/gui-split/`:
+- `inject.cpp` → `libinject.so`, a Qt6 Widgets library that `LD_PRELOAD` loads into `zene` and that uses no zene headers.
+  When the driver touches a trigger file, it sends a real `QContextMenuEvent(Mouse)` to the visible `lmms::gui::SampleClipView`.
+  It hovers "Split to stems" with mouse-move events so the submenu opens on its own, then clicks "Standard (50% overlap)"
+  with move, press and release events. After that it captures the progress dialog and the completion message box.
+- `drive.py` (control socket, `tests/control_socket_harness.py`) writes `media/mix.wav`: 10 s with a 220 Hz sine in the
+  first 5 s and silence after. It loads the file with `clip.import_file` (`embedded:false`, so the clip names the path),
+  then **overwrites the file on disk** with the opposite pattern (silence, then the sine in the last 5 s). It takes
+  `window.screenshot` before and after the split and reads `stem.job_status`/`stem.job_result`. It measures the RMS of
+  each stem WAV for the first and last 5 s. Env: `LMMS_STEM_MODEL=tests/data/stub-4stem-linear.onnx`,
+  `LMMS_STEM_OFFLINE=1`, `TMPDIR=$L/gui-split/tmp`.
+
+| Run | Command | EXIT | Result |
+|-----|---------|------|--------|
+| GREEN (fixed `zene`) | `cd tests && python3 $L/gui-split/drive.py ../build/zene > $L/gui-split-run-1.log 2>&1` | 0 | `VERDICT stems-follow-loaded-audio`; job source `$L/gui-split/tmp/zene-stem-eLHjJb.wav` (the captured buffer); summed stem RMS 0.3098 in the first 5 s, 0.0 in the last 5 s |
+| fix reverted | `git diff d585773c2b~1 d585773c2b -- src/gui/StemSplitController.cpp > $L/fix.patch; git apply -R $L/fix.patch` | 0, 0 | |
+| RED build | `cmake --build build --target zene -j4 > $L/build-red.log 2>&1` | 0 | |
+| RED (unfixed `zene`) | `cd tests && python3 $L/gui-split-red/drive.py ../build/zene > $L/gui-split-red-run.log 2>&1` | 1 | `VERDICT stems-follow-replaced-file`; job source `$L/gui-split-red/media/mix.wav` (the replaced file); summed RMS 0.0 first 5 s, 0.3098 last 5 s |
+| fix restored | `git apply $L/fix.patch`; `git status --short` empty; `git diff --stat HEAD` empty | 0 | |
+| GREEN build | `cmake --build build --target zene -j4 > $L/build-green-2.log 2>&1` | 0 | |
+| GREEN again | `cd tests && python3 $L/gui-split-green2/drive.py ../build/zene > $L/gui-split-green-run-2.log 2>&1` | 0 | `VERDICT stems-follow-loaded-audio` |
+
+`inject.log` shows that real events were used and no fallback was needed: "sending QContextMenuEvent(Mouse) … to
+SampleClipView", "submenu visible via hover (no fallback)", "clicking Standard … (real events: move+press+release)",
+"QAction::triggered fired". The progress label read "Separating stems at standard quality, 50% overlap (offline job)...".
+The message read "Created 4 stem tracks at standard quality, 50% overlap in 0.2 s. The original clip "mix" is unchanged
+on its track."
+
+Screenshots (I opened 1-context-menu, 4-after and the red 4-after myself):
+- `$L/gui-split/1-context-menu.png` (sha256 `2d3eb2f7823d9de14bf724a93addc3c485c445bde09737a0d220b479e3c6a0e3`): the
+  clip's context menu over the arranger, "Split to stems" highlighted, its submenu showing Fast / **Standard (50% overlap)**
+  / High quality.
+- `$L/gui-split/2-progress.png` (`222e77fc4ece9b3c8a4d54ef857f364a425e6a936a9e0176c4de463e56bc4249`) and
+  `3-message.png` (`e8abdd962c83fb25a868a0cb77c2955d2391ee4ee05b91a1ab7cc6365ede834b`): the progress dialog, and the
+  completion message over the new tracks.
+- `$L/gui-split/4-after.png` (`ae3f04021ca007c51b04309ebfe55eee4c5283035e82071ed5945234236c5a4c`, `window.screenshot`):
+  the result with the fix. Tracks `mix - drums/bass/other/vocals` sit under `mix`, and every stem clip's waveform is in
+  the **first half**, like the audio the clip loaded.
+- `$L/gui-split-red/4-after.png` (`7093479c13f638e8822692510f497eefa99bab6ed5dc9b438925bc60390822a7`): the same workflow
+  without the fix. The stem waveforms are in the **second half**, so they came from the replaced file.
+
+The regression test is unchanged from rounds 1-3: `StemSplitBackgroundTest`
+`aReplacedSourceFileIsNotSeparatedInPlaceOfTheLoadedAudio`, red EXIT=8, green EXIT=0.
+
+Delegation (round 4): Sonnet wrote the harness (inject.cpp, drive.py) and ran the green run. Haiku ran the revert, red
+build, red run, restore, green build and second green run. I checked the logs, the hashes, `inject.log` and the three PNGs
+named above, and I wrote the report and the manifest. DeepSeek was not used.
