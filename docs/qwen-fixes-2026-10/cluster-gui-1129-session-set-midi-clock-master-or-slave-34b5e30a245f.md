@@ -64,7 +64,19 @@ opened again (the triggered lambda in `addSourceItem` did not call `showState`, 
 
 ## Self-check
 
-(see below; filled after submit_check.py)
+- Red/green: with the product change reverted the test run exited 8 (2 slots failed on behaviour, test-r1.log); with
+  it applied it exited 0 (test-g1.log, test-g2.log). The test builds without the fix (it uses only API on the base).
+- Deterministic: the two new slots use no timers, sleeps or wall clock; they call the pure function with
+  hand-built JSON and drive the menu synchronously (`QAction::trigger`, `aboutToShow`) against the in-process
+  registry. (The existing `QTRY_COMPARE_WITH_TIMEOUT` in another slot is untouched.)
+- Complete: the only caller of `midiClockStatusText` is `showState` (and tests); every `showState` path (menu open,
+  Send/Follow/Follow Tempo toggles, and now the source choice) goes through it, so all show the suffix. The Sync
+  form (`LibraryCommandMenus.cpp`) has no status line to keep consistent. The refusal of `clock.slave_set` is now
+  shown like the sibling toggles' refusals (`refusalOf`).
+- No collateral damage: UI text only; empty `source_port` leaves the text identical (existing exact-string
+  assertions pass unmodified); no command, schema, saved-data, realtime or undo path touched (the source choice is
+  still the same single `clock.slave_set` call). No control command added.
+- Verdict is FIXED (round-1 FALSE-POSITIVE only rejected the internal-master expectation, which is kept rejected).
 
 ## Other findings
 
