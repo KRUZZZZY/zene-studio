@@ -50,6 +50,12 @@ LMMS_EXPORT QString commandName(const QString& id);
 LMMS_EXPORT QString commandCategory(const QString& id);
 //! The registered command's whole description (empty for an unknown id).
 LMMS_EXPORT QString commandDescription(const QString& id);
+//! The same description as the forms and the palette say it: the registry's own words with Markdown code
+//! spans and prose snake_case words said the way a musician reads them, and the commands whose description
+//! is written in the script's terms - an argument key a person never types, the id of the command that
+//! follows on - replaced by the names the launcher's menus carry. `control.commands_list`, MCP and the help
+//! centre keep the registry text.
+LMMS_EXPORT QString commandDescriptionInWords(const QString& id);
 
 //! True when running @a id leaves no automatic undo step: the reversibility table classes it
 //! irreversible, or its recorded state is a manual fallback only (SPEC A16).
