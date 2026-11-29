@@ -102,6 +102,20 @@ ctest -R '^TrackHeaderOwnedDialogTest$' --output-on-failure …                 
 Without the product change the test fails (exit 8) on the geometry it measures; with it, it passes
 (exit 0).
 
+The same cycle was then run once more with the FINAL test file (the one in this commit, after the
+`ZENE_TEST_FORM_SHOT` screenshot helper was added), so the committed test itself is the one proven:
+
+```
+git apply -R $L/fix.patch                       # 28-4b-final-reverse.log EXIT=0
+cmake --build build --target TrackHeaderOwnedDialogTest -j4 …   # 29-…log EXIT=0
+ctest -R '^TrackHeaderOwnedDialogTest$' --output-on-failure …   # 30-test-final-red.log EXIT=8
+        (Run's label does not fit: Run 20 px, Cancel 20 px … / Run 20 px here, Run 52 px with no header)
+git apply $L/fix.patch                          # 31-4b-final-reapply.log EXIT=0
+cmake --build build --target TrackHeaderOwnedDialogTest zene -j4 …  # 32-…log EXIT=0
+ctest -R '^TrackHeaderOwnedDialogTest$' --output-on-failure …   # 33-test-final-green.log EXIT=0 (Passed)
+```
+
+
 ## Commands run, with exit codes (all logs in the log folder above)
 
 | log | command | exit |
@@ -130,6 +144,15 @@ Without the product change the test fails (exit 8) on the geometry it measures; 
 | `22-sha256.log` | `sha256sum shots/*.png` | 0 |
 | `23-build-family2.log` | `cmake --build build --target AccessibilityWalkTest ThemeContrastTest WcagContrastTest MainWindowTest -j4` | 0 |
 | `24-test-family2.log` | `ctest -R '^(AccessibilityWalkTest\|ThemeContrastTest\|WcagContrastTest\|MainWindowTest)$' --output-on-failure` | 0 — 4/4 passed |
+| `25-commit.log` | `git commit -F -` (commit `2d430e968d`) | 0 |
+| `26-gates-committed.log` | `feature_check.py` on the committed tree | 0 — every row PASS |
+| `27-submit-check.log` | `submit_check.py <worktree> gui-1129-…` | 0 — `RESULT: PASS - submit` |
+| `28-4b-final-reverse.log` | `git apply -R fix.patch` (final test) | 0 |
+| `29-build-final-red.log` | `cmake --build build --target TrackHeaderOwnedDialogTest -j4` | 0 |
+| `30-test-final-red.log` | `ctest -R '^TrackHeaderOwnedDialogTest$'` without the fix, final test | 8 — FAILED (Run 20 px) |
+| `31-4b-final-reapply.log` | `git apply fix.patch` | 0 |
+| `32-build-final-green.log` | `cmake --build build --target TrackHeaderOwnedDialogTest zene -j4` | 0 |
+| `33-test-final-green.log` | `ctest -R '^TrackHeaderOwnedDialogTest$'` with the fix, final test | 0 — Passed |
 
 ## Gates
 
@@ -169,11 +192,12 @@ The form itself is rendered by the test that opens it through that menu — the 
 
 ## Self-check
 
-1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted:
-   `git apply -R fix.patch` exit 0, rebuild exit 0 (`12-build-without-fix.log`),
-   `ctest -R '^TrackHeaderOwnedDialogTest$'` exit **8** (`13-test-without-fix.log`, "Run 20 px, Cancel
-   20 px"). Restored: `git apply fix.patch` exit 0 (`14-reapply-fix.log`), rebuild exit 0
-   (`15-build-green-again.log`), same ctest exit **0** (`16-test-green-again.log`).
+1. **The regression test FAILS with the product change reverted and PASSES with it.** On the FINAL test
+   file (this commit): `git apply -R fix.patch` exit 0 (`28-…log`), rebuild exit 0 (`29-…log`),
+   `ctest -R '^TrackHeaderOwnedDialogTest$'` exit **8** (`30-test-final-red.log`: "Run's label does not
+   fit: Run 20 px, Cancel 20 px"); then `git apply fix.patch` exit 0 (`31-…log`), rebuild exit 0
+   (`32-…log`), same ctest exit **0** (`33-test-final-green.log`). The earlier cycle on the same test
+   before the screenshot helper (`12`–`16`, exit 8 then 0) agrees.
 2. **The test is deterministic.** No sleeps, no wall-clock assertions: the action's `triggered` handler
    builds and shows the form synchronously, one `QCoreApplication::processEvents()` lets the layout settle,
    and the widths are compared with the same `CommandForm` built in the same process with no parent
