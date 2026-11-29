@@ -48,6 +48,9 @@ pub struct FSched {
 /// Journalled W12 state (with the project's journal, as the engine's undo stack holds it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FStudio {
+    /// The answer of an update check made earlier in the session, for a test to place (the fake never
+    /// makes a request): `app.update_check_get` reports it as its `result` while checks are allowed.
+    pub update_result: Option<Value>,
     pub live: Vec<FSched>,
     pub live_next: u32,
     pub theme: BTreeMap<String, String>,
@@ -71,7 +74,7 @@ pub struct FStudio {
 
 impl Default for FStudio {
     fn default() -> Self {
-        FStudio { live: Vec::new(), live_next: 1, theme: BTreeMap::new(), binds: Vec::new(), cmd_binds: Vec::new(), switches: (true, true, false), ramps: BTreeMap::new(), mpe: false,
+        FStudio { update_result: None, live: Vec::new(), live_next: 1, theme: BTreeMap::new(), binds: Vec::new(), cmd_binds: Vec::new(), switches: (true, true, false), ramps: BTreeMap::new(), mpe: false,
             paths: BTreeMap::new(), memory: 67_108_864, per_sample: BTreeMap::new(), link: (false, 4, false, 120.0), master: (false, String::new()), slave: (false, false, String::new(), 10) }
     }
 }

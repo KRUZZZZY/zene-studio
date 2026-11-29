@@ -197,3 +197,118 @@ fn real_engine_studio_live_code_bindings_osc_ramps_folders_and_announcements() {
     assert!(diffs.is_empty(), "{diffs:#?}");
     r.finish("studio.mmpz", &Value::Object(ev));
 }
+
+fn act(r: &mut Rig, a: &str, arg: &str) {
+    r.run(Command::Studio(StudioCmd::Do(a.into(), arg.into())));
+}
+
+/// The articulation map (the notes follow a moved articulation: the engine's `notes_remapped`), the
+/// user's theme colours (refused below contrast, drawn by Rune at once, exported, reset, imported),
+/// Auto-Warp Dropped Loops, and a peak crossing said while the Dummy device plays (NO SOUND).
+#[test]
+fn real_engine_articulations_theme_colours_auto_warp_and_a_peak_crossing() {
+    let Some(mut r) = Rig::start("real-studio-more") else { return };
+    let mut diffs = Vec::new();
+    let mut ev = serde_json::Map::new();
+    let tid = r.rt.state.project.tracks.iter().find(|t| t.kind == crate::model::TrackKind::Instrument).map(|t| t.id).expect("an instrument track");
+    let track = format!("trk-{tid}");
+    r.run(Command::SelectTrack(tid));
+    // ---- Articulations ----
+    show(&mut r, View::Artic);
+    for name in ["Legato", "Staccato"] {
+        set(&mut r, "ar.name", name);
+        r.press("ar-new");
+        answer(&mut r, "artic").expect("added");
+    }
+    for (key, text) in [("ar.0.keyswitch", "C1"), ("ar.1.controller", "32"), ("ar.1.value", "5")] {
+        set(&mut r, key, text);
+        act(&mut r, "ar.cell", key);
+        answer(&mut r, "artic").expect("cell set");
+    }
+    same(&mut r, "track.articulations", json!({"track": track}), &[], &mut diffs);
+    assert_eq!(r.call("track.articulations", json!({"track": track}))["articulations"], json!([{"keyswitch": 24, "name": "Legato"}, {"controller": 32, "name": "Staccato", "value": 5}]));
+    // A note that asks for articulation 1 follows it when it moves down.
+    let clip = r.call("clip.add", json!({"track": track, "position": 0, "length": 768}))["id"].as_str().unwrap().to_string();
+    let note = r.call("note.add", json!({"clip": clip, "key": 60, "position": 0, "length": 700}))["id"].as_str().unwrap().to_string();
+    r.call("note.edit", json!({"clip": clip, "edits": [{"note": note, "articulation": 1}]}));
+    r.settle();
+    let d0 = r.depth();
+    r.press("ar-down-0");
+    let v = answer(&mut r, "artic").expect("moved");
+    assert_eq!(v["notes_remapped"], 1, "the note followed its articulation: {v}");
+    assert_eq!(r.depth() - d0, 1, "the map and its notes are one engine step");
+    ev.insert("articulation_move".into(), v);
+    r.run(Command::Undo);
+    assert_eq!(r.call("track.articulations", json!({"track": track}))["articulations"][0]["name"], "Legato", "Undo put the order back");
+    // ---- Theme colours ----
+    r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Theme(crate::prefs::ThemeChoice::Dark)));
+    r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Open(crate::prefs::Page::Colours)));
+    set(&mut r, "th.text", "#202020");
+    act(&mut r, "th.set", "th.text");
+    let why = answer(&mut r, "theme").expect_err("below contrast: refused");
+    assert!(why.contains("below WCAG AA contrast"), "{why}");
+    ev.insert("theme_contrast_refusal".into(), json!(why));
+    let d1 = r.depth();
+    set(&mut r, "th.accent", "#3fd0c0");
+    act(&mut r, "th.set", "th.accent");
+    answer(&mut r, "theme").expect("a colour of the user's");
+    assert_eq!(r.depth() - d1, 1);
+    same(&mut r, "theme.get", json!({}), &[], &mut diffs);
+    assert_eq!(r.call("theme.get", json!({}))["overrides"], json!({"accent": "#3fd0c0"}));
+    assert_eq!(r.rt.state.theme_now(true).accent, crate::theme::rgb(0x3fd0c0), "Rune draws the override at once");
+    let file = r.ev.join("sandbox").join("w12-theme.json").display().to_string();
+    set(&mut r, "th.file", &file);
+    r.press("th-export");
+    answer(&mut r, "theme").expect("exported");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("#3fd0c0"));
+    r.press("th-reset");
+    answer(&mut r, "theme").expect("reset");
+    assert_eq!(r.call("theme.get", json!({}))["overrides"], json!({}));
+    r.settle();
+    assert_eq!(r.rt.state.theme_now(true).accent, crate::theme::DARK.accent, "Rune's own accent again");
+    r.press("th-import-replace");
+    answer(&mut r, "theme").expect("imported");
+    // An exported theme names every role, so importing it makes every role the user's (the engine's answer).
+    let over = r.call("theme.get", json!({}))["overrides"].clone();
+    assert_eq!((over["accent"].as_str(), over.as_object().map(|o| o.len())), (Some("#3fd0c0"), Some(31)), "{over}");
+    ev.insert("theme_import_overrides".into(), json!(over.as_object().map(|o| o.len())));
+    r.run(Command::Undo);
+    assert_eq!(r.call("theme.get", json!({}))["overrides"], json!({}), "Undo took the import back");
+    // ---- Auto-Warp Dropped Loops ----
+    r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Open(crate::prefs::Page::Folders)));
+    let lw = json!({"key": "import/loopwarp"});
+    assert_eq!(r.call("settings.get", lw.clone())["present"], false);
+    // The Paths entries are shown as the engine has them (its own sandbox folders here).
+    for (key, _) in crate::studio_ui2::PATHS {
+        same(&mut r, "settings.get", json!({"key": key}), &[], &mut diffs);
+    }
+    let work = r.call("settings.get", json!({"key": "paths/workingdir"}))["value"].as_str().unwrap_or("").to_string();
+    let shown = r.rt.elements().into_iter().find(|e| e.key.as_deref() == Some("path-paths-workingdir")).and_then(|e| e.label.clone()).unwrap_or_default();
+    assert!(!work.is_empty() && shown.ends_with(&work), "{shown} / {work}");
+    r.press("loopwarp");
+    answer(&mut r, "import").expect("set");
+    assert_eq!(r.call("settings.get", lw.clone())["value"], "follow_project");
+    same(&mut r, "settings.get", lw.clone(), &[], &mut diffs);
+    r.press("loopwarp");
+    answer(&mut r, "import").expect("set back");
+    assert_eq!(r.call("settings.get", lw)["value"], "keep_unstretched");
+    r.run(Command::Prefs(crate::prefs_cmd::PrefsCmd::Close));
+    // ---- A peak crossing, said once (the Dummy device: nothing is heard) ----
+    show(&mut r, View::Live);
+    r.run(Command::Studio(StudioCmd::Run { sec: "watch".into(), cmd: "meter.set_peak_watch".into(), args: json!({"enabled": true, "threshold_dbfs": -40.0}), label: "Peak Watch".into() }));
+    answer(&mut r, "watch").expect("the peak watch is on");
+    r.run(Command::Seek(0));
+    r.rt.update(|s, _| s.run(Command::Play));
+    let t0 = std::time::Instant::now();
+    let crossed = |r: &Rig| r.rt.state.prefs.log.iter().filter(|l| l.0.starts_with("Master peak ") && l.0.ends_with("crossed the -40.0 dBFS threshold.")).count();
+    while crossed(&r) == 0 && t0.elapsed() < std::time::Duration::from_secs(8) {
+        r.frame();
+    }
+    r.run(Command::Stop);
+    let said: Vec<String> = r.rt.state.prefs.log.iter().map(|l| l.0.clone()).filter(|t| t.starts_with("Master peak")).collect();
+    ev.insert("peak_crossings_said".into(), json!(said));
+    assert!(!said.is_empty(), "the master rose over -40 dBFS while the note played and Rune said so: {:?}", r.rt.state.prefs.log);
+    ev.insert("diffs".into(), json!(diffs));
+    assert!(diffs.is_empty(), "{diffs:#?}");
+    r.finish("studio-more.mmpz", &Value::Object(ev));
+}

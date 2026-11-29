@@ -242,6 +242,10 @@ pub fn access(s: &App, t: &Theme) -> El {
     crate::studio_ui::columns(vec![c])
 }
 
+/// The Qt Settings dialog's Paths entries: (the engine's configuration key, the Qt label).
+pub const PATHS: [(&str, &str); 8] = [("paths/workingdir", "Zene Studio working directory"), ("paths/vstdir", "VST plugins directory"), ("paths/ladspadir", "LADSPA plugins directories"), ("paths/sf2dir", "SF2 directory"),
+    ("paths/defaultsf2", "Default SF2"), ("paths/gigdir", "GIG directory"), ("paths/theme", "Theme directory"), ("paths/backgroundtheme", "Background artwork")];
+
 /// Preferences > Folders: each hosted format's own folders (searched first), the format's usual places
 /// and what a scan reads now; a change is read at the next rescan (LV2: the next start).
 pub fn folders(s: &App, t: &Theme, d: &DeskView) -> El {
@@ -273,7 +277,18 @@ pub fn folders(s: &App, t: &Theme, d: &DeskView) -> El {
                 .child(outcome(s, t, "import"))
         }
     };
+    // The Qt Settings dialog's Paths page: shown as the engine has them. Not editable here: the engine's
+    // settings.set answers for a paths/ key but keeps the old value (measured on 0.4.0-alpha.8831).
+    let mut g = col().key("folders-engine").role("group").label("The engine's folders").w_full().gap(2.0).child(label("The engine's folders (shown only: the engine does not take a change to them over its control socket)", T_LABEL, t.text).wrap());
+    for (key, title) in PATHS {
+        let words = match d.get("settings.get", &json!({"key": key})) {
+            Some(v) => format!("{title}: {}", v["value"].as_str().filter(|x| !x.is_empty()).unwrap_or("(not set)")),
+            None => format!("{title}: reading ..."),
+        };
+        g = g.child(label(words.clone(), T_SMALL, t.text_dim).wrap().key(format!("path-{}", key.replace('/', "-"))).role("listitem").label(words));
+    }
+    c = c.child(g);
     c.child(label("MIDI interface", T_LABEL, t.text))
-        .child(note(t, format!("Running: {}; the configuration selects {configured}. The engine has no command that changes the MIDI interface, so it is shown here and chosen in the engine's configuration file.", midi.and_then(|m| m["client"].as_str()).unwrap_or("reading ..."))))
+        .child(note(t, format!("Running: {}; the configuration selects {configured}. Shown only: the engine lists the audio devices it offers but not its MIDI interfaces, so there is nothing to choose from here.", midi.and_then(|m| m["client"].as_str()).unwrap_or("reading ..."))))
         .child(outcome(s, t, "paths"))
 }

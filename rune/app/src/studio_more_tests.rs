@@ -181,6 +181,7 @@ fn auto_warp_dropped_loops_is_the_engines_remembered_preference() {
     press(&mut r, "loopwarp");
     answered(&mut r, "import").unwrap();
     assert_eq!(r.fe.project().prefs.settings.get("import/loopwarp").map(String::as_str), Some("keep_unstretched"));
+    assert!(lbl(&r, "path-paths-workingdir").is_some_and(|l| l.starts_with("Zene Studio working directory: ")), "the Qt Paths entries are shown");
     names_ok(&r, "folders and import");
 }
 
@@ -270,4 +271,26 @@ fn every_studio_view_fits_the_minimum_window_names_its_controls_and_tab_reaches_
         }
     }
     choose(&mut r, "lc.hook", "bar");
+}
+
+#[test]
+fn a_newer_release_is_shown_with_its_notes_and_download_page_and_nothing_is_opened() {
+    let names: Vec<String> = ["Bass"].iter().map(|s| s.to_string()).collect();
+    let mut p = FProject::with_tracks(&names, 120);
+    p.w12.update_result = Some(json!({"state": "newer", "version": "0.5.0", "title": "Zene Studio 0.5.0", "notes": "Rune is the interface.", "url": "https://zenestudio.org/download", "reason": ""}));
+    let mut r = Rig::new(p);
+    r.settle();
+    r.run(Command::Prefs(PrefsCmd::Open(Page::Updates)));
+    r.settle();
+    assert!(r.rt.find("prefs-update-notes").is_none() && r.rt.find("prefs-update-page").is_none(), "checks are off: no result, no request");
+    assert_eq!(r.fe.count("app.update_check_run"), 0);
+    r.fe.apply("app.update_check_set", json!({"enabled": true})).unwrap();
+    r.frames(10);
+    r.settle();
+    assert_eq!(lbl(&r, "prefs-update-notes").as_deref(), Some("Zene Studio 0.5.0: Rune is the interface."));
+    assert!(lbl(&r, "prefs-update-page").is_some_and(|l| l.contains("https://zenestudio.org/download")));
+    press(&mut r, "prefs-update-page");
+    assert_eq!(r.rt.state.status, "Opening https://zenestudio.org/download in the system browser", "the page is asked for");
+    assert!(!r.rt.state.prefs.open_links, "and outside the binary nothing opens a browser");
+    names_ok(&r, "updates");
 }
