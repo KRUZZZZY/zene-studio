@@ -19,7 +19,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     let corner = row().center_y().w(HEADER_W).h(RULER_H).px(10.0).gap(6.0).fill(t.bar).border_sides([0.0, 1.0, 1.0, 0.0], t.line)
         .child(label("TRACKS", T_SECTION, t.text_faint))
         .child(label(format!("{lanes}"), T_NUM_SMALL, t.text_faint));
-    col().key("arrangement").grow(1.0).min_h(120.0).w_full()
+    col().key("arrangement").role("region").label("Arrangement").grow(1.0).min_h(120.0).w_full()
         .child(row().w_full().h(RULER_H).child(corner).child(ruler(s, t)))
         .child(row().grow(1.0).min_h(0.0).w_full().child(headers(s, t)).child(lane_area(s, t)))
 }

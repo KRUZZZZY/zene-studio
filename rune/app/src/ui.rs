@@ -139,6 +139,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// button still presses it (the platform convention); on a slider or the ruler, which have no
 /// press of their own, it plays or stops.
 fn focused_transport_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // A menu, the palette or a dialog owns the keyboard while it is open.
+    if s.menu.is_some() || s.palette.is_some() || s.file_dialog.is_some() || s.export.dialog.is_some() || s.exit_prompt.is_some() {
+        return false;
+    }
     let Some(a) = action_for_key(ev) else { return false };
     if !is_transport_key(&a.command) || (a.command == Command::TogglePlay && !space_plays_on(tx.focused())) {
         return false;
@@ -198,7 +202,7 @@ fn submit_tempo(s: &mut App, text: String) -> bool {
 
 /// Everything under an overlay: a press here closes it.
 fn scrim(fill: Option<rune::Color>) -> El {
-    let e = el().key("scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit()
+    let e = el().key("scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().focusable(false).a11y_hidden()
         .on_press(|s: &mut App| s.run(Command::CloseOverlays));
     match fill {
         Some(c) => e.fill(c),
@@ -308,7 +312,12 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(hint(on_cmd(button(t).key("search-commands").h(30.0).border(1.0, t.line).fill(t.bg).shrink()
             .child(icon(&icons::SEARCH, 14.0).color(t.text_dim))
             .child(label("Search commands", T_LABEL, t.text_dim).truncate().shrink())
-            .child(label("Ctrl+K", T_NUM_SMALL, t.text_faint)), Command::OpenPalette), s, "Find any command by name and see where it lives (Ctrl+K)"))
+            .child(label(palette_chord(), T_NUM_SMALL, t.text_faint)).shortcut_hint(palette_chord()), Command::OpenPalette), s, "Find any command by name and see where it lives, with its menu and shortcut"))
+}
+
+/// The command palette's shortcut as this platform writes it (Ctrl+K, or Cmd+K on macOS).
+pub fn palette_chord() -> String {
+    crate::command::action("help.commands").and_then(|a| a.chord).map_or(String::new(), |c| c.label())
 }
 
 fn status(s: &App, t: &Theme) -> El {
@@ -381,6 +390,7 @@ fn exit_dialog(s: &App, t: &Theme, p: &ExitPrompt) -> El {
         .child(choice("exit-cancel", "Cancel", Command::ExitCancel, p.file.is_none() && p.known));
     let mut body = col().w(520.0).padding(16.0).gap(10.0).radius(9.0).fill(t.panel).border(1.0, t.line)
         .shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Unsaved changes")
+        .modal(false, |s: &mut App| s.run(Command::ExitCancel))
         .child(row().center_y().gap(8.0).child(icon(&icons::SAVE, 18.0).color(t.accent)).child(label("Close Zene with unsaved changes?", T_STRONG, t.text)))
         .child(text(what).font(T_BODY).color(t.text).w_full().wrap())
         .child(text(after).font(T_BODY).color(t.text_dim).w_full().wrap());
@@ -468,10 +478,15 @@ fn menu_row(s: &App, t: &Theme, a: &'static Action) -> El {
         _ => el().size(13.0, 13.0),
     };
     let c = if live { t.text } else { t.text_faint };
-    let mut r = row().key(format!("mi-{}", a.id)).center_y().gap(8.0).h(26.0).px(8.0).radius(4.0).role("menuitem").disabled(!live)
+    let role = match (&a.command, checked(s, &a.command)) {
+        (Command::SetSnap(_) | Command::SetDensity(_), Some(_)) => "menuitemradio",
+        (_, Some(_)) => "menuitemcheckbox",
+        _ => "menuitem",
+    };
+    let mut r = row().key(format!("mi-{}", a.id)).center_y().gap(8.0).h(26.0).px(8.0).radius(4.0).role(role).disabled(!live)
         .child(tick).child(label(action_title(s, a), T_BODY, c).grow(1.0));
     if let Some(ch) = a.chord {
-        r = r.child(label(ch.label(), T_NUM_SMALL, t.text_faint));
+        r = r.child(label(ch.label(), T_NUM_SMALL, t.text_faint)).shortcut_hint(ch.label());
     }
     if let Some(on) = checked(s, &a.command) {
         r = r.checked(on);
@@ -491,7 +506,8 @@ fn dropdown(s: &App, t: &Theme, m: MenuId, cx: &Cx<App>) -> El {
     let key = MENUS.iter().find(|(id, _)| *id == m).map_or("snap-menu", |(_, k)| *k);
     let at = cx.layout(key).unwrap_or([60.0, 0.0, 40.0, MENU_H]);
     let mut list = col().key("menu").absolute(at[0].min(1000.0), at[1] + at[3] + 3.0).w(if m == MenuId::Snap { 190.0 } else { 300.0 }).padding(4.0).radius(7.0)
-        .fill(t.panel).border(1.0, t.line).shadow(6.0, 18.0, rune::Color::BLACK.alpha(0.35)).role("menu");
+        .fill(t.panel).border(1.0, t.line).shadow(6.0, 18.0, rune::Color::BLACK.alpha(0.35)).role("menu").label(menu_title(m))
+        .modal(true, |s: &mut App| s.menu = None).focus_return(key).focus_group();
     for a in ACTIONS.iter().filter(|a| a.menu == m) {
         if a.divider {
             list = list.child(el().h(1.0).my(4.0).fill(t.line));
@@ -547,7 +563,7 @@ pub fn palette_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 fn palette(s: &App, t: &Theme, p: &Palette) -> El {
     let found = palette_matches(&p.query.text);
     let picked = p.picked.min(found.len().saturating_sub(1));
-    let field = text_input(&p.query, T_BODY).key("palette-query").single_line().grow(1.0).color(t.text)
+    let field = text_input(&p.query, T_BODY).key("palette-query").single_line().grow(1.0).color(t.text).label("Search commands").autofocus()
         .placeholder("Type a command name, e.g. \"mute\" or \"zoom\"", t.text_faint)
         .caret(t.accent, t.accent.alpha(0.3))
         .on_edit(|s: &mut App| match s.palette {
@@ -560,12 +576,16 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
             }
         })
         .on_input_key(palette_key);
-    let mut list = col().gap(1.0);
+    let field = match found.get(picked).filter(|_| picked < 9) {
+        Some(a) => field.active_descendant(format!("pal-{}", a.id)),
+        None => field,
+    };
+    let mut list = col().key("palette-list").role("listbox").label("Matching commands").gap(1.0);
     for (i, a) in found.iter().take(9).enumerate() {
         let on = i == picked;
         let live = available(s, &a.command);
         let cmd = a.command.clone();
-        let mut r = row().key(format!("pal-{}", a.id)).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
+        let mut r = row().key(format!("pal-{}", a.id)).role("option").focus_selected(on).disabled(!live).label(format!("{}, {} > {}{}", action_title(s, a), menu_title(a.menu), a.title, a.chord.map_or(String::new(), |c| format!(", {}", c.label())))).center_y().gap(10.0).h(34.0).px(10.0).radius(5.0).cursor(Cursor::Pointer)
             .child(col().grow(1.0).min_w(0.0)
                 .child(label(action_title(s, a), T_STRONG, if live { t.text } else { t.text_faint }))
                 .child(label(format!("{} > {}", menu_title(a.menu), a.title), T_SMALL, t.text_faint)));
@@ -583,6 +603,7 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
     }
     row().key("palette").pin(Some(0.0), Some(96.0), Some(0.0), None).justify_center().child(
         col().w(520.0).padding(8.0).gap(6.0).radius(9.0).fill(t.panel).border(1.0, t.line).shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Search commands")
+            .modal(true, |s: &mut App| s.palette = None)
             .child(row().center_y().gap(8.0).h(36.0).px(10.0).radius(6.0).fill(t.bg).border(1.0, t.line)
                 .child(icon(&icons::SEARCH, 15.0).color(t.text_dim)).child(field))
             .child(list)

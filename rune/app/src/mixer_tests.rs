@@ -359,10 +359,19 @@ mod unix {
         assert_eq!(mute["name"], "Mute Bass");
         let unnamed: Vec<&serde_json::Value> = n.iter().filter(|x| x["actions"].as_array().is_some_and(|s| s.iter().any(|a| a == "focus")) && x["name"].as_str().unwrap_or("").is_empty()).collect();
         assert!(unnamed.is_empty(), "every focusable node has a name: {unnamed:?}");
-        // F6 reaches the mixer without tabbing through everything before it.
-        r.key(Key::Function(6), Mods::default());
-        let focused = r.rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        let in_mixer = focused.as_deref().is_some_and(|k| k.starts_with("fader-") || k.starts_with("pan-") || k.starts_with("strip-") || k.starts_with("clip-") || k.starts_with("mixer"));
-        assert!(in_mixer, "F6 focused {focused:?}");
+        // F6 reaches the mixer without tabbing through everything before it: the window's landmarks
+        // are the browser, the arrangement, the inspector and the dock's panel (Q050-516), so it
+        // takes at most one press per landmark.
+        let mut presses = Vec::new();
+        for _ in 0..5 {
+            r.key(Key::Function(6), Mods::default());
+            let focused = r.rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+            presses.push(focused.clone());
+            if focused.as_deref().is_some_and(|k| k.starts_with("fader-") || k.starts_with("pan-") || k.starts_with("strip-") || k.starts_with("cliplight-") || k.starts_with("mixer")) {
+                break;
+            }
+        }
+        let last = presses.last().cloned().flatten();
+        assert!(last.as_deref().is_some_and(|k| k.starts_with("fader-") || k.starts_with("pan-") || k.starts_with("strip-") || k.starts_with("cliplight-") || k.starts_with("mixer")), "F6 never reached the mixer: {presses:?}");
     }
 }

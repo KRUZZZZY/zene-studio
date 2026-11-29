@@ -175,7 +175,7 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
         });
     if let Some((db, clipped)) = peak {
         let what = format!("Clip light, {}: {}; held peak {}. Press to clear every clip light and held peak", tr.name, if clipped { "clipped" } else { "not clipped" }, if db <= -119.0 { "none".to_string() } else { format!("{db:.1} dB") });
-        let lamp = el().key(format!("clip-{id}")).size(16.0, TARGET).radius(3.0).role("button").label(what.clone()).help(what).focusable(true).cursor(Cursor::Pointer)
+        let lamp = el().key(format!("cliplight-{id}")).size(16.0, TARGET).radius(3.0).role("button").label(what.clone()).help(what).focusable(true).cursor(Cursor::Pointer)
             .fill(if clipped { t.meter_hot } else { t.bg }).border(1.0, if clipped { t.meter_hot } else { t.line })
             .child(label("C", T_SMALL, if clipped { t.on_accent } else { t.text_faint }).absolute(4.0, 5.0));
         toggles = toggles.child(on_cmd(lamp, Command::ClearClips));
@@ -184,8 +184,8 @@ fn strip(s: &App, t: &Theme, tr: &Track, info: Option<&StripInfo>, peak: Option<
     let mut e = col().key(format!("strip-{id}")).role("group").label(format!("{} channel strip", tr.name)).w(STRIP_W).h_full().items_center().gap(3.0).pt(0.0).pb(4.0)
         .border_sides([0.0, 1.0, 0.0, 0.0], t.line)
         .child(el().w_full().h(if selected { 5.0 } else { 3.0 }).fill(t.track(tr.color)))
-        .child(label(tr.name.clone(), T_LABEL, name_color).truncate().max_w(STRIP_W - 8.0)
-            .cursor(Cursor::Pointer).on_press(move |s: &mut App| s.run(Command::SelectTrack(id))))
+        .child(on_cmd(row().key(format!("strip-name-{id}")).role("button").label(format!("Select {}", tr.name)).focusable(true).cursor(Cursor::Pointer).max_w(STRIP_W - 8.0)
+            .child(label(tr.name.clone(), T_LABEL, name_color).truncate()), Command::SelectTrack(id)))
         .child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")))
         .child(label(if by_solo { "BY SOLO".to_string() } else { format!("{kind}{fx}") }, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(STRIP_W - 6.0).key(format!("strip-kind-{id}")))
         .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))

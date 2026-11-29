@@ -94,6 +94,7 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
     };
     let mut body = col().w(620.0).padding(16.0).gap(10.0).radius(9.0).fill(t.panel).border(1.0, t.line)
         .shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Render / Export")
+        .modal(false, |s: &mut App| s.run(crate::command::Command::Export(ExportCmd::CloseDialog)))
         .child(row().center_y().gap(8.0).child(icon(&icons::FILE_MUSIC, 18.0).color(t.accent)).child(label("Render / Export", T_STRONG, t.text)))
         .child(text("The engine renders the project as it is now (saved or not), offline: nothing plays. The render runs in the background; editing and the transport go on.").font(T_SMALL).color(t.text_dim).w_full().wrap())
         .child(line(t, "Format", fmts))

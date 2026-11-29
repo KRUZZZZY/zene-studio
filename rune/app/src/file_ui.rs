@@ -58,6 +58,7 @@ pub fn view(s: &App, t: &Theme, d: &FileDialog) -> El {
     };
     let mut body = col().w(560.0).padding(16.0).gap(10.0).radius(9.0).fill(t.panel).border(1.0, t.line)
         .shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label(title.to_string())
+        .modal(false, |s: &mut App| s.run(Command::DialogCancel))
         .child(row().center_y().gap(8.0).child(icon(ic, 18.0).color(t.accent)).child(label(title, T_STRONG, t.text)));
     let say = |b: El, words: String| b.child(text(words).font(T_BODY).color(t.text).w_full().wrap());
     let mut buttons = row().gap(8.0).justify_end().w_full();

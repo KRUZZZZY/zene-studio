@@ -114,6 +114,8 @@ mod real_export_tests;
 mod plugin_tests;
 #[cfg(all(test, unix))]
 mod real_plugin_tests;
+#[cfg(test)]
+mod a11y_tests;
 
 use std::time::Duration;
 
@@ -364,6 +366,11 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= s.sync_fields();
+    // Keyboard focus on a track row (or its buttons) or a clip that the arrangement has scrolled
+    // out of view: scroll it in, as Rune does for its own scroll views (the lanes scroll by hand).
+    if let Some(k) = tx.focused().map(str::to_owned) {
+        changed |= reveal_focused(s, &k);
+    }
     s.sync_live();
     // S5 proposal: the readouts are live values the accessibility tree does not follow, so speak
     // what changed: the tempo, and where the playhead is when it stops or is moved while stopped.
@@ -407,6 +414,33 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+/// Scroll the arrangement so the focused track row or clip is on screen. True when it scrolled.
+pub fn reveal_focused(s: &mut App, key: &str) -> bool {
+    let id = |p: &str| key.strip_prefix(p).and_then(|r| r.parse::<u32>().ok());
+    let (track, tick) = if let Some(c) = id("clip-").and_then(|c| s.project.clip(c)) {
+        (c.track, Some(c.start))
+    } else if let Some(t) = ["track-", "mute-", "solo-", "arm-"].iter().find_map(|p| id(p)) {
+        (t, None)
+    } else {
+        return false;
+    };
+    let Some(i) = s.project.lanes().position(|t| t.id == track) else { return false };
+    let (th, h, before) = (s.track_height(), s.lanes_rect[3], (s.scroll_y, s.scroll));
+    let y = i as f32 * th;
+    if y < s.scroll_y {
+        s.scroll_y = y;
+    } else if y + th > s.scroll_y + h && h > th {
+        s.scroll_y = y + th - h;
+    }
+    if let Some(start) = tick {
+        let x = s.tick_to_x(start as f64);
+        if x < 0.0 || x > s.lanes_width() - 12.0 {
+            s.set_scroll(start as f64 - 24.0 / s.px_per_tick());
+        }
+    }
+    (s.scroll_y, s.scroll) != before
+}
+
 /// The window's title for the app's mode: never "simulated playback" with an engine attached.
 pub fn window_title(s: &App) -> String {
     match s.engine.link_status() {
@@ -443,7 +477,14 @@ thread_local! {
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
 
+/// Focused controls whose arrow keys move within their group (tabs, radio chips and choices,
+/// menu items): there the arrows are the group's, never the Edit menu's nudge or transpose.
+const ARROW_GROUPS: &[&str] = &["tab-", "chip-", "root-", "tag-", "record-mon-", "color-", "render-format-", "render-range-", "render-preset-", "mi-", "pal-"];
+
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Left | Key::Right | Key::Up | Key::Down) && tx.focused().is_some_and(|k| ARROW_GROUPS.iter().any(|p| k.starts_with(p))) {
+        return false;
+    }
     if s.palette.is_some() {
         return ui::palette_key(s, ev, tx);
     }
@@ -452,6 +493,8 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Escape => s.run(Command::DialogCancel),
             Key::Enter => s.run(Command::DialogOk),
+            // Focus moves inside the dialog (a Rune modal keeps it there).
+            Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             _ => {}
         }
         return true;
@@ -461,13 +504,19 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Escape => s.run(Command::Export(export::ExportCmd::CloseDialog)),
             Key::Enter => s.run(Command::Export(export::ExportCmd::Start)),
+            Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down => return false,
             _ => {}
         }
         return true;
     }
-    if ev.key == Key::Escape && s.menu.is_some() {
-        s.run(Command::CloseOverlays);
-        return true;
+    if s.menu.is_some() {
+        // An open menu is modal: Escape closes it; every other key is the menu's (arrows move
+        // between its items, Space and Enter run the focused one), never a project shortcut.
+        if ev.key == Key::Escape {
+            s.run(Command::CloseOverlays);
+            return true;
+        }
+        return false;
     }
     // Arrow keys in the browser list (on selected notes they are the Notes menu's commands).
     if s.notes_active() {
@@ -555,6 +604,9 @@ fn main() {
         ..AppSpec::new("Zene Studio (Rune prototype)", (1366.0, 768.0), init, ui::view)
     })
     .keep_running()
+    // Tab and Shift-Tab reach every control, buttons included, on every platform: macOS's default
+    // (Keyboard navigation off) would skip buttons, and keyboard-only use of the DAW needs them (Q050-516).
+    .tab_visits_controls(true)
     .on_close(on_close)
     // Rune's window's native id, for placing plug-in editors beside it (Q050-515).
     .on_window(plugins::note_window);

@@ -202,7 +202,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         Some(m) => format!("{} of {m}", lib.items.len()),
         None => format!("{}", lib.items.len()),
     };
-    let mut panel = col().key("browser").w(BROWSER_W).h_full().min_h(0.0).padding(10.0).gap(8.0).fill(t.panel).border_sides([0.0, 1.0, 0.0, 0.0], t.line)
+    let mut panel = col().key("browser").role("region").label("Browser").w(BROWSER_W).h_full().min_h(0.0).padding(10.0).gap(8.0).fill(t.panel).border_sides([0.0, 1.0, 0.0, 0.0], t.line)
         .child(row().center_y().justify_between().child(section(t, "Library")).child(label(count, T_NUM_SMALL, t.text_faint).key("browser-count")))
         .child(search).child(chips).child(places).child(tags)
         .child(hint(list, s, "Drag an item onto a track (or below the last one for a new track), double-click it, or press Enter to add it at the playhead"));

@@ -14,7 +14,7 @@ const TABS_H: f32 = 30.0;
 pub fn view(s: &App, t: &Theme) -> El {
     let tab = |name: &str, ic: &'static rune::Icon, which: DockTab, key: &str| {
         let on = s.dock_tab == which;
-        let b = row().key(key).center().gap(6.0).h(TABS_H).px(12.0).role("tab").checked(on).focusable(true).cursor(Cursor::Pointer)
+        let b = row().key(key).center().gap(6.0).h(TABS_H).px(12.0).role("tab").focus_selected(on).focusable(true).cursor(Cursor::Pointer)
             .child(icon(ic, 14.0).color(if on { t.text } else { t.text_faint }))
             .child(label(name, if on { T_STRONG } else { T_BODY }, if on { t.text } else { t.text_dim }));
         // The open tab is bold and underlined; colour is not what marks it.
@@ -33,15 +33,18 @@ pub fn view(s: &App, t: &Theme) -> El {
         },
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
     };
-    let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
+    // The tabs are one Tab stop (the open one); Left and Right move between them and open them.
+    let list = row().key("dock-tabs").role("tablist").label("Dock").focus_group().center_y().h(TABS_H)
         .child(tab("Mixer", &icons::SLIDERS_VERTICAL, DockTab::Mixer, "tab-mixer"))
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
-        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
+        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"));
+    let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
+        .child(list)
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
         .child(on_cmd(icon_button(t, &icons::CHEVRON_DOWN, "Hide the dock").key("dock-hide").h(22.0).fill(rune::Color::TRANSPARENT).mr(6.0), Command::ToggleDock));
     let body = match s.dock_tab {
         DockTab::Mixer => crate::mixer::view(s, t),
-        DockTab::PianoRoll => crate::roll::view(s, t),
+        DockTab::PianoRoll => col().key("piano-roll").role("region").label("Piano roll").grow(1.0).min_h(0.0).w_full().child(crate::roll::view(s, t)),
         DockTab::Record => crate::record_ui::view(s, t),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)

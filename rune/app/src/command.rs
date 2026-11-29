@@ -182,6 +182,9 @@ pub enum Command {
     Plugin(crate::plugins::PluginCmd),
 }
 
+/// How menus, the palette and assistive technology write the primary modifier on this platform.
+pub const PRIMARY: &str = if cfg!(target_os = "macos") { "Cmd+" } else { "Ctrl+" };
+
 /// A key a command is bound to. `primary` is Ctrl (Cmd on macOS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chord {
@@ -235,7 +238,7 @@ impl Chord {
             ChordKey::Up => "Up".into(),
             ChordKey::Down => "Down".into(),
         };
-        format!("{}{}{k}", if self.primary { "Ctrl+" } else { "" }, if self.shift { "Shift+" } else { "" })
+        format!("{}{}{k}", if self.primary { PRIMARY } else { "" }, if self.shift { "Shift+" } else { "" })
     }
     pub fn matches(&self, ev: &KeyEvent) -> bool {
         let m = ev.mods;

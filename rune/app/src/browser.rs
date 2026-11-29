@@ -136,7 +136,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             })));
     }
 
-    let mut panel = col().key("browser").w(BROWSER_W).h_full().min_h(0.0).padding(10.0).gap(9.0).fill(t.panel).border_sides([0.0, 1.0, 0.0, 0.0], t.line)
+    let mut panel = col().key("browser").role("region").label("Browser").w(BROWSER_W).h_full().min_h(0.0).padding(10.0).gap(9.0).fill(t.panel).border_sides([0.0, 1.0, 0.0, 0.0], t.line)
         .child(row().center_y().justify_between().child(section(t, "Browser")).child(label(format!("{} of {}", found.len(), LIBRARY.len()), T_NUM_SMALL, t.text_faint).key("browser-count")))
         .child(search).child(chips).child(section(t, "Packs")).child(packs)
         .child(section(t, "Sounds"))
