@@ -127,6 +127,20 @@ ControlResult fadeCurve(const QJsonObject& args)
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("curve"), curve}});
 }
 
+//! Write a speed envelope that differs from @a before: one Clip checkpoint (one honest undo step), the song marked
+//! modified. Split out of speed() so that function stays inside the complexity target (tests/complexity-gate.sh).
+void writeSpeedIfChanged(SampleClip* clip, const ClipEdits& before, const ClipEdits& after)
+{
+	if (after.speedFrom == before.speedFrom && after.speedTo == before.speedTo && after.speedInTicks == before.speedInTicks &&
+		after.speedOutTicks == before.speedOutTicks)
+	{
+		return;
+	}
+	clip->addJournalCheckPoint();
+	clip->setClipEdits(after);
+	Engine::getSong()->setModified();
+}
+
 //! ED-152 / ED-179: a sample clip's speed ramp and its tape-start and tape-stop speed fades.
 ControlResult speed(const QJsonObject& args)
 {
@@ -157,13 +171,7 @@ ControlResult speed(const QJsonObject& args)
 			QStringLiteral("fade_in (%1) + fade_out (%2) do not fit the clip's length (%3 ticks): the tape start and the "
 				"tape stop would overlap. Shorten them.").arg(after.speedInTicks).arg(after.speedOutTicks).arg(length));
 	}
-	if (after.speedFrom != before.speedFrom || after.speedTo != before.speedTo || after.speedInTicks != before.speedInTicks ||
-		after.speedOutTicks != before.speedOutTicks)
-	{
-		clip->addJournalCheckPoint();
-		clip->setClipEdits(after);
-		Engine::getSong()->setModified();
-	}
+	writeSpeedIfChanged(clip, before, after);
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("from"), after.speedFrom}, {QStringLiteral("to"), after.speedTo},
 		{QStringLiteral("fade_in"), after.speedInTicks}, {QStringLiteral("fade_out"), after.speedOutTicks}});
 }
