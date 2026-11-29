@@ -179,6 +179,11 @@ private slots:
 		QTemporaryDir home;
 		QVERIFY(home.isValid());
 		const QByteArray source = QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><project name=\"caf\xe9\"/>");
+		// The fixture has to BE non-UTF-8, or this case would pass while the dump
+		// path still converted the bytes: 0xE9 alone is not a valid UTF-8
+		// sequence, so a QString round trip replaces it with EF BF BD.
+		QVERIFY(source.contains('\xE9'));
+		QVERIFY(QString::fromUtf8(source).toUtf8() != source);
 		const QString input = QDir(home.path()).filePath(QStringLiteral("latin1.mmp"));
 		QVERIFY(writeFile(input, source));
 		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("compress"), input});
