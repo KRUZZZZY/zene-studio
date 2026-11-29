@@ -2,6 +2,9 @@ FIXED
 
 # Cluster Q050-306-port: port "Make hardware ping cancellation reset-safe"
 
+IMPLEMENTED - Q050-306-port: the finding is a bug fix (FIXED, line 1); the ported subset of the
+accepted Q050-306 feature line is recorded in `docs/050-features/Q050-306-port.md`.
+
 ## The finding
 
 ```json
@@ -185,26 +188,81 @@ file was changed, so `tests/upstream-modifications.txt` is untouched.
 
 ## Self-check
 
-* **Is the fix at the cause, not a symptom?** Yes: the request records the rate it was made at
-  (`src/core/HardwareInsert.cpp:183-187`) and the period drops a request or a wait that no
-  longer matches the device (`src/core/HardwareInsert.cpp:238-239`). Without the recorded rate
-  the reset cannot be detected at all, which is why the port needs both halves.
-* **Does the test fail without the fix and pass with it?** Yes: 4b above, exit 8 then exit 0,
-  same assertion both times, `test-3-red-without-fix.log` and `test-4-green.log`.
-* **Does the test use timing, sleeps or races?** No. It drives the state machine's own seam on
-  one thread; the reset is an injected rate, not a clock.
-* **Every caller/sibling checked?** `requestPing()` (the only caller of `requestPingAt`), the
-  audio thread's `claimPing()` write, and `setSettings()`'s read were all changed together;
-  `cancelPing()`/`movePingTo()`/`publishPingResult()`/`failPing()` are unchanged and still use
-  the one-word compare-and-swap.
-* **Realtime?** One relaxed atomic load per period on the audio thread; nothing new allocates,
-  locks, waits or logs; both atomics stay asserted lock-free.
-* **Header rebuilt everywhere?** `zene`, `HardwareIoTest`, `HardwareOutputBusTest` and
-  `MixerInsertLatencyTest` were rebuilt after the header change (`build-2.log`, `build-4.log`).
-* **Not verified here:** the reset path was exercised through the injected rate, not by
-  restarting a real backend at another sample rate (no test backend can do that on this box).
-  Local TSan does not run here, so the cross-thread ordering is argued from the
-  release/acquire compare-and-swap, not measured.
+This unit's id starts with `Q050-`, so `submit_check.py` reads it as a feature unit and asks the
+feature questions. Each is answered below with the evidence from this session.
+
+* **1. Each new test FAILS with the product change reverted, then PASSES restored.** Yes - step
+  4b, in this order: `git diff -- include/HardwareInsert.h src/core/HardwareInsert.cpp >
+  .../logs/fix.patch` (exit 0), `git apply -R .../logs/fix.patch` (exit 0), `cmake --build build
+  --target HardwareIoTest -j4` (exit 0, `build-3-red.log`), `ctest -R '^HardwareIoTest$'
+  --output-on-failure` from `build/tests` -> **exit 8** (`test-3-red-without-fix.log`), then
+  `git apply .../logs/fix.patch` (exit 0), rebuild (exit 0, `build-4.log`), `ctest -R
+  'HardwareIoTest|HardwareOutputBusTest|MixerInsertLatencyTest'` -> **exit 0**
+  (`test-4-green.log`). The same test had already failed before the fix existed at all:
+  `test-1-red.log`, exit 8.
+* **2. Every acceptance criterion is proven by a test I ran.** The one product criterion this
+  port carries - "a ping requested at the old device rate is dropped by a device reset instead
+  of clicking into the new device" (the accepted record's criterion 1,
+  `docs/050-features/Q050-306.md` on `feat/050-Q050-306-oc`) - is proven by
+  `HardwareIoTest::aDeviceResetDropsAPingRequestedAtTheOldRate`: PASS in `test-2-green.log`
+  (exit 0) and `test-4-green.log` (exit 0), FAIL at `HardwareIoTestParts2.h(302)` in
+  `test-1-red.log` and `test-3-red-without-fix.log` (exit 8). The accepted record's other five
+  criteria belong to the cancel command and the menu entry, which this job does not port (see
+  `docs/050-features/Q050-306-port.md`), so they are not criteria here.
+* **3. Each edit is ONE undo step, no new command.** Nothing in the diff registers, changes or
+  reclassifies a command: the changed files are `include/HardwareInsert.h`,
+  `src/core/HardwareInsert.cpp` and the two test files (`git diff --name-only` of the commit).
+  No new undo step exists to make; the ping's undo path is untouched and still one step under
+  the change lock (`src/core/ControlCommandsHardwareInsert.cpp:65-76`), and
+  `anUndoCancelsThePingItRequested` + `aPingMeasuresTheLoopAndFeedsDelayCompensation` (undo
+  depth assertions) pass in the 41 (`test-2-green-direct.log`).
+* **4. Nothing added on the audio thread allocates, frees, locks, waits, does I/O or signals.**
+  The audio-path functions touched, and what each gained: `HardwareInsert::process()` - one
+  relaxed `std::atomic<sample_rate_t>` load (`src/core/HardwareInsert.cpp:238`) and one widened
+  comparison (`:239`), the existing bounded compare-and-swap (`movePingTo`, `:194-209`) is
+  reused; `claimPing()` (`:329-348`) - a plain store replaced by a relaxed atomic store
+  (`:342`); `requestPingAt()` (`:183-187`) runs on the interface thread only. No allocation,
+  free, mutex, wait, I/O or signal in any of them, and no Qt call at all. The two lock-free
+  assertions for `std::atomic<std::int64_t>` and `std::atomic<sample_rate_t>`
+  (`src/core/HardwareInsert.cpp:42-46`) still hold. submit_check's own audio-path scan reports
+  `PASS no allocation, lock, signal or I/O added inside audio-path functions`. ThreadSanitizer
+  does not run on this box, so the cross-thread ordering is argued, not measured: the rate is
+  stored relaxed before the release compare-and-swap that publishes `Requested`/`Waiting`, and
+  the period's acquiring load of the state word orders the rate with it (`:234-237`).
+* **5. Old projects load and render as before; new data round-trips.** No format change: the
+  saved `<hardwareinsert>` element, `loadMeasurement()` and the `Settings` struct are untouched
+  (`git diff -- include/HardwareInsert.h src/core/HardwareInsert.cpp` writes no
+  `Settings` field and no attribute). `everythingSurvivesASaveAndLoad`,
+  `savedInsertMeasurementAtAnotherSampleRateIsDiscarded`,
+  `liveInsertMeasurementIsDiscardedWhenSampleRateChanges`,
+  `malformedInsertLatencyUsesTheMeasuredFigure` and `malformedInsertMeasurementKeepsUnknownSentinel`
+  all pass in `Totals: 41 passed, 0 failed` (`test-2-green-direct.log`).
+* **6. Completeness, real path and agent path.** The user path is the existing Hardware I/O
+  menu item "Measure Insert Latency" (`src/gui/MixerHardwareMenu.cpp:142`) and the agent path is
+  the same registered command `mixer.hardware_insert_ping`
+  (`src/core/ControlCommandsHardwareInsert.cpp:174`); both reach `requestPing()`, which now
+  records the rate, so both are reset-safe. Edge cases tried: reset between the request and the
+  next period (the regression); reset while the ping waits; a fresh request after the reset
+  (still clicks - no over-rejection); disable, route change and the undo cancel (existing
+  tests, still green); project reset through `setSettings(defaults)` (existing
+  `disablingAnInsertCancelsAnInProgressPing` and `changingAnInsertRouteCancelsAnInProgressPing`).
+  No target, row or generation is renamed, added or removed.
+* **7. The GUI test drives the visible control.** Not applicable: no GUI file changed here, so
+  submit_check's two GUI rows are WARN, not FAIL. The GUI entry point that exists
+  (`src/gui/MixerHardwareMenu.cpp:142`) is unchanged and its driver,
+  `tests/src/gui/MixerInsertLatencyTest.cpp:133`, is unchanged and passes (`test-3-family.log`,
+  exit 0) - driving it here would re-test the same unchanged widget.
+* **8. Qt 5.15 / MSVC / macOS portability.** The fix adds no Qt API and no platform API: the
+  header already included `<atomic>`, `<bit>`, `<cstdint>` and already held a
+  `std::atomic<sample_rate_t>` member; the change makes a second member of that same type and
+  moves a store into a small private method. No `windows.h` names, no `std::filesystem`, no
+  Qt-6-only call. `sample_rate_t` is `std::uint32_t` (`include/LmmsTypes.h:42`), and the existing
+  `static_assert(std::atomic<sample_rate_t>::is_always_lock_free)` would refuse a target where
+  it is not.
+* **Unverified here:** the device reset is exercised through the injected rate (the field a
+  request writes and a period reads), not by restarting a real backend at another rate - no test
+  backend on this box can do that. Local TSan does not run, so concurrency is argued, not
+  measured.
 
 ## Other findings (not fixed here)
 
