@@ -52,44 +52,79 @@ previous / next note (Shift adds it to the selection)").
 
 ## Commands and exit codes
 
+Round 2 runs, in this round's log folder. The product code is commit `44ccf4adcb` (unchanged since round 1; the
+`data/manual/index.html` and `docs/NOTE-EDITOR.md` hunks come with it).
+
 `WT=/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f`,
-`LOG=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f.r1/logs`.
+`LOG=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f.r2/logs`.
 
 | Phase | Command | EXIT | What the log shows |
 |---|---|---:|---|
-| RED build (cwd `$WT`) | `cmake --build $WT/build --target CanvasKeyboardTest -j4 > $LOG/build-1.log 2>&1; echo EXIT=$?` | 0 | test target built with the new test only |
-| RED run (cwd `$WT/build/tests`) | `ctest -R '^CanvasKeyboardTest$' --output-on-failure > $LOG/test-1.log 2>&1; echo EXIT=$?` | 8 | `Totals: 17 passed, 2 failed`; `shiftExtendsTheNoteWalkWithoutAlt` failed on the 1-note selection, and the `claimedBy(Shift+Right)` line failed |
-| GREEN build (cwd `$WT`) | `cmake --build $WT/build --target zene NoteEditorFlTest LaneReadoutTest NoteEditorTest CanvasKeyboardTest ItemListPanelTest PianoRollBenchmarkTest -j4 > $LOG/build-2.log 2>&1; echo EXIT=$?` | 0 | `zene` and the note-editor test family rebuilt |
-| GREEN run (cwd `$WT/build/tests`) | `ctest -R '^(CanvasKeyboardTest\|NoteEditorFlTest\|LaneReadoutTest\|NoteEditorTest\|ItemListPanelTest\|PianoRollBenchmarkTest)$' --output-on-failure > $LOG/test-2.log 2>&1; echo EXIT=$?` | 0 | `100% tests passed out of 6`; the QtTest totals are `19 passed, 0 failed, 0 skipped` (also run directly: `./CanvasKeyboardTest`, 19 passed) |
-| reverse patch (cwd `$WT`) | `git diff -- src/gui/noteeditor/NoteCanvasAccess.cpp src/gui/noteeditor/NoteCanvasKeys.cpp src/gui/noteeditor/NoteCanvas.cpp data/manual/index.html docs/NOTE-EDITOR.md > $LOG/fix.patch` | 0 | the product hunks, no test hunk |
-| reverse apply | `git apply -R $LOG/fix.patch` | 0 | working tree back to base product code |
-| reversed build | `cmake --build $WT/build --target zene NoteEditorFlTest LaneReadoutTest NoteEditorTest CanvasKeyboardTest ItemListPanelTest PianoRollBenchmarkTest -j4 > $LOG/build-3.log 2>&1; echo EXIT=$?` | 0 | rebuilt with the fix reverted |
-| reversed run | `ctest -R '^(CanvasKeyboardTest\|NoteEditorFlTest\|LaneReadoutTest\|NoteEditorTest\|ItemListPanelTest\|PianoRollBenchmarkTest)$' --output-on-failure > $LOG/test-3.log 2>&1; echo EXIT=$?` | 8 | only `CanvasKeyboardTest` failed; 5 of 6 passed |
-| restore patch | `git apply $LOG/fix.patch` | 0 | product code back |
-| restored build | `cmake --build $WT/build --target zene NoteEditorFlTest LaneReadoutTest NoteEditorTest CanvasKeyboardTest ItemListPanelTest PianoRollBenchmarkTest -j4 > $LOG/build-4.log 2>&1; echo EXIT=$?` | 0 | rebuilt with the fix |
-| restored run | `ctest -R '^(CanvasKeyboardTest\|NoteEditorFlTest\|LaneReadoutTest\|NoteEditorTest\|ItemListPanelTest\|PianoRollBenchmarkTest)$' --output-on-failure > $LOG/test-4.log 2>&1; echo EXIT=$?` | 0 | `100% tests passed out of 6` |
-| GUI harness driver | `QT_QPA_PLATFORM=offscreen python3 $LOG/gui-harness-1129.py $WT/build/zene $LOG > $LOG/gui-harness-6.log 2>&1; echo EXIT=$?` | 0 | `PASS`; `selected after the walk: ['62@192', '64@0']`; `window.screenshot` 1600x1000 |
-| shared note-editor harness | `QT_QPA_PLATFORM=offscreen python3 $WT/tests/control-note-editor.py $WT/build/zene $LOG/note-editor-shots > $LOG/gui-harness-3.log 2>&1; echo EXIT=$?` | 1 | one FAIL unrelated to this cluster: `a real instrument is available for the conversion (devices=[])` - see "Other findings" |
+| reverse the product hunks (cwd `$WT`) | `git diff 34b5e30a24..HEAD -- src/gui/noteeditor/NoteCanvasAccess.cpp src/gui/noteeditor/NoteCanvasKeys.cpp src/gui/noteeditor/NoteCanvas.cpp data/manual/index.html docs/NOTE-EDITOR.md > $LOG/fix.patch; echo EXIT_DIFF=$?` then `git apply -R $LOG/fix.patch; echo EXIT_REVERSE=$?` | `EXIT_DIFF=0`, `EXIT_REVERSE=0` | 109-line patch, the tree holds the base product code (5 files modified) |
+| RED build (cwd `$WT`) | `cmake --build $WT/build --target zene NoteEditorFlTest LaneReadoutTest NoteEditorTest CanvasKeyboardTest ItemListPanelTest PianoRollBenchmarkTest -j4 > $LOG/build-1.log 2>&1; echo EXIT=$?` | 0 | rebuilt with the fix reverted |
+| RED run (cwd `$WT/build/tests`) | `ctest -R '^(CanvasKeyboardTest\|NoteEditorFlTest\|LaneReadoutTest\|NoteEditorTest\|ItemListPanelTest\|PianoRollBenchmarkTest)$' --output-on-failure > $LOG/test-1.log 2>&1; echo EXIT=$?` | 8 | only `CanvasKeyboardTest` failed; 5 of 6 passed |
+| restore the product hunks | `git apply $LOG/fix.patch; echo EXIT_APPLY=$?` | `EXIT_APPLY=0` | product code back, tree then holds only the report edit |
+| GREEN build | `cmake --build $WT/build --target zene NoteEditorFlTest LaneReadoutTest NoteEditorTest CanvasKeyboardTest ItemListPanelTest PianoRollBenchmarkTest -j4 > $LOG/build-2.log 2>&1; echo EXIT=$?` | 0 | rebuilt with the fix |
+| GREEN run | `ctest -R '^(CanvasKeyboardTest\|NoteEditorFlTest\|LaneReadoutTest\|NoteEditorTest\|ItemListPanelTest\|PianoRollBenchmarkTest)$' --output-on-failure > $LOG/test-2.log 2>&1; echo EXIT=$?` | 0 | `100% tests passed out of 6` |
+| GUI driver, real keys (cwd `$LOG`) | `DISPLAY=:99 QT_QPA_PLATFORM=xcb python3 -u $LOG/gui-walk-driver.py $WT/build/zene $LOG > $LOG/gui-harness-4.log 2>&1; echo EXIT=$?` | 0 | the quoted log under "GUI evidence": the state after each of the three keys and `PASS` |
 | gate | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $WT > $LOG/gate-1.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS` (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f > $LOG/submit-1.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS - submit`: commits on the branch, working tree clean, report, tests added or changed, gates - and the five ASK items answered in `## Self-check` below |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT gui-1129-session-move-through-piano-roll-notes-wi-34b5e30a245f > $LOG/submit-1.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS - submit`: commits on the branch, working tree clean, report, tests added or changed, gates - the five ASK items are answered below |
 
-## GUI evidence
+Round 1 (same product code) is in `...r1/logs`: `build-1.log`..`test-4.log` for the first red/green and the initial
+reverse-patch cycle, `gate-1.log`, `submit-1.log`/`submit-2.log`.
 
-The socket has no key-injection command (and a bug fix may not add one), so the driver rides the commands the fixed
-key path runs - `moveCursor` ends in `note.select` with the cursor note plus the selection - and photographs the
-resulting state of the real `zene` binary under `offscreen`:
+## GUI evidence: the reported keys, delivered as real key events
 
-- `$LOG/gui-1129-note-walk-extension.png`, 1600x1000, sha256
-  `e843d057ca2676d7fe53697fbabcd3f3f9b42d03e77ec1e3a377080b437de11e`: the note editor on the chord clip with the
-  inspector reading `SELECTED NOTES 2 note(s)`, `KEY Multiple values`, and the velocity lane reading
-  `2 selected: 100 %` - the chord tone and the next note in time, the state `Alt+Right`, `Alt+Up`, `Shift+Right`
-  leaves behind. The key handling itself is proven by `CanvasKeyboardTest::shiftExtendsTheNoteWalkWithoutAlt`.
+The control socket has no key-injection command (and a bug fix may not add one), so the driver runs the real `zene`
+binary on a virtual X display and delivers the report's keys as X keyboard events. They reach
+`NoteCanvas::keyPressEvent` through Qt's own path (X server -> `QKeyEvent` -> the widget), not through a command:
+
+- display: `Xvnc :99 -geometry 1600x1000 -depth 24 -SecurityTypes None -rfbport 0 -nolisten tcp -ac -extension GLX
+  -extension DRI3 -extension DRI2` (this box has no Xvfb and no xdotool; `xte` from xautomation sends XTest events);
+- app: `zene` with `QT_QPA_PLATFORM=xcb` and `DISPLAY=:99` (the harness config: Dummy audio device, fresh HOME). The
+  control socket is used for setup only - a chord (C5 and E5) at tick 0 and D5 at tick 192, then
+  `window.note_editor_set` to open that clip, which is what opening a clip does - and for the read-backs;
+- keys: `xte 'mouseclick 1'` on the note grid (the report's "click the canvas"), then `xte 'keydown Alt_L' 'key Right'
+  'keyup Alt_L'`, `xte 'keydown Alt_L' 'key Up' 'keyup Alt_L'` and `xte 'keydown Shift_L' 'key Right' 'keyup
+  Shift_L'`, after the driver gives the app window the X input focus and puts the pointer in the grid (libX11
+  through ctypes, `gui-walk-driver.py`).
+
+Driver command (cwd `$LOG`): `DISPLAY=:99 QT_QPA_PLATFORM=xcb python3 -u $LOG/gui-walk-driver.py $WT/build/zene $LOG >
+$LOG/gui-harness-4.log 2>&1; echo EXIT=$?` - **EXIT 0**. It fails the run when a key does not do what the fix
+promises; `gui-harness-4.log` reads:
+
+```
+window 0x400011 1600x1000
+screenshot gui-1129-walk-0-clicked.png 1600x1000
+key Right -> selected ['60@0']
+screenshot gui-1129-walk-1-alt-right.png 1600x1000
+key Up -> selected ['64@0']
+screenshot gui-1129-walk-2-alt-up.png 1600x1000
+key Right -> selected ['62@192', '64@0']
+screenshot gui-1129-walk-3-shift-right.png 1600x1000
+notes after the walk: [(60, 0), (62, 192), (64, 0)]
+PASS: Alt+Right, Alt+Up and Shift+Right moved the keyboard cursor and extended the selection
+```
+
+| Capture (1600x1000, `window.screenshot`) | sha256 | What it shows |
+|---|---|---|
+| `gui-1129-walk-0-clicked.png` | `62b680cd75fa4e62ffb3b4d612c7fdb107802642e516cacfafc4d2307e7bc40` | after the click: the note grid carries the keyboard focus ring, nothing selected |
+| `gui-1129-walk-1-alt-right.png` | `d893430d526f0c50b30238e5d11a255e8cc59f3d6ae52ccde06b319ad427a8cc` | after Alt+Right: the cursor ring is on C5 (0:60), the first note in time; `1 note(s)` |
+| `gui-1129-walk-2-alt-up.png` | `a8713162fa21a2bf8ca98f8ce2fb36507ac5449aad69236c980fa512698d4ef0` | after Alt+Up: the ring has moved to E5 (0:64), the chord tone above |
+| `gui-1129-walk-3-shift-right.png` | `6b47abfe92992cefd504cbaa41459ff23e438265ab91767b5bad5dc6e7a22efe` | after Shift+Right: the ring is on D5 (192:62) while E5 stays selected - inspector `SELECTED NOTES 2 note(s)`, `KEY Multiple values`, velocity lane `2 selected: 100 %`; no note moved |
+
+The `-zoom.png` crops of the grid (2x, `sha256 31400eb5...`, `fd74a09d...`, `7891c4fd...`) make the ring legible: it
+sits on C5 after Alt+Right, on E5 after Alt+Up, and on D5 after Shift+Right, with E5 keeping the selected edge.
+
+The key path is also pinned deterministically by
+`CanvasKeyboardTest::shiftExtendsTheNoteWalkWithoutAlt` (red 8 / green 0, below). The round-1 capture
+(`$LOG/../r1/logs/gui-1129-note-walk-extension.png`), which drove `note.select` directly, is replaced by these.
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Reverted: `test-3.log`,
-  ctest EXIT 8 with `CanvasKeyboardTest` failing. Restored: `test-4.log`, ctest EXIT 0. Before the fix at all:
-  `test-1.log`, EXIT 8.
+- **The regression test FAILS with the product change reverted and PASSES with it.** Round 2: reverted, `test-1.log`
+  ctest **EXIT 8** with `CanvasKeyboardTest` failing (5 of 6 passed); restored, `test-2.log` ctest **EXIT 0**
+  (6 of 6). Round 1, before any fix: `...r1/logs/test-1.log` EXIT 8; fix restored: `test-4.log` EXIT 0.
 - **The test is deterministic.** It drives `QTest::keyClick` into the real `NoteCanvas` and asserts the clip's own
   selection flags and positions immediately; there is no timer, sleep, wall-clock value, second thread or
   event-loop wait, and the clip is rebuilt in `init()` with fixed notes (keys 60/64 at tick 0, key 62 at tick 192).
@@ -116,8 +151,9 @@ resulting state of the real `zene` binary under `offscreen`:
 
 - `tests/control-note-editor.py` fails one check in this headless environment, independent of this cluster:
   `plugin.list {kind: instrument, loadable_only: true}` answers no devices, so its automation-conversion fixture
-  finds no `tripleoscillator` (`devices=[]`). Probe: `$LOG/gui-harness-4-probe.log` -
-  `plugin.list ok=True devices=0`, and unfiltered `devices=2 names=['sine_fcac', 'noise_white']`. Not touched here.
+  finds no `tripleoscillator` (`devices=[]`). Probe (round 1):
+  `...r1/logs/gui-harness-4-probe.log` - `plugin.list ok=True devices=0`, and unfiltered
+  `devices=2 names=['sine_fcac', 'noise_white']`. Not touched here.
 - The inspector's `SELECTED NOTES` readout rebuilds on its own deferred timer (`InspectorPanel::m_pending`), so a
-  screenshot taken immediately after a selection command shows the previous count. The driver waits 0.8 s before
-  `window.screenshot` for that reason; not changed here.
+  screenshot taken immediately after the key shows the previous count. `gui-walk-driver.py` waits 0.6 s after each
+  key before capturing for that reason; not changed here.
