@@ -90,6 +90,9 @@ pub mod surface;
 pub mod tools;
 #[cfg(unix)]
 pub mod session;
+/// W8: note pitch curves, MPE streams and step input.
+#[cfg(unix)]
+mod curves;
 
 #[cfg(unix)]
 pub use imp::*;

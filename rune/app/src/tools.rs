@@ -37,6 +37,8 @@ pub enum ToolKey {
     Controllers(ClipId),
     PitchCurve(ClipId, NoteId),
     Expression(ClipId, NoteId),
+    /// W8: `note.expression_stream_get`: a note's time-varying MPE expression (drawn lanes).
+    ExprStream(ClipId, NoteId),
     Chords,
     Progressions,
     Grooves,
@@ -62,7 +64,7 @@ impl ToolKey {
     pub fn groups(&self) -> &'static [&'static str] {
         match self {
             ToolKey::Schemas | ToolKey::ScaleList | ToolKey::Progressions | ToolKey::Tuner => &[],
-            ToolKey::NoteRows(_) | ToolKey::Steps(..) | ToolKey::PitchCurve(..) | ToolKey::Expression(..) => &["note", "groove", "scale", "chord", "clip"],
+            ToolKey::NoteRows(_) | ToolKey::Steps(..) | ToolKey::PitchCurve(..) | ToolKey::Expression(..) | ToolKey::ExprStream(..) => &["note", "groove", "scale", "chord", "clip"],
             ToolKey::Scale(_) => &["scale", "note", "groove", "chord"],
             ToolKey::KeyNames(_) => &["key_names"],
             ToolKey::Controllers(_) => &["clip"],

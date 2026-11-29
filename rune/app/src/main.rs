@@ -62,6 +62,10 @@ mod steps;
 mod harmony;
 mod note_tools;
 mod roll_extras;
+mod ctl_lane;
+mod step_input;
+mod follow_ui;
+mod perform;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -171,9 +175,17 @@ mod real_arrange_w2_tests;
 #[cfg(all(test, unix))]
 mod auto_lane_tests;
 #[cfg(all(test, unix))]
+mod ctl_lane_tests;
+#[cfg(all(test, unix))]
+mod launcher_w8_tests;
+#[cfg(all(test, unix))]
 mod real_w8_rig;
 #[cfg(all(test, unix))]
 mod real_auto_lane_tests;
+#[cfg(all(test, unix))]
+mod real_ctl_lane_tests;
+#[cfg(all(test, unix))]
+mod real_launcher_w8_tests;
 
 use std::time::Duration;
 
@@ -598,6 +610,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         return false;
+    }
+    // W8: keyboard step input takes its keys first while it is on.
+    if s.step_key(ev) || s.perform_key(ev) {
+        return true;
     }
     // Arrow keys in the browser list (on selected notes they are the Notes menu's commands).
     if s.notes_active() {

@@ -993,9 +993,12 @@
     "session",
     "window"
    ],
-   "status": "deferred",
-   "note": "W4: Launcher menu: stop all, back to arrangement, launch scene 1/2, capture scene, capture into cell, land recorded launches, next setlist entry; Perform Mode is not built",
-   "owner_accepted": false
+   "status": "equivalent",
+   "evidence": [
+    "test:perform_mode_launches_scenes_by_key_and_stops_all_with_escape",
+    "test:real_engine_follow_action_chains_and_perform_mode"
+   ],
+   "note": "W4's Launcher menu (stop all, back to arrangement, scenes 1/2, capture scene and cell, land recorded launches, next setlist entry) plus W8's Perform Mode (Launcher > Perform Mode, and the launcher bar's Perform button)"
   },
   {
    "kind": "qt_workflow",
@@ -1530,9 +1533,9 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "note": "Q050-510 plus W4: properties lane (pan/probability/release), note properties, scale shading, key names, ghost notes of the track's other clips, transforms (test:real_engine_note_tools_properties_scale_and_steps). Not built: Shift-click range selection, a note context menu; single-note audition is an engine gap (no single-note preview command)",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "single-note audition: the engine has no single-note preview command (W4 gap). Built by W8: Shift-click selects the range from the lead note (time and pitch), Ctrl/Cmd-click toggles one note, the Menu key, Shift+F10 or Shift+right-click open the note context menu (the Notes menu on the selection; a plain right-click still deletes, as the Qt editor's) (test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu). Not built: the keyboard's semitone-marker menu (mark a semitone, its octaves, the scale or chord, select all notes on a key)",
+   "note": "evidence of what is built: test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
   },
   {
    "kind": "qt_workflow",
@@ -1543,9 +1546,9 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "note": "W4: lanes for velocity, pan, probability, release velocity; note properties; step input as a form; pitch curve and MPE expression typed per note (test:real_engine_note_tools_properties_scale_and_steps). Not built: drawn controller (CC) and expression lanes (CC lanes are typed point lists), keyboard-driven step input mode, lyrics shown on notes (note.list reports no lyrics)",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "note.list reports no lyrics and no slide flag (W4 gap, re-measured by W8 probe ~/.cache/zene-tmp/rune-w8/p5.py on 0.4.0-alpha.8823): lyrics can be set (the Lyrics form) but not drawn on the notes. Built by W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes (test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys, test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes), the keyboard Step Input mode with the Qt mode's two QWERTY rows, octave keys, rests and the cursor (test:keyboard_step_input_enters_notes_at_the_cursor, test:real_engine_drawn_controller_lanes_and_step_input); a MIDI keyboard is not a step source (Rune opens no MIDI port)",
+   "note": "evidence of what is built: test:keyboard_step_input_enters_notes_at_the_cursor"
   },
   {
    "kind": "qt_workflow",
@@ -1575,9 +1578,13 @@
     "note",
     "clip"
    ],
-   "status": "deferred",
-   "note": "W4: velocity and per-note property lanes are drawn and dragged; CC lanes are listed and replaced as typed tick:value points (clip.controllers_set), not drawn",
-   "owner_accepted": false
+   "status": "equivalent",
+   "evidence": [
+    "test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys",
+    "test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes",
+    "test:real_engine_drawn_controller_lanes_and_step_input"
+   ],
+   "note": "W8: a drawn controller lane under the note-property lane (W4's velocity, pan, probability and release lanes stay): the clip's CC lanes, pitch bend and aftertouch (clip.controllers_get/_set), the selected note's own pitch curve (note.pitch_curve_*) and its MPE pitch/pressure/timbre streams (note.expression_stream_*); a click adds a point, a drag across the lane draws a value at every grid step and Alt-drag erases (the Qt lane's stroke), a point is dragged, removed (double-click, right-click, Delete) and keyed (arrows); each edit one engine command and undo step; Notes > Controller Lane: Next / Off and the lane's header pick the lane (one controller lane at a time; the Qt editor also shows one)"
   },
   {
    "kind": "qt_workflow",
@@ -2348,9 +2355,12 @@
    "groups": [
     "session"
    ],
-   "status": "deferred",
-   "note": "W4: one follow action per cell (type, after bars, chance) in the cell editor and the global on/off; the engine's chains of several entries, linked/unlinked timing and scene follow actions are not edited",
-   "owner_accepted": false
+   "status": "equivalent",
+   "evidence": [
+    "test:a_cells_follow_action_chain_is_edited_as_rows_and_applied_once",
+    "test:real_engine_follow_action_chains_and_perform_mode"
+   ],
+   "note": "W8: the picked cell's and its scene's Follow Action chains as rows (action, chance, after the clip or bars, jump to scene; add, remove, revert), applied as one session.set_slot / session.set_scene (one engine undo step) and armed or disarmed (session.follow_set / scene_follow_set, no undo step); the rows shown are the engine's chain (session.get_state); the action vocabulary is the one the engine names in its refusal (no schema enum: W8 probe p7)"
   },
   {
    "kind": "qt_workflow",
@@ -2362,9 +2372,9 @@
     "session",
     "window"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "blocked",
+   "blocked_by": "Learn MIDI (session.bind_learn) needs a connected controller: the engine refuses without one ('no controller is connected'), and Rune opens no MIDI port (no hardware in this environment), so binding scenes to a controller is not exercised. Built by W8 (the Qt PerformView's controls): one large button per scene (1-9 launch, Up/Down select, Enter launches), STOP ALL (Escape), previous/next song (Page Up/Down; the engine's refusal of an empty setlist is said), playing and next scene from session.follow_get_state, play/stop, the position, tempo down/up one BPM",
+   "note": "evidence of what is built: test:perform_mode_launches_scenes_by_key_and_stops_all_with_escape, test:real_engine_follow_action_chains_and_perform_mode"
   },
   {
    "kind": "qt_workflow",

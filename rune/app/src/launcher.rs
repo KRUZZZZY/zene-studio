@@ -83,11 +83,16 @@ pub fn view(s: &App, t: &Theme) -> El {
         let why = tv.errors.get(&ToolKey::Session).cloned().unwrap_or_else(|| "Reading the engine's Session View...".into());
         return body.child(label(why, T_LABEL, t.text_dim).wrap());
     };
+    // W8: Perform Mode replaces the grid with the Perform view.
+    if s.tools.follow.perform {
+        return crate::perform::view(s, t, &v);
+    }
     let follow_on = tv.get(&ToolKey::Follow).and_then(|f| f["follow_actions_enabled"].as_bool());
     let bar = row().gap(6.0).center_y().flex_wrap()
         .child(on_cmd(button(t).key("launcher-stop-all").label("Stop all cells").child(icon(&icons::SQUARE, 12.0).color(t.text)).child(label("Stop all", T_SMALL, t.text)), ask("session.stop_all", json!({}))))
         .child(on_cmd(button(t).key("launcher-back").label("Back to arrangement: every track plays its arrangement again").child(label("Back to arrangement", T_SMALL, t.text)), ask("session.back_to_arrangement", json!({}))))
         .child(on_cmd(toggle(t, follow_on == Some(true), t.accent).key("launcher-follow").label(format!("Follow actions: {}", match follow_on { Some(true) => "on", Some(false) => "off", None => "unknown" })).child(label("Follow actions", T_SMALL, if follow_on == Some(true) { t.on_accent } else { t.text_dim })), ask("session.set_follow_actions", json!({"enabled": follow_on != Some(true)}))))
+        .child(on_cmd(button(t).key("launcher-perform").label("Perform Mode: large scene buttons, setlist and transport").child(label("Perform", T_SMALL, t.text)), Command::Tools(TCmd::Perform)))
         .child(label(format!("Launch on {}", v["quantisation"].as_str().unwrap_or("?")), T_SMALL, t.text_dim));
     body = body.child(bar);
     let (cols, scenes) = (v["grid"]["tracks"].as_u64().unwrap_or(0) as usize, v["grid"]["scenes"].as_u64().unwrap_or(0) as usize);
@@ -115,6 +120,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         body = body.child(row().gap(6.0).child(label(format!("Picked: column {}, scene {}", c + 1, sc + 1), T_STRONG, t.text))
             .child(on_cmd(button(t).key("cell-stop").label(format!("Stop column {}", c + 1)).child(label("Stop", T_SMALL, t.text)), ask("session.stop_slot", json!({"track": c, "scene": sc})))));
         body = body.child(crate::tool_form::groups(s, t, CELL_GROUPS));
+        // W8: the cell's and its scene's follow-action chains, edited as rows.
+        body = body.child(crate::follow_ui::chain(s, t, &v, crate::follow_ui::Target::Cell(c, sc))).child(crate::follow_ui::chain(s, t, &v, crate::follow_ui::Target::Scene(sc)));
     } else {
         body = body.child(label("Pick a cell to define its content, launch mode and follow action.", T_SMALL, t.text_faint));
     }

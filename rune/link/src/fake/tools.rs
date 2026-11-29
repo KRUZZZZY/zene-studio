@@ -33,6 +33,12 @@ pub struct FTools {
     pub playing: Vec<(i64, i64)>,
     pub follow_off: bool,
     pub setlist: Vec<String>,
+    /// W8 (`curves.rs`): note id -> its own pitch curve points, and its MPE stream axes.
+    pub pitch_curves: BTreeMap<String, Vec<Value>>,
+    pub streams: BTreeMap<String, Value>,
+    /// W8: each scene's Follow Action chain (`session.set_scene`) and the scene launched last with clips.
+    pub scene_follow: BTreeMap<i64, Value>,
+    pub active_scene: Option<i64>,
 }
 
 const SCALES: &[(&str, &[i64])] = &[("Major", &[0, 2, 4, 5, 7, 9, 11]), ("Minor", &[0, 2, 3, 5, 7, 8, 10]), ("Dorian", &[0, 2, 3, 5, 7, 9, 10])];
@@ -40,7 +46,7 @@ const ROOTS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A",
 /// A few of the engine's General MIDI drum names (its preset has 47).
 const GM: &[(i64, &str)] = &[(24, "Bass Drum 1"), (26, "Acoustic Snare"), (30, "Closed Hi-Hat"), (34, "Open Hi-Hat")];
 /// Not journalled and not announced by the engine (measured).
-pub const NOT_JOURNALLED: &[&str] = &["note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set"];
+pub const NOT_JOURNALLED: &[&str] = &["note.select", "session.launch_slot", "session.launch_scene", "session.stop_slot", "session.stop_all", "session.back_to_arrangement", "session.set_follow_actions", "tuner.set", "session.follow_set", "session.scene_follow_set", "session.bind_learn", "session.setlist_go"];
 
 fn bad(m: impl Into<String>) -> (&'static str, String) {
     ("invalid_args", m.into())
@@ -86,7 +92,7 @@ impl FTools {
     }
     fn session_json(&self) -> Value {
         let cols: Vec<Value> = self.playing.iter().map(|(t, sc)| json!({"phase": "playing", "track": t, "scene": sc})).collect();
-        let scenes: Vec<Value> = (0..self.grid.0).map(|i| json!({"scene": i, "name": self.scenes.get(&i).cloned().unwrap_or_default(), "follow_actions": [], "tempo": 120, "tempo_enabled": false})).collect();
+        let scenes: Vec<Value> = (0..self.grid.0).map(|i| json!({"scene": i, "name": self.scenes.get(&i).cloned().unwrap_or_default(), "follow_actions": self.scene_follow.get(&i).cloned().unwrap_or(json!([])), "tempo": 120, "tempo_enabled": false})).collect();
         json!({"columns": cols, "grid": {"scenes": self.grid.0, "tracks": self.grid.1, "clips": self.slots.len()}, "quantisation": if self.quant.is_empty() { "bar" } else { &self.quant }, "scenes": scenes, "slots": self.slots, "subscenes": [], "launch": {"transport_running": false}})
     }
     pub(super) fn slot(&self, t: i64, sc: i64) -> Option<&Value> {
@@ -165,9 +171,9 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "tuner.get_state" => json!({"clear": false, "level": 0, "reference_hz": 440, "source": if x.tuner.is_empty() { "off" } else { &x.tuner }}),
         "session.get_state" => x.session_json(),
         "session.pattern_list" => json!({"count": 1, "patterns": [{"pattern": 0, "name": "Pattern 0"}]}),
-        "session.follow_get_state" => json!({"follow_actions_enabled": !x.follow_off, "armed_cells": 0, "fires": 0}),
+        "session.follow_get_state" => json!({"follow_actions_enabled": !x.follow_off, "armed_cells": 0, "fires": 0, "active_scene": x.active_scene.unwrap_or(-1)}),
         "session.setlist" if a.get("items").is_none() => json!({"items": x.setlist, "index": -1}),
-        _ => return None,
+        _ => return super::curves::read(p, cmd, a),
     }))
 }
 
@@ -251,11 +257,24 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             Ok(json!({"names": m.iter().map(|(k, n)| json!({"key": k, "name": n})).collect::<Vec<_>>()}))
         }
         "clip.controllers_set" => {
+            // As the engine (W8 probe p5): the lane's kind and maximum, values checked, no points removes it.
             let (c, lane) = (a["clip"].as_str().unwrap_or("").to_string(), a["lane"].as_str().unwrap_or("").to_string());
+            let (kind, ctl, max) = match lane.as_str() {
+                "pitchbend" => ("pitchbend", 0, 16383),
+                "aftertouch" => ("aftertouch", 0, 127),
+                l => ("cc", l.strip_prefix("cc:").and_then(|n| n.parse::<i64>().ok()).unwrap_or(-1), 127),
+            };
+            if ctl < 0 || ctl > 127 {
+                return Some(Err(bad(format!("lane '{lane}' is not cc:<0..127>, pitchbend, aftertouch or program"))));
+            }
+            if a["points"].as_array().into_iter().flatten().any(|x| x["tick"].as_i64().unwrap_or(-1) < 0 || !(0..=max).contains(&x["value"].as_i64().unwrap_or(-1))) {
+                return Some(Err(bad(format!("a point needs tick >= 0 and 0 <= value <= {max}"))));
+            }
             let lanes = p.tools.controllers.entry(c.clone()).or_default();
+            let at = lanes.iter().position(|l| l["lane"] == lane.as_str());
             lanes.retain(|l| l["lane"] != lane.as_str());
             if a["points"].as_array().is_some_and(|x| !x.is_empty()) {
-                lanes.push(json!({"lane": lane, "points": a["points"]}));
+                lanes.insert(at.unwrap_or(lanes.len()), json!({"lane": lane, "kind": kind, "controller": ctl, "maximum": max, "points": a["points"]}));
             }
             Ok(json!({"clip": c, "lane": lane, "points": a["points"]}))
         }
