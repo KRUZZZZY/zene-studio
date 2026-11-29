@@ -26,6 +26,7 @@
 #ifndef LMMS_MIDI_CLIP_H
 #define LMMS_MIDI_CLIP_H
 
+#include <cstdint>
 #include <vector>
 #include "Clip.h"
 #include "MidiClipControllers.h"
@@ -78,6 +79,11 @@ public:
 	{
 		return m_notes;
 	}
+
+	/*! A process-unique serial of this clip instance, never reused - unlike its address or its notes'
+	 *  ids - so a play handle that outlives the clip can't be mistaken for a note of a clip later built
+	 *  at the same address (new-p15-139). Starts at 1; 0 means "no clip". */
+	std::uint64_t playbackSerial() const { return m_playbackSerial; }
 
 	//! 0.5.0 L07 (ED-130): the clip's CC / pitch-bend / aftertouch lanes (MidiClipControllers.h).
 	const MidiClipControllers& controllers() const { return m_controllers; }
@@ -165,6 +171,12 @@ private:
 	NoteVector m_notes;
 	int m_steps;
 	MidiClipControllers m_controllers;
+
+	//! The next never-used playbackSerial() value (thread-safe, lock-free).
+	static std::uint64_t nextPlaybackSerial();
+
+	//! Fresh for every instance, the copy constructor's too (a default member initializer).
+	const std::uint64_t m_playbackSerial = nextPlaybackSerial();
 
 	MidiClip * adjacentMidiClipByOffset(int offset) const;
 

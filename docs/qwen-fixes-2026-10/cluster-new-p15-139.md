@@ -1,121 +1,81 @@
-FALSE-POSITIVE
+FIXED
 
-# Cluster new-p15-139: "A play handle retains a raw pointer to a deletable clip"
+# new-p15-139: a play handle keeps a raw pointer to a deletable clip
 
-Finding: `include/NotePlayHandle.h` `clip()` / `setClip()` keep a non-owning `const MidiClip*` that can
-outlive the clip; the finding says a chase check could misidentify a new clip at the same address, and
-that dereferencing the pointer would be a use-after-free.
+new-p15-139: FIXED (round 2; round 1's FALSE-POSITIVE was sent back and is withdrawn)
 
-## Verdict: FALSE-POSITIVE
+## Verdict and cause (REAL)
+The chase check identified a note handle's origin by `(const MidiClip* m_clip, sourceNoteId)`. Neither
+part is unique over time:
+- Deleting a clip does not release its note handles: `src/core/Clip.cpp:264` (`Clip::~Clip` only removes
+  the clip from its track) and `src/tracks/MidiClip.cpp` `MidiClip::~MidiClip` (deletes the notes only).
+  An unreleased handle therefore outlives its clip, and the clip's address can be reused.
+- Note ids repeat once the project id counter is exhausted: `src/core/ProjectIds.cpp:64` (`successorOf`
+  saturates at INT_MAX), `ProjectIds::allocate()` (~206) then hands out INT_MAX every time, and
+  `src/core/Note.cpp:~706` accepts a stored id from a document.
+- `src/tracks/InstrumentTrackNotes.cpp:199-216` (`noteIsAlreadySounding`) then matched the stale handle
+  against a different note of a replacement clip at the same address, and the chase suppressed that note.
+The stale pointer was never dereferenced (it was only compared), so there was no use-after-free, but
+the chase identified the wrong note. That is the reviewer's point, and it is correct.
 
-No code dereferences the pointer. The one reader only compares it, together with a note id that is
-unique across the project. That pair can match a reallocated clip only when that clip holds the very
-note the old handle was triggered from, and in that case the answer ("already sounding") is the same one
-the live clip would give.
+## Fix
+- `include/MidiClip.h` / `src/tracks/MidiClip.cpp:46`: `MidiClip::playbackSerial()`, a `const std::uint64_t`
+  per instance taken from a lock-free `std::atomic<std::uint64_t>` counter that starts at 1 (relaxed
+  `fetch_add`) when the clip is constructed. A default member initializer gives the copy constructor a
+  fresh serial too. A serial is never reused, and 2^64 constructions cannot exhaust it.
+- `include/NotePlayHandle.h`, `src/core/NotePlayHandle.cpp:190-202`: `setClip()` stores the pointer and the
+  clip's serial (`m_clipSerial`, 0 = no clip). It runs on the audio thread in `triggerNote` while the clip
+  is alive and only reads a const integer. The new `originatesFrom(clip)` compares the stored pointer and
+  serial with the live clip's and never dereferences the stored pointer.
+- `src/tracks/InstrumentTrackNotes.cpp:212`: `noteIsAlreadySounding` uses `originatesFrom(clip)` instead of
+  `clip() != clip`.
+- Realtime: nothing new on the audio thread allocates, locks, waits or logs. The audio thread only reads
+  a const member of the live clip and a plain field of the handle. The atomic increment runs only when a
+  clip is constructed, which is never per period. There are no cross-thread writes: each handle field is
+  written once, by the audio thread that triggers the note. No control command was added, no save format
+  changed, and the serial is never persisted.
+- Callers and siblings: `NotePlayHandle::setClip` has one caller (`InstrumentTrackNotes.cpp:292`).
+  `NotePlayHandle::clip()` now has no readers but is kept as an accessor, documented as an identity tag
+  that may dangle. Other `setClip`/`clip()` methods (NoteEditor, ShellSelection, SampleEditorDialog,
+  AutomationNode, ...) belong to unrelated classes.
 
-### Evidence (file:line, this branch)
+## Regression test
+`tests/src/core/UnmuteChaseTest.cpp` slot `deletedClipsHandleDoesNotSuppressNewClipAtItsAddress`. With chase
+on, it saturates the ids (`ProjectIds::observe(INT_MAX)`, reset by a scoped guard) and builds clip A by
+placement new in a raw `::operator new(sizeof(MidiClip))` block, with note key 60 and id INT_MAX. It plays
+from tick 96 and checks that one unreleased handle has sourceNoteId INT_MAX. It then destroys A in place
+and builds clip B at the same address with a note of the same id (both checked). A seek to 160 must chase
+B's note next to the ringing tail: handles {60, 60}. The test is deterministic: no threads, sleeps or wall
+clock, and audio periods are rendered by hand.
 
-1. **The pointer is a tag, never dereferenced.**
-   - `include/NotePlayHandle.h:254-262`: `clip()` returns `m_clip`, and `setClip()` stores it. No other
-     member function reads it.
-   - `include/NotePlayHandle.h:502`: `const MidiClip* m_clip = nullptr;`
-   - The only writer is `src/tracks/InstrumentTrackNotes.cpp:290` (`handle->setClip(trigger.clip)`).
-   - The only reader is `src/tracks/InstrumentTrackNotes.cpp:210`:
-     `if (noteHandle->clip() != clip || noteHandle->sourceNoteId() != id) { continue; }`. This is a
-     pointer comparison, not a dereference.
-   - Searches with fff for `->clip()`, `.clip()` and `setClip(` over `src/`, `include/` and `tests/`
-     found no other use on a `NotePlayHandle`. Every other hit is a different class: `ShellSelection`,
-     `SampleEditorDialog`, the note editor, `AutomationNode::setClip` at `src/core/AutomationClip.cpp:165`.
-   - So nothing can cause a use-after-free. In C++20 ([basic.stc.general]/4), comparing an invalid
-     pointer value is implementation-defined, not undefined, and every supported compiler compares the
-     address bits.
+## Commands (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-139.r2/logs)
+- RED (test before the fix): `cmake --build build --target UnmuteChaseTest -j4 > build-1.log` EXIT=0;
+  `cd build/tests && ctest -R UnmuteChaseTest --output-on-failure > test-1.log` EXIT=8 (8 passed, the new slot
+  failed at UnmuteChaseTest.cpp:393: actual size 1, expected {60, 60}).
+- GREEN: `cmake --build build --target zene -j4 > build-2.log` EXIT=0; `cmake --build build --target UnmuteChaseTest -j4 > build-3.log` EXIT=0;
+  `ctest -R UnmuteChaseTest --output-on-failure > test-2.log` EXIT=0.
+- Neighbours: `cmake --build build --target MpePlaybackTest MidiClipLinkedEditTest MidiClipControllersLoadTest -j4 > build-4.log` EXIT=0;
+  `ctest -R "MpePlaybackTest|MidiClipLinkedEditTest|MidiClipControllersLoadTest|Chase" > test-3.log` EXIT=0 (100% passed out of 4).
+- Step 4b: `git diff -- include/MidiClip.h include/NotePlayHandle.h src/core/NotePlayHandle.cpp src/tracks/InstrumentTrackNotes.cpp src/tracks/MidiClip.cpp > fix.patch` EXIT=0;
+  `git apply -R fix.patch` EXIT=0; `cmake --build build --target zene UnmuteChaseTest -j4 > build-5.log` EXIT=0;
+  `ctest -R UnmuteChaseTest --output-on-failure > test-4.log` EXIT=8 (deletedClipsHandleDoesNotSuppressNewClipAtItsAddress, UnmuteChaseTest.cpp:393, size 1 vs 2);
+  `git apply fix.patch` EXIT=0; `cmake --build build --target zene UnmuteChaseTest -j4 > build-6.log` EXIT=0;
+  `ctest -R UnmuteChaseTest --output-on-failure > test-5.log` EXIT=0 (100% tests passed out of 1).
+- Gates: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-1.log` EXIT=0:
+  fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures,
+  complexity ("no new item in your files"), file-length ("no new item in your files"): all PASS; RESULT: PASS.
 
-2. **A match needs the same project-unique note id as well as the same address.**
-   - `noteIsAlreadySounding` (`src/tracks/InstrumentTrackNotes.cpp:199-216`) matches a handle only when
-     all three agree: track, clip pointer and `sourceNoteId() == note.id()`. It also skips released
-     tails.
-   - Note ids are never handed out twice: `src/core/Note.cpp:334-347` (`setId` calls
-     `ProjectIds::observe`).
-   - A copied note gets a fresh id. Clipboard and duplicate copies keep their constructor id
-     (`src/core/Note.cpp:698-714`, only a document element restores its id), and `MidiClip`'s copy
-     constructor clones its notes (`src/tracks/MidiClip.cpp:67-70`, `Note::clone()`).
-   - An id that a load would duplicate is reassigned (`src/core/Song.cpp:2020-2039`).
-   - So a newly allocated clip at a dead clip's address can match the old handle only if it holds a note
-     restored from the document with the same id: an undo or redo of that clip's removal, which brings
-     back the very note the handle was triggered from.
+## Registration
+`InstrumentTrackNotes.cpp` and `UnmuteChaseTest.cpp` are fork sources. In `tests/upstream-modifications.txt`, one
+existing entry each for `include/NotePlayHandle.h`, `src/core/NotePlayHandle.cpp`, `include/MidiClip.h` and
+`src/tracks/MidiClip.cpp` gained a `; new-p15-139: ...` reason.
 
-3. **In that one case, the result is the contract's result.**
-   - The chase check is meant to stop an under-playhead note from sounding twice when "a seek or loop
-     left [it] ringing [and it] already has a live handle" (`src/tracks/InstrumentTrackNotes.cpp:194-196`).
-   - Identity is by clip and note id, not by note content (`InstrumentTrackNotes.cpp:201-204`). An edit
-     to a note on a live clip, which never moves its address, gets the same answer.
-   - So after undo-remove, when the address is reused, the old handle really is sounding that note, and
-     "already sounding" is the same answer the clip would get if it had never been deleted. Nothing is
-     misidentified.
-
-4. **Other lifetimes that could bring a stale pair back are closed.**
-   - Song stop and pause clear every note handle: `src/core/Song.cpp:1238` and `:1313`
-     (`Engine::audioEngine()->clear()`). `clearProject()` calls `stop()` (`src/core/Song.cpp:1777-1780`),
-     so a project reload, which resets the id counter, drops every handle before new clips exist.
-   - A deleted instrument track silences its notes: `src/tracks/InstrumentTrack.cpp:228-229`
-     (`silenceAllNotes(true)`). The `instrumentTrack() != this` filter at `InstrumentTrackNotes.cpp:209`
-     therefore cannot match a stale track either.
-
-### Why the suggested fix was not applied
-
-The finding suggests clearing `m_clip` when the clip is destroyed. That would mean walking the
-audio-thread handle list from the GUI thread in `~MidiClip`, which needs either a lock against the render
-or a handshake through the audio engine. It adds a cross-thread write for a value no code dereferences,
-and it would change the behaviour in point 3. With no defect to fix, there is no regression test and no
-product change: a test cannot fail on behaviour that is correct.
-
-## Commands run (EXIT codes)
-
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-139 > /home/kruzzzzy/.config/kads/zene/state/runs/new-p15-139.r1/logs/gates-1.log 2>&1; echo EXIT=$?` printed **EXIT=0**. The table in `logs/gates-1.log`:
-
-```
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-RESULT: PASS
-```
-
-- No build or ctest was run: there is no product change and no regression test, because the verdict is FALSE-POSITIVE.
-
-## Self-check
-
-- **Regression test fails without the change and passes with it:** not applicable. The verdict is
-  FALSE-POSITIVE, so there is no product change to revert and no test. A test cannot fail on behaviour
-  that is correct (Evidence 1 to 3). No build or ctest was run.
-- **Test is deterministic:** not applicable, because no test was added.
-- **Fix is at the cause and complete; every caller and sibling checked:** no fix was made. I checked
-  every use of the pointer. There is one writer (`src/tracks/InstrumentTrackNotes.cpp:290`) and one
-  reader (`:210`), and the reader only compares (Evidence 1). The other lifetime that holds a raw pointer
-  here, the instrument track, is closed by `silenceAllNotes(true)` in `~InstrumentTrack`
-  (`src/tracks/InstrumentTrack.cpp:228-229`). Project replacement clears every handle
-  (`src/core/Song.cpp:1777-1780`, `:1313`).
-- **No collateral damage:** no product file changed. `git diff` against the base shows only this
-  report, and the gates in `logs/gates-1.log` reported RESULT: PASS. Old projects and saved data are
-  untouched.
-- **FALSE-POSITIVE evidence:** the pointer is never dereferenced (`include/NotePlayHandle.h:254-262`,
-  `src/tracks/InstrumentTrackNotes.cpp:210`). A match also needs a project-unique note id
-  (`src/core/Note.cpp:334-347`, `:698-714`; `src/core/Song.cpp:2020-2039`). The one case where an
-  address can be reused gives the contract's answer (`src/tracks/InstrumentTrackNotes.cpp:194-204`).
+Delegation: Sonnet wrote the regression test, ran RED, implemented the fix I designed, ran GREEN and the
+neighbouring tests, and updated the registrations. Its search for `clip()`/`setClip` users walked
+`git ls-files` with awk because it had no fff tools in its session. I re-checked the one caller with fff
+(`InstrumentTrackNotes.cpp:292`). Haiku ran the step 4b reverse/reapply proof and the gates. I reviewed every
+diff and spot-checked the log tails (test-4 FAILED, test-5 and test-3 passed, gates PASS).
 
 ## Other findings
-
-- If a clip is deleted while one of its notes is held (not released), the handle keeps sounding until
-  its own length ends; nothing in `Track::removeClip` (`src/core/Track.cpp:1118-1134`) or
-  `MidiClip::~MidiClip` (`src/tracks/MidiClip.cpp:76-86`) releases it. If the clip is then restored by
-  undo at a **different** address, the next chase over that note can start a second copy next to the old
-  handle. This is inherited LMMS behaviour (deleting a clip does not cut its notes), and it is not the
-  defect this finding describes. I did not fix it here.
-
-Delegation: Haiku was asked to list every `NotePlayHandle::clip()` / `setClip()` use. It verified the
-two known sites (`InstrumentTrackNotes.cpp:210` and `:290`) but could not search further, because shell
-grep is blocked and it has no fff tools. I finished the search myself with fff. Haiku also ran `feature_check.py` and reported EXIT=0. I re-read the table in `logs/gates-1.log` myself. Sonnet was not used: with no fix to make, there was no test or product change to hand over.
+- The test file is now exactly 500 lines, at the file-length limit. The next addition to UnmuteChaseTest.cpp
+  needs to go in a new file.
