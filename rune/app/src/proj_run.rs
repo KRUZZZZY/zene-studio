@@ -370,7 +370,7 @@ impl App {
     /// (the act needed no unsaved changes; an open over any made since keeps them as Undo Open).
     pub fn proj_follow(&mut self) {
         // The panel's enumerations and ranges come from the one catalogue read a connection makes.
-        let shown = self.show_dock && self.dock_tab == DockTab::Project;
+        let shown = self.show_dock && matches!(self.dock_tab, DockTab::Project | DockTab::Tools);
         if shown && self.engine.surface().is_some_and(|v| matches!(v.catalog, crate::surface::CatalogState::NotAsked)) {
             let _ = self.engine.surface_ask(SurfaceAsk::Catalog);
         }

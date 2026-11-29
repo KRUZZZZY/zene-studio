@@ -190,6 +190,23 @@ mod unix {
     }
 
     #[test]
+    fn showing_the_tools_panel_reads_the_catalogue_its_switches_come_from() {
+        // Nothing else has asked for the catalogue (the Commands panel was never shown).
+        let mut r = rig();
+        assert!(r.rt.state.engine.surface().is_some_and(|v| v.catalog().is_none()));
+        pt(&mut r, PtCmd::Show(Some(PtView::Options)));
+        for _ in 0..200 {
+            if r.rt.state.engine.surface().is_some_and(|v| v.catalog().is_some()) {
+                break;
+            }
+            r.frames(2);
+        }
+        r.settle();
+        r.frames(3);
+        assert!(r.rt.find("pt-choice-1-linear").is_some(), "Pan Law offers the engine's values without a visit to the Commands panel");
+    }
+
+    #[test]
     fn the_options_read_and_set_the_engines_values_and_forms_open_filled_in() {
         let mut r = rig();
         catalogue(&mut r);
