@@ -34,37 +34,40 @@ The test needs a loadable effect, so the `amplifier` and `tripleoscillator` plug
 (`cmake --build build --target amplifier tripleoscillator`, EXIT=0). The QA follow-up makes the test
 fail explicitly if it cannot create a track or load an effect, rather than reporting an unexercised pass.
 
-## Evidence (logs in /home/kruzzzzy/.config/kads/zene/state/runs/3823.r1/logs)
+## Evidence (round 2; logs in /home/kruzzzzy/.config/kads/zene/state/runs/3823.r2/logs)
+
+Round 1 was sent back because the test returned silently when no instrument/effect loaded. The test now
+fails explicitly (`QVERIFY2(!source.isEmpty(), ...)`, `QVERIFY2(loadEffects(source, 1, &ids) == 1, ...)`
+at the start of the test; commit 189274b113), so it cannot pass without exercising the overwrite and the
+inverse. This round re-ran the whole cycle on that test.
 
 | step | command | EXIT |
 |---|---|---|
-| plugins | `cmake --build build --target amplifier tripleoscillator -j4` (build-plugins.log) | 0 |
-| RED build | `cmake --build build --target ControlChainPresetTest -j4` (build-red2.log) | 0 |
-| RED run (no fix) | `cd build/tests && ./ControlChainPresetTest anOverwriteAdvertisesAReplayableInverseThatRestoresThePreviousBytes` (test-red2.log) | 1 |
+| plugins | `cmake --build build --target amplifier tripleoscillator bassbooster -j4` (build-plugins.log) | 0 |
 | GREEN build | `cmake --build build --target ControlChainPresetTest ChainPresetMenuTest -j4` (build-green.log) | 0 |
-| GREEN run | same direct command (test-green-direct.log) | 0 (3 passed, 0 failed) |
-| 4b revert | `git diff -- src/core/ControlCommandsChain.cpp > fix.patch && git apply -R fix.patch` | 0 |
+| family | `cd build/tests && ctest -R "ControlChainPresetTest\|ChainPresetMenuTest" --output-on-failure` (test-green.log) | 0, 100% passed out of 2 |
+| GREEN run | `cd build/tests && ./ControlChainPresetTest anOverwriteAdvertisesAReplayableInverseThatRestoresThePreviousBytes` (test-green-direct.log) | 0 (3 passed, 0 failed, 0 skipped) |
+| 4b revert | `git diff 34b5e30a24 HEAD -- src/core/ControlCommandsChain.cpp > fix.patch && git apply -R fix.patch` | 0 |
 | 4b build | `cmake --build build --target ControlChainPresetTest -j4` (build-red-proof.log) | 0 |
-| 4b run, fix reverted | direct command (test-red-proof.log) | 1 |
+| 4b run, fix reverted | same direct command (test-red-proof.log) | 1 (2 passed, 1 failed) |
 | 4b re-apply | `git apply fix.patch` | 0 |
 | 4b build | (build-green-proof.log) | 0 |
-| 4b run, fix applied | direct command (test-green-proof.log) | 0 |
-| gates | `python3 .../feature_check.py <worktree>` (gates-1.log) | 0, RESULT: PASS |
+| 4b run, fix applied | same direct command (test-green-proof.log) | 0 (3 passed, 0 failed) |
 
 RED failure message (test-red-proof.log): `'inverseArgs.contains(required.toString())' returned FALSE.
 (the advertised inverse chain.save is missing the required argument 'target')`,
-`ControlChainPresetTest.cpp(714)`. This is a behaviour assertion; the test uses only code that exists on
-the branch base, so it builds with the fix reverted.
+`ControlChainPresetTest.cpp(711)`. A behaviour assertion; the test uses only code on the branch base, so it
+builds with the fix reverted.
 
 ## Family run
 
-`ctest -R "ControlChainPresetTest|ChainPresetMenuTest"` (test-green.log) exits 8: `ChainPresetMenuTest`
-passes, and `ControlChainPresetTest` reports 26 passed, 1 failed. The failure is
-`aCapturedChainAppliesToASecondTrackWithTheSameDevicesAndValues` at line 592,
-`QCOMPARE(loadEffects(source, 2, &ids), 2)` (actual 1). It fails while loading devices, before any
-`chain.save` runs: this tree has only the `amplifier` module built, so only one effect is loadable. I did
-not run it on the unmodified tree, so "environment, not the fix" rests on that reading of the assertion
-and not on a baseline run. My new test and every other case in the file pass.
+With `bassbooster` also built, the family passes: both `ControlChainPresetTest` (including
+`aCapturedChainAppliesToASecondTrackWithTheSameDevicesAndValues`, which needs two loadable effects) and
+`ChainPresetMenuTest` pass. The earlier round-1 failure of that case was only a missing second effect module.
+
+The regression needs a loadable instrument and a loadable effect module in `build/plugins` (the test's
+`CMakeLists.txt` entry defines `LMMS_TEST_PLUGIN_DIR`). On a host where none can load, it fails loudly
+instead of passing.
 
 ## Self-check
 
@@ -87,13 +90,10 @@ and not on a baseline run. My new test and every other case in the file pass.
   is listed under Other findings rather than changed here. `chain.bypass_all`, `chain.clean`,
   `chain.copy` and `chain.receive` are not defined in the files I changed or read.
 
-Delegation: Haiku ran the red build/test, the plugin build, and the green/proof cycle (build and test
-commands, exit codes and log tails); I read the logs, wrote the test and the fix, and reviewed the diff.
+Delegation: Haiku (round 2) ran the plugin build, the green family run and the fix-reverted red/green proof cycle and reported exit codes and log tails; I verified them against the log files and wrote the report.
 
 ## Other findings
 
 - `chain.apply` (`ControlCommandsChainEdit.cpp:142`) advertises `chain.apply` and `chain.remove`
   (`:342`) advertises `chain.remove` of the already-removed preset as their inverse; replaying either does
   not restore the prior state (the real mechanism is `control.undo`).
-- `aCapturedChainAppliesToASecondTrack...` needs two loadable effects and fails on a tree where only
-  `amplifier` is built; it is environment-dependent and was not changed.
