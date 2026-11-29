@@ -148,13 +148,16 @@ with the earlier content); the cycle quoted above is the one with the test file 
 - **No collateral damage.** The port `configureFeedback()` touches is the one `MidiSurfaceInput::open`
   builds for this surface: `parent = nullptr`, in no project, never saved or loaded, so no project
   file, old or new, sees it; the new `MidiPort::pointOutputChannelAt` is unused by every other
-  caller, and `MidiPort::setOutputChannel` keeps its journalling for every project port. The
-  journalling-free write keeps `remote.connect`'s declared `NotMutating` honest: the journalled
-  setter goes through `AutomatableModel::setValue` with `journal = true`
-  (`src/core/AutomatableModel.cpp:507`), so this assignment uses the overload with `journal = false`
-  (`include/MidiPort.h:166`), and the test compares `control.undo_depth` before and after. The channel
-  is clamped into 0..15 so a malformed event cannot write a byte outside MIDI's channel range, and
-  the configured-channel path keeps the pre-existing `std::max(0, m_channel)`.
+  caller, and `MidiPort::setOutputChannel` keeps its journalling for every project port. I did not run
+  a project save/open round-trip: nothing in `Song`, `MidiPort::saveSettings`/`loadSettings` or any
+  other serialization path changed (the only inherited file touched is `include/MidiPort.h`, which
+  gained one inline method). The journalling-free write keeps `remote.connect`'s declared
+  `NotMutating` honest: the journalled setter goes through `AutomatableModel::setValue` with
+  `journal = true` (`src/core/AutomatableModel.cpp:507`), so this assignment uses the overload with
+  `journal = false` (`include/MidiPort.h:166`), and the test compares `control.undo_depth` before and
+  after. The channel is clamped into 0..15, which is MIDI's whole wire range for every controller, so
+  no legitimate channel is rejected; the clamp applies to the feedback channel only, not to which CCs
+  `decode()` accepts, and the configured-channel path keeps the pre-existing `std::max(0, m_channel)`.
 - **Verdict item (ALREADY-FIXED / FALSE-POSITIVE evidence).** Not applicable: the verdict is FIXED,
   and the pre-fix code that shows the defect is `git show HEAD:src/core/RemoteControls.cpp` line 172
   (`std::max(0, m_channel)`) quoted at the top.
