@@ -2528,7 +2528,9 @@ measured by `ScriptClockTest` or the `ControlLivecodeCommands` transcript:
   until `livecode.schedule` runs again for that id (the live edit is re-scheduling it - replace in
   place, one slot).
 - **Every fire is budget-bounded** (per-fire instruction budget, passed to that run only; `budget: 0`
-  inherits the engine's 5,000,000): a runaway hits `instruction budget exceeded`, recorded typed in
+  inherits the engine's 5,000,000). A nonzero budget is scoped to its fire, as a `script.run` `budget`
+  is to its run: `lmms.instructionBudget()` reads it, and an `lmms.setInstructionBudget()` inside the
+  run ends with it, leaving the engine budget untouched. A runaway hits `instruction budget exceeded`, recorded typed in
   `last_error` / `budget_exceeded`. A schedule that ALWAYS overruns still occupies the script worker for
   that budget on every bar (bounded, not free), but it no longer blocks the UI thread. The audio thread
   is never on this path, which the transcript's negative control proves by reading the play head

@@ -73,7 +73,9 @@ bool ScriptEngine::startRun(const QString& source, const QString& chunkName, qui
 	m_asyncRun.store(true, std::memory_order_release);
 	m_applyPumpActive.store(true, std::memory_order_release);
 	m_lastApplyThread.store(nullptr, std::memory_order_release);
-	const quint64 runBudget = budget != 0 ? budget : instructionBudget();
+	// Budget 0 stays 0: the worker reads the engine budget at run start and the
+	// run gets no scoped copy, the way a schedule without a budget always ran.
+	const quint64 runBudget = budget;
 
 	if (m_asyncContext == nullptr)
 	{
@@ -199,6 +201,49 @@ void ScriptEngine::shutdownAsync()
 	// The context lives in the worker thread: let that thread delete it (Qt
 	// destroys a deferred-delete object when its thread finishes).
 	if (m_asyncContext != nullptr) { m_asyncContext->deleteLater(); }
+}
+
+
+// Scoped budgets. The scope is opened and closed on the worker, inside the run
+// it belongs to, so a synchronous script.run and an asynchronous hook fire get
+// the same treatment and the control thread never rewrites the engine budget
+// while another run may be reading it.
+ScriptEngine::BudgetScope::BudgetScope(ScriptEngine* engine, quint64 budget, quint64* enforced)
+	: m_engine(engine)
+{
+	if (budget != 0) { engine->m_scopedBudget.store(budget, std::memory_order_relaxed); }
+	engine->m_budgetScoped.store(budget != 0, std::memory_order_release);
+	*enforced = budget != 0 ? budget : engine->instructionBudget();
+}
+
+
+ScriptEngine::BudgetScope::~BudgetScope()
+{
+	const bool scoped = m_engine->m_budgetScoped.exchange(false, std::memory_order_acq_rel);
+	// m_asyncRun is still set while an async run unwinds (startRun clears it
+	// after the run returns), so only a synchronous run is counted here.
+	if (scoped && !m_engine->m_asyncRun.load(std::memory_order_acquire))
+	{
+		m_engine->m_syncScopeSerial.fetch_add(1, std::memory_order_release);
+	}
+}
+
+
+quint64 ScriptEngine::scriptInstructionBudget() const
+{
+	return m_budgetScoped.load(std::memory_order_acquire)
+		? m_scopedBudget.load(std::memory_order_relaxed) : instructionBudget();
+}
+
+
+void ScriptEngine::setScriptInstructionBudget(quint64 instructions)
+{
+	if (m_budgetScoped.load(std::memory_order_acquire))
+	{
+		m_scopedBudget.store(instructions, std::memory_order_relaxed);
+		return;
+	}
+	setInstructionBudget(instructions);
 }
 
 } // namespace lmms

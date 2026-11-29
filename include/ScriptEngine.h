@@ -336,6 +336,20 @@ public:
 	void setInstructionBudget(quint64 instructions);
 	quint64 instructionBudget() const;
 
+	/*! The budget a RUNNING script reads and sets (lmms.instructionBudget and
+	 *  lmms.setInstructionBudget). A run started with an explicit budget
+	 *  (script.run's `budget`, a livecode schedule's) gets a copy scoped to that
+	 *  run: the script reads its override, and what it sets ends with the run,
+	 *  so the engine budget is untouched - as when the caller set the engine
+	 *  budget and put it back. A run without one reads and sets the engine's.
+	 */
+	quint64 scriptInstructionBudget() const;
+	void setScriptInstructionBudget(quint64 instructions);
+	//! Counts the scoped SYNCHRONOUS runs that ended; lastScopedBudget() is
+	//! what the latest one left its scoped budget at (script.run reports it).
+	quint64 syncBudgetScopeSerial() const { return m_syncScopeSerial.load(std::memory_order_acquire); }
+	quint64 lastScopedBudget() const { return m_scopedBudget.load(std::memory_order_relaxed); }
+
 	/*! Memory budget per script invocation, in bytes - the budget that sits
 	 *  BESIDE the instruction budget (CODE-6).
 	 *
@@ -490,6 +504,20 @@ private:
 		return m_cancelRun.load(std::memory_order_relaxed) && m_asyncRun.load(std::memory_order_acquire);
 	}
 
+	//! Opens a run's budget scope on the worker for the run's lifetime
+	//! (src/core/ScriptEngineAsync.cpp); \a enforced gets the budget it enforces.
+	class BudgetScope
+	{
+	public:
+		BudgetScope(ScriptEngine* engine, quint64 budget, quint64* enforced);
+		~BudgetScope();
+		BudgetScope(const BudgetScope&) = delete;
+		BudgetScope& operator=(const BudgetScope&) = delete;
+
+	private:
+		ScriptEngine* m_engine;
+	};
+
 	void applyCommand(const ScriptCommand& command);
 	void applyCommands(std::size_t max);
 	void resetRunState();
@@ -532,6 +560,9 @@ private:
 	QObject* m_asyncContext{nullptr};	//!< lives in the worker thread; async runs are posted to it
 	std::atomic<bool> m_autoApply{true};
 	std::atomic<quint64> m_instructionBudget{5000000};
+	std::atomic<bool> m_budgetScoped{false};	//!< worker side: the running script has a scoped budget
+	std::atomic<quint64> m_scopedBudget{0};
+	std::atomic<quint64> m_syncScopeSerial{0};
 
 	//! CODE-6: the memory budget and what the last run measured against it.
 	//! Written by the worker thread, read by any thread - the same atomic

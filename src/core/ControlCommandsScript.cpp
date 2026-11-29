@@ -206,13 +206,25 @@ QJsonObject scriptRunResultJson(ScriptEngine::RunResult result, const QStringLis
 	return out;
 }
 
+//! The override script.run reports: what the run left its scoped budget at (a script may set it), or the
+//! override itself when no scoped run ended (Busy, a missing file) - the value the engine budget used to hold
+//! at that point when the override was set on it and put back afterwards.
+quint64 overrideInForce(const ScriptEngine* engine, ScriptEngine::RunResult result, quint64 scopesBefore,
+	quint64 runBudget)
+{
+	const bool ranScoped = result != ScriptEngine::RunResult::Busy && engine->syncBudgetScopeSerial() != scopesBefore;
+	return ranScoped ? engine->lastScopedBudget() : runBudget;
+}
+
 //! Runs the file or inline source \a args names. The budget is per invocation (SPEC / spec section 5) and is
-//! passed to the run itself, so an override shapes this run and not the process; \a budget reports the one in force.
+//! passed to the run itself, which scopes it to that run (ScriptEngine::scriptInstructionBudget), so an override
+//! shapes this run and not the process; \a budget reports the one in force.
 ScriptEngine::RunResult runWithBudget(ScriptEngine* engine, const QJsonObject& args, const QString& path,
 	QString* error, quint64* budget)
 {
 	const bool overridden = args.contains(QStringLiteral("budget"));
 	const quint64 runBudget = overridden ? static_cast<quint64>(args.value(QStringLiteral("budget")).toDouble()) : 0;
+	const quint64 scopesBefore = engine->syncBudgetScopeSerial();
 	ScriptEngine::RunResult result = ScriptEngine::RunResult::ScriptError;
 	if (!path.isEmpty())
 	{
@@ -224,7 +236,7 @@ ScriptEngine::RunResult runWithBudget(ScriptEngine* engine, const QJsonObject& a
 			QStringLiteral("=(control source)"));
 		result = engine->runString(args.value(QStringLiteral("source")).toString(), error, chunk, runBudget);
 	}
-	*budget = overridden ? runBudget : engine->instructionBudget();
+	*budget = overridden ? overrideInForce(engine, result, scopesBefore, runBudget) : engine->instructionBudget();
 	return result;
 }
 

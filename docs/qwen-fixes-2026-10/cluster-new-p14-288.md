@@ -1,9 +1,86 @@
 FIXED
 
-# cluster new-p14-288: a transport poll ran an excessive amount of Lua synchronously (round 3)
+# cluster new-p14-288: a transport poll ran an excessive amount of Lua synchronously (round 4)
 
 new-p14-288: FIXED. `pollOnce` no longer runs any Lua. Hook fires run asynchronously on the script worker,
 one at a time, taking schedules in rotation. A fire that arrives while the engine is busy stays owed.
+
+## Round 4: the round-3 review point
+
+The round-3 reviewer's one blocking point was a regression, and this round fixes it:
+
+> For script.run with an explicit budget, lmms.instructionBudget() now returns the global engine budget rather
+> than the invocation override, and lmms.setInstructionBudget() changes persist after the run instead of the
+> previous global budget being restored.
+
+Livecode schedules had the same regression. Before this branch, `runEntry` set the schedule's nonzero budget on
+the engine and put it back after the fire, the same way `script.run` did. Round 3 replaced that with
+asynchronous fires that pass the budget in. A hook then read the engine budget, and its
+`setInstructionBudget` leaked into the engine. The red run below shows it: a later `budget: 0` schedule read
+the leaked `999`.
+
+**The fix: a budget scope for each run, opened and closed on the worker inside the run.** The control thread
+never rewrites the engine budget while another run may be reading it, so this is safe while an asynchronous
+hook is active. Both the synchronous and the asynchronous paths go through `ScriptWorker::run`.
+- `src/core/ScriptEngine.cpp:125`: one line replaced, with no growth of the grandfathered file. The worker
+  opens `ScriptEngine::BudgetScope(m_engine, budget, &m_state.budget)`, which closes when the run returns.
+- `src/core/ScriptEngineAsync.cpp`, the end of the file:
+  - `BudgetScope::BudgetScope`: a nonzero budget becomes the run's scoped copy and is the budget the run
+    enforces. Budget 0 enforces the engine budget and opens no scope.
+  - `~BudgetScope` closes the scope. It counts only a synchronous run's scope (`m_syncScopeSerial`), so
+    `script.run` can tell its own scope from a hook's.
+  - `scriptInstructionBudget()` and `setScriptInstructionBudget()` read and write the scoped copy while a
+    scope is open, and the engine budget otherwise.
+- `src/core/ScriptBindings.cpp:302-308`: `lmms.setInstructionBudget` and `lmms.instructionBudget` go through
+  those two functions.
+- `src/core/ScriptEngineAsync.cpp`, `startRun`: passes a schedule's budget through unchanged. A `budget: 0`
+  schedule stays unscoped and inherits the engine budget, as before this branch. Round 3 resolved 0 to the
+  engine value on the control thread, which would have opened a scope.
+- `src/core/ControlCommandsScript.cpp`, `overrideInForce` and `runWithBudget`: the reply's
+  `instruction_budget` is what the override was when the run ended, which may be a value the script set.
+  This matches what the old code read back before it restored the budget. When no scoped synchronous run
+  ended (Busy, a missing file), the reply reports the override itself, as before.
+- `include/ScriptEngine.h`: declarations for the above and three atomics (`m_budgetScoped`, `m_scopedBudget`,
+  `m_syncScopeSerial`).
+- The enforced limit is still fixed at run start (`m_state.budget`), so a `setInstructionBudget` call inside a
+  run does not change that run's limit, as before.
+
+**Regression tests (round 4):**
+- `ControlAutomationScriptTest::scriptRunBudgetOverrideIsScopedToTheRun`
+  (`tests/src/core/ControlAutomationScriptTestParts2.h`). It runs `script.run` with `budget` 123456, and the
+  script reads the budget, sets it to 777777 and reads it again. The log must show `seen 123456 777777`,
+  `instruction_budget` must be 777777, and the engine budget must still be 5000000 afterwards. A run without
+  an override that sets 4000000 must still change the engine budget, which is unchanged behaviour.
+- `ScriptClockPollBudgetTest::aScheduleBudgetIsScopedToItsFire`. A budget-4242 schedule reads the budget,
+  sets it to 999 and reads it again. A `budget: 0` schedule fires on the same bar. They must report
+  `seen 4242 999` and `seen 5000000`, and the engine budget must be unchanged.
+
+**Commands and EXIT codes (round 4; logs in `~/.config/kads/zene/state/runs/new-p14-288.r4/logs/`; W = the worktree):**
+
+| step | command | EXIT |
+|---|---|---|
+| green build | `cmake --build build --target zene ControlAutomationScriptTest ScriptClockPollBudgetTest ScriptClockTest -j4 > 01-build-green.log` | 0 |
+| family build | `cmake --build build --target tripleoscillator ScriptBindingsTest ScriptEngineTest ControlAutomationScriptTest -j4 > 13-build-plugin-family.log` | 0 |
+| family run | `ctest -R 'ScriptBindings\|ScriptEngine\|ControlAutomationScript' --output-on-failure > 14-test-family.log` | 0 — 100% tests passed out of 3 |
+| 4b save + revert | `git diff -- include/ScriptEngine.h src/core/ScriptBindings.cpp src/core/ScriptEngine.cpp src/core/ScriptEngineAsync.cpp src/core/ControlCommandsScript.cpp > logs/fix.patch && git apply -R logs/fix.patch` | 0 |
+| reverted build | `cmake --build build --target zene ControlAutomationScriptTest ScriptClockPollBudgetTest -j4 > 15-build-reverted.log` | 0 |
+| reverted run | `build/tests/ControlAutomationScriptTest scriptRunBudgetOverrideIsScopedToTheRun > 16-test-reverted-scriptrun.log` | 1 — `'joined.contains(QStringLiteral("seen 123456 777777"))' returned FALSE. ([info] seen 5000000 777777` (`ControlAutomationScriptTestParts2.h(241)`) |
+| reverted run | `build/tests/ScriptClockPollBudgetTest aScheduleBudgetIsScopedToItsFire > 17-test-reverted-clock.log` | 1 — `'scopedError.contains(QLatin1String("seen 4242 999"))' returned FALSE. ((livecode:lc-t-pb-scoped):3: seen 5000000 999 …)`; the plain schedule logged `seen 999` (the leak) |
+| re-apply | `git apply logs/fix.patch` | 0 |
+| re-applied build | `cmake --build build --target zene ControlAutomationScriptTest ScriptClockPollBudgetTest -j4 > 18-build-reapplied.log` | 0 |
+| re-applied run | `build/tests/ControlAutomationScriptTest scriptRunBudgetOverrideIsScopedToTheRun > 19-test-reapplied-scriptrun.log` | 0 — `seen 123456 777777`; Totals 3 passed, 0 failed |
+| re-applied run | `build/tests/ScriptClockPollBudgetTest aScheduleBudgetIsScopedToItsFire > 20-test-reapplied-clock.log` | 0 — `seen 4242 999`, `seen 5000000`; Totals 3 passed, 0 failed |
+| re-applied family | `ctest -R 'ScriptClock\|ControlAutomationScript' --output-on-failure > 21-test-reapplied-family.log` | 0 — 100% tests passed out of 4 (ControlAutomationScriptTest, ScriptClockTest, ScriptClockPollBudgetTest, ScriptClockQt5JsonIntegerPortCheck) |
+
+`02-test-green.log` (EXIT 8) is the first green run, made before the `tripleoscillator` plugin was built. Four
+older ControlAutomationScriptTest slots failed there with "no instrument track with parameters", and
+`ScriptEngineTest::testInstrumentParameterReadWrite` failed in `04-test-family.log` (EXIT 8) because the
+plugin "wasn't found". The plugin was then built, and after that the same tests pass (14, 21).
+
+The round-3 design below is unchanged, except for the budget scope. The round-3 poll regression tests
+(`aHighBudgetFireDoesNotRunInsideThePoll`, `onePollRunsNoLuaAndDeliversEveryCrossing`,
+`aHeavyScheduleCannotStarveTheOnesAfterIt`) still pass in `21-test-reapplied-family.log`. Their red/green
+proof is round 3's, and the table further down cites it from the r3 log folder.
 
 ## Verdict: REAL
 
@@ -62,8 +139,8 @@ see QObject::deleteLater in the Qt 6.8 docs.
 - `:324` `shutdownAsync()` is called in the destructor.
 
 **script.run.** `ControlCommandsScript.cpp` `runWithBudget` passes its `budget` argument to the run, as the
-checkpoint asks. It no longer sets and restores the global budget. The budget it reports back is unchanged:
-the override if one was given, otherwise the engine's.
+checkpoint asks. It no longer sets and restores the global budget. Round 4 makes that override a budget
+scoped to the run: the script sees it, and its edits end with the run. See "Round 4" above.
 
 ### ScriptClock (`src/core/ScriptClock.cpp`, `include/ScriptClock.h`)
 
@@ -136,6 +213,40 @@ the rotation here.
 
 ## Gates
 
+**Round 4.** `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > r4/logs/22-feature-check.log`
+returned **EXIT 0**. It was rerun after the final doc edits as `23-feature-check.log`, also EXIT 0:
+
+```
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+The complexity row is still vacuous because lizard is missing (see below), so these CCN values are counted by
+hand:
+
+| function | CCN |
+|---|---|
+| `BudgetScope::BudgetScope` | 4 |
+| `~BudgetScope` | 3 |
+| `overrideInForce` | 3 |
+| `scriptInstructionBudget` | 2 |
+| `setScriptInstructionBudget` | 2 |
+| `joinedRunLog` | 2 |
+| `runInline` | 2 |
+| the two new test slots | 1 |
+
+`src/core/ScriptEngine.cpp` changed one line for another, so its code-line count is unchanged. All touched
+files were already registered as fork files in `tests/fork-sources.txt`, so no registration changed.
+
+**Round 3** (logs in r3):
+
 `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > 18-feature-check.log` returned
 **EXIT 0**:
 
@@ -194,16 +305,19 @@ File-length: `src/core/ScriptEngine.cpp` is at 661 code lines against its grandf
   - Edit, removal and shutdown paths are handled by id, by cancel, and by cancel-and-wait.
   - The other `runString`/`runFile` callers (script.run, `--run-script`, the console) keep the synchronous
     path. Their budget is now passed per run.
-  - `lmms.setInstructionBudget` (`ScriptBindings.cpp:302-305`) still sets the engine budget. The family
-    tests pass, including ScriptBindingsTest's budget case.
+  - `lmms.setInstructionBudget` and `lmms.instructionBudget` (`ScriptBindings.cpp:302-308`) work on the
+    run's scoped budget when the run has an override (round 4), and on the engine budget otherwise.
+    ScriptBindingsTest's budget case (an unscoped run) passes (`14-test-family.log`).
 - **No collateral damage?**
   - Schedules are not persisted, so no saved data is involved.
   - No legal schedule is rejected or clamped: each fire keeps its full budget, now off the UI thread.
   - The counters keys and command descriptions are unchanged, and ControlLivecodeCommands passes.
   - The one new limit is the existing `CrossCap` applied to owed fires. It drops nothing in the normal path,
     where one poll crosses at most `CrossCap` boundaries.
-  - **Behaviour change:** a `lmms.setInstructionBudget()` call inside a `script.run` that passed `budget` is
-    no longer undone after the run, because there is no set-and-restore any more.
+  - Round 4 corrects round 3's behaviour change. A `lmms.setInstructionBudget()` inside a `script.run` or a
+    schedule fire that has a budget ends with that run again, and `lmms.instructionBudget()` reads the
+    override. `scriptRunBudgetOverrideIsScopedToTheRun` and `aScheduleBudgetIsScopedToItsFire` pin this,
+    red 16/17 and green 19/20.
 - **Realtime, undo and commands:** nothing runs on the audio thread, no control command was added, and undo
   is untouched.
 - **Concurrency (TSan does not run on this box, so this is reasoning, not a tool result):**
@@ -225,15 +339,26 @@ File-length: `src/core/ScriptEngine.cpp` is at 661 code lines against its grandf
     counters stay on the slot.
   - `livecode.unschedule` goes through `removeSchedule`, which cancels that schedule's fire in flight.
   - `livecode.get_source` reads `scheduleState` and is unaffected.
-  - `script.run` passes its `budget` to the run (the set-and-restore is gone) and reports the same budget
-    value. **Behaviour change:** while a hook fire holds the single script worker, `script.run` answers
+  - `script.run` passes its `budget` to the run. Round 4 scopes it: the script reads the override, its
+    `setInstructionBudget` ends with the run, and the reply reports the value in force at the end, as the
+    old set-and-restore did. **Behaviour change:** while a hook fire holds the single script worker, `script.run` answers
     Busy ("another script is already running"). This is the engine's existing exclusivity rule. Before,
     the two could never overlap, because both were synchronous on the UI thread.
   - `script.list` and `script.set_memory_budget` are unaffected. `script.list` lists files. The memory
     budget is read by the worker when each run starts, async runs included.
   - ControlLivecodeCommands and the family tests passed three times (logs 11-13).
 
-Delegation:
+Delegation (round 4):
+- I diagnosed the round-3 review point, designed the budget scope and wrote the product change
+  (5 files, about 70 lines), the docs and this report.
+- Sonnet wrote the two round-4 regression tests and ran the first green build and test (logs 01-02).
+- Haiku, three times:
+  - the plugin-less family run (03-04);
+  - the plugin build, family run, 4b revert, red run, re-apply and green run (13-21);
+  - feature_check (22).
+- DeepSeek was not used: every job here needed judgement or was a build sequence Haiku already had.
+
+Delegation (round 3):
 - Sonnet wrote the three regression tests and the ScriptClockTest async-safety changes, and proved them red
   (01-02).
 - A second Sonnet implemented the engine async API, the ScriptClock rework, the Engine teardown, the

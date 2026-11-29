@@ -152,6 +152,10 @@ private slots:
 	//! A heavy schedule ahead of a light one must not starve it: owed fires are
 	//! delivered in rotation.
 	void aHeavyScheduleCannotStarveTheOnesAfterIt();
+
+	//! A schedule's own budget is scoped to its fire: it reads and changes only its copy and the engine
+	//! budget is untouched afterwards; a schedule without a budget reads the engine's.
+	void aScheduleBudgetIsScopedToItsFire();
 };
 
 void ScriptClockPollBudgetTest::aHighBudgetFireDoesNotRunInsideThePoll()
@@ -267,6 +271,46 @@ void ScriptClockPollBudgetTest::aHeavyScheduleCannotStarveTheOnesAfterIt()
 	QCOMPARE(lightErrors, 0);
 	QCOMPARE(heavySkips, 0);
 	QCOMPARE(lightSkips, 0);
+}
+
+void ScriptClockPollBudgetTest::aScheduleBudgetIsScopedToItsFire()
+{
+	Song* song = Engine::getSong();
+	QVERIFY(song != nullptr);
+	ScriptClock& clock = ScriptClock::instance();
+	QString error;
+	QCOMPARE(clock.scheduleCount(), 0);
+	ScriptEngine* engine = ScriptEngine::instance();
+	const quint64 saved = engine->instructionBudget();
+	engine->setInstructionBudget(5000000);
+
+	const QString scoped = QStringLiteral("lc-t-pb-scoped");
+	const QString plain = QStringLiteral("lc-t-pb-plain");
+	QVERIFY2(armAll(clock, {scoped}, QStringLiteral(
+		"local before = lmms.instructionBudget()\nlmms.setInstructionBudget(999)\n"
+		"error('seen ' .. before .. ' ' .. lmms.instructionBudget())\n"), 4242, error), qPrintable(error));
+	QVERIFY2(armAll(clock, {plain}, QStringLiteral("error('seen ' .. lmms.instructionBudget())"), 0, error),
+		qPrintable(error));
+
+	// Anchor the grid; this poll fires nothing. The next one crosses a bar.
+	song->playSong();
+	clock.pollOnce();
+	crossBars(song, clock, 1);
+	const QStringList both{scoped, plain};
+	QTRY_COMPARE_WITH_TIMEOUT(sumField(clock, both, "errors"), 2, 30000);
+	song->stop();
+	const bool settled = settle(clock, both);
+
+	const QString scopedError = entryFor(clock.stateJson(), scoped).value(QStringLiteral("last_error")).toString();
+	const QString plainError = entryFor(clock.stateJson(), plain).value(QStringLiteral("last_error")).toString();
+	const quint64 afterBudget = engine->instructionBudget();
+	QVERIFY2(removeAll(clock, both, error), qPrintable(error));
+	engine->setInstructionBudget(saved);
+
+	QVERIFY(settled);
+	QVERIFY2(scopedError.contains(QLatin1String("seen 4242 999")), qPrintable(scopedError));
+	QVERIFY2(plainError.contains(QLatin1String("seen 5000000")), qPrintable(plainError));
+	QCOMPARE(afterBudget, static_cast<quint64>(5000000));
 }
 
 QTEST_GUILESS_MAIN(ScriptClockPollBudgetTest)

@@ -122,7 +122,7 @@ public:
 		if (!importRoot.isEmpty()) { imports.install(L); }
 
 		m_state.instructions = 0;
-		m_state.budget = budget != 0 ? budget : m_engine->instructionBudget();
+		const ScriptEngine::BudgetScope budgetScope(m_engine, budget, &m_state.budget); // closes with the run
 		m_state.hookStep = ScriptHookStep;
 		lua_sethook(L, &ScriptWorker::instructionHook, LUA_MASKCOUNT,
 				static_cast<int>(ScriptHookStep));
