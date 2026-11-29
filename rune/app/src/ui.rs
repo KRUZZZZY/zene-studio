@@ -302,7 +302,7 @@ fn transport(s: &App, t: &Theme) -> El {
         .child(readout(t, &s.live.position, "000.0.000", 104.0, "bar . beat . tick"))
         .child(readout(t, &s.live.clock, "00:00.0", 76.0, "min : sec"))
         .child(hint(tempo, s, tempo_help))
-        .child(col().center().w(40.0).h(34.0).child(label("4/4", T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
+        .child(col().center().w(40.0).h(34.0).child(label(crate::arrange_lane::metre(s), T_READOUT, t.text_dim)).child(label("time", T_SMALL, t.text_faint)))
         .child(looper)
         .child(metro_btn)
         .child(snap)

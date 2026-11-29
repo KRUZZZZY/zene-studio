@@ -28,6 +28,12 @@ pub fn follow(s: &mut App) -> u64 {
     s.engine.arrange().map_or(0, |v| v.version)
 }
 
+/// The transport's metre readout: the engine's time signature (W2), the demo's 4/4. The grid itself
+/// still draws four beats a bar (the UI model has no metre: a known limit, see the README).
+pub fn metre(s: &App) -> String {
+    s.engine.arrange().and_then(|v| v.sig).map_or("4/4".into(), |(n, d)| format!("{n}/{d}"))
+}
+
 /// Markers (flags with names), sections (a band at the ruler's foot) and the time range.
 pub fn ruler_marks(s: &App, t: &Theme) -> Vec<El> {
     let mut out = Vec::new();

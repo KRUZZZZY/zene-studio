@@ -285,6 +285,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         let now = t0.elapsed().as_secs_f64();
         app.engine.advance(now, &app.project);
         app.follow_link();
+        crate::arrange_lane::follow(app);
         if app.lib_on() && app.search.text != app.lib_filter.text {
             app.run(Command::LibQuery);
         }

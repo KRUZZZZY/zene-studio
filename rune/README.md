@@ -942,6 +942,13 @@ engine, the UI model equal to the engine read afresh after each (0 differences),
 engine's own list on a second connection, and the undo walk's names checked; evidence in
 `$ZENE_ENGINE_EVIDENCE/real-arrange-w2/`.
 
+Reference snapshots (real engine, Dummy device) on the project the real-engine test saves (`w2.mmpz`):
+`zene-rune --engine-bin $B --engine-sandbox --project w2.mmpz --commands CMDS --settle-ms 8000 --snap OUT.png
+--size 1366x768 --scale 1`, with `CMDS` = `select.track 11`, `select.clip 31`, `arr.panel`, `arr.range_loop`
+(the panel, markers and the range on the ruler) and `select.clip 10`, `menu.open clip` (the Clip menu). The
+transport's metre readout is the engine's time signature; the grid still draws four beats a bar (the UI
+model has no metre).
+
 **Terra human-use review (W2): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
 
 ## Hosted CI
