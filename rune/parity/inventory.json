@@ -10,14 +10,14 @@
    "blocked": 0
   },
   "command": {
-   "equivalent": 341,
-   "deferred": 600,
+   "equivalent": 365,
+   "deferred": 576,
    "blocked": 7
   },
   "qt_workflow": {
-   "equivalent": 40,
-   "deferred": 113,
-   "blocked": 9
+   "equivalent": 48,
+   "deferred": 104,
+   "blocked": 10
   },
   "advertised": {
    "equivalent": 25,
@@ -161,8 +161,8 @@
    "id": "clip",
    "status": "deferred",
    "counts": {
-    "equivalent": 32,
-    "deferred": 19,
+    "equivalent": 33,
+    "deferred": 18,
     "blocked": 0
    },
    "evidence": [
@@ -383,8 +383,8 @@
    "id": "interchange",
    "status": "deferred",
    "counts": {
-    "equivalent": 0,
-    "deferred": 7,
+    "equivalent": 2,
+    "deferred": 5,
     "blocked": 0
    },
    "evidence": [
@@ -687,8 +687,8 @@
    "id": "range",
    "status": "deferred",
    "counts": {
-    "equivalent": 2,
-    "deferred": 11,
+    "equivalent": 3,
+    "deferred": 10,
     "blocked": 0
    },
    "evidence": [
@@ -853,8 +853,8 @@
    "id": "section",
    "status": "deferred",
    "counts": {
-    "equivalent": 4,
-    "deferred": 2,
+    "equivalent": 5,
+    "deferred": 1,
     "blocked": 0
    },
    "evidence": [
@@ -992,8 +992,8 @@
    "id": "track",
    "status": "deferred",
    "counts": {
-    "equivalent": 20,
-    "deferred": 36,
+    "equivalent": 34,
+    "deferred": 22,
     "blocked": 0
    },
    "evidence": [
@@ -1033,8 +1033,8 @@
    "id": "vca",
    "status": "deferred",
    "counts": {
-    "equivalent": 7,
-    "deferred": 14,
+    "equivalent": 12,
+    "deferred": 9,
     "blocked": 0
    },
    "evidence": [
@@ -1296,8 +1296,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:255",
-    "rune/app/src/arrange_model.rs:256",
+    "rune/app/src/arrange_model.rs:260",
+    "rune/app/src/arrange_model.rs:261",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -1335,8 +1335,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:493",
-    "rune/app/src/zene_arrange.rs:377",
+    "rune/app/src/arrange_model.rs:523",
+    "rune/app/src/zene_arrange.rs:440",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -1528,7 +1528,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:460",
+    "rune/app/src/arrange_model.rs:473",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1553,7 +1553,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:469",
+    "rune/app/src/arrange_model.rs:482",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1567,8 +1567,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:259",
-    "rune/app/src/arrange_model.rs:468",
+    "rune/app/src/arrange_model.rs:264",
+    "rune/app/src/arrange_model.rs:481",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1593,8 +1593,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:216",
-    "rune/app/src/zene_arrange.rs:226",
+    "rune/app/src/zene_arrange.rs:238",
+    "rune/app/src/zene_arrange.rs:268",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1608,7 +1608,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:459",
+    "rune/app/src/arrange_model.rs:472",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1622,7 +1622,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:478",
+    "rune/app/src/arrange_model.rs:508",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1658,8 +1658,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:257",
-    "rune/app/src/arrange_model.rs:479",
+    "rune/app/src/arrange_model.rs:262",
+    "rune/app/src/arrange_model.rs:509",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1673,7 +1673,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:464",
+    "rune/app/src/arrange_model.rs:477",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1720,7 +1720,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:466",
+    "rune/app/src/arrange_model.rs:479",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1734,8 +1734,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:258",
-    "rune/app/src/arrange_model.rs:467",
+    "rune/app/src/arrange_model.rs:263",
+    "rune/app/src/arrange_model.rs:480",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1760,7 +1760,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:477",
+    "rune/app/src/arrange_model.rs:490",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -1774,7 +1774,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:475",
+    "rune/app/src/arrange_model.rs:488",
     "test:real_engine_arrangement_complete_w2",
     "test:automation_lanes_points_and_modes_of_the_selected_track"
    ],
@@ -2520,7 +2520,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:401",
+    "rune/app/src/arrange_model.rs:414",
     "rune/app/src/zene_record.rs:509",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
@@ -2595,7 +2595,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:402",
+    "rune/app/src/arrange_model.rs:415",
+    "rune/app/src/crossfade.rs:68",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2691,7 +2692,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:222",
+    "rune/app/src/zene_arrange.rs:264",
     "rune/app/src/zene_record.rs:351",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
@@ -2726,7 +2727,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:400",
+    "rune/app/src/arrange_model.rs:413",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2743,7 +2744,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:416",
+    "rune/app/src/arrange_model.rs:429",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2782,7 +2783,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:418",
+    "rune/app/src/arrange_model.rs:431",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2868,7 +2869,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:404",
+    "rune/app/src/arrange_model.rs:417",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2914,7 +2915,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:394",
+    "rune/app/src/arrange_model.rs:407",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2960,8 +2961,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:246",
-    "rune/app/src/arrange_model.rs:386",
+    "rune/app/src/arrange_model.rs:251",
+    "rune/app/src/arrange_model.rs:399",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -2978,7 +2979,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:419",
+    "rune/app/src/arrange_model.rs:432",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3012,8 +3013,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:397",
-    "rune/app/src/zene_arrange.rs:159",
+    "rune/app/src/arrange_model.rs:410",
+    "rune/app/src/zene_arrange.rs:181",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3030,7 +3031,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:398",
+    "rune/app/src/arrange_model.rs:411",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3065,7 +3066,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:399",
+    "rune/app/src/arrange_model.rs:412",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3082,7 +3083,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:422",
+    "rune/app/src/arrange_model.rs:435",
     "rune/app/src/zene_record.rs:744",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
@@ -3111,7 +3112,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:396",
+    "rune/app/src/arrange_model.rs:409",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3139,7 +3140,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:388",
+    "rune/app/src/arrange_model.rs:401",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3195,8 +3196,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:260",
-    "rune/app/src/arrange_model.rs:403",
+    "rune/app/src/arrange_model.rs:265",
+    "rune/app/src/arrange_model.rs:416",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3213,7 +3214,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:395",
+    "rune/app/src/arrange_model.rs:408",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3227,10 +3228,16 @@
    "id": "clip.transients",
    "group": "clip",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/zene_arrange.rs:244",
+    "test:real_engine_browser_and_arrangement_composition_flow",
+    "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
+    "test:real_engine_arrangement_complete_w2",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each",
+    "test:real_engine_note_tools_properties_scale_and_steps"
+   ],
    "generic_form": true
   },
   {
@@ -3241,8 +3248,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:392",
-    "rune/app/src/arrange_model.rs:569",
+    "rune/app/src/arrange_model.rs:405",
+    "rune/app/src/arrange_model.rs:604",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them",
     "test:real_engine_arrangement_complete_w2",
@@ -3546,7 +3553,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/export.rs:190",
-    "rune/app/src/zene_arrange.rs:215",
+    "rune/app/src/zene_arrange.rs:237",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_supervised_start_reaches_ready_with_no_interface"
    ],
@@ -4469,10 +4476,11 @@
    "id": "interchange.smf_export",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:500"
+   ],
    "generic_form": true
   },
   {
@@ -4480,10 +4488,12 @@
    "id": "interchange.smf_import",
    "group": "interchange",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_model.rs:499",
+    "rune/app/src/arrange_model.rs:555"
+   ],
    "generic_form": true
   },
   {
@@ -4668,7 +4678,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:210",
+    "rune/app/src/zene_arrange.rs:232",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4682,8 +4692,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:491",
-    "rune/app/src/zene_arrange.rs:377",
+    "rune/app/src/arrange_model.rs:521",
+    "rune/app/src/zene_arrange.rs:440",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4697,7 +4707,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:445",
+    "rune/app/src/arrange_model.rs:458",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4711,7 +4721,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:444",
+    "rune/app/src/arrange_model.rs:457",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4725,7 +4735,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:433",
+    "rune/app/src/arrange_model.rs:446",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4739,8 +4749,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:489",
-    "rune/app/src/zene_arrange.rs:377",
+    "rune/app/src/arrange_model.rs:519",
+    "rune/app/src/zene_arrange.rs:440",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4754,7 +4764,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:208",
+    "rune/app/src/zene_arrange.rs:230",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4768,7 +4778,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:434",
+    "rune/app/src/arrange_model.rs:447",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -4782,7 +4792,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:439",
+    "rune/app/src/arrange_model.rs:452",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -5134,7 +5144,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene.rs:1193",
+    "rune/app/src/zene.rs:1196",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step"
    ],
@@ -8055,8 +8065,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:458",
-    "rune/app/src/zene_arrange.rs:213",
+    "rune/app/src/arrange_model.rs:471",
+    "rune/app/src/zene_arrange.rs:235",
     "test:real_engine_project_save_reopen_and_history",
     "test:real_engine_shipped_projects_errors_crash_and_recovery",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -8368,10 +8378,13 @@
    "id": "range.bounce",
    "group": "range",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/nav_tools.rs:216",
+    "test:real_engine_arrangement_complete_w2",
+    "test:the_range_tool_and_range_operations"
+   ],
    "generic_form": true
   },
   {
@@ -8426,7 +8439,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:571",
+    "rune/app/src/arrange_model.rs:606",
     "test:real_engine_arrangement_complete_w2",
     "test:the_range_tool_and_range_operations"
    ],
@@ -8495,8 +8508,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:519",
-    "rune/app/src/arrange_model.rs:571",
+    "rune/app/src/arrange_model.rs:549",
+    "rune/app/src/arrange_model.rs:606",
     "test:real_engine_arrangement_complete_w2",
     "test:the_range_tool_and_range_operations"
    ],
@@ -9323,8 +9336,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:407",
-    "rune/app/src/zene_arrange.rs:139",
+    "rune/app/src/arrange_model.rs:420",
+    "rune/app/src/zene_arrange.rs:161",
     "test:real_engine_browser_and_arrangement_composition_flow",
     "test:real_engine_arrangement_complete_w2",
     "test:links_formants_record_into_clip_and_range_fade"
@@ -9513,7 +9526,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:441",
+    "rune/app/src/arrange_model.rs:454",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9527,7 +9540,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:209",
+    "rune/app/src/zene_arrange.rs:231",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9538,10 +9551,14 @@
    "id": "section.move",
    "group": "section",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:151",
+    "rune/app/src/zene_arrange.rs:430",
+    "test:real_engine_arrangement_complete_w2",
+    "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
+   ],
    "generic_form": true
   },
   {
@@ -9552,7 +9569,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:442",
+    "rune/app/src/arrange_model.rs:455",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9577,7 +9594,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:443",
+    "rune/app/src/arrange_model.rs:456",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9591,7 +9608,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:492",
+    "rune/app/src/arrange_model.rs:522",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9605,7 +9622,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:211",
+    "rune/app/src/zene_arrange.rs:233",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9619,7 +9636,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:447",
+    "rune/app/src/arrange_model.rs:460",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -9633,7 +9650,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:446",
+    "rune/app/src/arrange_model.rs:459",
     "test:real_engine_arrangement_complete_w2",
     "test:markers_locations_sections_and_selections_from_keys_and_the_panel"
    ],
@@ -10661,8 +10678,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:254",
-    "rune/app/src/arrange_model.rs:409",
+    "rune/app/src/arrange_model.rs:259",
+    "rune/app/src/arrange_model.rs:422",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -10686,10 +10703,15 @@
    "id": "track.articulations",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:22",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10697,10 +10719,15 @@
    "id": "track.articulations_set",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:187",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10752,10 +10779,15 @@
    "id": "track.flatten",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:108",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10788,7 +10820,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:431",
+    "rune/app/src/arrange_model.rs:444",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -10870,7 +10902,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:237",
+    "rune/app/src/zene_arrange.rs:279",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -10883,10 +10915,15 @@
    "id": "track.input_transform_get",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:22",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10894,10 +10931,16 @@
    "id": "track.input_transform_set",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:124",
+    "rune/app/src/arrange_extra.rs:126",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10935,7 +10978,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:424",
+    "rune/app/src/arrange_model.rs:437",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -10965,10 +11008,15 @@
    "id": "track.preset_load",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:119",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10976,10 +11024,15 @@
    "id": "track.preset_save",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:119",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -10990,7 +11043,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:410",
+    "rune/app/src/arrange_model.rs:423",
     "rune/link/src/store/change.rs:158",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
@@ -11051,7 +11104,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:425",
+    "rune/app/src/arrange_model.rs:438",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11078,7 +11131,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:430",
+    "rune/app/src/arrange_model.rs:443",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11094,7 +11147,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:426",
+    "rune/app/src/arrange_model.rs:439",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11110,7 +11163,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:427",
+    "rune/app/src/arrange_model.rs:440",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11186,7 +11239,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:432",
+    "rune/app/src/arrange_model.rs:445",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11199,10 +11252,15 @@
    "id": "track.set_role",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:106",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11237,10 +11295,15 @@
    "id": "track.set_spacer",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:112",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11251,7 +11314,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:428",
+    "rune/app/src/arrange_model.rs:441",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11264,10 +11327,15 @@
    "id": "track.spacers",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:22",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11319,10 +11387,15 @@
    "id": "track.visibility_set_apply",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:139",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11330,10 +11403,15 @@
    "id": "track.visibility_set_list",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:22",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11341,10 +11419,15 @@
    "id": "track.visibility_set_remove",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:140",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11352,10 +11435,15 @@
    "id": "track.visibility_set_save",
    "group": "track",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:137",
+    "test:real_engine_ui_follows_live_state_on_a_representative_project",
+    "test:real_engine_mixer_effects_routing_and_offline_renders",
+    "test:real_engine_arrangement_complete_w2",
+    "test:track_commands_add_colour_hide_fold_move_and_remove"
+   ],
    "generic_form": true
   },
   {
@@ -11366,7 +11454,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:429",
+    "rune/app/src/arrange_model.rs:442",
     "test:real_engine_ui_follows_live_state_on_a_representative_project",
     "test:real_engine_mixer_effects_routing_and_offline_renders",
     "test:real_engine_arrangement_complete_w2",
@@ -11439,7 +11527,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/main.rs:284",
+    "rune/app/src/main.rs:293",
     "rune/link/src/store/mod.rs:80",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
@@ -11666,7 +11754,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:453",
+    "rune/app/src/arrange_model.rs:466",
+    "rune/app/src/arrange_model.rs:495",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -11681,7 +11770,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:456",
+    "rune/app/src/arrange_model.rs:469",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -11707,7 +11796,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/zene_arrange.rs:212",
+    "rune/app/src/zene_arrange.rs:234",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -11722,7 +11811,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:455",
+    "rune/app/src/arrange_model.rs:468",
+    "rune/app/src/arrange_model.rs:497",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -11737,7 +11827,7 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
-    "rune/app/src/arrange_model.rs:457",
+    "rune/app/src/arrange_model.rs:470",
     "test:real_engine_transport_loop_meters_and_offline_render",
     "test:real_engine_arrangement_complete_w2",
     "test:tempo_map_and_time_signature_are_typed_and_checked"
@@ -11824,10 +11914,13 @@
    "id": "vca.edit_fade",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:168",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ],
    "generic_form": true
   },
   {
@@ -11835,10 +11928,13 @@
    "id": "vca.edit_move",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:168",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ],
    "generic_form": true
   },
   {
@@ -11846,10 +11942,13 @@
    "id": "vca.edit_slip",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:168",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ],
    "generic_form": true
   },
   {
@@ -11857,10 +11956,13 @@
    "id": "vca.edit_split",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:168",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ],
    "generic_form": true
   },
   {
@@ -11868,10 +11970,13 @@
    "id": "vca.edit_trim",
    "group": "vca",
    "requires": [],
-   "rune_use": "none",
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "reachable from Rune through the generic command form (Window > Engine Commands, or the palette; test:real_engine_every_command_has_a_form_and_safe_reads_answer); deferred: the Qt app has a UI around this command, so a dedicated Rune UI is still to be built",
+   "rune_use": "sends",
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arrange_extra.rs:168",
+    "test:real_engine_desk_routing_groups_and_device_tools",
+    "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
+   ],
    "generic_form": true
   },
   {
@@ -11893,8 +11998,8 @@
    "rune_use": "sends",
    "status": "equivalent",
    "evidence": [
+    "rune/app/src/arrange_extra.rs:22",
     "rune/app/src/desk_ui.rs:70",
-    "rune/app/src/desk_ui.rs:286",
     "test:real_engine_desk_routing_groups_and_device_tools",
     "test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups"
    ],
@@ -13113,9 +13218,12 @@
     "transport",
     "interchange"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "the tempo map itself is built (row tempo-map-panel); SMF import/export of the map is not"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_tempo_lane_is_drawn_and_edited_and_the_map_goes_to_a_midi_file",
+    "test:real_engine_arrangement_w8"
+   ],
+   "note": "W2's tempo map list plus W8's tempo lane drawn in the Arrangement panel (click adds, vertical drag retempos, horizontal drag moves as one UI step of remove+add, Up/Down, Left/Right, R ramp, Delete) and SMF import/export of the map (interchange.smf_import/_export, a typed path: Rune has no file dialog yet). Measured: the engine's SMF does not carry ramps (an imported map's events come back without ramp) and it seeds the tick-0 step"
   },
   {
    "kind": "qt_workflow",
@@ -13429,9 +13537,12 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "zoom in/out, back, forward, toggle, fit song, loop and selection are built (test:zoom_history_and_clip_stepping); fit tracks picks the tallest of Rune's three track heights that fits, where the Qt app sets exact heights (arrangement.fit_tracks, not sent)"
+   "status": "equivalent",
+   "evidence": [
+    "test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce",
+    "test:zoom_history_and_clip_stepping"
+   ],
+   "note": "zoom in/out, back, forward, toggle, fit song, loop and selection (W2); W8: Fit Tracks gives every lane the exact height that fits them all (clamped 32..256 as the engine's arrangement.fit_tracks, which needs the engine's window: Rune's height is view state, not saved with the project)"
   },
   {
    "kind": "qt_workflow",
@@ -13474,9 +13585,12 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "select, draw, knife and range tools (1-4), overlap and ripple modes, snap to clip edges and next/previous transient are built (W2 tests); the audition, zoom and smart tools, snap to zero crossings, show transients and the navigator are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce",
+    "test:real_engine_arrangement_w8"
+   ],
+   "note": "select, draw, knife, range (W2) and W8's audition (transport.audition_start while held, the pressed track alone), zoom (a dragged span fills the width; click in, Alt-click out) and smart (a range over empty lanes and a clip's upper half, a move by its lower half) tools (keys 5-7), snap cuts to zero crossings and show transients (arrangement.modes; transients drawn on audio clips from clip.transients), the navigator strip; the tool is Rune's (arrangement.set_tool needs the engine's window)"
   },
   {
    "kind": "qt_workflow",
@@ -13487,9 +13601,12 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:real_engine_arrangement_w8"
+   ],
+   "note": "W8: automatic fades off/2/5/10/20 ms (arrangement.modes auto_fade_ms) and the Qt menu's zoom presets 16..256 points a bar (Rune's zoom: arrangement.zoom needs the engine's window), in the More column"
   },
   {
    "kind": "qt_workflow",
@@ -13503,7 +13620,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "range by the Range tool, from the loop or the selection; split, delete, delete time, crop, insert time, duplicate, copy/paste (Ctrl+C/X/V on clips), fade and consolidate are built (test:the_range_tool_and_range_operations, test:real_engine_arrangement_complete_w2); bounce and render range are not"
+   "note": "split, delete, delete time, crop, insert time, duplicate, copy/paste, fade, consolidate (W2) and W8's Bounce Range to New Track (range.set + range.bounce, sources muted, one undo step; test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce, test:real_engine_arrangement_w8) are built. Render Range opens the render question on the range's bars rounded outward to whole bars: the export question (W5/Q050-513's) renders bars, not an exact tick span; an exact span needs render.render start_ticks/end_ticks from that question"
   },
   {
    "kind": "qt_workflow",
@@ -13946,9 +14063,11 @@
    "groups": [
     "arrangement"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "not built in Rune"
+   "status": "equivalent",
+   "evidence": [
+    "test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce"
+   ],
+   "note": "W8: Navigate > Show Navigator (and the panel's chip): the whole song in miniature under the ruler with every lane's clips, the view outlined; a click or drag goes there, Left/Right page when focused (Rune's view state: arrangement.navigator is the Qt window's preference)"
   },
   {
    "kind": "qt_workflow",
@@ -13965,7 +14084,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's)"
+   "note": "automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only"
   },
   {
    "kind": "qt_workflow",
@@ -13978,9 +14097,8 @@
     "render",
     "project"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "lock/unlock is built (Track menu); the engine reports no lock state, so Rune shows only a lock it set (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP1); flatten, copy to another project and spacers are not"
+   "status": "blocked",
+   "blocked_by": "copy to another project: project.copy_tracks is refused in serve mode ('this instance has no clipboard', W8 probe ~/.cache/zene-tmp/rune-w8/p10.py); lock state is not read back (W2 GAP1). Built: lock/unlock (W2), flatten (track.flatten) and spacers set and removed with a label (track.set_spacer) in the More column (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); a spacer is not drawn as a gap in the arranger's track list (its rows are uniform)"
   },
   {
    "kind": "qt_workflow",
@@ -13993,7 +14111,7 @@
    ],
    "status": "deferred",
    "owner_accepted": false,
-   "note": "folder tracks: add, put a track in the folder above, take out, collapse/expand (the lanes hide), pin are built (test:track_commands_add_colour_hide_fold_move_and_remove, test:real_engine_arrangement_complete_w2); track role / assign instrument is not"
+   "note": "folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form"
   },
   {
    "kind": "qt_workflow",
@@ -14004,9 +14122,12 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "hide a track and show all are built; named visibility sets are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:real_engine_arrangement_w8"
+   ],
+   "note": "W8: save the tracks shown as a named set, apply (exactly its tracks shown), remove, and Show All (W2), from the More column; the sets are the engine's (track.visibility_set_list)"
   },
   {
    "kind": "qt_workflow",
@@ -14018,9 +14139,12 @@
     "clip",
     "vca"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "a right-click opens the Clip menu: move (Shift+Up/Down), duplicate, repeat, time scale, transpose, formants, link/unlink, lock, loop, split at bars/beats/transients/markers, join, consolidate, reverse, polarity are built (W2 tests); VCA edit-group edits and the time-scale amount dialog (x2 and x0.5 only) are not"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes",
+    "test:clip_menu_edits_are_the_engines_one_undo_step_each"
+   ],
+   "note": "W2's Clip menu (right-click) plus W8's free time-scale factor (0.125..8, typed) and the VCA edit-group edits of the selected clip with a chosen group (vca.edit_move/split/trim/fade/slip at the play head or by a beat)"
   },
   {
    "kind": "qt_workflow",
@@ -14098,9 +14222,12 @@
    "groups": [
     "clip"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Crossfade (two selected overlapping audio clips, the engine's default equal-power over the overlap) is built; the editor dialog with lengths, shapes and the container mode is not"
+   "status": "equivalent",
+   "evidence": [
+    "test:the_crossfade_editor_draws_the_curves_and_applies_one_crossfade",
+    "test:real_engine_arrangement_w8"
+   ],
+   "note": "W8: Clip > Crossfade Editor... (and the More column): a modal dialog for the two selected overlapping audio clips with both fades drawn, the out and in lengths, the engine's fade shapes per side and the mode (clamp, container); Apply is one clip.crossfade, Escape or Cancel closes"
   },
   {
    "kind": "qt_workflow",

@@ -38,6 +38,15 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "track.visibility_set_list" => Ok(json!({"active": "", "count": x.sets.len(), "sets": x.sets.iter().map(|(n, t)| json!({"name": n, "track_count": t.len(), "tracks": t, "active": false})).collect::<Vec<_>>()})),
         "track.spacers" => Ok(json!({"count": x.spacers.len(), "spacers": x.spacers.iter().map(|(t, (h, l))| json!({"track": t, "height": h, "label": l})).collect::<Vec<_>>()})),
         "track.input_transform_get" => track_ok(p, a).map(|t| json!({"track": t, "transform": x.transforms.get(&t).cloned().unwrap_or_else(identity)})),
+        // An audio clip's hits: a fixture rule (every beat of the clip), the real engine detects onsets.
+        "clip.transients" => {
+            let c = a["clip"].as_str().unwrap_or("");
+            match p.clips.iter().find(|x| x.id == c) {
+                Some(x) if x.kind == "audio" => Ok(json!({"clip": c, "transients": (0..x.length / 48).map(|i| json!({"frame": i * 22050, "tick": i * 48})).collect::<Vec<_>>()})),
+                Some(_) => Err(bad(format!("{c} is not a sample clip"))),
+                None => Err(("not_found", format!("no clip '{c}'"))),
+            }
+        }
         "track.articulations" => track_ok(p, a).map(|t| json!({"track": t, "articulations": x.articulations.get(&t).cloned().unwrap_or_default()})),
         _ => return None,
     })
@@ -113,6 +122,18 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
             sec.2 = to + len;
             for c in p.clips.iter_mut().filter(|c| c.start >= st && c.start < en) { c.start += d; }
             Ok(json!({"section": id, "start": to, "delta": d}))
+        }
+        "range.bounce" => {
+            let Some((st, en, ts)) = p.arr.range.clone() else { return Some(Err(bad("no range is set (range.set)"))) };
+            let id = p.add_track("sample", "Bounce");
+            let r = p.edit("clip.import_file", &json!({"path": "/fake/factory-samples/Kick Loop.wav", "track": id, "position": st}));
+            if let Ok(Some(v)) = &r {
+                if let Some(cid) = v["clip"].as_str() { let cid = cid.to_string(); if let Some(c) = p.clips.iter_mut().find(|c| c.id == cid) { c.length = en - st; } }
+            }
+            if a["mute_sources"] != false {
+                for t in p.tracks.iter_mut().filter(|t| ts.contains(&t.id)) { t.muted = true; t.muted_own = true; }
+            }
+            Ok(json!({"track": id, "start": st, "end": en, "muted_sources": ts}))
         }
         "vca.edit_move" | "vca.edit_split" | "vca.edit_trim" | "vca.edit_fade" | "vca.edit_slip" => vca(p, cmd, a),
         _ => return None,

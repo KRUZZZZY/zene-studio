@@ -56,6 +56,8 @@ pub enum Density {
     Compact,
     Standard,
     Tall,
+    /// W8: an exact height in points (Fit Tracks: every lane fits).
+    Fit(u16),
 }
 
 impl Density {
@@ -64,6 +66,7 @@ impl Density {
             Density::Compact => 40.0,
             Density::Standard => 56.0,
             Density::Tall => 80.0,
+            Density::Fit(h) => h as f32,
         }
     }
 }

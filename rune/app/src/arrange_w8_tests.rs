@@ -202,3 +202,63 @@ fn the_crossfade_editor_draws_the_curves_and_applies_one_crossfade() {
     let v = crate::a11y_tests::violations(&r.rt, "crossfade editor");
     assert!(v.is_empty(), "{v:?}");
 }
+
+#[test]
+fn audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce() {
+    let mut r = ready();
+    let lanes = r.rt.presented("lanes").unwrap().0;
+    let a_row = r.rt.presented(&format!("track-{}", r.track("A").id)).unwrap().0;
+    let y = a_row[1] + a_row[3] / 2.0;
+    // Zoom: a click doubles the zoom at the pointer.
+    let z0 = r.rt.state.ppb;
+    r.key(Key::Text("6".into()), Mods::default());
+    let x_empty = lanes[0] + r.rt.state.tick_to_x(6.0 * BAR as f64);
+    r.drag((x_empty, y), (0.0, 0.0), false);
+    assert_eq!(r.rt.state.ppb, (z0 * 2.0).min(160.0));
+    r.run(Command::Arr(ArrCmd::ZoomToggle));
+    r.rt.update(|s, _| s.zoom_fit());
+    r.frames(2);
+    // Audition: a press on A's lane starts the engine's audition, the release stops it.
+    r.key(Key::Text("5".into()), Mods::default());
+    let x = lanes[0] + r.rt.state.tick_to_x(4.0 * BAR as f64);
+    r.drag((x, y), (0.0, 0.0), false);
+    r.settle();
+    assert_eq!((r.fe.count("transport.audition_start"), r.fe.count("transport.audition_stop")), (1, 1), "{}", r.rt.state.status);
+    // Smart: a drag on empty lanes draws a range.
+    r.key(Key::Text("7".into()), Mods::default());
+    r.drag((lanes[0] + r.rt.state.tick_to_x(4.0 * BAR as f64), y), (r.rt.state.tick_to_x(5.0 * BAR as f64) - r.rt.state.tick_to_x(4.0 * BAR as f64), 0.0), false);
+    let range = r.rt.state.arr.range.clone().expect("a range");
+    assert_eq!((range.start, range.end), (4 * BAR, 5 * BAR));
+    r.key(Key::Text("1".into()), Mods::default());
+    // Bounce the range of A: a new track with the bounce, A muted (one undo step).
+    r.rt.update(|s, _| s.arr.range = Some(crate::arrange_model::Range { start: 0, end: BAR, tracks: vec![] }));
+    let a = r.track("A").id;
+    r.rt.update(move |s, _| if let Some(rg) = s.arr.range.as_mut() { rg.tracks = vec![a]; });
+    r.run(Command::Arr(ArrCmd::RangeOut(false)));
+    r.settle();
+    assert!(r.rt.state.project.tracks.iter().any(|t| t.name == "Bounce"), "{}", r.rt.state.status);
+    assert!(r.track("A").mute);
+    // Render Range opens the render question on the range's bars.
+    r.run(Command::Arr(ArrCmd::RangeOut(true)));
+    let d = r.rt.state.export.dialog.as_ref().expect("the render question");
+    assert_eq!((d.from_bar.text.as_str(), d.to_bar.text.as_str()), ("1", "1"));
+    r.run(Command::Export(crate::export::ExportCmd::CloseDialog));
+    // Transients: the engine's marks are read for the audio clips on screen once the mode is on.
+    r.run(Command::Arr(ArrCmd::ToggleMode("show_transients")));
+    r.settle();
+    assert!(r.fe.count("clip.transients") >= 3, "{}", r.fe.count("clip.transients"));
+    assert!(r.rt.state.engine.arrange().unwrap().transients.values().any(|v| !v.is_empty()));
+    // The navigator: shown, a click on it scrolls there.
+    r.rt.update(|s, _| s.ppb = 80.0);
+    r.run(Command::Arr(ArrCmd::Navigator));
+    r.frames(2);
+    let n = r.rt.presented("navigator").unwrap().0;
+    let before = r.rt.state.scroll;
+    r.drag((n[0] + n[2] * 0.6, n[1] + n[3] / 2.0), (0.0, 0.0), false);
+    assert!(r.rt.state.scroll > before, "{} -> {}", before, r.rt.state.scroll);
+    // Fit Tracks: an exact height that shows every lane.
+    r.run(Command::Arr(ArrCmd::FitTracks));
+    assert!(matches!(r.rt.state.density, crate::state::Density::Fit(_)));
+    let v = crate::a11y_tests::violations(&r.rt, "arranger tools and navigator");
+    assert!(v.is_empty(), "{v:?}");
+}

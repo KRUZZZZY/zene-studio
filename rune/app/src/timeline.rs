@@ -6,6 +6,7 @@
 use rune::shape::LineCap;
 use rune::{Cursor, Drag, El, MagnifyEvent, Phase, PointerButton, Shape, Tx, WheelEvent, canvas, col, el, icon, memo, row, text};
 
+use crate::arrange_cmd::Tool;
 use crate::command::Command;
 use crate::demo;
 use crate::icons;
@@ -19,9 +20,13 @@ pub fn view(s: &App, t: &Theme) -> El {
     let corner = row().center_y().w(HEADER_W).h(RULER_H).px(10.0).gap(6.0).fill(t.bar).border_sides([0.0, 1.0, 1.0, 0.0], t.line)
         .child(label("TRACKS", T_SECTION, t.text_faint))
         .child(label(format!("{lanes}"), T_NUM_SMALL, t.text_faint));
-    col().key("arrangement").role("region").label("Arrangement").grow(1.0).min_h(120.0).w_full()
-        .child(row().w_full().h(RULER_H).child(corner).child(ruler(s, t)))
-        .child(row().grow(1.0).min_h(0.0).w_full().child(headers(s, t)).child(lane_area(s, t)))
+    let mut c = col().key("arrangement").role("region").label("Arrangement").grow(1.0).min_h(120.0).w_full()
+        .child(row().w_full().h(RULER_H).child(corner).child(ruler(s, t)));
+    // W8: the navigator strip, when shown.
+    if let Some(n) = crate::nav_tools::navigator(s, t) {
+        c = c.child(row().w_full().h(crate::nav_tools::NAV_H).child(el().w(HEADER_W).h_full().fill(t.bar)).child(n.grow(1.0).min_w(0.0)));
+    }
+    c.child(row().grow(1.0).min_h(0.0).w_full().child(headers(s, t)).child(lane_area(s, t)))
 }
 
 /// Wheel over the arrangement. Returns true: the timeline owns its scrolling.
@@ -175,6 +180,9 @@ fn clip_version(s: &App, c: &Clip, tr: &Track, x: f32, y: f32, w: f32, th: f32, 
             }
         }
         ClipKind::Other { kind } => (2u8, kind).hash(&mut h),
+    }
+    if let Some(v) = s.engine.arrange() {
+        (v.modes["show_transients"] == true, v.transients.get(&format!("clip-{}", c.id)).map_or(0, |x| x.len())).hash(&mut h);
     }
     (s.sel.has_clip(c.id), x.to_bits(), y.to_bits(), w.to_bits(), th.to_bits(), tr.color, &tr.name, audible, s.ppb.to_bits(), s.lanes_width().to_bits(), s.theme).hash(&mut h);
     h.finish()
@@ -348,6 +356,11 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
         ClipKind::Other { kind } => text(format!("{kind} clip (not editable here yet)")).font(T_SMALL).color(ink).truncate().w(w.max(0.0)),
     }
     .absolute(0.0, name_h + 1.0).size(w, body_h);
+    // W8: the engine's transients over an audio clip while its show_transients mode is on.
+    let content = match crate::nav_tools::transients(s, t, c, w, body_h) {
+        Some(m) => el().absolute(0.0, name_h + 1.0).size(w, body_h).child(content.absolute(0.0, 0.0)).child(m),
+        None => content,
+    };
     let kind = match &c.kind { ClipKind::Midi { .. } => "MIDI", ClipKind::Audio { .. } => "Audio", ClipKind::Other { .. } => "Read-only" };
     let track_name = s.project.track(c.track).map_or("", |t| t.name.as_str());
     // S5 defect 3: a clip is a named, focusable object with its kind, track, start, length and
@@ -398,6 +411,14 @@ fn clip_el(s: &App, t: &Theme, c: &Clip, color: usize, x: f32, y: f32, w: f32, h
     let e = e.child(crate::arrange_lane::start_grip(s, t, id, h));
     hint(e.child(grip), s, "Drag to move (Alt bypasses snap, Ctrl copies), drag either edge to trim, double-click a MIDI clip to edit its notes, right-click for the Clip menu")
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
+            // W8: the Audition and Smart tools take a press on a clip first.
+            let w8_tool = match d.phase {
+                Phase::Down => matches!(s.arr.tool, Tool::Audition | Tool::Smart),
+                _ => s.arr.tool == Tool::Audition || (s.arr.tool == Tool::Smart && s.arr.band.is_some()),
+            };
+            if w8_tool && crate::nav_tools::clip_drag(s, id, h, d, tx) {
+                return;
+            }
             match d.phase {
                 Phase::Down => {
                     if crate::arrange_lane::knife(s, id, d.x, tx) {
@@ -578,7 +599,7 @@ fn lane_area(s: &App, t: &Theme) -> El {
                 tx.instant();
                 return;
             }
-            if crate::arrange_lane::lane_drag(s, d, tx) {
+            if crate::nav_tools::lane_drag(s, d, tx) || crate::arrange_lane::lane_drag(s, d, tx) {
                 return;
             }
             if d.phase != Phase::Down {

@@ -15,6 +15,7 @@ mod metre;
 mod tempo_lane;
 mod arrange_extra;
 mod crossfade;
+mod nav_tools;
 mod art;
 mod brand;
 mod browser;
@@ -192,6 +193,8 @@ mod real_auto_lane_tests;
 mod real_ctl_lane_tests;
 #[cfg(all(test, unix))]
 mod real_launcher_w8_tests;
+#[cfg(all(test, unix))]
+mod real_arrange_w8_tests;
 
 use std::time::Duration;
 

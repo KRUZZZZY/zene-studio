@@ -10,10 +10,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | rows | equivalent | deferred (none owner-accepted) | blocked |
 |---|---|---|---|
 | advertised | 25 | 30 | 5 |
-| command | 341 | 600 | 7 |
+| command | 365 | 576 | 7 |
 | group | 12 | 66 | 0 |
 | platform | 0 | 0 | 8 |
-| qt_workflow | 40 | 113 | 9 |
+| qt_workflow | 48 | 104 | 10 |
 
 ## Platforms (8)
 
@@ -113,7 +113,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | file-recover-recordings | equivalent | Recover recordings left by an abnormal exit | src/gui/RecordingRecoveryMenu.cpp:177 | test:interruptions_keep_the_take_and_interrupted_captures_are_offered; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
 | file-quit | equivalent | Quit, asking about unsaved work | src/gui/MainWindow.cpp:387 | test:real_engine_exit_paths_save_and_discard; test:quitting_never_discards_unsaved_changes_without_an_explicit_choice |
 | edit-undo-redo | equivalent | Undo / redo the shared journal | src/gui/MainWindow.cpp:398 | test:real_engine_project_save_reopen_and_history; test:an_empty_redo_is_said_to_the_user |
-| edit-tempo-map | deferred | Tempo Map panel (tempo changes, SMF import/export) | src/gui/MainWindow.cpp:409 | the tempo map itself is built (row tempo-map-panel); SMF import/export of the map is not (owner_accepted: false) |
+| edit-tempo-map | equivalent | Tempo Map panel (tempo changes, SMF import/export) | src/gui/MainWindow.cpp:409 | test:the_tempo_lane_is_drawn_and_edited_and_the_map_goes_to_a_midi_file; test:real_engine_arrangement_w8 |
 | edit-modulators | equivalent | Modulators panel (LFOs/envelopes routed to parameters) | src/gui/MainWindow.cpp:411 | test:modulators_controllers_latency_scan_cache_and_racks; test:real_engine_desk_routing_groups_and_device_tools |
 | edit-progression | equivalent | Chord Progression panel | src/gui/MainWindow.cpp:413 | test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so; rune/app/src/harmony.rs:1 |
 | edit-step-grid | equivalent | Melodic step grid on the selected MIDI clip | src/gui/MainWindow.cpp:416 | test:real_engine_note_tools_properties_scale_and_steps; test:the_step_grid_adds_picks_edits_and_removes_one_step_each; rune/app/src/steps.rs:1 |
@@ -135,12 +135,12 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | view-ui-toggles | deferred | Smooth scroll and piano-roll note label toggles | src/gui/MainWindow.cpp:1440 | reachable through the generic command form (Window > Engine Commands): settings.set for smooth scroll and note labels; deferred until a dedicated Rune UI matches the Qt app's (owner_accepted: false) |
 | view-announcements | deferred | Screen reader announcement level (All / Errors Only / Off) | src/gui/MenuBarExtras.cpp:152 | reachable through the generic command form (Window > Engine Commands): view.announcements; deferred until a dedicated Rune UI matches the Qt app's (owner_accepted: false) |
 | tools-menu | blocked | Tool plug-ins | src/gui/MainWindow.cpp:1833 | the Qt Tools menu lists ToolPlugin views made inside the Qt process (LADSPA browser, Tap Tempo: src/gui/MainWindow.cpp updateToolsMenu); the engine's control surface has no command that lists, opens or drives a tool plug-in (948 commands checked, W1 report: repro_tools_menu.py) |
-| nav-zoom-fit | deferred | Zoom in/out/back/forward/toggle; fit song, loop, selection, tracks | src/gui/MenuBarExtras.cpp:73 | zoom in/out, back, forward, toggle, fit song, loop and selection are built (test:zoom_history_and_clip_stepping); fit tracks picks the tallest of Rune's three track heights that fits, where the Qt app sets exact heights (arrangement.fit_tracks, not sent) (owner_accepted: false) |
+| nav-zoom-fit | equivalent | Zoom in/out/back/forward/toggle; fit song, loop, selection, tracks | src/gui/MenuBarExtras.cpp:73 | test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce; test:zoom_history_and_clip_stepping |
 | nav-nudge-select | equivalent | Nudge clip left/right, next/previous clip | src/gui/MenuBarExtras.cpp:85 | test:zoom_history_and_clip_stepping; test:clips_and_track_rows_are_focusable_named_objects |
 | nav-markers | equivalent | Markers: add, jump next/previous, list | src/gui/MenuBarExtras.cpp:93 | test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| nav-tools-modes | deferred | Arranger tool, ripple, overlap, snap to edges/zero crossings, transients, navigator | src/gui/MenuBarExtras.cpp:103 | select, draw, knife and range tools (1-4), overlap and ripple modes, snap to clip edges and next/previous transient are built (W2 tests); the audition, zoom and smart tools, snap to zero crossings, show transients and the navigator are not (owner_accepted: false) |
-| nav-autofade-zoompresets | deferred | Automatic fade length and zoom presets | src/gui/MenuBarExtras.cpp:114 | not built in Rune (owner_accepted: false) |
-| nav-range | deferred | Range: split, delete, fade, crop, insert time, copy/paste, duplicate, consolidate, bounce, render range | src/gui/MenuBarExtras.cpp:126 | range by the Range tool, from the loop or the selection; split, delete, delete time, crop, insert time, duplicate, copy/paste (Ctrl+C/X/V on clips), fade and consolidate are built (test:the_range_tool_and_range_operations, test:real_engine_arrangement_complete_w2); bounce and render range are not (owner_accepted: false) |
+| nav-tools-modes | equivalent | Arranger tool, ripple, overlap, snap to edges/zero crossings, transients, navigator | src/gui/MenuBarExtras.cpp:103 | test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce; test:real_engine_arrangement_w8 |
+| nav-autofade-zoompresets | equivalent | Automatic fade length and zoom presets | src/gui/MenuBarExtras.cpp:114 | test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes; test:real_engine_arrangement_w8 |
+| nav-range | deferred | Range: split, delete, fade, crop, insert time, copy/paste, duplicate, consolidate, bounce, render range | src/gui/MenuBarExtras.cpp:126 | split, delete, delete time, crop, insert time, duplicate, copy/paste, fade, consolidate (W2) and W8's Bounce Range to New Track (range.set + range.bounce, sources muted, one undo step; test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce, test:real_engine_arrangement_w8) are built. Render Range opens the render question on the range's bars rounded outward to whole bars: the export question (W5/Q050-513's) renders bars, not an exact tick span; an exact span needs render.render start_ticks/end_ticks from that question (owner_accepted: false) |
 | nav-tool-menu | deferred | Tool menu at pointer | src/gui/MenuBarExtras.cpp:150 | not built in Rune (owner_accepted: false) |
 | record-menu-core | deferred | Record, count-in/pre-roll, metronome options, input level, record source, punch in/out | src/gui/RecordLaunchMenus.cpp:130 | record, metronome, input level and input device are built (test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take); count-in, pre-roll, punch, record modes and per-track input channel are not (owner_accepted: false) |
 | record-mode | deferred | Record mode | src/gui/RecordLaunchMenus.cpp:101 | not built in Rune (owner_accepted: false) |
@@ -170,17 +170,17 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | transport-readouts | deferred | Transport readouts (position, tempo, remaining time) | src/gui/shell/TransportReadouts.cpp:367 | position, clock and tempo readouts are built (test:real_engine_transport_loop_meters_and_offline_render); remaining time is not; tempo is whole BPM only (engine) (owner_accepted: false) |
 | link-sync-toggle | deferred | Ableton Link Sync toggle | src/gui/SessionSyncAction.cpp:86 | not built in Rune (owner_accepted: false) |
 | song-editor | equivalent | Arrange clips on tracks, timeline, loop, zoom | src/gui/editors/SongEditor.cpp:100 | test:real_engine_arrangement_complete_w2; test:a_range_drag_and_a_rubber_band_select_what_they_cross; test:ctrl_drag_copies_the_left_edge_trims_and_the_knife_splits; test:real_engine_browser_and_arrangement_composition_flow |
-| arranger-navigator | deferred | Overview navigator strip | src/gui/ArrangerNavigator.cpp:428 | not built in Rune (owner_accepted: false) |
-| track-context-menu | deferred | Record, input transform, articulations, automation lanes, takes, render/freeze, track presets | src/gui/shell/ShellCommandMenus.cpp:252 | automation lanes are built (test:automation_lanes_points_and_modes_of_the_selected_track); input transform, articulations, takes, render/freeze and track presets are not (record is Q050-514's) (owner_accepted: false) |
-| track-library-entries | deferred | Lock, flatten, copy to another project, spacers | src/gui/LibraryCommandMenus.cpp:258 | lock/unlock is built (Track menu); the engine reports no lock state, so Rune shows only a lock it set (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP1); flatten, copy to another project and spacers are not (owner_accepted: false) |
-| track-folder-role | deferred | Folder tracks, track role/assign instrument | src/gui/TrackFolderMenu.cpp:94 | folder tracks: add, put a track in the folder above, take out, collapse/expand (the lanes hide), pin are built (test:track_commands_add_colour_hide_fold_move_and_remove, test:real_engine_arrangement_complete_w2); track role / assign instrument is not (owner_accepted: false) |
-| visibility-sets | deferred | Track visibility sets | src/gui/VisibilitySetMenu.cpp:92 | hide a track and show all are built; named visibility sets are not (owner_accepted: false) |
-| clip-context-menu | deferred | Move, duplicate/repeat, time scale, transpose, formants, linked clips | src/gui/shell/ShellCommandMenus.cpp:302 | a right-click opens the Clip menu: move (Shift+Up/Down), duplicate, repeat, time scale, transpose, formants, link/unlink, lock, loop, split at bars/beats/transients/markers, join, consolidate, reverse, polarity are built (W2 tests); VCA edit-group edits and the time-scale amount dialog (x2 and x0.5 only) are not (owner_accepted: false) |
+| arranger-navigator | equivalent | Overview navigator strip | src/gui/ArrangerNavigator.cpp:428 | test:audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce |
+| track-context-menu | deferred | Record, input transform, articulations, automation lanes, takes, render/freeze, track presets | src/gui/shell/ShellCommandMenus.cpp:252 | automation lanes (W2, W8's drawn lanes) and W8's MIDI input transform (transpose, velocity scale, reset: track.input_transform_set), articulations (list, add with a keyswitch, remove: track.articulations_set) and track presets (save, load by typed path) are built (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); takes and render/freeze are the recording lane's (W7) rows and not done here; the input transform's channel, key range and fixed velocity are reachable through the generic form only (owner_accepted: false) |
+| track-library-entries | blocked | Lock, flatten, copy to another project, spacers | src/gui/LibraryCommandMenus.cpp:258 | copy to another project: project.copy_tracks is refused in serve mode ('this instance has no clipboard', W8 probe ~/.cache/zene-tmp/rune-w8/p10.py); lock state is not read back (W2 GAP1). Built: lock/unlock (W2), flatten (track.flatten) and spacers set and removed with a label (track.set_spacer) in the More column (test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); a spacer is not drawn as a gap in the arranger's track list (its rows are uniform) |
+| track-folder-role | deferred | Folder tracks, track role/assign instrument | src/gui/TrackFolderMenu.cpp:94 | folder tracks (W2) and W8's role switch: an instrument track to a neutral row and back with its kept instrument (track.set_role; test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes, test:real_engine_arrangement_w8); giving a neutral row a different instrument (set_role's 'instrument') is reachable only through the generic form (owner_accepted: false) |
+| visibility-sets | equivalent | Track visibility sets | src/gui/VisibilitySetMenu.cpp:92 | test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes; test:real_engine_arrangement_w8 |
+| clip-context-menu | equivalent | Move, duplicate/repeat, time scale, transpose, formants, linked clips | src/gui/shell/ShellCommandMenus.cpp:302 | test:the_more_column_edits_tracks_sets_vca_groups_and_arranger_modes; test:clip_menu_edits_are_the_engines_one_undo_step_each |
 | clip-audio-menu | deferred | Audio clip: warp, slice, detect tempo/key, process, crossfade | src/gui/shell/ShellCommandMenus.cpp:189 | not built in Rune (owner_accepted: false) |
 | clip-midi-menu | equivalent | MIDI clip: fit to scale, detect chords, progression, groove | src/gui/shell/ShellCommandMenus.cpp:234 | test:real_engine_note_tools_properties_scale_and_steps; test:real_engine_chords_tuning_and_the_clip_launcher; rune/app/src/command.rs:1 |
 | clip-edits-menu | equivalent | Clip gain, fades, trim to playhead, slip, record into clip | src/gui/ClipEditsMenu.cpp:227 | test:real_engine_arrangement_complete_w2; test:fades_are_typed_with_the_engines_shapes_and_a_refusal_keeps_the_text; test:clip_menu_edits_are_the_engines_one_undo_step_each; test:links_formants_record_into_clip_and_range_fade |
 | clip-effects-dialog | deferred | Clip effects dialog | src/gui/ClipEffectsDialog.cpp:320 | not built in Rune (owner_accepted: false) |
-| crossfade-editor | deferred | Crossfade editor dialog | src/gui/CrossfadeEditorDialog.cpp:145 | Crossfade (two selected overlapping audio clips, the engine's default equal-power over the overlap) is built; the editor dialog with lengths, shapes and the container mode is not (owner_accepted: false) |
+| crossfade-editor | equivalent | Crossfade editor dialog | src/gui/CrossfadeEditorDialog.cpp:145 | test:the_crossfade_editor_draws_the_curves_and_applies_one_crossfade; test:real_engine_arrangement_w8 |
 | piano-roll-classic | blocked | Classic piano roll note editing | src/gui/editors/PianoRoll.cpp:162 | single-note audition: the engine has no single-note preview command (W4 gap). Built by W8: Shift-click selects the range from the lead note (time and pitch), Ctrl/Cmd-click toggles one note, the Menu key, Shift+F10 or Shift+right-click open the note context menu (the Notes menu on the selection; a plain right-click still deletes, as the Qt editor's) (test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu). Not built: the keyboard's semitone-marker menu (mark a semitone, its octaves, the scale or chord, select all notes on a key) |
 | note-editor | blocked | Shell note editor: notes, lanes, step input, properties | src/gui/noteeditor/NoteEditor.cpp:88 | note.list reports no lyrics and no slide flag (W4 gap, re-measured by W8 probe ~/.cache/zene-tmp/rune-w8/p5.py on 0.4.0-alpha.8823): lyrics can be set (the Lyrics form) but not drawn on the notes. Built by W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes (test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys, test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes), the keyboard Step Input mode with the Qt mode's two QWERTY rows, octave keys, rests and the cursor (test:keyboard_step_input_enters_notes_at_the_cursor, test:real_engine_drawn_controller_lanes_and_step_input); a MIDI keyboard is not a step source (Rune opens no MIDI port) |
 | note-transforms | equivalent | Note transforms (velocity, timing, expression) | src/gui/NoteTransformActions.cpp:191 | test:real_engine_note_tools_properties_scale_and_steps; test:a_note_tool_runs_once_on_the_selection_as_one_undo_step; test:an_edit_the_engine_did_not_journal_is_no_undo_step; rune/app/src/tool_table.rs:1 |
@@ -273,7 +273,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | bus | deferred | 0 / 3 / 0 |
 | chain | deferred | 6 / 4 / 0 |
 | chord | equivalent | 10 / 0 / 0 |
-| clip | deferred | 32 / 19 / 0 |
+| clip | deferred | 33 / 18 / 0 |
 | clock | deferred | 0 / 3 / 0 |
 | collab | deferred | 0 / 9 / 0 |
 | comp | deferred | 0 / 14 / 0 |
@@ -289,7 +289,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | feedback | deferred | 0 / 3 / 0 |
 | freeze | deferred | 0 / 6 / 0 |
 | groove | deferred | 4 / 3 / 0 |
-| interchange | deferred | 0 / 7 / 0 |
+| interchange | deferred | 2 / 5 / 0 |
 | key_names | equivalent | 3 / 0 / 0 |
 | link | deferred | 0 / 7 / 0 |
 | livecode | deferred | 0 / 4 / 0 |
@@ -311,7 +311,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | port | deferred | 2 / 1 / 0 |
 | project | deferred | 7 / 30 / 1 |
 | rack | deferred | 4 / 17 / 0 |
-| range | deferred | 2 / 11 / 0 |
+| range | deferred | 3 / 10 / 0 |
 | record | deferred | 7 / 17 / 0 |
 | reference | deferred | 0 / 6 / 0 |
 | remote | equivalent | 5 / 0 / 0 |
@@ -323,7 +323,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | sample | deferred | 2 / 11 / 0 |
 | scale | deferred | 6 / 3 / 0 |
 | script | deferred | 0 / 3 / 0 |
-| section | deferred | 4 / 2 / 0 |
+| section | deferred | 5 / 1 / 0 |
 | selection | equivalent | 4 / 0 / 0 |
 | session | deferred | 24 / 19 / 0 |
 | settings | deferred | 0 / 9 / 0 |
@@ -333,17 +333,17 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | task | deferred | 3 / 1 / 0 |
 | telemetry | deferred | 0 / 1 / 1 |
 | theme | deferred | 0 / 5 / 0 |
-| track | deferred | 20 / 36 / 0 |
+| track | deferred | 34 / 22 / 0 |
 | transport | deferred | 16 / 12 / 0 |
 | tuner | equivalent | 2 / 0 / 0 |
-| vca | deferred | 7 / 14 / 0 |
+| vca | deferred | 12 / 9 / 0 |
 | video | deferred | 0 / 9 / 0 |
 | view | deferred | 0 / 2 / 0 |
 | warp | deferred | 0 / 7 / 0 |
 | window | deferred | 0 / 49 / 0 |
 | workflow | equivalent | 9 / 0 / 0 |
 
-## Commands the Rune UI drives or that are blocked (348; the other commands are deferred)
+## Commands the Rune UI drives or that are blocked (372; the other commands are deferred)
 
 | command | Rune | status | evidence / blocked by |
 |---|---|---|---|
@@ -353,23 +353,23 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | app.tasks | sends | equivalent | test:the_tasks_panel_shows_and_cancels_the_engines_jobs; rune/app/src/surface.rs:49 |
 | app.tour | none | blocked | the engine's serve mode (no interface) answers this command `requires: display` |
 | arrangement.get_state | sends | equivalent | rune/link/src/store/mod.rs:85; rune/link/src/store/model.rs:471; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| arrangement.modes | sends | equivalent | rune/app/src/arrange_model.rs:255; rune/app/src/arrange_model.rs:256; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| arrangement.next_transient | sends | equivalent | rune/app/src/arrange_model.rs:493; rune/app/src/zene_arrange.rs:377; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| arrangement.modes | sends | equivalent | rune/app/src/arrange_model.rs:260; rune/app/src/arrange_model.rs:261; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| arrangement.next_transient | sends | equivalent | rune/app/src/arrange_model.rs:523; rune/app/src/zene_arrange.rs:440; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | arrangement.nudge | sends | equivalent | rune/link/src/store/mod.rs:1100; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | audio.device_list | sends | equivalent | rune/app/src/zene_record.rs:288; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:a_device_with_no_input_refuses_to_record_and_says_why |
 | audio.device_set | sends | equivalent | rune/app/src/zene_record.rs:416; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:a_device_with_no_input_refuses_to_record_and_says_why |
-| automation.add_point | sends | equivalent | rune/app/src/arrange_model.rs:460; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.clear | sends | equivalent | rune/app/src/arrange_model.rs:469; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.draw_shape | sends | equivalent | rune/app/src/arrange_model.rs:259; rune/app/src/arrange_model.rs:468; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:216; rune/app/src/zene_arrange.rs:226; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.lane_add | sends | equivalent | rune/app/src/arrange_model.rs:459; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.lanes_set_collapsed | sends | equivalent | rune/app/src/arrange_model.rs:478; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.mode_set | sends | equivalent | rune/app/src/arrange_model.rs:257; rune/app/src/arrange_model.rs:479; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.move_point | sends | equivalent | rune/app/src/arrange_model.rs:464; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.remove_point | sends | equivalent | rune/app/src/arrange_model.rs:466; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.set_curve | sends | equivalent | rune/app/src/arrange_model.rs:258; rune/app/src/arrange_model.rs:467; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.thin | sends | equivalent | rune/app/src/arrange_model.rs:477; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
-| automation.transform | sends | equivalent | rune/app/src/arrange_model.rs:475; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.add_point | sends | equivalent | rune/app/src/arrange_model.rs:473; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.clear | sends | equivalent | rune/app/src/arrange_model.rs:482; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.draw_shape | sends | equivalent | rune/app/src/arrange_model.rs:264; rune/app/src/arrange_model.rs:481; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:238; rune/app/src/zene_arrange.rs:268; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.lane_add | sends | equivalent | rune/app/src/arrange_model.rs:472; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.lanes_set_collapsed | sends | equivalent | rune/app/src/arrange_model.rs:508; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.mode_set | sends | equivalent | rune/app/src/arrange_model.rs:262; rune/app/src/arrange_model.rs:509; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.move_point | sends | equivalent | rune/app/src/arrange_model.rs:477; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.remove_point | sends | equivalent | rune/app/src/arrange_model.rs:479; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.set_curve | sends | equivalent | rune/app/src/arrange_model.rs:263; rune/app/src/arrange_model.rs:480; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.thin | sends | equivalent | rune/app/src/arrange_model.rs:490; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
+| automation.transform | sends | equivalent | rune/app/src/arrange_model.rs:488; test:real_engine_arrangement_complete_w2; test:automation_lanes_points_and_modes_of_the_selected_track |
 | bounce.land | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | browser.load | sends | equivalent | rune/link/src/store/change.rs:159; test:the_browser_shows_the_engines_library_and_its_filters_narrow_it; test:real_engine_browser_and_arrangement_composition_flow |
 | browser.preview | sends | equivalent | rune/app/src/zene_library.rs:169; test:the_browser_shows_the_engines_library_and_its_filters_narrow_it; test:real_engine_browser_and_arrangement_composition_flow |
@@ -394,38 +394,39 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | chord.set | sends | equivalent | rune/app/src/tool_table.rs:159; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so |
 | chord.track_write | sends | equivalent | rune/app/src/tool_table.rs:165; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so |
 | clip.add | sends | equivalent | rune/app/src/zene_record.rs:480; rune/link/src/store/change.rs:160; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.consolidate | sends | equivalent | rune/app/src/arrange_model.rs:401; rune/app/src/zene_record.rs:509; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.consolidate | sends | equivalent | rune/app/src/arrange_model.rs:414; rune/app/src/zene_record.rs:509; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.controllers_get | sends | equivalent | rune/app/src/zene_tools.rs:204; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.controllers_set | sends | equivalent | rune/app/src/ctl_lane.rs:216; rune/app/src/tool_table.rs:151; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.crossfade | sends | equivalent | rune/app/src/arrange_model.rs:402; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.crossfade | sends | equivalent | rune/app/src/arrange_model.rs:415; rune/app/src/crossfade.rs:68; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.delete | sends | equivalent | rune/app/src/zene_record.rs:575; rune/link/src/store/change.rs:176; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.duplicate | sends | equivalent | rune/link/src/store/change.rs:175; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:222; rune/app/src/zene_record.rs:351; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:264; rune/app/src/zene_record.rs:351; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.import_file | sends | equivalent | rune/link/src/store/change.rs:166; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.join | sends | equivalent | rune/app/src/arrange_model.rs:400; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.link_create | sends | equivalent | rune/app/src/arrange_model.rs:416; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.link_remove | sends | equivalent | rune/app/src/arrange_model.rs:418; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.join | sends | equivalent | rune/app/src/arrange_model.rs:413; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.link_create | sends | equivalent | rune/app/src/arrange_model.rs:429; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.link_remove | sends | equivalent | rune/app/src/arrange_model.rs:431; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.list | sends | equivalent | rune/link/src/store/mod.rs:83; rune/link/src/store/model.rs:281; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
 | clip.move | sends | equivalent | rune/app/src/zene_history.rs:329; rune/link/src/store/change.rs:169; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.quantize | sends | equivalent | rune/app/src/arrange_model.rs:404; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.quantize | sends | equivalent | rune/app/src/arrange_model.rs:417; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.rename | sends | equivalent | rune/link/src/store/change.rs:177; rune/link/src/store/change.rs:302; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.repeat | sends | equivalent | rune/app/src/arrange_model.rs:394; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.repeat | sends | equivalent | rune/app/src/arrange_model.rs:407; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.resize | sends | equivalent | rune/app/src/zene_record.rs:438; rune/app/src/zene_record.rs:850; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.set_fade | sends | equivalent | rune/app/src/arrange_model.rs:246; rune/app/src/arrange_model.rs:386; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.set_formant | sends | equivalent | rune/app/src/arrange_model.rs:419; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.set_fade | sends | equivalent | rune/app/src/arrange_model.rs:251; rune/app/src/arrange_model.rs:399; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.set_formant | sends | equivalent | rune/app/src/arrange_model.rs:432; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.set_gain | sends | equivalent | rune/link/src/store/change.rs:178; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.set_locked | sends | equivalent | rune/app/src/arrange_model.rs:397; rune/app/src/zene_arrange.rs:159; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.set_loop | sends | equivalent | rune/app/src/arrange_model.rs:398; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.set_locked | sends | equivalent | rune/app/src/arrange_model.rs:410; rune/app/src/zene_arrange.rs:181; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.set_loop | sends | equivalent | rune/app/src/arrange_model.rs:411; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.set_mute | sends | equivalent | rune/link/src/store/change.rs:179; rune/link/src/store/change.rs:301; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.set_polarity | sends | equivalent | rune/app/src/arrange_model.rs:399; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.set_record | sends | equivalent | rune/app/src/arrange_model.rs:422; rune/app/src/zene_record.rs:744; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.set_transpose | sends | equivalent | rune/app/src/arrange_model.rs:396; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.slip | sends | equivalent | rune/app/src/arrange_model.rs:388; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.set_polarity | sends | equivalent | rune/app/src/arrange_model.rs:412; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.set_record | sends | equivalent | rune/app/src/arrange_model.rs:435; rune/app/src/zene_record.rs:744; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.set_transpose | sends | equivalent | rune/app/src/arrange_model.rs:409; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.slip | sends | equivalent | rune/app/src/arrange_model.rs:401; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
 | clip.split | sends | equivalent | rune/link/src/store/change.rs:174; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.split_at | sends | equivalent | rune/app/src/arrange_model.rs:260; rune/app/src/arrange_model.rs:403; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| clip.time_scale | sends | equivalent | rune/app/src/arrange_model.rs:395; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
-| clip.trim | sends | equivalent | rune/app/src/arrange_model.rs:392; rune/app/src/arrange_model.rs:569; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
-| control.commands_list | sends | equivalent | rune/app/src/export.rs:190; rune/app/src/zene_arrange.rs:215; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
+| clip.split_at | sends | equivalent | rune/app/src/arrange_model.rs:265; rune/app/src/arrange_model.rs:416; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| clip.time_scale | sends | equivalent | rune/app/src/arrange_model.rs:408; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.transients | sends | equivalent | rune/app/src/zene_arrange.rs:244; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them; test:real_engine_arrangement_complete_w2 |
+| clip.trim | sends | equivalent | rune/app/src/arrange_model.rs:405; rune/app/src/arrange_model.rs:604; test:real_engine_browser_and_arrangement_composition_flow; test:a_drag_over_neighbours_commits_once_and_the_engine_trims_them |
+| control.commands_list | sends | equivalent | rune/app/src/export.rs:190; rune/app/src/zene_arrange.rs:237; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.history_jump | sends | equivalent | test:the_undo_history_lists_the_record_and_undoes_to_a_row; test:real_engine_generic_edits_tasks_history_and_workflows; rune/app/src/surface_ui.rs:99 |
 | control.ping | sends | equivalent | rune/link/src/conn.rs:384; rune/link/src/conn.rs:505; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
 | control.quit | sends | equivalent | rune/app/src/real_w8_rig.rs:38; rune/link/src/session.rs:886; test:real_engine_project_save_reopen_and_history; test:real_engine_supervised_start_reaches_ready_with_no_interface |
@@ -450,23 +451,25 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | groove.extract | sends | equivalent | rune/app/src/tool_table.rs:125; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
 | groove.list | sends | equivalent | rune/app/src/zene_tools.rs:210; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
 | groove.quantize | sends | equivalent | rune/app/src/tool_table.rs:122; test:real_engine_note_tools_properties_scale_and_steps; test:a_value_outside_the_engines_range_is_refused_before_anything_is_sent |
+| interchange.smf_export | sends | equivalent | rune/app/src/arrange_model.rs:500 |
+| interchange.smf_import | sends | equivalent | rune/app/src/arrange_model.rs:499; rune/app/src/arrange_model.rs:555 |
 | key_names.get | sends | equivalent | rune/app/src/zene_tools.rs:203; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | key_names.preset | sends | equivalent | rune/app/src/tool_table.rs:154; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | key_names.set | sends | equivalent | rune/app/src/tool_table.rs:153; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
-| location.list | sends | equivalent | rune/app/src/zene_arrange.rs:210; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| location.recall | sends | equivalent | rune/app/src/arrange_model.rs:491; rune/app/src/zene_arrange.rs:377; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| location.remove | sends | equivalent | rune/app/src/arrange_model.rs:445; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| location.save | sends | equivalent | rune/app/src/arrange_model.rs:444; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| marker.add | sends | equivalent | rune/app/src/arrange_model.rs:433; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| marker.jump | sends | equivalent | rune/app/src/arrange_model.rs:489; rune/app/src/zene_arrange.rs:377; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| marker.list | sends | equivalent | rune/app/src/zene_arrange.rs:208; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| marker.remove | sends | equivalent | rune/app/src/arrange_model.rs:434; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| marker.set | sends | equivalent | rune/app/src/arrange_model.rs:439; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| location.list | sends | equivalent | rune/app/src/zene_arrange.rs:232; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| location.recall | sends | equivalent | rune/app/src/arrange_model.rs:521; rune/app/src/zene_arrange.rs:440; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| location.remove | sends | equivalent | rune/app/src/arrange_model.rs:458; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| location.save | sends | equivalent | rune/app/src/arrange_model.rs:457; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| marker.add | sends | equivalent | rune/app/src/arrange_model.rs:446; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| marker.jump | sends | equivalent | rune/app/src/arrange_model.rs:519; rune/app/src/zene_arrange.rs:440; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| marker.list | sends | equivalent | rune/app/src/zene_arrange.rs:230; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| marker.remove | sends | equivalent | rune/app/src/arrange_model.rs:447; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| marker.set | sends | equivalent | rune/app/src/arrange_model.rs:452; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | meter.inputs | sends | equivalent | rune/app/src/zene_record.rs:313; rune/app/src/zene_record.rs:319; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
 | midi.learn_toggle | sends | blocked | the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools) |
 | mixer.add_channel | sends | equivalent | rune/link/src/store/change.rs:204; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.channel_eq | sends | equivalent | rune/app/src/desk_edit.rs:25; rune/app/src/desk_ui.rs:72; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1193; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.clear_clips | sends | equivalent | rune/app/src/zene.rs:1196; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.cpu_load | sends | equivalent | test:real_engine_generic_edits_tasks_history_and_workflows; test:the_shell_panels_name_every_control_and_reach_the_window_menu; rune/app/src/surface.rs:54 |
 | mixer.get_state | sends | equivalent | rune/link/src/store/mod.rs:82; rune/link/src/store/model.rs:279; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.listen | sends | equivalent | rune/app/src/desk_ui.rs:247; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
@@ -575,13 +578,14 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | project.open | sends | equivalent | rune/app/src/zene_file.rs:150; rune/app/src/zene_file.rs:152; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
 | project.recent | sends | blocked | the engine's project.recent is always empty in serve mode (FABLE-RUNE-REPORT Q050-512, engine gap 4): Rune shows no recent projects |
 | project.save | sends | equivalent | rune/app/src/real_w8_rig.rs:141; rune/app/src/zene_file.rs:156; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
-| project.settings | sends | equivalent | rune/app/src/arrange_model.rs:458; rune/app/src/zene_arrange.rs:213; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
+| project.settings | sends | equivalent | rune/app/src/arrange_model.rs:471; rune/app/src/zene_arrange.rs:235; test:real_engine_project_save_reopen_and_history; test:real_engine_shipped_projects_errors_crash_and_recovery |
 | rack.add_chain | sends | equivalent | rune/app/src/devices_ui.rs:202; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.get_state | sends | equivalent | rune/app/src/devices_ui.rs:31; rune/app/src/devices_ui.rs:194; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.macro_remove | sends | equivalent | rune/app/src/devices_ui.rs:212; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | rack.set_selected | sends | equivalent | rune/app/src/devices_ui.rs:197; rune/app/src/devices_ui.rs:200; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
-| range.delete | sends | equivalent | rune/app/src/arrange_model.rs:571; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
-| range.set | sends | equivalent | rune/app/src/arrange_model.rs:519; rune/app/src/arrange_model.rs:571; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
+| range.bounce | sends | equivalent | rune/app/src/nav_tools.rs:216; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
+| range.delete | sends | equivalent | rune/app/src/arrange_model.rs:606; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
+| range.set | sends | equivalent | rune/app/src/arrange_model.rs:549; rune/app/src/arrange_model.rs:606; test:real_engine_arrangement_complete_w2; test:the_range_tool_and_range_operations |
 | record.get_state | sends | equivalent | rune/app/src/zene_record.rs:290; rune/app/src/zene_record.rs:323; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.input_get_state | sends | equivalent | rune/app/src/zene_record.rs:289; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
 | record.input_set | sends | equivalent | rune/app/src/zene_record.rs:420; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take; test:interruptions_keep_the_take_and_interrupted_captures_are_offered |
@@ -598,21 +602,22 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | roll.get_state | none | equivalent | test:real_engine_every_command_has_a_form_and_safe_reads_answer; test:a_mutating_command_from_the_form_joins_the_history_and_the_store; test:a_refused_value_is_not_sent_and_the_engines_refusal_is_shown; rune/app/src/surface_ui.rs:161 |
 | routing.matrix | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:94; test:real_engine_desk_routing_groups_and_device_tools; test:a_loop_is_refused_with_the_engines_reason_and_another_clients_send_shows |
 | sample.peaks | sends | equivalent | rune/app/src/zene_library.rs:231; rune/app/src/zene_record.rs:803; test:real_engine_browser_and_arrangement_composition_flow; test:real_engine_arrangement_complete_w2 |
-| sample.reverse | sends | equivalent | rune/app/src/arrange_model.rs:407; rune/app/src/zene_arrange.rs:139; test:real_engine_browser_and_arrangement_composition_flow; test:real_engine_arrangement_complete_w2 |
+| sample.reverse | sends | equivalent | rune/app/src/arrange_model.rs:420; rune/app/src/zene_arrange.rs:161; test:real_engine_browser_and_arrangement_composition_flow; test:real_engine_arrangement_complete_w2 |
 | scale.detect | sends | equivalent | rune/app/src/harmony.rs:43; rune/app/src/tool_table.rs:158; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.get_state | sends | equivalent | rune/app/src/zene_tools.rs:199; rune/app/src/zene_tools.rs:200; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.list | sends | equivalent | rune/app/src/zene_tools.rs:201; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.root_set | sends | equivalent | rune/app/src/tool_table.rs:157; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.set | sends | equivalent | rune/app/src/tool_table.rs:156; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
 | scale.snap_notes | sends | equivalent | rune/app/src/tool_table.rs:119; test:real_engine_note_tools_properties_scale_and_steps; test:the_scale_context_shades_the_roll_snaps_notes_and_key_names_show |
-| section.add | sends | equivalent | rune/app/src/arrange_model.rs:441; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| section.list | sends | equivalent | rune/app/src/zene_arrange.rs:209; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| section.remove | sends | equivalent | rune/app/src/arrange_model.rs:442; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| section.set | sends | equivalent | rune/app/src/arrange_model.rs:443; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| selection.apply | sends | equivalent | rune/app/src/arrange_model.rs:492; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| selection.list | sends | equivalent | rune/app/src/zene_arrange.rs:211; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| selection.remove | sends | equivalent | rune/app/src/arrange_model.rs:447; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| selection.save | sends | equivalent | rune/app/src/arrange_model.rs:446; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| section.add | sends | equivalent | rune/app/src/arrange_model.rs:454; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| section.list | sends | equivalent | rune/app/src/zene_arrange.rs:231; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| section.move | sends | equivalent | rune/app/src/arrange_extra.rs:151; rune/app/src/zene_arrange.rs:430; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| section.remove | sends | equivalent | rune/app/src/arrange_model.rs:455; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| section.set | sends | equivalent | rune/app/src/arrange_model.rs:456; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| selection.apply | sends | equivalent | rune/app/src/arrange_model.rs:522; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| selection.list | sends | equivalent | rune/app/src/zene_arrange.rs:233; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| selection.remove | sends | equivalent | rune/app/src/arrange_model.rs:460; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
+| selection.save | sends | equivalent | rune/app/src/arrange_model.rs:459; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | session.arrangement_record_arm | sends | equivalent | rune/app/src/tool_table.rs:183; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
 | session.arrangement_record_land | sends | equivalent | rune/app/src/tool_table.rs:184; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
 | session.back_to_arrangement | sends | equivalent | rune/app/src/launcher.rs:93; rune/app/src/tools_ui.rs:415; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_launcher_defines_cells_launches_without_a_step_and_follows_others |
@@ -641,30 +646,44 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | task.clear_finished | sends | equivalent | test:the_tasks_panel_shows_and_cancels_the_engines_jobs; rune/app/src/shell_ui.rs:209 |
 | task.list | sends | equivalent | rune/app/src/surface.rs:48; rune/link/src/export.rs:267; test:real_engine_render_export_workflow; test:a_cancel_goes_through_the_engines_task_and_keeps_the_old_file |
 | telemetry.consent | none | blocked | the engine's serve mode (no interface) answers this command `requires: display` |
-| track.add | sends | equivalent | rune/app/src/arrange_model.rs:254; rune/app/src/arrange_model.rs:409; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
-| track.folder_set_collapsed | sends | equivalent | rune/app/src/arrange_model.rs:431; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:237; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.add | sends | equivalent | rune/app/src/arrange_model.rs:259; rune/app/src/arrange_model.rs:422; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
+| track.articulations | sends | equivalent | rune/app/src/arrange_extra.rs:22; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.articulations_set | sends | equivalent | rune/app/src/arrange_extra.rs:187; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.flatten | sends | equivalent | rune/app/src/arrange_extra.rs:108; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.folder_set_collapsed | sends | equivalent | rune/app/src/arrange_model.rs:444; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.get_state | sends | equivalent | rune/app/src/zene_arrange.rs:279; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.input_transform_get | sends | equivalent | rune/app/src/arrange_extra.rs:22; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.input_transform_set | sends | equivalent | rune/app/src/arrange_extra.rs:124; rune/app/src/arrange_extra.rs:126; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
 | track.list | sends | equivalent | rune/app/src/zene_record.rs:291; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.move | sends | equivalent | rune/app/src/arrange_model.rs:424; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.move | sends | equivalent | rune/app/src/arrange_model.rs:437; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | track.overview | sends | equivalent | rune/link/src/store/mod.rs:81; rune/link/src/store/model.rs:278; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
-| track.remove | sends | equivalent | rune/app/src/arrange_model.rs:410; rune/link/src/store/change.rs:158; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
+| track.preset_load | sends | equivalent | rune/app/src/arrange_extra.rs:119; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.preset_save | sends | equivalent | rune/app/src/arrange_extra.rs:119; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.remove | sends | equivalent | rune/app/src/arrange_model.rs:423; rune/link/src/store/change.rs:158; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
 | track.rename | sends | equivalent | rune/link/src/store/change.rs:143; rune/link/src/store/change.rs:297; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
 | track.set_arm | sends | equivalent | rune/app/src/zene_record.rs:405; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.set_color | sends | equivalent | rune/app/src/arrange_model.rs:425; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.set_folder | sends | equivalent | rune/app/src/arrange_model.rs:430; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.set_icon | sends | equivalent | rune/app/src/arrange_model.rs:426; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.set_locked | sends | equivalent | rune/app/src/arrange_model.rs:427; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_color | sends | equivalent | rune/app/src/arrange_model.rs:438; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_folder | sends | equivalent | rune/app/src/arrange_model.rs:443; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_icon | sends | equivalent | rune/app/src/arrange_model.rs:439; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_locked | sends | equivalent | rune/app/src/arrange_model.rs:440; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | track.set_mixer_channel | sends | equivalent | rune/link/src/store/change.rs:206; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | track.set_monitor | sends | equivalent | rune/app/src/zene_record.rs:411; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | track.set_mute | sends | equivalent | rune/app/src/surface_model.rs:101; rune/link/src/store/change.rs:144; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders |
-| track.set_pinned | sends | equivalent | rune/app/src/arrange_model.rs:432; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_pinned | sends | equivalent | rune/app/src/arrange_model.rs:445; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_role | sends | equivalent | rune/app/src/arrange_extra.rs:106; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | track.set_solo | sends | equivalent | rune/link/src/store/change.rs:145; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.set_visible | sends | equivalent | rune/app/src/arrange_model.rs:428; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
-| track.visibility_show_all | sends | equivalent | rune/app/src/arrange_model.rs:429; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_spacer | sends | equivalent | rune/app/src/arrange_extra.rs:112; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.set_visible | sends | equivalent | rune/app/src/arrange_model.rs:441; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.spacers | sends | equivalent | rune/app/src/arrange_extra.rs:22; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.visibility_set_apply | sends | equivalent | rune/app/src/arrange_extra.rs:139; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.visibility_set_list | sends | equivalent | rune/app/src/arrange_extra.rs:22; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.visibility_set_remove | sends | equivalent | rune/app/src/arrange_extra.rs:140; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.visibility_set_save | sends | equivalent | rune/app/src/arrange_extra.rs:137; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
+| track.visibility_show_all | sends | equivalent | rune/app/src/arrange_model.rs:442; test:real_engine_ui_follows_live_state_on_a_representative_project; test:real_engine_mixer_effects_routing_and_offline_renders; test:real_engine_arrangement_complete_w2 |
 | transport.audition_start | sends | equivalent | rune/app/src/zene_audition.rs:22; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.audition_stop | sends | equivalent | rune/app/src/zene_audition.rs:23; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.get_state | sends | equivalent | rune/app/src/zene_record.rs:309; rune/app/src/zene_telemetry.rs:114; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
-| transport.loop_get | sends | equivalent | rune/app/src/main.rs:284; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
+| transport.loop_get | sends | equivalent | rune/app/src/main.rs:293; rune/link/src/store/mod.rs:80; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
 | transport.loop_set | sends | equivalent | rune/link/src/store/change.rs:142; rune/link/src/store/change.rs:296; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
 | transport.play | sends | equivalent | rune/app/src/zene_transport.rs:43; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.record | sends | equivalent | rune/app/src/zene_record.rs:761; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
@@ -672,15 +691,20 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | transport.set_metronome | sends | equivalent | rune/app/src/zene_transport.rs:46; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | transport.set_tempo | sends | equivalent | rune/link/src/store/change.rs:141; rune/link/src/store/change.rs:295; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
 | transport.stop | sends | equivalent | rune/app/src/zene_transport.rs:44; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
-| transport.tempo_map_add | sends | equivalent | rune/app/src/arrange_model.rs:453; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
-| transport.tempo_map_clear | sends | equivalent | rune/app/src/arrange_model.rs:456; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
-| transport.tempo_map_get | sends | equivalent | rune/app/src/zene_arrange.rs:212; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
-| transport.tempo_map_remove | sends | equivalent | rune/app/src/arrange_model.rs:455; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
-| transport.tempo_map_set_active | sends | equivalent | rune/app/src/arrange_model.rs:457; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
+| transport.tempo_map_add | sends | equivalent | rune/app/src/arrange_model.rs:466; rune/app/src/arrange_model.rs:495; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
+| transport.tempo_map_clear | sends | equivalent | rune/app/src/arrange_model.rs:469; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
+| transport.tempo_map_get | sends | equivalent | rune/app/src/zene_arrange.rs:234; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
+| transport.tempo_map_remove | sends | equivalent | rune/app/src/arrange_model.rs:468; rune/app/src/arrange_model.rs:497; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2 |
+| transport.tempo_map_set_active | sends | equivalent | rune/app/src/arrange_model.rs:470; test:real_engine_transport_loop_meters_and_offline_render; test:real_engine_arrangement_complete_w2; test:tempo_map_and_time_signature_are_typed_and_checked |
 | tuner.get_state | sends | equivalent | rune/app/src/zene_tools.rs:216; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so |
 | tuner.set | sends | equivalent | rune/app/src/tool_table.rs:173; test:real_engine_chords_tuning_and_the_clip_launcher; test:the_chord_track_and_tuning_are_the_engines_and_say_so |
 | vca.assign | sends | equivalent | rune/app/src/desk_ui.rs:305; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.list | sends | equivalent | rune/app/src/desk_ui.rs:70; rune/app/src/desk_ui.rs:286; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.edit_fade | sends | equivalent | rune/app/src/arrange_extra.rs:168; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.edit_move | sends | equivalent | rune/app/src/arrange_extra.rs:168; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.edit_slip | sends | equivalent | rune/app/src/arrange_extra.rs:168; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.edit_split | sends | equivalent | rune/app/src/arrange_extra.rs:168; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.edit_trim | sends | equivalent | rune/app/src/arrange_extra.rs:168; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.list | sends | equivalent | rune/app/src/arrange_extra.rs:22; rune/app/src/desk_ui.rs:70; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.remove | sends | equivalent | rune/app/src/desk_ui.rs:298; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.set_gain | sends | equivalent | rune/app/src/desk_edit.rs:34; rune/app/src/desk_ui.rs:293; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.set_mute | sends | equivalent | rune/app/src/desk_ui.rs:296; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |

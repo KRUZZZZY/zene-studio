@@ -17,6 +17,12 @@ pub enum Tool {
     Draw,
     Knife,
     Range,
+    /// W8: play from the pressed point while held, the pressed track alone.
+    Audition,
+    /// W8: a dragged span fills the width; a click zooms in (Alt out).
+    Zoom,
+    /// W8: a range over empty lanes and a clip's upper half; a move by its lower half.
+    Smart,
 }
 
 impl Tool {
@@ -26,6 +32,9 @@ impl Tool {
             Tool::Draw => "Draw",
             Tool::Knife => "Knife",
             Tool::Range => "Range",
+            Tool::Audition => "Audition",
+            Tool::Zoom => "Zoom",
+            Tool::Smart => "Smart",
         }
     }
 }
@@ -67,6 +76,8 @@ pub struct ArrangeUi {
     /// W8: the "More" column's entries and the crossfade editor (`arrange_extra.rs`, `crossfade.rs`).
     pub extra: crate::arrange_extra::ExtraUi,
     pub xfade: Option<crate::crossfade::XfadeUi>,
+    /// W8: the navigator strip is shown.
+    pub navigator: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +162,9 @@ pub enum ArrCmd {
     /// W8: the arrangement extras (`arrange_extra.rs`) and the crossfade editor.
     Extra(crate::arrange_extra::XCmd),
     CrossfadeEditor,
+    /// W8: the navigator strip, the engine's transient display, the range's bounce or render.
+    Navigator,
+    RangeOut(bool),
 }
 
 fn num<T: std::str::FromStr>(id: &str, s: Option<&str>) -> Result<T, String> {
@@ -166,7 +180,7 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<ArrCmd, String>> {
     let r = (|| -> Result<ArrCmd, String> {
         Ok(match id {
             "arr.range" => ArrCmd::Op(ArrOp::Range { op: "noop".into(), range: Range { start: n(0)?, end: n(1)?, tracks: Vec::new() }, at: None }),
-            "arr.tool" => ArrCmd::Tool(match rest.trim() { "draw" => Tool::Draw, "knife" => Tool::Knife, "range" => Tool::Range, _ => Tool::Select }),
+            "arr.tool" => ArrCmd::Tool(match rest.trim() { "draw" => Tool::Draw, "knife" => Tool::Knife, "range" => Tool::Range, "audition" => Tool::Audition, "zoom" => Tool::Zoom, "smart" => Tool::Smart, _ => Tool::Select }),
             "marker.add" => ArrCmd::Op(ArrOp::MarkerAdd { tick: n(0)?, name: a[1..].join(" ") }),
             "marker.remove" => ArrCmd::Op(ArrOp::MarkerRemove { id: text() }),
             "marker.jump" => ArrCmd::Op(ArrOp::MarkerJump { id: Some(text()), dir: None }),
@@ -444,13 +458,7 @@ impl App {
             },
             A::ZoomLoop => match self.project.loop_region { Some(l) => self.zoom_span(l.start, l.end), None => self.status = "There is no loop region".into() },
             A::ZoomSelection => match self.arr.range.clone().or_else(|| self.sel_range()) { Some(r) => self.zoom_span(r.start, r.end), None => self.status = "Select clips or a range first".into() },
-            A::FitTracks => {
-                let n = self.project.lanes().count().max(1) as f32;
-                let fit = self.lanes_rect[3] / n;
-                self.density = if fit >= Density::Tall.track_height() { Density::Tall } else if fit >= Density::Standard.track_height() { Density::Standard } else { Density::Compact };
-                self.set_scroll_y(0.0);
-                self.status = format!("Track height: {:?} (the tallest of the three that fits)", self.density);
-            }
+            A::FitTracks => self.fit_tracks_exact(),
             A::Clip(d) => self.step_clip(d),
             A::Transient(d) => { self.arr_op(ArrOp::NextTransient { dir: d }); }
             A::Tool(t) => { self.arr.tool = t; self.status = format!("Tool: {}", t.name()); }
@@ -475,6 +483,8 @@ impl App {
             A::SmfImport | A::SmfExport => { self.smf(c == A::SmfImport); }
             A::Extra(x) => self.run_extra(x),
             A::CrossfadeEditor => self.open_crossfade(),
+            A::Navigator => { self.arr.navigator = !self.arr.navigator; self.status = format!("Navigator {}", if self.arr.navigator { "shown" } else { "hidden" }); }
+            A::RangeOut(render) => self.range_out(render),
             A::FoldLanes(_) | A::LaneMode(_) | A::DrawShape(_) | A::FollowPlayback | A::FlipLane(_) | A::ThinLane => self.run_lanes(&c),
             A::FadeShape(sh) => {
                 self.status = format!("Fade shape for the next fade: {}", sh.as_deref().unwrap_or("the clip's own"));

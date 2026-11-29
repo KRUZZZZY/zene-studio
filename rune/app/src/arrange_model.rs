@@ -166,6 +166,8 @@ pub struct ArrangeView {
     /// W8: the engine's answers the arrangement extras show (`arrange_extra.rs`), by read:
     /// `vis_sets`, `spacers`, `vca`, `input_transform`, `articulations` (the inspected track's).
     pub extra: HashMap<&'static str, Value>,
+    /// W8: the shown audio clips' transients (UI ticks from the clip's start), while `show_transients` is on.
+    pub transients: HashMap<String, Vec<i64>>,
 }
 
 impl ArrangeView {
@@ -556,7 +558,7 @@ pub fn stale_by(cmd: &str) -> &'static [Want] {
         "location" => &[Want::Locations],
         "selection" => &[Want::Selections],
         "automation" => &[Want::Automation, Want::Lanes],
-        "clip" | "sample" | "range" => &[Want::Clips],
+        "clip" | "sample" | "range" => &[Want::Clips, Want::Transients],
         "track" => &[Want::Folders, Want::Automation, Want::Lanes, Want::Extra],
         "vca" => &[Want::Extra],
         "project" => &[Want::Settings, Want::Tempo],
@@ -583,6 +585,8 @@ pub enum Want {
     Lanes,
     /// W8: the arrangement extras' reads (`arrange_extra::READS`).
     Extra,
+    /// W8: `clip.transients` of the shown audio clips (while the engine's show_transients is on).
+    Transients,
 }
 
 #[cfg(test)]

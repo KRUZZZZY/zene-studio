@@ -344,7 +344,7 @@ fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
 
 fn modes_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
     let mut tools = row().gap(3.0).role("radiogroup").label("Tool");
-    for tl in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range] {
+    for tl in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range, Tool::Audition, Tool::Zoom, Tool::Smart] {
         tools = tools.child(chip(t, format!("chip-tool-{}", tl.name().to_lowercase()), tl.name(), s.arr.tool == tl, Command::Arr(ArrCmd::Tool(tl))));
     }
     let m = &v.modes;
@@ -353,5 +353,7 @@ fn modes_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
         .child(btn(t, "arr-overlap".into(), format!("Overlap: {}", m["overlap"].as_str().unwrap_or("?")), Command::Arr(ArrCmd::CycleMode("overlap"))))
         .child(btn(t, "arr-ripple".into(), format!("Ripple: {}", m["ripple"].as_str().unwrap_or("?")), Command::Arr(ArrCmd::CycleMode("ripple"))))
         .child(chip(t, "arr-snap-edges".into(), "Snap to clip edges", m["snap_to_edges"].as_bool().unwrap_or(false), Command::Arr(ArrCmd::ToggleMode("snap_to_edges"))))
+        .child(chip(t, "arr-transients".into(), "Show transients", m["show_transients"].as_bool().unwrap_or(false), Command::Arr(ArrCmd::ToggleMode("show_transients"))))
+        .child(chip(t, "arr-navigator".into(), "Navigator", s.arr.navigator, Command::Arr(ArrCmd::Navigator)))
         .child(line(t, s.arr.range.as_ref().map_or("No range: use the Range tool or Range > Range from Loop".into(), |r| format!("Range {} to {} on {}", bar_beat(r.start), bar_beat(r.end), if r.tracks.is_empty() { "every track".to_string() } else { format!("{} tracks", r.tracks.len()) }))))
 }
