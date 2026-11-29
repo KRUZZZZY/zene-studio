@@ -757,7 +757,11 @@ lmms--gui--MidiClipView {
 
 lmms--gui--SampleClipView {
 	background-color: @clipSample;
-	color: @base/190;
+	/* The waveform's ink (the pen SampleClipView paints it with). It is the clip-content ink the clip
+	 * name and the overlay lines already use, at full strength: the translucent near-black role this
+	 * rule used before it left the drawn stroke at 3.07:1 on this body and 2.19:1 on the body of a
+	 * selected clip (measured, tests/src/gui/TrackGripContrastTest.cpp). */
+	color: @textOnAccent;
 }
 
 lmms--gui--AutomationClipView {
