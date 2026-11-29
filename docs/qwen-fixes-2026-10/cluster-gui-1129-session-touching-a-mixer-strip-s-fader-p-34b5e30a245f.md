@@ -28,7 +28,7 @@ after crops whose hashes prove Channel 1 moved and Master did not (section 6).
   `src/gui/MixerChannelView.cpp:276-278` — "the mixer's own shortcuts (Left/Right, Up/Down) follow the
   focus, not a strip clicked earlier" — and `docs/050-features/Q050-068.md:9` says the same for the
   focus-selection.
-- Why the existing test did not catch it: `tests/src/gui/MixerSelectionIdentityTest.cpp:263` clicks the
+- Why the existing test did not catch it: `tests/src/gui/MixerSelectionIdentityTest.cpp:295` clicks the
   fader, the pan knob and mute and then does `QTest::keyClick(mixer, Qt::Key_Up)`, i.e. it sends the key
   to the **view**, not to the control the user's keyboard is in. The sweep pressed it in the focused
   knob. The new case sends it where a keyboard sends it.
@@ -60,16 +60,17 @@ wait or log is added to any process/render path. Undo: the click still journals 
 
 ## 3. The regression test
 
-`tests/src/gui/MixerSelectionIdentityTest.cpp:294`
+`tests/src/gui/MixerSelectionIdentityTest.cpp:326`
 `MixerSelectionIdentityTest::theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader` (plus the
-local `activateMainWindow()` helper at `:78`, the same one `MixerModesTest` uses):
+local `activateMainWindow()` helper at `:80`, the same one `MixerModesTest` uses, and the capture
+helpers `captureWidget()` at `:90` and `showMixerViewForInteraction()` at `:102`):
 
 1. adds a channel and selects Master;
-2. `QTest::mouseClick(pan, ...)` — asserts the strip becomes selected (`:315`) **and** that the click left
-   the pan knob focused (`:316`), which is the state the sweep was in;
-3. `QTest::keyClick(pan, Qt::Key_Up)` — asserts the strip's fader moved up (`:321`), the pan model did not
+2. `QTest::mouseClick(pan, ...)` (`:357`) — asserts the strip becomes selected (`:358`) **and** that the
+   click left the pan knob focused (`:359`), which is the state the sweep was in;
+3. `QTest::keyClick(pan, Qt::Key_Up)` (`:364`) — asserts the strip's fader moved up (`:365`), the pan model did not
    move, and the Master fader did not move;
-4. `QTest::keyClick(pan, Qt::Key_Down)` — asserts the fader moved back down and Master still did not move.
+4. `QTest::keyClick(pan, Qt::Key_Down)` (`:380`) — asserts the fader moved back down and Master still did not move.
 
 It also puts the mixer in the sweep's shape (`showMixerViewForInteraction()`: Expanded density with the
 pan knob shown, Mix view, `mixerviewoptions::setOptions`, restored at the end) and, only when
@@ -148,7 +149,7 @@ already registered in `tests/all-sources.txt` and `tests/fork-sources.txt`.
 The send-back was that the round-1 capture showed a strip selected through `window.select` but never the
 pan-knob click or the Up key. This round drives both with the real widgets and captures the frames.
 
-**The driver** is the regression case itself (`tests/src/gui/MixerSelectionIdentityTest.cpp:294`), run
+**The driver** is the regression case itself (`tests/src/gui/MixerSelectionIdentityTest.cpp:326`), run
 alone from the built binary with `ZENE_GUI_CAPTURE_DIR` set. That variable is the only seam: unset (CI and
 every normal run), the helper writes nothing, so no test depends on files.
 
@@ -281,6 +282,6 @@ selected over the socket (`../gui-1129-…r1/logs/gui/mixer-selected-strip.png`,
   and not changed here, because intercepting them would leave a focused pan knob with no arrow step at
   all; the fader shortcut was the reported defect.
 - `MixerSelectionIdentityTest::pressingAChildControlSelectsItsStripAndRoutesKeyboardFaderAdjustment`
-  (`tests/src/gui/MixerSelectionIdentityTest.cpp:263`) drives `QTest::keyClick(mixer, …)` — the key goes to
+  (`tests/src/gui/MixerSelectionIdentityTest.cpp:295`) drives `QTest::keyClick(mixer, …)` — the key goes to
   the view, not to the focused control — which is why this bug passed it. Left as it is (weakening or
   re-aiming an existing test is out of scope); the new case covers the real path.
