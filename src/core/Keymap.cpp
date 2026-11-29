@@ -25,6 +25,7 @@
 #include "Keymap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -35,6 +36,29 @@
 
 namespace lmms
 {
+
+namespace
+{
+
+//! The persisted reference frequency, or the default when the attribute is missing,
+//! malformed, non-finite, out of the float range this member has, or not positive.
+//! Every keymap-derived pitch is a multiple of it: a zero one silences the whole
+//! keymap (Microtuner::keyToFreq()), and an infinite one poisons the render path.
+//! The same rule the .kbm loader applies to its base-frequency field.
+float baseFreqOf(const QString& attribute)
+{
+	bool ok = false;
+	const double baseFreq = attribute.toDouble(&ok);
+	if (!ok || !std::isfinite(baseFreq) || baseFreq <= 0.0
+		|| baseFreq > std::numeric_limits<float>::max()
+		|| static_cast<float>(baseFreq) == 0.0f)
+	{
+		return DefaultBaseFreq;
+	}
+	return static_cast<float>(baseFreq);
+}
+
+} // namespace
 
 
 Keymap::Keymap() :
@@ -152,7 +176,7 @@ void Keymap::loadSettings(const QDomElement &element)
 	m_lastKey	= std::clamp(element.attribute("last_key").toInt(), 0, NumKeys - 1);
 	m_middleKey	= std::clamp(element.attribute("middle_key").toInt(), 0, NumKeys - 1);
 	m_baseKey	= std::clamp(element.attribute("base_key").toInt(), 0, NumKeys - 1);
-	m_baseFreq	= element.attribute("base_freq").toDouble();
+	m_baseFreq	= baseFreqOf(element.attribute("base_freq"));
 
 	QDomNode node = element.firstChild();
 	m_map.clear();
