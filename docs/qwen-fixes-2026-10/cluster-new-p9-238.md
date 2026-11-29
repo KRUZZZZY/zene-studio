@@ -54,8 +54,8 @@ re-alignment until the next 500 ms poll.
   (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology,
   doc-figures, complexity, file-length)
 
-No product code changed, so there is no regression test and no red/green run. This report is the
-only file in the commit.
+No product code changed, so there is no regression test and no red/green run. The commit holds this
+report and its `tests/fork-sources.txt` registration.
 
 ## Self-check
 - **Regression test fails without the fix and passes with it:** does not apply. The verdict is
@@ -77,7 +77,8 @@ only file in the commit.
   `src/core/lv2/Lv2Proc.cpp:1017-1022` (`latencyFrames()` loads the atomic). They arrived in
   `d92e543437` (`git merge-base --is-ancestor d92e543437 HEAD` gave ANC=0) and `57980beef4`.
 
-Delegation: Haiku ran the feature_check gate run and summarised the table. I did the diagnosis
+Delegation: Haiku ran the first feature_check gate run (gates-1.log) and summarised the table; I
+reran it myself (gates-2.log) after adding the report, a single ~40 s command. I did the diagnosis
 myself: it took three file reads and a `git log` lookup, which was less work than writing a
 delegation request for it.
 
