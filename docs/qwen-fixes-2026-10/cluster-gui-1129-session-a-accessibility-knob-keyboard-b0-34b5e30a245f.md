@@ -165,7 +165,7 @@ Screenshots of the harness run (all from the fixed binary, `probe-4-harness.log`
 - **Qt 5.15 / MSVC / macOS portability.** `QScreen::availableGeometry()` (Qt 5.0+), `QSize::expandedTo/boundedTo`
   (Qt 4), `QWidget::setGeometry/minimumSizeHint` (Qt 4); no Qt-6-only call, no `windows.h` macro name, no
   `std::filesystem` outside `_WIN32`. Hosted CI also builds Qt 5: the added code uses nothing `ShellFloating.cpp`
-  did not already use (`QScreen`, `QGuiApplication::screens()` at `:304`).
+  did not already use (`QScreen`, `QGuiApplication::screens()` at `:138` and `:318`).
 - **The ALREADY-FIXED / FALSE-POSITIVE item does not apply**: the verdict is FIXED and product code changed. The
   file:line evidence that decides *where* the defect is (the shell's `detachPanel`, not `SubWindow::detach`) is the
   table in "Verdict", and it is backed by the measured floating rectangles in the two probe logs.
