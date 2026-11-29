@@ -30,6 +30,8 @@ pub const NO_STEP: &[&str] = &[
     "patcher.set_wiring",
     // W9: a Recorder's take is a file, not a project edit (measured: 0 steps).
     "plugin.record",
+    // W9: restarting a device's client process (measured: 0 steps).
+    "oop.restart",
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
 ];
 

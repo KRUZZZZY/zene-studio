@@ -31,7 +31,11 @@ fn song() -> FProject {
 }
 
 fn rig(view: &str) -> Rig {
-    let mut r = Rig::new(song());
+    rig_with(song(), view)
+}
+
+fn rig_with(p: FProject, view: &str) -> Rig {
+    let mut r = Rig::new(p);
     r.settle();
     r.run(Command::SelectTrack(r.track("Bass").id));
     r.run(Command::Desk(DeskCmd::View(crate::devices_w9::VIEWS.iter().find(|v| v.0 == view).unwrap().0)));
@@ -600,4 +604,50 @@ fn the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and
     assert_eq!(ft(&r, &format!("trk-{drums}")).name, "Loops");
     assert!(r.reconcile().is_empty());
     clean(&r, "sample track column");
+}
+
+#[test]
+fn the_hosting_mode_is_chosen_where_the_engine_says_a_device_can() {
+    // Keys carries ZynAddSubFX: the one built-in with a client executable.
+    let mut p = song();
+    let keys = p.tracks[1].id.clone();
+    p.instruments.insert(keys.clone(), instrument("zynaddsubfx"));
+    let mut r = rig_with(p, "synth");
+    r.run(Command::SelectTrack(r.track("Keys").id));
+    r.settle();
+    let host = |r: &Rig| r.fe.project().desk.devices.rackx.hosted.iter().find(|h| h.0 == keys).cloned();
+    let checked = |r: &Rig, key: &str| crate::a11y_tests::tree_nodes(&r.rt).iter().find(|n| n["key"] == key).map(|n| n["states"].to_string()).unwrap_or_default();
+    let (inp, sep) = (format!("synth-host-{keys}-inst-in-process"), format!("synth-host-{keys}-inst-separate-process"));
+    assert!(checked(&r, &inp).contains("\"checked\""), "in this process to begin with: {}", checked(&r, &inp));
+    let d0 = depth(&r);
+    press(&mut r, &sep);
+    assert_eq!(host(&r).map(|h| h.1), Some("separate-process".to_string()), "{}", r.rt.state.status);
+    assert_eq!(depth(&r) - d0, 1, "one undo step");
+    assert!(checked(&r, &sep).contains("\"checked\""));
+    press(&mut r, &sep);
+    assert_eq!(depth(&r) - d0, 1, "the mode it has already: no step");
+    // Restart the client: a new process, no undo step.
+    let pid = host(&r).unwrap().2;
+    press(&mut r, &format!("synth-host-restart-{keys}-inst"));
+    assert!(host(&r).unwrap().2 != pid && depth(&r) - d0 == 1);
+    // Back in this process: the engine calls the state client-exited; the chip says in-process.
+    press(&mut r, &inp);
+    assert_eq!(host(&r).map(|h| h.1), Some("client-exited".to_string()));
+    assert!(checked(&r, &inp).contains("\"checked\"") && r.rt.find(&format!("synth-host-restart-{keys}-inst")).is_none());
+    clean(&r, "instrument hosting");
+    // The Console view's Device hosting column lists the instrument with the same chips, and an
+    // effect with the engine's reason (it cannot choose).
+    r.run(Command::Desk(DeskCmd::Show(false)));
+    r.run(Command::Desk(DeskCmd::Choose { slot: "routing-view".into(), value: "console".into() }));
+    r.settle();
+    assert!(r.rt.find(&format!("oop-{keys}-inst-separate-process")).is_some(), "the instrument is listed");
+    press(&mut r, &format!("oop-{keys}-inst-separate-process"));
+    assert_eq!(host(&r).map(|h| h.1), Some("separate-process".to_string()));
+    r.run(Command::SelectTrack(r.track("Bass").id));
+    r.run(Command::Desk(DeskCmd::View("chain")));
+    r.settle();
+    let c = ch(&r);
+    let id = r.fe.project().chains.get(&c).unwrap()[0].id.clone();
+    assert!(r.rt.find(&format!("card-host-{c}-{id}")).is_some() && r.rt.find(&format!("card-host-{c}-{id}-separate-process")).is_none(), "an effect's hosting is said, with no choice");
+    clean(&r, "card hosting");
 }

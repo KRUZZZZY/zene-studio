@@ -121,6 +121,8 @@ pub mod racks;
 pub mod patcher;
 /// W9: device options, the recorder, note delay, files opened in an instrument.
 mod options;
+/// W9: plug-in hosting (`oop.*`).
+mod hosting;
 
 #[cfg(unix)]
 pub use imp::*;

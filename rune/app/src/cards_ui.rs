@@ -54,10 +54,6 @@ fn insert_at(target: &str, chain: i64, pos: Option<usize>) -> Command {
     Command::Desk(DeskCmd::Choose { slot: "insert".into(), value: format!("{target};{chain};{}", pos.map(|p| p.to_string()).unwrap_or_default()) })
 }
 
-fn hosting(d: &DeskView, target: &str, id: &str) -> Option<Value> {
-    let v = d.get("oop.get_state", &json!({}))?;
-    v["chains"].as_array()?.iter().filter(|c| c["id"] == target).flat_map(|c| c["devices"].as_array().cloned().unwrap_or_default()).find(|x| x["id"] == id || x["plugin"] == id).map(|x| x["hosting"].clone())
-}
 
 fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: &DeviceView) -> El {
     let (id, name) = (dv.id.clone(), dv.name.clone());
@@ -83,12 +79,8 @@ fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: 
         .child(btn(t, format!("card-blend-{id}"), "Blend A/B", format!("Set {name} half-way between its stored A and B settings"), act("plugin.blend", with("amount", json!(0.5)), "Blend A and B")))
         .child(btn(t, format!("card-rm-{id}"), "Remove", format!("Remove {name}"), act("plugin.unload", dev.clone(), "Remove Device")))
         .child(crate::card_more::toggle(s, t, target, dv)));
-    if let Some(h) = hosting(d, target, &id) {
-        let state = h["state"].as_str().unwrap_or("in-process").to_string();
-        c = c.child(label(format!("Hosting: {state}"), T_SMALL, t.text_faint).truncate());
-        if h["can_restart"] == true {
-            c = c.child(btn(t, format!("card-restart-{id}"), "Restart process", format!("Start {name}'s client process again"), act("oop.restart", dev.clone(), "Restart Process")));
-        }
+    if let Some(h) = crate::devices_w9::hosting_of(d, target, &id) {
+        c = c.child(crate::devices_w9::hosting_row(t, "card-host", target, &id, &h));
     }
     c
 }

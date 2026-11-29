@@ -64,6 +64,8 @@ pub fn noop(cmd: &str, r: &Value) -> bool {
         // groove.quantize that moves nothing records no step since the engine's groove-noop fix
         // (measured on 0.4.0-alpha.8829; on 0.4.0-alpha.8823 it was journalled even then).
         "scale.snap_notes" | "groove.quantize" => r["notes_moved"] == 0,
+        // W9: the hosting mode a device already has (measured: `changed: false`, no step).
+        "oop.set_mode" => r["changed"] == false,
         _ => false,
     }
 }

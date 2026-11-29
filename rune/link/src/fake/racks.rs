@@ -34,6 +34,8 @@ pub struct FRacks {
     pub options: Vec<super::options::FOptions>,
     pub delays: Vec<(String, i64)>,
     pub files: Vec<(String, String)>,
+    /// Devices whose hosting was chosen: (key, state, client process id) (`hosting.rs`).
+    pub hosted: Vec<(String, String, i64)>,
     /// Authored chain wirings (`patcher.rs`).
     pub wirings: Vec<super::patcher::FWiring>,
 }
@@ -356,7 +358,10 @@ pub fn layer_zones(p: &FProject, t: &str) -> Vec<Value> {
 fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let (t, id) = (s(a, "target"), s(a, "plugin"));
     let found = p.chains.get(&t).is_some_and(|c| c.iter().any(|d| d.id == id));
-    if matches!(cmd, "plugin.fold" | "plugin.randomise" | "plugin.blend" | "oop.restart") && !found {
+    if cmd == "oop.restart" {
+        return super::hosting::edit(p, cmd, a);
+    }
+    if matches!(cmd, "plugin.fold" | "plugin.randomise" | "plugin.blend") && !found {
         return Some(Err(("not_found", format!("no device '{id}' on '{t}'"))));
     }
     let key = format!("{t}/{id}");
@@ -390,10 +395,6 @@ fn device_tools(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
                 if (v - x.value).abs() > 1e-9 { x.value = v; changed += 1; }
             }
             Ok(json!({"target": t, "plugin": id, "amount": amount, "changed": changed}))
-        }
-        "oop.restart" => {
-            let d = p.chains.get(&t).and_then(|c| c.iter().find(|d| d.id == id)).unwrap();
-            Err(("refused", format!("oop.restart: {} ({t}/{id}) cannot run in a separate process in this build: '{}' is not in this build's out-of-process family table and ships no client executable, so an instance of it runs in this process. The device keeps running in this process - nothing was changed", d.name, d.plugin)))
         }
         "chain.receive" => {
             let from = s(a, "from");

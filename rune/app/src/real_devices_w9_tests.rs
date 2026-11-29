@@ -459,3 +459,37 @@ fn real_engine_every_builtin_instrument_has_a_grouped_panel() {
     assert!(d.is_empty(), "{d:#?}");
     r.finish("instruments.mmpz", &json!({"instruments": seen, "not_loaded": CRASHES}));
 }
+
+#[test]
+fn real_engine_hosting_mode_of_the_one_device_that_can_choose() {
+    let Some(mut r) = Rig::start("real-devices-w9-hosting") else { return };
+    // ZynAddSubFX ships a client executable in this build; every other built-in runs in-process.
+    let t = r.call("track.add", json!({"type": "instrument", "name": "Zyn", "instrument": "zynaddsubfx"}))["id"].as_str().unwrap().to_string();
+    r.settle();
+    r.run(Command::SelectTrack(crate::zene_view::ui_id(&t)));
+    view(&mut r, "synth");
+    let host = |r: &Rig| {
+        let st = r.call("oop.get_state", json!({}));
+        let h = st["chains"].as_array().unwrap().iter().find(|c| c["id"] == t.as_str()).unwrap()["instrument"]["hosting"].clone();
+        (h["state"].as_str().unwrap().to_string(), h["client_process_id"].as_i64().unwrap())
+    };
+    assert_eq!(host(&r), ("in-process".to_string(), 0));
+    let mut steps = Vec::new();
+    assert_eq!(step(&mut r, &mut steps, &format!("synth-host-{t}-inst-separate-process")), 1);
+    let (state, pid) = host(&r);
+    assert!(state == "separate-process" && pid > 0, "{state} {pid}");
+    assert_eq!(step(&mut r, &mut steps, &format!("synth-host-{t}-inst-separate-process")), 0, "the mode it has already");
+    assert_eq!(step(&mut r, &mut steps, &format!("synth-host-restart-{t}-inst")), 0);
+    let (state2, pid2) = host(&r);
+    assert!(state2 == "separate-process" && pid2 > 0 && pid2 != pid, "restarted: {state2} {pid} -> {pid2}");
+    assert_eq!(desk(&r, "oop.get_state", json!({})), r.call("oop.get_state", json!({})), "the view shows the engine's hosting");
+    // The Console view lists the instrument with the same choice.
+    r.run(Command::Desk(DeskCmd::Show(false)));
+    r.run(Command::Desk(DeskCmd::Choose { slot: "routing-view".into(), value: "console".into() }));
+    assert_eq!(step(&mut r, &mut steps, &format!("oop-{t}-inst-in-process")), 1);
+    let back = host(&r);
+    assert_eq!(back.1, 0, "the client is gone: {back:?}");
+    let d = r.reconcile();
+    assert!(d.is_empty(), "{d:#?}");
+    r.finish("hosting.mmpz", &json!({"steps": steps, "client_pids": [pid, pid2], "state_back_in_process": back.0}));
+}

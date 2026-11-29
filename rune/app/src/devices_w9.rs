@@ -42,6 +42,43 @@ pub fn view(s: &App, t: &Theme, d: &DeskView, v: &str) -> Option<El> {
     })
 }
 
+/// The hosting entry of a device in `oop.get_state`: an effect (`fx-<n>`) or the instrument (`inst`).
+pub fn hosting_of(d: &DeskView, target: &str, plugin: &str) -> Option<Value> {
+    let v = d.get("oop.get_state", &serde_json::json!({}))?;
+    let c = v["chains"].as_array()?.iter().find(|c| c["id"] == target)?;
+    if plugin == "inst" {
+        return c["instrument"].is_object().then(|| c["instrument"].clone());
+    }
+    c["devices"].as_array()?.iter().find(|x| x["device"] == plugin).cloned()
+}
+
+/// A device's hosting as controls (the Qt effect menu's hosting mode): where it runs, the two modes
+/// as chips where the engine says the device can choose (`oop.set_mode`), Restart for a running
+/// client (`oop.restart`), and otherwise the engine's reason. `kp` prefixes the keys.
+pub fn hosting_row(t: &Theme, kp: &str, target: &str, plugin: &str, dv: &Value) -> El {
+    use crate::desk_ui::{act, btn, chip, note};
+    let h = &dv["hosting"];
+    let state = h["state"].as_str().unwrap_or("in-process").to_string();
+    let name = dv["label"].as_str().unwrap_or(plugin).to_string();
+    let separate = state == "separate-process";
+    let dev = serde_json::json!({"target": target, "plugin": plugin});
+    let mut r = rune::row().gap(3.0).center_y().flex_wrap().key(format!("{kp}-{target}-{plugin}")).role("group").label(format!("Hosting of {name} on {target}: {state}"))
+        .child(crate::ui::label(format!("{name}: {state}"), crate::theme::T_SMALL, t.text));
+    if h["can_choose_mode"] == true {
+        for (m, on) in [("in-process", !separate), ("separate-process", separate)] {
+            let mut a = dev.clone();
+            a["mode"] = serde_json::json!(m);
+            r = r.child(chip(t, format!("{kp}-{target}-{plugin}-{m}"), m, format!("Run {name} {}", if m == "in-process" { "in this process" } else { "in a process of its own (a crash in it cannot take the engine down)" }), on, act("oop.set_mode", a, "Hosting Mode")));
+        }
+        if h["can_restart"] == true && separate {
+            r = r.child(btn(t, format!("{kp}-restart-{target}-{plugin}"), "Restart", format!("Start {name}'s client process again"), act("oop.restart", dev, "Restart Process")));
+        }
+    } else {
+        r = r.child(note(t, h["family"]["reason"].as_str().unwrap_or("this device runs in this process").to_string()));
+    }
+    r
+}
+
 /// The engine id of a UI track.
 pub fn trk(id: crate::model::TrackId) -> String {
     format!("trk-{id}")

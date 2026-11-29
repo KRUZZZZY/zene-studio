@@ -31,7 +31,7 @@ use crate::theme::*;
 use crate::ui::{entry, label, on_cmd, toggle};
 
 pub fn wants(_s: &App) -> Vec<(String, serde_json::Value)> {
-    Vec::new()
+    vec![("oop.get_state".to_string(), serde_json::json!({}))]
 }
 
 fn number_token(name: &str) -> Option<String> {
@@ -200,8 +200,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         return r0.child(column(t, "synth-none", "Instrument panel", None).child(note(t, "Select an instrument track: its instrument's controls show here.")));
     };
     let f = crate::drum_ui::chosen(s);
+    let hosting = s.engine.desk().and_then(|dk| crate::devices_w9::hosting_of(dk, &tg, "inst"));
     let mut r0 = r0.child(column(t, "synth-head", &d.name, Some(250.0))
         .child(note(t, format!("{} parameters in {} groups.", d.params.len(), groups(&d.params).len())))
+        .child(crate::ui::section(t, "Hosting"))
+        .children(hosting.map(|h| crate::devices_w9::hosting_row(t, "synth-host", &tg, "inst", &h)))
         .child(crate::ui::section(t, "File"))
         .child(crate::drum_ui::file_row(s, t, "synth"))
         .child(crate::desk_ui::btn(t, "synth-open-file".into(), "Open in instrument", format!("Open the chosen file in {} (a sample, a soundfont, an .sfz)", d.name), crate::desk_ui::act("plugin.open_file", serde_json::json!({"target": tg, "path": f}), "Open File in Instrument"))));

@@ -82,7 +82,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             j["tracks"] = json!(tracks);
             j
         }).collect::<Vec<_>>()})),
-        "oop.get_state" => Ok(json!({"chains": p.tracks.iter().filter(|t| t.kind == "instrument").map(|t| json!({"id": t.id, "count": 0, "devices": [], "instrument": {"device": "inst", "hosting": {"can_choose_mode": false, "state": "in-process", "family": {"reason": "'tripleoscillator' is not in this build's out-of-process family table and ships no client executable, so an instance of it runs in this process"}}}})).collect::<Vec<_>>()})),
+        "oop.get_state" => Ok(super::hosting::state(p)),
         "rack.layers" => {
             let t = a["target"].as_str().unwrap_or("");
             Ok(json!({"target": t, "layers": layers(p, t), "layer_count": x.layers.get(t).map_or(0, |l| l.iter().filter(|y| y["id"] != "layer-0").count()), "max_layers": 8, "zones": super::racks::layer_zones(p, t)}))
@@ -129,7 +129,7 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "meter.arm" => { p.arr.console.armed = a["enabled"].as_bool().unwrap_or(true); Ok(json!({"armed": p.arr.console.armed})) }
         "meter.set_peak_watch" => { let prev = p.arr.console.peak_watch; p.arr.console.peak_watch = a["enabled"].as_bool().unwrap_or(prev); Ok(json!({"enabled": p.arr.console.peak_watch, "previous_enabled": prev, "threshold_dbfs": -6})) }
         "vca.set_parent" | "vca.set_links" | "vca.set_phase_lock" | "vca.track_add" | "vca.track_remove" => vca(p, cmd, a),
-        "oop.set_mode" => Err(("refused", format!("'{}' has no out-of-process client in this build", a["plugin"].as_str().unwrap_or("")))),
+        "oop.set_mode" => return super::hosting::edit(p, cmd, a),
         "rack.layer_add" => {
             let t = a["target"].as_str().unwrap_or("").to_string();
             let n = p.arr.console.layers.get(&t).map_or(0, |l| l.iter().filter(|x| x["id"] != "layer-0").count()) + 1;

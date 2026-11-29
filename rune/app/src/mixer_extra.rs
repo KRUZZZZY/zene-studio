@@ -196,19 +196,11 @@ fn hosting_col(t: &Theme, d: &DeskView) -> El {
     let mut c = column(t, "mx-hosting", "Device hosting", Some(260.0));
     for ch in d.get("oop.get_state", &json!({})).and_then(|v| v["chains"].as_array().cloned()).unwrap_or_default() {
         let target = ch["id"].as_str().unwrap_or("").to_string();
-        for dv in ch["devices"].as_array().into_iter().flatten() {
+        // W9: the instrument too (the one device of this build that can choose: ZynAddSubFX).
+        let inst = ch["instrument"].is_object().then(|| ch["instrument"].clone());
+        for dv in ch["devices"].as_array().into_iter().flatten().chain(inst.iter()) {
             let p = dv["device"].as_str().or(dv["id"].as_str()).unwrap_or("").to_string();
-            let h = &dv["hosting"];
-            let state = h["state"].as_str().unwrap_or("in-process");
-            let mut r = row().gap(3.0).center_y().flex_wrap().role("listitem").label(format!("{target} {p}: {state}")).child(label(format!("{target} {p}: {state}"), T_SMALL, t.text));
-            if h["can_choose_mode"] == true {
-                for m in ["in-process", "separate-process"] {
-                    r = r.child(chip(t, format!("oop-{target}-{p}-{m}"), m, format!("Host {p} {m}"), state == m, act("oop.set_mode", json!({"target": target, "plugin": p, "mode": m}), "Hosting Mode")));
-                }
-            } else {
-                r = r.child(note(t, h["family"]["reason"].as_str().unwrap_or("this device runs in this process").to_string()));
-            }
-            c = c.child(r);
+            c = c.child(crate::devices_w9::hosting_row(t, "oop", &target, &p, dv));
         }
     }
     c

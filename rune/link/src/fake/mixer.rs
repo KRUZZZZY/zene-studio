@@ -68,6 +68,8 @@ pub fn instrument(plugin: &str) -> FDevice {
     let (name, params) = match plugin {
         // W9: the Audio File Processor (it opens a sample file: `plugin.open_file`), abridged.
         "audiofileprocessor" => ("AudioFileProcessor", vec![p("Amplify", 100.0, 0.0, 500.0, 1.0, "number", false), p("Start of sample", 0.0, 0.0, 1.0, 0.0000001, "number", false), p("Reverse sample", 0.0, 0.0, 1.0, 1.0, "boolean", false), p("Loop mode", 0.0, 0.0, 2.0, 1.0, "number", false)]),
+        // W9: the one built-in that can run in a client process (`super::hosting`), abridged.
+        "zynaddsubfx" => ("ZynAddSubFX", vec![p("Portamento", 0.0, 0.0, 127.0, 1.0, "number", false), p("Filter frequency", 64.0, 0.0, 127.0, 1.0, "number", false), p("Filter resonance", 64.0, 0.0, 127.0, 1.0, "number", false), p("Run in a separate process", 0.0, 0.0, 1.0, 1.0, "boolean", false)]),
         "vst3instrument" => ("Zene VST3 Test Instrument", vec![p("Level", 0.5, 0.0, 1.0, 0.01, "number", false), p("Meter", 0.0, 0.0, 1.0, 0.01, "number", true)]),
         _ => ("TripleOscillator", vec![
             p("Osc 1 volume", 33.0, 0.0, 200.0, 1.0, "number", false),
