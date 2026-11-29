@@ -125,8 +125,8 @@ reverse-patch step (procedure 4b) to run and no build of a changed target.
   is given, including 0, but nothing inside the meter divides by it: the K-weighting
   design clamps (`const double fs = std::max<double>(sampleRate, 1.0)`,
   `src/core/LufsMeter.cpp:119`) and `subBlockFrames` is at least 1. The only place a
-  reported rate becomes a divisor is the two readouts cited above, so a zero-rate
-  `LufsMeter` would be odd but not a division by zero anywhere in the tree.
+  reported rate becomes a divisor in this group is the two readouts cited above, so a
+  zero-rate `LufsMeter` would be odd but causes no division by zero inside the meter.
 - `m_baseSampleRate` has a floor but no ceiling (`src/core/AudioEngine.cpp:492-493`);
   a hand-edited config above the supported set is accepted. Reported, not changed
   (same observation as cluster-new-p12-150).
