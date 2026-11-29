@@ -160,8 +160,8 @@ was clean afterwards.
   (`src/core/ControlCommandsNoteMelody.cpp:200-204`) check because their inputs can
   reach the edge (an existing note near it, a caller `start`); `note.add_many`
   checks (`src/core/ControlCommandsNoteShape.cpp:193-200`, used at `:217`),
-  `note.edit`/`note.move` check (`src/core/ControlCommandsNoteEdit.cpp:170`, `:216`),
-  `note.record` checks (`src/core/ControlCommandsNoteRecord.cpp:200`). The note tools
+  `note.edit`/`note.move` check (`src/core/ControlCommandsNoteEdit.cpp:166-168`, `:215-218`),
+  `note.record` checks (`src/core/ControlCommandsNoteRecord.cpp:197-201`). The note tools
   without a limit check cannot reach it: `note.flam` puts a grace note before its
   source, `note.arpeggiate` plays inside the chord's own span, `note.rotate` wraps
   inside the clip length, `note.ratchet` splits inside the source note
