@@ -129,10 +129,17 @@ src/core/ControlCommandsArrangementState.cpp src/core/ControlCommandsFreeze.cpp 
   armed on load). The new refusals only hit the frozen+armed combination, which could not produce an audible take. No limit added, no
   control command added.
 - **Undo:** one record pass is one journal step (`oneUndoTakesBackTheWholePass`); the refusals journal nothing.
-- **Sibling commands in `ControlCommandsArrangementState.cpp`** (`arrangement.fit_tracks`, `arrangement.get_state`, `arrangement.modes`,
-  `arrangement.modifier`, `track.set_arm`, `track.set_arm_many`): only `track.set_arm`'s handler and description changed (frozen refusal),
-  which `track.set_arm_many` inherits by calling it; `armedRouteOf`/`trackRecordInputChannel` in the `control::` tail as in round 2.
-  The arrangement.* commands do not arm or freeze and are unchanged.
+- **Sibling commands in the command files changed.** `ControlCommandsArrangementState.cpp`: `arrangement.fit_tracks`,
+  `arrangement.get_state`, `arrangement.modes`, `arrangement.modifier_tools`, `arrangement.navigator`, `arrangement.next_transient`,
+  `arrangement.nudge`, `arrangement.ruler_lanes`, `arrangement.scroll`, `arrangement.select_clip`, `arrangement.set_tool`,
+  `arrangement.zoom`, `arrangement.zoom_back`, `arrangement.zoom_forward`, `arrangement.zoom_toggle` are view, tool, selection and
+  navigation commands. None arms, records or freezes a track, and none calls `setArm`, `armedRouteOf` or `trackRecordInputChannel`,
+  so the fix does not affect them. `arrangement.get_state` reads arm state through `trackRecordArmed`, which gives the same answer as
+  before (round 2 only factored it). `track.set_arm` changed (it refuses a frozen track), and `track.set_arm_many` inherits that by
+  calling `setArm` per track (tested). In `ControlCommandsFreeze.cpp` and `ControlCommandsFreezeBatch.cpp`, only `freeze.track` and
+  `freeze.region` (the shared `freezeRange`) and `freeze.tracks` (`collectTracks`) gained the armed refusal. `freeze.unfreeze` is
+  unchanged on purpose, because unfreezing an armed track is harmless. `ControlArmReversibilityTest`, `BatchFreezeTest`,
+  `FreezeRegionRepairTest` and `RenderQueueFreezeRefusalTest` pass (`test-r3-family.log`).
 - **ALREADY-FIXED / FALSE-POSITIVE:** n/a, the verdict is FIXED.
 - **Unverified:** a real capture device and audible playback through a real output device; no `src/gui` file changed, so no GUI
   harness run or screenshot.
