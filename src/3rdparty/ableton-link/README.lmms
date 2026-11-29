@@ -63,7 +63,7 @@ Verify with:
     while IFS=$'\t' read -r path repo up sha; do \
       [ "$(git hash-object "$path")" = "$sha" ] || echo "DIFFERS: $path"; done
 
-Local modifications: three, deliberate.
+Local modifications: four, deliberate.
 In the ESP32 port (which no Zene target compiles):
 - link/include/ableton/platforms/esp32/Context.hpp: a failed xTaskCreatePinnedToCore is
   reported (the service runner throws std::runtime_error) instead of ignored; the task
@@ -80,7 +80,18 @@ In the asio port:
   stop() now stops the service and returns in that case, and the destructor joins a
   worker that is still joinable - a different thread ends up joining it.
   Regression test: tests/src/core/AbletonLinkContextStopTest.cpp.
-Those three files therefore differ from their MANIFEST.tsv blobs, which still record
+In the Windows port (which no Zene target compiles off Windows):
+- link/include/ableton/platforms/windows/ScanIpIfAddrs.hpp: GetAdaptersAddresses() answers
+  either with a list or with an error, and only ERROR_SUCCESS and ERROR_BUFFER_OVERFLOW
+  were handled. After any other error (ERROR_NO_DATA, ERROR_NOT_ENOUGH_MEMORY, ...) the
+  malloc'd buffer stayed in the object and withIfAddrs() walked its uninitialised
+  contents as an adapter list, following garbage Next pointers; a retry also leaked the
+  buffer it replaced. The pointer now starts null, is freed and nulled on every failure,
+  and a failed malloc is not handed to the API, so only a list the call returned is
+  scanned.
+  Regression test: tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp (host Windows
+  IP Helper stand-in in tests/src/core/win32-iphlpapi-host/).
+Those four files therefore differ from their MANIFEST.tsv blobs, which still record
 upstream. Every other file is a byte-identical copy.
 The configuration upstream's CMake applies
 (cmake_include/ConfigureAbletonLink.cmake, ConfigureAsioStandalone.cmake) is

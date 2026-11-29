@@ -1949,6 +1949,15 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		# It opens no socket, so it may run beside the other tests.
 		src/core/AbletonLinkContextStopTest.cpp
 	)
+	# Link's Windows interface scan against a host stand-in for the Windows IP
+	# Helper API (new-p9-413): an answer that carries no list must not be walked.
+	# A Windows host keeps the real SDK headers for every target, so this test -
+	# which puts its own iphlpapi.h first on the include path - is registered on
+	# the hosts that do not have them.
+	IF(NOT WIN32)
+		LIST(APPEND LMMS_TESTS
+			src/core/AbletonLinkWindowsInterfaceScanTest.cpp)
+	ENDIF()
 ENDIF()
 
 # Q050-501: Help > Check for Updates, the question and the notice over the real main window.
@@ -9300,6 +9309,14 @@ IF(LMMS_HAVE_ABLETON_LINK)
 	# Context.hpp is Link's own header: the test needs ableton_link's include
 	# directories and ASIO_STANDALONE definitions, like the dispatcher test.
 	target_link_libraries(AbletonLinkContextStopTest PRIVATE ableton_link)
+	IF(NOT WIN32)
+		# The Windows port's own headers (<iphlpapi.h>, <winsock2.h>) do not exist
+		# here; win32-iphlpapi-host/ provides them for this one test, and the port
+		# itself comes from ableton_link's include directories like the two above.
+		target_link_libraries(AbletonLinkWindowsInterfaceScanTest PRIVATE ableton_link)
+		target_include_directories(AbletonLinkWindowsInterfaceScanTest PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/src/core/win32-iphlpapi-host")
+	ENDIF()
 ENDIF()
 # The browser.* group: BrowserCatalogTest drives libsndfile and the config
 # manager's working directory, ControlBrowserCommandsTest constructs a full
