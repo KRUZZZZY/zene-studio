@@ -137,6 +137,9 @@ changed; the fork-sources and all-sources-reproduce gates pass unchanged.
   RED runs above are the observed symptom.
 - **Sibling commands.** No command file changed, so there is no sibling command set
   to reconcile.
+- **ALREADY-FIXED / FALSE-POSITIVE item: not applicable.** The verdict is FIXED, so
+  there is no already-fixed or false-positive claim to cite; the code evidence for the
+  REAL decision is in the bullet above.
 
 ## Other findings
 
