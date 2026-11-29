@@ -247,6 +247,13 @@ pub trait Engine {
     }
     fn reconnect(&mut self) {}
     fn restart(&mut self) {}
+    /// The engine's renderer (Q050-513); `None`: no engine, so no render.
+    fn renderer(&mut self) -> Option<&mut crate::export::Renderer> {
+        None
+    }
+    fn renderer_ref(&self) -> Option<&crate::export::Renderer> {
+        None
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

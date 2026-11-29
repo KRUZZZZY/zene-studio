@@ -86,6 +86,8 @@ pub struct Journal {
     replaced_by_open: bool,
     /// `control.undo_depth` reads sent (measurements).
     pub reads: u64,
+    /// Engine steps this UI sent outside its history (`sent_other`): (command, request, name).
+    named: VecDeque<(String, u64, String)>,
 }
 
 impl Default for Journal {
@@ -105,6 +107,7 @@ impl Default for Journal {
             window: Duration::from_millis(400),
             replaced_by_open: false,
             reads: 0,
+            named: VecDeque::new(),
         }
     }
 }
@@ -153,6 +156,7 @@ pub fn humanize(cmd: &str) -> String {
         "plugin.move" => "Move Effect",
         "plugin.param_set" => "Set Effect Parameter",
         "browser.load" => "Load Preset",
+        "export.preset_apply" => "Render Preset",
         "project.open" => "Open (puts back the session it replaced)",
         "project.restore_revision" => "Restore Revision (file on disk)",
         _ => "",
@@ -171,6 +175,15 @@ impl Journal {
             self.expect.pop_front();
         }
         self.expect.push_back((cmd.to_string(), target(args), id));
+        self.touch();
+    }
+    /// A request this UI sent that the engine journals but the UI's own history does not hold (a
+    /// render preset, Q050-513): its step is undone one engine step at a time, named `label`.
+    pub fn sent_other(&mut self, id: u64, cmd: &str, label: &str) {
+        if self.named.len() >= 64 {
+            self.named.pop_front();
+        }
+        self.named.push_back((cmd.to_string(), id, label.to_string()));
         self.touch();
     }
     /// The engine refused request `id`: no journal step will come for it.
@@ -298,6 +311,11 @@ impl Journal {
                 }
             }
             self.push(Entry { what: What::Own(vec![id]), label, cmd, target: tgt, at });
+            return;
+        }
+        if let Some(i) = self.named.iter().position(|(c, _, _)| *c == cmd) {
+            let (_, _, label) = self.named.remove(i).unwrap();
+            self.push(Entry { what: What::Other, label, cmd, target: tgt, at });
             return;
         }
         let by = if ev["source"] == "journal" { "the engine's interface" } else { "another connection" };
