@@ -152,6 +152,47 @@ titled `rack.layer_zone_set`, target and zone fixed, four blank range fields) an
 
 ## Self-check
 
+The six ASK items of `submit_check.py` (`submit-1.log`), in its order:
+
+- **ASK 1: the regression test FAILS with the product change reverted and PASSES with it.** RED `EXIT 2` -
+  `red-4b-base.log` holds `BUILD_EXIT=0`, `TEST_EXIT=2` and `FAIL!` for both cases; GREEN `EXIT 0` -
+  `green-4b.log` holds `APPLY_EXIT=0`, `BUILD_EXIT=0`, `TEST_EXIT=0`, "4 passed, 0 failed". Both commands are
+  quoted in full above.
+- **ASK 2: the test is deterministic.** No timers, sleeps, threads or wall-clock values: the two cases drive the
+  real widgets synchronously (`QTest::mouseClick` on the panel's `Zones...` button, `QCoreApplication::processEvents()`
+  until the dialog it opens exists, `activateRow` for the Enter/double-click path), then read the zone list and
+  `Engine::projectJournal()->undoDepth()` on the same thread, and go through undo/redo by calling the commands.
+  Nothing is timed, so there is no seam to inject and no race to lose; the two cases that need no device are the
+  only ones added (no skip).
+- **ASK 3: the fix is at the cause and complete; every caller and sibling checked.** The cause was "no row action
+  and no command writes an existing zone's ranges back". The row action is `Edit...` first
+  (`src/gui/InstrumentCommandMenus.cpp:109`), `Remove` second (still `rack.layer_zone_remove`) and `Add Zone...`
+  unchanged; the handler is `rack.layer_zone_set` and the add/remove handlers are untouched. Callers of the shared
+  path: `CommandListDialog` is byte-identical to `509f3d9e18` this round, so `activateRow` behaves for every other
+  list as it did. `rack.layer_zone_set` is reached only from the `where`-scoped `Edit...` action; nothing else
+  calls `setLayerZone`.
+- **ASK 4: no collateral damage.** Old projects load as before: the saved XML schema is unchanged and the new
+  command is additive (it reads and writes the in-memory zone list through the existing `RackZones::assign`).
+  There is no new limit: the schema bounds are the zone type's own constants (`RackZoneMinKey`/`MaxKey`,
+  `RackZoneMinVelocity`/`MaxVelocity`), the handler refuses only what `isValidRackZone` already refuses for
+  `rack.layer_zone_add`, a missing zone returns `NotFound`, and a field left blank keeps its value - so no caller
+  that legitimately exceeds an old limit is rejected. Behaviour outside the bug is unchanged.
+- **ASK 5: ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable - the verdict is FIXED. The base-state
+  evidence that the defect was real is `src/gui/InstrumentCommandMenus.cpp:99-106` and
+  `src/core/ControlCommandsRackLayers.cpp` at `34b5e30a24` (only add and remove registered), reproduced by the
+  RED run where both cases fail because the list has no `Edit...` action.
+- **ASK 6: sibling commands in the command files changed.** In `src/core/ControlCommandsRackLayers.cpp` the
+  siblings `rack.add_chain`, `rack.get_state`, `rack.layer_add` (plus `rack.layer_zone_add` / `_remove`) keep
+  their handlers, schemas and ids; none calls `setLayerZone` and none is called by it, so each stays consistent
+  with its own contract. In `src/core/ControlReversibilityTableClapInstrument.cpp` the rows the checker lists
+  (`modulator.create`, `.depth_set`, `.formula_set`, `.get_state`, `.instrument_target_set`, `.per_sample_set`,
+  `.rate_set`, `.remove`, `.target_remove`, `.target_set`, `.trigger_set`, `.voice_set`) are classifications in
+  the same table: the diff adds one `R("rack.layer_zone_set", ...)` block and changes no other line, so every
+  sibling's class, reversibility and note is byte-identical, and the table's declared-once / class-sum invariants
+  still hold (`ReversibilityContractTest`, full binary 9 passed - `test-13-rev-full.log`).
+
+Notes:
+
 - **Why is a control command added when bug fixes may not move the canary?** The round-3 DIAGNOSTIC CHECKPOINT
   on this cluster prescribes exactly this: add `rack.layer_zone_set`, register its reversibility row, regenerate
   `commands_snapshot.json`, bump README's canary by one id, and make `Edit...` the row action - "CommandListDialog
