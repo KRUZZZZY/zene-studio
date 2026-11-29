@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-26T14:41:42Z",
+  "captured_at": "2026-11-29T03:43:01Z",
   "commands": [
     {
       "args_schema": {
@@ -15229,6 +15229,9 @@
           "count": {
             "type": "integer"
           },
+          "record_routes_reset": {
+            "type": "array"
+          },
           "removed": {
             "type": "string"
           }
@@ -24962,6 +24965,80 @@
       "description": "Drop a zone (zone-<n>) from an instrument track's layer rack. A layer left with no zone plays no note. Reversible through the ProjectJournal.",
       "group": "rack",
       "id": "rack.layer_zone_remove",
+      "mutating": true,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "layer": {
+            "type": "string"
+          },
+          "layer_count": {
+            "type": "integer"
+          },
+          "layers": {
+            "type": "array"
+          },
+          "max_layers": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          },
+          "zones": {
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "high_key": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "high_velocity": {
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "low_key": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "low_velocity": {
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "zone"
+        ],
+        "type": "object"
+      },
+      "description": "Change a key/velocity zone (zone-<n>) of an instrument track's layer rack in place: its key range (0..127) and its velocity range (0..200). A field left out keeps its value, the zone keeps its place in the list - and so in the first-match rule - and the layer it plays on is unchanged (moving a zone onto another layer is rack.layer_zone_remove then rack.layer_zone_add). Saved with the track. Reversible through the ProjectJournal.",
+      "group": "rack",
+      "id": "rack.layer_zone_set",
       "mutating": true,
       "requires": [],
       "result_schema": {
@@ -40572,23 +40649,23 @@
       }
     }
   ],
-  "count": 939,
+  "count": 940,
   "instance": {
-    "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-Q050-211/build/zene",
-    "binary_bytes": 36688712,
-    "binary_sha256": "5dbd7a20ad39c5781f597eb35a3438073c407254147ba9a40e8515d8722d26e9",
-    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-Q050-211/tools/zene-pa-agentctl",
-    "lane_head": null,
+    "binary": null,
+    "binary_bytes": null,
+    "binary_sha256": null,
+    "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-gui-1129-session-edit-layer-rack-zones-and-key-ve-34b5e30a245f",
+    "lane_head": "d446e22a1036945b6076de47978a39571fc1da79",
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-1xms0yhx/zene.sock",
-    "version": "0.4.0-alpha.8356+5f6d0e4"
+    "source_socket": "/tmp/zctl-run-3eleb5du/zene.sock",
+    "version": "0.4.0-alpha.8987+34b5e30"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
     "group_count": 78,
-    "id_count": 939,
-    "ids_sha256": "68cf5843be367f2f0719e7a19d506f950af2998de1474bafb388d479f2e3a155"
+    "id_count": 940,
+    "ids_sha256": "a6ac71a5655b08cae64aa8e97be19ff273d37395d27dab686e2f91d4f7dc8b4d"
   }
 }
