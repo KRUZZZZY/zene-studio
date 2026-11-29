@@ -91,7 +91,7 @@ RemoteControls* RemoteControls::connect(const QString& input, const QString& out
 	s_remote.reset();
 	auto remote = std::make_unique<RemoteControls>();
 	remote->m_channel = channel;
-	remote->m_firstCc = std::clamp(firstCc, 0, 127 - Knobs + 1);
+	remote->m_firstCc = std::clamp(firstCc, 0, MaxFirstCc);
 	remote->open(QStringLiteral("Remote Controls"), input, output);
 	remote->setTarget(target, plugin);
 	s_remote = std::move(remote);

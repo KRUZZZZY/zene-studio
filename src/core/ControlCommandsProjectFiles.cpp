@@ -35,6 +35,7 @@
 #include "Engine.h"
 #include "MissingDevices.h"
 #include "ProjectIds.h"
+#include "ProjectRevisionUndo.h"
 #include "ProjectRevisions.h"
 #include "Song.h"
 #include "UndoHistory.h"
@@ -238,12 +239,12 @@ void registerProjectSave(ControlRegistry& registry)
 		// one it has (ARCH-4 S2b) - and reporting it is the difference
 		// between "try again" and "this session cannot be saved as it
 		// stands, and reopening it whole is the fix".
-		const auto refusalOf = [&song, &target]() -> ControlResult {
+		const auto refusalOf = [&song, &target](const QString& revisionNote) -> ControlResult {
 			const QString refusal = song->saveRefusal();
 			return ControlResult::failure(ControlErrorKind::Refused,
-				refusal.isEmpty()
+				(refusal.isEmpty()
 					? QStringLiteral("the engine refused to write %1").arg(target)
-					: QStringLiteral("%1: %2").arg(target, refusal));
+					: QStringLiteral("%1: %2").arg(target, refusal)) + revisionNote);
 		};
 
 		// A refusal the engine ALREADY knows about is answered before the
@@ -273,6 +274,7 @@ void registerProjectSave(ControlRegistry& registry)
 		// truncated project is a corrupt one) and the result says so.
 		bool refused = false;
 		QString refusedReason;
+		const control::ProjectRevisionUndo revisionUndo = control::prepareProjectRevisionUndo(target);
 		const int revisionsKept = control::rotateProjectRevision(target, &refused, &refusedReason);
 		// A revision was actually retained only when the rotation copied one
 		// (BUG-CTL-6): a first save has no file to replace and a cap refusal
@@ -282,10 +284,11 @@ void registerProjectSave(ControlRegistry& registry)
 
 		// WF-033: a real save - the undo history goes with it when the project opted in.
 		const UndoHistory::SaveScope historyScope;
-		if (!song->saveProjectFile(target, false, format))
-		{
-			return refusalOf();
-		}
+		// Luna cluster 5736: a write that fails AFTER the rotation takes the
+		// rotation back, so a save that did not happen keeps the whole set.
+		const bool written = song->saveProjectFile(target, false, format);
+		const QString revisionNote = control::settleProjectRevisionUndo(revisionUndo, revisionKept, written);
+		if (!written) { return refusalOf(revisionNote); }
 
 		// The file is written; the SESSION state a successful save records is the
 		// step this handler used to skip, so its reply said saved:true while

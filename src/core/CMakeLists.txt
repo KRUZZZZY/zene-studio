@@ -207,6 +207,7 @@ set(LMMS_SRCS
 	core/ImportDetection.cpp
 	core/ProjectKey.cpp
 	core/BounceInPlace.cpp
+	core/BounceOutputs.cpp
 	core/BufferManager.cpp
 	core/Clipboard.cpp
 	core/ComboBoxModel.cpp
@@ -1056,6 +1057,7 @@ set(LMMS_SRCS
 	core/ProjectIds.cpp
 	core/OfflineRenderBarrier.cpp
 	core/ProjectRenderer.cpp
+	core/ProjectRevisionUndo.cpp
 	core/ProjectRevisions.cpp
 	core/ProjectVersion.cpp
 	core/RecordOptions.cpp

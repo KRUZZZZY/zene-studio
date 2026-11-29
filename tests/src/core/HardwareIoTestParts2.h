@@ -138,6 +138,47 @@ void HardwareIoTest::theInterfaceIsNamedPerDeviceAndUndone() {
 	QVERIFY(run(QStringLiteral("control.undo")).ok);  // the setup
 	QVERIFY(audioio::storedEntry(key) == before);
 }
+void HardwareIoTest::aWronglyTypedBusesFieldIsRefusedAndKeepsTheBuses() {
+	// cluster new-p15-262: a 'buses' value that is not an array must not reach audioio::parseSide, whose
+	// toArray() reads it as no buses: that would save the side with its buses erased and report success.
+	// The command's args schema types 'buses' as an array and is checked before the handler, so the call
+	// fails as InvalidArgs, the stored setup keeps its buses and the refused call costs no undo step.
+	const QString key = audioio::currentDeviceKey();
+	const QJsonObject before = audioio::storedEntry(key);
+	const QJsonObject withBuses{{QStringLiteral("channels"), 4}, {QStringLiteral("names"), QJsonArray{QStringLiteral("Main L"),
+		QStringLiteral("Main R"), QStringLiteral("HP L"), QStringLiteral("HP R")}}, {QStringLiteral("buses"), QJsonArray{
+		QJsonObject{{QStringLiteral("name"), QStringLiteral("Main")}, {QStringLiteral("channels"), QStringLiteral("1/2")}},
+		QJsonObject{{QStringLiteral("name"), QStringLiteral("Phones")}, {QStringLiteral("channels"), QStringLiteral("3/4")}}}}};
+	QVERIFY(ok(QStringLiteral("audio.io_setup"), {{QStringLiteral("outputs"), withBuses}}));
+	const QJsonObject stored = audioio::storedEntry(key);
+	const int depth = Engine::projectJournal()->undoDepth();
+	struct WrongType { const char* label; QJsonValue value; };
+	const WrongType wrong[] = {
+		{"null", QJsonValue(QJsonValue::Null)},
+		{"a string", QJsonValue(QStringLiteral("Phones"))},
+		{"a number", QJsonValue(5)},
+		{"an object", QJsonValue(QJsonObject{{QStringLiteral("name"), QStringLiteral("Main")}})}};
+	for (const WrongType& one : wrong)
+	{
+		for (const QString& side : {QStringLiteral("outputs"), QStringLiteral("inputs")})
+		{
+			const ControlResult refused = run(QStringLiteral("audio.io_setup"),
+				{{side, QJsonObject{{QStringLiteral("buses"), one.value}}}});
+			QVERIFY2(audioio::storedEntry(key) == stored, one.label);  // first: the symptom is the erased buses
+			QVERIFY2(!refused.ok, one.label);
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY2(refused.errorMessage.contains(QStringLiteral("buses")), qPrintable(refused.errorMessage));
+			QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+		}
+	}
+	const QJsonArray listed = run(QStringLiteral("audio.io_list")).result.value(QStringLiteral("outputs")).toObject()
+		.value(QStringLiteral("buses")).toArray();
+	QCOMPARE(listed.size(), 2);
+	QCOMPARE(listed.at(0).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Main"));
+	QCOMPARE(listed.at(1).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Phones"));
+	QVERIFY(run(QStringLiteral("control.undo")).ok);
+	QVERIFY(audioio::storedEntry(key) == before);
+}
 void HardwareIoTest::aMalformedSetupStoreIsNeverReplaced() {
 	ConfigManager* config = ConfigManager::inst();
 	const QString section = QStringLiteral("audioio");

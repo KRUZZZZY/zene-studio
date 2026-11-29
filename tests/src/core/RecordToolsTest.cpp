@@ -35,7 +35,10 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QStorageInfo>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <sys/stat.h>
 
 #include "AudioEngine.h"
@@ -180,6 +183,13 @@ private slots:
 	void punchAtThePlayPosition();
 
 	void aRouteTakesTheMasterOrAChannel();
+
+	//! Cluster new-p17-141: the tap table is read by the mixer workers and the render thread (channelAt(),
+	//! master(), audioTapped()), so its atomics must be lock-free on every build, not only this one. A
+	//! 64-bit atomic is not lock-free on every 32-bit target, and a locking one would put a runtime lock on
+	//! the audio path: RecorderTaps.cpp must refuse to compile there. The test drives a route through its
+	//! sources to show the one-word table round-trips every field, then proves the guard is present.
+	void theTapTableAtomicsAreAlwaysLockFree();
 
 	void theRemainingRecordTime();
 

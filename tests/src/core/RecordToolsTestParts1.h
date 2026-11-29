@@ -292,10 +292,17 @@ void RecordToolsTest::aRouteTakesTheMasterOrAChannel() {
 	QCOMPARE(run(QStringLiteral("record.route_source"), {{QStringLiteral("route"), 999}}).errorKind, ControlErrorKind::InvalidArgs);
 }
 void RecordToolsTest::theRemainingRecordTime() {
+	QTemporaryDir recovery;
+	QVERIFY(recovery.isValid());
+	ConfigManager* const config = ConfigManager::inst();
+	const QString previousDir = config->workingDir();
+	const auto restore = qScopeGuard([config, previousDir] { config->setWorkingDir(previousDir); });
+	config->setWorkingDir(recovery.path());
 	const ControlResult left = run(QStringLiteral("record.remaining"));
 	QVERIFY2(left.ok, qPrintable(left.errorMessage));
 	QVERIFY(left.result.value(QStringLiteral("seconds")).toDouble() >= 0.0);
 	QCOMPARE(left.result.value(QStringLiteral("armed_routes")).toInt(), 0);
+	QCOMPARE(left.result.value(QStringLiteral("directory")).toString(), recovery.path());
 }
 void RecordToolsTest::theRemainingTimeMeasuresWhereTheArmedRoutesWrite() {
 	QTemporaryDir takes;

@@ -152,6 +152,9 @@ set(LMMS_TESTS
 	# reachable from a test): a range copied to another file, and the refusal
 	# that keeps a self-trim from truncating the file it is reading.
 	src/core/BounceInPlaceTest.cpp
+	# Cluster new-p14-421: what a bounce's callers report when the previous output cannot be put back -
+	# freeze.tracks collects `trk-<id>: <reason>` per failed target, the queued bounce names the backup.
+	src/core/BounceOutputsTest.cpp
 	# Default bounce paths must keep separate unsaved projects from replacing each other's files.
 	src/core/ControlBounceSupportTest.cpp
 	# The single-track arm (track.set_arm) and its batch sibling: the capture writes a take
@@ -164,6 +167,8 @@ set(LMMS_TESTS
 	src/core/ControlBounceRenderTest.cpp
 	# Cluster 917: cancellable bounce jobs apply edits on the main thread after stale-target checks.
 	src/core/ControlRenderJobTest.cpp
+	# Cluster new-p14-51: a queued region freeze whose take cannot be opened refuses before any cut or journal step.
+	src/core/RenderQueueFreezeRefusalTest.cpp
 	# Q050-327: freeze.tracks - concurrent renders behind one task, one undo step, cancel/failure/stale restore, and the menu.
 	src/core/BatchFreezeTest.cpp
 	# Q050-010: a render followed and cancelled through app.tasks, under the id its start reply named.
@@ -1067,6 +1072,9 @@ set(LMMS_TESTS
 	src/core/NoteCommandTransactionsTest.cpp
 	# 0.5.0 Q050-040 (L07): a note under the playhead starts when its track or clip is unmuted.
 	src/core/UnmuteChaseTest.cpp
+	# cluster new-p16-235: an enabled loop whose begin equals its end renders no range and must
+	# not trap the play head on its first tick; a real loop must still wrap and count the wrap.
+	src/core/SongEmptyLoopRangeTest.cpp
 	# 0.5.0 L07 (Q050-015): what each articulation sends before its note, and the map's edits moving the notes with them.
 	src/core/ArticulationPlaybackTest.cpp
 	# Q050-074.1: each instrument track's synthesis load by track id, and a late period at its song position.
@@ -1798,6 +1806,9 @@ set(LMMS_TESTS
 	# path, the pitch-preserving path, and the muted pass's allocation budget. Its own
 	# target because Gate 7 measures SampleClipWindowTest.cpp at 494 of its 500 lines.
 	src/tracks/SampleClipMuteCursorTest.cpp
+	# cluster new-p8-212: a warp marker inside a rendered period changes the rate at the marker -
+	# resample, muted and pitch-preserving paths. Its own target: SampleClipWarpTest.cpp is past 500 lines.
+	src/tracks/SampleClipWarpCrossingTest.cpp
 	# cluster 3503: a pattern-store pass past the end of the clip window schedules nothing and latches nothing.
 	src/tracks/SamplePatternPassWindowTest.cpp
 	# cluster new-p12-222: a callback longer than the window's remainder renders only the window -
@@ -2027,6 +2038,12 @@ if(LMMS_HAVE_ALSA)
 	list(APPEND LMMS_TESTS src/core/MidiAlsaRawShutdownTest.cpp)
 	# Q050-488: the sequencer worker is joined before the project's ports are destroyed.
 	list(APPEND LMMS_TESTS src/core/MidiAlsaSeqShutdownTest.cpp)
+endif()
+
+# cluster 5463: an open PortAudio input is published through AudioInputPath, so a record route can
+# select every channel the device granted (PortAudio is faked; no sound hardware).
+if(LMMS_HAVE_PORTAUDIO)
+	list(APPEND LMMS_TESTS src/core/AudioPortAudioInputPathTest.cpp)
 endif()
 
 # The OSS MIDI output guard needs the optional backend and its API.
@@ -6802,6 +6819,20 @@ if(TARGET carlabase)
 	target_link_libraries(CarlaVst2LegacyStateTest PRIVATE ${QT_LIBRARIES} ${QT_QTTEST_LIBRARY})
 	target_compile_features(CarlaVst2LegacyStateTest PRIVATE cxx_std_20)
 endif()
+
+# cluster new-p16-314: the Carla parameter view's knob and spacer cleanup must not wrap its index on plug-ins
+# with more than 32,767 layout items or 65,535 parameters. Header-only helper, so no Carla library is needed.
+add_executable(CarlaKnobCleanupTest src/plugins/CarlaKnobCleanupTest.cpp)
+add_test(NAME CarlaKnobCleanupTest COMMAND CarlaKnobCleanupTest)
+set_tests_properties(CarlaKnobCleanupTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	TIMEOUT 120)
+target_include_directories(CarlaKnobCleanupTest PRIVATE
+	${CMAKE_SOURCE_DIR}/plugins/CarlaBase)
+target_link_libraries(CarlaKnobCleanupTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY})
+target_compile_features(CarlaKnobCleanupTest PRIVATE cxx_std_20)
 
 # The raw ReverbSC support loop is a separate C source, so compile that exact
 # implementation into its focused streaming regression test.
