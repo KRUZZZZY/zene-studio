@@ -174,6 +174,25 @@ private slots:
 		QCOMPARE(dumped.standardOutput, source);
 	}
 
+	void dumpPreservesNonUtf8DocumentBytes()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QByteArray source = QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><project name=\"caf\xe9\"/>");
+		const QString input = QDir(home.path()).filePath(QStringLiteral("latin1.mmp"));
+		QVERIFY(writeFile(input, source));
+		const CliRun compressed = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("compress"), input});
+		QCOMPARE(compressed.status, QProcess::NormalExit);
+		QCOMPARE(compressed.exitCode, EXIT_SUCCESS);
+		QVERIFY(!compressed.standardOutput.isEmpty());
+		const QString frame = QDir(home.path()).filePath(QStringLiteral("latin1.mmpz"));
+		QVERIFY(writeFile(frame, compressed.standardOutput));
+		const CliRun dumped = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("dump"), frame});
+		QCOMPARE(dumped.status, QProcess::NormalExit);
+		QCOMPARE(dumped.exitCode, EXIT_SUCCESS);
+		QCOMPARE(dumped.standardOutput, source);
+	}
+
 	void failedControlSocketStartupClearsBothSessionMarkers()
 	{
 		QTemporaryDir home;
