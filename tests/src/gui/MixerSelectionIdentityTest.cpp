@@ -31,6 +31,7 @@
 #include "MixerModeVisibilityTestSupport.h"
 
 #include <QAbstractButton>
+#include <QDir>
 #include <QLabel>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -51,6 +52,7 @@
 #include "Mixer.h"
 #include "MixerChannelView.h"
 #include "MixerView.h"
+#include "MixerViewOptions.h"
 #include "Shell.h"
 
 using namespace lmms;
@@ -72,6 +74,45 @@ void syncMixer()
 {
 	getGUI()->mixerView()->syncWithMixer();
 	getGUI()->mixerView()->syncWithMixer();
+}
+
+//! Keyboard focus only lives in an active window: the mixer's focus follows a real click.
+bool activateMainWindow()
+{
+	QWidget* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+	if (window == nullptr) { return false; }
+	window->activateWindow();
+	return QTest::qWaitForWindowActive(window);
+}
+
+//! Evidence: with ZENE_GUI_CAPTURE_DIR set, save @a widget's own render there - the real interface after
+//! the driven interaction, not a mock-up. Unset (the normal case, and CI), nothing is written.
+void captureWidget(QWidget* widget, const QString& name)
+{
+	const QByteArray dir = qgetenv("ZENE_GUI_CAPTURE_DIR");
+	if (dir.isEmpty() || widget == nullptr) { return; }
+	const QString folder = QString::fromLocal8Bit(dir);
+	QDir().mkpath(folder);
+	const QString path = folder + QLatin1Char('/') + name + QStringLiteral(".png");
+	if (widget->grab().save(path)) { qInfo("gui capture: %s", qPrintable(path)); }
+}
+
+//! The Mix view, with the sections the sweep's strip showed (the pan knob on the strip, expanded density);
+//! returns the options to put back afterwards.
+mixerviewoptions::Options showMixerViewForInteraction()
+{
+	const mixerviewoptions::Options original = mixerviewoptions::options();
+	mixerviewoptions::Options shown = original;
+	shown.pan = true;
+	shown.density = QStringLiteral("expanded");
+	mixerviewoptions::setOptions(shown);
+	syncMixer();
+	MainWindow* window = getGUI()->mainWindow();
+	window->shell()->setView(ShellView::Mix);
+	window->revealPanel(QStringLiteral("mixer"));
+	QCoreApplication::processEvents();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+	return original;
 }
 
 //! Index of the channel named @a name, or -1.
@@ -276,6 +317,73 @@ private slots:
 		QVERIFY(selectedWhenMacroActionRan);
 		QCOMPARE(mixer->currentMixerChannel(), targetView);
 		QTest::mouseRelease(macro, Qt::LeftButton, Qt::NoModifier, macro->rect().center());
+	}
+
+	//! gui-1129: a click on the pan knob selects its strip and leaves the knob focused, and the next Up is
+	//! still the mixer's own selected-fader shortcut. The knob nudged its own model and swallowed the key
+	//! (FloatModelEditorBase::keyPressEvent), so the strip's fader never moved while the pointer was over
+	//! the mixer - the sweep's case. The Master fader must never move: the selected strip is the pressed one.
+	void theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader()
+	{
+		QVERIFY(activateMainWindow());
+		MixerView* mixer = getGUI()->mixerView();
+		const int targetIndex = Engine::mixer()->createChannel();
+		Engine::mixer()->mixerChannel(targetIndex)->m_name = QStringLiteral("Focused target");
+		syncMixer();
+		MixerChannelView* targetView = mixer->channelView(targetIndex);
+		QVERIFY(targetView != nullptr);
+		Knob* pan = targetView->panKnob();
+		QVERIFY(pan != nullptr);
+
+		MixerChannel* master = Engine::mixer()->mixerChannel(0);
+		MixerChannel* target = Engine::mixer()->mixerChannel(targetIndex);
+		const float masterVolume = 0.5f;
+		master->m_volumeModel.setValue(masterVolume);
+		target->m_volumeModel.setValue(0.5f);
+		mixer->setCurrentMixerChannel(mixer->channelView(0));
+
+		// The sweep's state: Mix view, Master selected, the strip's pan knob on screen. With
+		// ZENE_GUI_CAPTURE_DIR set the three frames below are the evidence that the click and the Up
+		// really moved the pressed strip's fader and left Master's where it was.
+		const mixerviewoptions::Options original = showMixerViewForInteraction();
+		QVERIFY2(pan->isVisibleTo(mixer), "the strip's pan knob is not on screen, so the click is not the sweep's");
+		MixerChannelView* masterView = mixer->channelView(0);
+		QVERIFY(masterView != nullptr);
+		captureWidget(mixer, QStringLiteral("1-mixerview-master-selected"));
+		captureWidget(masterView->fader(), QStringLiteral("1-master-fader"));
+		captureWidget(targetView->fader(), QStringLiteral("1-target-fader"));
+
+		// The press selects the strip (the finding's first half) and leaves the knob with the keyboard.
+		QTest::mouseClick(pan, Qt::LeftButton, Qt::NoModifier, pan->rect().center());
+		QCOMPARE(mixer->currentMixerChannel(), targetView);
+		QVERIFY2(pan->hasFocus(), "the click left the keyboard outside the pan knob");
+		captureWidget(mixer, QStringLiteral("2-mixerview-after-pan-click"));
+
+		const float panBefore = target->m_panModel.value();
+		const float faderBefore = target->m_volumeModel.value();
+		QTest::keyClick(pan, Qt::Key_Up);
+		QVERIFY2(target->m_volumeModel.value() > faderBefore, "Up did not move the selected strip's fader");
+		QCOMPARE(target->m_panModel.value(), panBefore);        // the knob did not also take the key
+		QCOMPARE(master->m_volumeModel.value(), masterVolume);  // and the Master fader stayed put
+		// One press is 1 dB; nine more lift the handle far enough for the capture to show the move.
+		for (int press = 0; press < 9; ++press) { QTest::keyClick(pan, Qt::Key_Up); }
+		captureWidget(mixer, QStringLiteral("3-mixerview-after-up"));
+		captureWidget(getGUI()->mainWindow(), QStringLiteral("3-window-after-up"));
+		captureWidget(masterView->fader(), QStringLiteral("3-master-fader"));
+		captureWidget(targetView->fader(), QStringLiteral("3-target-fader"));
+		QCOMPARE(master->m_volumeModel.value(), masterVolume);
+		qInfo("fader after ten Up presses: target %f -> %f, master %f (unchanged), pan %f (unchanged)",
+			static_cast<double>(faderBefore), static_cast<double>(target->m_volumeModel.value()),
+			static_cast<double>(master->m_volumeModel.value()), static_cast<double>(panBefore));
+
+		const float raised = target->m_volumeModel.value();
+		QTest::keyClick(pan, Qt::Key_Down);
+		QVERIFY2(target->m_volumeModel.value() < raised, "Down did not move the selected strip's fader");
+		QCOMPARE(master->m_volumeModel.value(), masterVolume);
+
+		mixerviewoptions::setOptions(original);
+		mixer->deleteChannel(targetIndex);
+		syncMixer();
 	}
 
 	//! gui-1114-tab-mixer-mute-master: the Master mute button is bound to the channel's mute model, and a
