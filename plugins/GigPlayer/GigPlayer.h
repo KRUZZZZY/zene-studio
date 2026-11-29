@@ -426,6 +426,17 @@ public:
 
 	QString getCurrentPatchName();
 
+	//! Why the last GIG file that was opened is not playing, or an empty string
+	//! when the file loaded (or when no file was named at all, which is how a
+	//! new instrument starts). A file that fails to open leaves the player
+	//! empty, so without this the view, the open dialog and the project's load
+	//! report would all show an empty instrument and no reason (cluster
+	//! new-p23-106).
+	QString lastLoadFailure() const
+	{
+		return m_loadFailure;
+	}
+
 
 	void setParameter( const QString & _param, const QString & _value );
 
@@ -473,6 +484,9 @@ private:
 
 	// Part of the UI
 	QString m_filename;
+
+	//! The message of the last failed open, empty when the last open worked.
+	QString m_loadFailure;
 
 	gui::LcdSpinBoxModel m_bankNum;
 	gui::LcdSpinBoxModel m_patchNum;
