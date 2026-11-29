@@ -6,8 +6,9 @@ Verdict: **REAL**. `Beats(const double)` converted with an unguarded
 microbeat count leaves `int64_t`, `std::llround`'s result is *unspecified* (C++
 `[c.math.llround]`: the value is not representable as a `long long`), so the
 stored count was whatever the hardware conversion left. Measured on this
-machine: the pre-fix header stores `-9223372036854775808` for `Beats{NaN}` and
-`Beats{1e300}` (`logs/r1/test-red-1.log`).
+machine: the unguarded header stores `-9223372036854775808` for `Beats{NaN}` and
+`Beats{1e300}` (round 1, `new-p10-522.r1/logs/test-red-1.log`; re-measured this
+round in `new-p10-522.r2/logs/test-red-3.log`).
 
 ## Round 2: the review point, and what changed
 
