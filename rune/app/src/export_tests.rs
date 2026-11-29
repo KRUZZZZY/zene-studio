@@ -101,6 +101,13 @@ mod unix {
     fn open(r: &mut Rig, path: &std::path::Path) {
         ex(r, ExportCmd::Open);
         r.frames(3);
+        // The engine's settings arrive with its reply, a few frames later on a loaded machine
+        // (measured: not within 3 frames at --test-threads=16): wait for them, bounded.
+        let t0 = std::time::Instant::now();
+        while text(r, "render-settings").starts_with("Reading the engine's render settings") {
+            assert!(t0.elapsed() < Duration::from_secs(10), "the engine's render settings never arrived");
+            r.frames(1);
+        }
         ex(r, ExportCmd::Path(path.display().to_string()));
     }
 

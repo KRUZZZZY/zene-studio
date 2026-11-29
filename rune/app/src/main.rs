@@ -359,6 +359,14 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
         last.set((playing, Some(pos), Some(tempo)));
     });
+    // Replies that change no model but are shown: the recording state (Q050-514: input, levels,
+    // takes) and the render question's settings, presets and formats (Q050-513). Without this their
+    // views waited for an unrelated change to re-run (measured: the render settings never showed in
+    // 10 s on a loaded machine).
+    let facts = (s.engine.recording().map_or(0, |r| r.version), s.engine.renderer_ref().map(|r| (r.info.presets.clone(), r.info.settings.clone(), r.info.formats.len())));
+    if FACTS_SEEN.with(|f| f.replace(Some(facts.clone()))) != Some(facts) {
+        changed = true;
+    }
     // A render in the background: its card follows it (Q050-513).
     if let Some(r) = s.engine.renderer_ref() {
         if r.running() {
@@ -409,6 +417,8 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static RENDERS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    #[allow(clippy::type_complexity)]
+    static FACTS_SEEN: std::cell::RefCell<Option<(u64, Option<(Vec<String>, Option<export::Settings>, usize)>)>> = const { std::cell::RefCell::new(None) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
