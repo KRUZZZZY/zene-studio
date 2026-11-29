@@ -103,13 +103,15 @@ cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  b
     indexedWritePreservesExistingIndexElements                       -> EXIT 0  test-3-green-slots.log
 
 # the reviewer's exact case: the ROUND-1 product code (commit 2a4c498095) only
+git show 2a4c498095:src/core/DataFile.cpp > logs/DataFile.round1.cpp   (scratch copy)
 cp logs/DataFile.round1.cpp src/core/DataFile.cpp                    (sha256 1a1cb75a1b…)
 cmake --build build --target ProjectContainerSaveTest -j4           -> EXIT 0  build-4-round1.log
 ./ProjectContainerSaveTest aContainerWriteLeavesTheIndexRequestAsItFoundIt \
     indexedWritePreservesExistingIndexElements                       -> EXIT 1  test-4-round1-slots.log
    FAIL indexedWritePreservesExistingIndexElements  Parts1.h(189): 'second.parentNode() == root'
    (aContainerWriteLeavesTheIndexRequestAsItFoundIt PASSED - the two slots cover different defects)
-cp logs/DataFile.final.cpp src/core/DataFile.cpp                     (sha256 6c395f1128…)
+cp logs/DataFile.final.cpp src/core/DataFile.cpp                     (sha256 6c395f1128…; the
+   scratch copy of this tree's file, deleted with the other one after the run)
 
 # final restore, whole suite, family
 cmake --build build --target zene ProjectContainerSaveTest -j4      -> EXIT 0  build-5-restore.log
