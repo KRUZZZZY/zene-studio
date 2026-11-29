@@ -146,6 +146,27 @@ mod unix {
             s => panic!("{s:?}"),
         }
         names_ok(&r, "the crash reports");
+        // A report: listed; Keep is refused when it is already offered (the engine's words); Discard asks, then deletes it.
+        let extra = |cmd: &str| crate::ptools_lists::find("crash").unwrap().extras.iter().position(|e| e.cmd == cmd).unwrap();
+        assert!(text(&r, "pt-count").starts_with("0 row"), "{}", text(&r, "pt-count"));
+        r.fe.prefs_rt(|x| x.report = true);
+        pt(&mut r, PtCmd::Extra(extra("crash.enable")));
+        r.frames(4);
+        r.settle();
+        assert!(text(&r, "pt-count").starts_with("1 row") && text(&r, "pt-summary").contains("armed: yes"), "{} / {}", text(&r, "pt-count"), text(&r, "pt-summary"));
+        pt(&mut r, PtCmd::Extra(extra("crash.acknowledge_report")));
+        assert!(matches!(last(&r).1, RunState::Failed { ref message, .. } if message.contains("ALREADY acknowledged")), "{:?}", last(&r));
+        pt(&mut r, PtCmd::Extra(extra("crash.discard_report")));
+        assert!(r.rt.state.ptools.confirm.is_some(), "Discard asks first");
+        pt(&mut r, PtCmd::Confirm(false));
+        assert_eq!(r.fe.apply("crash.list_reports", json!({})).unwrap()["report_count"], 1, "No keeps the report");
+        pt(&mut r, PtCmd::Extra(extra("crash.discard_report")));
+        pt(&mut r, PtCmd::Confirm(true));
+        assert_eq!(done(&r)["discarded"], true);
+        r.frames(4);
+        r.settle();
+        assert!(text(&r, "pt-count").starts_with("0 row"), "the list was read again: {}", text(&r, "pt-count"));
+        assert!(!r.fe.requests().iter().any(|q| q["cmd"] == "crash.upload_report" && q["args"].as_object().is_some_and(|o| !o.is_empty())), "Send carries nothing");
         // The release: a song added from outside appears; Move to Bottom is one step.
         let f = std::env::temp_dir().join(format!("zr-w11-{}.wav", std::process::id()));
         std::fs::write(&f, b"RIFF").unwrap();
