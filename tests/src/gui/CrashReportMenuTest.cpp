@@ -44,6 +44,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QPixmap>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -127,6 +128,21 @@ void writeReportFile(const QString& reportPath)
 	QVERIFY(report.flush());
 	QVERIFY(report.setFileTime(QDateTime::fromSecsSinceEpoch(kReportWrittenAt), QFileDevice::FileModificationTime));
 	QCOMPARE(QFileInfo(reportPath).lastModified().toSecsSinceEpoch(), kReportWrittenAt);
+}
+
+/*! A PNG of @a widget in the directory ZENE_UITEST_SHOTS names, and a no-op when it names none.
+ *  The GUI evidence for this fix: the images show the submenu the user opens and the list it
+ *  leads to, rendered from the very widgets the assertions above are about. The verdicts stay the
+ *  assertions' - a missing image only fails a run that asked for images.
+ */
+void saveShot(QWidget* widget, const QString& name)
+{
+	const QString directory = qEnvironmentVariable("ZENE_UITEST_SHOTS");
+	if (directory.isEmpty()) { return; }
+	QVERIFY(QDir().mkpath(directory));
+	const QPixmap shot = widget->grab();
+	QVERIFY2(!shot.isNull(), qPrintable(name));
+	QVERIFY2(shot.save(QDir(directory).filePath(name)), qPrintable(name));
 }
 
 } // namespace
@@ -236,6 +252,10 @@ private slots:
 		QVERIFY(entry->isEnabled());
 		// Declaring the read keeps the item a registry action (A15).
 		QCOMPARE(entry->data().toString(), QStringLiteral("crash.list_reports"));
+		// The submenu as the user sees it, with the entry that opens the list on it.
+		crash->popup(QPoint(0, 0));
+		saveShot(crash, QStringLiteral("1-crash-reports-submenu.png"));
+		crash->hide();
 		entry->trigger();
 		QDialog* dialog = host.findChild<QDialog*>(QStringLiteral("crashReportList"));
 		QVERIFY2(dialog != nullptr, "the entry did not open a report-list dialog");
@@ -263,6 +283,7 @@ private slots:
 			QVERIFY(!table->isVisibleTo(dialog));
 			QVERIFY2(empty->isVisibleTo(dialog), "an empty list shows no line saying there is no report");
 			QVERIFY2(empty->text().contains(QStringLiteral("No crash report")), qPrintable(empty->text()));
+			saveShot(dialog, QStringLiteral("2-crash-report-list-empty.png"));
 			dialog->close();
 		}
 		if (reportPath.isEmpty()) { return; }
@@ -283,6 +304,7 @@ private slots:
 			// The report's own last-written time, not the clock.
 			QCOMPARE(table->item(0, 2)->text(),
 				QLocale().toString(QDateTime::fromSecsSinceEpoch(kReportWrittenAt), QLocale::ShortFormat));
+			saveShot(dialog, QStringLiteral("3-crash-report-list-one-report.png"));
 			dialog->close();
 		}
 		QFile::remove(reportPath);

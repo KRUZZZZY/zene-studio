@@ -186,6 +186,9 @@ QDialog* createCrashReportList(QWidget* parent)
 	table->setSelectionBehavior(QAbstractItemView::SelectRows);
 	table->verticalHeader()->setVisible(false);
 	table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+	// The size and the date are what the user came to read: neither may elide.
+	table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+	table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
 	layout->addWidget(table, 1);
 
 	QLabel* empty = new QLabel(dialog);
