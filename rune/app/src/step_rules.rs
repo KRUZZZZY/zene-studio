@@ -25,6 +25,8 @@ pub const NO_STEP: &[&str] = &[
     // the undo-history setting announce an edit but record no step).
     "project.import", "project.collect_media", "project.media_cleanup", "project.set_undo_history", "script.run",
     // W6 (measured on 0.4.0-alpha.8823: the undo depth unchanged; crash and safe-start announce an edit)
+    // W10: session reads and audio the desk link sends as acts (not mutating; no event, no step).
+    "browser.browse", "browser.history_go", "browser.remember_source", "browser.reindex", "browser.preview", "browser.preview_stop", "task.cancel",
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
 ];
 

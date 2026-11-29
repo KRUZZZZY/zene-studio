@@ -27,6 +27,8 @@ pub enum Tab {
     Clock,
     /// The track manager (Window > Track Manager): `track.overview` with row actions.
     Tracks,
+    /// The library browser: sources, places, folders, tags, collections, plug-ins (`w10_lib.rs`).
+    Library,
 }
 
 /// The shell's three views (Qt's View > Arrange / Mix / Edit, `window.set_view`).
@@ -82,6 +84,10 @@ pub enum W10Cmd {
     Row(String),
     /// Apply the typed undo memory limit (MB) and the saved-history fields.
     UndoKeep,
+    /// The Library panel (`w10_lib.rs`).
+    Lib(crate::w10_lib::LibCmd),
+    /// The Tools menu and the cross-hair (`w10_more.rs`).
+    More(crate::w10_more::MoreCmd),
 }
 
 #[derive(Default)]
@@ -114,12 +120,19 @@ pub struct W10Ui {
     /// Task ends already announced (ids), at most 64 kept.
     pub said: Vec<i64>,
     pub tasks_seen: bool,
+    pub lib: crate::w10_lib::LibUi,
+    pub more: crate::w10_more::MoreUi,
 }
 
 /// The desk acts this lane sends beyond the desk's groups (exact commands, `desk::refuse`).
-pub const ACTS: &[&str] = &["transport.time_format", "project.set_undo_history", "control.set_undo_depth", "task.cancel"];
+pub const ACTS: &[&str] = &["transport.time_format", "project.set_undo_history", "control.set_undo_depth", "task.cancel",
+    // The Library panel and the cross-hair.
+    "browser.browse", "browser.history_go", "browser.tag.add", "browser.tag.remove", "browser.category.set", "browser.category.clear", "browser.collection_save",
+    "browser.collection_remove", "browser.remember_source", "browser.reindex", "browser.load", "browser.preview", "browser.preview_stop", "view.crosshair"];
 /// This lane's reads, which need no catalogue enumerations (`zene_desk::pump`).
-pub const PLAIN: &[&str] = &["settings.get", "transport.time_format", "record.remaining", "task.list", "track.overview", "project.undo_history"];
+pub const PLAIN: &[&str] = &["settings.get", "transport.time_format", "record.remaining", "task.list", "track.overview", "project.undo_history",
+    "browser.roots", "browser.history", "browser.collections", "browser.tags", "browser.categories", "browser.sources", "browser.index_status", "browser.query",
+    "browser.index_query", "browser.collection_run", "browser.similar", "plugin.list", "plugin.organisation"];
 
 pub const SMOOTH: &str = "ui/smoothscroll";
 pub const LABELS: &str = "ui/printnotelabels";
@@ -145,7 +158,9 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         return Vec::new();
     }
     let r = |c: &str, a: Value| (c.to_string(), a);
-    let mut w = vec![r("settings.get", json!({"key": SMOOTH})), r("settings.get", json!({"key": LABELS})), r("transport.time_format", json!({})), r("record.remaining", json!({}))];
+    let mut w = vec![r("settings.get", json!({"key": SMOOTH})), r("settings.get", json!({"key": LABELS})), r("transport.time_format", json!({})), r("record.remaining", json!({})),
+        r("settings.get", json!({"key": crate::w10_more::CROSSHAIR}))];
+    w.extend(crate::w10_lib::wants(s));
     // The task indicator: one read, again on events and answered acts, polled only while a task runs.
     if !(s.show_dock && s.dock_tab == DockTab::Tasks) {
         w.push(r("task.list", json!({})));
@@ -153,6 +168,10 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     let shown = |tab: DockTab| (s.show_dock && s.dock_tab == tab) || s.w10.floating.is_some_and(|f| f.0 == tab);
     if shown(DockTab::W10(Tab::Tracks)) {
         w.push(r("track.overview", json!({})));
+        // A neutral row's instrument is chosen from the build's instruments.
+        if s.w10.row.is_some() {
+            w.push(r("plugin.list", json!({"kind": "instrument"})));
+        }
     }
     if shown(DockTab::History) {
         w.push(r("project.undo_history", json!({})));
@@ -239,6 +258,8 @@ impl App {
                 self.w10.row = Some(id);
             }
             W10Cmd::UndoKeep => self.undo_keep(),
+            W10Cmd::Lib(c) => self.run_lib(c),
+            W10Cmd::More(c) => self.run_more(c),
         }
     }
 
@@ -321,6 +342,7 @@ impl App {
         let side = v == View::Arrange;
         self.show_browser = side || self.w10.pin_browser;
         self.show_inspector = side || self.w10.pin_inspector;
+        crate::w10_lib::view_changed(self);
         self.status = format!("{} view", v.word());
     }
 
@@ -388,6 +410,7 @@ pub fn tab_name(t: DockTab) -> &'static str {
         DockTab::W10(Tab::Manual) => "Manual",
         DockTab::W10(Tab::Clock) => "Clock",
         DockTab::W10(Tab::Tracks) => "Track Manager",
+        DockTab::W10(Tab::Library) => "Library",
         DockTab::Tasks => "Tasks",
         DockTab::History => "Undo History",
         _ => "The panel",
@@ -403,6 +426,7 @@ pub fn checked(s: &App, c: &W10Cmd) -> Option<bool> {
         W10Cmd::OnTop => s.w10.on_top,
         W10Cmd::Float => s.w10.floating.is_some(),
         W10Cmd::TimeFormat(f) => format(s) == *f,
+        W10Cmd::More(crate::w10_more::MoreCmd::Crosshair) => crate::w10_more::crosshair_on(s),
         _ => return None,
     })
 }
@@ -415,6 +439,7 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
             "manual" => Tab::Manual,
             "clock" => Tab::Clock,
             "tracks" => Tab::Tracks,
+            "library" => Tab::Library,
             x => return Some(Err(format!("w10.show: no panel {x}"))),
         }),
         "w10.manual" => W10Cmd::Manual(rest.to_string()),
@@ -431,7 +456,9 @@ pub fn parse(id: &str, rest: &str) -> Option<Result<Command, String>> {
             _ => "bars_beats",
         }),
         "w10.toolmenu" => W10Cmd::ToolMenu,
-        _ => return None,
+        "w10.tools" => W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu),
+        "w10.crosshair" => W10Cmd::More(crate::w10_more::MoreCmd::Crosshair),
+        _ => return crate::w10_lib::parse(id, rest),
     };
     Some(Ok(Command::W10(c)))
 }

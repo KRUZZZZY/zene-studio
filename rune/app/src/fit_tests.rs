@@ -74,7 +74,7 @@ mod unix {
             use crate::tools_ui::Panel;
             v.extend([Panel::Launcher, Panel::Steps, Panel::Harmony, Panel::Takes, Panel::Sample, Panel::Audio, Panel::Capture].map(DockTab::W4));
             // W10: the manual, the large clock and the track manager.
-            v.extend([crate::w10::Tab::Manual, crate::w10::Tab::Clock, crate::w10::Tab::Tracks].map(DockTab::W10));
+            v.extend([crate::w10::Tab::Manual, crate::w10::Tab::Clock, crate::w10::Tab::Tracks, crate::w10::Tab::Library].map(DockTab::W10));
             v
         };
         for z in TEXT_SIZES {
@@ -130,8 +130,10 @@ mod unix {
             r.rt.update(|s, _| { s.show_dock = true; s.dock_tab = DockTab::W10(crate::w10::Tab::Manual); });
             r.run(Command::W10(crate::w10::W10Cmd::Float));
             r.run(Command::W10(crate::w10::W10Cmd::ToolMenu));
+            r.run(Command::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu)));
             r.settle();
-            inside(&r, *z, "a floating panel and the tool menu");
+            inside(&r, *z, "a floating panel, the tool menu and the Tools menu");
+            r.run(Command::W10(crate::w10::W10Cmd::More(crate::w10_more::MoreCmd::ToolsMenu)));
             r.run(Command::W10(crate::w10::W10Cmd::ToolMenu));
             r.run(Command::W10(crate::w10::W10Cmd::Float));
             r.settle();

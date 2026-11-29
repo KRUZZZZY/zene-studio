@@ -94,8 +94,13 @@ mod manual;
 mod w10;
 mod w10_ui;
 mod w10_help;
+mod w10_lib;
+mod w10_lib_ui;
+mod w10_more;
 #[cfg(test)]
 mod w10_tests;
+#[cfg(test)]
+mod w10_lib_tests;
 #[cfg(all(test, unix))]
 mod real_w10_tests;
 mod ui;

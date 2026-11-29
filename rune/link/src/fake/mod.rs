@@ -114,6 +114,9 @@ mod extras;
 /// W8: mixer console, view options, meters, VCA nesting, hosting, layers, MIDI ports, controller maps, modulator formulas.
 #[cfg(unix)]
 mod console;
+/// W10: tags, categories, collections, browser history and sources, the index, plug-in organisation.
+#[cfg(unix)]
+pub mod browse;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -225,6 +228,8 @@ mod imp {
         desk_ui: Mutex<super::desk::FDeskUi>,
         /// The crash reporter, safe start and MIDI reconnect (W6): runtime state, never journalled.
         prefs_rt: Mutex<super::prefs::FPrefsRt>,
+        /// W10: the browser's session state (history, sources, index).
+        browse: Mutex<super::browse::FSession>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -285,6 +290,7 @@ mod imp {
                 surface: Mutex::new(Default::default()),
                 desk_ui: Mutex::new(Default::default()),
                 prefs_rt: Mutex::new(Default::default()),
+                browse: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -838,6 +844,10 @@ mod imp {
         if let Some(r) = super::desk::interface(&mut sh.desk_ui.lock().unwrap(), &st.project, cmd, args) {
             return r;
         }
+        // W10: the browser's history, sources and index are session state (no step, no event).
+        if let Some(r) = super::browse::session(&mut sh.browse.lock().unwrap(), &st.project, cmd, args) {
+            return r;
+        }
         // W5: session and file level project commands (no journal step; some announced).
         if let Some((r, announce)) = super::projects::handle(&mut st, cmd, args) {
             drop(st);
@@ -904,8 +914,12 @@ mod imp {
                 // Session settings and the library are not journalled.
                 st.project.overlap = cur.overlap.clone();
                 st.project.ripple = cur.ripple.clone();
-                st.project.library = cur.library.clone();
+                let prev_library = std::mem::replace(&mut st.project.library, cur.library.clone());
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
+                // W10: a file's tags and category are undone with their own step, as the engine does.
+                if name.starts_with("browser.tag.") || name.starts_with("browser.category.") {
+                    super::browse::restore_tags(&mut st.project.library, &prev_library);
+                }
                 let n = if kind == "undo" { st.undo_n.pop() } else { st.redo_n.pop() }.unwrap_or(1);
                 st.last_step = None;
                 if kind == "undo" {
@@ -1073,7 +1087,6 @@ mod imp {
         let p = &st.project;
         Some(match cmd {
             "browser.roots" => Ok(lib::roots()),
-            "browser.sources" => Ok(json!({"arrange": "factory-samples"})),
             "browser.tags" => Ok(lib::tags(&p.library)),
             "browser.categories" => Ok(lib::categories(&p.library)),
             "browser.query" => lib::query(&p.library, a),

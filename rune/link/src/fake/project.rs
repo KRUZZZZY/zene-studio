@@ -105,6 +105,8 @@ pub struct FProject {
     /// W6: the engine's configuration (`prefs.rs`): journalled, never saved in the project, kept
     /// across `project.new` and `project.open` as the engine keeps its configuration file.
     pub prefs: super::prefs::FPrefs,
+    /// W10: collections, plug-in organisation and kept roles (`browse.rs`): journalled like `prefs`.
+    pub browse: super::browse::FBrowse,
     /// W7: take lanes, warp maps, sample bakes, punch and record options, freeze, video (`w7.rs`).
     pub w7: super::w7::FW7,
     next: u64,
@@ -263,6 +265,9 @@ impl FProject {
         if let Some(r) = super::prefs::read(self, cmd, args) {
             return Some(r);
         }
+        if let Some(r) = super::browse::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::arrange::read(self, cmd, args) {
             return Some(r);
         }
@@ -337,6 +342,10 @@ impl FProject {
         }
         // W6: preferences are one undo step each but leave `modified` alone, as the engine.
         if let Some(r) = super::prefs::edit(self, cmd, a) {
+            return r.map(Some);
+        }
+        // W10: browser tags, collections and plug-in organisation are configuration too.
+        if let Some(r) = super::browse::edit(self, cmd, a) {
             return r.map(Some);
         }
         if let Some(r) = super::arrange::edit(self, cmd, a) {

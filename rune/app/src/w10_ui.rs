@@ -34,6 +34,7 @@ pub fn panel_view(s: &App, t: &Theme, tab: Tab) -> El {
         Tab::Manual => manual_view(s, t),
         Tab::Clock => clock_view(s, t),
         Tab::Tracks => tracks_view(s, t),
+        Tab::Library => crate::w10_lib_ui::view(s, t),
     }
 }
 
@@ -41,6 +42,7 @@ pub fn side_text(s: &App, tab: Tab) -> String {
     match tab {
         Tab::Manual => Manual::shipped().section(&s.w10.section).map_or("The manual".into(), |x| format!("Manual: {}", x.title)),
         Tab::Clock => format!("{} view", s.w10.view.word()),
+        Tab::Library => crate::w10_lib_ui::side_text(s),
         Tab::Tracks => s.engine.desk().and_then(|d| d.get("track.overview", &json!({}))).map_or("Reading the tracks ...".into(), |v| format!("{} track(s)", v["count"].as_i64().unwrap_or(0))),
     }
 }
@@ -190,7 +192,12 @@ pub fn tracks_view(s: &App, t: &Theme) -> El {
     if let Some((l, why)) = &d.last {
         side = side.child(note(t, match why { Some(e) => format!("{l} refused: {e}"), None => format!("Done: {l}") }));
     }
-    row().key("tm-panel").role("region").label("Track manager").grow(1.0).min_h(0.0).w_full().gap(1.0).fill(t.line).child(list).child(side)
+    let mut panel = row().key("tm-panel").role("region").label("Track manager").grow(1.0).min_h(0.0).w_full().gap(1.0).fill(t.line).child(list).child(side);
+    // The picked row's role (instrument, neutral) in a column of its own.
+    if let Some(x) = s.w10.row.as_ref().and_then(|id| ov.and_then(|v| v["tracks"].as_array()).into_iter().flatten().find(|x| x["id"] == id.as_str())) {
+        panel = panel.child(crate::w10_more::role_part(s, t, pane(t, "tm-role", "Role", Some(240.0)), x));
+    }
+    panel
 }
 
 // ---- layers over the window -------------------------------------------------------------------
@@ -216,6 +223,9 @@ pub fn layer(root: El, s: &App, t: &Theme) -> El {
     }
     if s.w10.tool_menu {
         root = root.child(tool_menu(s, t));
+    }
+    if let Some(m) = crate::w10_more::tools_menu(s, t) {
+        root = root.child(m);
     }
     if s.w10.whats_this {
         root = root.child(el().key("whats-this").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().cursor(Cursor::Pointer).a11y_hidden()
@@ -246,7 +256,8 @@ const SCOPES: &[&str] = &["menu-strip", "transport-strip", "dock", "status-bar"]
 
 fn tool_menu(s: &App, t: &Theme) -> El {
     use crate::arrange_cmd::{ArrCmd, Tool};
-    let mut m = col().key("tool-menu").role("menu").label("Tools").absolute(260.0, 120.0).w(200.0).padding(4.0).gap(1.0).radius(6.0).fill(t.panel).border(1.0, t.line)
+    let [mx, my] = crate::w10_more::menu_at(s);
+    let mut m = col().key("tool-menu").role("menu").label("Tools").absolute(mx, my).w(200.0).padding(4.0).gap(1.0).radius(6.0).fill(t.panel).border(1.0, t.line)
         .child(section(t, "Arranger"));
     for tool in [Tool::Select, Tool::Draw, Tool::Knife, Tool::Range, Tool::Audition, Tool::Zoom, Tool::Smart] {
         let on = s.arr.tool == tool;
@@ -282,8 +293,13 @@ pub fn rec_left(s: &App, t: &Theme) -> Option<El> {
     Some(col().key("rec-left").center().w(52.0).h(34.0).label(format!("Recording time left: {words}")).help(help).child(label(words, T_READOUT, t.text_dim)).child(label("rec left", T_SMALL, t.text_faint)))
 }
 
-/// The status bar's TASKS button: the running count, a press opens Background Tasks.
+/// The status bar's Tools button (every platform) and, with an engine, the TASKS button.
 pub fn task_indicator(s: &App, t: &Theme) -> Option<El> {
+    Some(row().gap(6.0).center_y().child(crate::w10_more::tools_button(s, t)).children(tasks_button(s, t)))
+}
+
+/// The status bar's TASKS button: the running count, a press opens Background Tasks.
+fn tasks_button(s: &App, t: &Theme) -> Option<El> {
     let d = s.engine.desk()?;
     let v = d.get("task.list", &json!({}));
     let n = v.and_then(|v| v["active"].as_i64()).unwrap_or(0);

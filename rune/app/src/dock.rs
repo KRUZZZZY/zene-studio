@@ -75,7 +75,8 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(tab("Workflows", &icons::REPEAT, DockTab::Workflows, "tab-workflows"))
             .child(tab("CPU", &icons::INFO, DockTab::Cpu, "tab-cpu"))
             .child(tab("Project", &icons::FOLDER, DockTab::Project, "tab-project"))
-            .child(tab("Track Manager", &icons::LIST_FILTER, DockTab::W10(crate::w10::Tab::Tracks), "tab-tracks"));
+            .child(tab("Track Manager", &icons::LIST_FILTER, DockTab::W10(crate::w10::Tab::Tracks), "tab-tracks"))
+            .child(tab("Library", &icons::LIBRARY, DockTab::W10(crate::w10::Tab::Library), "tab-library"));
     }
     // Thirteen tabs with an engine do not fit a narrow dock: the tab strip scrolls sideways (a focused
     // tab is scrolled into view; Left/Right reach every tab), the hide button stays in place.

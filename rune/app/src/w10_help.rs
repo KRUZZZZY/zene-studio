@@ -141,6 +141,7 @@ pub fn on_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
         }
         rune::Key::Escape if s.w10.whats_this => s.run(Command::W10(W10Cmd::WhatsThis(false))),
         rune::Key::Escape if s.w10.tool_menu => s.w10.tool_menu = false,
+        rune::Key::Escape if s.w10.more.tools_menu => s.w10.more.tools_menu = false,
         _ => return false,
     }
     true
