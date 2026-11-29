@@ -129,7 +129,13 @@ class LMMS_EXPORT PatchWiring
 public:
 	auto edges() const -> const std::vector<PatchEdge>& { return m_edges; }
 	auto output() const -> const PatchRef& { return m_output; }
-	auto isEmpty() const -> bool { return m_edges.empty(); }
+	/**
+	 * True only for the DERIVED wiring: no edge AND no output node. The output
+	 * is part of a wiring, so one that names a node and wires no edge is an
+	 * authored wiring - the chain's input taken straight to the block - and is
+	 * applied, written and reported as one.
+	 */
+	auto isEmpty() const -> bool { return m_edges.empty() && !m_output.isSet(); }
 	auto size() const -> int { return static_cast<int>(m_edges.size()); }
 
 	void clear();
