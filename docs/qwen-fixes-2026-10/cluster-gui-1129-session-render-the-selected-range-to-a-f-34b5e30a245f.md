@@ -43,7 +43,12 @@ render child command line:
 
 - `controlRenderCliArguments` - `render.render` (whole and range) and the render queue (`RenderQueue.cpp:416`);
 - `BounceInPlace::renderArguments` - bounce-in-place batch freeze (`BatchFreeze.cpp:331`) and `RenderQueueBounce.cpp:126`;
-- `BounceInPlace.cpp` `runCliRender` - the synchronous bounce.
+- `BounceInPlace.cpp` `runCliRender` - the synchronous bounce;
+- `ControlCommandsRenderStems.cpp` `runCliStemExport` (`render.stems`) and `MixerBusFreeze.cpp` `runChild` (bus freeze), found
+  in a later sweep of every `applicationFilePath()` launch in `src/` (`BounceInPlace`, `ControlCommandsProject`, `BatchFreeze`,
+  `ControlCommandsMasteringRun`, `ControlCommandsRenderStems`, `MixerBusFreeze`, `RenderQueue`, `RenderQueueBounce`).
+  Their argument lists are built in anonymous namespaces, so the new unit test does not reach them; they are the same
+  one-line `arguments += controlRenderChildConfigArgs();`, and were built and run through their existing tests (below).
 
 The mastering child already forwarded `-c` (unchanged). No control command added; no audio-thread code touched.
 If no config file is known the argument list is exactly what it was.
@@ -78,9 +83,16 @@ and fails on its assertions.
 - Windows/macOS: the `-c <path>` argument is a plain `QStringList` entry passed to `QProcess`; not built there.
 - Race/realtime reasoning: the helper reads a QString member on the control thread, before the child is started; nothing on the audio thread.
 
+- Sibling commit build/run: `cmake --build build --target zene RenderChildConfigTest MixerBusFreezeTest BounceInPlaceTest BatchFreezeTest ControlBounceRenderTest RenderQueueFreezeRefusalTest -j4` EXIT=0; `ctest -R "RenderChildConfig|MixerBusFreeze|BounceInPlace|BatchFreeze|ControlBounce|RenderQueue|RenderJobQueue|ControlRenderJob|ControlRenderSections|ControlRenderPresets"` EXIT=0, 12/12 passed; `ctest -R Stem` EXIT=0, 17 run, 15 passed, 2 skipped by their own logic (ControlStemCommands, StemQualityBench), 0 failed. Logs are in `delegate/01-deepseek/logs/` (`build-sib.log`, `test-sib.log`, `test-stem.log`) because `logs/` was read-only for the delegate.
+
 ## Self-check
 
-(answered after `submit_check.py`, below)
+- **Fails reverted, passes with the fix:** RED `ctest -R RenderChildConfigTest` EXIT=8 (3 QCOMPARE failures, `logs/test-red.log`) with the four original product files reversed by `git apply -R logs/fix.patch` (build EXIT=0, so it fails on behaviour, not on a missing symbol); GREEN after `git apply logs/fix.patch` EXIT=0 for RenderChildConfigTest (`logs/test-green.log`, `Passed`). The Stems/MixerBusFreeze one-liners came after the RED/GREEN run; they are not covered by that test (see Fix).
+- **Deterministic:** the test only builds command-line lists and compares them to a config path it loaded from a `QTemporaryDir`; no child process, sleeps, clocks or threads. The seam is `ConfigManager::loadConfigFile(path)` plus the pure argument builders.
+- **Cause and completeness:** cause is the child starting without the parent's config (reproduced: `repro2-usersample.log` peak 0, `repro3-usersample-fixed.log` peak 16382). Every `applicationFilePath()` child launch in `src/` was listed (Fix section): render.render/render.sections (via render.render) and the render queue through `controlRenderCliArguments`, bounce-in-place/batch freeze/queue-bounce through `renderArguments` and `runCliRender`, render.stems, bus freeze; the mastering child already forwarded `-c` (`ControlCommandsMasteringRun.cpp:226`). Not changed: `ControlCommandsProjectMmpzGit.cpp:144` only exports the binary path to an external git tool (see Other findings).
+- **No collateral damage:** project files and their loading are untouched. The only change is one extra `-c <config>` pair on the child command line, which `main.cpp:1275-1284` already accepts, and with no config file known the list is unchanged. Parent started with the default config now passes the default path, which the child would have read anyway. No limit or check added.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
+- **Sibling commands** in the files changed (render.convert, render.queue_add, render.queue_bounce, render.queue_cancel, render.queue_clear, render.queue_list, render.queue_report, render.realtime, render.render, render.sections, render.stems): render.render fixed; render.sections invokes render.render per section (`ControlCommandsRenderSections.cpp:12-18`) so it is fixed with it; render.queue_add and render.queue_bounce start `RenderQueue.cpp:416` / `RenderQueueBounce.cpp:126`, which use `controlRenderCliArguments` and `BounceInPlace::renderArguments`, both fixed; render.stems fixed (`runCliStemExport`); render.convert converts audio FILES to another format (`ProjectToolsTest.cpp:150`: tone.wav to flac), carries no session and so no `usersample:` source; render.queue_cancel/clear/list/report act on queue state; render.realtime is not among the `applicationFilePath()` launches in `src/` listed above, so it starts no render child (I did not read its source beyond that search).
 
 ## Other findings
 
