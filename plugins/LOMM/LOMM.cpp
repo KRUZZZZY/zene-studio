@@ -114,14 +114,10 @@ void LOMMEffect::changeSampleRate()
 
 void LOMMEffect::publishMeters()
 {
-	for (int j = 0; j < 3; ++j)
-	{
-		for (int i = 0; i < 2; ++i)
-		{
-			m_publishedIn[j][i].store(m_displayIn[j][i], std::memory_order_relaxed);
-			m_publishedOut[j][i].store(m_displayOut[j][i], std::memory_order_relaxed);
-		}
-	}
+	LommMeterLevels& slot = m_meters.writeSlot();
+	slot.in = m_displayIn;
+	slot.out = m_displayOut;
+	m_meters.publish();
 }
 
 
