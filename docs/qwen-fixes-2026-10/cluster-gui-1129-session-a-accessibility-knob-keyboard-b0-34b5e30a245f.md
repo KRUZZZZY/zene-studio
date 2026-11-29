@@ -166,6 +166,10 @@ Screenshots of the harness run (all from the fixed binary, `probe-4-harness.log`
   (Qt 4), `QWidget::setGeometry/minimumSizeHint` (Qt 4); no Qt-6-only call, no `windows.h` macro name, no
   `std::filesystem` outside `_WIN32`. Hosted CI also builds Qt 5: the added code uses nothing `ShellFloating.cpp`
   did not already use (`QScreen`, `QGuiApplication::screens()` at `:304`).
+- **The ALREADY-FIXED / FALSE-POSITIVE item does not apply**: the verdict is FIXED and product code changed. The
+  file:line evidence that decides *where* the defect is (the shell's `detachPanel`, not `SubWindow::detach`) is the
+  table in "Verdict", and it is backed by the measured floating rectangles in the two probe logs.
+- **The completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $PWD gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f > LOG/submit-1.log 2>&1` reports `RESULT: PASS - submit` (unpiped EXIT 0: commits on the branch, working tree clean, the report, tests added, gates). The proof manifest is `LOG/proof.json` (`unit`, `worktree`, `commit`, `claim`, and the regression-test, screenshot, log and code-reference artifacts with their sha256), written after the last commit.
 
 ## Other findings
 
