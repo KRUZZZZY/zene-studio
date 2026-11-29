@@ -61,6 +61,7 @@ separate runs produced a byte-identical evidence PNG (`9b2eb1d0…caf`), which i
 | GREEN: the new slot | `cd build/tests && ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/04-green-test.log 2>&1` | 0 | `04-green-test.log`: `PASS`, `Totals: 3 passed, 0 failed` |
 | GREEN: the notice slots gui-1115/1030/1105 still hold | `cd build/tests && ./GrooveMenuTest aReportFromTheOpenHelpMenuSurvivesTheMenuClosing aMessageOverAMaximizedWindowIsOnScreen aMenuBarCommandsAnswerIsShownOverTheMainWindow > logs/05-green-existing-slots.log 2>&1` | 0 | `05-green-existing-slots.log`: `Totals: 5 passed, 0 failed` |
 | GREEN: the family | `cd build/tests && ctest -R '^GrooveMenuTest$' --output-on-failure > logs/06-green-ctest-family.log 2>&1` | 0 | `06-green-ctest-family.log`: `100% tests passed out of 1` |
+| collateral surfaces (focus, accessible names) | `CCACHE_DISABLE=1 cmake --build build --target AccessibilityWalkTest AccessibilityHelperTest PanelShortcutsTest -j4 > logs/17-build-collateral.log 2>&1` then `cd build/tests && ctest -R '^(AccessibilityWalkTest|AccessibilityHelperTest|PanelShortcutsTest)$' --output-on-failure > logs/18-collateral-tests.log 2>&1` | 0 and 0 | `18-collateral-tests.log`: `100% tests passed out of 3` (AccessibilityHelperTest, AccessibilityWalkTest, PanelShortcutsTest) |
 | evidence capture | `ZENE_EVIDENCE_PNG=logs/a11y-report-after-notice.png ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/07-green-test-with-shot.log 2>&1` | 0 | `07-green-test-with-shot.log`; PNG 26,777 bytes, sha256 `9b2eb1d007770c7ef8d197172ec0200f3983c06b59f8c6d0536a569261765caf` |
 | GUI harness (real binary, control socket) | `QT_QPA_PLATFORM=offscreen python3 tests/control-shell.py build/zene logs/harness-shots > logs/08-gui-harness.log 2>&1` | 0 | `08-gui-harness.log`: `PASS: shell control-surface driver (every check held)` |
 | 4b: the product patch | `git diff -- src/gui/AccessibilityReportWindow.cpp include/AccessibilityReportWindow.h src/gui/CMakeLists.txt src/gui/WorkspaceMenus.cpp > logs/fix.patch` (`git add -N` for the two new files first) | 0 | `fix.patch` (236 lines) |
@@ -117,7 +118,9 @@ GUI harness (`tests/control-shell.py`) was run as required and wrote its own thr
 - **No collateral damage: old projects and saved data still load as before, and any limit added does not hit other
   callers.** No project, song, config or undo data is read or written by this change; the report window holds only the
   reply of a read-only command. No limit or check was added. The other commands' notices are untouched (proved by the
-  three gui-1115/1030/1105 slots and the whole family, logs 05, 06, 13).
+  three gui-1115/1030/1105 slots and the whole family, logs 05, 06, 13), and the surfaces a new focusable window
+  could disturb still hold: AccessibilityWalkTest (no unnamed focusable widget), AccessibilityHelperTest and
+  PanelShortcutsTest pass together, 3/3 (log 18).
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, with the RED/GREEN pair above.
 - **Realtime and undo.** No audio-thread code, no allocation or lock on the audio path (nothing in `src/core/` or any
   process/render file changed), no undo step (the command is `NotMutating` and stays so), no control command, so the
