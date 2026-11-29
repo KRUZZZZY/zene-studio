@@ -41,8 +41,10 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QHelpEvent>
+#include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QPainter>
 #include <QProcess>
 #include <QStringList>
 #include <QPixmap>
@@ -51,6 +53,7 @@
 #include <QWheelEvent>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QWindow>
 
 #include <memory>
 
@@ -921,6 +924,83 @@ private slots:
 
 		textFloat.setSource(&replacement);
 		QCOMPARE(textFloat.source(), &replacement);
+	}
+
+	//! A fader's value readout must sit above the window the fader is in: the float is one shared widget parented
+	//! to the main window, so a fader in a popped-out Mixer window must retarget it or the readout hides behind it.
+	void simpleTextFloatShowsAboveTheWindowOfItsSource()
+	{
+		QWidget mainWindow;
+		mainWindow.show();
+		QWidget popOut;  // a separate top-level window, as a popped-out Mixer is
+		popOut.show();
+		QVERIFY(mainWindow.windowHandle() != nullptr);
+		QVERIFY(popOut.windowHandle() != nullptr);
+
+		SimpleTextFloat textFloat;
+		textFloat.setParent(&mainWindow, Qt::ToolTip);
+		auto* sourceInPopOut = new QWidget(&popOut);
+		textFloat.setSource(sourceInPopOut);
+		textFloat.show();
+		QVERIFY(textFloat.windowHandle() != nullptr);
+		QCOMPARE(textFloat.windowHandle()->transientParent(), popOut.windowHandle());
+
+		// Moving to a source in the other window follows it back.
+		auto* sourceInMain = new QWidget(&mainWindow);
+		textFloat.hide();
+		textFloat.setSource(sourceInMain);
+		textFloat.show();
+		QCOMPARE(textFloat.windowHandle()->transientParent(), mainWindow.windowHandle());
+	}
+
+	//! Dragging a real fader in a popped-out window reads its value out, changing with the drag, in the float that
+	//! stacks above that window. With ZENE_TEXTFLOAT_SHOT_DIR set, the window with its readout is written there.
+	void aFaderDragReadsOutAboveItsOwnWindow()
+	{
+		FloatModel level(0.5f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Level"));
+		QWidget popOut;
+		popOut.resize(260, 260);
+		auto* fader = new Fader(&level, QStringLiteral("Volume"), &popOut);
+		fader->move(40, 20);
+		popOut.show();
+
+		QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 90));
+		SimpleTextFloat* readout = visibleTextFloat();
+		QVERIFY(readout != nullptr);
+		QCOMPARE(readout->windowHandle()->transientParent(), popOut.windowHandle());
+		const QString atFirst = readoutText(readout);
+
+		QTest::mouseMove(fader, QPoint(10, 30));
+		QVERIFY(readoutText(readout) != atFirst);
+		writeShot(popOut, readout);
+
+		QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 30));
+		QVERIFY(!readout->isVisible());
+	}
+
+private:
+	static SimpleTextFloat* visibleTextFloat()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
+	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
+
+	//! The window as the user sees it: the window's own pixels with the readout drawn where it sits on screen.
+	static void writeShot(QWidget& window, SimpleTextFloat* readout)
+	{
+		const QString dir = qEnvironmentVariable("ZENE_TEXTFLOAT_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		QPixmap shot = window.grab();
+		QPainter painter(&shot);
+		painter.drawPixmap(readout->pos() - window.mapToGlobal(QPoint(0, 0)), readout->grab());
+		painter.end();
+		QVERIFY(shot.save(dir + QStringLiteral("/fader-drag-readout.png"), "PNG"));
 	}
 };
 
