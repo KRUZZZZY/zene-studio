@@ -7,7 +7,7 @@ FIXED
 FIXED. The defect is real, and it is not in the file the finding names. A shell panel popped out of the bottom
 region opens at the docked panel's own place with a window taller than that dock band, so its lower controls sit
 below the screen until the header is dragged up. The cause is `Shell::detachPanel`
-(`src/gui/shell/ShellFloating.cpp:237`), which asked for `own->setGeometry(asked.isValid() ? asked : QRect(at,
+(`src/gui/shell/ShellFloating.cpp:238`), which asked for `own->setGeometry(asked.isValid() ? asked : QRect(at,
 floatSize(frame)))` with no fit to the screen at all (`ShellFloating.cpp:260` before this commit). A pop-out is now
 fitted to the screen with the repository's own `toolwindows::fitted` (the rule a tool window's remembered place
 already gets), and the size the panel's own layout needs is passed into that fit, so the window lies wholly on the
@@ -20,12 +20,12 @@ the bottom region, so its detach control never reaches `SubWindow`. The mixer's 
 | Claim | Where |
 | --- | --- |
 | The Mixer's home is the bottom region | `src/gui/shell/ShellLayout.cpp:78` `{"mixer", tr("Mixer"), ShellRegion::Bottom, "Alt+M"}` |
-| The panel's Pop out / Dock button dispatches `window.detach` | `src/gui/shell/ShellFloating.cpp:433` `connect(button, ... dispatchFloat(id, !isDetached(id)))` |
-| View > Float or Dock Panel does the same | `src/gui/shell/ShellFloating.cpp:211-217` (`m_floatAction`) |
+| The panel's Pop out / Dock button dispatches `window.detach` | `src/gui/shell/ShellFloating.cpp:437` `connect(button, ... dispatchFloat(id, !isDetached(id)))` |
+| View > Float or Dock Panel does the same | `src/gui/shell/ShellFloating.cpp:207-213` (`m_floatAction`) |
 | `window.detach {panel}` goes to `detachPanel` | `src/gui/ControlCommandsLayouts.cpp:222` (`detachTo`) |
 | A tear-off drop goes to `detachPanel` through the same function | `src/gui/shell/ShellTearOff.cpp:337-340` (`setNextFloatGeometry` + `dispatchFloat`) |
-| A saved layout's floating panel goes to `detachPanel` | `src/gui/shell/ShellFloating.cpp:428` (`floatOne`) |
-| The pop-out opened exactly at the docked place, at `floatSize` (480x320 at the smallest, 1200x800 at the largest) | `src/gui/shell/ShellFloating.cpp:193-196` and `:260` at base |
+| A saved layout's floating panel goes to `detachPanel` | `src/gui/shell/ShellFloating.cpp:412-427` (`floatOne`) |
+| The pop-out opened exactly at the docked place, at `floatSize` (480x320 at the smallest, 1200x800 at the largest) | `src/gui/shell/ShellFloating.cpp:194-196`, and the unfitted line it replaced (`:260` at base, `:273` now) |
 | The bottom band is 300 px, the Mixer's own window needs 446 px | `include/DesignTokens.h:127` `bottomHeight = 300`; measured: `probe-1` below and `docs/qwen-fixes-2026-10/cluster-gui-1114-tab-mixer-mute-master.md:41` (474 px for the whole bottom host) |
 
 `SubWindow::detach` is unchanged: the finding's cited line is a different window model, and changing it is not
@@ -35,7 +35,7 @@ part of this defect.
 
 I drove the shipping binary over the control socket (`probe_detach_mixer.py`, whole run below): Arrange view,
 `window.toggle {editor: "mixer"}` ("show the Mixer in the lower panel"), `window.detach {panel: "mixer"}`, then read
-the floating window's rectangle from a saved layout (`Shell::snapshot()`'s `floating`, `ShellFloating.cpp:365`).
+the floating window's rectangle from a saved layout (`Shell::snapshot()`'s `floating`, `ShellFloating.cpp:378`).
 
 - Before the fix (`probe-1-detach-before.log`): `{"height":446,"panel":"mixer","width":1076,"x":244,"y":700}` - the
   window's bottom is at 1145 while the screen's is 799 and zene's own window ends at 1001. That is the sweep's
@@ -142,7 +142,7 @@ Screenshots of the harness run (all from the fixed binary, `probe-4-harness.log`
   `Shell::detachPanel` (the panel button, View > Float or Dock Panel, `window.detach`, a tear-off drop, a restored
   layout); all five now get the fitted geometry, and the two that pass their own rectangle (`m_nextFloatGeometry`)
   are fitted from that rectangle. The rest of the floating machinery is already consistent or deliberately
-  different: `moveFloatingToScreen` (`ShellFloating.cpp:307-315`) and the layout restore (`:406-408`) use
+  different: `moveFloatingToScreen` (`ShellFloating.cpp:315-325`) and the layout restore (`floatOne`, `:421`) use
   `fitInto`/`clampToVisibleArea`, which only guarantees a 48 px grabbable sliver - after this change `floatOne`
   passes its place through the full fit as well, so a restored floating panel can no longer hang off the screen
   either. `MainWindow::clampToVisibleArea` and `toolwindows::fitted` were not modified.
@@ -159,7 +159,7 @@ Screenshots of the harness run (all from the fixed binary, `probe-4-harness.log`
   lock, or logs.
 - **The GUI test drives the visible control.** `aBottomRegionPopOutOpensFullyOnScreen` uses `QTest::mouseClick` on
   the panel's own `panelFloat` button through `World::click`, which reads the button the interface built
-  (`panelFloat`, `ShellFloating.cpp:432`), and then checks the resulting window geometry and the button turning into
+  (`panelFloat`, `ShellFloating.cpp:430-437`), and then checks the resulting window geometry and the button turning into
   "Dock" (`verifyFloating`). The real path is also driven end to end through the control socket (`window.detach`,
   harness run above), which is the agent path for the same entry point.
 - **Qt 5.15 / MSVC / macOS portability.** `QScreen::availableGeometry()` (Qt 5.0+), `QSize::expandedTo/boundedTo`
