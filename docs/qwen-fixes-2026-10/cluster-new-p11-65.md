@@ -101,7 +101,41 @@ Delegation:
 
 ## Self-check
 
-See the section appended after `submit_check.py`.
+Answers to `submit_check.py` (log 22-submit-check.log).
+
+- **Gates.** The first `submit_check` run reported FAIL on `fork-sources` and `all-sources-reproduce`. Committing the new test file meant `tests/all-sources.txt` no longer matched its own recipe: it lacked `tests/src/core/StemModelDownloadTaskTest.cpp`.
+  - I added that one path at its sorted position.
+  - `bash tests/all-sources-reproduce.sh` then gave EXIT 0, "REPRODUCES: the entry list in all-sources.txt is the recipe's own output." (23-all-sources-reproduce.log).
+  - The re-run of the gates is in 24-feature-check.log, and the final `submit_check` run is in 25-submit-check.log.
+- **The test fails with the fix reverted and passes with it.**
+  - `git apply -R logs/fix.patch`, then rebuild, then `ctest -R StemModelDownloadTaskTest` gave EXIT 8 (13-test-revert.log: "Totals: 4 passed, 3 failed").
+  - `git apply logs/fix.patch`, then rebuild, then the same ctest gave EXIT 0 (16-test-reapply.log).
+- **Determinism.** The test has no sleeps and no wall-clock assertions.
+  - The seam is the local HTTPS server's request handler, which runs on the test's main thread, together with the `m_commandAnswered` flag the test sets around `invoke()`.
+  - With the fix, no request can be served before the command answers. That makes the "row is still active and `control.ping` answers" checks deterministic: nothing can finish before the main loop turns, because the server and TaskCenter's finish both need it.
+  - Without the fix, the handler sees the flag still false and answers at once, so the run fails instead of hanging.
+  - Completion is awaited with `QTRY_*` ceilings on the app.tasks row. These are a bound, not a timing check.
+  - The payload is injected: "abc", with the FIPS 180-2 SHA-256 vector and size 3.
+  - Three repeat GREEN runs all gave EXIT 0 (05b-repeat-1..3.log).
+- **At the cause and complete.**
+  - The blocking call was `StemModelStore::download` inside `control::stemModelDownload`, and that is where the change is. `stemModelDownloadCommand` is its only caller (`src/core/ControlCommandsStemModel.cpp`).
+  - The task id flows into `app.tasks` and `app.task_cancel` (`taskAreaId` and `taskCancel` in `src/core/ControlCommandsRenderQueue.cpp`), and both were updated.
+  - Its sibling `stem.model_get_state` performs no transfer (a hash is a local read). It is unchanged.
+  - `stem.job_start`'s first-use fetch (`StemModelStore::fetchDefaultModelIfMissing`) already ran on the job worker. It is unchanged.
+  - The row in the reversibility table, the command description, the result schema and `docs/KNOWN-LIMITATIONS.md` now state the new behaviour.
+- **No collateral damage.**
+  - No project or save format is touched: this is a model-store artefact path only.
+  - Refusals (HTTPS, unpinned, offline) and the verified-in-place success still answer synchronously, with the same messages. The test cases `aFileAlreadyInPlaceStillAnswersSynchronously` and `anOfflineCallIsStillRefusedSynchronously` cover this, as do the unchanged python proofs that drive those paths.
+  - No limit was added. The pool runs two transfers at once; further calls are queued, not refused.
+  - No command id was added or removed, and `ControlCommandsSnapshot` passed (21-canaries.log).
+  - Nothing runs on the audio thread.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED. The evidence that the bug was real is in "Decision" above: `src/core/ControlStemModel.cpp:148` before the fix, and `src/core/ControlRegistry.cpp:219-230`.
+- **Sibling commands in the changed command files.**
+  - `app.tasks` and `app.task_cancel` were changed on purpose: they now list and cancel `model-download-<id>`. The existing prefixes are untouched: `render-`, `library-scan`, `stem-`, `plugin-scan-`, `peak-` and `stem-prepare-`. `model-download-` cannot collide with the `stem-` prefix test.
+  - These are unaffected because they neither read TaskCenter rows nor start downloads: `app.about`, `app.ask`, `app.help`, `app.online_help`, `app.tour`, `app.tours`, `app.update_check_get`, `app.update_check_run`, `app.update_check_set`, `app.version`, `app.whats_new`, `mastering.get_state` and `mastering.list_candidates`.
+  - The edit in `ControlCommandsRenderQueue.cpp` is limited to `taskAreaId`, `taskCancel` and the two description strings.
+- **Skips.** The new test has no `QSKIP` or `QEXPECT_FAIL`. If `openssl` is missing it fails with `QVERIFY2`, not a skip.
+- **Complexity and file length.** feature_check reports "complexity: no new item in your files" and "file-length: no new item in your files". The test file is about 383 lines, and `ControlStemModel.cpp` is 316.
 
 ## Other findings
 
