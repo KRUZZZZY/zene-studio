@@ -107,6 +107,8 @@ pub struct FProject {
     pub prefs: super::prefs::FPrefs,
     /// W7: take lanes, warp maps, sample bakes, punch and record options, freeze, video (`w7.rs`).
     pub w7: super::w7::FW7,
+    /// W11 (wave 3): options, organisation, the release, meter reference, hardware I/O, surround (`w11.rs`).
+    pub w11: super::w11::FW11,
     next: u64,
     next_ch: u64,
 }
@@ -260,6 +262,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::w11::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::prefs::read(self, cmd, args) {
             return Some(r);
         }
@@ -295,11 +300,13 @@ impl FProject {
                 if args["limit"].as_i64().is_some_and(|l| !(1..=10_000).contains(&l)) {
                     return Some(Err(("invalid_args", format!("limit: {} is above the maximum 10000", args["limit"]))));
                 }
+                // Every clip, a 'track''s, or those whose name holds 'name' (any case), as the engine (W11).
                 let t = args["track"].as_str().unwrap_or("");
-                if !self.tracks.iter().any(|x| x.id == t) {
+                if !t.is_empty() && !self.tracks.iter().any(|x| x.id == t) {
                     return Some(Err(not_found("track", t)));
                 }
-                let clips: Vec<Value> = self.clips.iter().filter(|c| c.track == t).map(FProject::clip_json).collect();
+                let name = args["name"].as_str().unwrap_or("").to_lowercase();
+                let clips: Vec<Value> = self.clips.iter().filter(|c| (t.is_empty() || c.track == t) && c.name.to_lowercase().contains(&name)).map(FProject::clip_json).collect();
                 json!({"count": clips.len(), "clips": clips})
             }
             "note.list" => {
@@ -333,6 +340,13 @@ impl FProject {
         if let Some(r) = super::projects_edit::edit(self, cmd, a) {
             let r = r?;
             self.modified = true;
+            return Ok(Some(r));
+        }
+        if let Some(r) = super::w11::edit(self, cmd, a) {
+            let r = r?;
+            if is_edit(cmd) && !super::w11::PREFERENCES.contains(&cmd) {
+                self.modified = true;
+            }
             return Ok(Some(r));
         }
         // W6: preferences are one undo step each but leave `modified` alone, as the engine.
@@ -584,4 +598,5 @@ impl FNote {
 pub fn is_edit(cmd: &str) -> bool {
     !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
         && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
+        && !super::w11::NOT_JOURNALLED.contains(&cmd)
 }

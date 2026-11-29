@@ -118,7 +118,7 @@ pub fn violations(rt: &Runtime<App>, stage: &str) -> Vec<String> {
 #[test]
 fn every_action_lives_in_a_menu_with_its_shortcut_shown_and_in_the_palette() {
     let mut rt = demo((1366.0, 768.0), 1.0);
-    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::Record, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
+    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::Record, MenuId::Tools, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
     let mut seen = std::collections::BTreeSet::new();
     for m in menus {
         rt.update(move |s, _| s.run(Command::OpenMenu(m)));

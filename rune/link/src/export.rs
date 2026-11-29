@@ -48,6 +48,9 @@ pub struct RenderRequest {
     pub range: Option<(i64, i64)>,
     /// The duration the file should have, and how it was worked out (shown with the result).
     pub expected: Option<(f64, String)>,
+    /// `render.render`'s `channels` (W11): `surround` writes one WAV channel per speaker of a surround
+    /// master; `None` leaves the engine's default (stereo, a surround master folded down).
+    pub channels: Option<String>,
 }
 
 impl RenderRequest {
@@ -56,6 +59,9 @@ impl RenderRequest {
         if let Some((s, e)) = self.range {
             a["start_ticks"] = json!(s);
             a["end_ticks"] = json!(e);
+        }
+        if let Some(c) = &self.channels {
+            a["channels"] = json!(c);
         }
         a
     }
@@ -506,7 +512,7 @@ mod tests {
         let bytes = wav::pcm_bytes(&pcm, 2, 8000, 16);
         std::fs::write(&out, &bytes).unwrap();
         let sha = media::sha256_file(&out).unwrap();
-        let req = RenderRequest { out: out.clone(), format: "wav".into(), range: Some((0, 96)), expected: Some((1.0, "test".into())) };
+        let req = RenderRequest { out: out.clone(), format: "wav".into(), range: Some((0, 96)), expected: Some((1.0, "test".into())), channels: None };
         let reply = json!({"path": out.display().to_string(), "frames": 8000, "bytes": bytes.len(), "sha256": sha, "sample_rate": 8000, "bit_depth": "16"});
         let begun = SystemTime::now() - Duration::from_secs(1);
         match inspect(&reply, &req, begun) {

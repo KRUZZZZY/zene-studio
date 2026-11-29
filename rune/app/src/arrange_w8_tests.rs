@@ -238,10 +238,10 @@ fn audition_zoom_and_smart_tools_the_navigator_transients_fit_and_range_bounce()
     r.settle();
     assert!(r.rt.state.project.tracks.iter().any(|t| t.name == "Bounce"), "{}", r.rt.state.status);
     assert!(r.track("A").mute);
-    // Render Range opens the render question on the range's bars.
+    // Render Range opens the render question on the range's exact span (W11: no rounding to bars).
     r.run(Command::Arr(ArrCmd::RangeOut(true)));
     let d = r.rt.state.export.dialog.as_ref().expect("the render question");
-    assert_eq!((d.from_bar.text.as_str(), d.to_bar.text.as_str()), ("1", "1"));
+    assert_eq!((d.range, d.span), (crate::export::RangeChoice::Span, Some((0, crate::export::engine_ticks(BAR)))));
     r.run(Command::Export(crate::export::ExportCmd::CloseDialog));
     // Transients: the engine's marks are read for the audio clips on screen once the mode is on.
     r.run(Command::Arr(ArrCmd::ToggleMode("show_transients")));

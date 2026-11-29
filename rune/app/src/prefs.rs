@@ -282,7 +282,9 @@ pub fn dock_tabs() -> Vec<DockTab> {
     use crate::tools_ui::Panel;
     vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Harmony),
         // Integration: W5's Project tab and W7's four.
-        DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture)]
+        DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture),
+        // W11's Tools tab.
+        DockTab::Tools]
 }
 
 fn density_name(d: Density) -> &'static str {

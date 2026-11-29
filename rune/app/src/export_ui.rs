@@ -71,7 +71,11 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
     let mut range = row().gap(6.0).role("radiogroup").label("What to render")
         .child(pick(t, "render-range-song".into(), "Whole song", d.range == RangeChoice::Song, ExportCmd::Range(RangeChoice::Song)))
         .child(pick(t, "render-range-loop".into(), "Loop region", d.range == RangeChoice::Loop, ExportCmd::Range(RangeChoice::Loop)))
-        .child(pick(t, "render-range-bars".into(), "Bars", d.range == RangeChoice::Bars, ExportCmd::Range(RangeChoice::Bars)));
+        .child(pick(t, "render-range-bars".into(), "Bars", d.range == RangeChoice::Bars, ExportCmd::Range(RangeChoice::Bars)))
+        .child(pick(t, "render-range-exact".into(), "Song, no extra bar", d.range == RangeChoice::SongExact, ExportCmd::Range(RangeChoice::SongExact)));
+    if let (RangeChoice::Span, Some((a, b))) = (d.range, d.span) {
+        range = range.child(pick(t, "render-range-span".into(), &format!("Exact span {a}-{b} ticks"), true, ExportCmd::Span(a, b)));
+    }
     if d.range == RangeChoice::Bars {
         range = range.child(field(t, "render-from", "From bar", &d.from_bar, Some(56.0), |d| &mut d.from_bar))
             .child(label("to", T_LABEL, t.text_dim))
@@ -92,17 +96,21 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         Some(st) => format!("{}. Sample rate and bit depth come from the engine's render preset; choosing one is an engine undo step and counts as a project change.", describe(st)),
         None => "Reading the engine's render settings...".into(),
     };
-    let mut body = col().w(620.0).padding(16.0).gap(10.0).radius(9.0).fill(t.panel).border(1.0, t.line)
+    let frame = col().w(620.0).padding(16.0).gap(10.0).radius(9.0).fill(t.panel).border(1.0, t.line)
         .shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Render / Export")
-        .modal(false, |s: &mut App| s.run(crate::command::Command::Export(ExportCmd::CloseDialog)))
+        .modal(false, |s: &mut App| s.run(crate::command::Command::Export(ExportCmd::CloseDialog)));
+    let mut body = col().w_full().gap(10.0)
         .child(row().center_y().gap(8.0).child(icon(&icons::FILE_MUSIC, 18.0).color(t.accent)).child(label("Render / Export", T_STRONG, t.text)))
         .child(text("The engine renders the project as it is now (saved or not), offline: nothing plays. The render runs in the background; editing and the transport go on.").font(T_SMALL).color(t.text_dim).w_full().wrap())
         .child(line(t, "Format", fmts))
         .child(text(if from_engine { "The formats this engine build can write." } else { "The engine's format list has not been read: these are the usual four; the engine refuses one it cannot write." }).font(T_SMALL).color(t.text_faint).w_full().wrap())
         .child(line(t, "Render", range))
         .child(text(range_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-expected"))
+        .child(line(t, "Channels", crate::export_ui2::channels(t, d)))
+        .child(text(crate::export_ui2::CHANNEL_WORDS).font(T_SMALL).color(t.text_faint).w_full().wrap())
         .child(line(t, "Preset", presets))
         .child(text(settings_words).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-settings"))
+        .child(text(crate::export_more::NOT_OFFERED).font(T_SMALL).color(t.text_faint).w_full().wrap().key("render-not-offered"))
         .child(line(t, "File", field(t, "render-path", "File to render to", &d.path, None, |d| &mut d.path)))
         .child(text("A full path. The extension follows the format (added when there is none).").font(T_SMALL).color(t.text_faint).w_full().wrap());
     let mut buttons = row().gap(8.0).justify_end().w_full().child(choice(t, "render-close", "Cancel", ExportCmd::CloseDialog, false));
@@ -117,9 +125,10 @@ pub fn dialog(s: &App, t: &Theme, d: &ExportDialog) -> El {
         body = body.child(text(p.clone()).font(T_BODY).color(t.mute).w_full().wrap().key("render-problem"));
     }
     // Centred in the window; in a short window (or at a large interface size) the question gives way
-    // and scrolls inside rather than spilling past the bottom (integration, wave 2).
+    // and its options scroll inside rather than spilling past the bottom (integration, wave 2). The
+    // answer buttons are a footer outside the scrolling part, so they are on screen at every size (W11).
     col().key("render-dialog").pin(Some(0.0), Some(16.0), Some(0.0), Some(16.0)).justify_center().center_y()
-        .child(body.child(buttons).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(frame.child(body.key("render-options").shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })).child(buttons).shrink().min_h(0.0))
 }
 
 /// The render card: the running render or the last outcome. `None` when there is nothing to show.

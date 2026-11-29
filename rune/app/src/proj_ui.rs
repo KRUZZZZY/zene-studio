@@ -126,6 +126,10 @@ fn confirm(t: &Theme, q: &Confirm) -> El {
 
 /// The reads the shown view needs (none while the panel is hidden).
 pub fn wants(s: &App) -> Vec<(String, Value)> {
+    // W11: the Tools panel reads through the same link (one dock tab is shown at a time).
+    if s.show_dock && s.dock_tab == DockTab::Tools && s.engine.proj().is_some() {
+        return crate::ptools::wants(s);
+    }
     if !s.show_dock || s.dock_tab != DockTab::Project || s.engine.proj().is_none() {
         return Vec::new();
     }

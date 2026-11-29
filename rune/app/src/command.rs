@@ -199,6 +199,8 @@ pub enum Command {
     Prefs(crate::prefs_cmd::PrefsCmd),
     /// Recording, takes, the sample editor and audio tools (W7, `w7_ui.rs`).
     W7(crate::w7_ui::WCmd),
+    /// Project tools, mastering, metering, hardware I/O and surround (W11, `ptools.rs`).
+    Pt(crate::ptools::PtCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -556,6 +558,35 @@ pub static ACTIONS: &[Action] = &[
     act("help.privacy", "Crash Reports and Privacy...", M::Help, None, "The crash reporter (on or off, waiting reports), what telemetry would send, safe start", C::Prefs(PrefsCmd::Open(Page::Privacy))),
     act("help.updates", "Check for Updates...", M::Help, None, "Whether Zene may check for a newer version, pre-releases, check now, the download page", C::Prefs(PrefsCmd::Open(Page::Updates))),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
+    // ---- W11: the Tools menu (the Qt app's Project tools menu, ShellCommandMenus::populateProject) ----
+    act("tools.panel", "Project Tools", M::Tools, ctrl_shift('j'), "Show the Tools panel in the dock: the project lists, options, loudness and mastering, masking report, hardware and surround", C::Pt(crate::ptools::PtCmd::Show(None))),
+    div(act("tools.list_revisions", "Revisions...", M::Tools, None, "The saved file's revisions (journal and git): restore one, compare one with now", C::Pt(crate::ptools::PtCmd::List("revisions")))),
+    act("tools.list_clips", "Clip List...", M::Tools, None, "Every clip of the arrangement, found by name: select or delete one", C::Pt(crate::ptools::PtCmd::List("clips"))),
+    act("tools.list_sections", "Sections...", M::Tools, None, "The song's sections: select, edit, remove, add", C::Pt(crate::ptools::PtCmd::List("sections"))),
+    act("tools.list_files", "Project Files...", M::Tools, None, "The files the project uses, the missing ones relinked; collect media", C::Pt(crate::ptools::PtCmd::List("files"))),
+    act("tools.list_plugins", "Plug-ins in Project...", M::Tools, None, "Every device in the project with its hosting: bypass, open its editor, restart its host, remove", C::Pt(crate::ptools::PtCmd::List("plugins"))),
+    act("tools.list_manager", "Plug-in Manager...", M::Tools, None, "Every device this build can load: favourites, hidden, folders; rescan and the folders scanned", C::Pt(crate::ptools::PtCmd::List("manager"))),
+    act("tools.list_modules", "Plug-in Modules...", M::Tools, None, "The plug-in modules the scan cache remembers: quarantine one, release it", C::Pt(crate::ptools::PtCmd::List("modules"))),
+    act("tools.list_groups", "Groups...", M::Tools, None, "VCA groups: rename, remove, edit set, phase lock, new", C::Pt(crate::ptools::PtCmd::List("groups"))),
+    act("tools.list_grooves", "Grooves...", M::Tools, None, "The groove pool: rename, remove, new", C::Pt(crate::ptools::PtCmd::List("grooves"))),
+    act("tools.list_release", "Mastering Release...", M::Tools, None, "The mastering release: the songs in order with their processing, fades and gap", C::Pt(crate::ptools::PtCmd::List("release"))),
+    act("tools.list_report", "Mastering Report...", M::Tools, None, "The last auto-mastering run's candidates, measured", C::Pt(crate::ptools::PtCmd::List("report"))),
+    act("tools.list_safestart", "Safe Start...", M::Tools, None, "What safe start skipped after a crash; acknowledge, skip or load plug-ins next start, clear", C::Pt(crate::ptools::PtCmd::List("safestart"))),
+    act("tools.list_locked_tracks", "Locked Tracks...", M::Tools, None, "The tracks locked against editing: unlock one", C::Pt(crate::ptools::PtCmd::List("locked_tracks"))),
+    act("tools.list_locked_clips", "Locked Clips...", M::Tools, None, "The clips locked against editing: unlock one", C::Pt(crate::ptools::PtCmd::List("locked_clips"))),
+    act("tools.list_queue", "Render Queue...", M::Tools, None, "The render queue's jobs with their reports: cancel, report, queue a render, convert files", C::Pt(crate::ptools::PtCmd::List("queue"))),
+    act("tools.list_tasks", "Background Tasks...", M::Tools, None, "Every background task (renders, scans, stems, mastering): cancel one", C::Pt(crate::ptools::PtCmd::List("tasks"))),
+    act("tools.list_subprojects", "Subprojects...", M::Tools, None, "This project's subprojects: render one again, open its file, add one", C::Pt(crate::ptools::PtCmd::List("subprojects"))),
+    act("tools.list_alternatives", "Alternatives...", M::Tools, None, "The project's alternatives: switch to one, remove one, keep the session as one", C::Pt(crate::ptools::PtCmd::List("alternatives"))),
+    act("tools.list_snapshots", "Mixer Snapshots...", M::Tools, None, "The mixer snapshots: recall all or faders only, remove, store", C::Pt(crate::ptools::PtCmd::List("snapshots"))),
+    act("tools.list_crash", "Crash Reports...", M::Tools, None, "The crash reporter's reports: keep or discard a waiting one; sending is refused (this build has no upload)", C::Pt(crate::ptools::PtCmd::List("crash"))),
+    act("tools.list_livecode", "Live Code Schedule...", M::Tools, None, "The scripts the live-code clock evaluates on each bar or beat: unschedule one, schedule a script", C::Pt(crate::ptools::PtCmd::List("livecode"))),
+    div(act("tools.view_options", "Project Options...", M::Tools, None, "Low-latency monitoring, pan law, automation switches, chase notes, preferred format, control room; the menu's forms", C::Pt(crate::ptools::PtCmd::Show(Some(crate::ptools::PtView::Options))))),
+    act("tools.view_loudness", "Loudness and Mastering...", M::Tools, None, "The master's loudness drawn, the reference level, measure a file; auto-master with its candidates", C::Pt(crate::ptools::PtCmd::Show(Some(crate::ptools::PtView::Loudness)))),
+    act("tools.view_masking", "Masking Report...", M::Tools, None, "Which frequency ranges the ticked channels fight over, and a proposed cut to apply", C::Pt(crate::ptools::PtCmd::Show(Some(crate::ptools::PtView::Masking)))),
+    act("tools.view_hardware", "Hardware I/O and Surround...", M::Tools, None, "A channel's hardware output and insert, its speaker format, the surround panner and the downmix", C::Pt(crate::ptools::PtCmd::Show(Some(crate::ptools::PtView::Hardware)))),
+    div(act("tools.order_mixer", "Order the Mixer by Tracks", M::Tools, None, "Put the mixer channels in the order of the tracks that use them (one undo step)", C::Pt(crate::ptools::PtCmd::Entry(12)))),
+    act("tools.range_bounce_queued", "Bounce the Range to a New Track (Queued)", M::Tools, None, "Render the selected range in the background onto a new track (a render queue job)", C::Pt(crate::ptools::PtCmd::Entry(11))),
 ];
 
 /// Why the loop controls do nothing on an engine that cannot report its loop.
@@ -582,6 +613,7 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Range => "Range",
         M::Launcher => "Launcher",
         M::Record => "Record",
+        M::Tools => "Tools",
     }
 }
 
@@ -630,6 +662,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "navigate" => MenuId::Navigate,
             "range" => MenuId::Range,
             "record" => MenuId::Record,
+            "tools" => MenuId::Tools,
             m => return Err(format!("menu.open: no menu '{m}'")),
         }),
         "exit.save" => C::ExitSave,
@@ -688,6 +721,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
+        id if id.starts_with("pt.") => C::Pt(crate::ptools::parse(id, rest)?),
         id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
@@ -1189,6 +1223,7 @@ impl App {
             C::Arr(c) => self.run_arrange(c),
             C::Tools(c) => self.run_tool(c),
             C::Proj(c) => self.run_proj(c),
+            C::Pt(c) => self.run_ptools(c),
             C::SaveAsV2 => self.run_file(command),
             C::Prefs(c) => self.run_prefs(c),
             C::W7(c) => self.run_w7(c),

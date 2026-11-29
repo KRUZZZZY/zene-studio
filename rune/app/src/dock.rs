@@ -30,6 +30,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Arrange => Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel),
             DockTab::W4(p) => Command::Tools(crate::tools_ui::TCmd::Show(p)),
             DockTab::Project => Command::Proj(crate::proj::ProjCmd::Show(None)),
+            DockTab::Tools => Command::Pt(crate::ptools::PtCmd::Show(None)),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -44,6 +45,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Arrange => label(crate::arrange_view::side_text(s), T_SMALL, t.text_dim).key("arrange-side"),
         DockTab::W4(p) => label(crate::tools_panels::side_text(s, p), T_SMALL, t.text_dim).key("w4-side"),
         DockTab::Project => label(crate::proj_ui::side_text(s), T_SMALL, t.text_dim).key("proj-side"),
+        DockTab::Tools => label(crate::ptools_ui::side_text(s), T_SMALL, t.text_dim).key("tools-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -69,7 +71,8 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(tab("History", &icons::UNDO_2, DockTab::History, "tab-history"))
             .child(tab("Workflows", &icons::REPEAT, DockTab::Workflows, "tab-workflows"))
             .child(tab("CPU", &icons::INFO, DockTab::Cpu, "tab-cpu"))
-            .child(tab("Project", &icons::FOLDER, DockTab::Project, "tab-project"));
+            .child(tab("Project", &icons::FOLDER, DockTab::Project, "tab-project"))
+            .child(tab("Tools", &icons::SLIDERS_HORIZONTAL, DockTab::Tools, "tab-tools"));
     }
     // Thirteen tabs with an engine do not fit a narrow dock: the tab strip scrolls sideways (a focused
     // tab is scrolled into view; Left/Right reach every tab), the hide button stays in place.
@@ -92,6 +95,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Arrange => crate::arrange_view::view(s, t),
         DockTab::W4(p) => crate::tools_panels::panel_view(s, t, p),
         DockTab::Project => crate::proj_ui::view(s, t),
+        DockTab::Tools => crate::ptools_ui::view(s, t),
     };
     // At most DOCK_H tall; in a short window (or at a large interface size) it gives way so the shell
     // fits, down to DOCK_MIN, and its panel scrolls inside it rather than spilling out.

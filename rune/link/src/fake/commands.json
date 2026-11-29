@@ -13916,8 +13916,2271 @@
 "result_schema": {
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Every record the scan cache remembers, sorted by path: the file's fingerprint (path, size, mtime), its status (has-descriptor / not-a-plugin / load-failed) and, for a plugin, the descriptor metadata the scan resolved. Read-only; this is the cache's contents, where scan_cache_get_state only reports h",
+"group": "plugin",
+"id": "plugin.scan_cache_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"fade_in_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"gap_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"processing": {
+"type": "string"
+},
+"song": {
+"type": "string"
+},
+"source": {
+"type": "string"
+},
+"title": {
+"type": "string"
+}
+},
+"required": [
+"song"
+],
+"type": "object"
+},
+"description": "Change the fields of song 'song' (only the fields given change): 'source', 'title', 'processing', 'fade_in_ms', 'fade_out_ms', 'gap_ms'. The song's id and its place in the release are kept. One undo step.",
+"group": "mastering",
+"id": "mastering.song_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"fade_in_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"gap_ms": {
+"maximum": 600000,
+"minimum": 0,
+"type": "integer"
+},
+"processing": {
+"type": "string"
+},
+"song": {
+"type": "string"
+},
+"source": {
+"type": "string"
+},
+"title": {
+"type": "string"
+}
+},
+"required": [
+"source"
+],
+"type": "object"
+},
+"description": "Add an audio file to the end of the mastering release as 'source', with an optional 'title', 'processing' (a candidate name or \"none\"; default \"none\"), 'fade_in_ms', 'fade_out_ms' and 'gap_ms'. The file must exist and be one this build decodes; the path is stored absolute. One undo step.",
+"group": "mastering",
+"id": "mastering.song_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"song": {
+"type": "string"
+},
+"to": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"song",
+"to"
+],
+"type": "object"
+},
+"description": "Move song 'song' to release position 'to' (0-based); every other song keeps its order around it. One undo step.",
+"group": "mastering",
+"id": "mastering.song_move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"song": {
+"type": "string"
+}
+},
+"required": [
+"song"
+],
+"type": "object"
+},
+"description": "Remove song 'song' from the release sequence. The audio file is not touched. One undo step.",
+"group": "mastering",
+"id": "mastering.song_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The mastering release sequence: the songs in release order, each with its stable id (song-<n>), its audio 'source', its 'title', the 'processing' it is mastered with (a name from mastering.list_candidates, or \"none\"), its fade-in and fade-out in milliseconds, and the 'gap_ms' of silence that follows",
+"group": "mastering",
+"id": "mastering.sequence_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The last auto-mastering run this instance performed: its `state` (idle, running, completed, failed - mastering.run is ASYNCHRONOUS, so this is the verb a caller polls after it, and `error` carries the child's own reason when the state is failed), the document the last COMPLETED run produced (one mea",
+"group": "mastering",
+"id": "mastering.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"delivery_target": {
+"enum": [
+"streaming-14",
+"streaming-16",
+"streaming-14-ceiling-2",
+"ebu-r128"
+],
+"type": "string"
+},
+"genre": {
+"enum": [
+"ambient",
+"classical",
+"contemporary-alt-r-and-b",
+"electronic",
+"folk",
+"hip-hop",
+"jazz",
+"pop",
+"rock"
+],
+"type": "string"
+},
+"out_dir": {
+"type": "string"
+}
+},
+"required": [
+"out_dir"
+],
+"type": "object"
+},
+"description": "Auto-master the session, wave 1: render the mix ONCE (counted by the render machinery, returned as render_count), branch every candidate of MasteringJob::defaultCandidates() off that one render, write one wav per candidate into out_dir and measure each with the BS.1770-4 meter - integrated loudness,",
+"group": "mastering",
+"id": "mastering.run",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The mastering candidate set wave 1 generates: each candidate's name, the delivery target it is graded against (its integrated loudness, tolerance and true-peak ceiling, plus the published document the numbers come from), the dynamics stage's five numbers and the chain settings they imply. The set is",
+"group": "mastering",
+"id": "mastering.list_candidates",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Re-host ONE device: a fresh client process through the plugin's own reload path, which is what a slot that lost its client needs. Reports the state and the pid before and after. Refused when the family ships no client executable, when the plugin implements no reload, and when that client executable ",
+"group": "oop",
+"id": "oop.restart",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channels": {
+"type": "array"
+},
+"priorities": {
+"type": "object"
+},
+"threshold_db": {
+"type": "number"
+}
+},
+"required": [
+"channels"
+],
+"type": "object"
+},
+"description": "Which frequency ranges the selected mixer 'channels' (2..16) fight over, from their audio: each channel's long-term spectrum (the unmuted audio clips on the tracks playing into it, through its strip EQ; instrument tracks are listed as unanalysed) in 24 log bands from 40 Hz to 16 kHz. A band counts f",
+"group": "mixer",
+"id": "mixer.masking_report",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"strip_eq": {
+"type": "object"
+}
+},
+"required": [
+"strip_eq"
+],
+"type": "object"
+},
+"description": "Apply one proposal from mixer.masking_report to the target strip EQ, as one undo step: pass a clash's exact 'strip_eq' object as 'strip_eq'. The values are absolute, so a stale proposal sets those values. It is refused, writing nothing, when 'strip_eq' is missing or not an object, 'channel' is missi",
+"group": "mixer",
+"id": "mixer.apply_masking_proposal",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Every channel's hardware side ('channel' for one): its hardware output, its cue sends and its hardware insert (send, return, mix, latency, ping state), with the cue masters and where listening goes ('listen_to' main or cue). Read only.",
+"group": "mixer",
+"id": "mixer.hardware_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"output": {
+"type": "string"
+}
+},
+"required": [
+"channel",
+"output"
+],
+"type": "object"
+},
+"description": "Route a channel to the interface's outputs: 'output' is 'none', an output ('3', mono), a pair ('3/4') or a bus name from audio.io_list; 'default' takes the route away. A channel's hardware output is a direct out after its fader, beside its sends (remove its master send for the hardware only). The ma",
+"group": "mixer",
+"id": "mixer.hardware_output",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"latency_frames": {
+"type": "integer"
+},
+"mix": {
+"type": "number"
+},
+"return": {
+"type": "string"
+},
+"send": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "A channel's hardware insert - outboard gear after the channel's devices and before its fader: 'enabled', the 'send' output pair ('3/4', '3' or a bus name), the 'return' input pair ('1/2', ...), 'mix' 0 (dry) .. 1 (wet, the default) and 'latency_frames', the round trip typed in (negative: the figure ",
+"group": "mixer",
+"id": "mixer.hardware_insert",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "Measure a hardware insert's round trip: one click goes out of its send, and the frames until it comes back on its return are its latency (the music is kept off the send and the dry signal plays while it measures). Answers at once with ping 'measuring'; mixer.hardware_get reports 'done' with 'measure",
+"group": "mixer",
+"id": "mixer.hardware_insert_ping",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Every channel's speaker format, its channel count and roles (one 'M' for mono; empty speakers and indices 1..N for a discrete layout), surround panner, the surround channels it sends into and, for a surround channel, the outputs it plays on ('ok') or that it is downmixed ('downmix'), with the downmi",
+"group": "mixer",
+"id": "mixer.surround_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"enabled": {
+"type": "boolean"
+},
+"lfe": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+},
+"spread": {
+"maximum": 1,
+"minimum": 0,
+"type": "number"
+},
+"x": {
+"maximum": 1,
+"minimum": -1,
+"type": "number"
+},
+"y": {
+"maximum": 1,
+"minimum": -1,
+"type": "number"
+}
+},
+"required": [
+"channel"
+],
+"type": "object"
+},
+"description": "A channel's surround panner, for its sends into surround channels, in place of its stereo pan: 'x' -1 (left) .. 1 (right) and 'y' -1 (back) .. 1 (front) place it in the room (constant-power between the two speakers either side; nearer the middle, more of the room), 'lfe' 0..1 sends to the LFE, 'spre",
+"group": "mixer",
+"id": "mixer.surround_pan",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"format": {
+"enum": [
+"stereo",
+"lcr",
+"quad",
+"5.1",
+"7.1",
+"mono",
+"discrete-2",
+"discrete-3",
+"discrete-4",
+"discrete-5",
+"discrete-6",
+"discrete-7",
+"discrete-8",
+"discrete-9",
+"discrete-10",
+"discrete-11",
+"discrete-12",
+"discrete-13",
+"discrete-14",
+"discrete-15",
+"discrete-16",
+"discrete-17",
+"discrete-18",
+"discrete-19",
+"discrete-20",
+"discrete-21",
+"discrete-22",
+"discrete-23",
+"discrete-24",
+"discrete-25",
+"discrete-26",
+"discrete-27",
+"discrete-28",
+"discrete-29",
+"discrete-30",
+"discrete-31",
+"discrete-32",
+"discrete-33",
+"discrete-34",
+"discrete-35",
+"discrete-36",
+"discrete-37",
+"discrete-38",
+"discrete-39",
+"discrete-40",
+"discrete-41",
+"discrete-42",
+"discrete-43",
+"discrete-44",
+"discrete-45",
+"discrete-46",
+"discrete-47",
+"discrete-48",
+"discrete-49",
+"discrete-50",
+"discrete-51",
+"discrete-52",
+"discrete-53",
+"discrete-54",
+"discrete-55",
+"discrete-56",
+"discrete-57",
+"discrete-58",
+"discrete-59",
+"discrete-60",
+"discrete-61",
+"discrete-62",
+"discrete-63",
+"discrete-64"
+],
+"type": "string"
+}
+},
+"required": [
+"channel",
+"format"
+],
+"type": "object"
+},
+"description": "Set a channel's speaker format: 'stereo' (the default), 'lcr', 'quad', '5.1', '7.1' (WAVE channel order: L R C LFE Ls Rs; 7.1 L R C LFE Lrs Rrs Ls Rs), 'mono' (one M role), or a role-less discrete layout 'discrete-2' .. 'discrete-64'. A surround channel keeps its speakers beyond L/R next to its ster",
+"group": "mixer",
+"id": "mixer.channel_format",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"center_db": {
+"maximum": 6,
+"minimum": -60,
+"type": "number"
+},
+"lfe": {
+"type": "boolean"
+},
+"lfe_db": {
+"maximum": 12,
+"minimum": -60,
+"type": "number"
+},
+"reset": {
+"type": "boolean"
+},
+"surround_db": {
+"maximum": 6,
+"minimum": -60,
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How surround folds into fewer speakers (into stereo, a surround master on a stereo device, and every export): 'center_db' and 'surround_db' (-3 dB each by default, ITU-R BS.775), 'lfe' true to keep the LFE (dropped by default) at 'lfe_db' (0 by default); 'reset' true for the defaults first. The proj",
+"group": "mixer",
+"id": "mixer.downmix_options",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Measure a RENDERED FILE's loudness and true peak, now, from the file's own bytes: gated integrated loudness (LUFS-I), momentary, short-term and the loudest short-term window, true peak in dBTP, the EBU R128 verdict, and the file's own facts (sample rate, channels, frames, duration, size and sha256).",
+"group": "meter",
+"id": "meter.measure_file",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dbfs": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The studio's calibration reference: the dBFS that reads 0 on the reference scale (-18 by default, 0 VU = -18 dBFS; -30..0). A preference, kept in the config file; meter.get_state reports it in 'target'. With no arguments it reports it. One undo step.",
+"group": "meter",
+"id": "meter.set_reference",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+},
+"max_ms": {
+"maximum": 100,
+"minimum": 0,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"armed",
+"all"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Low-latency monitoring: with 'enabled', the devices whose latency is over 'max_ms' (0..100, 3 by default) stop processing on the chains of record-armed tracks, the channels they play into and the master ('scope' armed) - or on every chain ('scope' all) - so what you play is heard without their delay",
+"group": "transport",
+"id": "transport.low_latency",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"out": {
+"type": "string"
+},
+"tail_ms": {
+"maximum": 10000,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"out"
+],
+"type": "object"
+},
+"description": "Render the project IN REAL TIME through the running audio device, so every hardware insert that is on is heard: its send goes out to the outboard gear and its return is recorded into the mix (an offline render - render.render - bypasses them and renders the dry signal). The song plays from its start",
+"group": "render",
+"id": "render.realtime",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"cue": {
+"type": "string"
+},
+"level": {
+"type": "number"
+},
+"pan": {
+"type": "number"
+},
+"pre_fader": {
+"type": "boolean"
+}
+},
+"required": [
+"channel",
+"cue"
+],
+"type": "object"
+},
+"description": "A channel's send to a cue (headphone) mix, 'cue' A..D: 'level' 0..2 (1 unity, 0 no send), 'pan' -1..1 (a balance on top of the channel's pan) and 'pre_fader' (true by default: the cue does not follow the channel's fader). What is not given is kept. The master's send is its main mix after the fader. ",
+"group": "mixer",
+"id": "mixer.cue_send",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"inputs": {
+"additionalProperties": false,
+"properties": {
+"buses": {
+"type": "array"
+},
+"channels": {
+"maximum": 128,
+"minimum": 1,
+"type": "integer"
+},
+"names": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+},
+"outputs": {
+"additionalProperties": false,
+"properties": {
+"buses": {
+"type": "array"
+},
+"channels": {
+"maximum": 128,
+"minimum": 1,
+"type": "integer"
+},
+"names": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Set up the running device's interface channels - machine settings, kept per device, not in the project. 'outputs' and 'inputs' each take 'names' (one per channel, from channel 1; an empty one is left alone) and 'buses' ([{name, channels: \"3/4\" or \"5\"}], replacing the buses; a bus is stereo or mono, ",
+"group": "audio",
+"id": "audio.io_setup",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"cue": {
+"type": "string"
+},
+"follow_listen": {
+"type": "boolean"
+},
+"level": {
+"type": "number"
+},
+"listen_to": {
+"enum": [
+"main",
+"cue"
+],
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"output": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "A cue mix's master, 'cue' A..D: its 'name', 'level' 0..2, the 'output' it plays on ('none', '3', '3/4' or a bus name of audio.io_list) and 'follow_listen' (true by default: while a channel listens, AFL or PFL, the cue carries the listened signal instead of its sends). 'listen_to' main (the default) ",
+"group": "mixer",
+"id": "mixer.cue_master",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channels": {
+"enum": [
+"stereo",
+"surround"
+],
+"type": "string"
+},
+"end_ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"format": {
+"enum": [
+"wav",
+"flac",
+"ogg",
+"mp3"
+],
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"start_ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"out"
+],
+"type": "object"
+},
+"description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar and no loop repetition - and the reply reports the range",
+"group": "render",
+"id": "render.render",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"punched_writes": {
+"type": "boolean"
+},
+"read": {
+"type": "boolean"
+},
+"write": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Switches over all automation at once, on top of each control's own mode: 'read' off keeps every control at its manual value, 'write' off stops every control recording, 'punched_writes' records only inside the transport's punch region. Saved with the project when not at their defaults. With no argume",
+"group": "automation",
+"id": "automation.switches",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Latency-compensated automation: with 'enabled' true every automation clip is read where the audio it moves is - its curve shifted later by the latency upstream of its parameter (the devices before it in its chain, plus its mixer channel's PDC alignment), so a move lands on the sound it was drawn on.",
+"group": "automation",
+"id": "automation.latency_compensation",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chase": {
+"type": "boolean"
+},
+"offset_ms": {
+"maximum": 500,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "How notes are played back: 'chase' sounds a note playback starts, jumps or loops into the middle of - or that is already under the playhead when its track or clip is unmuted (off by default) - and 'offset_ms' (0..500) starts every note that much later, to line up a slow instrument. Preferences, kept",
+"group": "transport",
+"id": "transport.midi_options",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"grid": {
+"enum": [
+"16th",
+"8th"
+],
+"type": "string"
+},
+"swing": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The global swing: every note on an off-beat of 'grid' (16th or 8th) is played later by 'swing' (0..0.75) of a grid step - the notes themselves do not move. Saved with the project. With no arguments it reports the swing. One undo step.",
+"group": "transport",
+"id": "transport.groove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"cut": {
+"type": "boolean"
+},
+"dim": {
+"type": "boolean"
+},
+"dim_db": {
+"type": "number"
+},
+"mono": {
+"type": "boolean"
+},
+"speaker": {
+"type": "string"
+},
+"trim_db": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The control room - what the speakers get, after the master, never a render: 'speaker' A, B or C with its calibration 'trim_db' (-24..12, kept per speaker), 'dim' (by 'dim_db', -20 unless set), 'mono' (a mono check) and 'cut'. Exports skip it and projects do not save it; the trims and the speaker are",
+"group": "monitor",
+"id": "monitor.control_room",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"",
+"clap",
+"vst3",
+"lv2",
+"ladspa"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The format the pickers list when a plug-in is installed in several: clap, vst3, lv2 or ladspa (empty lists every format). The plug-in's other formats are left out of the lists, shown again with the hidden entries. With no arguments it reports it. Kept in the config file; one undo step.",
+"group": "plugin",
+"id": "plugin.prefer_format",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"device": {
+"type": "string"
+},
+"favourite": {
+"type": "boolean"
+},
+"folder": {
+"type": "string"
+},
+"hidden": {
+"type": "boolean"
+},
+"key": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Sort a plug-in in the pickers: 'favourite' (listed under Favourites), 'hidden' (left out unless hidden entries are shown) and 'folder' (a folder of your own; empty takes it out). Name it by 'device' (plugin.list's dev-<n>) or by its 'key' (plugin.organisation answers keys). A field left out keeps it",
+"group": "plugin",
+"id": "plugin.organise",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"folder": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The plug-ins sorted with plugin.organise - each with its key, favourite, hidden, folder and name - and the folders in use; 'folder' lists one folder's.",
+"group": "plugin",
+"id": "plugin.organisation",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"builtin",
+"ladspa",
+"lv2",
+"vst3",
+"clap",
+"vst2"
+],
+"type": "string"
+},
+"kind": {
+"enum": [
+"effect",
+"instrument",
+"tool",
+"other"
+],
+"type": "string"
+},
+"loadable_only": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Every device this build can load: built-in effect and instrument modules plus the devices of the shipped hosting formats (LADSPA, LV2, VST3 and CLAP), each with a dev-<n> id that is deterministic for the binary. dev-<n> is a catalogue index, not a persisted project id, and 'loadable' says whether pl",
+"group": "plugin",
+"id": "plugin.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The background plug-in rescan's progress: whether a run is active, its outcome (never, running, done, cancelled), done/total files and the 0..1 progress, the file being scanned, one entry per finished file (path, status, name, error) in scan order, the run's task.list row and the catalogue_count plu",
+"group": "plugin",
+"id": "plugin.scan_status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Stop the background plug-in rescan at its next file boundary and keep the previous catalogue: plugin.scan_status then reports outcome cancelled with what the run had finished, and the records it measured stay cached for the next run. Refused when the last run already ended, not found when no run eve",
+"group": "plugin",
+"id": "plugin.scan_cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The folders each hosted format (vst3, clap, lv2) scans: 'dirs' - your own, searched first - 'defaults' - the format's usual places - and 'searched', the folders a scan reads now (each once, only those that exist). 'applies' says when a change is read: rescan (plugin.rescan) or next_start (LV2).",
+"group": "plugin",
+"id": "plugin.paths_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"dirs": {
+"type": "array"
+},
+"format": {
+"enum": [
+"vst3",
+"clap",
+"lv2"
+],
+"type": "string"
+}
+},
+"required": [
+"format",
+"dirs"
+],
+"type": "object"
+},
+"description": "Replace your own folders for one format ('format' vst3 / clap / lv2, 'dirs' a list of paths; empty clears them). Kept in the config file, not the project; one undo step. Run plugin.rescan to read them (LV2: from the next start).",
+"group": "plugin",
+"id": "plugin.paths_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Put the mixer channels in the order of the tracks that use them (channels no track uses keep their order, after them). One undo step.",
+"group": "mixer",
+"id": "mixer.order_by_tracks",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"text": {
+"type": "string"
+}
+},
+"required": [
+"text"
+],
+"type": "object"
+},
+"description": "The channels whose name holds 'text' (any case): id, name and position.",
+"group": "mixer",
+"id": "mixer.find",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"color": {
+"type": "string"
+},
+"group": {
+"type": "integer"
+}
+},
+"required": [
+"group",
+"color"
+],
+"type": "object"
+},
+"description": "Give every member channel of VCA group 'group' the colour 'color' (#rrggbb). One undo step.",
+"group": "vca",
+"id": "vca.color_members",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"end": {
+"type": "integer"
+},
+"mute_sources": {
+"type": "boolean"
+},
+"operation": {
+"enum": [
+"freeze_track",
+"freeze_region",
+"bounce_land",
+"flatten",
+"range_bounce"
+],
+"type": "string"
+},
+"out": {
+"type": "string"
+},
+"start": {
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"operation"
+],
+"type": "object"
+},
+"description": "Render a track or the selected range in the background, then apply one freeze, land, or flatten edit on the UI thread. Returns a job id immediately; follow it with render.queue_list or render.queue_report and cancel with render.queue_cancel. The task indicator also reports the running phase and Canc",
+"group": "render",
+"id": "render.queue_bounce",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Stop every armed record route in one call and report the whole recorder afterwards. Each route's take is flushed and closed and its journal retired, exactly as record.disarm_track does for one. Not reversible: every route's take is a file that stays on disk, and re-arming starts a new one.",
+"group": "record",
+"id": "record.disarm_all",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"direction": {
+"enum": [
+"next",
+"previous"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Move the play position to the next (or, with 'direction' previous, the previous) transient of the audio clips under it - tab to transient. Through transport.seek.",
+"group": "arrangement",
+"id": "arrangement.next_transient",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Every group of the mix with its whole state: the fader and the gain published from it, the mute and solo flags, the phase lock, the member mixer channels with the gain each one is being scaled by right now, and the edit set as trk-<n> ids (with the ids that no longer name a live track separated out)",
+"group": "vca",
+"id": "vca.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [
+"group",
+"name"
+],
+"type": "object"
+},
+"description": "Rename a group. The name is what a group is called in the project file's <vcagroup> element and what its fader, mute and solo display names are built from; it is not an address, so vca-<n> ids are unaffected. An empty name is refused, typed. Reversible through the ProjectJournal (a recorded undo ste",
+"group": "vca",
+"id": "vca.rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"group": {
+"type": "string"
+}
+},
+"required": [
+"group"
+],
+"type": "object"
+},
+"description": "Delete a group. Its member channels play at their own faders again (the published gain is reset), and the edit set goes with the group. The delete is EXACTLY reversible: one control.undo re-creates the group with its id, name, fader, mute, solo, phase-lock flag, member channels and edit tracks.",
+"group": "vca",
+"id": "vca.remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Create a VCA / mix-and-edit group and return its vca-<n> id. A group owns one fader that scales every member mixer channel RELATIVE to the channel's own fader (moving it never writes a member's fader, which is what makes it exactly reversible), a mute, a solo, and - once vca.track_add has named them",
+"group": "vca",
+"id": "vca.create",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"to": {
+"type": "string"
+}
+},
+"required": [
+"name",
+"to"
+],
+"type": "object"
+},
+"description": "Rename a groove, keeping its steps and its position in the pool. A rename onto another groove's name is refused, typed, and changes nothing - the name is the key, so it would destroy that groove. Reversible through a recorded action checkpoint.",
+"group": "groove",
+"id": "groove.rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Delete a named groove from the project's pool, leaving the rest in place. Removing the last groove leaves the pool empty, which is the state a project that never captured one saves in (no <groove-pool> element at all). Reversible through a recorded action checkpoint.",
+"group": "groove",
+"id": "groove.remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"length_ticks": {
+"maximum": 12288,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"step_ticks": {
+"maximum": 192,
+"minimum": 1,
+"type": "integer"
+},
+"steps": {
+"items": {
+"type": "object"
+},
+"type": "array"
+}
+},
+"required": [
+"name",
+"length_ticks",
+"step_ticks"
+],
+"type": "object"
+},
+"description": "Write a groove VERBATIM: its name, its cycle length and slot width in ticks, and (optionally) each slot's timing offset and velocity - so a groove can be authored by hand as well as captured by groove.extract, and so an extract that replaced a groove has a real inverse to record. The name is the key",
+"group": "groove",
+"id": "groove.set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"locked": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "Lock 'track' against editing ('locked' false unlocks it): its clips cannot be moved, resized, deleted or edited - by the mouse or by a command - until it is unlocked; mute, solo, arm, the mixer and automation stay open. Saved with the project; one undo step.",
+"group": "track",
+"id": "track.set_locked",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"locked": {
+"type": "boolean"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Lock one 'clip' against editing ('locked' false unlocks it), as track.set_locked does for a whole track. Saved with the project; one undo step.",
+"group": "clip",
+"id": "clip.set_locked",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bit_depth": {
+"maximum": 32,
+"minimum": 16,
+"type": "integer"
+},
+"files": {
+"type": "array"
+},
+"format": {
+"enum": [
+"wav",
+"flac"
+],
+"type": "string"
+},
+"out_dir": {
+"type": "string"
+},
+"sample_rate": {
+"maximum": 192000,
+"minimum": 8000,
+"type": "integer"
+}
+},
+"required": [
+"files",
+"out_dir"
+],
+"type": "object"
+},
+"description": "Batch conversion: queue every audio file of 'files' (absolute) to be written into 'out_dir' as 'format' (wav or flac), at 'sample_rate' (left out: the file's own) and 'bit_depth' (16, 24 - the default - or 32 float, wav only). Runs in the render queue, off the control thread, each with its report.",
+"group": "render",
+"id": "render.convert",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The project's mixer snapshots (name, channel count); with 'name', that snapshot's channels and sends as it holds them.",
+"group": "mixer",
+"id": "mixer.snapshot_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"parts": {
+"type": "array"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Put the mixer back as snapshot 'name' had it - every part, or only the 'parts' named (volume, pan, mute, solo, sends). Channels and sends that no longer exist are skipped and counted; nothing is created or deleted. One undo step.",
+"group": "mixer",
+"id": "mixer.snapshot_recall",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Remove mixer snapshot 'name'. One undo step.",
+"group": "mixer",
+"id": "mixer.snapshot_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Store the whole mixer under 'name': every channel's fader, pan, mute and solo and every send's level, pan and switch. A snapshot of the same name is replaced. Saved with the project; one undo step.",
+"group": "mixer",
+"id": "mixer.snapshot_store",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"limit": {
+"maximum": 10000,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "The arrangement's clips: id, name, track, start, length and kind - every one, a 'track''s, or those whose name holds 'name' (any case), at most 'limit' (500).",
+"group": "clip",
+"id": "clip.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Select (or clear with an empty id) a clip for roll.get_state and the get_states' selection flags. Control-surface state, not project state.",
+"group": "clip",
+"id": "clip.select",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"dry_run": {
+"type": "boolean"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Delete a clip from its track. dry_run previews it. Reversible through the ProjectJournal (Track checkpoint).",
+"group": "clip",
+"id": "clip.delete",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The song's sections in time order: id (sec-<n>), start, end, name, colour.",
+"group": "section",
+"id": "section.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"section": {
+"type": "string"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"section"
+],
+"type": "object"
+},
+"description": "Select section 'section' as the arranger's range (over 'tracks', or every track), so it can be copied, bounced, looped or deleted as one. Through range.set.",
+"group": "section",
+"id": "section.select",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"color": {
+"type": "string"
+},
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"section": {
+"type": "string"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"section"
+],
+"type": "object"
+},
+"description": "Move, resize, rename or recolour section 'section' (only the fields given change). One undo step.",
+"group": "section",
+"id": "section.set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"section": {
+"type": "string"
+}
+},
+"required": [
+"section"
+],
+"type": "object"
+},
+"description": "Remove section 'section'. One undo step.",
+"group": "section",
+"id": "section.remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"color": {
+"type": "string"
+},
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"start",
+"end"
+],
+"type": "object"
+},
+"description": "Add a section from 'start' to 'end' (ticks) - a verse, a chorus - with a 'name' and an optional 'color'. Drawn as a lane over the arranger, saved with the project. One undo step.",
+"group": "section",
+"id": "section.add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bypass": {
+"type": "boolean"
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin",
+"bypass"
+],
+"type": "object"
+},
+"description": "Switch a device instance off or on. This drives the same enabled control the rack's On/Off LED drives, so a bypassed device reports processing=false in dsp.get_state. Reversible through the ProjectJournal.",
+"group": "plugin",
+"id": "plugin.bypass",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"on_top": {
+"type": "boolean"
+},
+"parent": {
+"type": [
+"integer",
+"string",
+"null"
+]
+},
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Open a device's OWN editor - the plug-in's interface, not the host's generic knob view (which stays) - in a window of its own. 'target' is the track or channel (trk-<n>/ch-<n>) and 'plugin' the device on it (fx-<n>, or 'inst' for a track's instrument), as plugin.param_set names them. VST3 and CLAP p",
+"group": "plugin",
+"id": "plugin.editor_open",
+"mutating": false,
+"requires": [
+"display"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"plugin": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"plugin"
+],
+"type": "object"
+},
+"description": "Remove a device instance (fx-<n>) from a track's chain, a mixer channel or an audio clip's own chain (clip-<n>). When its state fits the capture cap and the undo stack is addressable, one control.undo re-instantiates the same plugin at the same index with its settings restored. If state exceeds the ",
+"group": "plugin",
+"id": "plugin.unload",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"reason": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Quarantine a plugin file: add it to the scan cache's skip list, with a reason, and write the cache file. A quarantined file is not loaded and not offered to the device catalogue on the next scan (plugin.rescan applies it). ONE entry per path: adding a path that is already listed is refused rather th",
+"group": "plugin",
+"id": "plugin.scan_cache_quarantine_add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Un-quarantine a plugin file: drop it from the scan cache's skip list, write the cache file, and report the reason the entry carried. The next scan loads the file again. Reversible - control.undo dispatches the recorded plugin.scan_cache_quarantine_add WITH the reason captured before the removal (a p",
+"group": "plugin",
+"id": "plugin.scan_cache_quarantine_remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The routing matrix: every channel (id, name, position) with its sends - to, amount, pre-fader, on or off. Read only.",
+"group": "routing",
+"id": "routing.matrix",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Everything the schedule clock holds: every schedule (id, hook, budget, source bytes) with its fire/error/budget-exceeded counters and last typed failure, the aggregate counters (fires, errors, budget_exceeded, busy_skips, regrids, coalesced), and the transport observation the grid is working from (p",
+"group": "livecode",
+"id": "livecode.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"budget": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"hook": {
+"enum": [
+"bar",
+"beat",
+"transport"
+],
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"path": {
+"type": "string"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Put a Lua script on the schedule clock: from then on the engine evaluates it on its own - 'hook' = 'bar' (default), 'beat' or 'transport' - with NO re-trigger, exactly as the scheduled hook fires (board card #708; docs/LUA-SCRIPTING.md). Exactly one of 'path' (absolute) and 'source', like script.run",
+"group": "livecode",
+"id": "livecode.schedule",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"id": {
+"type": "string"
+}
+},
+"required": [
+"id"
+],
+"type": "object"
+},
+"description": "Take a script off the schedule clock; the clock stops evaluating that id on its hook. Reversible: one control.undo rearms the same id with the definition this call removed (its fire counters start over - a snapshot restores the definition, not the history).",
+"group": "livecode",
+"id": "livecode.unschedule",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amplitude": {
+"type": "number"
+},
+"frequency": {
+"type": "number"
+},
+"kind": {
+"enum": [
+"tone",
+"white",
+"pink",
+"silence"
+],
+"type": "string"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"position",
+"length",
+"kind"
+],
+"type": "object"
+},
+"description": "Generate a buffer (kind: tone, white noise, pink noise or silence) into a NEW audio clip on a sample track, routed through the non-destructive clip model: Track::createClip makes the clip and SampleClip::setSampleBuffer hands it the source, so an existing clip's audio is never overwritten (decision ",
+"group": "sample",
+"id": "sample.generate",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"target": {
+"type": "string"
+}
+},
+"required": [
+"target",
+"path"
+],
+"type": "object"
+},
+"description": "Open a file in the instrument a track already carries - what the instrument window's Open button does: an .sfz in the SFZ Player, a sample in the Audio File Processor. The instrument must be the one that opens the file's extension (browser.load puts a file on a NEW track instead). A file the instrum",
+"group": "plugin",
+"id": "plugin.open_file",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
 }
 ],
-"count": 347,
+"count": 427,
 "proto": 1
 }
