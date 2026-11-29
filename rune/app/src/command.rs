@@ -12,6 +12,7 @@ use crate::demo::{self, ItemKind};
 use crate::engine::EngineCommand;
 use crate::model::*;
 use crate::state::*;
+use crate::arrange_cmd::{ArrCmd as AC, Tool};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -180,6 +181,8 @@ pub enum Command {
     Export(crate::export::ExportCmd),
     /// Plug-in editors and parameters (Q050-515).
     Plugin(crate::plugins::PluginCmd),
+    /// W2: clip, track, navigation, range, tempo-map and automation commands (`arrange_cmd.rs`).
+    Arr(crate::arrange_cmd::ArrCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -350,6 +353,80 @@ pub static ACTIONS: &[Action] = &[
     act("track.toggle_solo", "Solo Track", M::Transport, key('s'), "Solo or unsolo the selected track", C::ToggleSolo),
     div(act("mixer.add_channel", "Add Mixer Channel", M::Transport, None, "Add an empty mixer channel (a bus to route tracks into). One undo step", C::AddChannel)),
     act("mixer.clear_clips", "Clear Clip Lights", M::Transport, None, "Clear every channel's clip light and held peak. Meter state, not an edit: nothing to undo", C::ClearClips),
+    // ---- W2: the arrangement complete (arrange_cmd.rs) ----
+    act("arr.trim_start", "Trim Start to Play Head", M::Clip, key('h'), "Cut the selected clips' heads off at the play head (the end stays, the audio keeps its place): the engine's clip.trim", C::Arr(AC::TrimStart)),
+    act("arr.trim_end", "Trim End to Play Head", M::Clip, key('j'), "Cut the selected clips' tails off at the play head", C::Arr(AC::TrimEnd)),
+    act("arr.repeat", "Repeat", M::Clip, ctrl('r'), "Put a copy of each selected clip right after it (the engine's clip.repeat)", C::Arr(AC::Repeat)),
+    act("arr.join", "Join MIDI Clips", M::Clip, ctrl('j'), "Glue the selected MIDI clips on one track into one clip", C::Arr(AC::Join)),
+    act("arr.consolidate", "Consolidate Audio", M::Clip, None, "Render the selected audio clips of one track into one clip playing a new file", C::Arr(AC::Consolidate)),
+    act("arr.crossfade", "Crossfade", M::Clip, None, "Ramp the two selected overlapping audio clips into each other over their overlap", C::Arr(AC::Crossfade)),
+    div(act("arr.fade_in", "Fade In (1 beat)", M::Clip, None, "Give the selected clips a one-beat fade-in in the panel's shape (the Arrangement panel types any length)", C::Arr(AC::FadeIn(TPB)))),
+    act("arr.fade_out", "Fade Out (1 beat)", M::Clip, None, "Give the selected clips a one-beat fade-out", C::Arr(AC::FadeOut(TPB))),
+    act("arr.fades_clear", "Remove Fades", M::Clip, None, "Take the selected clips' fades off", C::Arr(AC::ClearFades)),
+    div(act("arr.transpose_up", "Transpose Clip +1", M::Clip, None, "Play the selected clips a semitone higher (non-destructive: the notes keep their keys)", C::Arr(AC::Transpose(1)))),
+    act("arr.transpose_down", "Transpose Clip -1", M::Clip, None, "Play the selected clips a semitone lower", C::Arr(AC::Transpose(-1))),
+    act("arr.half_time", "Stretch x2 (Half Speed)", M::Clip, None, "Make the selected clips' content twice as long", C::Arr(AC::TimeScale(2.0))),
+    act("arr.double_time", "Squeeze x0.5 (Double Speed)", M::Clip, None, "Make the selected clips' content half as long", C::Arr(AC::TimeScale(0.5))),
+    act("arr.reverse", "Reverse Audio", M::Clip, None, "Reverse the selected audio clips' sound (the engine's sample.reverse)", C::Arr(AC::Reverse)),
+    act("arr.polarity", "Invert Polarity", M::Clip, None, "Flip the selected audio clips' polarity (non-destructive)", C::Arr(AC::Polarity)),
+    div(act("arr.lock", "Lock / Unlock Clip", M::Clip, ctrl('l'), "Lock the selected clips against editing, or unlock them", C::Arr(AC::ToggleLock))),
+    act("arr.loop", "Loop Clip Content", M::Clip, None, "Loop the first half of each selected clip's content across the clip (the panel types any length; 0 stops it)", C::Arr(AC::LoopClip)),
+    act("arr.split_bars", "Split at Every Bar", M::Clip, None, "Cut the selected clips at every bar line", C::Arr(AC::SplitAt("bars"))),
+    act("arr.split_beats", "Split at Every Beat", M::Clip, None, "Cut the selected clips at every beat", C::Arr(AC::SplitAt("beats"))),
+    act("arr.split_transients", "Split at Transients", M::Clip, None, "Cut the selected audio clips at their hits", C::Arr(AC::SplitAt("transients"))),
+    act("arr.split_markers", "Split at Markers", M::Clip, None, "Cut the selected clips at every marker", C::Arr(AC::SplitAt("markers"))),
+    act("arr.quantize", "Quantise Clip Starts", M::Clip, None, "Move the selected clips' starts to the nearest grid line", C::Arr(AC::QuantizeClips)),
+    act("arr.add_instrument", "Add Instrument Track", M::Track, None, "Add an instrument track at the end of the list", C::Arr(AC::AddTrack("instrument"))),
+    act("arr.add_audio", "Add Audio Track", M::Track, None, "Add an audio (sample) track", C::Arr(AC::AddTrack("sample"))),
+    act("arr.add_automation", "Add Automation Track", M::Track, None, "Add an automation track", C::Arr(AC::AddTrack("automation"))),
+    act("arr.add_pattern", "Add Pattern Track", M::Track, None, "Add a pattern (beat/bassline) track", C::Arr(AC::AddTrack("pattern"))),
+    act("arr.add_folder", "Add Folder Track", M::Track, None, "Add a folder track to group tracks under", C::Arr(AC::AddTrack("folder"))),
+    act("arr.remove_track", "Remove Track", M::Track, None, "Delete the selected track with its clips (one undo step brings it back)", C::Arr(AC::RemoveTrack)),
+    div(act("arr.track_up", "Move Track Up", M::Track, None, "Move the selected track one place up", C::Arr(AC::MoveTrack(-1)))),
+    act("arr.track_down", "Move Track Down", M::Track, None, "Move the selected track one place down", C::Arr(AC::MoveTrack(1))),
+    act("arr.color_next", "Next Track Colour", M::Track, None, "Give the selected track the next colour of the palette (the panel has all eight)", C::Arr(AC::NextColor)),
+    act("arr.color_clear", "Remove Track Colour", M::Track, None, "Take the selected track's colour off", C::Arr(AC::ClearColor)),
+    act("arr.lock_track", "Lock / Unlock Track", M::Track, None, "Lock the selected track's clips against editing (mute, solo and the mixer stay open), or unlock them", C::Arr(AC::LockTrack)),
+    div(act("arr.hide_track", "Hide Track", M::Track, None, "Hide the selected track from the arranger (it still plays)", C::Arr(AC::HideTrack))),
+    act("arr.show_all", "Show All Tracks", M::Track, None, "Show every hidden track again", C::Arr(AC::ShowAll)),
+    act("arr.into_folder", "Put in Folder Above", M::Track, None, "Put the selected track in the nearest folder track above it", C::Arr(AC::IntoFolder)),
+    act("arr.out_of_folder", "Take Out of Folder", M::Track, None, "Take the selected track out of its folder", C::Arr(AC::OutOfFolder)),
+    act("arr.collapse", "Collapse / Expand Folder", M::Track, None, "Fold the selected folder's tracks away in the arranger, or unfold them", C::Arr(AC::Collapse)),
+    act("arr.pin", "Pin Folder", M::Track, None, "Pin the selected folder", C::Arr(AC::Pin)),
+    act("arr.add_marker", "Add Marker at Play Head", M::Navigate, key('u'), "Put a marker at the play head (named from the Arrangement panel's Name field)", C::Arr(AC::AddMarker)),
+    act("arr.next_marker", "Next Marker", M::Navigate, key('\''), "Move the play head to the next marker", C::Arr(AC::Marker(1))),
+    act("arr.prev_marker", "Previous Marker", M::Navigate, key(';'), "Move the play head to the previous marker", C::Arr(AC::Marker(-1))),
+    act("arr.save_location", "Save Location", M::Navigate, None, "Remember the play head (and the range) as a memory location", C::Arr(AC::SaveLocation)),
+    act("arr.save_selection", "Save Selection", M::Navigate, None, "Remember the selected clips (and the range) under the panel's name", C::Arr(AC::SaveSelection)),
+    div(act("arr.next_clip", "Next Clip", M::Navigate, key('w'), "Select the next clip on the selected clip's track", C::Arr(AC::Clip(1)))),
+    act("arr.prev_clip", "Previous Clip", M::Navigate, key('y'), "Select the previous clip on the selected clip's track", C::Arr(AC::Clip(-1))),
+    act("arr.next_transient", "Next Transient", M::Navigate, None, "Move the play head to the next hit in the audio under it", C::Arr(AC::Transient(1))),
+    act("arr.prev_transient", "Previous Transient", M::Navigate, None, "Move the play head to the previous hit in the audio under it", C::Arr(AC::Transient(-1))),
+    div(act("arr.zoom_back", "Zoom Back", M::Navigate, ctrl('['), "Go back to the previous zoom", C::Arr(AC::ZoomBack))),
+    act("arr.zoom_forward", "Zoom Forward", M::Navigate, ctrl(']'), "Go forward again in the zoom history", C::Arr(AC::ZoomForward)),
+    act("arr.zoom_toggle", "Zoom Toggle", M::Navigate, None, "Swap with the zoom you last left", C::Arr(AC::ZoomToggle)),
+    act("arr.zoom_loop", "Zoom to Loop", M::Navigate, None, "Fit the loop region in the timeline", C::Arr(AC::ZoomLoop)),
+    act("arr.zoom_selection", "Zoom to Selection", M::Navigate, ctrl_shift('f'), "Fit the range, or the selected clips, in the timeline", C::Arr(AC::ZoomSelection)),
+    act("arr.fit_tracks", "Fit Tracks", M::Navigate, None, "The tallest track height that shows every track", C::Arr(AC::FitTracks)),
+    div(act("arr.tempo_here", "Add Tempo Change at Play Head", M::Navigate, None, "Add a tempo-map event at the play head with the current tempo (edit it in the Arrangement panel)", C::Arr(AC::TempoHere))),
+    act("arr.panel", "Arrangement Panel", M::View, key('v'), "Show the Arrangement panel: clip fades and edits, track, markers, sections, locations, tempo map, automation", C::Arr(AC::ShowPanel)),
+    act("arr.tool_select", "Tool: Select", M::Range, key('1'), "Click selects, drag moves, a drag on empty lanes selects with a band", C::Arr(AC::Tool(Tool::Select))),
+    act("arr.tool_draw", "Tool: Draw", M::Range, key('2'), "A click on an empty instrument lane makes a one-bar MIDI clip", C::Arr(AC::Tool(Tool::Draw))),
+    act("arr.tool_knife", "Tool: Knife", M::Range, key('3'), "A click on a clip splits it there", C::Arr(AC::Tool(Tool::Knife))),
+    act("arr.tool_range", "Tool: Range", M::Range, key('4'), "A drag on the lanes sets the time range over the tracks it crosses", C::Arr(AC::Tool(Tool::Range))),
+    div(act("arr.range_loop", "Range from Loop", M::Range, None, "The range is the loop region on every track", C::Arr(AC::RangeFromLoop))),
+    act("arr.range_sel", "Range from Selection", M::Range, None, "The range spans the selected clips on their tracks", C::Arr(AC::RangeFromSelection)),
+    act("arr.range_clear", "Clear Range", M::Range, None, "Forget the range", C::Arr(AC::ClearRange)),
+    act("arr.range_split", "Split at Range", M::Range, None, "Cut every clip on the range's tracks at its start and end", C::Arr(AC::RangeOp("split"))),
+    act("arr.range_delete", "Delete in Range", M::Range, None, "Remove what lies inside the range, leaving a gap", C::Arr(AC::RangeOp("delete"))),
+    act("arr.range_delete_time", "Delete Time", M::Range, ctrl_shift('x'), "Remove the range and close the gap (later clips move left)", C::Arr(AC::RangeOp("delete_ripple"))),
+    act("arr.range_insert_time", "Insert Time", M::Range, ctrl_shift('i'), "Insert empty time the range's length at its start (later clips move right)", C::Arr(AC::RangeOp("insert_time"))),
+    act("arr.range_crop", "Crop to Range", M::Range, ctrl_shift('c'), "Keep only what lies inside the range on its tracks", C::Arr(AC::RangeOp("crop"))),
+    act("arr.range_duplicate", "Duplicate Range", M::Range, None, "Paste what is inside the range right after it", C::Arr(AC::RangeOp("duplicate"))),
+    act("arr.section", "Section from Range", M::Range, None, "Name the range as a song section (the panel's Name field)", C::Arr(AC::SectionFromRange)),
+    div(act("arr.overlap", "Overlap Mode: Next", M::Range, None, "Cycle what a clip moved onto others does to them (the engine's modes: trim, crossfade, free)", C::Arr(AC::CycleMode("overlap")))),
+    act("arr.ripple", "Ripple Mode: Next", M::Range, None, "Cycle ripple (off, track, all): whether a deletion closes its gap", C::Arr(AC::CycleMode("ripple"))),
+    act("arr.snap_edges", "Snap to Clip Edges", M::Range, None, "Moving a clip also snaps to other clips' edges and to markers", C::Arr(AC::ToggleMode("snap_to_edges"))),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
@@ -371,6 +448,10 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Help => "Help",
         M::Snap => "Edit > Grid",
         M::Notes => "Notes",
+        M::Clip => "Clip",
+        M::Track => "Track",
+        M::Navigate => "Navigate",
+        M::Range => "Range",
     }
 }
 
@@ -410,6 +491,10 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "transport" => MenuId::Transport,
             "engine" => MenuId::Engine,
             "help" => MenuId::Help,
+            "clip" => MenuId::Clip,
+            "track" => MenuId::Track,
+            "navigate" => MenuId::Navigate,
+            "range" => MenuId::Range,
             m => return Err(format!("menu.open: no menu '{m}'")),
         }),
         "exit.save" => C::ExitSave,
@@ -465,7 +550,10 @@ pub fn parse(line: &str) -> Result<Command, String> {
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
-        _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
+        _ => match crate::arrange_cmd::parse(id, rest) {
+            Some(r) => C::Arr(r?),
+            None => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
+        },
     })
 }
 
@@ -610,6 +698,10 @@ impl App {
             C::NudgeVelocity(d) => self.nudge_velocity(d),
             C::EditNote { note, start, len, pitch, vel } => self.edit_note(note, start, len, pitch, vel),
             C::Quantize => self.quantize_notes(),
+            // W2: with no piano-roll selection, the clipboard keys copy, cut and paste clips.
+            C::CopyNotes if !self.notes_active() && !self.sel.clips().is_empty() => self.run_arrange(crate::arrange_cmd::ArrCmd::CopyClips),
+            C::CutNotes if !self.notes_active() && !self.sel.clips().is_empty() => self.run_arrange(crate::arrange_cmd::ArrCmd::CutClips),
+            C::PasteNotes if !self.notes_active() && self.arr.copied.is_some() => self.run_arrange(crate::arrange_cmd::ArrCmd::PasteClips),
             C::CopyNotes => {
                 self.copy_notes();
             }
@@ -929,6 +1021,7 @@ impl App {
                 self.menu = None;
                 self.context = None;
                 self.palette = None;
+                self.arr.band = None;
             }
             C::Quit => self.request_exit(),
             C::ExitSave => self.finish_exit(zene_link::ExitChoice::Save),
@@ -941,6 +1034,7 @@ impl App {
             C::EngineRestart => self.engine.restart(),
             C::Export(c) => self.run_export(c),
             C::Plugin(c) => self.run_plugin(c),
+            C::Arr(c) => self.run_arrange(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }
@@ -1145,6 +1239,7 @@ impl App {
                     output: None,
                     source: if midi { demo::PACKS[it.pack].name.to_string() } else { String::new() },
                     strip: true,
+                    hidden: false,
                 });
                 id
             });

@@ -165,6 +165,8 @@ pub struct ZeneEngine {
     pub render: crate::export::Renderer,
     /// Plug-in editor windows and parameter streaming (Q050-515).
     pub editors: crate::zene_plugins::EditorLink,
+    /// W2: markers, sections, locations, the tempo map, folders, clip facts, automation, the arrangement edits.
+    pub arrange: crate::zene_arrange::ArrangeLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -238,6 +240,7 @@ impl ZeneEngine {
             record: Default::default(),
             render: Default::default(),
             editors: Default::default(),
+            arrange: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -295,6 +298,7 @@ impl ZeneEngine {
             self.record.connected(self.session.ready_kind() != ReadyKind::Reconnected);
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
+            self.arrange.connected();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -303,6 +307,7 @@ impl ZeneEngine {
         }
         for (id, err) in self.store.take_outcomes() {
             self.history.outcome(id, err.is_none());
+            self.arrange.on_outcome(id, err.is_none());
             self.library.on_outcome(id, err.as_deref());
             if err.is_some() {
                 self.journal.refused(id);
@@ -319,6 +324,7 @@ impl ZeneEngine {
             self.editors.on_event(ev);
         }
         self.record.on_events(&evs);
+        self.arrange.on_events(&evs);
         for (id, r) in self.store.take_journal_results() {
             self.history.on_result(id, &r);
         }
@@ -382,6 +388,7 @@ impl ZeneEngine {
         self.messages.extend(self.library.take_messages());
         if !self.awaiting_load {
             self.pump_plugins(&conn);
+            self.pump_arrange(&conn);
         }
         self.messages.extend(self.editors.take_messages());
         self.pump_record(&conn);
@@ -443,6 +450,21 @@ impl ZeneEngine {
         }
     }
 
+    /// The engine's project is read and the store can take edits (W2 helpers below).
+    pub(crate) fn ready_for_edits(&self) -> bool {
+        !self.awaiting_load && self.store.phase() == Phase::Ready
+    }
+    /// What the UI changed before goes first, in the order it was made.
+    pub(crate) fn sync_ui(&mut self, conn: &Connection, ui: &Project) {
+        self.sync_now(conn, ui, false);
+    }
+    pub(crate) fn count_requests(&mut self, n: u32) {
+        self.own_requests += n;
+    }
+    pub(crate) fn push_messages(&mut self, m: Vec<String>) {
+        self.messages.extend(m);
+    }
+
     fn store_requests(&self) -> u64 {
         let s = &self.store.stats;
         s.reads_sent + s.probes_sent + s.edits_sent
@@ -494,7 +516,7 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
-        if self.journal.on_completion(&c) {
+        if self.journal.on_completion(&c) || self.arrange.on_completion(&c) {
             return;
         }
         if let Some(conn) = self.session.connection().cloned() {
@@ -538,7 +560,7 @@ impl ZeneEngine {
     /// Offer the UI a new projection when the store changed (not during a gesture; held while a
     /// resync is being read or an edit waits for an id, at most `MAX_HOLD`).
     fn publish(&mut self, ui: &Project, deferred: usize) {
-        let version = (self.store.version(), 0);
+        let version = (self.store.version(), self.arrange.layout_version);
         if self.store.phase() != Phase::Ready || version == self.published || (self.in_gesture && !self.awaiting_load) {
             return;
         }
@@ -551,7 +573,9 @@ impl ZeneEngine {
         self.held_since = None;
         self.published = version;
         let next_id = ui.next_id.max(self.shadow.next_id);
-        let (p, maps) = zene_view::project(&self.store.view(), next_id);
+        let view = self.store.view();
+        let (mut p, maps) = zene_view::project(&view, next_id);
+        self.arrange.apply_layout(&mut p, &view);
         self.maps = maps;
         let remaps: Vec<(u32, u32)> = self.store.take_remaps().into_iter().map(|(l, e)| (l, ui_id(&e))).collect();
         let mut chans: Vec<String> = self.store.base().channels.iter().map(|c| c.id.clone()).collect();
@@ -602,7 +626,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading() || self.arrange.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1119,6 +1143,22 @@ impl Engine for ZeneEngine {
 
     fn restart(&mut self) {
         self.session.restart();
+    }
+
+    fn arrange(&self) -> Option<&crate::arrange_model::ArrangeView> {
+        Some(&self.arrange.view)
+    }
+
+    fn arrange_op(&mut self, ui: &Project, op: &crate::arrange_model::ArrOp) -> Result<(Option<&'static str>, String), String> {
+        self.arrange_op_impl(ui, op)
+    }
+
+    fn arrange_focus(&mut self, clips: &[ClipId], track: Option<TrackId>, enums: bool) {
+        self.arrange_focus_impl(clips, track, enums);
+    }
+
+    fn take_arrange_select(&mut self) -> Option<Vec<ClipId>> {
+        self.take_arrange_select_impl()
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {

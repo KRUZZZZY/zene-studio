@@ -128,7 +128,7 @@ pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
             id,
             name: t.name.clone(),
             kind: track_kind(&t.kind),
-            color: id as usize % 8,
+            color: crate::arrange_model::palette_index(&t.color).unwrap_or(id as usize % 8),
             volume_db: ch.map_or(0.0, |c| gain_to_db(c.volume)),
             pan: ch.map_or(0.0, |c| c.pan as f32),
             // The track's own mute: one silenced by another's solo shows that apart (Q050-511).
@@ -137,6 +137,7 @@ pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
             output,
             source: t.instrument.clone(),
             strip: own.is_some(),
+            hidden: t.hidden,
         });
         maps.tracks.insert(id, t.id.clone());
         if let Some(c) = own {
@@ -159,6 +160,7 @@ pub fn project(v: &EProject, next_id: u32) -> (Project, ViewMaps) {
                 output: if c.is_master { None } else { feeds(&c.id) },
                 source: String::new(),
                 strip: true,
+                hidden: false,
             });
             maps.channels.insert(id, c.id.clone());
         }

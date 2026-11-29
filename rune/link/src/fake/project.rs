@@ -94,6 +94,8 @@ pub struct FProject {
     pub takes: std::collections::BTreeMap<String, (i64, bool)>,
     /// Audio clips armed for the next recording pass (`clip.set_record`).
     pub armed_clips: Vec<String>,
+    /// W2: markers, sections, locations, tempo map, clip and track flags, range, automation.
+    pub arr: super::arrange::FArrange,
     next: u64,
     next_ch: u64,
 }
@@ -113,6 +115,7 @@ impl FProject {
     pub fn with_tracks(names: &[String], tempo: i64) -> FProject {
         // The engine's default loop: the first bar, off.
         let mut p = FProject { tempo, next: 1, next_ch: 1, loop_end: 192, overlap: "trim".into(), ripple: "off".into(), library: super::library::default_library(), ..Default::default() };
+        p.arr.sig = (4, 4);
         p.channels.push(FChannel { id: "ch-0".into(), name: "Master".into(), master: true, volume: 1.0, pan: 0.0, muted: false, soloed: false });
         for n in names {
             p.add_track("instrument", n);
@@ -210,8 +213,12 @@ impl FProject {
     }
 
     fn track_json(&self, t: &FTrack, i: usize) -> Value {
-        json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed, "muted_own": t.muted_own, "muted_by_solo": t.by_solo,
-               "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()})
+        let mut v = json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed, "muted_own": t.muted_own, "muted_by_solo": t.by_solo,
+               "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()});
+        if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::arrange::track_fields(self, &t.id)) {
+            o.extend(x);
+        }
+        v
     }
 
     fn clip_json(c: &FClip) -> Value {
@@ -238,6 +245,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::arrange::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::mixer::read(self, cmd, args) {
             return Some(r);
         }
@@ -292,6 +302,13 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        if let Some(r) = super::arrange::edit(self, cmd, a) {
+            let r = r?;
+            if is_edit(cmd) && cmd != "arrangement.modes" {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
         let lib = std::mem::take(&mut self.library);
         let done = super::clips::edit(self, cmd, a, &lib);
         self.library = lib;
@@ -509,5 +526,5 @@ impl FNote {
 
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
-    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips")
+    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd)
 }

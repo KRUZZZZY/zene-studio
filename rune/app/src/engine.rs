@@ -273,6 +273,22 @@ pub trait Engine {
     fn plugin_ask(&mut self, _ask: crate::plugins::Ask) -> Result<String, String> {
         Err("Plug-ins are the engine's: the demo's simulation has none (start with --engine-bin)".into())
     }
+    /// W2: the arrangement's engine views (markers, sections, locations, tempo map, folders, clip
+    /// facts, automation). `None`: no engine (the demo has none of them).
+    fn arrange(&self) -> Option<&crate::arrange_model::ArrangeView> {
+        None
+    }
+    /// Carry out an arrangement op: `Ok` names the undo step to record (`None`: nothing journalled)
+    /// and what to say; `Err` why nothing was sent.
+    fn arrange_op(&mut self, _ui: &Project, _op: &crate::arrange_model::ArrOp) -> Result<(Option<&'static str>, String), String> {
+        Err(crate::arrange_model::NO_ENGINE.into())
+    }
+    /// What the UI shows (selected clips, the inspected track) and whether it needs the enumerations.
+    fn arrange_focus(&mut self, _clips: &[ClipId], _track: Option<TrackId>, _enums: bool) {}
+    /// Clips a recalled saved selection brought back, for the UI to select.
+    fn take_arrange_select(&mut self) -> Option<Vec<ClipId>> {
+        None
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

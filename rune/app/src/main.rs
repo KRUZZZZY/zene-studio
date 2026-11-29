@@ -5,6 +5,10 @@
 //! `--scene NAME` picks a prepared state (`--list-scenes`). `--commands FILE` runs a command
 //! script (one command a line, see `command::parse`) before the first frame.
 
+mod arrange_cmd;
+mod arrange_lane;
+mod arrange_model;
+mod arrange_view;
 mod art;
 mod brand;
 mod browser;
@@ -39,6 +43,8 @@ mod timeline;
 mod ui;
 #[cfg(unix)]
 mod zene;
+#[cfg(unix)]
+mod zene_arrange;
 #[cfg(unix)]
 mod zene_audition;
 #[cfg(unix)]
@@ -118,6 +124,10 @@ mod real_plugin_tests;
 mod a11y_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
+#[cfg(all(test, unix))]
+mod arrange_w2_tests;
+#[cfg(all(test, unix))]
+mod real_arrange_w2_tests;
 
 use std::time::Duration;
 
@@ -396,6 +406,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.recording().map_or(0, |r| r.version),
         s.engine.renderer_ref().map_or((0, 0), |r| (r.finished, r.settings_seen)),
         plugins.0,
+        crate::arrange_lane::follow(s),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -474,7 +485,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64)> = const { std::cell::Cell::new((0, (0, 0), 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

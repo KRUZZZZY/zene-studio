@@ -56,6 +56,9 @@ pub struct Track {
     /// It has a mixer strip of its own (fader, pan, meter). With an engine, a track has one only
     /// when it alone feeds a mixer channel; a track on the master or on a shared channel has none.
     pub strip: bool,
+    /// Hidden from the arranger (W2: the engine's `track.set_visible`, or inside a collapsed folder).
+    /// It still plays and keeps its mixer strip; only the lanes leave it out.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -282,7 +285,7 @@ impl Project {
     }
     /// Tracks that own a timeline lane, in display order.
     pub fn lanes(&self) -> impl Iterator<Item = &Track> {
-        self.tracks.iter().filter(|t| t.kind.is_lane())
+        self.tracks.iter().filter(|t| t.kind.is_lane() && !t.hidden)
     }
     pub fn lane_index(&self, id: TrackId) -> Option<usize> {
         self.lanes().position(|t| t.id == id)

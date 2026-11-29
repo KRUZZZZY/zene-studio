@@ -34,6 +34,8 @@ pub enum DockTab {
     PianoRoll,
     /// The input, armed tracks, takes and interrupted recordings (Q050-514).
     Record,
+    /// W2: markers, sections, locations, tempo map, clip edits, track, automation, arranger modes.
+    Arrange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,12 @@ pub enum MenuId {
     Snap,
     /// The piano roll's note commands (Q050-510).
     Notes,
+    /// W2: the selected clips' commands (also the clip's context menu), the track list's, the
+    /// markers/locations/zoom/clip-step commands and the time range's operations.
+    Clip,
+    Track,
+    Navigate,
+    Range,
 }
 
 /// A context menu opened at a window point.
@@ -260,6 +268,8 @@ pub struct App {
     pub export: crate::export::ExportUi,
     /// Plug-in parameters and editors (Q050-515): a drag in progress, the filter, the typed entry.
     pub plugins: crate::plugins::PluginUi,
+    /// W2: the arranger's tool, range, zoom history and the arrangement panel's entries.
+    pub arr: crate::arrange_cmd::ArrangeUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -372,6 +382,7 @@ impl App {
             file_dialog: None,
             export: Default::default(),
             plugins: Default::default(),
+            arr: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

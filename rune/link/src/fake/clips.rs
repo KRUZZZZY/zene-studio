@@ -135,6 +135,10 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value, library: &[LibEntry]) -> Opt
             c.offset += ns - c.start;
             c.length = end - ns;
             c.start = ns;
+            // An optional 'end' trims the tail in the same step (as the engine's clip.trim).
+            if let Some(e) = a["end"].as_i64() {
+                c.length = (e - ns).max(1);
+            }
             let r = json!({"clip": id, "position": c.start, "length": c.length, "offset": c.offset});
             overlap(p, &id);
             Ok(r)
