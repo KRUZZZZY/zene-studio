@@ -31,19 +31,23 @@ to correct with, before it divides.
 
 ### Why the outcome is not "already zero gain, nothing to see"
 
-Two measurements, both run this session:
+Three probes, run this session; their sources and outputs are in the log folder
+(`probe.cpp`, `probe2.cpp`, `probe-1-float.log`, `probe-2-original.log`,
+`probe-3-fixed.log`):
 
-1. `$TMPDIR/p14-109-scratch/probe.cpp` reproduces the function's arithmetic with a `float`
-   accumulator: `gain=0`, then `normalized: -nan -nan  isfinite=0`. That is the finding's
-   NaN, exactly.
-2. The same call through the library object the tests link
-   (`build/src/CMakeFiles/lmmsobjs.dir/core/fft_helpers.cpp.o`) gives
-   `rc=0 w0=0 w1=2 finite=1`, and the un-normalized window is `{0, 7.6605388699135801e-15}`:
-   GCC kept the sum in wider precision, so the mean gain was 7.7e-15 rather than 0 and the
-   division amplified that residue to 2.0 while reporting success. Same defect, different
-   visible output, platform dependent.
-3. After the fix the same probe prints `rc=-1 w0=0 w1=7.6605388699135801e-15 finite=1`,
-   and the un-normalized path is unchanged (`unnormalized rc=0 w0=0 w1=7.66...e-15`).
+1. `probe.cpp` reproduces the function's arithmetic with a `float` accumulator
+   (`g++ -std=c++20 -O2 probe.cpp -o probe && ./probe`):
+   `gain=0`, then `normalized: -nan -nan  isfinite=0`. That is the finding's NaN, exactly.
+2. The same call into the original source (`git -C <wt> show HEAD~1:src/core/fft_helpers.cpp`
+   compiled with `g++ -std=c++20 -O2 -fPIC -I <wt>/include -I <wt>/build/src -c`, linked
+   with `probe2.cpp` and `-lfftw3f`) prints `rc=0 w0=0 w1=2 finite=1`, with the
+   un-normalized window `{0, 7.6605388699135801e-15}`: GCC kept the sum in wider precision,
+   so the mean gain was 7.7e-15 rather than 0 and the division amplified that residue to 2.0
+   while reporting success. Same defect, different visible output, platform dependent.
+3. After the fix, the same probe linked against the object the tests use
+   (`build/src/CMakeFiles/lmmsobjs.dir/core/fft_helpers.cpp.o`) prints
+   `rc=-1 w0=0 w1=7.6605388699135801e-15 finite=1`, and the un-normalized path is unchanged
+   (`unnormalized rc=0 w0=0 w1=7.66...e-15`).
 
 That is also why the fix is not an exact `gain == 0` test: my first attempt used
 `if (!(gain > 0.0f))`, and the regression stayed red (`test-3-green.log`, EXIT=8, actual 0
@@ -89,6 +93,10 @@ is the code the command returned.
 | Build the rest of the FFT/spectrum family | `cmake --build build --target SaSpectrumViewTest ConvolutionFftwPlanScopeTest -j4 > $LOGS/build-7-family.log 2>&1` | 0 |
 | Family run, 3/3 targets | `ctest -R '^(SaSpectrumView\|ConvolutionFftwPlanScopeTest\|AudioAnalysisTest)$' --output-on-failure > $LOGS/test-9-family.log 2>&1` | **0** |
 | Gates, final | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOGS/gate-2.log 2>&1` | **0** |
+| Probe 1, float accumulator (NaN path) | `g++ -std=c++20 -O2 probe.cpp -o probe && ./probe > $LOGS/probe-1-float.log 2>&1` | 0 |
+| Probe 2, original source (`rc=0`, `{0, 2}`) | `git -C <wt> show HEAD~1:src/core/fft_helpers.cpp > fft_helpers_base.cpp && g++ -std=c++20 -O2 -fPIC -I <wt>/include -I <wt>/build/src -c fft_helpers_base.cpp -o fft_helpers_base.o && g++ -std=c++20 -O2 -I <wt>/include -I <wt>/build/src probe2.cpp fft_helpers_base.o -o probe2-base -lfftw3f && ./probe2-base > $LOGS/probe-2-original.log 2>&1` | 0 |
+| Probe 3, fixed object (`rc=-1`) | `./probe2-fixed > $LOGS/probe-3-fixed.log 2>&1` (`probe2-fixed` is `probe2.cpp` linked with `build/src/CMakeFiles/lmmsobjs.dir/core/fft_helpers.cpp.o`) | 0 |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-109 > $LOGS/submit-1.log 2>&1` | **0** (`RESULT: PASS - submit`, no FAIL) |
 
 The RED message, from `test-6-red-negctl.log`:
 
