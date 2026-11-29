@@ -101,11 +101,15 @@ All commands from the worktree root unless a directory is named; logs in
   `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`,
   `check-namespace`, `no-tautology`, `doc-figures`, `complexity` ("no new item in
   your files"), `file-length` ("no new item in your files"); `RESULT: PASS`.
+  Rerun on the committed tree: `... > .../logs/gate-2.log 2>&1; echo GATE_EXIT=$?` -
+  **GATE_EXIT=0**, the same eight PASS rows, `RESULT: PASS`.
 - `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
   /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-25 new-p22-25 >
   .../logs/submit-1.log 2>&1; echo EXIT=$?` - **EXIT=0**: no FAIL row ("commits on the
   branch", "working tree clean", the report, "claim-only closure", "gates" all PASS),
   `RESULT: PASS - submit`; the five ASK items are answered in `## Self-check` below.
+  Rerun on the committed tree: `... > .../logs/submit-2.log 2>&1; echo SUBMIT_EXIT=$?` -
+  **SUBMIT_EXIT=0**, the same five PASS rows, `RESULT: PASS - submit`.
 
 No product code, header, test or registration list was changed, so there is no
 reverse-patch step (procedure 4b) to run and no build of a changed target.
