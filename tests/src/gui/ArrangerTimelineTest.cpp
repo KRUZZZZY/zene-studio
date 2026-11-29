@@ -146,6 +146,35 @@ ClipView* viewOf(const Clip* clip)
 	return nullptr;
 }
 
+//! Counts the paint events one widget receives: a lane that shows a new tempo had to be repainted to show it.
+class PaintCounter final : public QObject
+{
+public:
+	explicit PaintCounter(QObject* parent = nullptr) : QObject(parent) {}
+
+	void reset() { m_count = 0; }
+	int count() const { return m_count; }
+
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++m_count; }
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	int m_count = 0;
+};
+
+/*! Delivers the repaint requests queued for @a widget and its window, and nothing else: no timer fires and no
+ *  other event-loop turn runs, so @a widget paints here only when it was itself asked to repaint. The chord
+ *  lane's poll is what else can ask (ArrangerRulerLanes::followChordTrack): delivering what it queued before a
+ *  measurement keeps it out of it. */
+void deliverQueuedRepaints(QWidget* widget)
+{
+	QCoreApplication::sendPostedEvents(widget, QEvent::UpdateRequest);
+	QCoreApplication::sendPostedEvents(widget->window(), QEvent::UpdateRequest);
+}
+
 } // namespace
 
 class TestTrackLabel final : public TrackLabelButton
@@ -185,6 +214,10 @@ private slots:
 	void backAndForwardAfterTheToggleNeverNoOp();
 
 	void theRulerHasALaneEachUnderTheBarRuler();
+
+	//! gui-1129: the tempo lane draws the song's tempo when it is painted, so a tempo change has to repaint it -
+	//! the lane kept the old tempo until an unrelated interaction repainted the arranger.
+	void aTempoChangeRepaintsTheTempoLane();
 
 	//! The numbered bar ruler, not the lanes, is what a click seeks on, so it has to be a band of its own with
 	//! a usable height: listed once in the song editor's layout, and clicked near bar 3 it puts the play position
