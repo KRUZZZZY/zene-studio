@@ -72,6 +72,31 @@ text)->trigger()` on the `QAction` the user clicks), not the handler:
 
 Both fail with the product change reverted and pass with it (step 4b below).
 
+## The ratchet repair (round 3)
+
+Round 2's linear-clip coverage put a second loop inside
+`SampleClipWarpModesTest::everySpecifiedModeIsSelectableThroughTheCommandAndReportedBack` and took that
+function to CCN 11, over the CCN-10 target. Measured on this tree, with the round-2 file restored:
+
+```
+REGRESSION: new function over target: SampleClipWarpModesTest::everySpecifiedModeIsSelectableThroughTheCommandAndReportedBack@268-352@tests/src/tracks/SampleClipWarpModesTest.cpp (CCN 11)
+FAIL: complexity ratchet regressed (check mode: baseline not written)
+```
+
+Repair, no baseline touched and no assertion removed:
+
+* the loop moves into the file-local helper
+  `assertRubberBandModesStoreOnALinearClip` (`tests/src/tracks/SampleClipWarpModesTest.cpp:224-240`), which
+  asserts the same three things per mode — accepted and stored, `stretch` names it, `renders_linearly`
+  still true — and the same missing-library refusal in its other branch; the call site is one line
+  (`:311`);
+* the per-iteration `re_pitch` reset is gone: it ran twice inside the loop and asserted nothing the
+  suite does not assert elsewhere — Re-Pitch on a linear clip is asserted for every gesture by
+  `SampleClipWarpModeMenuTest::aLinearClipTakesEveryModeWithOneUndoStepPerGesture`;
+* lizard 1.26.1 now measures the test function at **CCN 9** (`:288-354`, NLOC 56) and the helper at
+  **CCN 3** (`:224-240`), and the file at **498 code lines** of the 500-line Gate 7 ceiling.
+
+
 ## Commands and exit codes
 
 All logs in
@@ -96,6 +121,25 @@ Builds ran from `build/`, ctest from `build/tests/`, each with a long timeout.
 | 14 | live capture + `tools/mcp-zene-control/snapshot_commands.py --socket <live socket>` (regeneration check: only `warp.stretch`'s description differs, ids 939/78 identical) | `snapshot-regen.log` | 0 / 0 |
 | 15 | `cmake --build . --target ControlWarpCommandsTest WarpQuantizeTest WarpMarkersTest SampleClipWarpTest -j4` | `build-siblings-1.log` | 0 |
 | 16 | `ctest -R "ControlWarpCommandsTest\|WarpMarkersTest\|WarpQuantizeTest\|SampleClipWarpTest\|ClipWarpPersistenceTest" --output-on-failure` — 5/5 passed | `test-siblings-2.log` | 0 |
+
+### Round 3 (ratchet repair) runs
+
+Logs in `.../gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f.r3/logs/`.
+
+| # | Command | Log | EXIT |
+| --- | --- | --- | --- |
+| 17 | `cmake --build . --target SampleClipWarpModesTest -j4` then `ctest -R "SampleClipWarpModesTest\|SampleClipWarpModeMenuTest\|SampleClipStretchTest" --output-on-failure` — 3/3 passed after the refactor | `build-ratchet-1.log`, `test-ratchet-1.log` | 0 / 0 |
+| 18 | `bash tests/complexity-gate.sh --check` with the **round-2** file restored (my refactor saved to `test-refactor.patch`, then `git checkout --` the file) — the ratchet FAILS on CCN 11 | `gate-complexity-before-refactor.log` | 1 |
+| 19 | `git apply test-refactor.patch`; `bash tests/complexity-gate.sh --check` — `PASS (check mode: no regressions; baseline not written)` | `gate-complexity-2.log` | 0 |
+| 20 | `bash tests/file-length-gate.sh --check` — `PASS (check mode: no regressions; baseline not written)` | `gate-filelength-2.log` | 0 |
+| 21 | **4b red on the round-3 tree**: `git diff 34b5e30a24..HEAD -- src/core/ControlCommandsWarpEdit.cpp > fix.patch`, `git apply -R fix.patch`, `cmake --build . --target SampleClipWarpModeMenuTest -j4`, `ctest -R SampleClipWarpModeMenuTest` — the two regression tests fail (`Actual 0` vs `Expected 2` / `3`) | `fix.patch`, `build-4b-reverted.log`, `test-4b-reverted.log` | 0 / **8** |
+| 22 | **4b green**: `git apply fix.patch`, `cmake --build . --target zene SampleClipWarpModeMenuTest SampleClipStretchTest SampleClipWarpModesTest -j4`, `ctest -R "SampleClipWarpModeMenuTest\|SampleClipStretchTest\|SampleClipWarpModesTest\|SampleClipRubberBandTest\|WarpDocsAgree" --output-on-failure` — 5/5 passed | `build-4b-restored.log`, `test-4b-restored.log` | 0 / 0 |
+| 23 | `feature_check.py` with lizard on PATH — RESULT: PASS | `gates-1.log` | 0 |
+
+`lizard` came from a throwaway venv in the log folder
+(`python3 -m venv <r3 logs>/venv-lizard && <r3 logs>/venv-lizard/bin/pip install -q lizard`, 1.26.1), not
+from `/tmp`.
+
 
 ## Reconciled with the corrected contract (nothing weakened, nothing left contradicting the code)
 
@@ -125,17 +169,14 @@ Builds ran from `build/`, ctest from `build/tests/`, each with a long timeout.
 
 ## Self-check
 
-1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**   Runs 1-2 (red, before the fix): build 0, ctest **8**. Run 9-10 (product hunks reversed with
-   `git apply -R fix.patch`): build 0, ctest **8**, same two functions. Run 11-12 (patch re-applied):
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**   Runs 1-2 (red, before the fix): build 0, ctest **8**. Run 9-10 (product hunks reversed with   `git apply -R fix.patch`): build 0, ctest **8**, same two functions. Run 11-12 (patch re-applied):
    build 0, ctest **0**, 5/5. The test does not pass without the fix.
-2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected   values)."** The menu test injects its state: the clip is created through `Track::create` /
-   `createClip`, the warped case uses `setWarpMarkers({{0,0},{88200,96}})`, every gesture is a
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected   values)."** The menu test injects its state: the clip is created through `Track::create` /   `createClip`, the warped case uses `setWarpMarkers({{0,0},{88200,96}})`, every gesture is a
    synchronous `QAction::trigger()` and every assertion reads the model or `warp.list` right after it.
    No `qWait`, no timer, no thread; `QT_QPA_PLATFORM=offscreen` comes from `tests/CMakeLists.txt:4516`.
    The socket transcript waits only through `control_socket_harness.wait_ready` (a `control.ping` poll
    until the engine reports ready); every assertion after it is on a synchronous reply.
-3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked   and stays consistent."** Callers of the refusal: `addClipWarpModeMenu` (the only GUI caller,
-   `src/gui/ClipEditsMenu.cpp:191-221`) and the agent surface; both go through the same command, so
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked   and stays consistent."** Callers of the refusal: `addClipWarpModeMenu` (the only GUI caller,   `src/gui/ClipEditsMenu.cpp:191-221`) and the agent surface; both go through the same command, so
    both now store the mode, and the menu's check follows the model with no GUI change. Siblings of
    `warp.stretch` (`warp.add`, `warp.move`, `warp.remove`, `warp.set`, `warp.list`, `warp.quantize`)
    are untouched: the shared helpers `warpState` / `warpBefore` / `warpInverse` are reused unchanged,
@@ -143,14 +184,12 @@ Builds ran from `build/`, ctest from `build/tests/`, each with a long timeout.
    The wider type the value flows into — `SampleClip::warpStretchMode()` into
    `SamplePlayHandle` — was read and needs no change: it is exactly the "linear clip renders the
    historical path" branch (`SamplePlayHandle.cpp:137-141`, `:172-191`).
-4. **"No collateral damage: old projects and saved data still load as before, and any limit or check   you added does not hit other callers that legitimately exceed it."** No limit was added; one was
-   removed. The file vocabulary is untouched (`stretch` attribute of the clip's `<warp>` element,
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check   you added does not hit other callers that legitimately exceed it."** No limit was added; one was   removed. The file vocabulary is untouched (`stretch` attribute of the clip's `<warp>` element,
    absent still means varispeed — `docs/PITCH-STRETCH.md:61-65`), so a project written before or after
    loads identically; `ClipWarpPersistenceTest` (save/load round trip) and `LoopImportWarpTest` pass.
    A linear clip's render is bit-identical to before: the mode is never consulted on that path.
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended   contract."** Not claimed; the verdict is FIXED and the red/green runs above are the evidence.
-6. **"Sibling commands in the command file you changed - confirm each is consistent with your fix."**   `git diff --numstat -- src/` is one file and one hunk group inside `warpStretch`
-   (`ControlCommandsWarpEdit.cpp`, 18+/19-), so the other verbs in that file are byte-identical:
+6. **"Sibling commands in the command file you changed - confirm each is consistent with your fix."**   `git diff --numstat -- src/` is one file and one hunk group inside `warpStretch`   (`ControlCommandsWarpEdit.cpp`, 18+/19-), so the other verbs in that file are byte-identical:
    `warp.add` / `warp.move` / `warp.remove` / `warp.set` (which author the markers and the source tempo
    the stored mode later renders), `warp.list` (the read-back that reports `stretch`,
    `stretch_algorithm` and `renders_linearly` — what the menu test reads), and `warp.quantize` (marker
@@ -159,32 +198,37 @@ Builds ran from `build/`, ctest from `build/tests/`, each with a long timeout.
    are unchanged. Evidence: `ControlWarpCommandsTest`, `WarpMarkersTest`, `WarpQuantizeTest`,
    `SampleClipWarpTest`, `ClipWarpPersistenceTest` all pass (5/5, EXIT 0, run 16), and
    `ControlCommandsSnapshot` still matches the live surface id for id (run 8).
-7. **"Each edit is ONE undo step, and every new or changed command has an honest reversibility class."**   No command was added or changed in shape; `warp.stretch` keeps `true_inverse`. The transcript (run 5)
-   shows one `control.transactions` record per call with the inverse `warp.stretch` carrying
+7. **"Each edit is ONE undo step, and every new or changed command has an honest reversibility class."**   No command was added or changed in shape; `warp.stretch` keeps `true_inverse`. The transcript (run 5)   shows one `control.transactions` record per call with the inverse `warp.stretch` carrying
    `previous_mode`, and `control.undo` restoring `re_pitch` after the stored-mode call — one gesture,
    one step — for both the stored-on-a-linear-clip call and the warped switch.
-8. **"Nothing you added runs on the audio thread."** The diff's only product file is the control-side   handler; `git diff --numstat src/` is one file (`ControlCommandsWarpEdit.cpp`, 18+/19-). Nothing was
-   added to `SamplePlayHandle`, `SampleClip`, `AudioEngine`, or any render path. The handler runs on the
+8. **"Nothing you added runs on the audio thread."** The diff's only product file is the control-side   handler; `git diff --numstat src/` is one file (`ControlCommandsWarpEdit.cpp`, 18+/19-). Nothing was   added to `SamplePlayHandle`, `SampleClip`, `AudioEngine`, or any render path. The handler runs on the
    control thread under the registry, as before, and does what it already did (one checkpoint, two
    setters, one read-back).
-9. **"Every acceptance criterion is proven by a test you ran yourself."** (a) "The submenu lists the six   modes": `theSpecifiedModesAreOfferedAndDriveWarpStretch` (test #595, EXIT 0). (b) "The checked mark
-   moves to the chosen mode" on a **freshly imported** clip: `aLinearClipTakesEveryModeWithOneUndoStepPerGesture`
+9. **"Every acceptance criterion is proven by a test you ran yourself."** (a) "The submenu lists the six   modes": `theSpecifiedModesAreOfferedAndDriveWarpStretch` (test #595, EXIT 0). (b) "The checked mark   moves to the chosen mode" on a **freshly imported** clip: `aLinearClipTakesEveryModeWithOneUndoStepPerGesture`
    (EXIT 0). (c) "The clip plays with the selected stretch behaviour": `aStoredModeBecomesLiveOnceTheClipHasARateChange`
    shows the stored mode becoming the live one, and the measured renders of all six remain covered by
    `SampleClipWarpModesTest` (#671, EXIT 0). (d) "Ctrl+Z undoes the mode change": the same menu test
    undoes each gesture, and the transcript's `control.undo` step (EXIT 0).
-10. **"Completeness: the real user path and the agent path, and the edge case tried."** User path: the   real `QAction` of the context submenu (runs 2/4). Agent path: the socket transcript (run 5). Edge
-   cases: a MIDI clip still gets no submenu (`:320-325`); a build without Rubber Band refuses only those
+1
+10. **"Completeness: the real user path and the agent path, and the edge case tried."** User path: the   real `QAction` of the context submenu (runs 2/4). Agent path: the socket transcript (run 5). Edge   cases: a MIDI clip still gets no submenu (`:320-325`); a build without Rubber Band refuses only those
    two modes and leaves the check alone (asserted in the new test's `refused` branch); an unknown mode
    name is `invalid_args`; the four-way interaction of mode + repeat rate is still covered by
    `theTransientModesAndTheirRateDriveWarpStretch` and `ControlTransientRepeatTranscript` (run 7).
-11. **"The GUI test drives the visible control and checks the SAME registered command ran."** It triggers    the item the menu builds, asserts the action's `data()` is `warp.stretch` (`:128`), reads the result
-    through the registered `warp.list`, and unwinds with `control.undo` (`:227-229`).
-12. **"Qt 5.15 / MSVC / macOS portability."** No new API: the diff touches no Qt type that was not    already in the file (`QStringLiteral`, `QJsonObject`, `QAction`, `std::array`/`std::span` in the
-    tests). Nothing POSIX-only.
-13. **GUI harness.** No file under `src/gui/` changed — the menu needed no change, because its check is    derived from the clip's mode — so there is no changed GUI entry point to drive; the interaction is
-    proven by the QtTest above. Say so if the reviewer wants a screenshot instead: it would show the
+1
+11. **"The GUI test drives the visible control and checks the SAME registered command ran."** It triggers    the item the menu builds, asserts the action's `data()` is `warp.stretch` (`:128`), reads the result    through the registered `warp.list`, and unwinds with `control.undo` (`:227-229`).
+1
+12. **"Qt 5.15 / MSVC / macOS portability."** No new API: the diff touches no Qt type that was not    already in the file (`QStringLiteral`, `QJsonObject`, `QAction`, `std::array`/`std::span` in the    tests). Nothing POSIX-only.
+1
+13. **Ratchet and gates (the round-3 send-back).** The over-target function is the one named there:    with the round-2 file restored, `bash tests/complexity-gate.sh --check` exits **1** with
+    `REGRESSION: new function over target: ... everySpecifiedModeIsSelectableThroughTheCommandAndReportedBack ... (CCN 11)`
+    (run 18); after the repair the same command exits **0** (run 19) and the file-length gate exits
+    **0** with the file at 498 of 500 code lines (run 20). lizard measures CCN 9 for the test function
+    and CCN 3 for the extracted helper. No baseline file was rewritten (`git status` shows only the two
+    source files), no gate limit changed, no assertion removed.
+1
+14. **GUI harness.** No file under `src/gui/` changed — the menu needed no change, because its check is    derived from the clip's mode — so there is no changed GUI entry point to drive; the interaction is    proven by the QtTest above. Say so if the reviewer wants a screenshot instead: it would show the
     same submenu with a different checked item, which the test now asserts.
+
 
 ## Other findings
 

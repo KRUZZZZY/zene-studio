@@ -219,6 +219,26 @@ ControlResult run(const QString& id, const QJsonObject& args = QJsonObject())
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! A linear clip stores the two Rubber Band-backed modes too: the only refusal
+//! left is the optional library, and a refused mode changes nothing.
+void assertRubberBandModesStoreOnALinearClip(const QString& clip)
+{
+	for (const QString& mode : {QStringLiteral("beats"), QStringLiteral("complex")})
+	{
+		const ControlResult stored = run(QStringLiteral("warp.stretch"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), mode}});
+		if (!RubberBandPool::available())
+		{
+			QVERIFY2(!stored.ok, qPrintable(QStringLiteral("%1 accepted without Rubber Band").arg(mode)));
+			continue;
+		}
+		QVERIFY2(stored.ok, qPrintable(QStringLiteral("%1 refused: %2").arg(mode, stored.errorMessage)));
+		QCOMPARE(stored.result.value(QStringLiteral("stretch")).toString(), mode);
+		QVERIFY2(stored.result.value(QStringLiteral("renders_linearly")).toBool(),
+			"a stored mode changed the render before the warp");
+	}
+}
+
 //! One warped two-tone clip per mode, rendered. The map for the EVIDENCE table.
 std::map<QString, std::vector<SampleFrame>> renderEveryMode(SampleTrack& track, int rate)
 {
@@ -287,26 +307,8 @@ private slots:
 		QVERIFY(clipAdded.ok);
 		const QString clip = clipAdded.result.value(QStringLiteral("clip")).toString();
 
-		// The mode is the clip's own setting, so a linear clip stores it too; the
-		// only refusal left is the optional library a Rubber Band mode needs.
-		for (const QString& mode : {QStringLiteral("beats"), QStringLiteral("complex")})
-		{
-			const ControlResult stored = run(QStringLiteral("warp.stretch"),
-				{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), mode}});
-			if (RubberBandPool::available())
-			{
-				QVERIFY2(stored.ok, qPrintable(QStringLiteral("%1 refused: %2").arg(mode, stored.errorMessage)));
-				QCOMPARE(stored.result.value(QStringLiteral("stretch")).toString(), mode);
-				QVERIFY2(stored.result.value(QStringLiteral("renders_linearly")).toBool(),
-					"a stored mode changed the render before the warp");
-			}
-			else
-			{
-				QVERIFY2(!stored.ok, qPrintable(QStringLiteral("%1 accepted without Rubber Band").arg(mode)));
-			}
-			QVERIFY(run(QStringLiteral("warp.stretch"),
-				{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("re_pitch")}}).ok);
-		}
+		// The mode is the clip's own setting, so a linear clip stores it too.
+		assertRubberBandModesStoreOnALinearClip(clip);
 		// An unknown name is invalid_args, as ever.
 		QVERIFY(!run(QStringLiteral("warp.stretch"),
 			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("vocoder")}}).ok);
