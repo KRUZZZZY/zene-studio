@@ -60,7 +60,9 @@ QString fileSha256(const QString& path)
 }
 
 //! Where @a source's copy goes in @a folder: its own file name, or `name (2).ext` ... when a
-//! DIFFERENT file holds the name. A file with the same content is reused, not copied again.
+//! DIFFERENT file holds the name. A file with the same content is reused, not copied again -
+//! but only when BOTH hashes are known: fileSha256() answers an empty string for a file it
+//! cannot read, and two files nobody could read are not the same content.
 QString destinationFor(const QDir& folder, const QString& source, const QString& sha256)
 {
 	const QFileInfo info(source);
@@ -69,7 +71,9 @@ QString destinationFor(const QDir& folder, const QString& source, const QString&
 		const QString name = n == 1 ? info.fileName()
 			: QStringLiteral("%1 (%2).%3").arg(info.completeBaseName()).arg(n).arg(info.suffix());
 		const QString candidate = folder.filePath(name);
-		if (!QFileInfo::exists(candidate) || fileSha256(candidate) == sha256) { return candidate; }
+		if (!QFileInfo::exists(candidate)) { return candidate; }
+		const QString existing = fileSha256(candidate);
+		if (!sha256.isEmpty() && !existing.isEmpty() && existing == sha256) { return candidate; }
 	}
 	return QString();
 }
