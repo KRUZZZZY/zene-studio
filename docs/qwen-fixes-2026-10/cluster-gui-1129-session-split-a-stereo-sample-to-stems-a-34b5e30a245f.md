@@ -98,6 +98,8 @@ and waiting for completion; `ctest` ran from `build/tests`.
 | 8 | `ctest -R "^StemSplitMenuTest$" --output-on-failure` | 0 (ctest counts a qtest skip as passed) | `test-3.log` |
 | 9 | `./StemSplitMenuTest` (offscreen, direct binary) | 0 (Totals: 0 passed, 0 failed, **1 skipped**) | `test-3b-menubinary.log` |
 | 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (RESULT: PASS) | `gates-1.log` |
+| 11 | the same gate command after this report was committed (1 changed file) | 0 (RESULT: PASS) | `gates-2.log` |
+| 12 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-split-a-stereo-sample-to-stems-a-34b5e30a245f` | 0 (RESULT: PASS - submit, no FAIL) | `submit-1.log` |
 
 Notes on what the numbers mean:
 
