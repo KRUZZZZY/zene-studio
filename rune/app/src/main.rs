@@ -116,6 +116,8 @@ mod plugin_tests;
 mod real_plugin_tests;
 #[cfg(test)]
 mod a11y_tests;
+#[cfg(all(test, unix))]
+mod real_journey_tests;
 
 use std::time::Duration;
 

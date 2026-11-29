@@ -860,6 +860,28 @@ reopen, check it is still usable), and the reference images: `rune-with-editor.p
 from `ci/editor_check.py`, and two `--snap --settle-ms 8000` shots of the parameter list (an instrument's with
 `param.filter osc 1`, an Amplifier's).
 
+## Accessibility, parity inventory and the adoption packet (Q050-516)
+
+- `app/src/a11y_tests.rs`: Rune's accessibility tree (roles, names, states, shortcuts, landmarks),
+  keyboard reachability (Tab, F6, modal menus and dialogs that give focus back), discoverability (every
+  action in a menu with its shortcut, and in the palette), scaling at the minimum window and WCAG AA
+  ratios from the theme tokens; the journey on the fake engine with the keyboard alone. They run with
+  macOS's default keyboard setting (Keyboard navigation off): `main` sets `tab_visits_controls` so Tab
+  reaches buttons on every platform. No screen reader was used: see the packet.
+- `app/src/real_journey_tests.rs` (`ZENE_ENGINE_BIN`): the first session on a real engine, measured
+  (start, step times, frame times, memory) and checked for accessibility on real data; evidence in
+  `$ZENE_ENGINE_EVIDENCE/real-journey/metrics.json`.
+- `parity/`: the inventory against the live control surface, the Qt application's workflows, the
+  advertised features and the platforms (`INVENTORY.md`, generated). After a change that sends a new
+  command, or a new engine surface: `python3 -I parity/capture_surface.py --engine <zene> --out
+  parity/control-surface.json` (sandboxed), edit `parity/classification.json` if a row's class changes,
+  then `python3 -I parity/inventory.py build`. The `rune` workflow runs `check` and `selftest`.
+- `ADOPTION-PACKET.md`: the recommendation for the owner, the measured evidence against the Phase 0
+  budgets, the open blockers and engine gaps, the Terra cases (all NOT RUN) and what switching back
+  takes. Nothing in this unit changes the default front end.
+- The fake engine's 400 ms undo merge can run on a clock a test drives (`FakeEngine::manual_merge_clock`,
+  `advance_merge_clock`); without it, wall time, as the engine.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
