@@ -636,7 +636,10 @@ char * MidiApple::getFullName(MIDIEndpointRef &endpoint_ref)
 	MIDIEntityGetDevice(entity, &device);
 	char * deviceName = getName(device);
 	char * endPointName = getName(endpoint_ref);
-	qDebug("device name='%s' endpoint name='%s'",deviceName,endPointName);
+	// getName() returns null for an endpoint or device CoreMIDI can no longer name.
+	qDebug("device name='%s' endpoint name='%s'",
+		deviceName == nullptr ? "" : deviceName,
+		endPointName == nullptr ? "" : endPointName);
 	char * fullName = midiAppleFullName(deviceName, endPointName);
 	if (deviceName != nullptr) { free(deviceName); }
 	if (endPointName != nullptr) { free(endPointName); }

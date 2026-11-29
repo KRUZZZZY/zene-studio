@@ -38,14 +38,26 @@ namespace lmms
 // here rather than in the Apple-only translation unit so the portable MIDI test
 // suite can reach it: MidiApple.cpp is compiled only under LMMS_BUILD_APPLE.
 //
+// Either half may be missing: MidiApple's getName() returns nullptr when CoreMIDI
+// cannot produce the name property, which is what a removed endpoint or device does.
+// A missing half formats as an empty string, never as a null pointer handed to "%s"
+// (undefined behaviour, and the buffer was sized as if it were empty, so the text was
+// truncated as well).
+//
 // The result is a malloc-owned NUL-terminated buffer the caller releases with
-// std::free(). The two arguments are read, never owned or freed.
+// std::free(); it is null only if the allocation fails. The two arguments are read,
+// never owned or freed.
 inline char * midiAppleFullName( const char * deviceName, const char * endPointName )
 {
-	const std::size_t deviceNameLen = deviceName == nullptr ? 0 : std::strlen( deviceName );
-	const std::size_t endPointNameLen = endPointName == nullptr ? 0 : std::strlen( endPointName );
-	char * fullName = (char *) std::malloc( deviceNameLen + endPointNameLen + 2 );
-	std::snprintf( fullName, deviceNameLen + endPointNameLen + 2, "%s:%s", deviceName, endPointName );
+	const char * const device = deviceName == nullptr ? "" : deviceName;
+	const char * const endpoint = endPointName == nullptr ? "" : endPointName;
+	const std::size_t size = std::strlen( device ) + std::strlen( endpoint ) + 2;
+	char * fullName = (char *) std::malloc( size );
+	if( fullName == nullptr )
+	{
+		return nullptr;
+	}
+	std::snprintf( fullName, size, "%s:%s", device, endpoint );
 	return fullName;
 }
 
