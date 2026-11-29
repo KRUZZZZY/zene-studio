@@ -26,6 +26,8 @@ mod plugins;
 mod file_ui;
 mod project_file;
 mod model;
+mod record_model;
+mod record_ui;
 mod roll;
 mod roll_edit;
 // The play head is driven by the engine link (unix sockets only until Q050-524).
@@ -51,6 +53,8 @@ mod zene_library;
 mod zene_plugins;
 #[cfg(unix)]
 mod zene_recovery;
+#[cfg(unix)]
+mod zene_record;
 #[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
@@ -100,6 +104,10 @@ mod real_arrange_tests;
 mod real_mixer_tests;
 #[cfg(all(test, unix))]
 mod real_file_tests;
+#[cfg(test)]
+mod record_tests;
+#[cfg(all(test, unix))]
+mod real_record_tests;
 #[cfg(all(test, unix))]
 mod real_export_tests;
 #[cfg(test)]
@@ -318,9 +326,6 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     // Plug-in editors and instrument parameters (Q050-515): rebuild on a change; while an editor is
     // open its device is reread at a bounded rate, so frames keep coming to take the answers.
     let plugins = s.engine.plugins().map_or((0, false), |p| (p.version, !p.open.is_empty()));
-    if PLUGINS_SEEN.with(|v| v.replace(plugins.0)) != plugins.0 {
-        changed = true;
-    }
     if plugins.1 || s.plugins.drag.is_some() {
         tx.wake_after(Duration::from_millis(100));
     }
@@ -374,13 +379,22 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
         last.set((playing, Some(pos), Some(tempo)));
     });
+    // Replies that change no store model but are shown re-run the view, by one version each: the
+    // recording state (Q050-514: input, levels, takes), the render question's settings reads and a
+    // finished render (Q050-513: `Renderer::settings_seen`, `finished`), and the plug-in editors and
+    // instruments' parameters (Q050-515). Without this such a view waited for an unrelated change.
+    let shown = (
+        s.engine.recording().map_or(0, |r| r.version),
+        s.engine.renderer_ref().map_or((0, 0), |r| (r.finished, r.settings_seen)),
+        plugins.0,
+    );
+    if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
+        changed = true;
+    }
     // A render in the background: its card follows it (Q050-513).
     if let Some(r) = s.engine.renderer_ref() {
         if r.running() {
             tx.wake_after(Duration::from_millis(100));
-            changed = true;
-        }
-        if RENDERS_SEEN.with(|v| v.replace((r.finished, r.settings_seen))) != (r.finished, r.settings_seen) {
             changed = true;
         }
     }
@@ -423,8 +437,8 @@ thread_local! {
     static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static RENDERS_SEEN: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
-    static PLUGINS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    #[allow(clippy::type_complexity)]
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64)> = const { std::cell::Cell::new((0, (0, 0), 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

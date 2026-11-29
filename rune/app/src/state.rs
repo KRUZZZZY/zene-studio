@@ -32,6 +32,8 @@ impl Selection {
 pub enum DockTab {
     Mixer,
     PianoRoll,
+    /// The input, armed tracks, takes and interrupted recordings (Q050-514).
+    Record,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -936,6 +938,10 @@ impl App {
     /// `Command::Quit`: close at once when nothing can be lost, else ask (`exit_prompt`).
     pub fn request_exit(&mut self) {
         use zene_link::ExitCheck;
+        // A recording in progress is stopped first, so its takes land before the unsaved-changes question.
+        if self.engine.recording().is_some_and(|r| r.recording()) {
+            self.run(crate::command::Command::Stop);
+        }
         match self.engine.exit_check() {
             ExitCheck::NoEngine => self.quit_requested = true,
             ExitCheck::Detach => self.finish_exit(zene_link::ExitChoice::Discard),

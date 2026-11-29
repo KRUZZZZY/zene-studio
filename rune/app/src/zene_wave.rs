@@ -194,6 +194,22 @@ impl WaveCache {
         self.version += 1;
     }
 
+    /// Forget everything about `clip`: its audio changed with no sign the cache can see (a recorded
+    /// take landed in it, or an undo took one out, Q050-514). Answers still in flight are dropped.
+    pub fn forget(&mut self, clip: &str) {
+        let gone: Vec<Key> = self.entries.keys().filter(|k| k.clip == clip).cloned().collect();
+        for k in gone {
+            if let Some((w, _)) = self.entries.remove(&k) {
+                self.floats -= w.vals.len();
+            }
+        }
+        self.mappings.retain(|(c, _), _| c != clip);
+        self.in_flight.retain(|_, k| k.clip != clip);
+        self.retry.retain(|r| r.0.clip != clip);
+        self.failed.remove(clip);
+        self.version += 1;
+    }
+
     /// Requests in flight or waiting for a retry.
     pub fn in_flight(&self) -> usize {
         self.in_flight.len() + self.retry.len()

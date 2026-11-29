@@ -89,6 +89,11 @@ pub struct FProject {
     /// Content this front end has no model for (Q050-512): saved and loaded untouched, never
     /// edited, so a test can prove a client's save keeps what it cannot show.
     pub opaque: Value,
+    /// Recorded takes by clip id (Q050-514): (frames, silent). Project state, journalled with the
+    /// rest (an undo of the `clip.set_record` step takes the take back out); not saved by this fake.
+    pub takes: std::collections::BTreeMap<String, (i64, bool)>,
+    /// Audio clips armed for the next recording pass (`clip.set_record`).
+    pub armed_clips: Vec<String>,
     next: u64,
     next_ch: u64,
 }
@@ -130,6 +135,13 @@ impl FProject {
         let id = format!("ch-{}", self.next_ch);
         self.next_ch += 1;
         self.channels.push(FChannel { id: id.clone(), name: name.into(), master: false, volume: 1.0, pan: 0.0, muted: false, soloed: false });
+        id
+    }
+
+    /// An audio clip playing `path` (a file the fake does not read), as `clip.consolidate` leaves one.
+    pub fn add_audio_clip(&mut self, track: &str, start: i64, length: i64, path: &str) -> String {
+        let id = self.id("clip");
+        self.clips.push(FClip { id: id.clone(), track: track.into(), start, length: length.max(1), name: String::new(), kind: "audio".into(), offset: 0, muted: false, gain_db: 0.0, path: Some(path.into()) });
         id
     }
 
@@ -362,7 +374,9 @@ impl FProject {
                     return Err(not_found("track", &t));
                 }
                 let id = self.id("clip");
-                let c = FClip { id: id.clone(), track: t, start: a["position"].as_i64().unwrap_or(0), length: a["length"].as_i64().unwrap_or(192).max(1), name: a["name"].as_str().unwrap_or("").into(), kind: "midi".into(), offset: 0, muted: false, gain_db: 0.0, path: None };
+                // As the engine: a clip added on a sample track is an (empty) audio clip.
+                let kind = if self.tracks.iter().any(|x| x.id == t && x.kind == "sample") { "audio" } else { "midi" };
+                let c = FClip { id: id.clone(), track: t, start: a["position"].as_i64().unwrap_or(0), length: a["length"].as_i64().unwrap_or(192).max(1), name: a["name"].as_str().unwrap_or("").into(), kind: kind.into(), offset: 0, muted: false, gain_db: 0.0, path: None };
                 let mut r = FProject::clip_json(&c);
                 r["id"] = json!(id);
                 r["position"] = json!(c.start);

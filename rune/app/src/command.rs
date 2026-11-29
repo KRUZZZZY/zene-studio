@@ -134,6 +134,8 @@ pub enum Command {
     ToggleDock,
     ShowMixer,
     ShowPianoRoll,
+    /// The dock's Record panel (Q050-514).
+    ShowRecord,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -143,6 +145,8 @@ pub enum Command {
     OpenMenu(MenuId),
     CloseOverlays,
     ResetDemo,
+    /// Recording (Q050-514): arm, monitor, record/stop, the device and input pair, interrupted takes.
+    Record(crate::record_model::RecordOp),
     // engine and window lifetime (Q050-506)
     /// Close the window: asks first when an engine this window started has unsaved changes.
     Quit,
@@ -322,6 +326,7 @@ pub static ACTIONS: &[Action] = &[
     act("view.inspector", "Inspector", M::View, key('i'), "Show or hide the inspector", C::ToggleInspector),
     act("view.mixer", "Mixer", M::View, key('x'), "Show the mixer in the dock, or hide the dock if it is showing", C::ShowMixer),
     act("view.piano_roll", "Piano Roll", M::View, key('p'), "Show the piano roll in the dock, or hide the dock if it is showing", C::ShowPianoRoll),
+    act("view.record", "Recording", M::View, None, "Show the Record panel in the dock: the input device, armed tracks, monitoring, takes and interrupted recordings", C::ShowRecord),
     div(act("view.zoom_in", "Zoom In", M::View, ctrl('='), "Zoom the timeline in. Ctrl+wheel zooms at the pointer", C::ZoomIn)),
     act("view.zoom_out", "Zoom Out", M::View, ctrl('-'), "Zoom the timeline out", C::ZoomOut),
     act("view.zoom_fit", "Zoom to Fit Song", M::View, key('f'), "Fit the whole song in the timeline", C::ZoomFit),
@@ -335,6 +340,7 @@ pub static ACTIONS: &[Action] = &[
     act("transport.forward_bar", "Forward One Bar", M::Transport, key('.'), "Move the playhead one bar later", C::SeekBars(1)),
     div(act("transport.loop_toggle", "Loop On / Off", M::Transport, key('l'), "Play round the loop region on the ruler, or stop looping. Drag the ruler's top strip, or type the loop's start and end in the inspector, to set the region", C::ToggleLoop)),
     act("transport.metronome", "Metronome On / Off", M::Transport, key('k'), "Switch the metronome click on or off", C::ToggleMetronome),
+    act("transport.record", "Record / Stop Recording", M::Transport, key('r'), "Record a take on every armed audio track from the play head, or stop the recording (the take lands in its clip)", C::Record(crate::record_model::RecordOp::Record { at: 0 })),
     div(act("transport.tempo_up", "Tempo +1", M::Transport, None, "Raise the tempo by 1 bpm", C::NudgeTempo(1.0))),
     act("transport.tempo_down", "Tempo -1", M::Transport, None, "Lower the tempo by 1 bpm", C::NudgeTempo(-1.0)),
     div(act("track.toggle_mute", "Mute Track", M::Transport, key('m'), "Mute or unmute the selected track", C::ToggleMute)),
@@ -436,6 +442,9 @@ pub fn parse(line: &str) -> Result<Command, String> {
         "window.note_editor_set" => C::OpenPianoRoll(n(0)? as u32),
         "browser.search" => C::LibSearch(rest.trim().to_string()),
         "mixer.own_channel" => C::OwnChannel(n(0)? as u32),
+        // record.arm TRACK [0|1], record.monitor TRACK off|auto|in
+        "record.arm" => C::Record(crate::record_model::RecordOp::Arm { track: n(0)? as u32, on: args.get(1) != Some(&"0") }),
+        "record.monitor" => C::Record(crate::record_model::RecordOp::Monitor { track: n(0)? as u32, mode: crate::record_model::Monitor::parse(&s(1)?).ok_or(format!("{id}: off, auto or in"))? }),
         "mixer.remove_channel" => C::RemoveChannel(n(0)? as u32),
         "track.set_mixer_channel" => C::RouteTrack { track: n(0)? as u32, channel: args.get(1).ok_or(format!("{id}: missing argument 2"))?.to_string() },
         "plugin.load" => C::InsertEffect { target: s(0)?, device: s(1)? },
@@ -874,6 +883,8 @@ impl App {
             C::ToggleInspector => self.show_inspector = !self.show_inspector,
             C::ToggleDock => self.show_dock = !self.show_dock,
             C::ShowMixer => self.show_tab(DockTab::Mixer),
+            C::ShowRecord => self.show_tab(DockTab::Record),
+            C::Record(op) => self.record_op(op),
             C::ShowPianoRoll => {
                 // Bring the selected MIDI clip along, so the key does what the eye expects.
                 if let Some(id) = self.sel.clips().first().copied().filter(|id| self.project.clip(*id).is_some_and(|c| c.is_midi())) {

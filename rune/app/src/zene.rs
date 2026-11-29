@@ -159,6 +159,8 @@ pub struct ZeneEngine {
     history_reset: bool,
     /// Look for a recovery copy once the project's file is known (after a start or a restart).
     scan_due: bool,
+    /// Recording: the input, armed tracks, passes and takes (Q050-514).
+    pub record: crate::zene_record::RecordLink,
     /// Render and export (Q050-513): its own connection and thread per render.
     pub render: crate::export::Renderer,
     /// Plug-in editor windows and parameter streaming (Q050-515).
@@ -233,6 +235,7 @@ impl ZeneEngine {
             journal: Default::default(),
             history_reset: false,
             scan_due: true,
+            record: Default::default(),
             render: Default::default(),
             editors: Default::default(),
         };
@@ -289,6 +292,7 @@ impl ZeneEngine {
                 self.history_reset = true;
             }
             self.files.refresh_recent(&conn);
+            self.record.connected(self.session.ready_kind() != ReadyKind::Reconnected);
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
         }
@@ -314,6 +318,7 @@ impl ZeneEngine {
             self.journal.on_event(ev, &self.history);
             self.editors.on_event(ev);
         }
+        self.record.on_events(&evs);
         for (id, r) in self.store.take_journal_results() {
             self.history.on_result(id, &r);
         }
@@ -379,6 +384,7 @@ impl ZeneEngine {
             self.pump_plugins(&conn);
         }
         self.messages.extend(self.editors.take_messages());
+        self.pump_record(&conn);
         self.publish(ui, deferred);
         self.build_mixer();
         let sent = (self.store_requests() - store_sent0) as u32 + self.own_requests;
@@ -496,6 +502,10 @@ impl ZeneEngine {
                 self.journal.touch();
                 return;
             }
+            if self.record.on_completion(&c, &conn) {
+                self.register_record();
+                return;
+            }
         }
         if self.render.on_completion(&c) {
             return;
@@ -592,7 +602,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -603,6 +613,40 @@ impl ZeneEngine {
         self.snap.metronome = self.transport.metronome();
         // A refusal or a message must reach the status line even before the next frame's follow.
         self.messages.extend(self.transport.take_messages());
+    }
+
+    /// Recording, once a frame (after the frame's edits): reads, the pass, the takes landing.
+    fn pump_record(&mut self, conn: &Connection) {
+        let before = self.record.requests;
+        let ready = !self.awaiting_load && self.store.phase() == Phase::Ready && self.store.settled();
+        self.record.pump(conn, self.transport.playing(), self.store.base(), ready);
+        self.register_record();
+        self.own_requests += (self.record.requests - before) as u32;
+        self.messages.extend(self.record.take_messages());
+        // Its notices are status lines, not link notices: the Record panel keeps them in view.
+        self.messages.extend(self.record.take_notices());
+        for c in std::mem::take(&mut self.record.stale_waves) {
+            self.waves.forget(&c);
+        }
+    }
+
+    /// The recording link's edits join the UI's history and the journal mirror like any other edit:
+    /// a pass is one UI step ("Record Take"), its later requests follow its first.
+    fn register_record(&mut self) {
+        for s in self.record.take_sent() {
+            self.journal.sent(s.id, s.cmd, &s.args);
+            match s.parent {
+                Some(p) => self.history.followed(p, s.id, s.change),
+                None => self.history.sent(s.id, s.change),
+            }
+        }
+        for (id, ok) in self.record.take_outcomes() {
+            self.history.outcome(id, ok);
+            if !ok {
+                self.journal.refused(id);
+            }
+            self.journal.touch();
+        }
     }
 
     /// The telemetry source in use (`mixer.meters` or `per-strip polling`), once a sample came.
@@ -703,7 +747,11 @@ impl Engine for ZeneEngine {
     fn send(&mut self, command: EngineCommand) {
         match command {
             EngineCommand::Play => self.send_transport(Kind::Play),
-            EngineCommand::Stop => self.send_transport(Kind::Stop),
+            EngineCommand::Stop => {
+                // A recording pass ends here too: its takes are read once the engine has stopped.
+                self.record.stop_requested();
+                self.send_transport(Kind::Stop)
+            }
             EngineCommand::Seek(t) => {
                 // A seek is a journal step in the engine (named as a play-head move).
                 self.journal.seek_sent();
@@ -1024,6 +1072,29 @@ impl Engine for ZeneEngine {
             let _ = c.send("mixer.clear_clips", serde_json::json!({}));
             self.own_requests += 1;
         }
+    }
+
+    fn recording(&self) -> Option<&crate::record_model::RecordView> {
+        Some(&self.record.view)
+    }
+
+    fn record_op(&mut self, ui: &Project, op: &crate::record_model::RecordOp) -> Result<String, String> {
+        use crate::record_model::RecordOp;
+        let conn = self.session.connection().cloned().ok_or("the engine is not connected")?;
+        if self.awaiting_load || self.store.phase() != Phase::Ready {
+            return Err("the engine's project is still being read".into());
+        }
+        // What the user changed before goes first, in the order it was made.
+        self.sync_now(&conn, ui, false);
+        let tid = match op {
+            RecordOp::Arm { track, .. } | RecordOp::Monitor { track, .. } => self.engine_track(*track).filter(|e| !e.starts_with('~')).map(String::from),
+            _ => None,
+        };
+        let playing = self.transport.playing();
+        let r = self.record.op(&conn, self.store.base(), playing, op, move |_| tid.clone());
+        self.register_record();
+        self.messages.extend(self.record.take_messages());
+        r
     }
 
     fn reconnect(&mut self) {

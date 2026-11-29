@@ -203,7 +203,8 @@ fn headers(s: &App, t: &Theme) -> El {
         let n_clips = s.project.clips.iter().filter(|c| c.track == id).count();
         // U8: a header is rebuilt only when what it shows changed (not on every frame of a drag).
         let out_name = tr.output.and_then(|b| s.project.track(b)).map(|b| b.name.clone());
-        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some());
+        let armed = s.engine.recording().map(|r| r.armed_track(id).is_some());
+        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some(), armed);
         e = e.child(memo(format!("track-{id}"), ver, || {
         let name_c = if audible { t.text } else { t.text_faint };
         let mut info = col().grow(1.0).min_w(0.0).justify_center().gap(if th < 48.0 { 2.0 } else { 5.0 })
@@ -239,6 +240,10 @@ fn headers(s: &App, t: &Theme) -> El {
             .child(info.pl(4.0))
             .child(on_cmd(letter_toggle(t, "M", tr.mute, t.mute, if tr.mute { "Unmute track" } else { "Mute track" }).label(format!("Mute {}", tr.name)).description("").key(format!("mute-{id}")), Command::SetMute(id, !tr.mute)))
             .child(on_cmd(letter_toggle(t, "S", tr.solo, t.solo, if tr.solo { "Unsolo track" } else { "Solo track" }).label(format!("Solo {}", tr.name)).description("").key(format!("solo-{id}")), Command::SetSolo(id, !tr.solo)));
+        // Q050-514: R arms an audio track for recording (engine only).
+        if let Some(arm) = crate::record_ui::arm_toggle(s, t, tr) {
+            h = h.child(arm);
+        }
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
         hint(h, s, "Click (or focus it and press Enter) to select the track. M mutes, S solos; the bar is its level meter").on_press(move |s: &mut App| s.run(Command::SelectTrack(id)))

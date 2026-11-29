@@ -70,6 +70,8 @@ pub mod mixer;
 #[cfg(unix)]
 pub mod project;
 #[cfg(unix)]
+pub mod record;
+#[cfg(unix)]
 pub mod render;
 #[cfg(unix)]
 pub mod transport;
@@ -155,6 +157,8 @@ mod imp {
         event_cut: Mutex<EventCut>,
         /// `control.redo` answers `redone` and changes nothing (`redo_does_nothing`).
         noop_redo: AtomicBool,
+        /// The audio device, record routes, monitoring and takes (Q050-514).
+        rec: Mutex<super::record::Recorder>,
         /// Render tasks, their cancel and the export settings (Q050-513).
         renders: super::render::Renders,
         /// Plug-in editor windows (Q050-515): interface state, never journalled.
@@ -213,6 +217,7 @@ mod imp {
                 peak_asks: Mutex::new(HashMap::new()),
                 event_cut: Mutex::new(EventCut::None),
                 noop_redo: AtomicBool::new(false),
+                rec: Mutex::new(super::record::Recorder::default()),
                 renders,
                 editors: Mutex::new(Default::default()),
             });
@@ -428,6 +433,15 @@ mod imp {
         pub fn dead_window(&self, id: u64) {
             self.shared.editors.lock().unwrap().dead_windows.push(id);
         }
+        /// The recorder (Q050-514): set what the device's input does, refuse take files, offer an
+        /// interrupted capture, or read what was armed and placed.
+        pub fn recorder<R>(&self, f: impl FnOnce(&mut super::record::Recorder) -> R) -> R {
+            f(&mut self.shared.rec.lock().unwrap())
+        }
+        /// The recorded take of clip `id`: (frames, silent).
+        pub fn take(&self, id: &str) -> Option<(i64, bool)> {
+            self.shared.state.lock().unwrap().project.takes.get(id).copied()
+        }
         /// A different engine session id from now on (as if another instance answered).
         pub fn new_session(&self, id: &str) {
             *self.shared.session.lock().unwrap() = id.to_string();
@@ -593,6 +607,9 @@ mod imp {
             "events.get_state" => return Ok(json!({"seq": *sh.seq.lock().unwrap(), "session": session, "overflows": 0})),
             _ => {}
         }
+        if let Some(r) = record_command(sh, cmd, args) {
+            return r;
+        }
         if let Some(r) = super::transport::handle(sh.cfg.no_meters, &sh.clock, &sh.state, |st: &State| &st.project, cmd, args) {
             if cmd == "transport.seek" && r.is_ok() {
                 // As the engine: a seek is journalled (not here) and announced.
@@ -747,6 +764,59 @@ mod imp {
                 }
             }
         }
+    }
+
+    /// The recorder's commands (Q050-514), with `transport.record` and the take landing at `transport.stop`.
+    fn record_command(sh: &Shared, cmd: &str, args: &Value) -> Option<Reply> {
+        let transport = |c: &str| super::transport::handle(sh.cfg.no_meters, &sh.clock, &sh.state, |st: &State| &st.project, c, &json!({}));
+        match cmd {
+            "transport.record" => {
+                if sh.clock.lock().unwrap().playing {
+                    return Some(Err(("refused", "transport.record: the song is already playing, and the record mode cannot be switched on mid-run; stop first".into())));
+                }
+                if let Some(Err(e)) = transport("transport.play") {
+                    return Some(Err(e));
+                }
+                let st = sh.state.lock().unwrap();
+                sh.rec.lock().unwrap().start(&st.project);
+                return Some(Ok(json!({"playing": true, "recording": true, "midi_tracks": []})));
+            }
+            "transport.stop" => {
+                let r = transport("transport.stop")?;
+                let mut st = sh.state.lock().unwrap();
+                sh.rec.lock().unwrap().land(&mut st.project);
+                return Some(r);
+            }
+            _ => {}
+        }
+        let mut st = sh.state.lock().unwrap();
+        if let Some(r) = super::record::take_reads(&st.project, cmd, args) {
+            return Some(r);
+        }
+        let mut rec = sh.rec.lock().unwrap();
+        if cmd == "track.list" {
+            let r = st.project.read(cmd, args)?;
+            return Some(r.map(|v| super::record::with_monitor(&rec, &st.project, v)));
+        }
+        let before = st.project.clone();
+        let done = rec.handle(&mut st.project, cmd, args)?;
+        drop(rec);
+        if done.journal && done.reply.is_ok() {
+            st.undo.push(before);
+            st.undo_cmds.push(cmd.to_string());
+            st.undo_n.push(1);
+            st.redo.clear();
+            st.redo_cmds.clear();
+            st.redo_n.clear();
+            st.last_step = None;
+            st.save_on_top = None;
+            st.project.modified = true;
+        }
+        drop(st);
+        if let (Some((c, a)), true) = (&done.event, done.reply.is_ok()) {
+            emit(sh, "edit", c, a.clone());
+        }
+        Some(done.reply)
     }
 
     /// The content library and the waveform lane (`browser.*`, `plugin.list`, `sample.peaks`).

@@ -293,6 +293,7 @@ fn transport(s: &App, t: &Theme) -> El {
     row().center_y().w_full().h(TRANSPORT_H).px(10.0).gap(8.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
         .child(hint(on_cmd(icon_button(t, &icons::SKIP_BACK, "Return to start").key("rewind").h(32.0), Command::Rewind), s, "Return to bar 1 (Home)"))
         .child(hint(on_cmd(play, Command::TogglePlay), s, if s.engine.link_status().is_some() { "Play or stop the engine's transport (Space). The engine decides the audio device" } else { "Play or stop simulated playback (Space). No audio is produced" }))
+        .children(crate::record_ui::record_button(s, &t))
         .child(readout(t, &s.live.position, "000.0.000", 104.0, "bar . beat . tick"))
         .child(readout(t, &s.live.clock, "00:00.0", 76.0, "min : sec"))
         .child(hint(tempo, s, tempo_help))
@@ -304,9 +305,9 @@ fn transport(s: &App, t: &Theme) -> El {
             .child(hist(&icons::UNDO_2, undo_name, available(s, &Command::Undo), Command::Undo, "undo"))
             .child(hist(&icons::REDO_2, redo_name, available(s, &Command::Redo), Command::Redo, "redo")))
         .child(el().grow(1.0))
-        .child(hint(on_cmd(button(t).key("search-commands").h(30.0).border(1.0, t.line).fill(t.bg)
+        .child(hint(on_cmd(button(t).key("search-commands").h(30.0).border(1.0, t.line).fill(t.bg).shrink()
             .child(icon(&icons::SEARCH, 14.0).color(t.text_dim))
-            .child(label("Search commands", T_LABEL, t.text_dim))
+            .child(label("Search commands", T_LABEL, t.text_dim).truncate().shrink())
             .child(label("Ctrl+K", T_NUM_SMALL, t.text_faint)), Command::OpenPalette), s, "Find any command by name and see where it lives (Ctrl+K)"))
 }
 
