@@ -183,9 +183,10 @@ None: this job changes no command file, so there are no sibling commands to reco
 ## Other findings
 
 - `src/core/InstrumentMidiParts.cpp:65` returns a zone's `chain` unfiltered while `channelMask()`
-  (`:80-89`) filters. No reachable producer exists today (all four writers validate), so it is a latent
-  robustness gap, not a defect. Listed here, not fixed: a filter there cannot be covered by a test that fails
-  without it unless a caller bypasses validation, which would be a different finding.
+  (`:80-89`) filters. No reachable producer exists today (the load and both mutating writers validate; the
+  removal only drops), so it is a latent robustness gap, not a defect. Listed here, not fixed: a filter there
+  cannot be covered by a test that fails without it unless a caller bypasses validation, which would be a
+  different finding.
 - `InstrumentLayerZonePublishTest` needs a loadable instrument plugin. It was Not Run in this build tree until
   `cmake --build build --target audiofileprocessor` (`BUILD_EXIT=0`, log 10); with the plugin built it passes
   (log 19). Environment prerequisite, not a code defect.
