@@ -171,7 +171,7 @@ folded into the existing short-window slot instead, leaving the file at 499 code
    (`src/core/fft_helpers.cpp:168-170`), so every window type and every length goes through
    it. The single normalization site and all four call sites were checked (above). The
    sibling failure mode of the same function — lengths 0 and 1 — is already rejected at
-   `src/core/fft_helpers.cpp:110-113` and still is (`rejectsShortCosineSumWindows:251-252`).
+   `src/core/fft_helpers.cpp:111-114` and still is (`rejectsShortCosineSumWindows:251-252`).
 4. **No collateral damage.** (a) The threshold is 1e-6 mean gain, sixty times below the
    smallest legitimate mean gain in the enum (two-sample Blackman-Harris, 6e-5) and a
    billion times above the Hann residue, so no caller that can normalize is refused: Hamming
