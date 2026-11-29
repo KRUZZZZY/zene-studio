@@ -316,6 +316,7 @@ SET(LMMS_SRCS
 	gui/PluginBrowser.cpp
 	gui/ProjectNotes.cpp
 	gui/RowTableView.cpp
+	gui/SafeStartPrompt.cpp
 	gui/SampleTrackWindow.cpp
 	gui/SampleThumbnail.cpp
 	gui/SendButtonIndicator.cpp

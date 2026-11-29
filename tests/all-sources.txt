@@ -823,6 +823,7 @@ include/RowTableView.h
 include/RubberBandStretch.h
 include/Rubberband.h
 include/SafeStart.h
+include/SafeStartPrompt.h
 include/Sample.h
 include/SampleBuffer.h
 include/SampleBufferResample.h
@@ -2584,6 +2585,7 @@ src/gui/RenderPresetMenu.cpp
 src/gui/RenderRangeMenu.cpp
 src/gui/RevisionComparisonText.cpp
 src/gui/RowTableView.cpp
+src/gui/SafeStartPrompt.cpp
 src/gui/SampleEditorDialog.cpp
 src/gui/SampleRangeFields.cpp
 src/gui/SampleSelectionView.cpp
@@ -3603,6 +3605,7 @@ tests/src/gui/RenderRangeMenuTest.cpp
 tests/src/gui/RevisionsDocsTest.cpp
 tests/src/gui/RevisionsWorkflowTest.cpp
 tests/src/gui/RowTableViewTest.cpp
+tests/src/gui/SafeStartPromptTest.cpp
 tests/src/gui/SampleClipWarpModeMenuTest.cpp
 tests/src/gui/SampleEditorDialogTest.cpp
 tests/src/gui/SampleEditorDocsTest.cpp
