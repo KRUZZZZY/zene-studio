@@ -125,6 +125,12 @@ Commands and exit codes for the harness:
 | `git add src/gui/PluginQuarantineMenu.cpp include/PluginQuarantineMenu.h tests/src/gui/PluginQuarantineMenuTest.cpp tests/src/gui/BackgroundTasksGuiTest.cpp README.md data/manual/index.html docs/KNOWN-LIMITATIONS.md docs/qwen-fixes-2026-10/cluster-gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f.md` then `git commit` (commit `d7b0ff985`) | 0 | - |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f` | **0** (`RESULT: PASS - submit`, 5 PASS) | `submit-1.log` |
 
+Round-2 follow-up, all docs-only: `327260d6c` records this commit and the check result, and
+`e82a59df4` corrects one screenshot citation (it names `gui/shot-10-state.png`, the reopened
+Edit menu, instead of a frame the harness took after the menu had closed). The product code is
+unchanged from `d7b0ff985`. Re-running the completion check at `e82a59df4` printed
+`RESULT: PASS - submit` with EXIT=0 (`submit-3-final.log`).
+
 ## Self-check
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
