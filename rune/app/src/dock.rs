@@ -26,6 +26,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Routing => Command::Desk(crate::desk::DeskCmd::Show(false)),
             DockTab::Devices => Command::Desk(crate::desk::DeskCmd::Show(true)),
             DockTab::Arrange => Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel),
+            DockTab::W4(p) => Command::Tools(crate::tools_ui::TCmd::Show(p)),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -38,6 +39,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
         DockTab::Routing | DockTab::Devices => label(crate::desk_ui::side_text(s), T_SMALL, t.text_dim).key("desk-side"),
         DockTab::Arrange => label(crate::arrange_view::side_text(s), T_SMALL, t.text_dim).key("arrange-side"),
+        DockTab::W4(p) => label(crate::tools_panels::side_text(s, p), T_SMALL, t.text_dim).key("w4-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -48,7 +50,10 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
         .child(tab("Routing", &icons::SLIDERS_HORIZONTAL, DockTab::Routing, "tab-routing"))
         .child(tab("Devices", &icons::PIANO, DockTab::Devices, "tab-devices"))
-        .child(tab("Arrangement", &icons::LAYERS, DockTab::Arrange, "tab-arrange"));
+        .child(tab("Arrangement", &icons::LAYERS, DockTab::Arrange, "tab-arrange"))
+        .child(tab("Launcher", &icons::GRID_2X2, DockTab::W4(crate::tools_ui::Panel::Launcher), "tab-launcher"))
+        .child(tab("Steps", &icons::DRUM, DockTab::W4(crate::tools_ui::Panel::Steps), "tab-steps"))
+        .child(tab("Harmony", &icons::GUITAR, DockTab::W4(crate::tools_ui::Panel::Harmony), "tab-harmony"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
@@ -76,6 +81,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Routing => crate::desk_ui::view(s, t),
         DockTab::Devices => crate::devices_ui::view(s, t),
         DockTab::Arrange => crate::arrange_view::view(s, t),
+        DockTab::W4(p) => crate::tools_panels::panel_view(s, t, p),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }

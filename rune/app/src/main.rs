@@ -42,12 +42,24 @@ mod roll_edit;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod playhead;
 mod shell_ui;
+mod step_rules;
 mod state;
 mod surface;
 mod surface_model;
 mod surface_ui;
 mod theme;
 mod timeline;
+// W4: engine views and edits beyond the store (note tools, steps, harmony, tuning, launcher).
+mod tools;
+mod tool_form;
+mod tool_table;
+mod tools_ui;
+mod tools_panels;
+mod launcher;
+mod steps;
+mod harmony;
+mod note_tools;
+mod roll_extras;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -77,6 +89,8 @@ mod zene_surface;
 mod zene_sync;
 #[cfg(unix)]
 mod zene_telemetry;
+#[cfg(unix)]
+mod zene_tools;
 #[cfg(unix)]
 mod zene_transport;
 #[cfg(unix)]
@@ -142,6 +156,10 @@ mod real_surface_tests;
 mod desk_tests;
 #[cfg(all(test, unix))]
 mod real_desk_tests;
+#[cfg(test)]
+mod tools_tests;
+#[cfg(all(test, unix))]
+mod real_tools_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
 #[cfg(all(test, unix))]
@@ -310,6 +328,7 @@ fn settle(app: &mut App, limit: std::time::Duration) {
         // A command picked before the catalogue was read opens (and its queued entries run) here too (W1).
         crate::shell_ui::sync_watch(app);
         crate::arrange_lane::follow(app);
+        app.follow_tools();
         if app.lib_on() && app.search.text != app.lib_filter.text {
             app.run(Command::LibQuery);
         }
@@ -332,6 +351,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.engine.gesture(s.gesture.is_some());
     s.engine.advance(now, &s.project);
     let mut changed = s.follow_link();
+    changed |= s.follow_tools();
     // The engine library follows the search text as it is typed (one query a frame at most; an
     // answer to an older text is dropped when it comes).
     if s.lib_on() && s.search.text != s.lib_filter.text {
@@ -438,6 +458,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.surface().map_or(0, |v| v.version),
         s.engine.desk().map_or(0, |d| d.version),
         crate::arrange_lane::follow(s),
+        s.engine.tools().map_or(0, |v| v.version),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -455,6 +476,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     }
     if playing || !s.engine.snapshot().meters_idle() {
         tx.wake_after(Duration::from_millis(8));
+    }
+    // W4: answers awaited, or a polled view shown (the launcher's cells, the tuner).
+    if let Some(ms) = s.tools_wake_ms() {
+        tx.wake_after(Duration::from_millis(ms));
     }
     if changed {
         tx.instant();
@@ -520,7 +545,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0, 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64, u64, u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0, 0, 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

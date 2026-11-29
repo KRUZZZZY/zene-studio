@@ -193,14 +193,22 @@ pub fn view(s: &App, t: &Theme) -> El {
         }
         let is_black = is_black_key(p);
         keys = keys.child(el().absolute(0.0, y).size(if is_black { KEYS_W * 0.62 } else { KEYS_W - 1.0 }, NOTE_H - 1.0).corners([0.0, 2.0, 2.0, 0.0]).fill(if is_black { black } else { white }));
-        if p % 12 == 0 {
+        // A track's own key name (a drum map, W4) on its key; else a name on every C.
+        if let Some(n) = crate::roll_extras::key_name(s, clip.track, p) {
+            keys = keys.child(text(n).font(T_SMALL).color(if is_black { t.text } else if t.dark { t.bg } else { t.text }).absolute(2.0, y - 0.5).w(KEYS_W - 4.0).truncate());
+        } else if p % 12 == 0 {
             keys = keys.child(text(pitch_name(p)).font(T_SMALL).color(if t.dark { t.bg } else { t.text }).absolute(KEYS_W - 25.0, y - 0.5));
+        }
+        if p % 12 == 0 {
             rows = rows.line([0.0, y + NOTE_H - 0.5], [w, y + NOTE_H - 0.5], 1.0, LineCap::Butt, t.grid_bar);
         }
         if is_black {
             rows = rows.fill(vec![[0.0, y], [w, y], [w, y + NOTE_H], [0.0, y + NOTE_H]], t.text.alpha(if t.dark { 0.045 } else { 0.06 }));
         }
     }
+    // W4: keys outside the scale context shaded, its root marked; the track's other clips as ghosts.
+    let rows = crate::roll_extras::ghosts(s, t, crate::roll_extras::shade_scale(s, t, rows, w, h), w, h);
+    let mut rows = rows;
     // Time grid: the song's lines (the arrangement's), so a clip that starts off the grid shows them
     // where they are; finer lines appear as the zoom makes room.
     let g = s.snap.ticks();
@@ -267,6 +275,8 @@ pub fn view(s: &App, t: &Theme) -> El {
         grid = grid.child(memo(format!("note-{}", n.id), ver, || note_el(t, n, selected, cid, cstart, hue, x, y, nw)));
     }
     vel = vel.child(canvas(bars).absolute(0.0, 0.0).size(w, VEL_H).inert());
+    // W4: the lane can show another note property instead (pan, probability, release velocity).
+    let other_lane = s.tools.lane != crate::tools_ui::Lane::Velocity;
     if let Some([x0, y0, x1, y1]) = s.marquee {
         grid = grid.child(el().absolute(x0.min(x1), y0.min(y1)).size((x1 - x0).abs(), (y1 - y0).abs()).fill(t.select.alpha(0.12)).border(1.0, t.select).border_dash(4.0, 3.0).inert());
     }
@@ -292,10 +302,12 @@ pub fn view(s: &App, t: &Theme) -> El {
             pr_wheel(s, e)
         })
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| velocity_drag(s, d, tx, cid));
+    let vel = if other_lane { crate::roll_extras::lane(s, t, cid, w) } else { vel };
+    let lane_name = if other_lane { s.tools.lane.name() } else { "Vel" };
     col().grow(1.0).min_h(0.0).w_full()
         .child(row().grow(1.0).min_h(0.0).w_full().child(keys).child(grid))
         .child(row().w_full().h(VEL_H)
-            .child(col().center().w(KEYS_W).h(VEL_H).fill(t.panel).border_sides([1.0, 1.0, 0.0, 0.0], t.line).child(label("Vel", T_SMALL, t.text_dim)).child(label("1-127", T_SMALL, t.text_faint)))
+            .child(col().center().w(KEYS_W).h(VEL_H).fill(t.panel).border_sides([1.0, 1.0, 0.0, 0.0], t.line).child(label(lane_name, T_SMALL, t.text_dim).truncate()).child(label(if other_lane { "" } else { "1-127" }, T_SMALL, t.text_faint)))
             .child(vel))
 }
 

@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modulator", "controller", "pdc", "plugin", "track", "midi"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
-pub const UNJOURNALLED: &[&str] = &["mixer.listen", "mixer.listen_mode", "plugin.delta", "midi.learn_toggle", "plugin.scan_cancel", "plugin.scan_start"];
+/// The desk's commands that make no undo step: the one shared list (`step_rules`).
+pub const UNJOURNALLED: &[&str] = crate::step_rules::NO_STEP;
 
 /// Why the desk panels are empty without an engine.
 pub const NO_DESK: &str = "Sends, routing, groups and device tools are the engine's: the demo's simulation has none (start with --engine-bin)";

@@ -95,6 +95,38 @@ fn the_catalogue_groups_and_searches_the_engines_commands() {
     assert!(Catalog::parse(&json!({})).is_err());
 }
 
+/// Every chord of every lane is bound once: no two actions share a chord, and the key event each chord
+/// stands for reaches its own action (none is shadowed by an earlier one).
+#[test]
+fn every_shortcut_across_the_lanes_is_unique_and_reaches_its_action() {
+    use crate::command::{ACTIONS, ChordKey, action_for_key};
+    use rune::{Key, KeyEvent, Mods};
+    let bound: Vec<_> = ACTIONS.iter().filter_map(|a| a.chord.map(|c| (a.id, c))).collect();
+    for (i, (id, c)) in bound.iter().enumerate() {
+        for (other, d) in &bound[i + 1..] {
+            assert!(c != d, "{id} and {other} share {}", c.label());
+        }
+        let mac = cfg!(target_os = "macos");
+        let mods = Mods { cmd: c.primary, ctrl: c.primary && !mac, logo: c.primary && mac, shift: c.shift, ..Mods::default() };
+        let key = match c.key {
+            ChordKey::Char(ch) if c.primary => Key::Command(ch),
+            ChordKey::Char(ch) => Key::Text(if c.shift { ch.to_uppercase().to_string() } else { ch.to_string() }),
+            ChordKey::Space => Key::Text(" ".into()),
+            ChordKey::Delete => Key::Delete,
+            ChordKey::Home => Key::Home,
+            ChordKey::Left => Key::Left,
+            ChordKey::Right => Key::Right,
+            ChordKey::Escape => Key::Escape,
+            ChordKey::Enter => Key::Enter,
+            ChordKey::Up => Key::Up,
+            ChordKey::Down => Key::Down,
+        };
+        let hit = action_for_key(&KeyEvent { key, mods }).map(|a| a.id);
+        assert_eq!(hit, Some(*id), "{} reaches {hit:?}, not {id}", c.label());
+    }
+    assert!(bound.len() >= 60, "{} chords", bound.len());
+}
+
 #[cfg(not(unix))]
 #[test]
 fn surface_ui_tests_skipped_on_this_platform() {
@@ -435,6 +467,49 @@ mod unix {
         r.run(Command::Desk(crate::desk::DeskCmd::Show(false)));
         r.settle();
         assert_eq!(read(&mut r, "mixer.solo_mode").as_deref(), Some("additive"), "the panel reread what the form changed");
+    }
+
+    /// With an engine the dock has fourteen tabs (every lane's): at the minimum window size and each
+    /// display scale the strip scrolls, Right reaches every tab from the first, each focused tab is
+    /// scrolled fully into view inside the window, and the hide button stays where it is.
+    #[test]
+    fn every_dock_tab_is_reachable_at_the_minimum_window_with_an_engine() {
+        for scale in [1.0f32, 1.5, 2.0] {
+            let mut r = rig();
+            r.rt = {
+                let app = std::mem::replace(&mut r.rt.state, crate::state::App::new());
+                let mut rt = rune::Runtime::new(app, crate::ui::view, (1100.0, 640.0), rune::Env { system_dark: true, scale });
+                rt.on_key = Some(crate::on_key);
+                rt.poll = Some(crate::poll);
+                rt
+            };
+            r.rt.update(|s, _| {
+                s.show_dock = true;
+                s.dock_tab = DockTab::Mixer;
+            });
+            r.settle();
+            let tabs: Vec<String> = r.rt.elements().into_iter().filter(|e| e.role == "tab").filter_map(|e| e.key).collect();
+            assert_eq!(tabs.len(), 14, "{tabs:?}");
+            let hide = r.rt.presented("dock-hide").unwrap().0;
+            r.rt.update(|_, tx| tx.focus("tab-mixer", true));
+            r.frames(2);
+            let mut seen = vec!["tab-mixer".to_string()];
+            for _ in 1..tabs.len() {
+                r.key(Key::Right, Mods::default());
+                r.frames(2);
+                let f = crate::a11y_tests::focused(&r.rt).unwrap_or_default();
+                let at = r.rt.presented(&f).map(|p| p.0).unwrap_or_else(|| panic!("{f} not presented at {scale}x"));
+                let strip = r.rt.presented("dock-tabs").unwrap().0;
+                // Scroll positions land on whole pixels; an edge may sit up to 2 px past the strip's.
+                assert!(at[0] >= strip[0] - 2.0 && at[0] + at[2] <= strip[0] + strip[2] + 2.0 && at[0] + at[2] <= 1100.5, "{f} at {at:?} outside the strip {strip:?} at {scale}x");
+                seen.push(f);
+            }
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), tabs.len(), "every tab reached at {scale}x: {seen:?}");
+            let after = r.rt.presented("dock-hide").unwrap().0;
+            assert!((after[0] - hide[0]).abs() < 0.5 && after[0] + after[2] <= 1100.5, "the hide button stays in place at {scale}x");
+        }
     }
 
     #[test]

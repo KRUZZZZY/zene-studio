@@ -32,9 +32,6 @@ use crate::zene_history::History;
 const REPLACES: &[&str] = &["project.open", "project.new", "project.new_document", "project.switch"];
 /// File-level records the engine's undo does not undo as an edit.
 const SAVES: &[&str] = &["project.save", "project.save_version"];
-/// Edit events that are no journal step (measured, W2: `automation.mode_set` announces itself but
-/// `control.undo_depth` does not grow; it is runtime state with no undo).
-const NO_STEP: &[&str] = &["automation.mode_set"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum What {
@@ -272,7 +269,8 @@ impl Journal {
             }
             return;
         }
-        if NO_STEP.contains(&cmd.as_str()) {
+        // Edit events that are no journal step (one rule for every path: `step_rules`).
+        if !crate::step_rules::event_is_step(&cmd) {
             return;
         }
         if REPLACES.contains(&cmd.as_str()) {

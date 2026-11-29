@@ -85,6 +85,11 @@ pub mod render;
 pub mod transport;
 #[cfg(unix)]
 pub mod surface;
+/// W4: the note tools, harmony, tuning and launcher commands.
+#[cfg(unix)]
+pub mod tools;
+#[cfg(unix)]
+pub mod session;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -858,7 +863,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if cmd == "note.edit" && r["edited"] == 0 => {
+                    Some(r) if super::tools::noop(cmd, &r) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }

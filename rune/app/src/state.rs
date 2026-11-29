@@ -47,6 +47,8 @@ pub enum DockTab {
     Devices,
     /// W2: markers, sections, locations, tempo map, clip edits, track, automation, arranger modes.
     Arrange,
+    /// The clip launcher, the step grid, harmony and tuning (W4).
+    W4(crate::tools_ui::Panel),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,8 @@ pub enum MenuId {
     Track,
     Navigate,
     Range,
+    /// The clip launcher's commands (W4).
+    Launcher,
 }
 
 /// A context menu opened at a window point.
@@ -287,6 +291,8 @@ pub struct App {
     pub desk: crate::desk::DeskUi,
     /// W2: the arranger's tool, range, zoom history and the arrangement panel's entries.
     pub arr: crate::arrange_cmd::ArrangeUi,
+    /// Note tools, step grid, harmony and launcher forms and picks (W4).
+    pub tools: crate::tools_ui::ToolsUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -402,6 +408,7 @@ impl App {
             surface_ui: Default::default(),
             desk: Default::default(),
             arr: Default::default(),
+            tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

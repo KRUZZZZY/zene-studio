@@ -98,6 +98,8 @@ pub struct FProject {
     pub desk: super::desk::FDesk,
     /// W2: markers, sections, locations, tempo map, clip and track flags, range, automation.
     pub arr: super::arrange::FArrange,
+    /// W4: note properties, scale, key names, lanes, chords, grooves, tuning, the launcher (`tools.rs`).
+    pub tools: super::tools::FTools,
     next: u64,
     next_ch: u64,
 }
@@ -250,6 +252,9 @@ impl FProject {
         if let Some(r) = super::arrange::read(self, cmd, args) {
             return Some(r);
         }
+        if let Some(r) = super::tools::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::mixer::read(self, cmd, args) {
             return Some(r);
         }
@@ -310,6 +315,13 @@ impl FProject {
         if let Some(r) = super::arrange::edit(self, cmd, a) {
             let r = r?;
             if is_edit(cmd) && cmd != "arrangement.modes" {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
+        if let Some(r) = super::tools::edit(self, cmd, a) {
+            let r = r?;
+            if !super::tools::NOT_JOURNALLED.contains(&cmd) && !super::tools::noop(cmd, &r) {
                 self.modified = true;
             }
             return Ok(Some(r));
@@ -536,5 +548,5 @@ impl FNote {
 
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
-    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd)
+    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
 }

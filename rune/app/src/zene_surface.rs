@@ -150,7 +150,7 @@ impl SurfaceLink {
         while self.running.len() < MAX_RUNNING {
             let Some(seq) = self.queue.pop_front() else { break };
             let Some(run) = self.view.runs.iter_mut().find(|r| r.seq == seq) else { continue };
-            if run.mutating {
+            if crate::step_rules::makes_step(&run.cmd, run.mutating) {
                 // Named before it is sent: its journal event can come before its reply.
                 journal.sent_other(seq, &run.cmd, &title_of(&run.cmd));
             }
@@ -201,6 +201,10 @@ impl SurfaceLink {
             }
             if ok && run.mutating {
                 store.reconcile_command(&run.cmd, &run.args);
+            }
+            if !ok {
+                // No step comes for a refused command: its name goes (as the desk's do).
+                journal.unname(seq);
             }
             journal.touch();
             match &run.purpose {

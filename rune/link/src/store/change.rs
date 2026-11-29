@@ -108,10 +108,14 @@ pub enum Change {
     /// `changes` report already states; empty means unknown (a full resync follows).
     Undo { hints: Vec<Change> },
     Redo { hints: Vec<Change> },
-    /// An arrangement edit (W2: clip edits, track, marker, section, range, tempo-map and automation
-    /// commands) the front end builds whole: `report` when the engine answers it with a `changes`
-    /// report (applied from the reply), else `scopes` are what the store rereads (often none: the
-    /// arrangement link rereads its own views on the edit's event).
+    /// Any engine command a front end builds whole and sends as an edit, with no optimistic picture
+    /// (the engine computes the result): the one generic store edit of wave 1 (W2's arrangement
+    /// edits, W4's note transforms, harmony and launcher cells). `report`: the engine answers with a
+    /// `changes` report, applied from the reply. Otherwise its `scopes` are reread at the reply and
+    /// the reply is kept for the front end (`take_command_replies`); commands whose state the store
+    /// does not hold have no scopes (their front end rereads its own views on the event). A command
+    /// the store did not send (the generic form's, on a connection of its own) is reconciled by
+    /// `ProjectStore::reconcile_command` from the events' table (`events::classify`).
     Op { cmd: &'static str, args: Value, report: bool, scopes: Vec<Scope> },
 }
 

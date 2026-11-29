@@ -1090,6 +1090,114 @@ transport's metre readout is the engine's time signature; the grid still draws f
 model has no metre).
 
 **Terra human-use review (W2): PENDING TERRA, skipped by owner 2026-11-28**, not run and not passed.
+## Note tools, step grid, harmony, tuning and the clip launcher (wave 1, W4)
+
+Engine views and edits the project store does not model (`app/src/tools.rs` the types, `zene_tools.rs` the
+engine side, `tools_ui.rs` forms and dispatch, `tool_table.rs` the forms, `tool_form.rs` the widget,
+`note_tools.rs`, `roll_extras.rs`, `steps.rs`, `harmony.rs`, `launcher.rs` the views; fake engine
+`link/src/fake/tools.rs`, `session.rs`; tests `tools_tests.rs`, `real_tools_tests.rs`).
+
+- **Reads**: the UI names the views it shows each frame (`ToolAsk::Want`); each is read once, kept as the
+  engine's JSON, and read again when an event of its groups, an undo/redo, a replaced project or an own
+  edit makes it stale; the launcher's cells and the tuner are polled (250 / 100 ms) only while shown. At
+  most 6 reads in flight; `busy()` counts them and `ToolsView::version` is in `SHOWN_SEEN`.
+- **Edits** are the engine's commands. Journalled ones go through the store as `Change::Command` (one
+  engine undo step, part of the UI step, the clip's notes reread at the reply); `scope: selection`
+  commands first send `note.select` (view state, not journalled: measured). `control.undo_depth` is read
+  just before and after each edit on the same connection: an edit the engine did not journal (it changed
+  nothing: measured for transforms with nothing to do, while `groove.quantize` journals even then) or
+  refused leaves no UI undo step, and is said. Unjournalled commands (launch, stop, tuner source,
+  follow on/off, select where) are sent as they are. Store changes: `session` events no longer force a
+  full resync; another client's groove/scale/chord writes reread that clip's notes.
+- **Forms** take UI units (C4, 1/16, bar.beat.tick, play head when empty) and check ranges and choices
+  against the live `control.commands_list` schema (read once per connection, ~0.9 MB); a value outside is
+  refused before sending, never clamped. Each runs once on the selection or, with nothing selected, the
+  whole clip.
+- **Piano roll** (inspector, Notes menu): note properties (pan, probability, mute, release velocity, slide)
+  set on every selected note in one `note.edit`; the lane under the notes shows velocity, pan,
+  probability or release velocity (drag: one `note.edit` at the end); keys outside the scale context
+  shaded, the root marked; the track's key names (drum maps) on the keyboard; the track's other MIDI clips
+  as ghost notes; every note transform, lyrics, pitch curve, MPE expression, controller lanes (typed
+  points), step input as forms; Transpose in Key, Snap to Scale, Quantise with Strength and Swing.
+- **Steps tab** (View > Step Grid, Ctrl+Shift+T): the open clip as `note.step_get_state`; add, pick,
+  velocity/chance/ratchet, remove (`note.step_set`, one step each), fill with scale keys.
+- **Harmony tab** (Ctrl+Shift+H): the scale context, the chord track (list, add, remove, clear, detect,
+  progression, write, follow), the groove pool, the tuning table (Scala .scl/.kbm by typed path, a key,
+  reset, MTS-ESP master) and the tuner (on the Dummy device it reads no level, and says so).
+- **Launcher tab** (Ctrl+Shift+L) and Launcher menu: the engine's Session View grid (columns are song
+  tracks), cells shown with their content and the engine's `phase`, launch, stop, scene launch, stop all,
+  back to arrangement, follow actions on/off, the picked cell's editor (pattern or audio file, mode,
+  launch quantisation, legato, one follow action), scene names, grid size, launch quantisation, capture,
+  arrangement record, setlist.
+- Script lines: `tools.run CMD`, `tools.set CMD FIELD VALUE`, `tools.open CMD`, `tools.lane NAME`,
+  `tools.cell COL SCENE`, `view.launcher`, `view.steps`, `view.harmony`.
+
+Measured on the real engine (`real_tools_tests.rs`, `0.4.0-alpha.8823+a400ea3`, Dummy device, evidence
+`$ZENE_ENGINE_EVIDENCE/real-tools/`): each tool step one engine undo step (a no-op none, and no UI step),
+the UI equal to the engine after each, and one Undo per UI step back to the starting notes, properties,
+scale context and key names; every form (54) reaches the engine, 8 refused with the engine's reason
+(no scale set, empty chord track, nothing recorded, no MTS-ESP library, ...); a Scala file with a
+1206-cent octave measured as a 2.0069 ratio in the table; a launched cell shown playing 74-79 frames later
+(the launch waits for the next bar), not an undo step; another client's cell shown; undo of both cells.
+Snapshots: `--commands` + `--settle-ms 8000 --snap` on the saved fixture `w4.mmpz` (scripts in the
+evidence `snap/` folder).
+
+Engine gaps (W4 report): the pattern editor's tracks are not reachable (`track.list` stops at a pattern
+track's container; `clip.list` on it answers no clips), so the Beat/Bassline editor is blocked; `note.list`
+reports no slide flag and no lyrics (they can be set, not shown); no single-note preview.
+Not built: Perform Mode, launcher controller bindings, launch announcements, follow-action chains longer
+than one, drawn CC/expression lanes, live-MIDI step recording, the live code panel.
+
+**Terra human-use review (W4): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
+## Wave-1 integration: one mechanism each (W1 + W2 + W3 + W4)
+
+Four lanes each needed "send an engine command, then reread what it changed" and "did that make an
+undo step". After the merge there is one of each, and a new feature uses them as follows:
+
+- **One catalogue a connection.** `control.commands_list` is read once, by the command surface
+  (`zene_surface`), when anything first needs it. The desk's enumerations (`DeskLink::give_schema`),
+  the arrangement's (`ArrangeLink::give_enums`) and the note tools' argument schemas (W4's
+  `ToolKey::Schemas`) are taken from it in the reply's own shape (`Catalog::to_value`). The fake
+  engine has one catalogue too (`link/src/fake/commands.json`: real schemas cut from the engine).
+- **Sending an edit through the store: `Change::Op`** (one variant; W4's `Change::Command` merged
+  into it). `report: true` when the engine answers with a `changes` report (applied from the reply,
+  W2's clip edits); otherwise the edit's `scopes` are reread at the reply and the reply is kept for
+  the front end (`take_command_replies`). Use this for any edit a panel makes on the commands
+  connection: it joins the history (`zene_history`) like every store edit.
+- **A command the store did not send** (the generic form's, run on a connection of its own so a long
+  job blocks nothing) is reconciled with `ProjectStore::reconcile_command`, which uses the same table
+  the `project_changed` events use (`events::classify`). That table is the one command-to-scopes
+  rule for everything the store does not send; `Change::Op` callers still name their scopes by hand
+  (see below).
+- **Did it make an undo step: `step_rules`.** `makes_step(cmd, mutating)`: the catalogue's `mutating`
+  flag and the one measured `NO_STEP` list (merged from W2's journal list, W3's `UNJOURNALLED` and
+  W4's non-journalled commands). The journal mirror, the desk and the generic form use it; a step a
+  panel names before sending (`Journal::sent_other`) is unnamed if the engine refuses it
+  (`Journal::unname`). Per-edit no-ops (a valid edit that changes nothing after rounding) are measured
+  only by the note tools (`control.undo_depth` before and after, `History::empty_step_of`), the one path
+  that can produce them.
+- **Panels' own reads refresh on events and on generic runs**: a command accepted from the generic
+  form invalidates the desk's reads (`take_answered` -> `DeskLink::invalidate`), so a command with no
+  event still refreshes the panel that shows its state.
+
+What remains duplicated, precisely: `Change::Op` callers (W2's `arrange_edit`, W4's `tool_table`)
+choose their reread scopes per command by hand rather than from `events::classify`; the three
+panel links (desk, arrangement, tools) each keep their own read cache and staleness rule; the
+note tools' per-edit undo-depth measurement is not used by the other panels. Merging those needs
+per-command evidence from each lane and was not done in this merge.
+
+**One frame-version tuple**: `SHOWN_SEEN` in `poll` carries recording, renders, plug-ins, the command
+surface, the desk, the arrangement layout and the tools (7 elements); `busy()` counts the surface,
+the desk, the arrangement and the tools. **Menus**: File, Edit, Clip, Track, Navigate, Range, Notes,
+Launcher, View, Transport, Engine, Window, Help: they fit the 1100 pt minimum window at 1x, 1.5x and
+2x (`scaling_keeps_controls_inside_the_minimum_window_without_overlap`). **Dock**: nine tabs always,
+five more with an engine; the strip scrolls sideways and every tab is reached by Right and scrolled
+into view at the minimum window and each scale
+(`every_dock_tab_is_reachable_at_the_minimum_window_with_an_engine`). **Shortcuts**: every chord of
+every lane is bound once and reaches its own action
+(`every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`; W1's Undo History moved from
+Ctrl+Shift+H, which W4's Harmony panel uses, to Ctrl+Shift+U).
 
 ## Hosted CI
 
@@ -1097,6 +1205,7 @@ model has no metre).
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
 (both crates; at least `MIN_TESTS` = 110 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 105 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.

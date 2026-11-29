@@ -340,10 +340,12 @@ fn note_section(s: &App, t: &Theme) -> El {
             e = steps(e);
         }
     }
-    e.child(row().gap(6.0)
+    e = e.child(row().gap(6.0)
         .child(on_cmd(button(t).key("note-quantize").grow(1.0).child(label("Quantise", T_LABEL, t.text)), Command::Quantize))
         .child(on_cmd(button(t).key("note-duplicate").grow(1.0).child(label("Duplicate", T_LABEL, t.text)), Command::DuplicateSelection))
-        .child(on_cmd(button(t).key("note-delete").grow(1.0).child(label("Delete", T_LABEL, t.text)), Command::DeleteSelection)))
+        .child(on_cmd(button(t).key("note-delete").grow(1.0).child(label("Delete", T_LABEL, t.text)), Command::DeleteSelection)));
+    // W4: note properties, the lane under the notes and the note tools.
+    e.child(crate::note_tools::section_view(s, t))
 }
 
 fn one_note(s: &App) -> Option<NoteId> {
