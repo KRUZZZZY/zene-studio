@@ -114,6 +114,23 @@ off - and then renders the focused top-level window with the control socket's `w
   `app.update_check_set` command, which `settingsSaveThroughTheCommandOneUndoStep` keeps at one step
   (it passes in every run above).
 
+## Completion check
+
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-check-for-updates-consent-prompt-34b5e30a245f`
+- `submit-1.log`, EXIT 0:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1129-session-check-for-updates-consent-prompt-34b5e30a245f.md
+  PASS  tests added or changed - tests/src/gui/UpdateCheckWindowsTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+`feature_check.py` was run again after the report was committed (`gates-2.log`, EXIT 0, eight rows
+PASS).
+
 ## Other findings
 
 - The question's body text is clipped at the top and bottom in this headless rendering: the first line
