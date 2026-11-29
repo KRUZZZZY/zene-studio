@@ -104,6 +104,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "ControlExportPresetSupport.h"
 #include "ControlEdit.h"
 #include "ControlMasteringSupport.h"
 #include "ControlRegistry.h"
@@ -218,23 +219,8 @@ bool serialiseSession(const QString& projectPath, ControlResult* error)
 	return false;
 }
 
-/*! The instance's own --config on the child's command line, when this instance
- *  was started with one: the child then renders with the SAME settings (the
- *  configured audio device, the working directory) instead of creating a fresh
- *  default config of its own.
- */
-QStringList configArgs()
-{
-	const QStringList own = QCoreApplication::arguments();
-	for (int i = 0; i + 1 < own.size(); ++i)
-	{
-		if (own.at(i) == QLatin1String("--config") || own.at(i) == QLatin1String("-c"))
-		{
-			return {QStringLiteral("-c"), own.at(i + 1)};
-		}
-	}
-	return QStringList();
-}
+//! The instance's own --config on the child's command line (controlInheritedConfigArguments).
+QStringList configArgs() { return controlInheritedConfigArguments(QCoreApplication::arguments()); }
 
 /*! Starts the shipped CLI mastering action as a child process and RETURNS - it
  *  never waits for the render. The QProcess, its standard-error file and the

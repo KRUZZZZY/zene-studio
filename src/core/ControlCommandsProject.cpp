@@ -584,7 +584,21 @@ QStringList controlRenderCliArguments(const QString& project, const QString& out
 	{
 		arguments << QStringLiteral("--loudness-report");
 	}
+	// The child renders with this instance's settings, and keeps its files where this instance keeps them.
+	arguments += controlInheritedConfigArguments(QCoreApplication::arguments());
 	return arguments;
+}
+
+QStringList controlInheritedConfigArguments(const QStringList& own)
+{
+	for (int i = 0; i + 1 < own.size(); ++i)
+	{
+		if (own.at(i) == QLatin1String("--config") || own.at(i) == QLatin1String("-c"))
+		{
+			return {QStringLiteral("-c"), own.at(i + 1)};
+		}
+	}
+	return QStringList();
 }
 
 bool controlRenderProjectFile(const QString& project, const QString& out, int* exitCode)

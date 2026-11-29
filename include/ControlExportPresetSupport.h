@@ -152,6 +152,12 @@ LMMS_EXPORT QStringList controlExportPresetRenderArgs(const ControlExportPreset&
  *  with exactly this (ControlCommandsProject.cpp). */
 LMMS_EXPORT QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd);
+/*! The `-c <file>` a child process inherits from an instance whose command line is @a own, or nothing when that
+ *  instance was started without --config. A child started without it does not render with a default config: in a
+ *  build tree it adopts the tree's development config, whose working directory is the user's real one, and writes its
+ *  session markers THERE - out of a sandboxed instance (found by Q050-513). Pure; controlRenderCliArguments() and
+ *  mastering.run call it with QCoreApplication::arguments(). */
+LMMS_EXPORT QStringList controlInheritedConfigArguments(const QStringList& own);
 //! The formats this build can render (render.render's schema enum), as a list.
 LMMS_EXPORT QStringList controlRenderableFormats();
 //! 0.5.0 L12 (WF-045): render the project FILE @a project to the WAV @a out through the CLI child, waiting for
