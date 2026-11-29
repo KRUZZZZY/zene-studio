@@ -102,6 +102,7 @@ used.
 * Registration: `tests/upstream-modifications.txt` has a new line for `src/gui/tracks/TrackOperationsWidget.cpp`
   (the file ends with a newline). No new product file.
 * No `QSKIP`, `QEXPECT_FAIL` or other skip was added.
+* ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable, the verdict is FIXED (REAL, see Root cause).
 * Unverified: behaviour on real X11, Wayland, Windows and macOS window managers. Only the offscreen platform was
   run here. `activateWindow()` is the documented Qt call for this, though some X11 window managers may refuse
   focus stealing, and in this case the box's own parent is being re-activated.
