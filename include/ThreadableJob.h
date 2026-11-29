@@ -71,13 +71,32 @@ public:
 		m_state = ProcessingState::Done;
 	}
 
+	/*! Run the job if it is Queued, and leave it Done.
+	 *
+	 *  The claim is rolled back to Queued when doProcessing() throws, and the
+	 *  exception still reaches the caller: the work is unfinished, so the job stays
+	 *  claimable. Without that, the throw unwound past the Done store and left the
+	 *  job InProgress for good - the state Mixer::masterMix and
+	 *  InstrumentPlayHandle::play read as "still pending", and no later process()
+	 *  call can claim it again (cluster new-p12-261). The guard only stores to an
+	 *  atomic: the audio path neither allocates nor locks. */
 	void process()
 	{
 		auto expected = ProcessingState::Queued;
 		if (m_state.compare_exchange_strong(expected, ProcessingState::InProgress))
 		{
+			struct ClaimGuard
+			{
+				std::atomic<ProcessingState>& state;
+				bool completed = false;
+				~ClaimGuard()
+				{
+					if (!completed) { state = ProcessingState::Queued; }
+				}
+			} claim{m_state};
 			doProcessing();
 			m_state = ProcessingState::Done;
+			claim.completed = true;
 		}
 	}
 
