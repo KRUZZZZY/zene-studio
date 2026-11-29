@@ -160,10 +160,11 @@ not settle the question on this box:
 * a later start did come up (`logs/gui-harness-1.log`, `GUI_HARNESS_EXIT=0`, window at
   0,0 1600x1000 on `:60`), and `gui.py click` + `gui.py shot` opened the Edit menu
   (`logs/gui-shot-edit-open2.png`, popup at 58,27 302x657). That instance's menu still painted
-  the action's old `setup_midi` icon, i.e. it ran a `build/zene` that predates this change
-  (`build/zene` mtime 01:23:53; the relink requested for a re-run did not get a build-pool slot
-  inside this session). Its capture is therefore not used as evidence, and the queued relink
-  is recorded in `logs/build-10-zene.log`.
+  the action's old `setup_midi` icon, so the binary it ran did not carry this change; the link
+  visible in this session's log folder is `build-6`'s (`build/zene` mtime 01:23:53) and the
+  relink requested for a re-run never got a shared build-pool slot inside this session
+  (`logs/build-10-zene.log` is still empty). Why that link missed the recompiled object is
+  UNVERIFIED; its capture is therefore not used as evidence.
 
 ## Other findings
 
