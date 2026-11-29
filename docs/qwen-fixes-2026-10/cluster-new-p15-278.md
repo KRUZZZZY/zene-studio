@@ -114,9 +114,14 @@ ANCESTOR_EXIT=0
 # 5. gates
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-278 > .../logs/feature-check-1.log 2>&1; echo EXIT=$?
 EXIT=0
+
+# 6. completion check (ran twice: before and after the report commits)
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-278 new-p15-278 > .../logs/submit-check-1.log 2>&1; echo EXIT=$?
+EXIT=0
 ```
 
-`logs/feature-check-1.log`:
+`logs/feature-check-1.log` (before the report commit) and `logs/feature-check-2.log`
+(after it, "1 changed files") are identical apart from that count:
 
 ```
 feature-check kads-new-p15-278 (base 34b5e30a2, 0 changed files; logs in .../build/feature-check)
@@ -129,6 +134,20 @@ feature-check kads-new-p15-278 (base 34b5e30a2, 0 changed files; logs in .../bui
   PASS  complexity              no new item in your files
   PASS  file-length             no new item in your files
 RESULT: PASS
+```
+
+`logs/submit-check-1.log` and `logs/submit-check-2.log` both end
+`RESULT: PASS - submit` with `EXIT=0`; every row is PASS:
+
+```
+PRE-SUBMIT CHECK for new-p15-278
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p15-278.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence): [5 items, answered below]
+RESULT: PASS - submit
 ```
 
 ## Action taken
