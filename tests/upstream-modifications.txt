@@ -6269,3 +6269,4 @@ tests/CMakeLists.txt	cluster new-p8-212: register SampleClipWarpCrossingTest, th
 src/core/CMakeLists.txt	Luna cluster 5736 (2026-11-27): lists the fork-NEW core/ProjectRevisionUndo.cpp (project.save takes its revision rotation back when the write fails). One added source path, nothing else.
 include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Track::freezeToAudio() so a region freeze opens its take before it cuts any clip.
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
+plugins/Xpressive/ExprSynth.cpp	cluster new-p10-125: randv/randsv normalize the 32-bit hash with signedHashUnit() over the positive 2^31 instead of dividing by `1 << 31` (INT_MIN on a 32-bit int), so each value is no longer sign-inverted; covered by ExprSynthTest randvNormalizesTheHashAgainstPositiveTwoPow31.

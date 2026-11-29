@@ -99,6 +99,56 @@ bool takePendingErrorAgain(Synth& synth)
 namespace lmms
 {
 
+namespace
+{
+
+/*! The hash word the plug-in's table and mixing produce for one index and seed.
+ *
+ * The mixing is repeated here on purpose: the expectation below must come from
+ * the table, not from the normalisation under test. `random_data` and
+ * `rotateLeft` are the product's own, because this file compiles
+ * ExprSynth.cpp.
+ */
+unsigned int randvHash(const unsigned int index, const int seed)
+{
+	const int dataSize = RandomVectorSeedFunction::data_size;
+	const unsigned int si = seed % dataSize;
+	const unsigned int sa = seed / dataSize;
+	unsigned int res = rotateLeft(random_data[(index + 23 * si + 1) % dataSize]
+		^ random_data[(index / dataSize + sa) % dataSize], sa % 31 + 1);
+	res ^= rotateLeft(random_data[(3 * index + si + 13) % dataSize], (index + 2 * si) % 32)
+		^ rotateLeft(random_data[(index / dataSize + 2 * sa) % dataSize], index % 31 + 1);
+	return res;
+}
+
+/*! The documented value of `randv(index, seed)`: the signed 32-bit hash over
+ *  the positive 2^31.
+ *
+ * The top bit of the hash is its sign, so the signed value is the hash reduced
+ * modulo 2^32 into `int` range. The divisor is the positive 2^31: `1 << 31` is
+ * `INT_MIN` on a 32-bit `int`, and dividing by that inverts every value.
+ */
+float randvUnit(const unsigned int index, const int seed)
+{
+	const unsigned int hash = randvHash(index, seed);
+	const double signedHash = hash < 0x80000000u ? static_cast<double>(hash)
+		: static_cast<double>(hash) - 4294967296.0;
+	return static_cast<float>(signedHash / 2147483648.0);
+}
+
+//! Checks one index/seed pair against the documented normalisation.
+void verifyRandvUnit(const unsigned int index, const int seed)
+{
+	const float expected = randvUnit(index, seed);
+	const float actual = RandomVectorSeedFunction::randv(static_cast<float>(index), seed);
+	QVERIFY2(std::fabs(actual - expected) < 1e-6f,
+		qPrintable(QString("randsv(%1,%2) returned %3, but the signed hash over the "
+			"positive 2^31 is %4 (a negative divisor returns %5)")
+			.arg(index).arg(seed).arg(actual).arg(expected).arg(-expected)));
+}
+
+} // namespace
+
 class ExprSynthTimeTest : public QObject
 {
 	Q_OBJECT
@@ -322,6 +372,49 @@ private slots:
 		{
 			QCOMPARE(wave.m_samples[i], samples[i]);
 		}
+	}
+
+	void randvNormalizesTheHashAgainstPositiveTwoPow31()
+	{
+		// randv/randsv turn a 32-bit hash into [-1,1) by dividing the signed hash
+		// by 2^31. `1 << 31` is INT_MIN on a 32-bit int, so dividing by it
+		// reversed the sign of every value the plug-in generates.
+		constexpr unsigned int indexes[] = {0u, 1u, 2u, 65535u, 100000u};
+		constexpr int seeds[] = {0, 1, 3, 7};
+		for (const unsigned int index : indexes)
+		{
+			for (const int seed : seeds)
+			{
+				verifyRandvUnit(index, seed);
+			}
+		}
+	}
+
+	void randomVectorFunctionUsesThePositiveNormalization()
+	{
+		// randv() is a per-note RandomVectorFunction: the same normalisation
+		// reaches it through its own seed.
+		RandomVectorFunction vector(12345u);
+		const float expected = randvUnit(7u, 12345);
+		const float actual = vector(7.0f);
+		QVERIFY2(std::fabs(actual - expected) < 1e-6f,
+			qPrintable(QString("randv(7) returned %1, but the signed hash over the "
+				"positive 2^31 is %2 (a negative divisor returns %3)")
+				.arg(actual).arg(expected).arg(-expected)));
+	}
+
+	void randsvExpressionUsesThePositiveNormalization()
+	{
+		// The expression's randsv() must reach the same normalisation as the
+		// direct call, so a saved expression renders the documented value.
+		ExprFront expression("randsv(100000,3)", 8);
+		QVERIFY(expression.compile());
+		const float value = expression.evaluate();
+		const float expected = randvUnit(100000u, 3);
+		QVERIFY2(std::fabs(value - expected) < 1e-6f,
+			qPrintable(QString("randsv(100000,3) returned %1, but the signed hash over the "
+				"positive 2^31 is %2 (a negative divisor returns %3)")
+				.arg(value).arg(expected).arg(-expected)));
 	}
 };
 
