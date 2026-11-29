@@ -50,6 +50,7 @@
 #include "Engine.h"
 #include "Song.h"
 #include "Track.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -156,7 +157,7 @@ bool runCliRender(const QString& projectPath, const QString& out, int sampleRate
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
+	startSelfChild(renderer,
 		{QStringLiteral("render"), projectPath, QStringLiteral("-o"), out,
 			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"),
 			QString::number(sampleRate)});

@@ -863,6 +863,7 @@ include/ScriptImport.h
 include/ScriptLuaQtTypes.h
 include/ScriptMemoryBudget.h
 include/ScriptPackage.h
+include/SelfProcess.h
 include/SendButtonIndicator.h
 include/SerializingObject.h
 include/SessionAnnouncements.h
@@ -2321,6 +2322,7 @@ src/core/ScriptEngine.cpp
 src/core/ScriptImport.cpp
 src/core/ScriptImportWindows.h
 src/core/ScriptPackage.cpp
+src/core/SelfProcess.cpp
 src/core/SerializingObject.cpp
 src/core/SessionAudioBake.cpp
 src/core/SessionAudioCells.cpp

@@ -112,6 +112,7 @@
 
 #include "Engine.h"
 #include "Song.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -251,7 +252,7 @@ bool startMasteringChild(MasteringPendingRun* run, ControlResult* error)
 	run->process = new QProcess();
 	run->process->setStandardOutputFile(QProcess::nullDevice());
 	run->process->setStandardErrorFile(run->errorPath);
-	run->process->start(QCoreApplication::applicationFilePath(), arguments);
+	startSelfChild(*run->process, arguments);
 	if (!run->process->waitForStarted(MasteringChildStartMs))
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused,

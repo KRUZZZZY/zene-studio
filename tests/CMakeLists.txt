@@ -9119,6 +9119,13 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	# The engine gaps the Rune UI lanes found (Q050-512..515, Wave 1): a take kept through undo/redo and save, an
 	# armed clip saved, and the rest of tests/control-rune-engine-gaps.py's list. Dummy loopback, no sound.
 	# Also run in serve mode by tests/serve-mode-suite.py (ZENE_HARNESS_ENGINE_SERVE=1).
+	# Rune W5: every child process the binary starts of itself goes through startSelfChild() (src/core/SelfProcess.h),
+	# so it inherits the instance's --config; a hand-written self-start fails this scan. No binary needed.
+	add_test(NAME SelfExecConfigGate
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/self-exec-config-gate.py ${CMAKE_SOURCE_DIR})
+	add_test(NAME SelfExecConfigGateSelfTest
+		COMMAND ${PYTHON3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/self-exec-config-gate.py --self-test)
+	set_tests_properties(SelfExecConfigGate SelfExecConfigGateSelfTest PROPERTIES TIMEOUT 120)
 	add_test(NAME ControlRuneEngineGaps
 		COMMAND ${PYTHON3_EXECUTABLE}
 			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-gaps.py

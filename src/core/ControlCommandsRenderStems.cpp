@@ -68,6 +68,7 @@
 #include "Engine.h"
 #include "ProjectRenderer.h"
 #include "Song.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -189,7 +190,7 @@ bool runCliStemExport(const QString& projectPath, const StemRequest& request,
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(errorFile.fileName());
-	renderer.start(QCoreApplication::applicationFilePath(), arguments);
+	startSelfChild(renderer, arguments);
 	const bool finished = renderer.waitForStarted(kStemChildStartMs)
 		&& renderer.waitForFinished(kStemChildRenderMs);
 	if (!finished) { renderer.kill(); }

@@ -75,8 +75,27 @@ became 44 bytes) without a word.
 
 **Now:** a `file` that already exists is refused (`kind: refused`, the message names the file) and the
 file is not touched; the new argument `overwrite: true` replaces it. Without `file` the engine names a new
-take file, as before. `record.arm_track` (arming a route by number) is unchanged: several existing tests
-arm it onto a prepared file, and it is not a route the Rune UI uses; it is listed in
-`docs/KNOWN-LIMITATIONS.md` terms here as the same open item.
+take file, as before. `record.arm_track` (arming a route by number) is unchanged and still overwrites:
+several existing tests arm it onto a prepared file, and the Rune UI does not use it. Open item.
 
 **Test:** `arm-keeps-file` (red on `00be65c523`'s parent binary, green after).
+
+## 4. Every child the binary starts of itself inherits --config (Rune W5)
+
+**Was:** d8c929cbe0 gave `render.render` and the render queue's child the instance's `-c <config>`, but
+`render.stems` (`runCliStemExport`), `range.bounce` / bounce in place / freeze (`BounceInPlace`'s
+`runCliRender` and `renderArguments`, also used by `BatchFreeze` and the queue's bounce), the bus freeze
+(`MixerBusFreeze`) and `project.audible_diff`'s renderer (tools/mmpz-git) still started without it. In a
+build tree such a child adopts the development config, whose working directory is the user's real one, and
+writes its session markers there - out of a sandboxed engine.
+
+**Now:** one helper, `startSelfChild()` / `selfChildArguments()` (`src/core/SelfProcess.h`), appends the
+inherited `-c <file>` unless the arguments already name a config, and every self-start in the tree goes
+through it. tools/mmpz-git appends `$MMPZ_GIT_RENDERER_ARGS` to its renderer command, and the engine sets
+it to the inherited config when it names itself as the renderer.
+
+**Test:** ctest `SelfExecConfigGate` scans `src/` and `plugins/` and fails on any use of
+`QCoreApplication::applicationFilePath()` outside the helper (red on `bf5421df70`, where it names
+every hand-written start); `SelfExecConfigGateSelfTest` proves the
+scanner catches a hand-written start. Not run: a dynamic proof that a stem child read the sandbox config
+(it would mean letting a child write into the real working directory).

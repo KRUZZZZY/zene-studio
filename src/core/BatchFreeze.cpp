@@ -43,6 +43,7 @@
 #include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -307,7 +308,7 @@ void BatchFreeze::launch(BatchFreezeJob& job, std::size_t index)
 	connect(target.timer, &QTimer::timeout, process, &QProcess::kill);
 	target.timer->start(RenderLimitMs);
 	++job.inFlight;
-	process->start(QCoreApplication::applicationFilePath(), BounceInPlace::renderArguments(target.prepared));
+	startSelfChild(*process, BounceInPlace::renderArguments(target.prepared));
 }
 
 void BatchFreeze::processEnded(int id, std::size_t index, bool ok, const QString& error)

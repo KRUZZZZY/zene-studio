@@ -43,6 +43,7 @@
 #include "Mixer.h"
 #include "SampleBuffer.h"
 #include "Song.h"
+#include "SelfProcess.h"
 
 namespace lmms::busfreeze
 {
@@ -108,7 +109,7 @@ bool runChild(const BounceInPlace::PreparedRender& prepared, int channelId, QStr
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
+	startSelfChild(renderer,
 		{QStringLiteral("render"), prepared.projectPath, QStringLiteral("-o"), prepared.stagedPath,
 			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate),
 			QStringLiteral("--float"), QStringLiteral("--capture-channel"), QString::number(channelId)});

@@ -582,6 +582,7 @@ set(LMMS_SRCS
 	# commands that expose them (SPEC A16, task #623).
 	core/ControlCommandsUndo.cpp
 	core/ControlUndoRefusal.cpp
+	core/SelfProcess.cpp
 	# WF-033: the undo history saved with the project - the policy and section,
 	# its two commands, and the journal's snapshot carriage.
 	core/UndoHistory.cpp

@@ -49,6 +49,7 @@
 #include "SampleBufferResample.h"
 #include "SampleDecoder.h"
 #include "TaskCenter.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -413,7 +414,7 @@ void RenderQueue::runRender(RenderJob& job)
 				withRenderDiagnostic(QStringLiteral("the render process could not be started: %1").arg(process->errorString()), *diagnostics));
 		}
 	});
-	m_process->start(QCoreApplication::applicationFilePath(), controlRenderCliArguments(job.source, stagedPath(job), job.format,
+	startSelfChild(*m_process, controlRenderCliArguments(job.source, stagedPath(job), job.format,
 		job.settings, job.rangeBegin, job.rangeEnd));
 }
 

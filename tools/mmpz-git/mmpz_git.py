@@ -41,6 +41,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -1369,6 +1370,9 @@ def _render_env():
 
 
 def _run_render(cmd, log):
+    # $MMPZ_GIT_RENDERER_ARGS: extra renderer arguments - the `-c <config>` a Zene instance passes when it starts
+    # this tool, so the renderer it starts inherits that instance's config (src/core/SelfProcess.h).
+    cmd = list(cmd) + shlex.split(os.environ.get("MMPZ_GIT_RENDERER_ARGS", ""))
     r = subprocess.run(cmd, capture_output=True, text=True, env=_render_env())
     if log:
         with open(log, "w") as fh:

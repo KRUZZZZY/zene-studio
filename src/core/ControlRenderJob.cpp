@@ -32,6 +32,7 @@
 
 #include "ControlRenderStaging.h"
 #include "TaskCenter.h"
+#include "SelfProcess.h"
 
 namespace lmms::control
 {
@@ -93,7 +94,7 @@ public:
 			m_renderer.waitForFinished(QuitReapMs);
 			deliver(false);
 		});
-		m_renderer.start(QCoreApplication::applicationFilePath(), m_request.arguments);
+		startSelfChild(m_renderer, m_request.arguments);
 	}
 
 	//! The wait every in-process caller takes: exactly what runCliRender did.

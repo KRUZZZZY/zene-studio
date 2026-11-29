@@ -45,6 +45,7 @@
 
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -142,6 +143,8 @@ RunResult runTool(const QStringList& args, int timeoutMs = 120000)
 	if (env.value(QStringLiteral("MMPZ_GIT_RENDERER")).isEmpty())
 	{
 		env.insert(QStringLiteral("MMPZ_GIT_RENDERER"), QCoreApplication::applicationFilePath());
+		// ... with this instance's --config, as every other child of this binary (SelfProcess.h).
+		env.insert(QStringLiteral("MMPZ_GIT_RENDERER_ARGS"), selfChildConfigShellArguments());
 	}
 	proc.setProcessEnvironment(env);
 	proc.start(tp.python, QStringList{tp.tool} + args);

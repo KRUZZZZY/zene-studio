@@ -36,6 +36,7 @@
 #include "Engine.h"
 #include "ProjectJournal.h"
 #include "TaskCenter.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -129,7 +130,7 @@ void RenderQueue::runBounce(RenderJob& job)
 	m_bounceTimer->setSingleShot(true);
 	connect(m_bounceTimer, &QTimer::timeout, this, [this, id] { bounceTimedOut(id); });
 	m_bounceTimer->start(30000);
-	m_process->start(QCoreApplication::applicationFilePath(), BounceInPlace::renderArguments(job.bounce));
+	startSelfChild(*m_process, BounceInPlace::renderArguments(job.bounce));
 }
 
 void RenderQueue::bounceStarted(int id)

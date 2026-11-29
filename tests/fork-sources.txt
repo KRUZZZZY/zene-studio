@@ -4283,3 +4283,7 @@ tests/control-rune-engine-gaps.py
 docs/050-features/RUNE-ENGINE-GAPS.md
 include/ControlUndoRefusal.h
 src/core/ControlUndoRefusal.cpp
+# 2026-11-29 (Rune engine lane, W5): every self-start of the binary inherits --config - the helper and its gate (fork-NEW).
+include/SelfProcess.h
+src/core/SelfProcess.cpp
+tests/self-exec-config-gate.py
