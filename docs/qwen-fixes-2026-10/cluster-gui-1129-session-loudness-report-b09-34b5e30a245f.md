@@ -7,9 +7,9 @@ FIXED
 The report was shown on a word-wrapped `QLabel` laid out directly in the dialog, and the dialog was
 then sized with a bare `adjustSize()`:
 
-- `src/gui/modals/ExportProjectDialog.cpp:594` at this branch's base
-  (`git show 34b5e30a24:src/gui/modals/ExportProjectDialog.cpp`): `m_loudnessResultLabel->show(); …
-  adjustSize();` — no scroll area, no screen limit.
+- `src/gui/modals/ExportProjectDialog.cpp:591` and `:595` at this branch's base
+  (`git show 34b5e30a24:src/gui/modals/ExportProjectDialog.cpp`): `m_loudnessResultLabel->show();`
+  followed by `adjustSize();` — no scroll area, no screen limit.
 - A word-wrapped label's own height becomes the layout's minimum, and `adjustSize()` sizes this
   dialog to that minimum. With the report shown, the dialog's minimum was its report height: the
   new regression measured, with the product change reverted, `before report 497x543 (minimum 543),
@@ -33,7 +33,7 @@ then sized with a bare `adjustSize()`:
   `logs/test-11-probe.log`, where the same dialog answered `adjustSize()` with 550 and an explicit
   `resize(700)` with 700. Replacing `adjustSize()` with the bounded hint is what lets the report
   area take the room the screen has instead of collapsing to a scrollbar's height.
-- `src/gui/modals/ExportProjectDialog.cpp:641-646` (`availableRoom`, declared at
+- `src/gui/modals/ExportProjectDialog.cpp:639-647` (`availableRoom`, declared at
   `include/ExportProjectDialog.h:86`, area member `:139`): the screen's available geometry less
   32 px for the title bar and frame — the same reservation `MainWindowGeometry.cpp:44`
   (`kTitleRoom`) and `ToolWindowMemory.cpp:133` make, because a dialog sized to the whole available
