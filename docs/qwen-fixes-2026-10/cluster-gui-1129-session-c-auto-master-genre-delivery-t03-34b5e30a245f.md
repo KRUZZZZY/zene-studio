@@ -167,8 +167,9 @@ edited.
   the sibling alone reverted: run EXIT 1 (`red-4-sibling-reverted.log`). Restored: `git apply
   LOG/fix.patch` EXIT 0, rebuild EXIT 0, run EXIT 0 (`green-5-final-restored.log`), whole binary
   EXIT 0 with 6 passed (`green-6-final-binary.log`).
-- **The test is deterministic.** No sleeps, no wall clock, no thread. It reads two static strings:
-  the registry's registered description and the text of the label the real form built. The only
+- **The test is deterministic.** No sleeps, no wall clock, no thread. It reads static strings: the
+  text of the label the real form built (which must equal the registry's registered description)
+  and the four descriptions of the mastering family. The only
   wait is `QTRY_VERIFY_WITH_TIMEOUT(... 3000)` for the dialog the menu action shows - a bounded wait
   on a widget that is shown synchronously in the same event loop, the same seam the two existing
   cases in this file use. No timestamps are injected because nothing time-dependent is asserted.
@@ -184,6 +185,15 @@ edited.
   documented style in this group and unchanged). The reply `note` fields still name verbs
   (`src/core/ControlCommandsMastering.cpp:183-198`, `src/core/ControlCommandsMasteringRun.cpp:391-399`);
   those are replies, not form prose - listed under Other findings rather than changed here.
+- **Sibling commands (the eight ids in the command files this change touches), one by one.**
+
+  | sibling | consistent? | evidence |
+  | --- | --- | --- |
+  | `mastering.run` | fixed | the about paragraph itself (`src/core/ControlCommandsMasteringRun.cpp:411-439`); asserted by the new test |
+  | `mastering.list_candidates` | fixed | same engine class name removed (`src/core/ControlCommandsMastering.cpp:211-213`); asserted by the family loop in the new test (RED proven in `red-4-sibling-reverted.log`) |
+  | `mastering.get_state` | not affected | description names its own reply keys and the verbs it reports on, no C++ name and no implementation prose; it is read by the same form and still reads as prose (`src/core/ControlCommandsMastering.cpp:238-247`) |
+  | `mastering.sequence_list` | not affected | description is about the release and its songs (`src/core/ControlCommandsMasteringSequence.cpp:342-347`); no C++ name (the class name at `:30` is a source comment, `:73` is code) |
+  | `mastering.song_add`, `mastering.song_set`, `mastering.song_move`, `mastering.song_remove` | not affected | their descriptions are already written for a person ("Add an audio file to the end of the mastering release ... One undo step."), `src/core/ControlCommandsMasteringSequence.cpp:348-360`; no class name, no new id |
 - **No collateral damage.** No schema, handler or reply payload changed - string literals only, so
   old projects, saved data and every reply field load/parse exactly as before. No limit or check was
   added. `DevicePanelTest` (which pins "the form shows the registered description" for
