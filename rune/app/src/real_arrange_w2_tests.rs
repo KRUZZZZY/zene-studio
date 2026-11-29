@@ -359,8 +359,9 @@ fn real_engine_arrangement_complete_w2() {
         eprintln!("real-arrange-w2: undo {i}: {}", r.rt.state.status);
     }
     check(&mut r, "undo walk");
-    // Each Undo names what the engine unwound (a mode change is no journal step, measured).
-    for (i, want) in ["automation.remove_point", "automation.add_point", "automation.lane_add", "transport.tempo_map_set_active", "transport.tempo_map_add"].iter().enumerate() {
+    // Each Undo names what the engine unwound (a mode change is one journal step since the engine's
+    // mode-set-undo fix, measured on 0.4.0-alpha.8829; it was none on 0.4.0-alpha.8823).
+    for (i, want) in ["automation.remove_point", "automation.mode_set", "automation.add_point", "automation.lane_add", "transport.tempo_map_set_active"].iter().enumerate() {
         assert!(undo_log[i]["status"].as_str().is_some_and(|x| x.contains(want)), "undo {i}: {}", undo_log[i]);
     }
     steps.push(json!({"undo_walk": undo_log}));

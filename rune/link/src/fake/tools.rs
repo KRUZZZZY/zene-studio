@@ -2,8 +2,8 @@
 //! grid, key names, controller lanes, the chord track, grooves, the tuning table, the tuner and the
 //! clip launcher. Each answers in the shape the real engine answered (probed on
 //! 0.4.0-alpha.8823+a400ea3, 2026-11-29: `~/.cache/zene-tmp/rune-w4/p1..p4.out`), with its quirks:
-//! a transform or step edit that changes nothing is not journalled (and announces nothing), while
-//! `groove.quantize` is journalled even then; `note.select`, launches and the tuner are not
+//! a transform or step edit that changes nothing is not journalled (and announces nothing), nor is
+//! `groove.quantize` since the engine's groove-noop fix (0.4.0-alpha.8829); `note.select`, launches and the tuner are not
 //! journalled; `note.list` carries pan, probability, mute and release velocity but not the slide
 //! flag; session columns report `phase`. It is a fixture: the real-engine tests are the evidence.
 //! The fake keeps launcher playback in project state (an undo restores it); the engine does not.
@@ -61,7 +61,9 @@ pub fn noop(cmd: &str, r: &Value) -> bool {
     match cmd {
         "note.edit" | "note.step_set" => r["edited"] == 0,
         "note.transpose" | "note.velocity_scale" => r["notes_changed"] == 0,
-        "scale.snap_notes" => r["notes_moved"] == 0,
+        // groove.quantize that moves nothing records no step since the engine's groove-noop fix
+        // (measured on 0.4.0-alpha.8829; on 0.4.0-alpha.8823 it was journalled even then).
+        "scale.snap_notes" | "groove.quantize" => r["notes_moved"] == 0,
         _ => false,
     }
 }

@@ -1061,12 +1061,12 @@ copy of the real commands). A right-click on a clip opens the Clip menu, on a tr
   reply has one); interface and session requests (`range.set`, `arrangement.modes`, automation modes,
   jumps, `selection.apply`) go beside the store. A view rereads only on its group's events or this UI's
   own confirmed edit (bounded at 8 reads in flight; idle, nothing). A jump is a play-head journal step in
-  the engine (measured) and the journal mirror knows it; `automation.mode_set` announces an edit but is
-  no journal step (measured) and the mirror skips it. Refusals are said with the engine's reason.
+  the engine (measured) and the journal mirror knows it; `automation.mode_set` was no journal step on
+  0.4.0-alpha.8823 and is one since the engine's mode-set-undo fix (0.4.0-alpha.8829): the mirror counts it. Refusals are said with the engine's reason.
 
 Engine gaps found (reproduction `~/.cache/zene-tmp/rune-w2/repro_gaps.py`, output `gaps.out`): no read of a
 clip's or a track's lock state (the panel shows only a lock this UI set, and says so); no read of a clip's
-loop length; `automation.mode_set` sends a `project_changed` edit event but makes no journal step; a point's
+loop length; `automation.mode_set` sent a `project_changed` edit event but made no journal step (fixed in the engine since 0.4.0-alpha.8829); a point's
 own curve (`automation.set_curve`) is not reported back; the fade shapes are named only in prose (Rune
 parses `clip.set_fade`'s description); `arrangement.set_tool`, `zoom`, `nudge`, `select_clip`, `scroll` and
 `navigator` need the engine's window (serve mode refuses them), so the tool and the zoom history are Rune's.
@@ -1105,7 +1105,7 @@ engine side, `tools_ui.rs` forms and dispatch, `tool_table.rs` the forms, `tool_
   engine undo step, part of the UI step, the clip's notes reread at the reply); `scope: selection`
   commands first send `note.select` (view state, not journalled: measured). `control.undo_depth` is read
   just before and after each edit on the same connection: an edit the engine did not journal (it changed
-  nothing: measured for transforms with nothing to do, while `groove.quantize` journals even then) or
+  nothing: measured for transforms with nothing to do, while `groove.quantize` journalled even then on 0.4.0-alpha.8823; since 0.4.0-alpha.8829 a quantise that moves nothing records no step either) or
   refused leaves no UI undo step, and is said. Unjournalled commands (launch, stop, tuner source,
   follow on/off, select where) are sent as they are. Store changes: `session` events no longer force a
   full resync; another client's groove/scale/chord writes reread that clip's notes.

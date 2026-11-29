@@ -87,7 +87,8 @@ fn real_engine_drawn_automation_lanes() {
     check(&mut r, "C sets the point's curve", d0, 1);
     let curve_reported = r.call("automation.get_state", json!({"track": keys, "automated_only": true}))["tracks"][0]["parameters"][0]["automation"]["points"][1].get("curve").cloned();
     eprintln!("real-auto-lanes: the engine reports a point curve: {curve_reported:?}");
-    // The header: fold the lanes away and back; cycle the mode (runtime state, no undo step).
+    // The header: fold the lanes away and back; cycle the mode (runtime state; one undo step since the
+    // engine's mode-set-undo fix, measured on 0.4.0-alpha.8829).
     let d0 = r.depth();
     r.press(&format!("auto-fold-{}", ui(&keys)));
     assert!(!r.rt.state.project.lanes().any(|t| t.id == lane.id), "folded under Keys");
@@ -97,7 +98,7 @@ fn real_engine_drawn_automation_lanes() {
     let d0 = r.depth();
     r.press(&format!("auto-mode-{}", lane.id));
     assert_eq!(engine_lane(&r, &keys).1["mode"], "touch");
-    check(&mut r, "the lane's mode", d0, 0);
+    check(&mut r, "the lane's mode", d0, 1);
     // Flip vertically from the panel (automation.transform, value scale -1): 33 becomes 167.
     let d0 = r.depth();
     r.press("arr-flip-v");

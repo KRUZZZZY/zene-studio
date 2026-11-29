@@ -13,7 +13,9 @@
 
 pub const NO_STEP: &[&str] = &[
     // W2
-    "automation.mode_set", "range.set", "range.copy", "range.get", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient",
+    // (`automation.mode_set` left this list: the engine records it as one undo step since its
+    // mode-set-undo fix, docs/050-features/RUNE-ENGINE-GAPS.md; measured on 0.4.0-alpha.8829.)
+    "range.set", "range.copy", "range.get", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient",
     // W3
     "mixer.listen", "mixer.listen_mode", "plugin.delta", "midi.learn_toggle", "plugin.scan_cancel", "plugin.scan_start",
     // W4

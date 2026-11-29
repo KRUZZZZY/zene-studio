@@ -277,8 +277,10 @@ fn real_engine_note_tools_properties_scale_and_steps() {
     r.rt.update(|s, _| s.sel_notes.clear());
     r.set("groove.quantize", "strength", "0.5");
     r.tool(TCmd::Run("groove.quantize"));
-    step(&mut r, "quantise strength 0.5", 1, &mut d, &mut steps);
-    ui_steps += 2;
+    // The notes are on the grid already: since the engine's groove-noop fix (0.4.0-alpha.8829) a
+    // quantise that moves nothing records no step, and the UI keeps none (it was journalled before).
+    step(&mut r, "quantise strength 0.5", 0, &mut d, &mut steps);
+    ui_steps += 1;
     // One Undo per UI step: back to the start.
     for _ in 0..ui_steps {
         r.undo();
