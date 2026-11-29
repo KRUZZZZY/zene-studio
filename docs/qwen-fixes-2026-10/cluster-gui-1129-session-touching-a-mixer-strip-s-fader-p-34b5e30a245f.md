@@ -7,6 +7,10 @@ strip's pan knob selects that strip *and* leaves the knob with the keyboard, and
 nudged its own model and swallowed Up, so the mixer's selected-strip fader shortcut never ran
 (`MixerSelectionIdentityTest` exit **8** without the fix, exit **0** with it, section 4).
 
+Round 2 answers the one send-back: the GUI capture did not show the pan-knob click and the Up key. It now
+does - three frames of the real interface, driven by the regression case itself, with the fader before and
+after crops whose hashes prove Channel 1 moved and Master did not (section 6).
+
 ## 1. The cause, in the code
 
 - The mixer's own shortcuts live on the view: `src/gui/MixerView.cpp:938` (`MixerView::keyPressEvent`)
@@ -67,10 +71,16 @@ local `activateMainWindow()` helper at `:78`, the same one `MixerModesTest` uses
    move, and the Master fader did not move;
 4. `QTest::keyClick(pan, Qt::Key_Down)` — asserts the fader moved back down and Master still did not move.
 
+It also puts the mixer in the sweep's shape (`showMixerViewForInteraction()`: Expanded density with the
+pan knob shown, Mix view, `mixerviewoptions::setOptions`, restored at the end) and, only when
+`ZENE_GUI_CAPTURE_DIR` is set, saves the frames of section 6 (`captureWidget`). Those helpers add no
+assertions and write nothing in a normal run; the capture seam is what makes the GUI evidence come from
+the same run that proves the behaviour.
+
 Without the fix it fails at step 3 with
 `FAIL! … 'target->m_volumeModel.value() > faderBefore' returned FALSE. (Up did not move the selected strip's fader)`.
 
-## 4. Commands and exit codes (every line was run in this session; logs in the run's `logs/` folder)
+## 4. Round 1 commands and exit codes (logs in the `.r1` log folder)
 
 | # | Step | Command | Exit | Log |
 |---|---|---|---|---:|---|
@@ -95,7 +105,22 @@ For rows 8 and 10 the build exit code is not appended to the log (the log is the
 ran, which requires the build to have returned 0, and the build log ends with
 `[100%] Built target MixerSelectionIdentityTest`.
 
-## 5. Gates (`gate-1.log`, exit 0)
+## 4b. Round 2 commands and exit codes (logs in this run's `.r2` log folder)
+
+| # | Step | Command | Exit | Log |
+|---|---|---|---|---:|---|
+| 17 | Build the case with the capture seam | `cmake --build build --target MixerSelectionIdentityTest --parallel 4` | 0 | `build-1-capture.log`, `build-2-capture.log` |
+| 18 | Capture run (the driver: the case alone, captures on) | `cd build/tests && ZENE_GUI_CAPTURE_DIR=<logs>/gui ./MixerSelectionIdentityTest theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader` | **0** (3 passed) | `test-2-capture-single-case.log`, `test-6-captures-final.log` |
+| 19 | Capture hashes + the before/after comparisons | `cd <logs>/gui && sha256sum *.png > <logs>/gui-sha256.txt` then `cmp -s 1-master-fader.png 3-master-fader.png` and `cmp -s 1-target-fader.png 3-target-fader.png` | 0; `cmp` says Master identical, target changed | `gui-sha256.txt` |
+| 20 | Whole binary, all cases, captures off | `cd build/tests && ctest -R '^MixerSelectionIdentityTest$' --output-on-failure` | 0 (see row 22 for the family) | `test-1-capture.log` |
+| 21 | 4b again, with the committed fix: reverse it | `git show bccd10da27 -- src/gui/MixerChannelView.cpp > <logs>/fix.patch` then `git apply -R <logs>/fix.patch` | 0, 0 (`apply.log`) | `fix.patch` |
+| 22 | 4b: rebuild + run reverted | `cmake --build build --target MixerSelectionIdentityTest --parallel 4` then `cd build/tests && ctest -R '^MixerSelectionIdentityTest$' --output-on-failure` | build 0; test **8** | `build-3-red-reverted.log`, `test-4-red-reverted.log` |
+| 23 | 4b: restore + rebuild + run | `git apply <logs>/fix.patch`, build, same ctest | apply 0, build 0; test **0** | `apply.log`, `build-4-green-reapplied.log`, `test-5-green-reapplied.log` |
+| 24 | Family run, final code | `cd build/tests && ctest -R '^(MixerSelectionIdentityTest\|MixerModesTest\|MixerMeteringTest\|MixerStripFeaturesTest\|MixerZonesTest\|MixerPinnedStripsTest\|MixerInsertLatencyTest\|MixerWindowsTest\|MixerBusFreezeMenuTest\|MixerMaskingReportWindowTest\|MixerLatencyTextTest\|MixerSendsOnFadersTest\|MixerChannelPanTest\|KnobKeyboardTest\|AccessibilityWalkTest)$' --output-on-failure` | **0** (15/15) | `test-3-family-green.log` |
+| 25 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gate-r2.log` |
+| 26 | Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-touching-a-mixer-strip-s-fader-p-34b5e30a245f` | **0** (see `Self-check`) | `submit-r2.log` |
+
+## 5. Gates (`gate-1.log`, round 1, exit 0)
 
 ```
 feature-check kads-gui-1129-session-touching-a-mixer-strip-s-fader-p-34b5e30a245f (base 34b5e30a2, 3 changed files; logs in <worktree>/build/feature-check)
@@ -110,27 +135,70 @@ feature-check kads-gui-1129-session-touching-a-mixer-strip-s-fader-p-34b5e30a245
 RESULT: PASS
 ```
 
+Round 2 re-ran the same command after the capture seam and this report (`gate-r2.log`, 5 changed files,
+EXIT=0): the same eight PASS rows and `RESULT: PASS`.
+
 `src/gui/MixerChannelView.cpp` is inherited code, so the change is declared in
 `tests/upstream-modifications.txt` (one appended line, file ends with a newline). No new source file
 was added, so `tests/fork-sources.txt` is unchanged; `tests/src/gui/MixerSelectionIdentityTest.cpp` is
 already registered in `tests/all-sources.txt` and `tests/fork-sources.txt`.
 
-## 6. GUI harness and screenshot (a change under src/gui)
+## 6. GUI capture of the interaction (a change under src/gui)
 
-- Command: `cd tests && QT_QPA_PLATFORM=offscreen python3 <logs>/gui/mixer-selection-driver.py ../build/zene <logs>/gui` — exit **0**, `PASS: gui-1129 mixer selection driver (every check held)`
-  (`gui-harness-1.log`). It runs the real `zene` binary headless over the control socket:
-  `window.set_view mix` (the Mix view's centre panel is the mixer), `mixer.add_channel` (`ch-9`),
-  `window.select {channel}` — the command whose own description is "what clicking a track header, a clip
-  or a mixer strip does" — `mixer.strip_get`, `window.focus_panel mixer` (the keyboard in the mixer,
-  where the sweep pressed Up), then `window.screenshot`.
-- Screenshot: `logs/gui/mixer-selected-strip.png`, 1600 x 1000, sha256
-  `a36b681dccb67f58df646b9f8a94540b71c8d28b3c650f1fbf7624f68c60a634` (`gui-sha256.txt`). It shows the
-  Mix view with Master and Channel 1, Channel 1's strip highlighted as the selected strip and the
-  Inspector naming it.
-- Limit, stated: the control socket has no key-injection verb (the `window.*` group in
-  `tools/mcp-zene-control/zene_control/commands_snapshot.json` has none), so the harness drives the
-  click/selection half and renders the resulting state; the key press itself is driven against the real
-  widget by the Qt regression in section 3, which clicks the real knob and sends the real key.
+The send-back was that the round-1 capture showed a strip selected through `window.select` but never the
+pan-knob click or the Up key. This round drives both with the real widgets and captures the frames.
+
+**The driver** is the regression case itself (`tests/src/gui/MixerSelectionIdentityTest.cpp:294`), run
+alone from the built binary with `ZENE_GUI_CAPTURE_DIR` set. That variable is the only seam: unset (CI and
+every normal run), the helper writes nothing, so no test depends on files.
+
+```
+cd build/tests && ZENE_GUI_CAPTURE_DIR=<logs>/gui ./MixerSelectionIdentityTest \
+    theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader        # EXIT=0, 3 passed
+```
+
+It runs the real `GuiApplication`/`MainWindow` (tests/src/gui/GuiTestApplication.h), sets the mixer to
+the sweep's shape (Expanded density with the pan knob shown on the strip), selects Master with both
+faders at 0.5, then - in order - grabs frame 1, sends a real `QTest::mouseClick` at the centre of
+Channel 1's pan knob and grabs frame 2, then sends real `QTest::keyClick(pan, Qt::Key_Up)` events (the
+first one is asserted to move the fader; nine more only make the move legible at this size) and grabs
+frame 3. The frame-3 window capture is the same interface the product shows.
+
+| Frame | File (`logs/gui/…`) | sha256 |
+|---|---|---|
+| 1: Master selected, both faders level | `1-mixerview-master-selected.png` | `6ee7f24b64cfb2da9078a03e2066ef0f22d234b0766d7f4d9aa3170f675522b0` |
+| 2: after the click on Channel 1's pan knob, Channel 1 selected, faders still level | `2-mixerview-after-pan-click.png` | `f652b8d84c294d506d5bb7896fffa03955a2df6a0df0e5816d2385999b89846f` |
+| 3: after Up on the focused knob, Channel 1's fader up, Master's where it was | `3-mixerview-after-up.png` | `004d9e9daec7b7cbc929dde64163043ffc460768719bc9dd04190342a5981067` |
+| 1: Channel 1's fader, before | `1-target-fader.png` | `5ac12a2908cb0edb0d5df452122e31d7d0a67afec2c0907ec7f911ba2dc7405a` |
+| 3: Channel 1's fader, after | `3-target-fader.png` | `a8fac18ec4609879f3b059f25cedced9ba85c0a9a5d5e68fc06d0e21462cca72` |
+| 1: Master's fader, before | `1-master-fader.png` | `5ac12a2908cb0edb0d5df452122e31d7d0a67afec2c0907ec7f911ba2dc7405a` |
+| 3: Master's fader, after | `3-master-fader.png` | `5ac12a2908cb0edb0d5df452122e31d7d0a67afec2c0907ec7f911ba2dc7405a` |
+| 3: whole window | `3-window-after-up.png` | `a499512bcca2d8213e57d0ff35292c30be7aa24aada05807ca1b8915b1124906` |
+
+Hashes are `gui-sha256.txt` (`sha EXIT=0`), which also carries the two comparisons `cmp` appended:
+"master fader identical before/after" and "target fader CHANGED (moved)". Both faders start on the same
+model value (0.5), so the first frame's two crops are the same image (`5ac12a29…`).
+
+I looked at the three frames. Frame 1: the Master strip carries the selected outline, both handles level.
+Frame 2: the outline has moved to Channel 1, both handles still level. Frame 3: Channel 1's handle is
+markedly higher, Master's is at exactly the height it had in frame 1, and the pan knob is still centred.
+The fader crops make the last point checkable rather than visual: Master's before and after PNGs are
+byte-identical while Channel 1's differ. The numeric counterpart is in the same log -
+`fader after ten Up presses: target 0.500000 -> 1.581138, master 0.500000 (unchanged), pan 0.000000
+(unchanged)` - i.e. +10 dB on the pressed strip (0.5 x 10^(10/20) = 1.5811) and nothing on Master.
+
+**Why the driver is the test, not the control socket** (stated, with the check in
+`capability-check.log`): this box has no way to inject a click or a key into a running `zene` from
+outside. The `window.*` verbs in `tools/mcp-zene-control/zene_control/commands_snapshot.json` have no
+input verb (`script.run` is the sandboxed Lua model API), and every other route is absent -
+`Xvfb`, `xvfb-run`, `xdotool`, `at-spi2-registryd` all MISSING, `import pyatspi` →
+`ModuleNotFoundError`, no `/tmp/.X11-unix`, `QT_QPA_PLATFORM=offscreen`. So the interaction is driven by
+Qt's own event dispatch into the same widgets a user clicks, which is exactly where the fixed filter
+sits; the frames above are that run's output, not a mock-up.
+
+Round 1's socket capture is kept for what it does prove - the real binary's Mix view with a strip
+selected over the socket (`../gui-1129-…r1/logs/gui/mixer-selected-strip.png`, sha256
+`a36b681dccb67f58df646b9f8a94540b71c8d28b3c650f1fbf7624f68c60a634`); it does not show the key press.
 
 ## 7. Siblings and edges checked (one `ctest -R` family run, 15/15 pass)
 
@@ -172,6 +240,15 @@ already registered in `tests/all-sources.txt` and `tests/fork-sources.txt`.
   The only wait is `QTest::qWaitForWindowActive` inside the `activateMainWindow()` helper (the same one
   `MixerModesTest` uses) which waits for a window *state*, not for a duration; there is no `qWait`, no
   sleep and no timer in the case.
+- **The GUI proof shows the changed interaction (the round-2 send-back).** Section 6: the driver is the
+  regression case run alone (`ZENE_GUI_CAPTURE_DIR=… ./MixerSelectionIdentityTest
+  theFocusedPanKnobLeavesTheArrowKeysToTheSelectedStripsFader`, EXIT=0): Master selected (frame 1) → a
+  real click on Channel 1's pan knob, Channel 1 selected and both faders still level (frame 2) → real Up
+  keys on that focused knob, Channel 1's fader up and Master's untouched (frame 3). Master's before/after
+  fader PNGs are byte-identical (`5ac12a29…`), Channel 1's differ (`5ac12a29…` → `a8fac18e…`), and the
+  case prints `target 0.500000 -> 1.581138, master 0.500000 (unchanged), pan 0.000000 (unchanged)`. The
+  socket cannot inject the click or the key on this box (no input verb; no Xvfb/xdotool/at-spi; see
+  `capability-check.log`), which is why the driver is the test - stated in section 6, not glossed over.
 - **The fix is at the cause and complete.** The cause is the strip filter handing only Tab/Backtab on; it
   now hands the view's own fader keys on too, using the view's single definition of the shortcut
   (`MixerView::keyPressEvent`) instead of a second copy. Every sibling of the change is in section 7 and
