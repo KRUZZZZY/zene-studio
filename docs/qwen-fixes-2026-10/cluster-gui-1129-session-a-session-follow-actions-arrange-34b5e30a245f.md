@@ -126,8 +126,8 @@ reverses this in one step." — footer "Command ID: session.set_scene". Neither 
 | 4b restore | `git apply logs/fix.patch` | — | 0 |
 | GREEN build | `cmake --build build --target CommandFormTest CommandPaletteTest DevicePanelTest zene -j4` | `build-green-2.log` | 0 |
 | **GREEN run** | `cd build/tests && ctest -R '^(ControlRegistryTest\|DevicePanelTest\|CommandPaletteTest\|CommandFormTest)$' --output-on-failure` | `test-green-2.log` | **0** (4/4: ControlRegistryTest, DevicePanelTest, CommandPaletteTest, CommandFormTest) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-1.log` | 0 — `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length), 8 changed files |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-1.log` | 0 — `RESULT: PASS - submit`, five PASS lines (commits on the branch, working tree clean, report, tests added or changed, gates) and five ASK items, all answered in Self-check below |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `feature-check-3.log` (also `-1`, `-2`: same table) | 0 — `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length), 7 changed files against base 34b5e30a2 |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-a-session-follow-actions-arrange-34b5e30a245f` | `submit-check-2.log` (also `-1`) | 0 — `RESULT: PASS - submit`, five PASS lines (commits on the branch, working tree clean, report, tests added or changed, gates) and five ASK items, all answered in Self-check below |
 
 The RED run's ctest line reports `CommandFormTest (SEGFAULT)`: Qt printed the FAIL and the totals, then the
 process crashed on the way out in the failing configuration. The round-2 code has no such crash in the passing
