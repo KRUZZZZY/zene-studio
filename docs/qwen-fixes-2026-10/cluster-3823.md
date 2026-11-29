@@ -70,12 +70,32 @@ and not on a baseline run. My new test and every other case in the file pass.
 
 ## Self-check
 
-(see the submit_check answers below, appended after the completion check was run)
+- Fails with the product change reverted, passes with it: red EXIT=1 (`test-red-proof.log`), green
+  EXIT=0 (`test-green-proof.log`); see the table above.
+- Deterministic: no timing, sleeps or threads. It uses a temporary working directory (`m_world`), a
+  real file in that store, and replays the recorded transaction through the registry; the bytes compared
+  are the file's own.
+- Fix at the cause and complete: the only producer of this inverse is `storeWriteTransaction`
+  (`ControlCommandsChain.cpp:177`, one caller at `:350`). `control.undo` takes no required arguments and
+  is the same inverse other checkpoint commands advertise.
+- No collateral damage: only the advertised `inverse` field of the in-memory transaction record changes.
+  The recorded undo step, the file bytes written, saved projects and presets are untouched.
+- Siblings in `ControlCommandsChain.cpp`/`ControlCommandsChainEdit.cpp`: `chain.list` and
+  `chain.get_state` (read-only, no transaction) are unaffected. `chain.save`'s create branch advertises
+  `chain.remove {name}`, which is replayable (`name` is its only required argument) and was left alone.
+  `chain.rename`'s inverse (`chain.rename {name: to, to: old}`) is a valid replayable command. `chain.apply`
+  (`ControlCommandsChainEdit.cpp:142`) and `chain.remove` (`:342`) advertise a command their own `note`
+  admits is a redo / not the real inverse; that is the same class of defect, but outside this finding and
+  is listed under Other findings rather than changed here. `chain.bypass_all`, `chain.clean`,
+  `chain.copy` and `chain.receive` are not defined in the files I changed or read.
 
 Delegation: Haiku ran the red build/test, the plugin build, and the green/proof cycle (build and test
 commands, exit codes and log tails); I read the logs, wrote the test and the fix, and reviewed the diff.
 
 ## Other findings
 
+- `chain.apply` (`ControlCommandsChainEdit.cpp:142`) advertises `chain.apply` and `chain.remove`
+  (`:342`) advertises `chain.remove` of the already-removed preset as their inverse; replaying either does
+  not restore the prior state (the real mechanism is `control.undo`).
 - `aCapturedChainAppliesToASecondTrack...` needs two loadable effects and fails on a tree where only
   `amplifier` is built; it is environment-dependent and was not changed.
