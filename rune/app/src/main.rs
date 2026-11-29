@@ -9,6 +9,8 @@ mod arrange_cmd;
 mod arrange_lane;
 mod arrange_model;
 mod arrange_view;
+mod auto_lanes;
+mod auto_lane_view;
 mod art;
 mod brand;
 mod browser;
@@ -166,6 +168,12 @@ mod real_journey_tests;
 mod arrange_w2_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_w2_tests;
+#[cfg(all(test, unix))]
+mod auto_lane_tests;
+#[cfg(all(test, unix))]
+mod real_w8_rig;
+#[cfg(all(test, unix))]
+mod real_auto_lane_tests;
 
 use std::time::Duration;
 
@@ -415,8 +423,8 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
     }
     s.was_playing = playing;
-    if playing {
-        // Page the timeline when the playhead leaves it.
+    if playing && !s.arr.auto.no_follow {
+        // Page the timeline when the playhead leaves it (W8: unless Follow Playback is off).
         let pos = s.engine.snapshot().position;
         let x = s.tick_to_x(pos);
         if x > s.lanes_width() - 12.0 || x < 0.0 {

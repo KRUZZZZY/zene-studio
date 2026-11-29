@@ -161,6 +161,8 @@ pub struct ArrangeView {
     pub folders: HashMap<String, bool>,
     pub locked_tracks: HashMap<String, bool>,
     pub enums: Enums,
+    /// W8: every drawn automation lane of the project (`auto_lanes`).
+    pub lanes: crate::auto_lanes::Lanes,
 }
 
 impl ArrangeView {
@@ -322,6 +324,16 @@ pub enum ArrOp {
     Curve { track: TrackId, param: String, tick: i64, curve: String },
     Shape { track: TrackId, param: String, start: i64, end: i64, shape: String, cycles: i64 },
     AutoClear { track: TrackId, param: String },
+    /// W8: a point's curve bent (-1..1; the point's curve becomes `bend`).
+    Bend { track: TrackId, param: String, tick: i64, bend: f64 },
+    /// W8: a shape drawn between two values (the Draw tool's sweep on a lane).
+    ShapeIn { track: TrackId, param: String, start: i64, end: i64, shape: String, cycles: i64, min: f64, max: f64 },
+    /// W8: the points between `start` and `end` scaled in value about the range's middle and in time
+    /// about `start` (a flip is a scale of -1), or thinned (`tolerance`).
+    Transform { track: TrackId, param: String, start: i64, end: i64, value_scale: f64, time_scale: f64 },
+    Thin { track: TrackId, param: String, tolerance: f64 },
+    /// W8: fold or unfold a track's automation lanes under it (one undo step).
+    LanesCollapse { track: TrackId, on: bool },
     // ---- not journalled: interface or session state, or a move of the play head ----
     AutoMode { track: TrackId, param: String, mode: String },
     Modes { key: String, value: Value },
@@ -455,6 +467,15 @@ pub fn request(op: &ArrOp, clip: &dyn Fn(ClipId) -> Result<String, String>, trac
         Curve { track: t, param, tick, curve } => one(edit("automation.set_curve", json!({"track": track(*t)?, "parameter": param, "ticks": e(*tick), "curve": curve}), "Automation Curve")),
         Shape { track: t, param, start, end, shape, cycles } => one(edit("automation.draw_shape", json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "shape": shape, "cycles": cycles}), "Draw Automation Shape")),
         AutoClear { track: t, param } => one(edit("automation.clear", json!({"track": track(*t)?, "parameter": param}), "Clear Automation")),
+        Bend { track: t, param, tick, bend } => one(edit("automation.set_curve", json!({"track": track(*t)?, "parameter": param, "ticks": e(*tick), "curve": "bend", "bend": bend}), "Automation Curve")),
+        ShapeIn { track: t, param, start, end, shape, cycles, min, max } => one(edit("automation.draw_shape", json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "shape": shape, "cycles": cycles, "min": min, "max": max}), "Draw Automation Shape")),
+        Transform { track: t, param, start, end, value_scale, time_scale } => {
+            let mut a = json!({"track": track(*t)?, "parameter": param, "start": e(*start), "end": e(*end), "value_scale": value_scale, "time_scale": time_scale});
+            if *time_scale < 0.0 { a["time_offset"] = json!(e(*end) - e(*start)); }
+            one(edit("automation.transform", a, if *time_scale < 0.0 { "Flip Automation Horizontally" } else { "Flip Automation Vertically" }))
+        }
+        Thin { track: t, param, tolerance } => one(edit("automation.thin", json!({"track": track(*t)?, "parameter": param, "tolerance": tolerance}), "Thin Automation")),
+        LanesCollapse { track: t, on } => one(tracks("automation.lanes_set_collapsed", json!({"track": track(*t)?, "collapsed": on}), if *on { "Fold Automation Lanes" } else { "Unfold Automation Lanes" })),
         AutoMode { track: t, param, mode } => one(plain("automation.mode_set", json!({"track": track(*t)?, "parameter": param, "mode": mode}))),
         Modes { key, value } => {
             let mut a = serde_json::Map::new();
@@ -506,11 +527,11 @@ pub fn stale_by(cmd: &str) -> &'static [Want] {
         "section" => &[Want::Sections],
         "location" => &[Want::Locations],
         "selection" => &[Want::Selections],
-        "automation" => &[Want::Automation],
+        "automation" => &[Want::Automation, Want::Lanes],
         "clip" | "sample" | "range" => &[Want::Clips],
-        "track" => &[Want::Folders, Want::Automation],
+        "track" => &[Want::Folders, Want::Automation, Want::Lanes],
         "project" => &[Want::Settings, Want::Tempo],
-        "control" => &[Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders],
+        "control" => &[Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders, Want::Lanes],
         _ => &[],
     }
 }
@@ -529,6 +550,8 @@ pub enum Want {
     Automation,
     Folders,
     Enums,
+    /// W8: every automation lane (`automation.get_state {automated_only: true}`).
+    Lanes,
 }
 
 #[cfg(test)]

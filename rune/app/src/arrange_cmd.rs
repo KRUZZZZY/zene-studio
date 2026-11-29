@@ -59,6 +59,8 @@ pub struct ArrangeUi {
     pub shape: Option<String>,
     /// The clip drag in progress copies (Ctrl held when it began).
     pub copy_drag: bool,
+    /// W8: the drawn automation lanes' drags, the Draw tool's shape, follow playback.
+    pub auto: crate::auto_lane_view::AutoUi,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +127,18 @@ pub enum ArrCmd {
     Unlink,
     Formants(bool),
     RecordInto(bool),
+    /// W8: fold or unfold a track's automation lanes (the selected track's when `None`).
+    FoldLanes(Option<TrackId>),
+    /// W8: the next automation mode of a lane (the selected one when `None`).
+    LaneMode(Option<TrackId>),
+    /// W8: the shape the Draw tool draws on automation lanes.
+    DrawShape(Option<String>),
+    /// W8: page the arranger with the play head while playing, or not.
+    FollowPlayback,
+    /// W8: flip the panel's lane over the range (or its points' span): vertically (true) or in time.
+    FlipLane(bool),
+    /// W8: thin the panel's lane (points within a hundredth of the range of the line through their neighbours).
+    ThinLane,
 }
 
 fn num<T: std::str::FromStr>(id: &str, s: Option<&str>) -> Result<T, String> {
@@ -446,6 +460,7 @@ impl App {
             A::Unlink => self.each_clip(|c| Some(ArrOp::Unlink { clip: c.id })),
             A::Formants(k) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::Formants { clip: c.id, keep: k })),
             A::RecordInto(on) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::RecordInto { clip: c.id, on })),
+            A::FoldLanes(_) | A::LaneMode(_) | A::DrawShape(_) | A::FollowPlayback | A::FlipLane(_) | A::ThinLane => self.run_lanes(&c),
             A::FadeShape(sh) => {
                 self.status = format!("Fade shape for the next fade: {}", sh.as_deref().unwrap_or("the clip's own"));
                 self.arr.shape = sh;

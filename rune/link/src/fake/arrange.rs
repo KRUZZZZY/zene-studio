@@ -55,6 +55,10 @@ pub struct FArrange {
     /// (track, parameter) -> (mode, points by tick).
     pub auto: BTreeMap<(String, String), (String, BTreeMap<i64, f64>)>,
     pub modes: BTreeMap<String, Value>,
+    /// W8: (owner, parameter) -> the automation track carrying its clip (`automation.lane_add`), and
+    /// the owners whose lanes are folded (`automation.lanes_set_collapsed`).
+    pub lanes: BTreeMap<(String, String), String>,
+    pub lanes_folded: BTreeMap<String, bool>,
     pub(super) next: u64,
 }
 
@@ -141,7 +145,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             let e = x.track(id);
             json!({"id": id, "name": t.name, "type": t.kind, "collapsed": e.collapsed, "pinned": e.pinned, "folder": e.folder, "visible": !e.hidden})
         }
-        "automation.get_state" => auto_state(p, a["track"].as_str().unwrap_or("")),
+        "automation.get_state" => auto_state(p, a["track"].as_str().unwrap_or(""), a["automated_only"].as_bool().unwrap_or(false)),
         // `control.commands_list` is the shared fake catalogue (`surface.rs`, `commands.json`), which holds the
         // real schemas of the commands whose enumerations the arrangement reads.
         _ => return None,
@@ -156,20 +160,33 @@ fn modes(p: &FProject) -> Value {
     v
 }
 
-/// The schemas of the enumerations the UI reads (copied from the real engine's registry).
-fn auto_state(p: &FProject, track: &str) -> Value {
-    let params: Vec<Value> = ["Osc 1 volume", "Osc 1 panning"].iter().enumerate().map(|(i, name)| {
-        let id = format!("inst/{i}");
-        let (lo, hi) = if i == 0 { (0.0, 200.0) } else { (-100.0, 100.0) };
-        let lane = p.arr.auto.get(&(track.to_string(), id.clone()));
-        let mut v = json!({"id": id, "name": name, "min": lo, "max": hi, "value": if i == 0 { 33.0 } else { 0.0 }, "mode": lane.map_or("read", |l| l.0.as_str()), "automated": lane.is_some_and(|l| !l.1.is_empty() || l.0 != "read")});
-        if let Some((_, pts)) = lane {
-            v["automated"] = json!(true);
-            v["automation"] = json!({"progression": "discrete", "points": pts.iter().map(|(t, x)| json!({"ticks": t, "value": x})).collect::<Vec<_>>()});
-        }
-        v
-    }).collect();
-    json!({"tracks": [{"id": track, "parameters": params}], "count": 1})
+const PARAMS: [(&str, &str, f64, f64, f64); 2] = [("inst/0", "Osc 1 volume", 0.0, 200.0, 33.0), ("inst/1", "Osc 1 panning", -100.0, 100.0, 0.0)];
+
+/// `automation.get_state` as the real engine shapes it (measured 2026-11-29, W8 probes): per track,
+/// its parameters with mode and, when automated, the clip's points and the lane track carrying it;
+/// the owner's fold flag and lane count; a lane track's `follows`. No track: every track, with
+/// `automated_only` only those with automation (and only their automated parameters).
+pub(super) fn auto_state(p: &FProject, track: &str, only: bool) -> Value {
+    let one = |id: &str| -> Option<Value> {
+        let t = p.tracks.iter().find(|t| t.id == id)?;
+        let follows = p.arr.lanes.iter().find(|(_, l)| l.as_str() == id).map_or(String::new(), |(k, _)| k.0.clone());
+        let params: Vec<Value> = if t.kind != "instrument" { Vec::new() } else { PARAMS.iter().filter_map(|(pid, name, lo, hi, val)| {
+            let lane = p.arr.auto.get(&(id.to_string(), pid.to_string()));
+            let automated = lane.is_some_and(|l| !l.1.is_empty());
+            if only && !automated { return None; }
+            let mut v = json!({"id": pid, "name": name, "min": lo, "max": hi, "value": val, "mode": lane.map_or("read", |l| l.0.as_str()), "automated": automated, "plugin": "inst"});
+            if let (true, Some((_, pts))) = (automated, lane) {
+                let lt = p.arr.lanes.get(&(id.to_string(), pid.to_string())).cloned().unwrap_or_default();
+                v["automation"] = json!({"progression": "discrete", "track": lt, "point_count": pts.len(), "points": pts.iter().map(|(t, x)| json!({"ticks": t, "value": x, "raw_value": x, "out_value": x, "in_tangent": 0, "out_tangent": 0, "locked_tangents": 0})).collect::<Vec<_>>()});
+            }
+            Some(v)
+        }).collect() };
+        if only && params.is_empty() { return None; }
+        let lanes = p.arr.lanes.iter().filter(|(k, _)| k.0 == id).count();
+        Some(json!({"id": id, "name": t.name, "type": t.kind, "follows": follows, "lanes_collapsed": p.arr.lanes_folded.get(id).copied().unwrap_or(false), "automation_lane_count": lanes, "parameters": params}))
+    };
+    let tracks: Vec<Value> = if track.is_empty() { p.tracks.iter().filter_map(|t| one(&t.id)).collect() } else { one(track).into_iter().collect() };
+    json!({"count": tracks.len(), "track_count": p.tracks.len(), "tracks": tracks})
 }
 
 /// Where a jump moves the play head (`marker.jump`, `location.recall`), engine ticks.

@@ -287,8 +287,30 @@ pub(super) fn range_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
     }))
 }
 
+/// A lane track for (owner, parameter), right under its owner, as `automation.lane_add` makes it.
+fn lane_track(p: &mut FProject, owner: &str, par: &str) -> String {
+    if let Some(l) = p.arr.lanes.get(&(owner.to_string(), par.to_string())) {
+        return l.clone();
+    }
+    let id = p.next_id("trk");
+    let at = p.tracks.iter().position(|t| t.id == owner).map_or(p.tracks.len(), |i| i + 1);
+    let name = format!("{}: {}", p.tracks.iter().find(|t| t.id == owner).map_or("", |t| t.name.as_str()), if par == "inst/0" { "Osc 1 volume" } else { "Osc 1 panning" });
+    p.tracks.insert(at, super::project::FTrack { id: id.clone(), name, kind: "automation".into(), channel: None, muted: false, soloed: false, muted_own: false, by_solo: false });
+    p.arr.lanes.insert((owner.to_string(), par.to_string()), id.clone());
+    id
+}
+
 pub(super) fn auto_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
-    let known = ["automation.lane_add", "automation.add_point", "automation.move_point", "automation.remove_point", "automation.set_curve", "automation.clear", "automation.mode_set", "automation.draw_shape"];
+    if cmd == "automation.lanes_set_collapsed" {
+        return Some((|| -> R {
+            let t = s(a, "track")?.to_string();
+            if !p.tracks.iter().any(|x| x.id == t) { return Err(nf("track", &t)); }
+            let on = a["collapsed"].as_bool().ok_or(("invalid_args", "'collapsed' is required".to_string()))?;
+            let before = p.arr.lanes_folded.insert(t.clone(), on).unwrap_or(false);
+            Ok(json!({"track": t, "collapsed": on, "collapsed_before": before, "lane_count": p.arr.lanes.keys().filter(|k| k.0 == t).count()}))
+        })());
+    }
+    let known = ["automation.lane_add", "automation.add_point", "automation.move_point", "automation.remove_point", "automation.set_curve", "automation.clear", "automation.mode_set", "automation.draw_shape", "automation.transform", "automation.thin"];
     if !known.contains(&cmd) {
         return None;
     }
@@ -297,30 +319,55 @@ pub(super) fn auto_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
         if !p.tracks.iter().any(|x| x.id == t) { return Err(nf("track", &t)); }
         if !["inst/0", "inst/1"].contains(&par.as_str()) { return Err(nf("parameter", &par)); }
         let (lo, hi) = if par == "inst/0" { (0.0, 200.0) } else { (-100.0, 100.0) };
+        if matches!(cmd, "automation.lane_add" | "automation.add_point" | "automation.draw_shape") {
+            lane_track(p, &t, &par);
+        }
         let lane = p.arr.auto.entry((t.clone(), par.clone())).or_insert_with(|| ("read".into(), BTreeMap::new()));
-        let check = |v: f64| if v < lo || v > hi { Err(("invalid_args", format!("value {v} is outside {lo}..{hi}"))) } else { Ok(v) };
+        let check = |v: f64| if v < lo || v > hi { Err(("invalid_args", format!("value {v} is outside the range {lo}..{hi}"))) } else { Ok(v) };
         match cmd {
-            "automation.lane_add" => { lane.1.entry(0).or_insert(33.0); }
+            "automation.lane_add" => { lane.1.entry(0).or_insert(if par == "inst/0" { 33.0 } else { 0.0 }); }
             "automation.add_point" => { lane.1.insert(n(a, "ticks")?, check(a["value"].as_f64().unwrap_or(0.0))?); }
             "automation.move_point" => {
                 let from = n(a, "ticks")?;
-                let v = lane.1.remove(&from).ok_or(("not_found", format!("no point at tick {from}")))?;
-                lane.1.insert(a["new_ticks"].as_i64().unwrap_or(from), check(a["new_value"].as_f64().unwrap_or(v))?);
+                let to = a["new_ticks"].as_i64().unwrap_or(from);
+                let v = *lane.1.get(&from).ok_or(("not_found", format!("{par} has no automation point at tick {from}")))?;
+                if to != from && lane.1.contains_key(&to) { return Err(("refused", format!("{par} already has a point at {to}"))); }
+                let nv = check(a["new_value"].as_f64().unwrap_or(v))?;
+                lane.1.remove(&from);
+                lane.1.insert(to, nv);
             }
             "automation.remove_point" | "automation.set_curve" => {
                 let at = n(a, "ticks")?;
-                if !lane.1.contains_key(&at) { return Err(("not_found", format!("no point at tick {at}"))); }
+                if !lane.1.contains_key(&at) { return Err(("not_found", format!("{par} has no automation point at tick {at}"))); }
                 if cmd == "automation.remove_point" { lane.1.remove(&at); }
             }
             "automation.clear" => lane.1.clear(),
             "automation.mode_set" => lane.0 = s(a, "mode")?.into(),
+            "automation.thin" => {}
+            "automation.transform" => {
+                // As the engine (measured): value about the range's middle, time about 'start' then the offset.
+                let (st, en) = (n(a, "start")?, n(a, "end")?);
+                let (vs, ts, to) = (a["value_scale"].as_f64().unwrap_or(1.0), a["time_scale"].as_f64().unwrap_or(1.0), a["time_offset"].as_i64().unwrap_or(0));
+                let mid = (lo + hi) / 2.0;
+                let moved: Vec<(i64, f64)> = lane.1.iter().filter(|(k, _)| **k >= st && **k <= en).map(|(k, v)| (st + ((*k - st) as f64 * ts).round() as i64 + to, (mid + (v - mid) * vs).clamp(lo, hi))).collect();
+                lane.1.retain(|k, _| *k < st || *k > en);
+                lane.1.extend(moved);
+            }
             _ => {
                 let (st, en, step) = (n(a, "start")?, n(a, "end")?, a["step"].as_i64().unwrap_or(48).max(1));
+                let (mn, mx) = (a["min"].as_f64().unwrap_or(lo), a["max"].as_f64().unwrap_or(hi));
+                let cycles = a["cycles"].as_i64().unwrap_or(1).max(1) as f64;
                 lane.1.retain(|k, _| *k < st || *k > en);
                 let mut x = st;
-                while x <= en { lane.1.insert(x, (lo + hi) / 2.0); x += step; }
+                while x <= en {
+                    let u = (x - st) as f64 / (en - st).max(1) as f64;
+                    lane.1.insert(x, (mn + mx) / 2.0 + (mx - mn) / 2.0 * (u * cycles * std::f64::consts::TAU).sin());
+                    x += step;
+                }
             }
         }
-        Ok(json!({"track": t, "parameter": par}))
+        let mut out = json!({"track": t, "parameter": par});
+        if cmd == "automation.mode_set" { out["mode"] = json!(lane.0); }
+        Ok(out)
     })())
 }

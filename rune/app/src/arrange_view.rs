@@ -284,7 +284,7 @@ fn tempo_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
 }
 
 fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
-    let mut c = column(t, "arr-auto", "Automation", 320.0);
+    let mut c = column(t, "arr-auto", "Automation", 520.0);
     let (Some(track), Some((_, params))) = (s.focus_track(), v.automation.as_ref()) else {
         return c.child(line(t, "Select an instrument or audio track: its automatable parameters show here".into()));
     };
@@ -307,6 +307,19 @@ fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
         .child(modes)
         .child(row().gap(3.0).child(btn(t, "arr-lane-add".into(), "Add lane".into(), op(ArrOp::LaneAdd { track, param: p.id.clone() }))).child(btn(t, "arr-auto-clear".into(), "Clear points".into(), op(ArrOp::AutoClear { track, param: p.id.clone() }))))
         .child(row().gap(4.0).child(label("Point", T_SMALL, t.text_dim)).child(entry(t, "arr-point", "Add a point: position and value, like 2.1 50", 110.0, &s.arr.point_edit, |s| &mut s.arr.point_edit, submit_point)));
+    // W8: the lane drawn (the arranger's time span), its points dragged and keyed; the Draw tool's shape.
+    if let Some(ed) = crate::auto_lane_view::editor(s, t, track, &p.id) {
+        let mut sh = row().gap(3.0).flex_wrap().role("radiogroup").label("Shape the Draw tool draws on a lane");
+        for x in &v.enums.shapes {
+            sh = sh.child(chip(t, format!("chip-drawshape-{x}"), x, s.arr.auto.shape.as_deref().unwrap_or(v.enums.shapes[0].as_str()) == x, Command::Arr(ArrCmd::DrawShape(Some(x.clone())))));
+        }
+        c = c.child(ed).child(line(t, "Click the lane: a point. Drag a point; double-click or right-click removes it; Tab to a point, then arrows, Delete, C (curve), [ ] (bend). Draw tool (2): drag across a lane for a shape".into())).child(sh)
+            .child(row().gap(3.0).flex_wrap()
+                .child(btn(t, "arr-fold-lanes".into(), "Fold / unfold lanes".into(), Command::Arr(ArrCmd::FoldLanes(Some(track)))))
+                .child(btn(t, "arr-flip-v".into(), "Flip vertically".into(), Command::Arr(ArrCmd::FlipLane(true))))
+                .child(btn(t, "arr-flip-h".into(), "Flip horizontally".into(), Command::Arr(ArrCmd::FlipLane(false))))
+                .child(btn(t, "arr-thin".into(), "Thin points".into(), Command::Arr(ArrCmd::ThinLane))));
+    }
     let span = s.arr.range.as_ref().map(|r| (r.start, r.end)).or(s.project.loop_region.map(|l| (l.start, l.end)));
     if let Some((a, b)) = span {
         let mut sh = row().gap(3.0).flex_wrap().label("Draw a shape over the range (or the loop)");

@@ -207,7 +207,7 @@ fn headers(s: &App, t: &Theme) -> El {
         // U8: a header is rebuilt only when what it shows changed (not on every frame of a drag).
         let out_name = tr.output.and_then(|b| s.project.track(b)).map(|b| b.name.clone());
         let armed = s.engine.recording().map(|r| r.armed_track(id).is_some());
-        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some(), armed);
+        let ver = (track_hash(tr), selected, audible, y.to_bits(), th.to_bits(), n_clips, out_name, s.theme, s.meter(id).is_some(), armed, crate::auto_lane_view::header_ver(s, id));
         e = e.child(memo(format!("track-{id}"), ver, || {
         let name_c = if audible { t.text } else { t.text_faint };
         let mut info = col().grow(1.0).min_w(0.0).justify_center().gap(if th < 48.0 { 2.0 } else { 5.0 })
@@ -246,6 +246,10 @@ fn headers(s: &App, t: &Theme) -> El {
         // Q050-514: R arms an audio track for recording (engine only).
         if let Some(arm) = crate::record_ui::arm_toggle(s, t, tr) {
             h = h.child(arm);
+        }
+        // W8: an owner's fold button for its automation lanes; a lane's automation mode.
+        if let Some(x) = crate::auto_lane_view::header_extra(s, t, tr) {
+            h = h.child(x);
         }
         // Selection is a filled row plus a wider colour bar and an outline, not a hue change.
         h = if selected { h.fill(t.control).outline(1.0, -1.0, t.text_faint) } else { h.hover(t.bar) };
@@ -485,6 +489,11 @@ fn lane_area(s: &App, t: &Theme) -> El {
             e = e.child(el().absolute(0.0, y).size(w, th - 1.0).fill(t.text.alpha(0.035)));
         }
         let audible = s.project.audible(tr);
+        // W8: an automation lane draws its parameter's curve and points instead of its clip box.
+        if let Some(lane) = crate::auto_lane_view::arranger_lane(s, t, tr, y) {
+            e = e.child(lane);
+            continue;
+        }
         for c in by_track.get(&tr.id).into_iter().flatten() {
             let x = s.tick_to_x(c.start as f64);
             let cw = (c.len as f64 * s.px_per_tick()) as f32;

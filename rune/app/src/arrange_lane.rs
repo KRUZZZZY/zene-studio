@@ -18,8 +18,16 @@ use crate::theme::*;
 pub fn follow(s: &mut App) -> u64 {
     let clips = s.sel.clips().to_vec();
     let track = s.focus_track();
-    let enums = (s.show_dock && s.dock_tab == DockTab::Arrange) || matches!(s.menu, Some(MenuId::Clip | MenuId::Track | MenuId::Range));
+    // W8: drawn automation lanes cycle the engine's modes and curves, so they need the enumerations too.
+    let lanes = s.engine.arrange().is_some_and(|v| !v.lanes.by_lane.is_empty());
+    let enums = lanes || (s.show_dock && s.dock_tab == DockTab::Arrange) || matches!(s.menu, Some(MenuId::Clip | MenuId::Track | MenuId::Range));
     s.engine.arrange_focus(&clips, track, enums);
+    // W8: a committed point move is shown until the lanes are read again.
+    if let (Some((_, reads)), Some(v)) = (s.arr.auto.pending.as_ref(), s.engine.arrange()) {
+        if v.lanes.reads > *reads {
+            s.arr.auto.pending = None;
+        }
+    }
     if let Some(sel) = s.engine.take_arrange_select() {
         let sel: Vec<ClipId> = sel.into_iter().filter(|id| s.project.clip(*id).is_some()).collect();
         s.status = format!("Selected {} clip(s) of the saved selection", sel.len());

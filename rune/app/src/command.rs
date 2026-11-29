@@ -411,6 +411,9 @@ pub static ACTIONS: &[Action] = &[
     act("arr.out_of_folder", "Take Out of Folder", M::Track, None, "Take the selected track out of its folder", C::Arr(AC::OutOfFolder)),
     act("arr.collapse", "Collapse / Expand Folder", M::Track, None, "Fold the selected folder's tracks away in the arranger, or unfold them", C::Arr(AC::Collapse)),
     act("arr.pin", "Pin Folder", M::Track, None, "Pin the selected folder", C::Arr(AC::Pin)),
+    // W8: drawn automation lanes.
+    div(act("arr.fold_lanes", "Fold / Unfold Automation Lanes", M::Track, None, "Hide the selected track's automation lanes under it, or show them again (they still play)", C::Arr(AC::FoldLanes(None)))),
+    act("arr.lane_mode", "Automation Lane: Next Mode", M::Track, None, "Set the selected automation lane (or the panel's parameter) to the engine's next mode: off, read, touch, latch, write", C::Arr(AC::LaneMode(None))),
     act("arr.add_marker", "Add Marker at Play Head", M::Navigate, key('u'), "Put a marker at the play head (named from the Arrangement panel's Name field)", C::Arr(AC::AddMarker)),
     act("arr.next_marker", "Next Marker", M::Navigate, key('\''), "Move the play head to the next marker", C::Arr(AC::Marker(1))),
     act("arr.prev_marker", "Previous Marker", M::Navigate, key(';'), "Move the play head to the previous marker", C::Arr(AC::Marker(-1))),
@@ -426,6 +429,7 @@ pub static ACTIONS: &[Action] = &[
     act("arr.zoom_loop", "Zoom to Loop", M::Navigate, None, "Fit the loop region in the timeline", C::Arr(AC::ZoomLoop)),
     act("arr.zoom_selection", "Zoom to Selection", M::Navigate, ctrl_shift('f'), "Fit the range, or the selected clips, in the timeline", C::Arr(AC::ZoomSelection)),
     act("arr.fit_tracks", "Fit Tracks", M::Navigate, None, "The tallest track height that shows every track", C::Arr(AC::FitTracks)),
+    act("arr.follow", "Follow Playback", M::Navigate, None, "Page the arranger with the play head while playing (on), or leave it where it is (off)", C::Arr(AC::FollowPlayback)),
     div(act("arr.tempo_here", "Add Tempo Change at Play Head", M::Navigate, None, "Add a tempo-map event at the play head with the current tempo (edit it in the Arrangement panel)", C::Arr(AC::TempoHere))),
     act("arr.panel", "Arrangement Panel", M::View, key('v'), "Show the Arrangement panel: clip fades and edits, track, markers, sections, locations, tempo map, automation", C::Arr(AC::ShowPanel)),
     act("arr.tool_select", "Tool: Select", M::Navigate, key('1'), "Click selects, drag moves, a drag on empty lanes selects with a band", C::Arr(AC::Tool(Tool::Select))),

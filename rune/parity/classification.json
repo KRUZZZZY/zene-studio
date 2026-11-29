@@ -1645,9 +1645,9 @@
    "groups": [
     "automation"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "lanes, points typed (position and value, range-checked), point curves, removal, clear and drawn shapes over the range are built as a list in the Arrangement panel (test:automation_lanes_points_and_modes_of_the_selected_track, test:real_engine_arrangement_complete_w2); there is no graphical lane editor and no point move gesture; point curves are not reported by the engine (repro ~/.cache/zene-tmp/rune-w2/repro_gaps.py GAP4)"
+   "status": "blocked",
+   "blocked_by": "W8 built the drawn lane editor: lanes drawn under their owner in the arranger and larger in the Arrangement panel; points added by a click, dragged (one automation.move_point), removed (double-click, right-click, Delete), moved and raised from the keyboard, point curves (C) and bends ([ ], the segment handle; automation.set_curve), shapes drawn by a Draw-tool sweep (automation.draw_shape with min/max), flip vertical and horizontal (automation.transform), thin, fold, mode, follow playback (test:a_lane_is_drawn_under_its_owner_and_edited_by_click_drag_and_keys, test:lanes_fold_under_their_owner_cycle_their_mode_and_take_drawn_shapes, test:real_engine_drawn_automation_lanes). Blocked by engine gaps (~/.cache/zene-tmp/rune-w8/repro_auto_editor_gaps.py): no command sets a clip's progression (discrete/linear/cubic), the spline tension or draws out-values (the Qt editor's progression buttons, tension knob and Draw outValues mode); automation.get_state does not report a point's own curve (Rune names a curve it set 'as set here'); undoing automation.lanes_set_collapsed detaches the parameter from its lane's clip (repro_fold_undo.py)",
+   "note": "evidence of what is built: test:a_lane_is_drawn_under_its_owner_and_edited_by_click_drag_and_keys, test:real_engine_drawn_automation_lanes"
   },
   {
    "kind": "qt_workflow",
