@@ -93,6 +93,9 @@ pub mod session;
 /// W8: note pitch curves, MPE streams and step input.
 #[cfg(unix)]
 mod curves;
+/// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
+#[cfg(unix)]
+mod extras;
 
 #[cfg(unix)]
 pub use imp::*;

@@ -30,8 +30,12 @@ pub(super) fn clip_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
             let (co, ci) = (p.clips.iter().find(|c| c.id == o).cloned().ok_or(nf("clip", o))?, p.clips.iter().find(|c| c.id == i).cloned().ok_or(nf("clip", i))?);
             let ov = co.start + co.length - ci.start;
             if co.track != ci.track || ov <= 0 { return Err(("invalid_args", "the two clips do not overlap on one track".into())); }
-            p.arr.clips.entry(o.into()).or_default().fade_out = ov;
-            p.arr.clips.entry(i.into()).or_default().fade_in = ov;
+            // W8: the editor's lengths and shapes (the engine's defaults: the overlap, equal power).
+            let (ol, il) = (a["out_length"].as_i64().unwrap_or(ov), a["in_length"].as_i64().unwrap_or(ov));
+            let (os, is) = (a["out_shape"].as_str().or(a["shape"].as_str()).unwrap_or("equal_power").to_string(), a["in_shape"].as_str().or(a["shape"].as_str()).unwrap_or("equal_power").to_string());
+            if a["mode"].as_str().is_some_and(|m| !["clamp", "container"].contains(&m)) { return Err(("invalid_args", "mode is clamp or container".into())); }
+            { let x = p.arr.clips.entry(o.into()).or_default(); x.fade_out = ol; x.fade_out_shape = os; }
+            { let x = p.arr.clips.entry(i.into()).or_default(); x.fade_in = il; x.fade_in_shape = is; }
             return Ok(json!({"out": o, "in": i, "overlap": ov, "shape": "equal_power"}));
         }
         let i = clip_idx(p, a)?;

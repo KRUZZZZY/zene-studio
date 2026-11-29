@@ -11,6 +11,10 @@ mod arrange_model;
 mod arrange_view;
 mod auto_lanes;
 mod auto_lane_view;
+mod metre;
+mod tempo_lane;
+mod arrange_extra;
+mod crossfade;
 mod art;
 mod brand;
 mod browser;
@@ -178,6 +182,8 @@ mod auto_lane_tests;
 mod ctl_lane_tests;
 #[cfg(all(test, unix))]
 mod launcher_w8_tests;
+#[cfg(all(test, unix))]
+mod arrange_w8_tests;
 #[cfg(all(test, unix))]
 mod real_w8_rig;
 #[cfg(all(test, unix))]

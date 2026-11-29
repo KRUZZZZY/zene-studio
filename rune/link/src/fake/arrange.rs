@@ -59,13 +59,17 @@ pub struct FArrange {
     /// the owners whose lanes are folded (`automation.lanes_set_collapsed`).
     pub lanes: BTreeMap<(String, String), String>,
     pub lanes_folded: BTreeMap<String, bool>,
+    /// W8: tempo events that ramp to the next tempo, and the maps this fake wrote as MIDI files.
+    pub tempo_ramps: std::collections::BTreeSet<i64>,
+    pub smf: BTreeMap<String, Vec<(i64, i64, i64, i64)>>,
+    pub extra: super::extras::FExtra,
     pub(super) next: u64,
 }
 
 /// Commands whose replies and events carry `changes`.
 pub const REPORTING: &[&str] = &["range.fade", "clip.slip", "clip.repeat", "clip.time_scale", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize", "range.split", "range.delete", "range.crop", "range.insert_time", "range.duplicate", "range.paste"];
 /// Interface or session state: answered, never journalled or announced.
-pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "automation.mode_set", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient"];
+pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "automation.mode_set", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient", "interchange.smf_export", "track.preset_save"];
 pub(super) const FADE_SHAPES: &[&str] = &["linear", "exponential", "logarithmic", "s_curve", "equal_power"];
 const LOCK_CHECKED: &[&str] = &["clip.move", "clip.resize", "clip.trim", "clip.delete", "clip.set_mute", "clip.split", "clip.slip", "clip.set_fade", "clip.set_gain"];
 
@@ -95,7 +99,7 @@ impl FArrange {
         json!(self.sections.iter().map(|(id, a, b, name)| json!({"section": id, "start": a, "end": b, "name": name, "color": ""})).collect::<Vec<_>>())
     }
     fn tempo_json(&self) -> Value {
-        let events: Vec<Value> = self.tempo.iter().map(|(t, b, nu, de)| json!({"tick": t, "bpm": b, "numerator": nu, "denominator": de, "has_tempo": *b > 0, "has_time_signature": *nu > 0, "ramp": false})).collect();
+        let events: Vec<Value> = self.tempo.iter().map(|(t, b, nu, de)| json!({"tick": t, "bpm": b, "numerator": nu, "denominator": de, "has_tempo": *b > 0, "has_time_signature": *nu > 0, "ramp": self.tempo_ramps.contains(t)})).collect();
         json!({"active": self.tempo_active, "event_count": events.len(), "events": events, "max_events": 128, "timesig_at_position": format!("{}/{}", self.sig.0, self.sig.1)})
     }
     pub fn track(&self, id: &str) -> FTrackX {
@@ -146,6 +150,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             json!({"id": id, "name": t.name, "type": t.kind, "collapsed": e.collapsed, "pinned": e.pinned, "folder": e.folder, "visible": !e.hidden})
         }
         "automation.get_state" => auto_state(p, a["track"].as_str().unwrap_or(""), a["automated_only"].as_bool().unwrap_or(false)),
+        _ if super::extras::read(p, cmd, a).is_some() => return super::extras::read(p, cmd, a),
         // `control.commands_list` is the shared fake catalogue (`surface.rs`, `commands.json`), which holds the
         // real schemas of the commands whose enumerations the arrangement reads.
         _ => return None,
@@ -213,6 +218,9 @@ pub fn jump_target(p: &FProject, cmd: &str, a: &Value, at: i64) -> Option<Result
 
 /// An edit this module carries out; `None` when the command is not one of its.
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
+    if let Some(r) = super::extras::edit(p, cmd, a) {
+        return Some(r);
+    }
     if LOCK_CHECKED.contains(&cmd) {
         let id = a["clip"].as_str().unwrap_or("");
         if locked(p, id) {
@@ -227,6 +235,20 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
         "automation" => super::arrange_edit::auto_edit(p, cmd, a),
         _ => match cmd {
             "transport.tempo_map_add" | "transport.tempo_map_remove" | "transport.tempo_map_clear" | "transport.tempo_map_set_active" => tempo_edit(p, cmd, a),
+            // W8: the map as a MIDI file (the fake keeps what it "wrote" by path; the engine writes a format-1 conductor track).
+            "interchange.smf_export" => Some((|| -> R {
+                let path = s(a, "path")?.to_string();
+                let evs = p.arr.tempo.clone();
+                p.arr.smf.insert(path.clone(), evs);
+                Ok(json!({"path": path, "events": p.arr.tempo.len()}))
+            })()),
+            "interchange.smf_import" => Some((|| -> R {
+                let path = s(a, "path")?;
+                let evs = p.arr.smf.get(path).cloned().ok_or(("not_found", format!("cannot read the MIDI file '{path}'")))?;
+                p.arr.tempo = evs;
+                p.arr.tempo_active = true;
+                Ok(json!({"path": path, "events": p.arr.tempo.len(), "active": true}))
+            })()),
             "project.settings" => {
                 let x = &mut p.arr;
                 if let (Some(nu), Some(de)) = (a["numerator"].as_i64(), a["denominator"].as_i64()) {
@@ -342,6 +364,9 @@ fn tempo_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
                     None => x.tempo.push((t, b, nu, de)),
                 }
                 x.tempo.sort_by_key(|e| e.0);
+                if let Some(r) = a["ramp"].as_bool() {
+                    if r { x.tempo_ramps.insert(t); } else { x.tempo_ramps.remove(&t); }
+                }
                 x.tempo_active = a["active"].as_bool().unwrap_or(true);
                 Ok(json!({"tick": t, "event_count": x.tempo.len(), "active": x.tempo_active}))
             }
@@ -349,6 +374,7 @@ fn tempo_edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<R> {
                 let t = n(a, "tick")?;
                 let before = x.tempo.len();
                 x.tempo.retain(|e| e.0 != t);
+                x.tempo_ramps.remove(&t);
                 if before == x.tempo.len() { return Err(("not_found", format!("no tempo-map event at tick {t}"))); }
                 Ok(json!({"tick": t, "event_count": x.tempo.len()}))
             }

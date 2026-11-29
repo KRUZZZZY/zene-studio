@@ -61,6 +61,12 @@ pub struct ArrangeUi {
     pub copy_drag: bool,
     /// W8: the drawn automation lanes' drags, the Draw tool's shape, follow playback.
     pub auto: crate::auto_lane_view::AutoUi,
+    /// W8: a tempo-lane point being dragged (its tick, where it goes, its bpm) and the SMF path.
+    pub tempo_drag: Option<(i64, i64, i64)>,
+    pub smf_edit: TextEdit,
+    /// W8: the "More" column's entries and the crossfade editor (`arrange_extra.rs`, `crossfade.rs`).
+    pub extra: crate::arrange_extra::ExtraUi,
+    pub xfade: Option<crate::crossfade::XfadeUi>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +145,12 @@ pub enum ArrCmd {
     FlipLane(bool),
     /// W8: thin the panel's lane (points within a hundredth of the range of the line through their neighbours).
     ThinLane,
+    /// W8: the tempo map from / to a Standard MIDI File at the panel's typed path.
+    SmfImport,
+    SmfExport,
+    /// W8: the arrangement extras (`arrange_extra.rs`) and the crossfade editor.
+    Extra(crate::arrange_extra::XCmd),
+    CrossfadeEditor,
 }
 
 fn num<T: std::str::FromStr>(id: &str, s: Option<&str>) -> Result<T, String> {
@@ -460,6 +472,9 @@ impl App {
             A::Unlink => self.each_clip(|c| Some(ArrOp::Unlink { clip: c.id })),
             A::Formants(k) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::Formants { clip: c.id, keep: k })),
             A::RecordInto(on) => self.each_clip(|c| matches!(c.kind, ClipKind::Audio { .. }).then_some(ArrOp::RecordInto { clip: c.id, on })),
+            A::SmfImport | A::SmfExport => { self.smf(c == A::SmfImport); }
+            A::Extra(x) => self.run_extra(x),
+            A::CrossfadeEditor => self.open_crossfade(),
             A::FoldLanes(_) | A::LaneMode(_) | A::DrawShape(_) | A::FollowPlayback | A::FlipLane(_) | A::ThinLane => self.run_lanes(&c),
             A::FadeShape(sh) => {
                 self.status = format!("Fade shape for the next fade: {}", sh.as_deref().unwrap_or("the clip's own"));

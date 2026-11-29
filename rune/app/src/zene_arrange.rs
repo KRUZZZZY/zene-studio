@@ -45,6 +45,10 @@ pub struct ArrangeLink {
     focus: Vec<String>,
     auto_track: Option<String>,
     enums_wanted: bool,
+    /// W8: the extras' reads are made only while a menu or the panel shows them (`shown`); asked for
+    /// while hidden, they wait (`extra_stale`) and are read when shown.
+    extra_shown: bool,
+    extra_stale: bool,
     /// This UI's edits in flight: (the command, its arguments), for what they make stale and for
     /// the lock and loop state the engine does not report back.
     edits: HashMap<u64, (&'static str, Value)>,
@@ -95,7 +99,7 @@ impl ArrangeLink {
     pub fn connected(&mut self) {
         self.pending.clear();
         self.edits.clear();
-        self.want = [Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Modes, Want::Clips, Want::Automation, Want::Folders, Want::Lanes].into_iter().collect();
+        self.want = [Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Modes, Want::Clips, Want::Automation, Want::Folders, Want::Lanes, Want::Extra].into_iter().collect();
         self.view.enums = Enums::default();
         if self.enums_wanted {
             self.want.insert(Want::Enums);
@@ -115,7 +119,12 @@ impl ArrangeLink {
         let track = track.filter(|t| !t.starts_with('~'));
         if track != self.auto_track {
             self.auto_track = track;
-            self.want.insert(Want::Automation);
+            self.want.extend([Want::Automation, Want::Extra]);
+        }
+        self.extra_shown = enums;
+        if enums && self.extra_stale {
+            self.extra_stale = false;
+            self.want.insert(Want::Extra);
         }
         if enums && !self.enums_wanted {
             self.enums_wanted = true;
@@ -126,7 +135,7 @@ impl ArrangeLink {
     pub fn on_events(&mut self, evs: &[Value]) {
         for ev in evs {
             if ev["kind"].as_str().is_some_and(|k| k != "edit") {
-                self.want.extend([Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders, Want::Lanes]);
+                self.want.extend([Want::Markers, Want::Sections, Want::Locations, Want::Selections, Want::Tempo, Want::Settings, Want::Clips, Want::Automation, Want::Folders, Want::Lanes, Want::Extra]);
                 continue;
             }
             let cmd = ev["command"].as_str().unwrap_or("");
@@ -214,6 +223,17 @@ impl ArrangeLink {
                 Want::Modes => { self.read(conn, w, "arrangement.modes", json!({}), None); }
                 Want::Enums => { self.read(conn, w, "control.commands_list", json!({}), None); }
                 Want::Lanes => { self.read(conn, w, "automation.get_state", json!({"automated_only": true}), None); }
+                Want::Extra if !self.extra_shown => self.extra_stale = true,
+                Want::Extra => {
+                    let t = self.auto_track.clone().filter(|t| p.track(t).is_some_and(|x| x.kind == "instrument"));
+                    for (name, cmd, per_track) in crate::arrange_extra::READS {
+                        match (per_track, &t) {
+                            (false, _) => { self.read(conn, w, cmd, json!({}), Some(name.to_string())); }
+                            (true, Some(t)) => { self.read(conn, w, cmd, json!({"track": t}), Some(name.to_string())); }
+                            (true, None) => { self.view.extra.remove(name); }
+                        }
+                    }
+                }
                 Want::Clips => {
                     // Facts of clips no longer shown are dropped (they are read again when shown).
                     let focus = self.focus.clone();
@@ -247,7 +267,7 @@ impl ArrangeLink {
             (Pend::Read(w, key), Ok(v)) => self.apply_read(w, key, v),
             (Pend::Read(w, key), Err(e)) => {
                 // A clip or track gone meanwhile is not an error worth saying; the rest is.
-                if !matches!(w, Want::Clips | Want::Folders | Want::Automation | Want::Lanes) {
+                if !matches!(w, Want::Clips | Want::Folders | Want::Automation | Want::Lanes | Want::Extra) {
                     self.messages.push(format!("The engine did not answer {}: {}", c.cmd, why(e)));
                 }
                 if let (Want::Clips, Some(k)) = (w, key) {
@@ -271,6 +291,11 @@ impl ArrangeLink {
             Want::Settings => vw.sig = v["numerator"].as_i64().zip(v["denominator"].as_i64()),
             Want::Modes => vw.modes = v.clone(),
             Want::Enums => vw.enums = parse_enums(v),
+            Want::Extra => {
+                if let Some(k) = key.and_then(|k| crate::arrange_extra::READS.iter().find(|r| r.0 == k).map(|r| r.0)) {
+                    vw.extra.insert(k, v.clone());
+                }
+            }
             Want::Lanes => {
                 let lanes = crate::auto_lanes::parse_lanes(v, &vw.lanes);
                 if crate::auto_lane_view::layout_key(&lanes) != crate::auto_lane_view::layout_key(&vw.lanes) {
@@ -319,6 +344,7 @@ impl ArrangeLink {
                 }
             }
             "arrangement.next_transient" => self.messages.push("Play head at the next transient".into()),
+            "interchange.smf_export" => self.messages.push(format!("Tempo map written to {} ({} events)", args["path"].as_str().unwrap_or(""), v["events"].as_i64().or(v["event_count"].as_i64()).unwrap_or(0))),
             _ => {}
         }
     }
@@ -366,7 +392,11 @@ impl ZeneEngine {
             self.send_change(&conn, Change::TrackRemove { track: id.clone() })?;
             return Ok((Some("Remove Track"), format!("Removing the track ({id})")));
         }
-        let reqs = request(op, &clip, &track)?;
+        let mut reqs = request(op, &clip, &track)?;
+        // W8: a VCA group edit moves clips on every member track: their clip lists are read again.
+        for r in reqs.iter_mut().filter(|r| r.cmd.starts_with("vca.edit_")) {
+            r.scopes.extend(self.store.base().tracks.iter().map(|t| zene_link::store::Scope::Clips(t.id.clone())));
+        }
         let mut label = None;
         for r in reqs {
             if r.edit {

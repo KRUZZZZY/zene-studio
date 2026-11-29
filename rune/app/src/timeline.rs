@@ -39,7 +39,8 @@ fn wheel(s: &mut App, e: WheelEvent, x_in_lanes: Option<f32>) -> bool {
 
 fn ruler(s: &App, t: &Theme) -> El {
     let w = s.lanes_width();
-    let bar_px = s.ppb * BEATS_PER_BAR as f32;
+    let metre = crate::metre::Metre::of(s.engine.arrange());
+    let bar_px = metre.at(s.scroll as i64).bar_len() as f32 * s.px_per_tick() as f32;
     let step = [1i64, 2, 4, 8, 16].into_iter().find(|n| bar_px * *n as f32 >= 46.0).unwrap_or(16);
     let pos = s.seek_preview.unwrap_or_else(|| s.position());
     let mut e = el().key("ruler").grow(1.0).min_w(0.0).h(RULER_H).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line).clip_rounded(0.0).cursor(Cursor::Pointer)
@@ -52,18 +53,16 @@ fn ruler(s: &App, t: &Theme) -> El {
         let name = format!("Loop {}, {} to {}", if l.enabled { "on" } else { "off" }, bar_beat(l.start), bar_beat(l.end));
         e = e.child(el().key("loop-band").absolute(x0, 0.0).size((x1 - x0).max(2.0), LOOP_H).fill(fill).border_sides([0.0, 2.0, 0.0, 2.0], edge).help(name.clone()).label(name).inert());
     }
-    let mut bar = (s.scroll / BAR as f64).floor() as i64;
-    loop {
-        let x = s.tick_to_x((bar * BAR) as f64);
-        if x > w {
-            break;
-        }
-        let major = bar % step == 0;
+    // W8: bar lines and numbers follow the engine's time signature and tempo map (`metre.rs`).
+    let (t0, t1) = (s.scroll.floor() as i64, s.x_to_tick(w).ceil() as i64);
+    let bars = metre.bars(t0, t1);
+    for (tick, n) in bars {
+        let x = s.tick_to_x(tick as f64);
+        let major = (n - 1) % step == 0;
         e = e.child(el().absolute(x.round(), if major { LOOP_H } else { RULER_H - 6.0 }).size(1.0, RULER_H).fill(if major { t.line } else { t.grid_bar }).inert());
         if major && x > -30.0 {
-            e = e.child(text(format!("{}", bar + 1)).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, LOOP_H + 4.0).inert());
+            e = e.child(text(format!("{n}")).font(T_NUM_SMALL).color(t.text_dim).absolute(x.round() + 5.0, LOOP_H + 4.0).inert());
         }
-        bar += 1;
     }
     // The song's end.
     let end = s.tick_to_x(s.project.length as f64);
@@ -460,18 +459,30 @@ fn lane_area(s: &App, t: &Theme) -> El {
     let mut grid = Shape::new();
     let beat_px = s.ppb;
     let sub = if s.snap_on && s.snap.ticks() < TPB && beat_px * s.snap.ticks() as f32 / TPB as f32 >= 9.0 { s.snap.ticks() } else if beat_px >= 9.0 { TPB } else { BAR };
-    let mut tick = snap_floor(s.scroll as i64, sub);
     let content_h = (lanes as f32 * th - s.scroll_y).min(h);
-    loop {
+    // W8: bars and beats from the engine's time signature and tempo map (`metre.rs`); finer snap lines
+    // at the snap value.
+    let metre = crate::metre::Metre::of(s.engine.arrange());
+    let (t0, t1) = (s.scroll.floor() as i64, s.x_to_tick(w).ceil() as i64);
+    let bar_ticks: std::collections::HashSet<i64> = metre.bars(t0, t1).into_iter().map(|b| b.0).collect();
+    let lines: Vec<(i64, bool)> = if sub == BAR {
+        metre.bars(t0, t1).into_iter().map(|b| (b.0, true)).collect()
+    } else if sub == TPB {
+        metre.beats(t0, t1)
+    } else {
+        let mut v = Vec::new();
+        let mut tick = snap_floor(t0, sub);
+        while tick <= t1 && v.len() < 4096 {
+            v.push((tick, bar_ticks.contains(&tick)));
+            tick += sub;
+        }
+        v
+    };
+    for (tick, is_bar) in lines {
         let x = s.tick_to_x(tick as f64).round() + 0.5;
-        if x > w {
-            break;
+        if (0.0..=w).contains(&x) {
+            grid = grid.line([x, 0.0], [x, content_h], 1.0, LineCap::Butt, if is_bar { t.grid_bar } else { t.grid_beat });
         }
-        if x >= 0.0 {
-            let c = if tick % BAR == 0 { t.grid_bar } else { t.grid_beat };
-            grid = grid.line([x, 0.0], [x, content_h], 1.0, LineCap::Butt, c);
-        }
-        tick += sub;
     }
     e = e.child(canvas(grid).absolute(0.0, 0.0).size(w, h));
     // Clips by lane, once per view (U8: not a scan of every clip for every lane).

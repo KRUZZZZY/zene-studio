@@ -55,7 +55,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     let Some(v) = s.engine.arrange() else {
         return body.child(col().grow(1.0).h_full().padding(14.0).fill(t.panel).child(label(NO_ENGINE, T_BODY, t.text_dim).wrap()));
     };
-    body.child(clip_column(s, v, t)).child(track_column(s, v, t)).child(marks_column(s, v, t)).child(tempo_column(s, v, t)).child(auto_column(s, v, t)).child(modes_column(s, v, t))
+    body.child(clip_column(s, v, t)).child(track_column(s, v, t)).child(marks_column(s, v, t)).child(tempo_column(s, v, t)).child(auto_column(s, v, t)).child(modes_column(s, v, t)).child(crate::arrange_extra::column(s, v, t))
 }
 
 /// The panel's typed entries: what they parse to, or why not (the text is kept).
@@ -280,7 +280,11 @@ fn tempo_column(s: &App, v: &ArrangeView, t: &Theme) -> El {
     if !tm.events.is_empty() {
         c = c.child(btn(t, "arr-tempo-clear".into(), "Clear map".into(), op(ArrOp::TempoClear)));
     }
+    // W8: the tempo lane drawn (points dragged and keyed, ramps), and the map to and from a MIDI file.
     c.child(line(t, format!("{} of {} events", tm.events.len(), tm.max)))
+        .child(crate::tempo_lane::lane(s, t, tm))
+        .child(row().gap(4.0).child(label("MIDI file", T_SMALL, t.text_dim)).child(entry(t, "arr-smf", "Tempo map MIDI file path (.mid)", 120.0, &s.arr.smf_edit, |s| &mut s.arr.smf_edit, crate::tempo_lane::submit_smf)))
+        .child(row().gap(3.0).child(btn(t, "arr-smf-import".into(), "Import tempo map".into(), Command::Arr(ArrCmd::SmfImport))).child(btn(t, "arr-smf-export".into(), "Export tempo map".into(), Command::Arr(ArrCmd::SmfExport))))
 }
 
 fn auto_column(s: &App, v: &ArrangeView, t: &Theme) -> El {

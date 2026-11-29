@@ -294,7 +294,7 @@ impl FProject {
                 notes.sort_by_key(|n| (n.position, n.key));
                 json!({"clip": c, "count": notes.len(), "notes": notes.into_iter().map(FProject::note_json).collect::<Vec<_>>()})
             }
-            "arrangement.modes" if args.get("overlap").is_none() && args.get("ripple").is_none() => json!({"overlap": self.overlap, "ripple": self.ripple}),
+            "arrangement.modes" if args.as_object().is_none_or(|o| o.is_empty()) => json!({"overlap": self.overlap, "ripple": self.ripple}),
             "arrangement.get_state" => {
                 let clips: Vec<Value> = self.clips.iter().map(|c| super::clips::clip_state(self, c)).collect();
                 json!({"clips": clips, "clip_count": self.clips.len(), "track_count": self.tracks.len(), "tracks": self.tracks.iter().map(|t| json!({"id": t.id, "name": t.name})).collect::<Vec<_>>()})
