@@ -565,6 +565,8 @@ pub static ACTIONS: &[Action] = &[
     act("studio.ramps", "Ramps and Session Tuning...", M::Edit, None, "The automation switches, each automated parameter's sample or block precision, per-sample modulation and the session tuning table", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Ramps)))),
     act("studio.audit", "Accessibility Check", M::Help, None, "Check every control on screen for a name, a role, its state and Tab reachability, and list what fails", C::Studio(crate::studio::StudioCmd::Audit)),
     act("access.say_level", "Say Channel Level", M::View, ctrl_shift('m'), "Say the selected channel's peak and the master's short-term loudness, through the screen reader (the engine's meter.speak)", C::Studio(crate::studio::StudioCmd::SayLevel)),
+    act("studio.artic", "Articulations...", M::Edit, None, "The selected instrument track's articulation map: name, keyswitch, program, controller and value; new, duplicate, move, remove (notes follow)", C::Studio(crate::studio::StudioCmd::Show(Some(crate::studio::View::Artic)))),
+    act("prefs.colours", "Theme Colours...", M::Edit, None, "Your own colour for each colour role, import and export of a theme file, reset; refused below WCAG contrast unless allowed", C::Prefs(PrefsCmd::Open(Page::Colours))),
     act("prefs.folders", "Plug-in Folders...", M::Edit, None, "Each plug-in format's own folders (searched first), the usual places and what a scan reads; the MIDI interface in use", C::Prefs(PrefsCmd::Open(Page::Folders))),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];

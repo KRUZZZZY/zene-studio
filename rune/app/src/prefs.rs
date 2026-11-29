@@ -37,6 +37,8 @@ pub enum Page {
     Help,
     /// W12: each plug-in format's folders and the MIDI interface in use (`studio_ui2::folders`).
     Folders,
+    /// W12: the user's own theme colours (`studio_theme::page`).
+    Colours,
 }
 
 pub const PAGES: &[(Page, &str, &str)] = &[
@@ -49,7 +51,8 @@ pub const PAGES: &[(Page, &str, &str)] = &[
     (Page::Privacy, "privacy", "Privacy and Diagnostics"),
     (Page::Updates, "updates", "Updates"),
     (Page::Help, "help", "Help and About"),
-    (Page::Folders, "folders", "Folders and MIDI"),
+    (Page::Folders, "folders", "Folders, MIDI and Import"),
+    (Page::Colours, "colours", "Colours"),
 ];
 
 impl Page {
@@ -325,7 +328,8 @@ impl App {
     pub fn theme_now(&self, system_dark: bool) -> crate::theme::Theme {
         match self.prefs.rune.theme {
             ThemeChoice::HighContrast => *crate::appearance::HIGH_CONTRAST,
-            _ => crate::theme::theme(self.theme.unwrap_or(system_dark)),
+            // W12: the user's own colours (theme.*) over Rune's light and dark palettes.
+            _ => crate::studio_theme::apply(self, crate::theme::theme(self.theme.unwrap_or(system_dark))),
         }
     }
 }

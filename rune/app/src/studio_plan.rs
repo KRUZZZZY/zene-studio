@@ -185,6 +185,9 @@ pub fn plan(s: &mut App, a: &str, arg: &str) -> Result<Plan, String> {
         }
         "mts.scale" => some("tuning", "mts.load_scale", json!({"path": need(&t("mts.scale"), "the .scl file's full path")?}), "Load Scala Scale"),
         "mts.keymap" => some("tuning", "mts.load_keymap", json!({"path": need(&t("mts.keymap"), "the .kbm file's full path")?}), "Load Keymap"),
+        "import.loopwarp" => some("import", "settings.set", json!({"key": "import/loopwarp", "value": if on(arg) { "follow_project" } else { "keep_unstretched" }}), "Auto-Warp Dropped Loops"),
+        _ if a.starts_with("ar.") => crate::studio_artic::plan(s, a, arg),
+        _ if a.starts_with("th.") => crate::studio_theme::plan(s, a, arg),
         _ => paths(s, a, arg),
     }
 }

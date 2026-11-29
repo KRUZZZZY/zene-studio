@@ -132,11 +132,15 @@ mod zene_wave;
 mod audit;
 mod speech;
 mod studio;
+mod studio_artic;
+mod studio_theme;
 mod studio_plan;
 mod studio_ui;
 mod studio_ui2;
 #[cfg(all(test, unix))]
 mod studio_tests;
+#[cfg(all(test, unix))]
+mod studio_more_tests;
 #[cfg(all(test, unix))]
 mod real_studio_tests;
 

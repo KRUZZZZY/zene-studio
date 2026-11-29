@@ -13,7 +13,7 @@ use crate::arrange_tests::unix::Rig;
 use crate::command::Command;
 use crate::studio::{StudioCmd, View};
 
-fn rig(view: View) -> Rig {
+pub(crate) fn rig(view: View) -> Rig {
     let names: Vec<String> = ["Bass", "Keys"].iter().map(|s| s.to_string()).collect();
     let mut r = Rig::new(FProject::with_tracks(&names, 120));
     r.settle();
@@ -23,7 +23,7 @@ fn rig(view: View) -> Rig {
 }
 
 /// Scroll the control into view, then press it with the pointer.
-fn press(r: &mut Rig, key: &str) {
+pub(crate) fn press(r: &mut Rig, key: &str) {
     let k = key.to_string();
     r.rt.update(move |_, tx| tx.scroll_into_view(k));
     r.frames(3);
@@ -36,26 +36,26 @@ fn press(r: &mut Rig, key: &str) {
     r.settle();
 }
 
-fn set(r: &mut Rig, key: &str, text: &str) {
+pub(crate) fn set(r: &mut Rig, key: &str, text: &str) {
     r.run(Command::Studio(StudioCmd::Set(key.into(), text.into())));
 }
 
-fn choose(r: &mut Rig, slot: &str, v: &str) {
+pub(crate) fn choose(r: &mut Rig, slot: &str, v: &str) {
     r.run(Command::Studio(StudioCmd::Choose(slot.into(), v.into())));
 }
 
 /// The accessible name of the element with `key`.
-fn lbl(r: &Rig, key: &str) -> Option<String> {
+pub(crate) fn lbl(r: &Rig, key: &str) -> Option<String> {
     r.rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label.clone())
 }
 
-fn names_ok(r: &Rig, stage: &str) {
+pub(crate) fn names_ok(r: &Rig, stage: &str) {
     let v = crate::a11y_tests::violations(&r.rt, stage);
     assert!(v.is_empty(), "{v:#?}");
 }
 
 /// The section's newest run, answered: its reply, or the engine's refusal.
-fn answered(r: &mut Rig, sec: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn answered(r: &mut Rig, sec: &str) -> Result<serde_json::Value, String> {
     for _ in 0..200 {
         r.frames(1);
         if let Some(run) = crate::studio::outcome(&r.rt.state, sec) {

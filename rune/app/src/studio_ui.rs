@@ -94,6 +94,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         View::Control => crate::studio_ui2::control(s, t, d),
         View::Ramps => crate::studio_ui2::ramps(s, t, d),
         View::Access => crate::studio_ui2::access(s, t),
+        View::Artic => crate::studio_artic::view(s, t, d),
     };
     body.child(views).child(cols)
 }

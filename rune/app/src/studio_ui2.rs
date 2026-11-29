@@ -263,6 +263,16 @@ pub fn folders(s: &App, t: &Theme, d: &DeskView) -> El {
     }
     let midi = get(d, "midi.device_list");
     let configured = midi.and_then(|m| m["configured"].as_str()).filter(|x| !x.is_empty()).unwrap_or("the default");
+    let lw = json!({"key": "import/loopwarp"});
+    c = c.child(label("Import", T_LABEL, t.text));
+    c = match d.get("settings.get", &lw) {
+        None => c.child(pending(t, d, "settings.get", &lw)),
+        Some(v) => {
+            let on = v["value"] == "follow_project";
+            c.child(switch(t, "loopwarp", "Auto-Warp Dropped Loops (a dropped audio loop follows the project's tempo and key; off, it keeps its own speed and pitch)", on, act("import.loopwarp", if on { "off" } else { "on" })))
+                .child(outcome(s, t, "import"))
+        }
+    };
     c.child(label("MIDI interface", T_LABEL, t.text))
         .child(note(t, format!("Running: {}; the configuration selects {configured}. The engine has no command that changes the MIDI interface, so it is shown here and chosen in the engine's configuration file.", midi.and_then(|m| m["client"].as_str()).unwrap_or("reading ..."))))
         .child(outcome(s, t, "paths"))

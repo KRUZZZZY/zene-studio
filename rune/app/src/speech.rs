@@ -46,11 +46,12 @@ pub fn tools_wants(s: &App) -> Vec<ToolKey> {
 /// is read at start-up (so the peak watch is followed from the first panel that needed the catalogue).
 pub fn desk_wants(s: &App) -> Vec<(String, Value)> {
     let catalogue = s.engine.surface().and_then(|v| v.catalog()).is_some();
+    // The user's own theme colours are followed on the same terms (`studio_theme.rs`).
+    let mut w = crate::studio_theme::desk_wants(s);
     if catalogue && s.engine.desk().is_some() && s.prefs.rune.announce == Announce::All {
-        vec![("meter.set_peak_watch".into(), json!({}))]
-    } else {
-        Vec::new()
+        w.push(("meter.set_peak_watch".into(), json!({})));
     }
+    w
 }
 
 fn say(s: &mut App, text: String, error: bool) {
@@ -191,6 +192,7 @@ fn peaks(s: &mut App) {
 /// Once a frame (`poll`): queue what changed for the announcement path.
 pub fn follow(s: &mut App) {
     let spoken = crate::studio::follow(s);
+    crate::studio_theme::follow(s);
     if s.prefs.rune.announce == Announce::Off {
         return;
     }

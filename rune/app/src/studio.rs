@@ -3,7 +3,8 @@
 //! Input, Project tools > Customise (Mackie Control, OSC), the Launcher menu's controller bindings, and
 //! the automation ramp and per-sample switches; and Help > Accessibility Check for Rune's own tree.
 //! Views are `studio_ui.rs` (live code, collaborate, sync and clock) and `studio_ui2.rs` (controllers
-//! and OSC, ramps and tuning, the accessibility check, plug-in folders).
+//! and OSC, ramps and tuning, the accessibility check, plug-in folders), `studio_artic.rs` (the
+//! articulation map) and `studio_theme.rs` (Preferences > Colours).
 //!
 //! **Reads** go through the desk link (one read mechanism, `zene_desk.rs`): the shown view names them
 //! (`wants`), nothing is read while the tab is hidden, and every answered act or `project_changed`
@@ -34,6 +35,8 @@ pub enum View {
     Control,
     Ramps,
     Access,
+    /// The selected instrument track's articulation map (`studio_artic.rs`).
+    Artic,
 }
 
 /// (view, script name, title).
@@ -44,6 +47,7 @@ pub const VIEWS: &[(View, &str, &str)] = &[
     (View::Control, "control", "Controllers and OSC"),
     (View::Ramps, "ramps", "Ramps and Tuning"),
     (View::Access, "access", "Accessibility Check"),
+    (View::Artic, "artic", "Articulations"),
 ];
 
 pub const NO_ENGINE: &str = "Live code, collaboration, sync, controllers and OSC are the engine's: the demo's simulation has none (start with --engine-bin)";
@@ -71,6 +75,8 @@ pub struct StudioUi {
     pub audit_asked: bool,
     /// What the announcements last saw (`speech.rs`).
     pub seen: crate::speech::Seen,
+    /// The user's own theme colours, from the engine's newest `theme.get` (`studio_theme.rs`).
+    pub colours: Vec<(String, rune::Color)>,
 }
 
 impl StudioUi {
@@ -179,6 +185,7 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
             w
         }
         View::Access => Vec::new(),
+        View::Artic => crate::studio_artic::wants(s),
     };
     if let Some(id) = &s.studio.loading {
         w.push(("livecode.get_source".into(), json!({"id": id})));
@@ -265,6 +272,11 @@ impl App {
                     self.studio.editing = None;
                     let text = self.studio.edit.text.clone();
                     self.studio.set_text(&key, &text);
+                    // A typed table cell is its own action: Enter sends it (articulations, theme colours).
+                    let cell = [("ar.", "ar.name", "ar.cell"), ("th.", "th.file", "th.set")].into_iter().find(|c| key.starts_with(c.0) && key != c.1);
+                    if let Some((_, _, action)) = cell {
+                        self.run_studio(StudioCmd::Do(action.into(), key));
+                    }
                 }
             }
             StudioCmd::Set(key, text) if key == "lc.source" => self.studio.source = TextEdit::new(&text),
