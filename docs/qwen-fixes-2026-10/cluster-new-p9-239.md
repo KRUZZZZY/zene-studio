@@ -78,6 +78,19 @@ the LOMM sources. The detection is SFINAE-based, so it compiles against the old 
 
 ## Self-check
 
+- Fails without the fix, passes with it: yes. With the product change reverted (`git apply -R logs/fix.patch`),
+  `ctest -R LommSampleRateTest` gave EXIT=8, with the 3 new slots FAIL (`test-1-red.log`). With it
+  re-applied (`git apply logs/fix.patch`) it gave EXIT=0 (`test-2-green.log`).
+- Deterministic: yes. There is no thread, clock or sleep. One real `processImpl()` period runs on a
+  fixed 16-frame buffer at a pinned 48 kHz rate (`setEngineRate`). The test then compares the
+  published and working levels by value. The "mid-period write" is a direct store to the working array,
+  which injects the audio thread's write without running a second thread. The race itself is ruled out
+  by the types (`std::atomic<float>`, lock-free), not by timing.
+- At the cause and complete: yes. See "Callers and siblings" below.
+- No collateral damage: yes. No saved field, model, limit or check was added or changed. DSP output is
+  unchanged: the working arrays and the per-sample math are untouched. The 6 existing
+  LommSampleRateTest slots pass, and MasteringSequenceTest passes.
+- ALREADY-FIXED or FALSE-POSITIVE evidence: not applicable, because the verdict is REAL and FIXED.
 - Realtime: the only new audio-thread code is `publishMeters()`, 12 relaxed atomic stores per period
   on a lock-free type (enforced by `static_assert`). Nothing new allocates, locks, waits or logs.
 - Undo, commands and saved data: nothing changed. No control command, model or save field was touched.
