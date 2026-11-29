@@ -1,6 +1,11 @@
 FIXED
 # cluster new-p10-522: `Beats(double)` took `std::llround`'s unspecified result
 
+QA correction: exactly -2^63 microbeats is representable and is preserved;
+only values below that boundary saturate to -INT64_MAX. The original fix
+also clamped that boundary, so QA corrected the guard and added a test.
+The historical evidence below describes the original submission.
+
 Verdict: **REAL**. `Beats(const double)` converted the value with an unguarded
 `std::llround(beats * 1e6)`. For NaN, either infinity, or any magnitude whose
 microbeat count leaves `int64_t`, `std::llround`'s result is *unspecified* (C++

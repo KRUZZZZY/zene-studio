@@ -130,7 +130,7 @@ private:
     {
       return kMaxMicroBeats;
     }
-    if (microBeats <= -kInt64Bound)
+    if (microBeats < -kInt64Bound)
     {
       return -kMaxMicroBeats;
     }

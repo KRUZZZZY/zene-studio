@@ -29,7 +29,7 @@
  * always defined. std::llround's result is unspecified when its argument is NaN or
  * outside long long's range, so the conversion saturates instead: NaN stores 0,
  * +inf and any finite value at or beyond 2^63 microbeats store INT64_MAX,
- * -inf and any finite value at or beyond -2^63 microbeats store -INT64_MAX
+ * -inf and any finite value below -2^63 microbeats store -INT64_MAX
  * (symmetric, so that -beats and abs(beats) of a clamped value stay
  * representable), and every value inside the range stores exactly what llround
  * stored before. The test constructs Beats directly; no clocks, threads or sleeps.
@@ -233,6 +233,8 @@ void AbletonLinkAllocatorTest::beatsFromOrdinaryDoublesAreUnchanged()
 	QCOMPARE(microBeatsOf(0.0000006), qint64{1});
 	QCOMPARE(microBeatsOf(0.0000004), qint64{0});
 	QCOMPARE(microBeatsOf(-0.0000006), qint64{-1});
+	// Exactly -2^63 is representable and must retain llround's result.
+	QCOMPARE(microBeatsOf(-9223372036854.775), (std::numeric_limits<qint64>::min)());
 	QCOMPARE(Beats{1234.5678}.floating(), 1234.5678);
 	// The integer constructor keeps both extremes exactly as before.
 	const std::int64_t maxMicro = std::numeric_limits<std::int64_t>::max();
