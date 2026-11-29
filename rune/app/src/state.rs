@@ -34,6 +34,8 @@ pub enum DockTab {
     PianoRoll,
     /// The input, armed tracks, takes and interrupted recordings (Q050-514).
     Record,
+    /// The clip launcher, the step grid, harmony and tuning (W4).
+    W4(crate::tools_ui::Panel),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,8 @@ pub enum MenuId {
     Snap,
     /// The piano roll's note commands (Q050-510).
     Notes,
+    /// The clip launcher's commands (W4).
+    Launcher,
 }
 
 /// A context menu opened at a window point.
@@ -260,6 +264,8 @@ pub struct App {
     pub export: crate::export::ExportUi,
     /// Plug-in parameters and editors (Q050-515): a drag in progress, the filter, the typed entry.
     pub plugins: crate::plugins::PluginUi,
+    /// Note tools, step grid, harmony and launcher forms and picks (W4).
+    pub tools: crate::tools_ui::ToolsUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -372,6 +378,7 @@ impl App {
             file_dialog: None,
             export: Default::default(),
             plugins: Default::default(),
+            tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

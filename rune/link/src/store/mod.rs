@@ -220,6 +220,8 @@ pub struct ProjectStore {
     followed: Vec<(u64, u64, Change)>,
     /// Replies to undo and redo since the caller last asked: (request, the reply).
     journal_results: Vec<(u64, Result<Value, String>)>,
+    /// Replies to `Change::Command` edits (W4), for the front end that reads what they reported.
+    command_replies: Vec<(u64, Value)>,
     resolved: HashMap<u32, String>,
     remaps: Vec<(u32, String)>,
     notices: Vec<String>,
@@ -278,6 +280,7 @@ impl ProjectStore {
             follow_ups: VecDeque::new(),
             followed: Vec::new(),
             journal_results: Vec::new(),
+            command_replies: Vec::new(),
             resolved: HashMap::new(),
             remaps: Vec::new(),
             notices: Vec::new(),
@@ -426,6 +429,10 @@ impl ProjectStore {
     /// Replies to undo and redo since the last call: (request id, the reply or the error).
     pub fn take_journal_results(&mut self) -> Vec<(u64, Result<Value, String>)> {
         std::mem::take(&mut self.journal_results)
+    }
+    /// (request id, reply) of `Change::Command` edits answered since the last call (bounded).
+    pub fn take_command_replies(&mut self) -> Vec<(u64, Value)> {
+        std::mem::take(&mut self.command_replies)
     }
     /// Read one clip's full state (`clip.get_state`: its file, offset, mute) at the next pump.
     pub fn refresh_clip(&mut self, clip: &str) {
@@ -725,6 +732,13 @@ impl ProjectStore {
                     // No report (an engine before Q050-520): its scopes are reread below.
                     self.stats.structural_rereads += 1;
                 }
+                if let Change::Command { scopes, .. } = &self.overlays[i].change {
+                    // The engine computed the result: read what it touched now (W4).
+                    self.dirty.extend(scopes.iter().cloned());
+                    if self.command_replies.len() < MAX_OUTCOMES {
+                        self.command_replies.push((id, v.clone()));
+                    }
+                }
                 let o = &mut self.overlays[i];
                 o.reply = Some(v.clone());
                 o.state = OverlayState::Confirmed { mark: next_id, at: Instant::now() };
@@ -897,6 +911,8 @@ impl ProjectStore {
                     self.dirty.insert(Scope::Devices(None));
                 }
                 "transport" => self.dirty.extend([Scope::Transport, Scope::Loop]),
+                // State the store does not hold (the launcher grid, tuning, key names): nothing to reread.
+                "session" | "mts" | "key_names" => {}
                 "clip" if r.is_some() => {
                     self.dirty.insert(Scope::ClipStates);
                 }

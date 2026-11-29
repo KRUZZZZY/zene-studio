@@ -1,0 +1,2699 @@
+{
+"how": "captured from the real engine's control.commands_list (engine 0.4.0-alpha.8823+a400ea3, zene-fable-rune/build/zene, 2026-11-29) by rune W4; only the commands the W4 UI sends, args_schema verbatim",
+"commands": [
+{
+"id": "chord.clear",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "chord.detect",
+"group": "chord",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"min_pitch_classes": {
+"maximum": 13,
+"minimum": 1,
+"type": "integer"
+},
+"window_ticks": {
+"maximum": 192,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.detect_to_track",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"append": {
+"type": "boolean"
+},
+"clip": {
+"type": "string"
+},
+"min_pitch_classes": {
+"maximum": 13,
+"minimum": 1,
+"type": "integer"
+},
+"window_ticks": {
+"maximum": 192,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.follow_set",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"off",
+"chord",
+"scale"
+],
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.get_state",
+"group": "chord",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "chord.progression_generate",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"octave": {
+"maximum": 9,
+"minimum": -1,
+"type": "integer"
+},
+"pattern": {
+"enum": [
+"block",
+"arpeggio_up",
+"arpeggio_down",
+"broken"
+],
+"type": "string"
+},
+"progression": {
+"enum": [
+"I-V-vi-IV",
+"I-vi-IV-V",
+"vi-IV-I-V",
+"ii-V-I",
+"I-vi-ii-V",
+"I-IV-V-I",
+"i-VI-III-VII",
+"i-iv-v-i"
+],
+"type": "string"
+},
+"replace": {
+"type": "boolean"
+},
+"root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"scale": {
+"enum": [
+"Major",
+"Harmonic minor",
+"Melodic minor",
+"Diminished",
+"Major bebop",
+"Dominant bebop",
+"Arabic",
+"Enigmatic",
+"Neopolitan",
+"Neopolitan minor",
+"Hungarian minor",
+"Dorian",
+"Phrygian",
+"Lydian",
+"Mixolydian",
+"Aeolian",
+"Locrian",
+"Minor",
+"Chromatic",
+"Half-Whole Diminished",
+"Phrygian dominant",
+"Persian"
+],
+"type": "string"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"step_ticks": {
+"maximum": 2147483647,
+"minimum": 1,
+"type": "integer"
+},
+"steps": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"tick": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"variation": {
+"type": "number"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"progression"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.progression_list",
+"group": "chord",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"octave": {
+"maximum": 9,
+"minimum": -1,
+"type": "integer"
+},
+"root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"scale": {
+"enum": [
+"Major",
+"Harmonic minor",
+"Melodic minor",
+"Diminished",
+"Major bebop",
+"Dominant bebop",
+"Arabic",
+"Enigmatic",
+"Neopolitan",
+"Neopolitan minor",
+"Hungarian minor",
+"Dorian",
+"Phrygian",
+"Lydian",
+"Mixolydian",
+"Aeolian",
+"Locrian",
+"Minor",
+"Chromatic",
+"Half-Whole Diminished",
+"Phrygian dominant",
+"Persian"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "chord.remove",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"pos": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"pos"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.set",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chord": {
+"type": "string"
+},
+"length": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"octave": {
+"maximum": 9,
+"minimum": -1,
+"type": "integer"
+},
+"pos": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"scale": {
+"type": "string"
+}
+},
+"required": [
+"pos",
+"chord"
+],
+"type": "object"
+}
+},
+{
+"id": "chord.track_write",
+"group": "chord",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"length": {
+"maximum": 2147483647,
+"minimum": 1,
+"type": "integer"
+},
+"pattern": {
+"enum": [
+"block",
+"arpeggio_up",
+"arpeggio_down",
+"broken"
+],
+"type": "string"
+},
+"replace": {
+"type": "boolean"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "clip.controllers_get",
+"group": "clip",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "clip.controllers_set",
+"group": "clip",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"lane": {
+"type": "string"
+},
+"points": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"lane",
+"points"
+],
+"type": "object"
+}
+},
+{
+"id": "groove.apply",
+"group": "groove",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"random_ticks": {
+"maximum": 192,
+"minimum": 0,
+"type": "integer"
+},
+"random_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"strength": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"name"
+],
+"type": "object"
+}
+},
+{
+"id": "groove.extract",
+"group": "groove",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"grid": {
+"maximum": 192,
+"minimum": 1,
+"type": "integer"
+},
+"length": {
+"maximum": 2147483647,
+"minimum": 1,
+"type": "integer"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"name",
+"grid"
+],
+"type": "object"
+}
+},
+{
+"id": "groove.list",
+"group": "groove",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "groove.quantize",
+"group": "groove",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"end": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"grid": {
+"maximum": 2147483647,
+"minimum": 1,
+"type": "integer"
+},
+"humanise_ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"humanise_velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+},
+"mode": {
+"enum": [
+"nearest",
+"floor",
+"ceil"
+],
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"strength": {
+"type": "number"
+},
+"swing": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"grid"
+],
+"type": "object"
+}
+},
+{
+"id": "key_names.get",
+"group": "key_names",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+}
+},
+{
+"id": "key_names.preset",
+"group": "key_names",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"preset": {
+"enum": [
+"gm_drums",
+"none"
+],
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"preset"
+],
+"type": "object"
+}
+},
+{
+"id": "key_names.set",
+"group": "key_names",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"key"
+],
+"type": "object"
+}
+},
+{
+"id": "mts.get_state",
+"group": "mts",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "mts.load_keymap",
+"group": "mts",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+}
+},
+{
+"id": "mts.load_scale",
+"group": "mts",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+}
+},
+{
+"id": "mts.master_set",
+"group": "mts",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+}
+},
+{
+"id": "mts.reset",
+"group": "mts",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "mts.set_note",
+"group": "mts",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"frequency": {
+"type": "number"
+},
+"note": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"source": {
+"type": "string"
+}
+},
+"required": [
+"note",
+"frequency"
+],
+"type": "object"
+}
+},
+{
+"id": "note.arpeggiate",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"pattern": {
+"enum": [
+"up",
+"down",
+"updown"
+],
+"type": "string"
+},
+"rate": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.duplicate",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"grid": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.edit",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"edits": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"edits"
+],
+"type": "object"
+}
+},
+{
+"id": "note.expression_clear",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"note"
+],
+"type": "object"
+}
+},
+{
+"id": "note.expression_set",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"pitch": {
+"maximum": 4800,
+"minimum": -4800,
+"type": "integer"
+},
+"pressure": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"timbre": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"note"
+],
+"type": "object"
+}
+},
+{
+"id": "note.flam",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"offset": {
+"maximum": 96,
+"minimum": 1,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"velocity": {
+"type": "number"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.follow_chords",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"mode": {
+"enum": [
+"chord",
+"scale"
+],
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.generate",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"kind": {
+"enum": [
+"euclid",
+"random"
+],
+"type": "string"
+},
+"pulses": {
+"maximum": 128,
+"minimum": 0,
+"type": "integer"
+},
+"rotate": {
+"maximum": 128,
+"minimum": -128,
+"type": "integer"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"step": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"steps": {
+"maximum": 128,
+"minimum": 1,
+"type": "integer"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.generate_melody",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"contour": {
+"enum": [
+"walk",
+"rise",
+"fall",
+"arch",
+"valley"
+],
+"type": "string"
+},
+"count": {
+"maximum": 256,
+"minimum": 1,
+"type": "integer"
+},
+"high": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"length": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"low": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"spread": {
+"maximum": 12,
+"minimum": 0,
+"type": "integer"
+},
+"start": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"step": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"target": {
+"enum": [
+"new",
+"existing"
+],
+"type": "string"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.group",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.invert",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"pivot": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.list",
+"group": "note",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.lyrics",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"lyrics": {
+"type": "array"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"text": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.pitch_curve_set",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"note": {
+"type": "string"
+},
+"notes": {
+"type": "array"
+},
+"points": {
+"type": "array"
+},
+"relative": {
+"type": "boolean"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.randomize",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"position_jitter": {
+"type": "number"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"velocity_jitter": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"velocity_jitter"
+],
+"type": "object"
+}
+},
+{
+"id": "note.ratchet",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"count": {
+"maximum": 16,
+"minimum": 2,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.repeat",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"count": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"interval": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.restore_timing",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"freeze": {
+"type": "boolean"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.rotate",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"amount": {
+"maximum": 49152,
+"minimum": -49152,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.scale",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"length_factor": {
+"type": "number"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"time_factor": {
+"type": "number"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.select",
+"group": "note",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"notes": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [
+"clip",
+"notes"
+],
+"type": "object"
+}
+},
+{
+"id": "note.select_where",
+"group": "note",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"additive": {
+"type": "boolean"
+},
+"clip": {
+"type": "string"
+},
+"filter": {
+"type": "object"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.slice",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"at": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"notes": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"at"
+],
+"type": "object"
+}
+},
+{
+"id": "note.slide_clear",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.step_fill",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"contour": {
+"enum": [
+"walk",
+"rise",
+"fall",
+"arch",
+"valley"
+],
+"type": "string"
+},
+"density": {
+"maximum": 100,
+"minimum": 1,
+"type": "integer"
+},
+"high": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"kind": {
+"enum": [
+"shape",
+"random"
+],
+"type": "string"
+},
+"low": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+},
+"scale": {
+"type": "string"
+},
+"seed": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"spread": {
+"maximum": 12,
+"minimum": 0,
+"type": "integer"
+},
+"step_ticks": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.step_get_state",
+"group": "note",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+},
+"scale": {
+"type": "string"
+},
+"step_ticks": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.step_input",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"key": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"keys": {
+"items": {
+"maximum": 127,
+"minimum": 0,
+"type": "integer"
+},
+"type": "array"
+},
+"length": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"position": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"select": {
+"type": "boolean"
+},
+"step": {
+"maximum": 1919808,
+"minimum": 1,
+"type": "integer"
+},
+"velocity": {
+"maximum": 200,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.step_set",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"edits": {
+"type": "array"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+},
+"scale": {
+"type": "string"
+},
+"scale_mode": {
+"enum": [
+"snap",
+"strict",
+"off"
+],
+"type": "string"
+},
+"step_ticks": {
+"maximum": 3072,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"edits"
+],
+"type": "object"
+}
+},
+{
+"id": "note.transform_where",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"action": {
+"enum": [
+"remove",
+"transpose",
+"velocity_set",
+"velocity_offset",
+"mute",
+"unmute"
+],
+"type": "string"
+},
+"amount": {
+"type": "integer"
+},
+"clip": {
+"type": "string"
+},
+"filter": {
+"type": "object"
+}
+},
+"required": [
+"clip",
+"action"
+],
+"type": "object"
+}
+},
+{
+"id": "note.transpose",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"semitones": {
+"maximum": 127,
+"minimum": -127,
+"type": "integer"
+}
+},
+"required": [
+"clip",
+"semitones"
+],
+"type": "object"
+}
+},
+{
+"id": "note.transpose_in_key",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"steps": {
+"maximum": 24,
+"minimum": -24,
+"type": "integer"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.ungroup",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "note.velocity_offset",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"delta": {
+"maximum": 200,
+"minimum": -200,
+"type": "integer"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip",
+"delta"
+],
+"type": "object"
+}
+},
+{
+"id": "note.velocity_scale",
+"group": "note",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"factor": {
+"type": "number"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip",
+"factor"
+],
+"type": "object"
+}
+},
+{
+"id": "scale.detect",
+"group": "scale",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "scale.get_state",
+"group": "scale",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+},
+"scale": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "scale.list",
+"group": "scale",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"include_chords": {
+"type": "boolean"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "scale.root_set",
+"group": "scale",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+}
+},
+"required": [
+"root"
+],
+"type": "object"
+}
+},
+{
+"id": "scale.set",
+"group": "scale",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scale": {
+"type": "string"
+}
+},
+"required": [
+"scale"
+],
+"type": "object"
+}
+},
+{
+"id": "scale.snap_notes",
+"group": "scale",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+},
+"scale": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+}
+},
+{
+"id": "session.arrangement_record_arm",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"armed": {
+"type": "boolean"
+}
+},
+"required": [
+"armed"
+],
+"type": "object"
+}
+},
+{
+"id": "session.arrangement_record_land",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.back_to_arrangement",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.capture_scene",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.capture_to_slot",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bars": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"instrument": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.clear_slot",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.follow_get_state",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.get_state",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.launch_scene",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"trigger",
+"gate",
+"toggle",
+"repeat"
+],
+"type": "string"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.launch_slot",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"mode": {
+"enum": [
+"trigger",
+"gate",
+"toggle",
+"repeat"
+],
+"type": "string"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.pattern_list",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.record_slot",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bars": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"cancel": {
+"type": "boolean"
+},
+"clock_sync": {
+"type": "boolean"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"steps": {
+"maximum": 1024,
+"minimum": 1,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.set_follow_actions",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"enabled": {
+"type": "boolean"
+}
+},
+"required": [
+"enabled"
+],
+"type": "object"
+}
+},
+{
+"id": "session.set_grid",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scenes": {
+"maximum": 512,
+"minimum": 0,
+"type": "integer"
+},
+"tracks": {
+"maximum": 256,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"tracks",
+"scenes"
+],
+"type": "object"
+}
+},
+{
+"id": "session.set_quantisation",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"quantisation": {
+"enum": [
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+}
+},
+"required": [
+"quantisation"
+],
+"type": "object"
+}
+},
+{
+"id": "session.set_scene",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"color": {
+"type": "string"
+},
+"follow_actions": {
+"type": "array"
+},
+"name": {
+"type": "string"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"tempo": {
+"type": "number"
+},
+"tempo_override": {
+"type": "boolean"
+},
+"timesig_denominator": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"timesig_numerator": {
+"maximum": 64,
+"minimum": 1,
+"type": "integer"
+},
+"timesig_override": {
+"type": "boolean"
+}
+},
+"required": [
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.set_slot",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"detune": {
+"maximum": 1200,
+"minimum": -1200,
+"type": "integer"
+},
+"follow_actions": {
+"type": "array"
+},
+"gain_db": {
+"type": "number"
+},
+"legato": {
+"type": "boolean"
+},
+"loop_length": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"loop_start": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"mode": {
+"enum": [
+"trigger",
+"gate",
+"toggle",
+"repeat"
+],
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"pattern": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"quantisation": {
+"enum": [
+"global",
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+},
+"ram": {
+"type": "boolean"
+},
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"source": {
+"type": "string"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+},
+"transpose": {
+"maximum": 128,
+"minimum": -128,
+"type": "integer"
+},
+"type": {
+"enum": [
+"empty",
+"midi",
+"audio"
+],
+"type": "string"
+},
+"warp": {
+"type": "boolean"
+},
+"warp_bpm": {
+"type": "number"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "session.setlist",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"items": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.setlist_go",
+"group": "session",
+"mutating": true,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"to": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.stop_all",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "session.stop_slot",
+"group": "session",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scene": {
+"maximum": 511,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"maximum": 255,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"track",
+"scene"
+],
+"type": "object"
+}
+},
+{
+"id": "tuner.get_state",
+"group": "tuner",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+}
+},
+{
+"id": "tuner.set",
+"group": "tuner",
+"mutating": false,
+"requires": [],
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"reference_hz": {
+"type": "number"
+},
+"source": {
+"enum": [
+"off",
+"input",
+"master"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+}
+]
+}

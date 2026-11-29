@@ -273,6 +273,15 @@ pub trait Engine {
     fn plugin_ask(&mut self, _ask: crate::plugins::Ask) -> Result<String, String> {
         Err("Plug-ins are the engine's: the demo's simulation has none (start with --engine-bin)".into())
     }
+    /// Engine views beyond the store (W4: note properties, steps, harmony, tuning, the launcher);
+    /// `None`: no engine (the demo).
+    fn tools(&self) -> Option<&crate::tools::ToolsView> {
+        None
+    }
+    /// Ask for views, an edit or a command (`tools.rs`). `Err` says why nothing was sent.
+    fn tool(&mut self, _ask: crate::tools::ToolAsk) -> Result<String, String> {
+        Err(crate::tools::NO_TOOLS.into())
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

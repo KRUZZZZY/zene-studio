@@ -23,6 +23,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Mixer => Command::ShowMixer,
             DockTab::PianoRoll => Command::ShowPianoRoll,
             DockTab::Record => Command::ShowRecord,
+            DockTab::W4(p) => Command::Tools(crate::tools_ui::TCmd::Show(p)),
         })
     };
     let side = match s.dock_tab {
@@ -32,12 +33,16 @@ pub fn view(s: &App, t: &Theme) -> El {
             None => label("No clip open", T_SMALL, t.text_faint),
         },
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
+        DockTab::W4(p) => label(crate::tools_ui::side_text(s, p), T_SMALL, t.text_dim).key("w4-side"),
     };
     // The tabs are one Tab stop (the open one); Left and Right move between them and open them.
     let list = row().key("dock-tabs").role("tablist").label("Dock").focus_group().center_y().h(TABS_H)
         .child(tab("Mixer", &icons::SLIDERS_VERTICAL, DockTab::Mixer, "tab-mixer"))
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
-        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"));
+        .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"))
+        .child(tab("Launcher", &icons::GRID_2X2, DockTab::W4(crate::tools_ui::Panel::Launcher), "tab-launcher"))
+        .child(tab("Steps", &icons::DRUM, DockTab::W4(crate::tools_ui::Panel::Steps), "tab-steps"))
+        .child(tab("Harmony", &icons::GUITAR, DockTab::W4(crate::tools_ui::Panel::Harmony), "tab-harmony"));
     let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
         .child(list)
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
@@ -46,6 +51,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Mixer => crate::mixer::view(s, t),
         DockTab::PianoRoll => col().key("piano-roll").role("region").label("Piano roll").grow(1.0).min_h(0.0).w_full().child(crate::roll::view(s, t)),
         DockTab::Record => crate::record_ui::view(s, t),
+        DockTab::W4(p) => crate::tools_ui::panel_view(s, t, p),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }

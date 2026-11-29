@@ -108,6 +108,12 @@ pub enum Change {
     /// `changes` report already states; empty means unknown (a full resync follows).
     Undo { hints: Vec<Change> },
     Redo { hints: Vec<Change> },
+    /// Any other engine command a front end sends as an undoable edit (wave 1, W4: note transforms,
+    /// harmony, the clip launcher's cells): no optimistic picture (the engine computes the result);
+    /// at its reply its `scopes` are reread (a transform's clip notes), nothing else is assumed.
+    /// Commands whose state the store does not hold (the session grid, the scale context) have no
+    /// scopes: their front end rereads its own views.
+    Command { cmd: &'static str, args: Value, scopes: Vec<Scope> },
 }
 
 /// What a front end's own absolute-set command looks like when the engine echoes it as an event.
@@ -202,6 +208,7 @@ impl Change {
             ParamSet { target, plugin, index, value } => ("plugin.param_set", json!({"target": target, "plugin": plugin, "index": index, "value": value})),
             Undo { .. } => ("control.undo", json!({})),
             Redo { .. } => ("control.redo", json!({})),
+            Command { cmd, args, .. } => (cmd, args.clone()),
         }
     }
 
@@ -240,6 +247,7 @@ impl Change {
             NoteAdd { clip, .. } | NoteEdit { clip, .. } | NoteRemove { clip, .. } => vec![Scope::Notes(clip.clone())],
             // What an undo or redo touched beyond its report is decided at its reply (`after_journal`).
             Undo { .. } | Redo { .. } => Vec::new(),
+            Command { scopes, .. } => scopes.clone(),
         }
     }
 
@@ -510,7 +518,7 @@ impl Change {
                 let device = if plugin == "inst" { p.instruments.get_mut(target) } else { p.chains.get_mut(target).and_then(|c| c.iter_mut().find(|d| &d.id == plugin)) };
                 if let Some(x) = device.and_then(|d| d.params.iter_mut().find(|x| x.index == *index)) { x.value = v; }
             }
-            Undo { .. } | Redo { .. } => {}
+            Undo { .. } | Redo { .. } | Command { .. } => {}
         }
     }
 

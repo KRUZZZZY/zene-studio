@@ -102,11 +102,16 @@ pub enum Effect {
 /// their events change nothing shown from the store. Streams of them (a knob turned in another
 /// client) must not cause rereads.
 const IGNORED_GROUPS: &[&str] = &[
-    "app", "automation", "browser", "chord", "clock", "collab", "controller", "crash", "device", "dsp", "export", "feedback", "groove",
+    // `session`: the clip launcher's grid is not in the store; its front end rereads it (W4).
+    "session", "app", "automation", "browser", "chord", "clock", "collab", "controller", "crash", "device", "dsp", "export", "feedback", "groove",
     "key_names", "link", "livecode", "location", "marker", "meter", "midi", "modulator", "mts", "oop", "osc", "patcher", "pdc",
     "port", "rack", "remote", "render", "safestart", "scale", "script", "section", "selection", "settings", "shortcuts",
     "surface", "task", "telemetry", "theme", "tuner", "video", "view", "wasm", "window", "workflow",
 ];
+
+/// Commands of groups the store otherwise ignores that rewrite one clip's notes (`clip` argument):
+/// another client's groove quantise or chord write must reach the notes shown (W4).
+const NOTE_WRITERS: &[&str] = &["groove.apply", "groove.quantize", "scale.snap_notes", "chord.track_write", "chord.progression_generate"];
 
 /// Commands that replace or rewrite the project as a whole.
 const FULL_COMMANDS: &[&str] = &[
@@ -137,6 +142,9 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         return Effect::Full(cmd.to_string());
     }
     let group = cmd.split('.').next().unwrap_or("");
+    if let Some(c) = str_arg(args, "clip").filter(|_| NOTE_WRITERS.contains(&cmd)) {
+        return Effect::Dirty(vec![Scope::Notes(c.to_string())]);
+    }
     if IGNORED_GROUPS.contains(&group) {
         return Effect::Ignore;
     }

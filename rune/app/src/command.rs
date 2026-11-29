@@ -180,6 +180,8 @@ pub enum Command {
     Export(crate::export::ExportCmd),
     /// Plug-in editors and parameters (Q050-515).
     Plugin(crate::plugins::PluginCmd),
+    /// Note tools, step grid, harmony, tuning and the clip launcher (W4, `tools_ui.rs`).
+    Tools(crate::tools_ui::TCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -350,6 +352,26 @@ pub static ACTIONS: &[Action] = &[
     act("track.toggle_solo", "Solo Track", M::Transport, key('s'), "Solo or unsolo the selected track", C::ToggleSolo),
     div(act("mixer.add_channel", "Add Mixer Channel", M::Transport, None, "Add an empty mixer channel (a bus to route tracks into). One undo step", C::AddChannel)),
     act("mixer.clear_clips", "Clear Clip Lights", M::Transport, None, "Clear every channel's clip light and held peak. Meter state, not an edit: nothing to undo", C::ClearClips),
+    // W4: the dock's launcher, step grid and harmony tabs; the lane under the notes; the launcher menu.
+    div(act("view.launcher", "Clip Launcher", M::View, ctrl_shift('l'), "Show the clip launcher in the dock: the engine's Session View grid of cells and scenes", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Launcher)))),
+    act("view.steps", "Step Grid", M::View, ctrl_shift('t'), "Show the open MIDI clip as a step grid in the dock", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Steps))),
+    act("view.harmony", "Harmony and Tuning", M::View, ctrl_shift('h'), "Show the scale context, the chord track, the tuning table and the tuner in the dock", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
+    div(act("note.lane_velocity", "Lane: Velocity", M::Notes, None, "The lane under the notes shows and edits velocity", C::Tools(crate::tools_ui::TCmd::Lane(crate::tools_ui::Lane::Velocity)))),
+    act("note.lane_pan", "Lane: Pan", M::Notes, None, "The lane under the notes shows and edits each note's pan (-100..100)", C::Tools(crate::tools_ui::TCmd::Lane(crate::tools_ui::Lane::Pan))),
+    act("note.lane_probability", "Lane: Probability", M::Notes, None, "The lane under the notes shows and edits each note's chance of playing (0..1)", C::Tools(crate::tools_ui::TCmd::Lane(crate::tools_ui::Lane::Probability))),
+    act("note.lane_release", "Lane: Release Velocity", M::Notes, None, "The lane under the notes shows and edits each note's release velocity", C::Tools(crate::tools_ui::TCmd::Lane(crate::tools_ui::Lane::Release))),
+    act("note.transpose_key_up", "Transpose Up in Key", M::Notes, None, "Move the selected notes (else the clip) one degree up in the scale context", C::Tools(crate::tools_ui::TCmd::Key(1))),
+    act("note.transpose_key_down", "Transpose Down in Key", M::Notes, None, "Move the selected notes (else the clip) one degree down in the scale context", C::Tools(crate::tools_ui::TCmd::Key(-1))),
+    act("note.snap_scale", "Snap to Scale", M::Notes, None, "Move the notes outside the scale context to the nearest key in it", C::Tools(crate::tools_ui::TCmd::Run("scale.snap_notes"))),
+    act("note.groove_quantize", "Quantise with Strength and Swing", M::Notes, None, "Quantise with the settings of the Quantise tool in the inspector (grid, strength, swing)", C::Tools(crate::tools_ui::TCmd::Run("groove.quantize"))),
+    act("launcher.stop_all", "Stop All Cells", M::Launcher, None, "Stop every playing launcher cell (the engine's command, not an edit)", C::Tools(crate::tools_ui::TCmd::StopAll)),
+    act("launcher.back", "Back to Arrangement", M::Launcher, None, "End the session playback: every track plays its arrangement again", C::Tools(crate::tools_ui::TCmd::BackToArrangement)),
+    act("launcher.scene_1", "Launch Scene 1", M::Launcher, None, "Launch every cell of the first scene", C::Tools(crate::tools_ui::TCmd::LaunchScene(0))),
+    act("launcher.scene_2", "Launch Scene 2", M::Launcher, None, "Launch every cell of the second scene", C::Tools(crate::tools_ui::TCmd::LaunchScene(1))),
+    act("launcher.capture_scene", "Capture Scene", M::Launcher, None, "Make a new scene of the cells playing now (one undo step)", C::Tools(crate::tools_ui::TCmd::Run("session.capture_scene"))),
+    act("launcher.capture_cell", "Capture into Cell", M::Launcher, None, "Make what was just played the picked cell's pattern (one undo step)", C::Tools(crate::tools_ui::TCmd::Run("session.capture_to_slot"))),
+    act("launcher.land", "Land Recorded Launches", M::Launcher, None, "Turn the launches recorded by Arrangement Record into arrangement clips", C::Tools(crate::tools_ui::TCmd::Run("session.arrangement_record_land"))),
+    act("launcher.setlist_next", "Next Setlist Entry", M::Launcher, None, "Open the setlist's next project", C::Tools(crate::tools_ui::TCmd::Run("session.setlist_go"))),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
@@ -371,6 +393,7 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Help => "Help",
         M::Snap => "Edit > Grid",
         M::Notes => "Notes",
+        M::Launcher => "Launcher",
     }
 }
 
@@ -406,6 +429,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "file" => MenuId::File,
             "edit" => MenuId::Edit,
             "notes" => MenuId::Notes,
+            "launcher" => MenuId::Launcher,
             "view" => MenuId::View,
             "transport" => MenuId::Transport,
             "engine" => MenuId::Engine,
@@ -464,6 +488,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => None,
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
+        id if crate::tools_ui::parse(id, rest).is_some() => C::Tools(crate::tools_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
@@ -941,6 +966,7 @@ impl App {
             C::EngineRestart => self.engine.restart(),
             C::Export(c) => self.run_export(c),
             C::Plugin(c) => self.run_plugin(c),
+            C::Tools(c) => self.run_tool(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

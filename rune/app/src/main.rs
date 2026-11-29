@@ -36,6 +36,16 @@ mod playhead;
 mod state;
 mod theme;
 mod timeline;
+// W4: engine views and edits beyond the store (note tools, steps, harmony, tuning, launcher).
+mod tools;
+mod tool_form;
+mod tool_table;
+mod tools_ui;
+mod launcher;
+mod steps;
+mod harmony;
+mod note_tools;
+mod roll_extras;
 mod ui;
 #[cfg(unix)]
 mod zene;
@@ -59,6 +69,8 @@ mod zene_record;
 mod zene_sync;
 #[cfg(unix)]
 mod zene_telemetry;
+#[cfg(unix)]
+mod zene_tools;
 #[cfg(unix)]
 mod zene_transport;
 #[cfg(unix)]
@@ -297,6 +309,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.engine.gesture(s.gesture.is_some());
     s.engine.advance(now, &s.project);
     let mut changed = s.follow_link();
+    changed |= s.follow_tools();
     // The engine library follows the search text as it is typed (one query a frame at most; an
     // answer to an older text is dropped when it comes).
     if s.lib_on() && s.search.text != s.lib_filter.text {
@@ -396,6 +409,7 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.recording().map_or(0, |r| r.version),
         s.engine.renderer_ref().map_or((0, 0), |r| (r.finished, r.settings_seen)),
         plugins.0,
+        s.engine.tools().map_or(0, |v| v.version),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
@@ -474,7 +488,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64)> = const { std::cell::Cell::new((0, (0, 0), 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

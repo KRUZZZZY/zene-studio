@@ -165,6 +165,8 @@ pub struct ZeneEngine {
     pub render: crate::export::Renderer,
     /// Plug-in editor windows and parameter streaming (Q050-515).
     pub editors: crate::zene_plugins::EditorLink,
+    /// Note properties and transforms, steps, harmony, tuning, the clip launcher (W4, `zene_tools`).
+    pub tools: crate::zene_tools::ToolsLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -238,6 +240,7 @@ impl ZeneEngine {
             record: Default::default(),
             render: Default::default(),
             editors: Default::default(),
+            tools: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -295,6 +298,7 @@ impl ZeneEngine {
             self.record.connected(self.session.ready_kind() != ReadyKind::Reconnected);
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
+            self.tools.connected();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -303,6 +307,7 @@ impl ZeneEngine {
         }
         for (id, err) in self.store.take_outcomes() {
             self.history.outcome(id, err.is_none());
+            self.tools.outcome(id, err.as_deref());
             self.library.on_outcome(id, err.as_deref());
             if err.is_some() {
                 self.journal.refused(id);
@@ -319,6 +324,10 @@ impl ZeneEngine {
             self.editors.on_event(ev);
         }
         self.record.on_events(&evs);
+        self.tools.on_events(&evs);
+        for (id, v) in self.store.take_command_replies() {
+            self.tools.command_reply(id, &v);
+        }
         for (id, r) in self.store.take_journal_results() {
             self.history.on_result(id, &r);
         }
@@ -384,6 +393,17 @@ impl ZeneEngine {
             self.pump_plugins(&conn);
         }
         self.messages.extend(self.editors.take_messages());
+        if !self.awaiting_load {
+            let before = self.tools.requests;
+            self.pump_tools(&conn);
+            self.own_requests += (self.tools.requests - before) as u32;
+        }
+        self.messages.extend(self.tools.take_messages());
+        for id in self.tools.take_noops() {
+            // Not journalled by the engine: not a step for Undo to unwind (`zene_tools`).
+            self.history.outcome(id, false);
+            self.journal.refused(id);
+        }
         self.pump_record(&conn);
         self.publish(ui, deferred);
         self.build_mixer();
@@ -510,6 +530,9 @@ impl ZeneEngine {
         if self.render.on_completion(&c) {
             return;
         }
+        if self.tools.on_completion(&c) {
+            return;
+        }
         if self.editors.on_completion(&c, self.session.connection()) {
             return;
         }
@@ -602,7 +625,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading() || self.tools.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1115,6 +1138,14 @@ impl Engine for ZeneEngine {
 
     fn plugin_ask(&mut self, ask: crate::plugins::Ask) -> Result<String, String> {
         self.plugin_ask_impl(ask)
+    }
+
+    fn tools(&self) -> Option<&crate::tools::ToolsView> {
+        Some(&self.tools.view)
+    }
+
+    fn tool(&mut self, ask: crate::tools::ToolAsk) -> Result<String, String> {
+        self.tool_impl(ask)
     }
 
     fn restart(&mut self) {
