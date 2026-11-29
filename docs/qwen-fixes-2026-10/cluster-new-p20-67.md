@@ -80,8 +80,8 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p20-67.r1/logs`
 | frame-count read of the three output directories (`python3`) `> …/logs/measure-3-cli-frames.log 2>&1` | 0 |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-1.log 2>&1` | 0 |
 | `git checkout -- tests/src/core/StemExportTest.cpp` (revert the measurement case) | 0 |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-2.log 2>&1` (after the report commit) | 0 |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-67 > …/logs/submit-check-1.log 2>&1` | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > …/logs/feature-check-4.log 2>&1` (at the final commit; `feature-check-2.log` and `-3.log` are the same run before the last two doc-only commits) | 0 |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-67 > …/logs/submit-check-3.log 2>&1` (RESULT: PASS - submit) | 0 |
 
 There is no `fix.patch` red/green pair: no product file changed, so there is nothing to reverse
 (`git diff -- src/ include/` is empty).
