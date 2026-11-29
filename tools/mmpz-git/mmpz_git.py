@@ -1372,8 +1372,8 @@ def _render_env():
 def _run_render(cmd, log):
     # $MMPZ_GIT_RENDERER_ARGS: extra renderer arguments - the `-c <config>` a Zene instance passes when it starts
     # this tool, so the renderer it starts inherits that instance's config (src/core/SelfProcess.h).
-    cmd = list(cmd) + shlex.split(os.environ.get("MMPZ_GIT_RENDERER_ARGS", ""))
-    r = subprocess.run(cmd, capture_output=True, text=True, env=_render_env())
+    r = subprocess.run(list(cmd) + shlex.split(os.environ.get("MMPZ_GIT_RENDERER_ARGS", "")), capture_output=True,
+                       text=True, env=_render_env())
     if log:
         with open(log, "w") as fh:
             fh.write("$ %s\n--- stdout ---\n%s\n--- stderr ---\n%s\n"
