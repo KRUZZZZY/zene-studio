@@ -98,7 +98,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/2772.r1/logs/`. All builds/te
 | Family run | `HOME=<log dir>/scratch-home ctest -R '^(ControllerSurfaceTest\|ControlRegistryTest\|ControlRegistryNestingTest\|ControlSurfaceReferenceTest\|ControlSuccessPathsTest\|ReversibilityContractTest\|ReversibilityUndoTest\|UndoHonestyTest\|ScriptMemoryBudgetTest\|ControlResultSchemaTest)$' --output-on-failure` | 8 | `test-9-family.log`: 9 of 10 pass; see below |
 | GUI path build | `cmake --build build --target ControllerTemplateMenuTest -j4` | 0 | `build-9-guitest.log` |
 | GUI path run | `HOME=<log dir>/scratch-home ctest -R '^ControllerTemplateMenuTest$' --output-on-failure` | 0 | `test-10-guitest.log`: 1/1 Passed |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log`: eight rows PASS, `RESULT: PASS` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` (before the commit, 3 changed files) and `gates-2-final.log` (on the committed tree, 4 changed files): eight rows PASS, `RESULT: PASS` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 2772` | 0 | `submit-check-1.log`, `submit-check-2-final.log`: five PASS rows, `RESULT: PASS - submit` |
 
 Why the writable `HOME` in round 2: `TemplatesSaveListReadAndApply` writes a real template under
 `ConfigManager::userPresetsDir()`, i.e. `~/Documents/Zene Studio/...`, and `~/Documents` is read-only on this box (the
