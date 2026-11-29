@@ -67,3 +67,16 @@ wrong is that the surface around it did not tell the truth, and that is what cha
 
 **Tests:** `first-save-undo-truth`, `save-undo-modified`, `redo-after-track-add`, `save-extension`
 (each red on `257fc420d1`, green after).
+
+## 3. Arming never overwrites an existing take file silently (Q050-514 gap 1)
+
+**Was:** `track.set_arm {file:<existing>}` truncated the file to a fresh WAV header (a 1,004-byte file
+became 44 bytes) without a word.
+
+**Now:** a `file` that already exists is refused (`kind: refused`, the message names the file) and the
+file is not touched; the new argument `overwrite: true` replaces it. Without `file` the engine names a new
+take file, as before. `record.arm_track` (arming a route by number) is unchanged: several existing tests
+arm it onto a prepared file, and it is not a route the Rune UI uses; it is listed in
+`docs/KNOWN-LIMITATIONS.md` terms here as the same open item.
+
+**Test:** `arm-keeps-file` (red on `00be65c523`'s parent binary, green after).

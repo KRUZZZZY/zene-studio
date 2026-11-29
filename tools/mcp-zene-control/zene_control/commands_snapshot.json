@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T05:09:13Z",
+  "captured_at": "2026-11-29T08:32:26Z",
   "commands": [
     {
       "args_schema": {
@@ -36668,6 +36668,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "overwrite": {
+            "type": "boolean"
+          },
           "track": {
             "type": "string"
           }
@@ -36678,7 +36681,7 @@
         ],
         "type": "object"
       },
-      "description": "Arm or disarm a song track for recording. Arming starts a capture on the record route the track's position in the song maps to: the interleaved input channel named by 'input_channel' (default: the route's own index) is written to a 24-bit WAV and the take is journalled beside it, so a crash mid-take is recoverable (record.recovery_get_state). 'file' must be absolute and defaults to zene-take-trk<N>.wav beside this instance's recovery file. The frames a route records come from the engine's input path, so a route armed while nothing is staged records silence: record.input_get_state reports whether a capture device is open and how many frames are staged ('capture_capable', 'capture_open', 'capture_reason', 'input_frames_staged'). Arming writes a take file that stays on disk when the capture stops, so it has no complete inverse and control.undo refuses this command; stop the capture with this command again, armed: false, or with record.disarm_track. Disarming records no inverse either, because re-arming starts a NEW take.",
+      "description": "Arm or disarm a song track for recording. Arming starts a capture on the record route the track's position in the song maps to: the interleaved input channel named by 'input_channel' (default: the route's own index) is written to a 24-bit WAV and the take is journalled beside it, so a crash mid-take is recoverable (record.recovery_get_state). 'file' must be absolute and defaults to zene-take-trk<N>.wav (a 'file' that already exists is refused unless 'overwrite' is true) beside this instance's recovery file. The frames a route records come from the engine's input path, so a route armed while nothing is staged records silence: record.input_get_state reports whether a capture device is open and how many frames are staged ('capture_capable', 'capture_open', 'capture_reason', 'input_frames_staged'). Arming writes a take file that stays on disk when the capture stops, so it has no complete inverse and control.undo refuses this command; stop the capture with this command again, armed: false, or with record.disarm_track. Disarming records no inverse either, because re-arming starts a NEW take.",
       "group": "track",
       "id": "track.set_arm",
       "mutating": true,
@@ -43017,13 +43020,13 @@
   "count": 948,
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 37253616,
-    "binary_sha256": "b3cdaff073f58cd1aa54f86dcd0975ef484445ed6c738b8e2318494d5e13f317",
+    "binary_bytes": 37262216,
+    "binary_sha256": "a1a5e1c412b91b56dde5153200f7a08c74ecda783bfecca1beb77b36b6fc2e68",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-wls5viyb/zene.sock",
-    "version": "0.4.0-alpha.8824+d8c929c"
+    "source_socket": "/tmp/zctl-run-7bwnmhcg/zene.sock",
+    "version": "0.4.0-alpha.8825+257fc42"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

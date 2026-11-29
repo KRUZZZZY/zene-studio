@@ -228,7 +228,7 @@ CHECKS = [
     ("save-undo-modified", check_save_undo_modified),
     ("redo-after-track-add", check_redo_after_track_add),
     ("save-extension", check_save_extension),
-    # P3-PENDING ("arm-keeps-file", check_arm_keeps_file),
+    ("arm-keeps-file", check_arm_keeps_file),
 ]
 
 

@@ -23,8 +23,10 @@
  */
 
 #include <algorithm>
+#include <optional>
 
 #include <QDir>
+
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -247,6 +249,24 @@ ControlResult disarmTrackArm(TrackRecorder& target, const QString& trackId, int 
 	return ControlResult::success(result);
 }
 
+//! Why a caller-named take @a file cannot be armed onto, or nullopt. Relative is refused; so is a file that already
+//! exists unless the caller says `overwrite` (Q050-514: arming truncated it to a fresh WAV header without a word -
+//! a 1,004-byte file became 44 bytes).
+std::optional<ControlResult> takeFileRefusal(const QString& file, const QJsonObject& args)
+{
+	if (file.isEmpty()) { return std::nullopt; }
+	if (!QFileInfo(file).isAbsolute())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'file' must be absolute: a relative path names a different file in "
+				"the next process, and so does the take journal beside it"));
+	}
+	if (!QFileInfo::exists(file) || args.value(QStringLiteral("overwrite")).toBool()) { return std::nullopt; }
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("'file' %1 already exists: arming would overwrite it with the new take. Pass "
+			"overwrite: true to replace it, or name a new file (or none: the engine then names one)").arg(file));
+}
+
 //! `armed: true`: validate the take path and the input channel, then start a
 //! real capture. No inverse is recorded: the take file the capture writes stays
 //! on disk once the capture stops, so the contract row is irreversible and
@@ -264,12 +284,7 @@ ControlResult armTrackArm(MultiTrackRecorder& recorder, Track* track, const QStr
 	}
 
 	const QString file = args.value(QStringLiteral("file")).toString();
-	if (!file.isEmpty() && !QFileInfo(file).isAbsolute())
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("'file' must be absolute: a relative path names a different file in "
-				"the next process, and so does the take journal beside it"));
-	}
+	if (std::optional<ControlResult> refused = takeFileRefusal(file, args)) { return *refused; }
 	QString takePath;
 	if (file.isEmpty())
 	{
@@ -362,6 +377,7 @@ void registerTrackSetArm(ControlRegistry& registry)
 		"input channel named by 'input_channel' (default: the route's own index) is written to a "
 		"24-bit WAV and the take is journalled beside it, so a crash mid-take is recoverable "
 		"(record.recovery_get_state). 'file' must be absolute and defaults to zene-take-trk<N>.wav "
+		"(a 'file' that already exists is refused unless 'overwrite' is true) "
 		"beside this instance's recovery file. The frames a route records come from the engine's "
 		"input path, so a route armed while nothing is staged records silence: "
 		"record.input_get_state reports whether a capture device is open and how many frames are "
@@ -374,6 +390,8 @@ void registerTrackSetArm(ControlRegistry& registry)
 		{QStringLiteral("track"), control::stringProperty()},
 		{QStringLiteral("armed"), control::booleanProperty()},
 		{QStringLiteral("file"), control::stringProperty()},
+		// Q050-514: replace an existing 'file' (refused without it).
+		{QStringLiteral("overwrite"), control::booleanProperty()},
 		{QStringLiteral("input_channel"),
 			control::integerProperty(0, AudioInputPath::MaxChannels - 1)},
 	}, {QStringLiteral("track"), QStringLiteral("armed")});
