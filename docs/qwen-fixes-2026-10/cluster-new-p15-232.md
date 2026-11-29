@@ -61,7 +61,26 @@ Registration: `tests/upstream-modifications.txt` has new lines for `plugins/Vest
 
 Delegation: Sonnet wrote the two regression tests and ran the RED build and test. Haiku ran the GREEN build, the family ctest, the 4b revert/re-apply builds and tests, and the gate. I diagnosed the bug, designed and wrote the fix, the registration and the rt-scope line, and reviewed every diff and log.
 
+## Round 2 re-verification
+
+Round 1 was sent back because its review session committed nothing (the fix was already committed in `da03cbc7bf`). The product code is unchanged since that commit. Round 2 re-ran the whole proof against it, logging to `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-232.r2/logs` (`L` below). The patch is the committed product change against the base, because `git diff --` is empty once the change is committed:
+
+| Step | Command | EXIT |
+|---|---|---|
+| patch | `git diff 3f0657056d HEAD -- plugins/Vestige/Vestige.cpp plugins/Vestige/Vestige.h > $L/fix.patch` | 0 (61 lines) |
+| 4b revert | `git apply -R $L/fix.patch` | 0 |
+| RED build | `cmake --build build --target VestigeMidiHandoffTest -j4 > $L/01-build-red.log 2>&1` | 0 |
+| RED test | `cd build/tests && ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > $L/02-test-red.log 2>&1` | 8: `FAIL!` for `aNoteQueuedWithoutAPluginIsDiscarded` and `closingThePluginDiscardsPendingMidi`, `Totals: 7 passed, 2 failed, 0 skipped` |
+| 4b re-apply | `git apply $L/fix.patch`, then `git status --short` | 0, empty status |
+| GREEN build | `cmake --build build --target zene vestige VestigeMidiHandoffTest -j4 > $L/03-build-green.log 2>&1` | 0 |
+| GREEN test | `ctest -R '^VestigeMidiHandoffTest$' --output-on-failure > $L/04-test-green.log 2>&1` | 0 (`100% tests passed out of 1`) |
+| Family | `ctest -R 'VestigeMidiHandoffTest\|RtSafetySweep\|RtSafetySelfTest' --output-on-failure > $L/05-test-family.log 2>&1` | 0 (`100% tests passed out of 3`) |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/06-feature-check.log 2>&1` | 0 (all 8 gates PASS, `RESULT: PASS`) |
+
+Delegation (round 2): Haiku ran the revert/red/re-apply/green builds and tests, the family ctest and the gates. I built the patch, checked each log line quoted above myself, and updated this report and the proof manifest. Sonnet and DeepSeek were not needed: no code or test changed this round.
+
 ## Self-check
+- **Round 2:** the same red (EXIT 8, both new tests `FAIL!`) and green (EXIT 0) results were reproduced in `r2/logs/02-test-red.log` and `r2/logs/04-test-green.log`; the gates passed again (`r2/logs/06-feature-check.log`, EXIT 0).
 - **Fails without the fix, passes with it:** with `plugins/Vestige/Vestige.cpp` and `Vestige.h` reverted (`git apply -R logs/fix.patch`, EXIT 0), `ctest -R '^VestigeMidiHandoffTest$'` gave EXIT 8. `logs/07-test-reverted.log` shows `FAIL!` for `aNoteQueuedWithoutAPluginIsDiscarded` and `closingThePluginDiscardsPendingMidi` and `Totals: 7 passed, 2 failed, 0 skipped`. With the fix re-applied (`git apply logs/fix.patch`, EXIT 0), the same ctest gave EXIT 0 (`logs/09-test-reapplied.log`: `100% tests passed out of 1`).
 - **Deterministic:** the test uses no clocks, sleeps or threads. It calls `handleMidiEvent()` directly, runs one period by calling `processImpl()` with zero-frame `PlanarBufferView`s (`processOnePeriod()`), calls `closePlugin()` directly, and reads the queue back through the existing `drain()` helper. The overflow comes from pushing exactly `capacity() + 1` events (`overflowTheQueueOnChannel()`). The engine's audio device is stopped in `initTestCase()`, so nothing else drains the queue.
 - **At the cause and complete:** the cause is that nothing drained the queue while no plug-in owned it. I checked every path that changes `m_plugin`: `closePlugin()` (callers: the destructor `Vestige.cpp:188`, `reloadPlugin()` :269, and `loadFile()` :350/:367, which covers replacement and failed loads) and the assignment in `loadFile()`. Each now discards under `m_pluginMutex`. The audio-thread consumer `processImpl()` discards when `m_plugin` is null. The producer `handleMidiEvent()` is unchanged. Sibling hosts with the same queue (ZynAddSubFx `ZynAddSubFx.cpp:387`, Carla `CarlaMidiHandoff.h:80`) always have a plug-in or host when they drain, so they have no null-plug-in early return. The new audio-thread callee is declared in `tests/rt-safety-scope.txt`, and `RtSafetySweep` passed (`logs/05-test-family.log`).
