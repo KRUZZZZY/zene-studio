@@ -392,6 +392,45 @@ private slots:
 		QCOMPARE(track.followOf(0), ChordFollowMode::Off);
 	}
 
+	/*! A follower whose mode is PRESENT but is not "off", "chord" or "scale" is
+	 *  SKIPPED, not read as the default: `<follow track="1" mode="scal"/>` used
+	 *  to leave the mode at Chord, so a misspelt mode silently made the track
+	 *  follow the chords instead of refusing it. An ABSENT mode is not
+	 *  malformed - it keeps the default, which is what a file written before
+	 *  the attribute carries (the same rule the optional event numbers follow). */
+	void unknownFollowerModesAreSkipped()
+	{
+		QDomDocument document;
+		QVERIFY(document.setContent(QStringLiteral(
+			"<chord-track><follow track=\"1\" mode=\"scal\"/></chord-track>")));
+		ChordTrack track;
+		QVERIFY(track.loadSettings(document.documentElement()));
+		QVERIFY2(track.followers().empty(),
+			"an unknown follower mode became the default and made the track follow");
+		QCOMPARE(track.followOf(1), ChordFollowMode::Off);
+
+		// The neighbours of an unknown mode are still read, and the skipped one
+		// neither counts as a follower nor overwrites a mode the same track
+		// already has.
+		QDomDocument mixed;
+		QVERIFY(mixed.setContent(QStringLiteral(
+			"<chord-track><follow track=\"3\" mode=\"scale\"/><follow track=\"1\" mode=\"loud\"/>"
+			"<follow track=\"3\" mode=\"chord?\"/><follow track=\"5\" mode=\"chord\"/></chord-track>")));
+		QVERIFY(track.loadSettings(mixed.documentElement()));
+		QCOMPARE(track.followers().size(), 2);
+		QCOMPARE(track.followOf(3), ChordFollowMode::Scale);
+		QCOMPARE(track.followOf(5), ChordFollowMode::Chord);
+		QCOMPARE(track.followOf(1), ChordFollowMode::Off);
+
+		// An ABSENT mode is not a malformed one: it keeps the default.
+		QDomDocument absent;
+		QVERIFY(absent.setContent(QStringLiteral(
+			"<chord-track><follow track=\"9\"/></chord-track>")));
+		QVERIFY(track.loadSettings(absent.documentElement()));
+		QCOMPARE(track.followers().size(), 1);
+		QCOMPARE(track.followOf(9), ChordFollowMode::Chord);
+	}
+
 	//! 0.5.0 E23, chord follow: a follower's note moves to the nearest tone (down on a tie) of the chord - or
 	//! its scale - sounding where it starts; a track that does not follow, and a silent stretch, play as written.
 	void followedKeySnapsToTheSoundingChord()
