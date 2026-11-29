@@ -77,9 +77,22 @@ no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, 
 
 ## Self-check
 
-- Registration: no new product file; changed files are already listed (gate `fork-sources` PASS).
-- No new control command, no save-format change (`unavailableReason()` untouched, so saved projects behave as before).
+- Fails reverted, passes fixed: 4b above. Reverted product code: ctest EXIT=8, 2 FAIL! lines (test-red2.log); fix
+  reapplied: ctest EXIT=0 (test-green2.log). The red build succeeded (EXIT=0): the test uses only API present on the base.
+- Deterministic: failure injected with the fixture env switch `CLAP_TEST_INSTRUMENT_ACTIVATE_FAIL` (read in `activate()`),
+  `processImpl` called directly, `poll` called through `QMetaObject::invokeMethod(..., Qt::DirectConnection)`; no sleeps,
+  timers or threads.
+- Complete: callers of the prepare path are the constructor and `reprepare()`, both now go through `prepareForEngine()`;
+  the audio-thread request site is `processImpl`; the consumer is `poll()`. The sibling effect host and AU instrument
+  share the old pattern (see Other findings); the VST3 instrument already bounds retries. Those are different plug-in
+  types outside this finding and are left unchanged.
+- No collateral: `unavailableReason()`, saveSettings/loadSettings and the .mmp format are untouched, so saved projects
+  load and save as before (and `InstrumentTrack.cpp:1210,1427` do not turn a prepared-failed instrument into a
+  placeholder). Successful prepares behave exactly as before; `retryDue()` keeps the plug-in-requested restart path.
+- Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.
 - Audio thread: `processImpl` gained one relaxed atomic load and removed a store; no allocation, lock or logging.
+- Registration: no new product file; changed files are already registered (gate `fork-sources` PASS).
+- No new control command, no save-format change.
 
 ## Other findings (not fixed here)
 
