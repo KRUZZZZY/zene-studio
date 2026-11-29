@@ -114,6 +114,8 @@ No product file was changed by this job.
 | # | command | EXIT | log |
 |---|---|---|---|
 | 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p15-127` | 0 | `logs/gate-1.log`: all eight rows PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity` "no new item in your files", `file-length` "no new item in your files"), `RESULT: PASS`, `GATE_EXIT=0` |
+| 7 | the same `feature_check.py` command after this report was committed | 0 | `logs/gate-2.log`: `1 changed files`, the same eight rows PASS, `RESULT: PASS`, `GATE_EXIT=0` |
+| 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-127` | 0 | `logs/check-1.log`: `commits on the branch`, `working tree clean`, `report ...`, `tests added or changed - claim-only closure`, `gates (feature_check.py)` all PASS; `RESULT: PASS - submit`, `CHECK_EXIT=0` |
 
 ## Other findings
 
