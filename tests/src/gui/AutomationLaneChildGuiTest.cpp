@@ -46,7 +46,9 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QTimer>
 #include <QToolButton>
 
 #include "AutomationClip.h"
@@ -65,6 +67,7 @@
 #include "MainWindow.h"
 #include "PatternEditor.h"
 #include "PatternStore.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "Track.h"
@@ -146,6 +149,38 @@ QToolButton* foldButton(TrackView* ownerView)
 	return operations->findChild<QToolButton*>(QStringLiteral("btn-automation-lanes"));
 }
 
+//! Triggers "Remove this track" on @a ownerView's Actions menu, the way the user picks it. While the
+//! modal "remove anyway?" box is up, @a answer is clicked on it; *asked says whether the box appeared.
+void removeThroughMenu(TrackView* ownerView, QMessageBox::StandardButton answer, bool* asked)
+{
+	auto* operations = ownerView->findChild<TrackOperationsWidget*>();
+	QMenu* menu = nullptr;
+	for (QPushButton* candidate : operations->findChildren<QPushButton*>())
+	{
+		if (candidate->menu() != nullptr) { menu = candidate->menu(); }
+	}
+	emit menu->aboutToShow();  // the product builds the menu on aboutToShow
+	QAction* remove = actionNamed(menu, QStringLiteral("Remove this track"));
+	QVERIFY2(remove != nullptr, "the Actions menu offers no Remove this track");
+
+	QTimer answerTimer;  // fires from inside the modal box's own event loop: no wall-clock wait
+	answerTimer.setSingleShot(true);
+	QObject::connect(&answerTimer, &QTimer::timeout, [answer, asked] {
+		auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+		if (box == nullptr || box->button(answer) == nullptr) { return; }
+		*asked = true;
+		const QString shot = qEnvironmentVariable("ZENE_TEST_SHOT");  // optional: keep a picture of the box
+		if (!shot.isEmpty() && answer == QMessageBox::Cancel) { box->grab().save(shot); }
+		box->button(answer)->click();
+	});
+	answerTimer.start(0);
+	remove->trigger();
+	answerTimer.stop();
+	QCoreApplication::processEvents();  // the deletion is queued
+}
+
+bool trackExists(int id) { return Engine::getSong()->findTrackById(id) != nullptr; }
+
 } // namespace
 
 class AutomationLaneChildGuiTest : public QObject
@@ -173,6 +208,7 @@ private slots:
 
 	void init()
 	{
+		Engine::projectJournal()->setJournalling(true);  // a failed test must not leave the journal off
 		Engine::getSong()->clearProject();
 		m_track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
 		m_track->loadInstrument(QStringLiteral("tripleoscillator"));
@@ -489,6 +525,47 @@ private slots:
 		}
 		QVERIFY(loadedLaneView != nullptr);
 		QVERIFY2(!loadedLaneView->isVisible(), "a project saved folded loaded with its lane drawn");
+	}
+
+	//! gui-1129: removing the owner from its Actions menu takes the lane with it as ONE undo step, and a
+	//! single Ctrl+Z brings both back. (The ordinary confirmation is switched off, as "Don't ask again" does.)
+	void removingTheOwnerThroughTheMenuIsOneUndoStep()
+	{
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "0");
+		const int ownerId = m_track->id();
+		const int laneId = m_lane->id();
+		bool asked = false;
+		removeThroughMenu(m_ownerView, QMessageBox::Ok, &asked);
+		QVERIFY2(!asked, "a removal that recorded its undo asked a second question");
+		QVERIFY2(!trackExists(ownerId) && !trackExists(laneId), "the owner and its lane were not removed");
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCoreApplication::processEvents();
+		QVERIFY2(trackExists(ownerId) && trackExists(laneId), "one undo did not restore the owner and its lane");
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
+	}
+
+	//! gui-1129: when no inverse can be recorded (the journal is not recording), the removal does NOT go
+	//! ahead silently: the user is asked, Cancel keeps the owner and its lane, OK removes them.
+	void aRemovalThatCannotBeUndoneIsConfirmedAndCancelKeepsTheTracks()
+	{
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "0");
+		const int ownerId = m_track->id();
+		const int laneId = m_lane->id();
+		ProjectJournal* journal = Engine::projectJournal();
+		journal->setJournalling(false);
+
+		bool asked = false;
+		removeThroughMenu(m_ownerView, QMessageBox::Cancel, &asked);
+		QVERIFY2(asked, "removing with no recorded undo did not warn the user");
+		QVERIFY2(trackExists(ownerId) && trackExists(laneId), "Cancel still removed the owner or its lane");
+
+		asked = false;
+		removeThroughMenu(m_ownerView, QMessageBox::Ok, &asked);
+		journal->setJournalling(true);
+		QVERIFY2(asked, "the second attempt did not warn the user");
+		QVERIFY2(!trackExists(ownerId) && !trackExists(laneId), "OK did not remove the owner and its lane");
+		ConfigManager::inst()->setValue("ui", "trackdeletionwarning", "1");
 	}
 
 	//! new-p15-270: dropping an automatable model onto a lane in the Pattern Editor

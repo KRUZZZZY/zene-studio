@@ -295,6 +295,25 @@ bool TrackOperationsWidget::confirmRemoval()
 	return mb.exec() == QMessageBox::Ok;
 }
 
+/*! \brief Ask whether to remove a track although no undo step could be recorded for it.
+ *
+ *  Asked even when "Don't ask again" silenced the ordinary confirmation: that one
+ *  promises nothing about undo, this one reports that Ctrl+Z will not bring the
+ *  track (and its automation lanes) back. Cancel is the default. */
+bool TrackOperationsWidget::confirmUnrecoverableRemoval()
+{
+	QMessageBox mb;
+	mb.setText(tr("Undo could not be recorded for track \"%1\" and its automation lanes, "
+					"so Ctrl+Z will not bring them back. Remove them anyway?")
+					.arg(m_trackView->getTrack()->name()));
+	mb.setWindowTitle(tr("Confirm removal"));
+	mb.setIcon(QMessageBox::Warning);
+	mb.addButton(QMessageBox::Cancel);
+	mb.addButton(QMessageBox::Ok);
+	mb.setDefaultButton(QMessageBox::Cancel);
+	return mb.exec() == QMessageBox::Ok;
+}
+
 /*! \brief Clone this track
  *
  */
@@ -353,8 +372,13 @@ void TrackOperationsWidget::removeTrack()
 		// leave a row following a track that is gone.
 		Track* track = m_trackView->getTrack();
 		const std::vector<Track*> lanes = track->automationLaneChildren();
-		if (lanes.empty()) { control::journalTrackRemoval(track); }
-		else { control::journalTrackRemovalWithLanes(track); }
+		// The capture is fallible (an over-limit document, a journal that is not
+		// recording): when no inverse was recorded Ctrl+Z has nothing to restore, so
+		// the user is told and decides rather than losing the track silently.
+		const bool recorded = lanes.empty()
+			? control::journalTrackRemoval(track)
+			: control::journalTrackRemovalWithLanes(track);
+		if (!recorded && !confirmUnrecoverableRemoval()) { return; }
 
 		TrackContainerView* container = m_trackView->trackContainerView();
 		for (Track* lane : lanes)
