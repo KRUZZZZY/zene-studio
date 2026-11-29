@@ -72,6 +72,11 @@ pub enum Change {
     ClipRename { clip: String, name: String },
     ClipGain { clip: String, gain_db: f64 },
     ClipMute { clip: String, muted: bool },
+    /// `clip.set_record` (Q050-514): an audio clip armed to take the input on the next recording pass;
+    /// the take replaces the clip's audio when the transport stops. One journal step, whose undo takes
+    /// the recorded audio back out of the clip (and whose redo puts it back). Sent by the recording
+    /// link itself; here so a UI step can name it and its undo can reread the clip.
+    ClipRecord { clip: String, track: String, record: bool },
     NoteAdd { clip: String, notes: Vec<(u32, NoteData)> },
     NoteEdit { clip: String, edits: Vec<NoteEdit> },
     NoteRemove { clip: String, notes: Vec<String> },
@@ -159,6 +164,7 @@ impl Change {
             ClipRename { clip, name } => ("clip.rename", json!({"clip": clip, "name": name})),
             ClipGain { clip, gain_db } => ("clip.set_gain", json!({"clip": clip, "gain_db": gain_db})),
             ClipMute { clip, muted } => ("clip.set_mute", json!({"clip": clip, "muted": muted})),
+            ClipRecord { clip, record, .. } => ("clip.set_record", json!({"clip": clip, "record": record})),
             NoteAdd { clip, notes } if notes.len() == 1 => {
                 let mut a = note_json(&notes[0].1);
                 a["clip"] = json!(clip);
@@ -224,6 +230,8 @@ impl Change {
             ClipAdd { track, .. } | ClipMove { track, .. } | ClipResize { track, .. } | ClipTrim { track, .. } | ClipSplit { track, .. } | ClipDuplicate { track, .. } | ClipDelete { track, .. } => vec![Scope::Clips(track.clone())],
             // Answered with the applied value: the reply is all anyone needs; the overlay folds on it.
             ClipGain { .. } | ClipMute { .. } | ClipRename { .. } => Vec::new(),
+            // The take's audio is not in any list the store reads: the clip's track is reread.
+            ClipRecord { track, .. } => vec![Scope::Clips(track.clone())],
             NoteAdd { clip, .. } | NoteEdit { clip, .. } | NoteRemove { clip, .. } => vec![Scope::Notes(clip.clone())],
             // What an undo or redo touched beyond its report is decided at its reply (`after_journal`).
             Undo { .. } | Redo { .. } => Vec::new(),
@@ -414,6 +422,8 @@ impl Change {
             }
             ClipGain { clip, gain_db } => p.clip_states.entry(clip.clone()).or_default().gain_db = num("gain_db").unwrap_or(*gain_db),
             ClipMute { clip, muted } => p.clip_states.entry(clip.clone()).or_default().muted = reply.and_then(|r| r["muted"].as_bool()).unwrap_or(*muted),
+            // Nothing the store models changes until the take lands (when the transport stops).
+            ClipRecord { .. } => {}
             NoteAdd { clip, notes } => {
                 if p.clip(clip).is_none() {
                     return;
