@@ -106,6 +106,7 @@ Builds and tests were run with the worktree at
 | family build | `cmake --build build --target MidiProbabilityPersistenceTest SlideNotesTest MpeNoteStorageTest ClipSerialisationTest AutomationTrackTest NotePlaybackTest NoteEditingCommandsTest -j4` | 0 | `build-5-family.log` |
 | family run | `cd build/tests && ctest -R '^(NoteCurvesAcrossTest\|MidiProbabilityPersistenceTest\|SlideNotesTest\|MpeNoteStorageTest\|ClipSerialisationTest\|AutomationTrackTest\|NotePlaybackTest\|NoteEditingCommandsTest)$' --output-on-failure` | 0 | `test-7-family.log`: `100% tests passed out of 8` |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
+| pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-92` | 0 | `submit-1.log`: `RESULT: PASS - submit`; every ASK item is answered in the Self-check below |
 
 Gate table (from `gates-1.log`, `RESULT: PASS`, unpiped `EXIT=0`):
 
