@@ -41,6 +41,8 @@ All commands ran from the worktree or `build/tests` as noted. Logs are in `/home
 | Verbose run, group edits | `cd build/tests && ./LinkedClipGroupEditsTest -v1` (log `run-verbose-group.log`) | 0 (`Totals: 13 passed, 0 failed, 0 skipped`) |
 | Verbose run, content edits | `cd build/tests && ./LinkedClipEditsTest -v1` (same log) | 0 (`Totals: 11 passed, 0 failed, 0 skipped`) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (log `feature-check-1.log`) | 0 (8/8 rows PASS, `RESULT: PASS`) |
+| Gates after the report commit | the same command (log `feature-check-2.log`) | 0 (8/8 rows PASS, `RESULT: PASS`, 1 changed file) |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p12-107` (log `submit-1.log`) | 0 (`RESULT: PASS - submit`) |
 
 ## Self-check
 
