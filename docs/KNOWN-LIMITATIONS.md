@@ -1495,11 +1495,13 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
 - *(Updated 2026-09-30.)* **Help ▸ Crash Reports** arms and disarms the reporter (**Report Crashes**,
   `crash.enable` / `crash.disable` - disarming deletes nothing), names its state on a line re-read from
   `crash.list_reports` each time the submenu opens (armed or not; no report, one not yet offered, or one
-  already offered), opens the report directory (**Show Report Folder**), acknowledges a pending report
-  (**Stop Offering the Report**, the file stays) and deletes it after a confirmation (**Delete the
-  Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op on Windows).
-  There is still no way to SEND a report, by design: this build has no upload. The bullet below is the
-  pre-menu record.
+  already offered), opens the list itself (**Show Reports...**: every report the reporter holds with its
+  size and last-written time, or a line saying there is none, because a status line is not a list - added
+  2026-11-29, `CrashReportMenuTest`), opens the report directory (**Show Report Folder**), acknowledges a
+  pending report (**Stop Offering the Report**, the file stays) and deletes it after a confirmation
+  (**Delete the Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op
+  on Windows). There is still no way to SEND a report, by design: this build has no upload. The bullet
+  below is the pre-menu record.
 - **The crash reporter is drivable, and there is no way to see or send a report from the interface — added
   2026-09-14.** The reporter's state (whether it is installed, its report directory, every report it holds with
   its size and last-written time, whether one is still pending an offer, the `offered` sentinel, whether a
