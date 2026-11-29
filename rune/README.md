@@ -1555,6 +1555,103 @@ engine, Dummy device) of the saved fixtures are in the W8 evidence folder `snap/
 
 **Terra human-use review (W8): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
 
+## Devices and racks (wave 3, W9)
+
+The Devices panel's view chooser gained six views (Chain, Rack, Canvas, Drums, Synth, Clip FX; View menu and
+palette `view.device_chain`, `view.rack`, `view.chain_canvas`, `view.drum_rack`, `view.instrument_panel`,
+`view.clip_effects`; Clip > Clip Effects...; script line `desk.view NAME`), the Instrument view two columns, the
+Console view's hosting column the instrument, and the mixer strips a tooltip. Everything is the desk's one
+read/act link (`zene_desk`): values shown are the engine's answers to reads made only while their view is shown,
+acts are sent the frame they are made, a refusal is said in the engine's words, each act is the engine's undo
+step (measured below). `devices_w9.rs` holds the view table and what the views share.
+
+- **Chain** (`cards_ui.rs`, `card_more.rs`; Qt `shell/DevicePanel.cpp`, `EffectDeviceMenu.cpp`): the selected
+  track's or channel's devices as cards in signal order: On/Off, earlier/later, Insert Before / After and Add
+  (a picker over the engine's effect list, filtered by typing), parameters (the inspector), Fold, Random (a
+  quarter of the way), Blend A/B (half-way; the engine refuses without stored A and B), Remove, where the device
+  runs (`oop.get_state`), and **More**: Keep running, Generic editor, the latency delay compensation uses (typed
+  in frames, or the device's own), the editor zoom (`plugin.options`), a name of your own per parameter
+  (`plugin.param_rename`), a Convolution Reverb's impulse response from the chosen file
+  (`plugin.impulse_load`), a Recorder's take (`plugin.record` on/off, no undo step; `plugin.recorder_land`).
+  Find Parameter lists matches by name or alias (`plugin.param_search`). The rack's parallel chains show their
+  device count and Add.
+- **Rack** (`rack_ui.rs`, `xy_pad.rs`; Qt `RackMenu.cpp`, `XyPad.cpp`): routing (parallel or one chain), add /
+  remove / wrap a chain, the input split (modes from the schema; crossovers typed), Receive a channel here
+  (`chain.receive`), key/velocity zones (a drawn key map, the list, a stepped form: the engine refuses a range,
+  never the UI), macros with Bind / Unbind to a device parameter, and the **XY pad**: two macros on a drawn
+  square, by pointer (a drag streams `rack.macro_set_pair`, one engine undo step) and by keys (arrows 1 %, Shift
+  10 %, Page Up/Down, Home/End); both axes on one macro sends `rack.macro_set`.
+- **Canvas** (`patcher_ui.rs`; Qt `PatcherCanvas.cpp`): the chain as nodes and the cables of the engine's
+  effective wiring. A cable is drawn by dragging from an output port onto a device's input side, or C on a node
+  and Enter on another; a cable's handle and a node are selected by a press and acted on with the buttons above
+  (Disconnect, Use as output, Move left / right, Remove) or keys (Delete, O, Left/Right). Each cable edit is one
+  `patcher.set_wiring` with the whole wiring, sent only where the engine says the chain is editable: a chain
+  whose effects all have no audio-ports model (Neural Amp Modeler, RNNoise Denoiser). For any other chain the
+  engine's reason is shown and nothing is sent. A wiring is session state in the engine (no undo step, not saved).
+- **Drums** (`drum_ui.rs`; Qt `DrumRackPanel.cpp`): the selected drum rack's pads as a grid; a pad's name, trigger
+  key, sample and its own effects; Add pad; a new drum rack from a chosen file.
+- **Synth** (`synth_ui.rs`): the selected instrument track's instrument as grouped, named, drawn controls: knobs
+  (drag, Shift fine; arrows; Enter types a value, refused outside the range), switches, numbered choices for a
+  small selector, read-only values shown. Groups come from the engine's parameter names (`groups`). The first
+  column opens a file in the instrument (`plugin.open_file`) and chooses its hosting.
+- **Clip FX** (`clipfx_ui.rs`; Qt `ClipEffectsDialog.cpp`): the selected audio clip's own effects: add, order,
+  bypass, remove, parameters by steps.
+- **Instrument view** (`track_ui.rs`, `layer_ui.rs`, `instrument_ui.rs`): the track's own column for an
+  instrument or a sample track (name, mute, solo, the channel it feeds, and for an instrument the note delay,
+  Open in instrument, Save / Load preset); the layer rack's key and velocity zones; a layer's instrument opened
+  beside the rack (its parameters read by index: no read lists them).
+- **Hosting mode** (`devices_w9::hosting_row`, used by the Console view, the cards and the Synth view): the two
+  modes where the engine says the device can choose, Restart for a running client. Of this build's devices only
+  ZynAddSubFX can (an instrument: the Console column listed effects only before).
+- **Strip tooltip** (`devices_w9::strip_tip`; Qt `MixerLatencyText.h`): a strip's name and, from `pdc.report`, the
+  latency its effects add, a hardware insert's, the input alignment and on the master the mix's, in frames. The
+  report is read every second while the Mixer tab shows (a latency settles in the engine without an event).
+
+Shared-code changes made here: the store reads the instrument of an instrument track it has not read
+(`link/src/store/mod.rs`: a track added after the first `dsp.get_state` had none until an unrelated reread) and
+rereads the track list after `plugin.open_file` (the engine names the track after the file) and
+`plugin.recorder_land` (`events.rs`); `step_rules::NO_STEP` gained `patcher.set_wiring`, `plugin.record`,
+`oop.restart`; `pdc.report` is a periodic desk read; a strip's memo key includes its tooltip; the desk's typed
+fields gained `latency`, `scale`, `alias`, `trk-name`, `trk-delay`. No key chord was added (every view is a
+menu and palette action).
+
+Measured on the real engine (`real_devices_w9_tests.rs`, 2026-11-29, `0.4.0-alpha.8831`, Dummy device; evidence
+`$ZENE_ENGINE_EVIDENCE/real-devices-w9-*/evidence.json`): add chain, route, split, zone add / remove, wrap =
+one undo step each; an XY drag = many requests, one step; a knob drag = one step; `plugin.fold`, `randomise`,
+`plugin.options`, `plugin.param_rename`, `plugin.impulse_load`, `plugin.open_file`, `track.set_delay`,
+`track.preset_load`, `oop.set_mode` (changed) = one step; `patcher.set_wiring`, `plugin.record`, `oop.restart`,
+`oop.set_mode` to the mode it has = none; a phase-locked `vca.edit_move` moved both clips of an edit group and one
+Undo put both back; every built-in instrument of the engine's list but the two Carla ones (22) showed a panel
+with one control per published parameter and one knob stepped by a key (the groups per instrument are in
+`real-devices-w9-instruments/evidence.json`); the panels compared with a second connection's reads: equal.
+
+Engine gaps found (reproductions in `~/.cache/zene-tmp/rune-w9/`):
+`repro_instrument_window_gaps.py` (no command for a track's own volume, panning, pitch, pitch range, its
+envelopes / filter / LFOs, chord stacking, arpeggio, MIDI input, tuning);
+`repro_controller_rack.py` (no command for LMMS song controllers: the controller rack);
+`repro_parallel_chain_devices.py` (no read lists a parallel chain's devices);
+`repro_patcher_dropped_patch.py` (a chain whose authored wiring was dropped reports itself not editable, yet
+takes a whole new wiring);
+`repro_carla_crash.py` (`track.add` with `carlapatchbay` or `carlarack` ends the engine, SIGSEGV);
+`repro_hosting_mode.py` (after `oop.set_mode in-process` the state reads `client-exited`, not `in-process`).
+Without a script: the parameter metadata names no selector's choices and carries none of the instruments' drawn
+graphs; no read says whether a Recorder is recording (only the answer to `plugin.record`); `track.overview`
+names a track's instrument by display name while `dsp.get_state` uses the plug-in name.
+
+Not built: SlicerT's per-slice controls (`plugin.slice_get` / `_set`), MIDI parts (`plugin.midi_parts*`), the
+External MIDI device and MPE switches (`device.*`), amounts other than a quarter for Random and a half for Blend,
+typed values for a clip effect's parameters (steps only).
+
+Tests: fake engine `devices_w9_tests.rs` (13), pure tests in `xy_pad.rs`, `patcher_ui.rs`, `synth_ui.rs`,
+`devices_w9.rs` (1 each), the fake's own in `link/src/fake/patcher.rs` (2), the Devices fit test in
+`fit_tests.rs`; real engine `real_devices_w9_tests.rs` (8, on `real_w8_rig.rs`). The fake engine mirrors the
+measured answers and refusals in `link/src/fake/{racks,patcher,options,hosting,layers}.rs`.
+
+`MIN_TESTS` is 145 on this branch (139 at the base; the six Windows-visible tests added are the pure ones
+above and the fake's two).
+
+**Terra human-use review (W9): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
