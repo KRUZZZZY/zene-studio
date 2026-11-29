@@ -35,6 +35,8 @@ pub enum Page {
     Privacy,
     Updates,
     Help,
+    /// W12: each plug-in format's folders and the MIDI interface in use (`studio_ui2::folders`).
+    Folders,
 }
 
 pub const PAGES: &[(Page, &str, &str)] = &[
@@ -47,6 +49,7 @@ pub const PAGES: &[(Page, &str, &str)] = &[
     (Page::Privacy, "privacy", "Privacy and Diagnostics"),
     (Page::Updates, "updates", "Updates"),
     (Page::Help, "help", "Help and About"),
+    (Page::Folders, "folders", "Folders and MIDI"),
 ];
 
 impl Page {
@@ -282,7 +285,7 @@ pub fn dock_tabs() -> Vec<DockTab> {
     use crate::tools_ui::Panel;
     vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::W4(Panel::Launcher), DockTab::W4(Panel::Steps), DockTab::W4(Panel::Harmony),
         // Integration: W5's Project tab and W7's four.
-        DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture)]
+        DockTab::Project, DockTab::W4(Panel::Takes), DockTab::W4(Panel::Sample), DockTab::W4(Panel::Audio), DockTab::W4(Panel::Capture), DockTab::Studio]
 }
 
 fn density_name(d: Density) -> &'static str {

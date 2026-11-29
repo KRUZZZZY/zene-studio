@@ -26,6 +26,10 @@ pub const NO_STEP: &[&str] = &[
     "project.import", "project.collect_media", "project.media_cleanup", "project.set_undo_history", "script.run",
     // W6 (measured on 0.4.0-alpha.8823: the undo depth unchanged; crash and safe-start announce an edit)
     "crash.enable", "crash.disable", "crash.acknowledge_report", "crash.discard_report", "safestart.set_skip", "safestart.clear", "safestart.acknowledge", "midi.reconnect_arm", "app.update_check_run", "settings.export",
+    // W12 (measured on 0.4.0-alpha.8831: not mutating in the catalogue, and control.undo after them undoes
+    // the step before): listed so a run sent before the catalogue is read is never named a step.
+    "osc.start", "osc.stop", "collab.host", "collab.stop", "collab.join", "collab.leave", "collab.resync", "collab.set_role", "collab.invite",
+    "surface.mcu_connect", "surface.mcu_disconnect", "surface.mcu_bank", "session.bindings_connect", "session.bind_learn", "meter.speak", "theme.export",
 ];
 
 /// Whether `cmd` makes an engine undo step, given the catalogue's `mutating` flag for it.

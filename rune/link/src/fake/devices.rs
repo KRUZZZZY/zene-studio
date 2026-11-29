@@ -68,7 +68,7 @@ fn mods_json(p: &FProject) -> Value {
     let m = &p.desk.devices.mods;
     json!({"max_modulators": 16, "max_targets_per_modulator": 8, "modulator_count": m.len(), "driving": m.iter().map(|x| x.targets.len()).sum::<usize>(),
         "modulators": m.iter().map(|x| json!({"id": x.id, "name": x.name, "source": {"rate": x.rate, "shape": x.shape, "min_rate": 0.01, "max_rate": 20.0, "phase": 0, "active": true, "unipolar": false},
-            "target_count": x.targets.len(), "targets": x.targets.iter().enumerate().map(|(i, t)| json!({"index": i, "channel": t.0, "chain": 0, "effect": t.1, "parameter": t.2, "depth": t.3, "per_sample": false, "resolved": true})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+            "target_count": x.targets.len(), "targets": x.targets.iter().enumerate().map(|(i, t)| json!({"index": i, "channel": t.0, "chain": 0, "effect": t.1, "parameter": t.2, "depth": t.3, "per_sample": super::studio::per_sample(p, &x.id, i), "resolved": true})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
 }
 
 fn rack_json(p: &FProject, ch: &str) -> Value {

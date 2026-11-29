@@ -23,7 +23,9 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W6: the Preferences window's engine pages go through this one read/act link too.
     "settings", "audio", "app", "crash", "telemetry", "safestart", "feedback",
     // W8: the mixer console's view options, meters and plug-in hosting.
-    "window", "meter", "oop"];
+    "window", "meter", "oop",
+    // W12: the Studio tab's reads take their enumerations from the one catalogue through this link.
+    "livecode", "collab", "link", "clock", "surface", "osc", "theme", "session", "automation", "device", "mts"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).

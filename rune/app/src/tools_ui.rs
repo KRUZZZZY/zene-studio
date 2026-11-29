@@ -464,6 +464,8 @@ impl App {
             w.extend([ToolKey::ScaleList, ToolKey::Progressions]);
         }
         w.extend(self.ctl_wants());
+        // W12: launcher changes are spoken while the transport plays (`speech.rs`).
+        w.extend(crate::speech::tools_wants(self));
         w.sort();
         w.dedup();
         w

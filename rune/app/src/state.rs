@@ -51,6 +51,9 @@ pub enum DockTab {
     W4(crate::tools_ui::Panel),
     /// Files and projects (W5): start, versions, settings, media, interchange, reference, render, stems, scripts.
     Project,
+    /// W12 (wave 3): live code, collaboration, sync and MIDI clock, controllers and OSC, ramps and
+    /// tuning, the accessibility check (`studio_ui.rs`).
+    Studio,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,6 +309,8 @@ pub struct App {
     pub prefs: crate::prefs::Prefs,
     /// W7: the take lanes', sample editor's and Record extras' interface state.
     pub w7: crate::w7_ui::W7Ui,
+    /// W12: the Studio tab's view, typing, live-code editor, runs and announcement memory (`studio.rs`).
+    pub studio: crate::studio::StudioUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -425,6 +430,7 @@ impl App {
             proj: Default::default(),
             prefs: Default::default(),
             w7: Default::default(),
+            studio: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

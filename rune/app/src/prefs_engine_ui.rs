@@ -38,6 +38,7 @@ pub fn wants(s: &App) -> Option<Vec<(String, Value)>> {
         Page::Audio => plain(&["audio.device_list", "audio.io_list", "midi.device_list", "midi.reconnect_status", "feedback.get_state"]),
         Page::Privacy => plain(&["crash.list_reports", "telemetry.status", "safestart.get_state"]),
         Page::Updates => plain(&["app.update_check_get"]),
+        Page::Folders => plain(&["plugin.paths_get", "midi.device_list"]),
         Page::Help => {
             let mut w = plain(&["app.version", "app.whats_new", "app.tours"]);
             if let Some(q) = &s.prefs.asked {
@@ -77,6 +78,7 @@ pub fn page(s: &App, t: &Theme, p: Page) -> El {
         Page::Audio => audio(t, d),
         Page::Privacy => privacy(t, d),
         Page::Updates => updates(t, d),
+        Page::Folders => crate::studio_ui2::folders(s, t, d),
         _ => help(s, t, d),
     }
 }
