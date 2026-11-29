@@ -245,6 +245,8 @@ pub fn history_view(s: &App, t: &Theme) -> El {
         .child(edit("history-steps", "Undo steps kept", &s.surface_ui.limit_steps, |s| &mut s.surface_ui.limit_steps))
         .child(edit("history-merge", "Merge within (ms)", &s.surface_ui.limit_ms, |s| &mut s.surface_ui.limit_ms))
         .child(btn(t, "history-apply".into(), "Apply limits", cmd(SurfaceCmd::Limits)));
+    // W10: the memory limit and saving the history with the project (the Qt panel's Keep MB and Save rows).
+    left = crate::w10_ui::undo_extras(s, t, left);
     let txs = v.read(ReadKind::Transactions).and_then(|x| x["transactions"].as_array().cloned()).unwrap_or_default();
     let mut list = col().key("history-records").role("listbox").label("Recorded commands, newest first").gap(1.0);
     for (i, tx) in txs.iter().rev().enumerate() {

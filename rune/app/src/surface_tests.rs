@@ -489,7 +489,7 @@ mod unix {
             });
             r.settle();
             let tabs: Vec<String> = r.rt.elements().into_iter().filter(|e| e.role == "tab").filter_map(|e| e.key).collect();
-            assert_eq!(tabs.len(), 19, "{tabs:?}");
+            assert_eq!(tabs.len(), 22, "{tabs:?}");
             let hide = r.rt.presented("dock-hide").unwrap().0;
             r.rt.update(|_, tx| tx.focus("tab-mixer", true));
             r.frames(2);

@@ -24,6 +24,10 @@ pub const MAX_READS: usize = 8;
 /// Monitor reads asked again while shown: (command, period).
 pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from_millis(200)), ("plugin.scan_status", Duration::from_millis(500))];
 
+/// W10: the task indicator's `task.list` is read again on this period only while the last answer had a
+/// task running (the engine sends no task event; idle, nothing is polled).
+pub const TASK_POLL: Duration = Duration::from_millis(1000);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fresh {
     Stale,
@@ -124,12 +128,16 @@ impl DeskLink {
         }
     }
 
+    fn tasks_running(&self) -> bool {
+        self.view.get("task.list", &json!({})).and_then(|v| v["active"].as_i64()).unwrap_or(0) > 0
+    }
+
     fn due(&self, key: &str, cmd: &str) -> bool {
         let Some(s) = self.state.iter().find(|s| s.0 == key) else { return true };
         match s.1 {
             Fresh::InFlight { .. } => false,
             Fresh::Stale => true,
-            Fresh::Fresh => PERIODIC.iter().any(|(c, p)| *c == cmd && s.2.is_none_or(|t| t.elapsed() >= *p)),
+            Fresh::Fresh => PERIODIC.iter().any(|(c, p)| *c == cmd && s.2.is_none_or(|t| t.elapsed() >= *p)) || (cmd == "task.list" && self.tasks_running() && s.2.is_none_or(|t| t.elapsed() >= TASK_POLL)),
         }
     }
 
@@ -156,7 +164,8 @@ impl DeskLink {
                 }
             }
         }
-        if !self.wanted.is_empty() && self.schema_gen != Some(generation) && !self.schema_shared {
+        // W10's plain reads (time format, ui keys, tasks, record time left) need no enumerations.
+        if self.wanted.iter().any(|w| !crate::w10::PLAIN.contains(&w.0.as_str())) && self.schema_gen != Some(generation) && !self.schema_shared {
             // The enumerations, from the engine's catalogue (~0.9 MB) only once a panel is shown. The
             // catalogue is read once, by the generic command surface (W1), and shared: `give_schema`.
             self.schema_shared = true;

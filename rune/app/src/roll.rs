@@ -96,7 +96,8 @@ fn grips(nid: NoteId, w: f32) -> (El, El) {
 }
 
 /// One note on the grid, at `(x, y)` and `w` points wide.
-fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: rune::Color, x: f32, y: f32, w: f32) -> El {
+#[allow(clippy::too_many_arguments)]
+fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: rune::Color, x: f32, y: f32, w: f32, names: bool) -> El {
     let nid = n.id;
     let (name, value) = note_name(n, cstart, selected);
     let w = w.max(4.0) - 1.0;
@@ -115,7 +116,8 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
             false
         });
     ne = if selected { ne.border(2.0, t.select) } else { ne.border(1.0, t.bg.alpha(0.6)) };
-    if w >= 30.0 {
+    // W10: note names only when the engine's ui/printnotelabels is on (the demo shows them).
+    if w >= 30.0 && names {
         ne = ne.child(text(pitch_name(n.pitch)).font(T_SMALL).color(t.on_accent_for(hue)).absolute(4.0, -1.0).inert());
     }
     ne.child(left).child(right)
@@ -271,6 +273,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             continue;
         }
         let selected = sel.contains(&n.id);
+        let names = crate::w10::note_labels(s);
         let vh = (n.vel as f32 / 127.0 * (VEL_H - 8.0)).max(2.0);
         let (y0, x1) = (VEL_H - vh, x + 5.0);
         bars = bars.fill(vec![[x, y0], [x1, y0], [x1, VEL_H], [x, VEL_H]], t.bg.mix(hue, 0.4 + 0.6 * n.vel as f32 / 127.0));
@@ -287,7 +290,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         }
         // Only the notes on screen are built, and each again only when what it shows changed.
         let ver = note_version(s, n, selected, cstart, x, y, nw, color);
-        grid = grid.child(memo(format!("note-{}", n.id), ver, || note_el(t, n, selected, cid, cstart, hue, x, y, nw)));
+        grid = grid.child(memo(format!("note-{}", n.id), ver ^ ((names as u64) << 63), || note_el(t, n, selected, cid, cstart, hue, x, y, nw, names)));
     }
     vel = vel.child(canvas(bars).absolute(0.0, 0.0).size(w, VEL_H).inert());
     // W4: the lane can show another note property instead (pan, probability, release velocity).

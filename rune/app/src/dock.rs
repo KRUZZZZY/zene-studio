@@ -30,6 +30,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Arrange => Command::Arr(crate::arrange_cmd::ArrCmd::ShowPanel),
             DockTab::W4(p) => Command::Tools(crate::tools_ui::TCmd::Show(p)),
             DockTab::Project => Command::Proj(crate::proj::ProjCmd::Show(None)),
+            DockTab::W10(p) => Command::W10(crate::w10::W10Cmd::Show(p)),
             tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
@@ -44,6 +45,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Arrange => label(crate::arrange_view::side_text(s), T_SMALL, t.text_dim).key("arrange-side"),
         DockTab::W4(p) => label(crate::tools_panels::side_text(s, p), T_SMALL, t.text_dim).key("w4-side"),
         DockTab::Project => label(crate::proj_ui::side_text(s), T_SMALL, t.text_dim).key("proj-side"),
+        DockTab::W10(p) => label(crate::w10_ui::side_text(s, p), T_SMALL, t.text_dim).key("w10-side"),
         DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
         _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
@@ -61,7 +63,10 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(tab("Takes", &icons::LAYERS, DockTab::W4(crate::tools_ui::Panel::Takes), "tab-takes"))
         .child(tab("Sample", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Sample), "tab-sample"))
         .child(tab("Audio", &icons::SLIDERS_HORIZONTAL, DockTab::W4(crate::tools_ui::Panel::Audio), "tab-audio"))
-        .child(tab("Rec Options", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Capture), "tab-capture"));
+        .child(tab("Rec Options", &icons::MIC, DockTab::W4(crate::tools_ui::Panel::Capture), "tab-capture"))
+        // W10: the manual and the large clock (every platform; the track manager needs an engine).
+        .child(tab("Manual", &icons::LIBRARY, DockTab::W10(crate::w10::Tab::Manual), "tab-manual"))
+        .child(tab("Clock", &icons::TIMER, DockTab::W10(crate::w10::Tab::Clock), "tab-clock"));
     // The engine's shell panels (W1): only with an engine (the demo has no command surface).
     if s.engine.surface().is_some() {
         list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
@@ -69,7 +74,8 @@ pub fn view(s: &App, t: &Theme) -> El {
             .child(tab("History", &icons::UNDO_2, DockTab::History, "tab-history"))
             .child(tab("Workflows", &icons::REPEAT, DockTab::Workflows, "tab-workflows"))
             .child(tab("CPU", &icons::INFO, DockTab::Cpu, "tab-cpu"))
-            .child(tab("Project", &icons::FOLDER, DockTab::Project, "tab-project"));
+            .child(tab("Project", &icons::FOLDER, DockTab::Project, "tab-project"))
+            .child(tab("Track Manager", &icons::LIST_FILTER, DockTab::W10(crate::w10::Tab::Tracks), "tab-tracks"));
     }
     // Thirteen tabs with an engine do not fit a narrow dock: the tab strip scrolls sideways (a focused
     // tab is scrolled into view; Left/Right reach every tab), the hide button stays in place.
@@ -78,7 +84,18 @@ pub fn view(s: &App, t: &Theme) -> El {
         .child(list)
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
         .child(on_cmd(icon_button(t, &icons::CHEVRON_DOWN, "Hide the dock").key("dock-hide").h(22.0).fill(rune::Color::TRANSPARENT).mr(6.0), Command::ToggleDock));
-    let body = match s.dock_tab {
+    let body = body(s, t, s.dock_tab);
+    // At most DOCK_H tall (in the Mix and Edit views (W10) it fills the centre); in a short window it gives way.
+    let fill = crate::w10::dock_fills(s);
+    let dock = col().key("dock").w_full().shrink().min_h(DOCK_MIN).fill(t.panel);
+    let dock = if fill { dock.grow(1.0).min_h(0.0) } else { dock.h(DOCK_H) };
+    dock.child(tabs)
+        .child(col().key("dock-body").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
+}
+
+/// A dock panel's body (also shown floating, W10).
+pub fn body(s: &App, t: &Theme, tab: DockTab) -> El {
+    match tab {
         DockTab::Mixer => crate::mixer::view(s, t),
         DockTab::PianoRoll => col().key("piano-roll").role("region").label("Piano roll").grow(1.0).min_h(0.0).w_full().child(crate::roll::view(s, t)),
         DockTab::Record => crate::record_ui::view(s, t),
@@ -92,10 +109,6 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Arrange => crate::arrange_view::view(s, t),
         DockTab::W4(p) => crate::tools_panels::panel_view(s, t, p),
         DockTab::Project => crate::proj_ui::view(s, t),
-    };
-    // At most DOCK_H tall; in a short window (or at a large interface size) it gives way so the shell
-    // fits, down to DOCK_MIN, and its panel scrolls inside it rather than spilling out.
-    col().key("dock").w_full().h(DOCK_H).shrink().min_h(DOCK_MIN).fill(t.panel).child(tabs)
-        .child(col().key("dock-body").grow(1.0).min_h(0.0).w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
+        DockTab::W10(p) => crate::w10_ui::panel_view(s, t, p),
+    }
 }
-

@@ -114,7 +114,7 @@ pub fn rkey(cmd: &str, args: &Value) -> String {
 /// Why a command is not a desk act (`None`: it is).
 pub fn refuse(cmd: &str) -> Option<String> {
     let group = cmd.split('.').next().unwrap_or("");
-    (!GROUPS.contains(&group)).then(|| format!("{cmd} is not a mixer or device command"))
+    (!GROUPS.contains(&group) && !crate::w10::ACTS.contains(&cmd)).then(|| format!("{cmd} is not a mixer or device command"))
 }
 
 /// A command as a step's name when the panel gave none: `mixer.send_to` is "Send To (mixer)".

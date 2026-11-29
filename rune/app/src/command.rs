@@ -199,6 +199,8 @@ pub enum Command {
     Prefs(crate::prefs_cmd::PrefsCmd),
     /// Recording, takes, the sample editor and audio tools (W7, `w7_ui.rs`).
     W7(crate::w7_ui::WCmd),
+    /// The shell (wave 3, W10, `w10.rs`): manual and context help, views, floating panels, clock, track manager.
+    W10(crate::w10::W10Cmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -556,6 +558,30 @@ pub static ACTIONS: &[Action] = &[
     act("help.privacy", "Crash Reports and Privacy...", M::Help, None, "The crash reporter (on or off, waiting reports), what telemetry would send, safe start", C::Prefs(PrefsCmd::Open(Page::Privacy))),
     act("help.updates", "Check for Updates...", M::Help, None, "Whether Zene may check for a newer version, pre-releases, check now, the download page", C::Prefs(PrefsCmd::Open(Page::Updates))),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
+    // ---- W10: the shell (w10.rs) ----
+    div(act("help.manual", "Manual", M::Help, None, "The product manual, browsable by section, with a find field (Enter: next, Shift+Enter: previous); its links and the commands it names open", C::W10(crate::w10::W10Cmd::ManualAt("intro")))),
+    act("help.quickstart", "Quick Start Guides", M::Help, None, "The manual's six quick start guides, in the order most projects need them", C::W10(crate::w10::W10Cmd::ManualAt("quickstart"))),
+    act("help.reference", "Command Reference", M::Help, None, "Every engine command in groups, with its description and arguments (the Commands panel)", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Commands))),
+    act("help.whats_this", "What's This?", M::Help, None, "Click a control to see what it is, the command it runs and its shortcut (Shift+F1)", C::W10(crate::w10::W10Cmd::WhatsThis(true))),
+    act("help.for_this", "Help for This", M::Help, None, "What the control with the keyboard focus is, the command it runs and its shortcut, above the manual at its section (F1)", C::W10(crate::w10::W10Cmd::HelpFor(None))),
+    act("help.access_report", "Report an Accessibility Blocker", M::Help, None, "The manual's Access section: the accessibility blocker form and the screen-reader setup", C::W10(crate::w10::W10Cmd::ManualAt("access"))),
+    div(act("view.arrange", "Arrange View", M::View, ctrl('1'), "The arranger in the centre with the browser and the inspector", C::W10(crate::w10::W10Cmd::SetView(crate::w10::View::Arrange)))),
+    act("view.mix", "Mix View", M::View, ctrl('2'), "The mixer in the dock; the side panels give way unless pinned", C::W10(crate::w10::W10Cmd::SetView(crate::w10::View::Mix))),
+    act("view.edit", "Edit View", M::View, ctrl('3'), "The piano roll in the dock; the side panels give way unless pinned", C::W10(crate::w10::W10Cmd::SetView(crate::w10::View::Edit))),
+    act("view.float", "Float or Dock Panel", M::View, ctrl_shift('o'), "Float the dock's open panel over the window (drag its title bar to move it), or put it back", C::W10(crate::w10::W10Cmd::Float)),
+    act("view.pin_browser", "Pin Browser", M::View, None, "Keep the browser open in every view", C::W10(crate::w10::W10Cmd::Pin(true))),
+    act("view.pin_inspector", "Pin Inspector", M::View, None, "Keep the inspector open in every view", C::W10(crate::w10::W10Cmd::Pin(false))),
+    act("view.smooth_scroll", "Smooth Scroll", M::View, None, "While playing, the arranger scrolls continuously with the play head instead of a page at a time (the engine's ui/smoothscroll)", C::W10(crate::w10::W10Cmd::UiKey(crate::w10::SMOOTH))),
+    act("view.note_labels", "Note Labels in the Piano Roll", M::View, None, "Write each note's name on it in the piano roll (the engine's ui/printnotelabels)", C::W10(crate::w10::W10Cmd::UiKey(crate::w10::LABELS))),
+    div(act("view.time_bars", "Show Bars|Beats", M::View, None, "Positions read as bar.beat.tick (transport.time_format)", C::W10(crate::w10::W10Cmd::TimeFormat("bars_beats")))),
+    act("view.time_ticks", "Show Ticks", M::View, None, "Positions read as engine ticks (transport.time_format)", C::W10(crate::w10::W10Cmd::TimeFormat("ticks"))),
+    act("view.time_clock", "Show Time (min:sec)", M::View, None, "Positions read as minutes and seconds (transport.time_format)", C::W10(crate::w10::W10Cmd::TimeFormat("time"))),
+    div(act("window.track_manager", "Track Manager", M::Window, None, "Every track with its type, channel, CPU share, mute, solo and visibility; rename, move, hide, remove, Show All", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Tracks)))),
+    act("window.large_clock", "Large Clock", M::Window, None, "The play position big enough to read across the room: bar.beat.tick and min:sec", C::W10(crate::w10::W10Cmd::Show(crate::w10::Tab::Clock))),
+    act("window.tuner", "Tuner", M::Window, None, "The tuner (in the Harmony and Tuning panel)", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
+    act("window.keep_on_top", "Keep on Top", M::Window, None, "Keep the window above other programs' windows (where the window system allows it)", C::W10(crate::w10::W10Cmd::OnTop)),
+    act("nav.tool_menu", "Tool Menu at Pointer", M::Navigate, None, "The arranger's tools in a menu", C::W10(crate::w10::W10Cmd::ToolMenu)),
+
 ];
 
 /// Why the loop controls do nothing on an engine that cannot report its loop.
@@ -688,6 +714,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
         id if id.starts_with("proj.") => C::Proj(crate::proj::parse(id, rest)?),
+        id if crate::w10::parse(id, rest.trim()).is_some() => crate::w10::parse(id, rest.trim()).unwrap_or_else(|| Err(String::new()))?,
         id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
@@ -1192,6 +1219,7 @@ impl App {
             C::SaveAsV2 => self.run_file(command),
             C::Prefs(c) => self.run_prefs(c),
             C::W7(c) => self.run_w7(c),
+            C::W10(c) => self.run_w10(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

@@ -336,7 +336,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 13, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony, W7's Takes, Sample, Audio and Rec Options (W1's five need an engine): {tabs:?}");
+    assert_eq!(tabs.len(), 15, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony, W7's Takes, Sample, Audio and Rec Options, W10's Manual and Clock (W1's five and W10's Track Manager need an engine): {tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");

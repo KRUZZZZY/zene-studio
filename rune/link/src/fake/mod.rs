@@ -671,6 +671,7 @@ mod imp {
         if let (Ok(v), "control.undo_depth") = (&mut r, cmd) {
             let f = sh.surface.lock().unwrap();
             if let Some(n) = f.cap_steps { v["cap_steps"] = json!(n); }
+            if let Some(n) = f.cap_bytes { v["cap_bytes"] = json!(n); }
             if let Some(n) = f.window_ms { v["coalescing"]["window_ms"] = json!(n); }
         }
         // A device or a project that went takes its editor windows with it (reason `host`).
