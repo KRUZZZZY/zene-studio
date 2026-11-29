@@ -61,7 +61,10 @@ a comment naming the button and the saved attribute it does not replace. Nothing
 | `backToZeroStillRewindsWhenChosen` | the option still rewinds to 0 |
 | `stopWhenStoppedLeavesThePlayhead` | `Song::stop()`'s early return leaves a seek alone |
 
-Five passed / three failed before the fix, six passed after it. No skips, no timers, no sleeps.
+Qt's own tallies (init/cleanup included): `Totals: 5 passed, 3 failed` before the fix
+(`test-1-red.log`, `test-5-reverted.log`) and `Totals: 8 passed, 0 failed` after it
+(`test-7-green-cases.log`, the binary run directly; ctest reports `1/1 Test ... Passed`,
+`test-2-green.log`). No skips, no timers, no sleeps.
 
 ## Commands and results (logs in `~/.config/kads/zene/state/runs/gui-1129-session-play-and-stop-the-song-from-the--34b5e30a245f.r1/logs`)
 
@@ -84,9 +87,17 @@ the reconfigure for the new test target came from building an existing target af
 | 4b reapply | `git apply logs/fix.patch` | 0 |
 | 4b build | `cmake --build build --target zene TransportStopPositionTest TimelineTest MidiTakeRecordTest CollabTransportTest -j4 > logs/build-8-reapplied.log` | 0 (`Built target zene`, `lmmsobjs`, all four tests) |
 | 4b test with fix | `ctest -R '^(TransportStopPositionTest\|TimelineTest\|MidiTakeRecordTest\|CollabTransportTest)$' --output-on-failure > logs/test-6-reapplied.log` | 0 (4/4 passed) |
+| case-level GREEN | `build/tests/TransportStopPositionTest > logs/test-7-green-cases.log` | 0 (`Totals: 8 passed, 0 failed`) |
 
 `Timeline.h` is included by `Song.h`, so every target that includes them was rebuilt; `build-8-reapplied.log`
 records `Built target lmmsobjs` and `Built target zene` as well as the four test binaries.
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-play-and-stop-the-song-from-the--34b5e30a245f`
+(`logs/submit-2.log`) on the tree as committed at `8903c09a58` - one commit, clean worktree, this
+report, the registered test and the gates table - printed `RESULT: PASS - submit` and exited 0. Its
+five ASK items are the five bullets of the Self-check below.
 
 ## Gates
 
