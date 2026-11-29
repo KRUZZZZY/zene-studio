@@ -166,6 +166,17 @@ mod real_journey_tests;
 mod arrange_w2_tests;
 #[cfg(all(test, unix))]
 mod real_arrange_w2_tests;
+// W7: recording, takes and audio editing.
+mod audio_view;
+mod rec_extras;
+mod takes_view;
+mod w7;
+mod w7_ui;
+mod wave_edit;
+#[cfg(all(test, unix))]
+mod w7_tests;
+#[cfg(all(test, unix))]
+mod real_w7_tests;
 
 use std::time::Duration;
 

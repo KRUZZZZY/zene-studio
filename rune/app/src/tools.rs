@@ -46,6 +46,8 @@ pub enum ToolKey {
     Setlist,
     Mts,
     Tuner,
+    /// Recording, takes and audio editing (W7, `w7.rs`).
+    W7(crate::w7::WKey),
 }
 
 impl ToolKey {
@@ -55,6 +57,7 @@ impl ToolKey {
         match self {
             ToolKey::Tuner => 100,
             ToolKey::Session | ToolKey::Follow => 250,
+            ToolKey::W7(k) => k.poll_ms(),
             _ => 0,
         }
     }
@@ -72,6 +75,7 @@ impl ToolKey {
             ToolKey::Patterns => &["track", "session"],
             ToolKey::Setlist => &["session"],
             ToolKey::Mts => &["mts"],
+            ToolKey::W7(k) => k.groups(),
         }
     }
 }
@@ -105,6 +109,9 @@ pub struct ToolEdit {
     pub select: Option<Vec<NoteId>>,
     pub notes_of: Option<ClipId>,
     pub refresh: Vec<ToolKey>,
+    /// Store scopes (engine ids) reread at the reply, beside the notes of `notes_of` (W7: clip and
+    /// track edits outside the store's own commands).
+    pub scopes: Vec<zene_link::store::Scope>,
 }
 
 impl ToolEdit {

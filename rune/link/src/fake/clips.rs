@@ -277,7 +277,14 @@ fn import(p: &mut FProject, a: &Value, library: &[LibEntry]) -> Reply {
 pub fn clip_state(p: &FProject, c: &FClip) -> Value {
     let tk = p.tracks.iter().find(|t| t.id == c.track).map(|t| t.kind.clone()).unwrap_or_default();
     let notes = p.notes.iter().filter(|n| n.clip == c.id).count();
-    json!({"clip": c.id, "id": c.id, "track": c.track, "track_type": tk, "position": c.start, "length": c.length, "offset": c.offset, "name": c.name, "muted": c.muted,
+    let mut v = json!({"clip": c.id, "id": c.id, "track": c.track, "track_type": tk, "position": c.start, "length": c.length, "offset": c.offset, "name": c.name, "muted": c.muted,
            "kind": c.kind, "gain_db": c.gain_db, "inverted": false, "transpose": 0, "note_count": if c.kind == "midi" { json!(notes) } else { Value::Null },
-           "path": c.path, "sample_rate": if c.path.is_some() { json!(44100) } else { Value::Null }})
+           "path": c.path, "sample_rate": if c.path.is_some() { json!(44100) } else { Value::Null }});
+    // W7: an audio clip's source frames, window start and channels, as the engine reports them.
+    if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::w7::clip_fields(p, &c.id)) {
+        for (k, val) in x {
+            o.entry(k).or_insert(val);
+        }
+    }
+    v
 }

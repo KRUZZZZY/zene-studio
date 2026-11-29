@@ -51,6 +51,12 @@ pub enum Panel {
     Launcher,
     Steps,
     Harmony,
+    /// W7: take lanes and comping (`takes_view.rs`), the sample editor (`wave_edit.rs`), audio tools (`audio_view.rs`).
+    Takes,
+    Sample,
+    Audio,
+    /// W7: the Record menu's options, MIDI recording, captures, input level (`rec_extras.rs`).
+    Capture,
 }
 
 #[derive(Default)]
@@ -227,6 +233,7 @@ impl App {
             Kind::Choice(Src::Roots) | Kind::RootIndex => ROOTS.iter().map(|r| r.to_string()).collect(),
             Kind::Choice(Src::Chords) => names(&ToolKey::Progressions, "chords", ""),
             Kind::Choice(Src::Grooves) => names(&ToolKey::Grooves, "templates", "name"),
+            Kind::Choice(Src::Buses | Src::Targets) => crate::w7_ui::choices(self, fd.kind),
             _ => Vec::new(),
         }
     }
@@ -274,7 +281,9 @@ impl App {
                 let c = clip.and_then(|c| self.project.clip(c)).ok_or("Open a MIDI clip in the piano roll first (its track is the one changed)")?;
                 e.track = Some(c.track);
             }
+            Target::SelTrack | Target::SelTarget | Target::AudioClip => crate::w7_ui::target(self, tl, &mut e)?,
         }
+        crate::w7_ui::complete(self, tl, &mut e)?;
         if tl.cmd.starts_with("chord.") || tl.cmd.starts_with("scale.") {
             e.refresh.extend([ToolKey::Chords, ToolKey::Scale(clip)]);
         }
@@ -408,7 +417,7 @@ impl App {
         let mut w = Vec::new();
         let clip = self.pr_clip.filter(|c| self.project.clip(*c).is_some_and(|c| c.is_midi()));
         let note_tools = self.notes_active() && self.show_inspector;
-        if note_tools || self.w4_panel().is_some() || clip.is_some() {
+        if note_tools || self.w4_panel().is_some() || clip.is_some() || crate::w7_ui::needs_schemas(self) {
             w.push(ToolKey::Schemas);
         }
         if let Some(c) = clip {
@@ -423,6 +432,7 @@ impl App {
                 w.extend([ToolKey::Grooves, ToolKey::Controllers(c)]);
             }
         }
+        w.extend(crate::w7_ui::wants(self));
         if self.show_dock {
             match self.w4_panel() {
                 Some(Panel::Launcher) => w.extend([ToolKey::Session, ToolKey::Patterns, ToolKey::Follow, ToolKey::Setlist]),
@@ -432,7 +442,7 @@ impl App {
                     }
                 }
                 Some(Panel::Harmony) => w.extend([ToolKey::ScaleList, ToolKey::Chords, ToolKey::Progressions, ToolKey::Mts, ToolKey::Tuner, ToolKey::Grooves]),
-                None => {}
+                Some(Panel::Takes | Panel::Sample | Panel::Audio | Panel::Capture) | None => {}
             }
         }
         if note_tools {

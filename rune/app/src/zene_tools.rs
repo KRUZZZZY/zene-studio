@@ -213,6 +213,7 @@ impl ZeneEngine {
             ToolKey::Setlist => ("session.setlist", json!({})),
             ToolKey::Mts => ("mts.get_state", json!({})),
             ToolKey::Tuner => ("tuner.get_state", json!({})),
+            ToolKey::W7(w) => return w.request(clip, track),
         })
     }
 
@@ -285,10 +286,11 @@ impl ZeneEngine {
             let id = conn.send("note.select", json!({"clip": c, "notes": ids})).map_err(|x| format!("not sent: {x}"))?;
             self.tools.selects.insert(id);
         }
-        let scopes = match (e.notes_of, &clip) {
+        let mut scopes = match (e.notes_of, &clip) {
             (Some(_), Some(c)) => vec![Scope::Notes(c.clone())],
             _ => Vec::new(),
         };
+        scopes.extend(e.scopes.iter().cloned());
         let mut refresh = e.refresh.clone();
         if let Some(c) = e.notes_of {
             refresh.extend([ToolKey::NoteRows(c), ToolKey::Scale(Some(c))]);

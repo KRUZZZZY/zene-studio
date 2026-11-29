@@ -100,6 +100,8 @@ pub struct FProject {
     pub arr: super::arrange::FArrange,
     /// W4: note properties, scale, key names, lanes, chords, grooves, tuning, the launcher (`tools.rs`).
     pub tools: super::tools::FTools,
+    /// W7: take lanes, warp maps, sample bakes, punch and record options, freeze, video (`w7.rs`).
+    pub w7: super::w7::FW7,
     next: u64,
     next_ch: u64,
 }
@@ -219,6 +221,9 @@ impl FProject {
     fn track_json(&self, t: &FTrack, i: usize) -> Value {
         let mut v = json!({"id": t.id, "name": t.name, "type": t.kind, "channel": t.channel.clone().unwrap_or_default(), "muted": t.muted, "soloed": t.soloed, "muted_own": t.muted_own, "muted_by_solo": t.by_solo,
                "instrument": if t.kind == "instrument" { "tripleoscillator" } else { "" }, "index": i, "clip_count": self.clips.iter().filter(|c| c.track == t.id).count()});
+        if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::w7_rec::track_fields(self, &t.id)) {
+            o.extend(x);
+        }
         if let (Some(o), Value::Object(x)) = (v.as_object_mut(), super::arrange::track_fields(self, &t.id)) {
             o.extend(x);
         }
@@ -259,6 +264,9 @@ impl FProject {
             return Some(r);
         }
         if let Some(r) = super::desk::read(self, cmd, args) {
+            return Some(r);
+        }
+        if let Some(r) = super::w7::read(self, cmd, args) {
             return Some(r);
         }
         Some(Ok(match cmd {
@@ -339,6 +347,13 @@ impl FProject {
         if let Some(r) = super::desk::edit(self, cmd, a) {
             let r = r?;
             self.modified = true;
+            return Ok(Some(r));
+        }
+        if let Some(r) = super::w7::edit(self, cmd, a) {
+            let r = r?;
+            if is_edit(cmd) {
+                self.modified = true;
+            }
             return Ok(Some(r));
         }
         if let Some(r) = super::mixer::edit(self, cmd, a) {
@@ -549,4 +564,5 @@ impl FNote {
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
     !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::arrange::NOT_JOURNALLED.contains(&cmd) && !super::tools::NOT_JOURNALLED.contains(&cmd)
+        && !super::w7::NOT_JOURNALLED.contains(&cmd) && !super::w7_rec::NOT_JOURNALLED.contains(&cmd)
 }

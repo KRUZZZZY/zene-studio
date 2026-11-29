@@ -210,7 +210,7 @@ fn scrim(fill: Option<rune::Color>) -> El {
     }
 }
 
-const MENUS: [(MenuId, &str); 13] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Clip, "menu-clip"), (MenuId::Track, "menu-track"), (MenuId::Navigate, "menu-navigate"), (MenuId::Range, "menu-range"), (MenuId::Notes, "menu-notes"), (MenuId::Launcher, "menu-launcher"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
+const MENUS: [(MenuId, &str); 14] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Clip, "menu-clip"), (MenuId::Track, "menu-track"), (MenuId::Navigate, "menu-navigate"), (MenuId::Range, "menu-range"), (MenuId::Notes, "menu-notes"), (MenuId::Launcher, "menu-launcher"), (MenuId::Record, "menu-record"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
 
 fn menu_bar(s: &App, t: &Theme) -> El {
     let mut bar = row().center_y().w_full().h(MENU_H).px(8.0).gap(2.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)

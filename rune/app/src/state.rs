@@ -89,6 +89,8 @@ pub enum MenuId {
     Range,
     /// The clip launcher's commands (W4).
     Launcher,
+    /// W7: recording, takes, the sample editor and audio tools.
+    Record,
 }
 
 /// A context menu opened at a window point.
@@ -293,6 +295,8 @@ pub struct App {
     pub arr: crate::arrange_cmd::ArrangeUi,
     /// Note tools, step grid, harmony and launcher forms and picks (W4).
     pub tools: crate::tools_ui::ToolsUi,
+    /// W7: the take lanes', sample editor's and Record extras' interface state.
+    pub w7: crate::w7_ui::W7Ui,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -409,6 +413,7 @@ impl App {
             desk: Default::default(),
             arr: Default::default(),
             tools: crate::tools_ui::ToolsUi { step_ticks: 12, ..Default::default() },
+            w7: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

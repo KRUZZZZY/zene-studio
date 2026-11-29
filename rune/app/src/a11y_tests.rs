@@ -118,7 +118,7 @@ pub fn violations(rt: &Runtime<App>, stage: &str) -> Vec<String> {
 #[test]
 fn every_action_lives_in_a_menu_with_its_shortcut_shown_and_in_the_palette() {
     let mut rt = demo((1366.0, 768.0), 1.0);
-    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
+    let menus = [MenuId::File, MenuId::Edit, MenuId::Clip, MenuId::Track, MenuId::Navigate, MenuId::Range, MenuId::Notes, MenuId::Launcher, MenuId::Record, MenuId::View, MenuId::Transport, MenuId::Engine, MenuId::Window, MenuId::Help];
     let mut seen = std::collections::BTreeSet::new();
     for m in menus {
         rt.update(move |s, _| s.run(Command::OpenMenu(m)));
@@ -320,6 +320,12 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         ("steps", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Steps))),
         ("harmony", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
         ("launcher menu", Command::OpenMenu(MenuId::Launcher)),
+        // W7: the take lanes, sample editor and audio tools tabs (the demo has no engine: each says so) and the Record menu.
+        ("takes", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Takes))),
+        ("sample", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Sample))),
+        ("audio", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio))),
+        ("capture", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Capture))),
+        ("record menu", Command::OpenMenu(MenuId::Record)),
         ("record again", Command::ShowRecord),
     ];
     for (stage, c) in stages {
@@ -330,7 +336,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 9, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony (W1's five need an engine): {tabs:?}");
+    assert_eq!(tabs.len(), 13, "Mixer, Piano Roll, Record, W3's Routing and Devices, W2's Arrangement, W4's Launcher, Steps and Harmony, W7's Takes, Sample, Audio and Rec Options (W1's five need an engine): {tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");

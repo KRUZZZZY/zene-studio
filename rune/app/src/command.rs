@@ -189,6 +189,8 @@ pub enum Command {
     Arr(crate::arrange_cmd::ArrCmd),
     /// Note tools, step grid, harmony, tuning and the clip launcher (W4, `tools_ui.rs`).
     Tools(crate::tools_ui::TCmd),
+    /// Recording, takes, the sample editor and audio tools (W7, `w7_ui.rs`).
+    W7(crate::w7_ui::WCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -467,6 +469,33 @@ pub static ACTIONS: &[Action] = &[
     act("launcher.capture_cell", "Capture into Cell", M::Launcher, None, "Make what was just played the picked cell's pattern (one undo step)", C::Tools(crate::tools_ui::TCmd::Run("session.capture_to_slot"))),
     act("launcher.land", "Land Recorded Launches", M::Launcher, None, "Turn the launches recorded by Arrangement Record into arrangement clips", C::Tools(crate::tools_ui::TCmd::Run("session.arrangement_record_land"))),
     act("launcher.setlist_next", "Next Setlist Entry", M::Launcher, None, "Open the setlist's next project", C::Tools(crate::tools_ui::TCmd::Run("session.setlist_go"))),
+    // ---- W7: the Record menu (RecordLaunchMenus.cpp), the take lanes, the sample editor, audio tools ----
+    act("w7.record_options", "Count-In, Pre-Roll and Record Mode...", M::Record, None, "Open the Record Options panel with the count-in, pre-roll and record-mode form", C::W7(crate::w7_ui::WCmd::Form("transport.record_options"))),
+    act("w7.metronome_options", "Metronome Sound and Level...", M::Record, None, "Open the Record Options panel with the metronome's sound, level and accent", C::W7(crate::w7_ui::WCmd::Form("transport.metronome_options"))),
+    act("w7.route_source", "Record From the Master or a Channel...", M::Record, None, "Choose where a record route takes its audio (the input, the master mix, a mixer channel)", C::W7(crate::w7_ui::WCmd::Form("record.route_source"))),
+    div(act("w7.punch_in", "Punch In Here", M::Record, None, "Start the punch region at the play head: recording captures only inside it", C::W7(crate::w7_ui::WCmd::PunchHere("in")))),
+    act("w7.punch_out", "Punch Out Here", M::Record, None, "End the punch region at the play head", C::W7(crate::w7_ui::WCmd::PunchHere("out"))),
+    act("w7.punch_loop", "Punch Region from Loop", M::Record, None, "Make the loop region the punch region (armed)", C::W7(crate::w7_ui::WCmd::PunchFromLoop)),
+    act("w7.punch_clear", "Clear Punch", M::Record, None, "Forget the punch region", C::W7(crate::w7_ui::WCmd::PunchClear)),
+    div(act("w7.arm_all", "Arm All Audio Tracks", M::Record, None, "Arm every audio track for recording", C::W7(crate::w7_ui::WCmd::ArmAll(true)))),
+    act("w7.disarm_all", "Disarm All Tracks", M::Record, None, "Disarm every track; each take is closed and kept", C::W7(crate::w7_ui::WCmd::ArmAll(false))),
+    act("w7.next_take", "Next Take Here", M::Record, None, "The comp at the play head on the selected track plays the next take lane", C::W7(crate::w7_ui::WCmd::TakeHere("next"))),
+    act("w7.prev_take", "Previous Take Here", M::Record, None, "The comp at the play head plays the previous take lane", C::W7(crate::w7_ui::WCmd::TakeHere("previous"))),
+    div(act("w7.retro_arm", "Arm Retrospective Audio Capture", M::Record, None, "Keep the input's most recent audio, so a take you did not press record for can still be written", C::W7(crate::w7_ui::WCmd::RetroArm(true)))),
+    act("w7.retro_write", "Write Retrospective Take", M::Record, None, "Write what retrospective capture holds to a new WAV file", C::W7(crate::w7_ui::WCmd::RetroWrite)),
+    act("w7.midi_retro_arm", "Arm MIDI Capture", M::Record, None, "Keep the MIDI played lately, so it can be captured into a clip", C::W7(crate::w7_ui::WCmd::MidiRetroArm(true))),
+    act("w7.midi_retro_clip", "Capture MIDI into Clip", M::Record, None, "Write the MIDI capture holds into a new clip on the selected instrument track", C::Tools(crate::tools_ui::TCmd::Run("midi.retro_capture_to_clip"))),
+    div(act("view.takes", "Take Lanes", M::Record, ctrl_shift('g'), "Show the selected track's take lanes in the dock: drag along a lane to comp, audition lanes, move comp edges", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Takes)))),
+    act("view.sample", "Sample Editor", M::Record, ctrl_shift('e'), "Show the selected audio clip's source in the dock: select, edit, normalize, warp, spectrogram", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Sample))),
+    act("view.capture", "Record Options", M::Record, None, "Show the Record Options panel: count-in, pre-roll, record mode, metronome, punch, MIDI recording, retrospective and sampler capture, input level, input channel and latency offset", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Capture))),
+    act("view.audio", "Audio Tools", M::Record, None, "Freeze and bounce, clip processing, tempo and key detection, stems and video in the dock", C::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Audio))),
+    act("w7.open_sample", "Open in Sample Editor", M::Clip, None, "Open the selected audio clip in the sample editor", C::W7(crate::w7_ui::WCmd::OpenSample)),
+    act("w7.audio_to_midi", "Audio to MIDI", M::Clip, None, "Write the notes of the selected audio clip's monophonic line onto a new instrument track", C::Tools(crate::tools_ui::TCmd::Run("clip.audio_to_midi"))),
+    act("w7.slice", "Slice to Instrument", M::Clip, None, "Slice the selected audio clip into a new SlicerT track at its transients", C::Tools(crate::tools_ui::TCmd::Run("clip.slice_to_instrument"))),
+    act("w7.remove_silence", "Remove Silence", M::Clip, None, "Cut the quiet stretches out of the selected audio clip (the Audio panel sets the threshold)", C::Tools(crate::tools_ui::TCmd::Run("clip.remove_silence"))),
+    act("w7.freeze", "Freeze Track", M::Track, None, "Render the selected track and play the render instead of its clips", C::Tools(crate::tools_ui::TCmd::Run("freeze.track"))),
+    act("w7.unfreeze", "Unfreeze Track", M::Track, None, "The selected track plays its own clips again", C::Tools(crate::tools_ui::TCmd::Run("freeze.unfreeze"))),
+    act("w7.bounce", "Bounce in Place", M::Track, None, "Render the selected track onto a new audio track", C::Tools(crate::tools_ui::TCmd::Run("bounce.land"))),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
@@ -494,6 +523,7 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Navigate => "Navigate",
         M::Range => "Range",
         M::Launcher => "Launcher",
+        M::Record => "Record",
     }
 }
 
@@ -539,6 +569,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "track" => MenuId::Track,
             "navigate" => MenuId::Navigate,
             "range" => MenuId::Range,
+            "record" => MenuId::Record,
             m => return Err(format!("menu.open: no menu '{m}'")),
         }),
         "exit.save" => C::ExitSave,
@@ -595,6 +626,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
         id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("desk.") => C::Desk(crate::desk::parse(id, rest)?),
+        id if crate::w7_ui::parse(id, rest).is_some() => crate::w7_ui::parse(id, rest).unwrap_or_else(|| Err(String::new()))?,
         id if crate::tools_panels::parse(id, rest).is_some() => C::Tools(crate::tools_panels::parse(id, rest).unwrap_or_else(|| Err(String::new()))?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => match crate::arrange_cmd::parse(id, rest) {
@@ -1087,6 +1119,7 @@ impl App {
             C::Desk(c) => self.run_desk(c),
             C::Arr(c) => self.run_arrange(c),
             C::Tools(c) => self.run_tool(c),
+            C::W7(c) => self.run_w7(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

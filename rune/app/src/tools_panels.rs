@@ -48,6 +48,7 @@ pub fn side_text(s: &App, p: Panel) -> String {
         Panel::Launcher => crate::launcher::side_text(s),
         Panel::Steps => crate::steps::side_text(s),
         Panel::Harmony => crate::harmony::side_text(s),
+        Panel::Takes | Panel::Sample | Panel::Audio | Panel::Capture => crate::w7_ui::side_text(s, p),
     }
 }
 
@@ -56,5 +57,9 @@ pub fn panel_view(s: &App, t: &crate::theme::Theme, p: Panel) -> rune::El {
         Panel::Launcher => crate::launcher::view(s, t),
         Panel::Steps => crate::steps::view(s, t),
         Panel::Harmony => crate::harmony::view(s, t),
+        Panel::Takes => crate::takes_view::view(s, t),
+        Panel::Sample => crate::wave_edit::view(s, t),
+        Panel::Audio => crate::audio_view::view(s, t),
+        Panel::Capture => crate::rec_extras::view(s, t),
     }
 }

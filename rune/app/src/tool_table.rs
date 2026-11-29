@@ -19,6 +19,12 @@ pub enum Target {
     Cell,
     /// The picked cell's scene row only.
     Scene,
+    /// W7: the selected track (`track`).
+    SelTrack,
+    /// W7: the selected track as `target` (`pdc.set_offset`).
+    SelTarget,
+    /// W7: the one selected audio clip (`clip`).
+    AudioClip,
 }
 
 /// Where a choice field's values come from.
@@ -34,6 +40,10 @@ pub enum Src {
     Chords,
     /// The project's groove pool.
     Grooves,
+    /// W7: the engine's mixer channels other than the master (engine ids).
+    Buses,
+    /// W7: every track and channel by engine id (a chain to print through).
+    Targets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,7 +197,12 @@ pub static TOOLS: &[Tool] = &[
 ];
 
 pub fn tool(cmd: &str) -> Option<&'static Tool> {
-    TOOLS.iter().find(|t| t.cmd == cmd)
+    all().find(|t| t.cmd == cmd)
+}
+
+/// Every form: W4's and W7's (`w7.rs`).
+pub fn all() -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().chain(crate::w7::W7_TOOLS.iter())
 }
 
 /// The sections of the note tools list, in order.
