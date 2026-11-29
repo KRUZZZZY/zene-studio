@@ -129,6 +129,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         // Modal: the scrim takes presses without closing anything; only a choice ends it.
         root = root.child(el().key("exit-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().fill(t.scrim)).child(exit_dialog(s, &t, p));
     }
+    let root = crate::export_ui::layer(root, s, &t);
     crate::file_ui::layer(root, s, &t)
 }
 

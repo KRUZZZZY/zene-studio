@@ -42,13 +42,14 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 200 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 214 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 200: 31 link unit tests (5 of them the project store's pure tests, 3 the
-`changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 21 deterministic
-project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
-real-engine link tests (`link/tests/real_engine.rs`) and 128 UI tests (12 on recording: 7 against the fake engine in `app/src/record_tests.rs`, 3 pure rules in `app/src/record_model.rs`, 2 real-engine tests in `app/src/real_record_tests.rs`; 10 on project files and history, `app/src/file_tests.rs`; 12 on the piano roll, `app/src/roll_tests.rs`:
+On Linux and macOS the count is 214: 36 link unit tests (5 of them the project store's pure tests, 3 the
+`changes` report, 2 the WAV measurements, 1 base64, 3 the render check and 2 the file headers and SHA-256),
+13 deterministic lifecycle tests, 21 deterministic project-store tests and 3 render-job tests against the
+fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`, `link/tests/export.rs`), 7
+real-engine link tests (`link/tests/real_engine.rs`) and 134 UI tests (12 on recording: 7 against the fake engine in `app/src/record_tests.rs`, 3 pure rules in `app/src/record_model.rs`, 2 real-engine tests in `app/src/real_record_tests.rs`; 5 on render and export, `app/src/export_tests.rs`, and 1 real-engine test in `app/src/real_export_tests.rs`; 10 on project files and history, `app/src/file_tests.rs`; 12 on the piano roll, `app/src/roll_tests.rs`:
 10 against the fake engine, 1 frame-cost measurement, 1 real-engine test in `app/src/real_roll_tests.rs`; 6 on the link, `app/src/link_tests.rs`;
 6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
 arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
@@ -56,9 +57,9 @@ waveforms, `app/src/wave_tests.rs`; 8 on the mixer and effects, `app/src/mixer_t
 measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
-`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 18 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7,
-`real_roll_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 79 tests (`MIN_TESTS`; counted
+`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 19 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7,
+`real_roll_tests.rs`, `real_export_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+unix-socket tests compile to one test each that prints why it was skipped: 87 tests (`MIN_TESTS`; counted
 from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
 `#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
@@ -571,6 +572,85 @@ save, close Rune, reopen, and confirm the song, the title's saved state and the 
 truthful; also: save then Undo (the menu must say it stops at the save), a second client's edit (named
 as theirs), kill the engine (the status says what was lost, the recovery copy is offered).
 
+## Render and export (Q050-513)
+
+**File > Render / Export...** (Ctrl+Shift+R; `app/src/export.rs`, `export_ui.rs`, `zene_link::export`,
+`zene_link::media`) asks, in a modal question, for: the format (WAV, FLAC, Ogg, MP3: the engine's
+`render.render` schema, read once per connection when the question first opens; ~0.86 MB, so not at
+start-up), what to render (the whole song, the loop region, or typed bars, with the length the file
+should have and how it was worked out), the engine's render preset (sample rate, bit depth, stereo mode:
+`export.preset_list`/`export.preset_apply`), and the file (a full path; the extension follows the format;
+Rune refuses a relative path, a missing or unwritable folder, a folder, or a name whose audio extension
+is another format's, before anything is sent). A file that exists is replaced only after a question that
+names it, and only once the render has finished: a failed or cancelled render leaves it as it was (the
+engine stages the render beside it). Script lines: `render.open`, `render.format F`, `render.range
+song|loop|A B`, `render.path P`, `render.preset NAME|-`, `render.start`, `render.replace`, `render.cancel`,
+`render.close`, `render.status`.
+
+- **Non-blocking, as the engine works.** `render.render` answers only when the engine's render child
+  ends, and the connection that sent it gets nothing else first (docs/RENDER-CHILD-WAIT.md). So each
+  render opens a connection AND a thread of its own; the commands connection, telemetry and the UI's
+  frames never wait. Editing and the transport go on during a render (they edit the session; the render
+  is of the session as it was when sent).
+- **Progress is what is observed, never invented.** A card above the status bar shows the task's name
+  (`Render <file>`, the engine's title), its phase (sent; the engine's task N running, read from
+  `task.list` every 250 ms on the commands connection; checking the file), the time so far, and "the
+  engine reports no percentage for a render" (its task's `progress` is -1). Cancel sends `task.cancel`
+  as soon as the task is known. The outcome is announced once in the status line and stays on the card
+  until dismissed (File > Render Status shows it again). One render at a time; a second is refused.
+- **A file is believed only after it is read back** (`zene_link::export::inspect`): it exists, is the size
+  the engine reported, its SHA-256 equals the engine's (an older file of the same name is never taken for
+  this render), it is not older than the render, its container is the format asked for, its header length
+  (WAV, FLAC STREAMINFO, Ogg Vorbis' last granule; MP3 is not read and the card says so) is the expected
+  one within 50 ms, and for WAV the sound is measured (peak, RMS, 100 ms windows above -60 dBFS). Outcomes:
+  rendered and checked; rendered but SILENT (said, with what to check); failed (the engine's reason);
+  cancelled; not usable (the engine said success but the file is not what it said). None of the last
+  three is ever shown as success.
+- **Expected length**: a range is its ticks at the song's tempo; the whole song is rendered to the bar
+  after the last clip's end (measured: a song ending exactly at bar 4 renders 5 bars, one ending inside
+  bar 8 renders 8). It assumes one tempo and 4/4 (the store has no metre or tempo map): another would
+  show as a length mismatch, which the card words as such.
+- **Render presets are a project undo step in the engine** (measured: `export.preset_apply` and
+  `export.preset_add` each add a journal step and a `project_changed` event, so they count as unsaved
+  changes). The question says so, and Undo names the step "Render Preset" (`Journal::sent_other`) and
+  undoes it one engine step at a time. Creating presets is not in the UI (another client's
+  `export.preset_add` appears in the list).
+
+Measured on the real engine (`real_export_tests.rs`, `0.4.0-alpha.8823+a400ea3`, Dummy device, debug build,
+this loaded machine; evidence `$ZENE_ENGINE_EVIDENCE/real-export/metrics.json` with every report, the
+engine's replies and an independent re-read of each file): the 5-bar song as WAV 9.996 s (expected 10.000),
+80 of 100 windows with sound, peak -2.7 dBFS, the engine answered in 0.40 s; the loop 3.9996 s; bars 1-2 as
+FLAC and Ogg 3.9996 s from their headers, MP3 recognised (`ff fb`); a 66 s song with 24 more busy tracks
+rendered in 3.3 s, its task seen running 0.30 s after Render, a UI rename reached the engine 39 ms after
+it was made while the render ran, UI frames p50 7.5 / p95 12.2 / max 22 ms during it; a cancel answered in
+0.32 s ("the render was cancelled from the task list"), the old file kept, the engine's task `cancelled`;
+muted tracks: 0 of 40 windows with sound, said; preset "Hi 48k" chosen in the UI gave a 48,000 Hz file,
+and Undo restored 44.1 kHz.
+
+Engine behaviour found here (reproductions in the Q050-513 report): the render child is started without
+the engine's `--config` (`controlRenderCliArguments`), so a sandboxed engine's renders read the build
+tree's `.zenestudio.xml` and wrote safe-start, session and crash-report markers into the user's real
+`~/Documents/Zene Studio` (seen: a later child reported "Safe-start mode" from such a marker); once, a
+render to a read-only folder crashed the child (`corrupted double-linked list`, exit 6, 4.7 s) and one to
+`/proc/x.wav` exited 11, where five later runs failed cleanly (exit 1, 0.25 s); the engine writes the asked
+format whatever the file name says (FLAC bytes in `x.wav`) and gives a name without an extension none;
+`export.preset_apply` is journalled as a project edit; `task.list` keeps finished renders and a render's
+`progress` is always -1; `control.commands_list` has no filter (0.86 MB to learn one enum). Rune checks
+the destination itself, so users do not reach the unwritable-folder and extension cases.
+
+**Terra human-use review (Q050-513): PENDING TERRA (skipped by owner 2026-11-28)**, not run and not passed.
+What it needs: a perf build of this branch; the fixture `export.mmpz` the real-engine test saves
+(`$ZENE_ENGINE_EVIDENCE/real-export/export.mmpz`: Notes, a note on every beat of bars 1-4, and Silent, each
+on a channel of its own, tempo 120, the loop on bars 2-3); the launch line `zene-rune --engine-bin $B
+--engine-sandbox --project export.mmpz --engine-log-dir DIR` (Dummy device: "compare audible content"
+needs the rendered file played on a safe real device, arranged separately); the scenario `rune-q050-513`
+in `plans/rune-review-scenarios.json` (render the edited project, open or inspect the file and compare
+its length and content, cancel a render, try an invalid destination); and the two reference snapshots made
+with `--commands ... --settle-ms 8000 --snap --size 1366x768 --scale 1` on that fixture: the question
+(`render.open`, `render.format flac`, `render.range loop`, `render.path P`) and the finished card
+(`render.open`, `render.path P`, `render.start`). A render short enough to finish before Cancel can be
+pressed is likely on small projects (0.4 s); use a longer project for the cancel case.
+
 ## Recording and take preservation (Q050-514)
 
 With an engine, audio tracks record (`app/src/zene_record.rs` the engine side, `record_ui.rs` the
@@ -696,7 +776,7 @@ take landed. Platform, device, backend, capture state (`record.input_get_state`)
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 79 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 87 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.

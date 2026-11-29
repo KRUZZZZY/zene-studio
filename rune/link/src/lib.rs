@@ -23,6 +23,9 @@
 //!
 //! [`render`] and [`wav`] are the playback evidence: an offline `render.render` of a range on a
 //! connection of its own, measured from the WAV (peak, RMS, duration, non-silent windows).
+//! [`export`] is the user's render (Q050-513): its own connection and thread, the engine's task for
+//! it and its cancel, and the check of the written file ([`media`]: container, header duration,
+//! SHA-256).
 //!
 //! [`fake`] is a small fake engine (in-process server or the `zene-fake-engine` binary) for the
 //! deterministic tests; nothing in the UI starts it.
@@ -30,7 +33,9 @@
 pub mod b64;
 pub mod conn;
 pub mod error;
+pub mod export;
 pub mod fake;
+pub mod media;
 pub mod plog;
 pub mod process;
 pub mod proto;

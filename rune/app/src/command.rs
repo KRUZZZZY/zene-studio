@@ -176,6 +176,8 @@ pub enum Command {
     /// "Don't Save" in the unsaved-changes question.
     DialogDiscard,
     DialogCancel,
+    /// Render and export (Q050-513, `export.rs`).
+    Export(crate::export::ExportCmd),
 }
 
 /// A key a command is bound to. `primary` is Ctrl (Cmd on macOS).
@@ -280,6 +282,8 @@ pub static ACTIONS: &[Action] = &[
     act("file.save", "Save", M::File, ctrl('s'), "Save the project to its file (Save As when it has none). The window title says when it is saved", C::SaveProject),
     act("file.save_as", "Save As...", M::File, ctrl_shift('s'), "Save the project to a new file, which becomes its file. Replacing another file asks first", C::SaveAs),
     act("file.revert", "Revert to Saved", M::File, None, "Reopen the project's file, dropping the unsaved changes (asks first)", C::RevertToSaved),
+    div(act("file.render", "Render / Export...", M::File, ctrl_shift('r'), "Render the project to an audio file through the engine (WAV, FLAC, Ogg, MP3): choose the range, the engine's render preset and the file. It runs in the background and can be cancelled", C::Export(crate::export::ExportCmd::Open))),
+    act("file.render_status", "Render Status", M::File, None, "Show the running render, or how the last one ended", C::Export(crate::export::ExportCmd::ShowCard)),
     div(act("file.reset_demo", "Reset Demo Project", M::File, None, "Throw away every edit and reload the demo project", C::ResetDemo)),
     div(act("file.quit", "Quit", M::File, ctrl('q'), "Close Zene. If this window started the engine and the project has unsaved changes, you choose to save, discard or cancel first", C::Quit)),
     act("engine.reconnect", "Reconnect", M::Engine, None, "Connect to the engine again after the connection was lost", C::EngineReconnect),
@@ -453,6 +457,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "presets" => Some(crate::library::LibKind::Preset),
             _ => None,
         }),
+        id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
 }
@@ -927,6 +932,7 @@ impl App {
             C::NewProject | C::OpenProject | C::OpenPath(_) | C::OpenRecent(_) | C::SaveProject | C::SaveAs | C::SaveAsPath(_) | C::RevertToSaved
             | C::OpenRecovery | C::DiscardRecovery | C::DialogOk | C::DialogDiscard | C::DialogCancel => self.run_file(command),
             C::EngineRestart => self.engine.restart(),
+            C::Export(c) => self.run_export(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

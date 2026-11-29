@@ -152,30 +152,33 @@ pub fn handle<S>(no_meters: bool, clock: &Mutex<Clock>, state: &Mutex<S>, projec
     }))
 }
 
-/// `render.render {out, start_ticks?, end_ticks?}`: the whole song (to the last clip's end plus a
-/// bar) or exactly the given span, written as a 16-bit stereo WAV.
+/// `render.render {out, start_ticks?, end_ticks?}`: the whole song (to the bar after the last
+/// clip's end, as the engine) or exactly the given span, written as a 16-bit stereo WAV.
 pub fn render(p: &FProject, args: &Value) -> Reply {
     let out = args["out"].as_str().ok_or(("invalid_args", "'out' is required".to_string()))?;
     let (start, end) = match (args["start_ticks"].as_i64(), args["end_ticks"].as_i64()) {
         (Some(s), Some(e)) if e > s && s >= 0 => (s, e),
-        (None, None) => (0, p.song_end() + 4 * TPB as i64),
+        // As the engine (measured, Q050-513): to the bar after the last clip's end.
+        (None, None) => (0, (p.song_end() / (4 * TPB as i64) + 1) * 4 * TPB as i64),
         _ => return Err(("invalid_args", "pass start_ticks and end_ticks together, end after start".into())),
     };
+    // The applied export preset's rate (fake/render.rs passes it); the render path's default otherwise.
+    let rate = args["rate"].as_u64().map_or(RENDER_RATE, |r| r as u32);
     let secs_per_tick = 60.0 / p.tempo.max(1) as f64 / TPB;
-    let frames = ((end - start) as f64 * secs_per_tick * RENDER_RATE as f64).round() as usize;
+    let frames = ((end - start) as f64 * secs_per_tick * rate as f64).round() as usize;
     let mut pcm = Vec::with_capacity(frames * 4);
     // Which ticks sound, computed once per tick rather than per frame.
     let sounding: Vec<bool> = (start..end).map(|t| !p.sounding_channels(t as f64 + 0.5).is_empty()).collect();
     for i in 0..frames {
-        let t = i as f64 / RENDER_RATE as f64;
+        let t = i as f64 / rate as f64;
         let tick = ((t / secs_per_tick) as usize).min(sounding.len().saturating_sub(1));
         let v = if sounding.get(tick).copied().unwrap_or(false) { 0.3 * (2.0 * std::f64::consts::PI * 440.0 * t).sin() } else { 0.0 };
         let s = (v * 32767.0) as i16;
         pcm.extend_from_slice(&s.to_le_bytes());
         pcm.extend_from_slice(&s.to_le_bytes());
     }
-    let bytes = crate::wav::pcm_bytes(&pcm, 2, RENDER_RATE, 16);
+    let bytes = crate::wav::pcm_bytes(&pcm, 2, rate, 16);
     std::fs::write(out, &bytes).map_err(|e| ("io", format!("{out}: {e}")))?;
-    Ok(json!({"path": out, "format": "wav", "frames": frames, "sample_rate": RENDER_RATE, "channels": 2, "bit_depth": "16", "bytes": bytes.len(),
+    Ok(json!({"path": out, "format": "wav", "frames": frames, "sample_rate": rate, "channels": 2, "bit_depth": "16", "bytes": bytes.len(),
               "range": {"start_ticks": start, "end_ticks": end}}))
 }

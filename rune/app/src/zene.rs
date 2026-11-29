@@ -161,6 +161,8 @@ pub struct ZeneEngine {
     scan_due: bool,
     /// Recording: the input, armed tracks, passes and takes (Q050-514).
     pub record: crate::zene_record::RecordLink,
+    /// Render and export (Q050-513): its own connection and thread per render.
+    pub render: crate::export::Renderer,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -232,6 +234,7 @@ impl ZeneEngine {
             history_reset: false,
             scan_due: true,
             record: Default::default(),
+            render: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -356,6 +359,14 @@ impl ZeneEngine {
                 self.files.recovery.scan(info.file.as_deref());
             }
             self.files.recovery.tick(&conn, info.file.as_deref(), info.modified(), self.store.version(), !self.in_gesture);
+        }
+        if !self.awaiting_load {
+            // A render opens a connection of its own; the commands connection only reads its task.
+            self.render.pump(&conn, self.conn_gen, &self.session.socket_path());
+            for (id, cmd, label) in self.render.take_steps() {
+                self.journal.sent_other(id, cmd, label);
+            }
+            self.messages.extend(self.render.take_messages());
         }
         self.journal.pump(&conn);
         self.messages.extend(self.files.take_messages());
@@ -486,6 +497,9 @@ impl ZeneEngine {
                 self.register_record();
                 return;
             }
+        }
+        if self.render.on_completion(&c) {
+            return;
         }
         if let Some(m) = self.audition.on_completion(&c) {
             self.messages.push(m);
@@ -951,7 +965,7 @@ impl Engine for ZeneEngine {
     }
 
     fn idle(&self) -> bool {
-        !self.busy() && !self.library.view.loading && self.waves.in_flight() == 0 && self.library.art_pending() == 0
+        !self.busy() && !self.library.view.loading && self.waves.in_flight() == 0 && self.library.art_pending() == 0 && !self.render.running()
     }
 
     fn library(&self) -> Option<&crate::library::LibView> {
@@ -1073,6 +1087,14 @@ impl Engine for ZeneEngine {
 
     fn reconnect(&mut self) {
         self.session.reconnect();
+    }
+
+    fn renderer(&mut self) -> Option<&mut crate::export::Renderer> {
+        Some(&mut self.render)
+    }
+
+    fn renderer_ref(&self) -> Option<&crate::export::Renderer> {
+        Some(&self.render)
     }
 
     fn restart(&mut self) {

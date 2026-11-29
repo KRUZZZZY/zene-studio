@@ -256,6 +256,8 @@ pub struct App {
     pub quit_requested: bool,
     /// The File commands' open question (Q050-512).
     pub file_dialog: Option<crate::project_file::FileDialog>,
+    /// The render question and the render card (Q050-513).
+    pub export: crate::export::ExportUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -366,6 +368,7 @@ impl App {
             exit_prompt: None,
             quit_requested: false,
             file_dialog: None,
+            export: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

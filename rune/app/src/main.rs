@@ -13,6 +13,8 @@ mod command;
 mod demo;
 mod dock;
 mod engine;
+mod export;
+mod export_ui;
 mod icons;
 mod inspector;
 mod library;
@@ -86,6 +88,8 @@ mod transport_tests;
 mod mixer_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(all(test, unix))]
 mod real_sync_tests;
 #[cfg(all(test, unix))]
@@ -100,6 +104,8 @@ mod real_file_tests;
 mod record_tests;
 #[cfg(all(test, unix))]
 mod real_record_tests;
+#[cfg(all(test, unix))]
+mod real_export_tests;
 
 use std::time::Duration;
 
@@ -353,6 +359,16 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         }
         last.set((playing, Some(pos), Some(tempo)));
     });
+    // A render in the background: its card follows it (Q050-513).
+    if let Some(r) = s.engine.renderer_ref() {
+        if r.running() {
+            tx.wake_after(Duration::from_millis(100));
+            changed = true;
+        }
+        if RENDERS_SEEN.with(|v| v.replace(r.finished)) != r.finished {
+            changed = true;
+        }
+    }
     if playing || !s.engine.snapshot().meters_idle() {
         tx.wake_after(Duration::from_millis(8));
     }
@@ -392,6 +408,7 @@ thread_local! {
     static WAVES_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static RENDERS_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }
@@ -405,6 +422,15 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Escape => s.run(Command::DialogCancel),
             Key::Enter => s.run(Command::DialogOk),
+            _ => {}
+        }
+        return true;
+    }
+    // The render question is modal too (Q050-513).
+    if s.export.dialog.is_some() {
+        match ev.key {
+            Key::Escape => s.run(Command::Export(export::ExportCmd::CloseDialog)),
+            Key::Enter => s.run(Command::Export(export::ExportCmd::Start)),
             _ => {}
         }
         return true;
