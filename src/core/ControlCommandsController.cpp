@@ -33,10 +33,12 @@
 
 #include "AutomatableModel.h"
 #include "ControlEdit.h"
+#include "ControlAutomationSupport.h"
 #include "ControlRegistry.h"
 #include "ControllerConnection.h"
 #include "ControllerSurface.h"
 #include "Engine.h"
+#include "ProjectJournal.h"
 #include "MidiController.h"
 #include "MidiPort.h"
 #include "Song.h"
@@ -80,6 +82,13 @@ AutomatableModel* modelOfConnection(const ControllerConnection* wanted)
 			return model;
 		}
 		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
+	}
+	// Rune W3: a model outside the song's QObject tree - an instrument's parameter, which controller.map binds -
+	// was reported orphaned (`control: ""`). Every model is a journalled object, so the journal finds it.
+	for (JournallingObject* object : Engine::projectJournal()->journallingObjects())
+	{
+		auto* model = dynamic_cast<AutomatableModel*>(object);
+		if (model != nullptr && model->controllerConnection() == wanted) { return model; }
 	}
 	return nullptr;
 }
@@ -213,11 +222,25 @@ BoundControl findBoundControl(const QString& spec, ControlResult* error)
 	return BoundControl();
 }
 
+//! Rune W3: what a front end shows for a bound control. `control` is the model's fullDisplayName() - the key the
+//! group's commands take - which is empty for a model with no named parent (a controller.map target on an
+//! instrument); `display_name` is the model's own name, and `track` / `parameter` its surface address
+//! (plugin.param_set's), when it has one.
+void insertControlAddress(QJsonObject* state, const AutomatableModel* model)
+{
+	state->insert(QStringLiteral("display_name"), model != nullptr ? model->displayName() : QString());
+	ParameterAddress address;
+	if (model == nullptr || !addressableParameterForModel(model, &address)) { return; }
+	state->insert(QStringLiteral("track"), address.target);
+	state->insert(QStringLiteral("parameter"), address.parameter.id());
+}
+
 //! One bound control's state, as every command in this group reports it.
 QJsonObject controlState(const BoundControl& bound)
 {
 	QJsonObject state;
 	state.insert(QStringLiteral("control"), bound.name);
+	insertControlAddress(&state, bound.model);
 	state.insert(QStringLiteral("channel"), bound.controller->midiPort().inputChannel());
 	state.insert(QStringLiteral("controller"), bound.controller->midiPort().inputController());
 	state.insert(QStringLiteral("soft_takeover"), bound.controller->softTakeoverEnabled());
@@ -247,6 +270,9 @@ QJsonObject controlStateSchema(std::initializer_list<std::pair<QString, QJsonObj
 {
 	QJsonObject schema = objectSchema({
 		{QStringLiteral("control"), stringProperty()},
+		{QStringLiteral("display_name"), stringProperty()},
+		{QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("parameter"), stringProperty()},
 		{QStringLiteral("channel"), integerProperty(0, 16)},
 		{QStringLiteral("controller"), integerProperty(-1, 127)},
 		{QStringLiteral("soft_takeover"), booleanProperty()},

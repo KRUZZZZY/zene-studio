@@ -48,6 +48,7 @@
 #include "TrackContainer.h"
 #include "TrackFolder.h"
 #include "TrackView.h"
+#include "EditLocks.h"
 
 namespace lmms
 {
@@ -354,6 +355,25 @@ QJsonObject clipState(const ClipRef& ref)
 	return entry;
 }
 
+QJsonObject fadeShapeProperty()
+{
+	return enumProperty({QStringLiteral("linear"), QStringLiteral("exponential"), QStringLiteral("logarithmic"), QStringLiteral("s_curve"), QStringLiteral("equal_power")});
+}
+
+void insertClipLockAndLoop(QJsonObject* entry, const Clip* clip, const Track* track)
+{
+	// Rune W2: a read-back for the lock and the content loop, which only project.locks and clip.set_loop's own
+	// reply reported. `locked` is the clip's own lock, `track_locked` its track's (either one blocks an edit).
+	entry->insert(QStringLiteral("locked"), EditLocks::instance().clipLocked(clip->id()));
+	entry->insert(QStringLiteral("track_locked"), track != nullptr && EditLocks::instance().trackLocked(track->id()));
+	const ClipEdits& edits = clip->clipEdits();
+	entry->insert(QStringLiteral("loop_ticks"), edits.loopTicks);  // a MIDI clip's content loop, 0: none
+	// An audio clip's loop, in source frames (all 0: none) - clip.set_loop's start / frames / offset.
+	entry->insert(QStringLiteral("loop_start_frame"), static_cast<double>(edits.audioLoopStart));
+	entry->insert(QStringLiteral("loop_frames"), static_cast<double>(edits.audioLoopFrames));
+	entry->insert(QStringLiteral("loop_offset_frames"), static_cast<double>(edits.audioLoopOffset));
+}
+
 QJsonObject noteState(const Note* note, int index)
 {
 	QJsonObject entry;
@@ -440,6 +460,7 @@ QJsonObject trackEditState(Track* track, int index)
 	entry.insert(QStringLiteral("muted"), track->isMuted());
 	entry.insert(QStringLiteral("soloed"), track->isSolo());
 	insertSoloFields(&entry, track);  // Q050-521: muted_by_solo, muted_own
+	entry.insert(QStringLiteral("locked"), EditLocks::instance().trackLocked(track->id()));  // Rune W2
 	entry.insert(QStringLiteral("clip_count"), track->numOfClips());
 	entry.insert(QStringLiteral("folder"), track->parentFolder() != nullptr
 		? control::trackIdOf(track->parentFolder()) : QString());

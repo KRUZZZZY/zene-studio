@@ -181,6 +181,9 @@ LMMS_EXPORT bool controlDeviceParameters(const ControlTarget& target, const QStr
 
 //! The effect as dsp.get_state reports it, addressing it as "fx-<index>".
 LMMS_EXPORT QJsonObject controlEffectJson(Effect* effect, int index);
+//! The plug-in's OWN name (Rune 515): a hosted plug-in's key name (the VST3/CLAP/LV2 plug-in), else the
+//! descriptor's display name - which for a hosted format names only the format ("VST3").
+LMMS_EXPORT QString controlPluginOwnName(const Plugin* plugin);
 
 //! The effect's own state XML, wrapped in this fork's container element
 //! (<zenepluginstate plugin="..." ladspa_file="..." ladspa_label="...">).

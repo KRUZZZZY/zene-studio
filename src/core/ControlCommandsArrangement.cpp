@@ -241,6 +241,7 @@ void registerTrackAdd(ControlRegistry& registry)
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
 		{QStringLiteral("muted_own"), control::booleanProperty()},
+		{QStringLiteral("locked"), control::booleanProperty()},  // Rune W2
 		{QStringLiteral("track_count"), control::numberProperty()},
 		{QStringLiteral("visible"), control::booleanProperty()},
 	});
@@ -335,6 +336,7 @@ void registerTrackRemove(ControlRegistry& registry)
 		{QStringLiteral("soloed"), control::booleanProperty()},
 		{QStringLiteral("muted_by_solo"), control::booleanProperty()},  // Q050-521
 		{QStringLiteral("muted_own"), control::booleanProperty()},
+		{QStringLiteral("locked"), control::booleanProperty()},  // Rune W2
 		{QStringLiteral("type"), control::stringProperty()},
 		{QStringLiteral("lanes_removed"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("visible"), control::booleanProperty()},

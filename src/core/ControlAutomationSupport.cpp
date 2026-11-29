@@ -127,6 +127,11 @@ QJsonObject pointJson(const AutomationClip::TimemapIterator& it, const Automatab
 	point.insert(QStringLiteral("in_tangent"), static_cast<double>(INTAN(it)));
 	point.insert(QStringLiteral("out_tangent"), static_cast<double>(OUTTAN(it)));
 	point.insert(QStringLiteral("locked_tangents"), LOCKEDTAN(it));
+	// Rune W2: the point's own curve to the next point and its bend, as automation.set_curve names them.
+	static const QStringList curves{QStringLiteral("clip"), QStringLiteral("hold"), QStringLiteral("linear"),
+		QStringLiteral("smooth"), QStringLiteral("bend")};
+	point.insert(QStringLiteral("curve"), curves.value(static_cast<int>(it.value().curve())));
+	point.insert(QStringLiteral("bend"), static_cast<double>(it.value().bend()));
 	return point;
 }
 

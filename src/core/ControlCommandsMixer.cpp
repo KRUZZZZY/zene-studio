@@ -113,6 +113,10 @@ QJsonObject channelState(MixerChannel* channel)
 		send.insert(QStringLiteral("to"), control::channelIdOf(route->receiver()));
 		send.insert(QStringLiteral("amount"), static_cast<double>(route->amount()->value()));
 		send.insert(QStringLiteral("pre_fader"), route->preFader());
+		// Rune W3: the send's own pan (mixer.send_pan) and on/off switch (mixer.send_enable), which only
+		// routing.matrix and the snapshots reported.
+		send.insert(QStringLiteral("pan"), static_cast<double>(route->pan()->value()));
+		send.insert(QStringLiteral("enabled"), route->enabledModel()->value());
 		control::addRouteChannels(&send, *route);  // Q050-155.2: only when a side is not stereo
 		sends.append(send);
 	}

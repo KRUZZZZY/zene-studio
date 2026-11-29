@@ -327,7 +327,9 @@ class Scenario:
         self.managed(parent)
         reply = self.s.call("plugin.editor_open", device)
         self.r.expect("%s open without placement: reply keys unchanged" % fmt, {
-            "ok": reply.get("ok"), "keys": sorted(result_of(reply).keys()) == ["name", "open", "plugin", "target"]}, reply)
+            "ok": reply.get("ok"), "keys": sorted(result_of(reply).keys()) == ["name", "open", "plugin", "plugin_name", "target"]}, reply)
+        # (2026-11-29, Rune engine lane: `plugin_name`, the plug-in's own name, is an additive key of every
+        # editor_open / editor_close reply; the placement keys are still absent without placement.)
         listed = self.editors_of("target", device["target"])
         window = listed[0].get("window") if listed else None
         if window:

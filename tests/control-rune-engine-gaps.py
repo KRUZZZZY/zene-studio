@@ -24,6 +24,13 @@ so a take records a tone a track plays: nothing is audible and nothing leaves th
                           requested_path; the session's file is that file (gap 3).
  8. arm-keeps-file        track.set_arm {file:<existing>} is refused `refused` and leaves the file's bytes alone;
                           with overwrite:true it arms (Q050-514 gap 1: the file was silently truncated).
+ 9. readback-locks-loops  clip.get_state / clip.list report locked, track_locked, loop_ticks; track.get_state and
+                          track.list report a track's locked (W2: no read reported them).
+10. readback-sends        mixer.get_state reports each send's pan and enabled (W3).
+11. readback-points       automation.get_state reports each point's curve and bend (W2).
+12. readback-notes        note.list reports slide and lyric (W4).
+13. readback-devices      dsp.get_state reports a device's delta switch and plugin_name (W3, Q050-515).
+14. readback-surface      controller.surface_state names a mapped control: display_name, track, parameter (W3).
 
 Usage: control-rune-engine-gaps.py <zene-binary> [check-name ...]
 Exit codes: 0 every check held; 1 a check failed (the transcript is printed).
@@ -220,6 +227,114 @@ def check_arm_keeps_file(session, recorder, instance, fixture):
     session.result("track.set_arm", {"track": fixture.vox, "armed": False})
 
 
+def find_dicts(value, predicate):
+    """Every dict inside @a value (recursively) that @a predicate accepts."""
+    found = []
+    if isinstance(value, dict):
+        found += [value] if predicate(value) else []
+        for item in value.values():
+            found += find_dicts(item, predicate)
+    elif isinstance(value, list):
+        for item in value:
+            found += find_dicts(item, predicate)
+    return found
+
+
+def first(items):
+    return items[0] if items else {}
+
+
+def clip_lock_and_loop(session, track, clip):
+    """clip.get_state and the clip's clip.list row, after clip.set_loop 96 and clip.set_locked."""
+    session.result("clip.set_loop", {"clip": clip, "length": 96})
+    session.result("clip.set_locked", {"clip": clip, "locked": True})
+    state = session.result("clip.get_state", {"clip": clip})
+    listed = first([c for c in session.result("clip.list", {"track": track}).get("clips") or [] if c.get("clip") == clip])
+    session.result("clip.set_locked", {"clip": clip, "locked": False})
+    return state, listed
+
+
+def check_readback_locks_loops(session, recorder, instance, fixture):
+    track = session.result("track.add", {"type": "instrument", "name": "Locks"}).get("id")
+    clip = session.result("clip.add", {"track": track, "position": 0, "length": 384}).get("id")
+    state, listed = clip_lock_and_loop(session, track, clip)
+    both = [(r.get("locked"), r.get("loop_ticks")) for r in (state, listed)]
+    recorder.check("readback-locks-loops: clip.get_state and clip.list report the lock and the loop",
+                   both == [(True, 96)] * 2, "state=%r listed=%r" % (state, listed))
+    session.result("track.set_locked", {"track": track, "locked": True})
+    got = session.result("track.get_state", {"track": track})
+    row = first([t for t in session.result("track.list").get("tracks") or [] if t.get("id") == track])
+    recorder.check("readback-locks-loops: track.get_state and track.list report the track's lock",
+                   [got.get("locked"), row.get("locked")] == [True, True], "state=%r row=%r" % (got, row))
+    session.result("track.set_locked", {"track": track, "locked": False})
+
+
+def check_readback_sends(session, recorder, instance, fixture):
+    source = session.result("mixer.add_channel").get("channel")
+    target = session.result("mixer.add_channel").get("channel")
+    session.result("mixer.send_to", {"channel": source, "to": target, "amount": 0.5})
+    session.result("mixer.send_pan", {"channel": source, "to": target, "pan": -0.5})
+    session.result("mixer.send_enable", {"channel": source, "to": target, "enabled": False})
+    sends = [s for c in session.result("mixer.get_state").get("channels") or [] if c.get("id") == source
+             for s in c.get("sends") or [] if s.get("to") == target]
+    send = first(sends)
+    recorder.check("readback-sends: mixer.get_state reports the send's pan and switch",
+                   send.get("pan") == -0.5 and send.get("enabled") is False, "send=%r" % send)
+
+
+def check_readback_points(session, recorder, instance, fixture):
+    track = session.result("track.add", {"type": "instrument", "name": "Auto", "instrument": "tripleoscillator"}).get("id")
+    session.result("automation.add_point", {"track": track, "parameter": "inst/0", "ticks": 0, "value": 0.5})
+    session.result("automation.add_point", {"track": track, "parameter": "inst/0", "ticks": 192, "value": 0.2})
+    session.result("automation.set_curve", {"track": track, "parameter": "inst/0", "ticks": 0, "curve": "bend", "bend": 0.25})
+    points = find_dicts(session.result("automation.get_state", {"track": track}), lambda d: d.get("ticks") == 0 and "out_tangent" in d)
+    point = first(points)
+    recorder.check("readback-points: automation.get_state reports the point's curve and bend",
+                   point.get("curve") == "bend" and abs((point.get("bend") or 0) - 0.25) < 1e-6, "point=%r" % point)
+
+
+def check_readback_notes(session, recorder, instance, fixture):
+    track = session.result("track.add", {"type": "instrument", "name": "Notes"}).get("id")
+    clip = session.result("clip.add", {"track": track, "position": 0, "length": 192}).get("id")
+    session.result("note.add", {"clip": clip, "key": 60, "position": 0, "length": 48})
+    note = first(session.result("note.list", {"clip": clip}).get("notes") or []).get("note")
+    session.result("note.slide_set", {"clip": clip, "note": note, "slide": True})
+    session.result("note.lyrics", {"clip": clip, "text": "la"})
+    row = first(session.result("note.list", {"clip": clip}).get("notes") or [])
+    recorder.check("readback-notes: note.list reports slide and lyric", row.get("slide") is True and row.get("lyric") == "la",
+                   "row=%r" % row)
+
+
+def load_builtin_effect(session, target):
+    """The fx-<n> of the first loadable built-in effect on @a target, or None."""
+    listed = session.result("plugin.list", {"kind": "effect", "loadable_only": True}).get("devices") or []
+    builtin = [d.get("id") for d in listed if d.get("format") == "builtin"] or [d.get("id") for d in listed]
+    for device in builtin[:5]:
+        fx = (session.call("plugin.load", {"target": target, "device": device}).get("result") or {}).get("id")
+        if fx:
+            return fx
+    return None
+
+
+def check_readback_devices(session, recorder, instance, fixture):
+    fx = load_builtin_effect(session, fixture.tone)
+    session.result("plugin.delta", {"target": fixture.tone, "plugin": fx, "on": True})
+    devices = find_dicts(session.result("dsp.get_state", {"target": fixture.tone}), lambda d: d.get("id") == fx and "delta" in d)
+    entry = first(devices)
+    recorder.check("readback-devices: dsp.get_state reports the delta switch and the plug-in's own name",
+                   entry.get("delta") is True and bool(entry.get("plugin_name")),
+                   "fx=%r entry=%r" % (fx, {k: entry.get(k) for k in ("id", "delta", "plugin_name", "display_name")}))
+    session.result("plugin.delta", {"target": fixture.tone, "plugin": fx, "on": False})
+
+
+def check_readback_surface(session, recorder, instance, fixture):
+    session.result("controller.map", {"controller": 7, "channel": 2, "track": fixture.tone, "parameter": "inst/0"})
+    controls = session.result("controller.surface_state").get("controls") or []
+    mapped = first([c for c in controls if c.get("parameter") == "inst/0"])
+    recorder.check("readback-surface: a mapped control is named and addressed",
+                   bool(mapped.get("display_name")) and mapped.get("track") == fixture.tone, "controls=%r" % controls)
+
+
 CHECKS = [
     ("take-undo-redo-save", check_take_undo_redo_save),
     ("take-render", check_take_render),
@@ -229,6 +344,12 @@ CHECKS = [
     ("redo-after-track-add", check_redo_after_track_add),
     ("save-extension", check_save_extension),
     ("arm-keeps-file", check_arm_keeps_file),
+    ("readback-locks-loops", check_readback_locks_loops),
+    ("readback-sends", check_readback_sends),
+    ("readback-points", check_readback_points),
+    ("readback-notes", check_readback_notes),
+    ("readback-devices", check_readback_devices),
+    ("readback-surface", check_readback_surface),
 ]
 
 

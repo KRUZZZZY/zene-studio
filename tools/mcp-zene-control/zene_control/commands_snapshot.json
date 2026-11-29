@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-11-29T08:32:26Z",
+  "captured_at": "2026-11-29T08:53:45Z",
   "commands": [
     {
       "args_schema": {
@@ -4803,12 +4803,26 @@
             "type": "number"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
             "type": "number"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "gain_db": {
@@ -5137,6 +5151,13 @@
             "type": "integer"
           },
           "in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "mode": {
@@ -5151,9 +5172,23 @@
             "type": "integer"
           },
           "out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           }
         },
@@ -5238,6 +5273,13 @@
             "type": "integer"
           },
           "in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "mode": {
@@ -5257,6 +5299,13 @@
             "type": "integer"
           },
           "out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "overlap": {
@@ -5265,6 +5314,13 @@
             "type": "integer"
           },
           "shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           }
         },
@@ -5368,12 +5424,26 @@
             "type": "number"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
             "type": "number"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "gain_db": {
@@ -5676,12 +5746,26 @@
             "type": "number"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
             "type": "number"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "frames": {
@@ -5720,6 +5804,21 @@
             ]
           },
           "length": {
+            "type": "integer"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "loop_frames": {
+            "type": "number"
+          },
+          "loop_offset_frames": {
+            "type": "number"
+          },
+          "loop_start_frame": {
+            "type": "number"
+          },
+          "loop_ticks": {
             "type": "integer"
           },
           "muted": {
@@ -5769,6 +5868,9 @@
           },
           "track": {
             "type": "string"
+          },
+          "track_locked": {
+            "type": "boolean"
           },
           "track_type": {
             "type": "string"
@@ -6799,6 +6901,13 @@
             "type": "integer"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
@@ -6812,6 +6921,13 @@
             "type": "integer"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           }
         },
@@ -6842,6 +6958,13 @@
             "type": "integer"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
@@ -6855,6 +6978,13 @@
             "type": "integer"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "gain_db": {
@@ -6937,6 +7067,13 @@
             "type": "integer"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
@@ -6950,6 +7087,13 @@
             "type": "integer"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "gain_db": {
@@ -7096,6 +7240,13 @@
             "type": "integer"
           },
           "fade_in_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "fade_out": {
@@ -7109,6 +7260,13 @@
             "type": "integer"
           },
           "fade_out_shape": {
+            "enum": [
+              "linear",
+              "exponential",
+              "logarithmic",
+              "s_curve",
+              "equal_power"
+            ],
             "type": "string"
           },
           "gain_db": {
@@ -9768,6 +9926,9 @@
             "minimum": -1,
             "type": "integer"
           },
+          "display_name": {
+            "type": "string"
+          },
           "feedback": {
             "type": "boolean"
           },
@@ -9788,11 +9949,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "parameter": {
+            "type": "string"
+          },
           "soft_takeover": {
             "type": "boolean"
           },
           "takeover_target": {
             "type": "number"
+          },
+          "track": {
+            "type": "string"
           },
           "value": {
             "type": "number"
@@ -9964,6 +10131,9 @@
             "minimum": -1,
             "type": "integer"
           },
+          "display_name": {
+            "type": "string"
+          },
           "feedback": {
             "type": "boolean"
           },
@@ -9977,11 +10147,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "parameter": {
+            "type": "string"
+          },
           "soft_takeover": {
             "type": "boolean"
           },
           "takeover_target": {
             "type": "number"
+          },
+          "track": {
+            "type": "string"
           },
           "value": {
             "type": "number"
@@ -22005,6 +22181,9 @@
           "plugin": {
             "type": "string"
           },
+          "plugin_name": {
+            "type": "string"
+          },
           "target": {
             "type": "string"
           },
@@ -22135,6 +22314,9 @@
             ]
           },
           "plugin": {
+            "type": "string"
+          },
+          "plugin_name": {
             "type": "string"
           },
           "target": {
@@ -35553,6 +35735,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "locked": {
+            "type": "boolean"
+          },
           "muted": {
             "type": "boolean"
           },
@@ -36232,6 +36417,9 @@
           "kept_roles": {
             "type": "array"
           },
+          "locked": {
+            "type": "boolean"
+          },
           "monitor": {
             "enum": [
               "off",
@@ -36582,6 +36770,9 @@
             "maximum": 1919808,
             "minimum": 0,
             "type": "integer"
+          },
+          "locked": {
+            "type": "boolean"
           },
           "muted": {
             "type": "boolean"
@@ -37211,6 +37402,9 @@
           },
           "kept_roles": {
             "type": "array"
+          },
+          "locked": {
+            "type": "boolean"
           },
           "muted": {
             "type": "boolean"
@@ -43020,13 +43214,13 @@
   "count": 948,
   "instance": {
     "binary": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/build/zene",
-    "binary_bytes": 37262216,
-    "binary_sha256": "a1a5e1c412b91b56dde5153200f7a08c74ecda783bfecca1beb77b36b6fc2e68",
+    "binary_bytes": 37279944,
+    "binary_sha256": "70990e8e60ad5ff1878d48bac91fb237ad80f96fe8f29bfcbb37b587831696bc",
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-7bwnmhcg/zene.sock",
-    "version": "0.4.0-alpha.8825+257fc42"
+    "source_socket": "/tmp/zctl-run-t66ocxb7/zene.sock",
+    "version": "0.4.0-alpha.8827+bf5421d"
   },
   "kind": "zene-control-command-list",
   "proto": 1,

@@ -72,6 +72,7 @@ QJsonObject chainJson(const ControlTarget& target)
 		entry.insert(QStringLiteral("plugin"), QString::fromUtf8(instrument->descriptor()->name));
 		entry.insert(QStringLiteral("display_name"),
 			QString::fromUtf8(instrument->descriptor()->displayName));
+		entry.insert(QStringLiteral("plugin_name"), controlPluginOwnName(instrument));  // Rune 515: its own name
 		entry.insert(QStringLiteral("parameters"),
 			controlParameterList(controlInstrumentParameters(
 				const_cast<Instrument*>(instrument))));

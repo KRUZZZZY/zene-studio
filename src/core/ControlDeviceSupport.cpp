@@ -470,6 +470,14 @@ AutomatableModel* controlResolveParameter(Effect* effect, const QString& name, i
 	return controlResolveParameterIn(controlEffectParameters(effect), name, index, hasIndex, error);
 }
 
+QString controlPluginOwnName(const Plugin* plugin)
+{
+	// A hosted format's descriptor names the FORMAT ("VST3", "CLAP"); the plug-in's own name is its key's.
+	const Plugin::Descriptor::SubPluginFeatures::Key& key = plugin->key();
+	if (!key.name.isEmpty()) { return key.name; }
+	return QString::fromUtf8(plugin->descriptor()->displayName);
+}
+
 QJsonObject controlEffectJson(Effect* effect, int index)
 {
 	QJsonObject out;
@@ -477,6 +485,8 @@ QJsonObject controlEffectJson(Effect* effect, int index)
 	out.insert(QStringLiteral("index"), index);
 	out.insert(QStringLiteral("plugin"), QString::fromUtf8(effect->descriptor()->name));
 	out.insert(QStringLiteral("display_name"), QString::fromUtf8(effect->descriptor()->displayName));
+	out.insert(QStringLiteral("plugin_name"), controlPluginOwnName(effect));  // Rune 515: the plug-in's own name
+	out.insert(QStringLiteral("delta"), effect->deltaTap().enabled());          // Rune W3: plugin.delta's switch
 	out.insert(QStringLiteral("enabled"), effect->isEnabled());
 	out.insert(QStringLiteral("processing"), effect->isProcessingAudio());
 	out.insert(QStringLiteral("wet"), static_cast<double>(effect->wetLevel()));

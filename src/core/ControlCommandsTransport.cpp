@@ -40,6 +40,7 @@
 #include "Song.h"
 #include "Track.h"
 #include "TrackFolder.h"
+#include "EditLocks.h"
 
 namespace lmms
 {
@@ -75,6 +76,7 @@ QJsonObject trackState(Track* track, int index)
 	entry.insert(QStringLiteral("muted"), track->isMuted());
 	entry.insert(QStringLiteral("soloed"), track->isSolo());
 	control::insertSoloFields(&entry, track);  // Q050-521: solo reported apart from the mute
+	entry.insert(QStringLiteral("locked"), EditLocks::instance().trackLocked(track->id()));  // Rune W2 (track.set_locked)
 	// R2.1: the monitor mode, and - for an audio track that monitors - the frames its gate
 	// has passed, the engine's own reading of whether the input is being heard.
 	entry.insert(QStringLiteral("monitor"), monitorModeName(track->monitorMode()));
@@ -416,6 +418,7 @@ void registerTransportCommands(ControlRegistry& registry)
 			{QStringLiteral("pinned"), booleanProperty()},
 			{QStringLiteral("soloed"), booleanProperty()},
 			{QStringLiteral("visible"), booleanProperty()},
+			{QStringLiteral("locked"), booleanProperty()},
 			{QStringLiteral("role"), stringProperty()},
 			{QStringLiteral("kept_roles"), arrayProperty()},
 		});

@@ -85,11 +85,13 @@ ControlResult listClips(const QJsonObject& args)
 		{
 			if (!text.isEmpty() && !clip->name().contains(text, Qt::CaseInsensitive)) { continue; }
 			if (clips.size() >= limit) { break; }
-			clips.append(QJsonObject{{QStringLiteral("clip"), clipIdOf(clip)}, {QStringLiteral("name"), clip->name()},
+			QJsonObject entry{{QStringLiteral("clip"), clipIdOf(clip)}, {QStringLiteral("name"), clip->name()},
 				{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("track_name"), track->name()},
 				{QStringLiteral("start"), static_cast<int>(clip->startPosition().getTicks())},
 				{QStringLiteral("length"), static_cast<int>(clip->length().getTicks())},
-				{QStringLiteral("kind"), track->type() == Track::Type::Instrument ? QStringLiteral("midi") : kindOf(clip)}});
+				{QStringLiteral("kind"), track->type() == Track::Type::Instrument ? QStringLiteral("midi") : kindOf(clip)}};
+			insertClipLockAndLoop(&entry, clip, track);  // Rune W2: locked, track_locked, loop_*
+			clips.append(entry);
 		}
 	}
 	if (!matchedTrack)

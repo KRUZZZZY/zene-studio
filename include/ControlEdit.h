@@ -167,6 +167,13 @@ LMMS_EXPORT bool captureTrackXml(const Track* track, QString* xml, int maxChars)
 //! XML does not parse or names no track element.
 LMMS_EXPORT Track* restoreTrackFromXml(const QString& xml, TrackContainer* container);
 
+//! Rune W2: a fade shape as a schema enum (the names fadeShapeName() writes), not only in description text.
+LMMS_EXPORT QJsonObject fadeShapeProperty();
+
+//! Rune W2: a clip's lock (its own and its track's) and its content loop, the fields clipState() and clip.list
+//! report: locked, track_locked, loop_ticks, loop_start_frame, loop_frames, loop_offset_frames.
+LMMS_EXPORT void insertClipLockAndLoop(QJsonObject* entry, const Clip* clip, const Track* track);
+
 // ---------------------------------------------------------------------------
 // SPEC A16 transactions
 // ---------------------------------------------------------------------------

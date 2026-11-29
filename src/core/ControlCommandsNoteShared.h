@@ -34,6 +34,7 @@
 #include "Engine.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteConditions.h"
 #include "Song.h"
 
 namespace lmms::control::notes
@@ -58,7 +59,9 @@ inline QJsonObject noteJson(const Note* note)
 		{QStringLiteral("velocity"), static_cast<int>(note->getVolume())}, {QStringLiteral("pan"), static_cast<int>(note->getPanning())},
 		{QStringLiteral("probability"), static_cast<double>(note->probability())}, {QStringLiteral("selected"), note->selected()},
 		{QStringLiteral("muted"), note->muted()}, {QStringLiteral("release_velocity"), note->releaseVelocity()},
-		{QStringLiteral("quantised"), note->hasUnquantisedTiming()}};
+		{QStringLiteral("quantised"), note->hasUnquantisedTiming()},
+		// Rune W4: the slide flag (note.slide_set) and the lyric (note.lyrics), "" for none.
+		{QStringLiteral("slide"), note->slide()}, {QStringLiteral("lyric"), lyricText(note->conditions().lyric)}};
 }
 
 //! After an edit of @a clip (checkpointed first): sort, size, mirror to linked copies, and the reply.

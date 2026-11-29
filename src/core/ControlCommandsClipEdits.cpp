@@ -331,8 +331,8 @@ void registerClipSetGain(ControlRegistry& registry)
 		{QStringLiteral("inverted"), control::booleanProperty()},
 		{QStringLiteral("fade_in"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out"), control::integerProperty(0, MaxSongLength)},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("fade_in_offset"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out_offset"), control::integerProperty(0, MaxSongLength)},
 	});
@@ -395,8 +395,8 @@ void registerClipSetPolarity(ControlRegistry& registry)
 		{QStringLiteral("fade_in_offset"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out_offset"), control::integerProperty(0, MaxSongLength)},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
@@ -444,8 +444,8 @@ void registerClipSetFade(ControlRegistry& registry)
 		{QStringLiteral("clip"), control::stringProperty()},
 		{QStringLiteral("fade_in"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out"), control::integerProperty(0, MaxSongLength)},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("fade_in_offset"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out_offset"), control::integerProperty(0, MaxSongLength)},
 	}, {QStringLiteral("clip")});
@@ -455,8 +455,8 @@ void registerClipSetFade(ControlRegistry& registry)
 		{QStringLiteral("inverted"), control::booleanProperty()},
 		{QStringLiteral("fade_in"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out"), control::integerProperty(0, MaxSongLength)},
-		{QStringLiteral("fade_in_shape"), control::stringProperty()},
-		{QStringLiteral("fade_out_shape"), control::stringProperty()},
+		{QStringLiteral("fade_in_shape"), fadeShapeProperty()},
+		{QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("fade_in_offset"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("fade_out_offset"), control::integerProperty(0, MaxSongLength)},
 	});
@@ -484,22 +484,22 @@ void registerClipCrossfade(ControlRegistry& registry)
 		{QStringLiteral("out"), control::stringProperty()},
 		{QStringLiteral("in"), control::stringProperty()},
 		{QStringLiteral("mode"), control::stringProperty()},
-		{QStringLiteral("shape"), control::stringProperty()},
+		{QStringLiteral("shape"), fadeShapeProperty()},
 		{QStringLiteral("out_length"), control::integerProperty(1, MaxSongLength)},
 		{QStringLiteral("in_length"), control::integerProperty(1, MaxSongLength)},
-		{QStringLiteral("out_shape"), control::stringProperty()},
-		{QStringLiteral("in_shape"), control::stringProperty()},
+		{QStringLiteral("out_shape"), fadeShapeProperty()},
+		{QStringLiteral("in_shape"), fadeShapeProperty()},
 	}, {QStringLiteral("out"), QStringLiteral("in")});
 	cmd.resultSchema = control::objectSchema({
 		{QStringLiteral("out"), control::stringProperty()},
 		{QStringLiteral("in"), control::stringProperty()},
 		{QStringLiteral("overlap"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("mode"), control::stringProperty()},
-		{QStringLiteral("shape"), control::stringProperty()},
+		{QStringLiteral("shape"), fadeShapeProperty()},
 		{QStringLiteral("out_fade_out"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("in_fade_in"), control::integerProperty(0, MaxSongLength)},
-		{QStringLiteral("out_shape"), control::stringProperty()},
-		{QStringLiteral("in_shape"), control::stringProperty()},
+		{QStringLiteral("out_shape"), fadeShapeProperty()},
+		{QStringLiteral("in_shape"), fadeShapeProperty()},
 		{QStringLiteral("out_fade_out_offset"), control::integerProperty(0, MaxSongLength)},
 		{QStringLiteral("in_fade_in_offset"), control::integerProperty(0, MaxSongLength)},
 	});

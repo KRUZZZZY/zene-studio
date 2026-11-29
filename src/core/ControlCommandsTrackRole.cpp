@@ -483,6 +483,7 @@ void registerTrackRoleCommands(ControlRegistry& registry)
 		{QStringLiteral("soloed"), booleanProperty()},
 		{QStringLiteral("muted_by_solo"), booleanProperty()},  // Q050-521
 		{QStringLiteral("muted_own"), booleanProperty()},
+		{QStringLiteral("locked"), booleanProperty()},  // Rune W2
 		{QStringLiteral("folder"), stringProperty()},
 		{QStringLiteral("visible"), booleanProperty()},
 	});

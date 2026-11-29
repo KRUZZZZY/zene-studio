@@ -109,6 +109,7 @@ QJsonObject fullClipState(const ClipRef& ref)
 	state.insert(QStringLiteral("transpose"), ref.clip->clipEdits().transpose);
 	state.insert(QStringLiteral("gain_envelope_points"), ref.clip->clipEdits().envelopeCount);
 	insertSource(&state, ref.clip);
+	insertClipLockAndLoop(&state, ref.clip, ref.track);  // Rune W2: locked, track_locked, loop_*
 	return state;
 }
 
@@ -233,12 +234,16 @@ QJsonObject clipStateResultSchema()
 		{QStringLiteral("note_count"), nullable(integerProperty())},
 		{QStringLiteral("channels"), nullable(integerProperty())}, {QStringLiteral("layout"), nullable(stringProperty())},
 		{QStringLiteral("gain_db"), numberProperty()}, {QStringLiteral("inverted"), booleanProperty()},
-		{QStringLiteral("fade_in"), numberProperty()}, {QStringLiteral("fade_in_shape"), stringProperty()},
-		{QStringLiteral("fade_out"), numberProperty()}, {QStringLiteral("fade_out_shape"), stringProperty()},
+		{QStringLiteral("fade_in"), numberProperty()}, {QStringLiteral("fade_in_shape"), fadeShapeProperty()},
+		{QStringLiteral("fade_out"), numberProperty()}, {QStringLiteral("fade_out_shape"), fadeShapeProperty()},
 		{QStringLiteral("transpose"), integerProperty()}, {QStringLiteral("gain_envelope_points"), integerProperty()},
 		{QStringLiteral("path"), nullable(stringProperty())}, {QStringLiteral("sample_rate"), nullable(integerProperty())},
 		{QStringLiteral("frames"), nullable(integerProperty())}, {QStringLiteral("start_frame"), nullable(integerProperty())},
 		{QStringLiteral("reversed"), nullable(booleanProperty())},
+		// Rune W2 (insertClipLockAndLoop): the lock and the content loop.
+		{QStringLiteral("locked"), booleanProperty()}, {QStringLiteral("track_locked"), booleanProperty()},
+		{QStringLiteral("loop_ticks"), integerProperty()}, {QStringLiteral("loop_start_frame"), numberProperty()},
+		{QStringLiteral("loop_frames"), numberProperty()}, {QStringLiteral("loop_offset_frames"), numberProperty()},
 	});
 }
 

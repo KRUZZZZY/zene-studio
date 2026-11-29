@@ -34,6 +34,7 @@
 #include <QJsonObject>
 
 #include "ControlCommandsOutOfProcessShared.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Effect.h"
@@ -49,8 +50,11 @@ namespace
 
 QJsonObject editorState(const control::HostedDevice& device, bool open)
 {
+	// Rune 515: `name` is the descriptor's display name, which for a hosted format is the format ("VST3");
+	// `plugin_name` is the plug-in's own.
 	return QJsonObject{{QStringLiteral("target"), device.targetId}, {QStringLiteral("plugin"), device.deviceId},
-		{QStringLiteral("name"), device.pluginLabel}, {QStringLiteral("open"), open}};
+		{QStringLiteral("name"), device.pluginLabel}, {QStringLiteral("open"), open},
+		{QStringLiteral("plugin_name"), device.plugin() != nullptr ? controlPluginOwnName(device.plugin()) : device.pluginLabel}};
 }
 
 //! Why @a device's own editor cannot open whatever the placement, or an ok result.
@@ -204,6 +208,7 @@ void registerOne(ControlRegistry& registry, const char* verb, const QString& des
 		{QStringLiteral("plugin"), control::stringProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
 		{QStringLiteral("open"), control::booleanProperty()},
+		{QStringLiteral("plugin_name"), control::stringProperty()},
 	};
 	if (reportsWasOpen) { result.insert(QStringLiteral("was_open"), control::booleanProperty()); }
 	else

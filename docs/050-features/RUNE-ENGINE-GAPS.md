@@ -99,3 +99,30 @@ it to the inherited config when it names itself as the renderer.
 every hand-written start); `SelfExecConfigGateSelfTest` proves the
 scanner catches a hand-written start. Not run: a dynamic proof that a stem child read the sandbox config
 (it would mean letting a child write into the real working directory).
+
+## 5. Read-backs the UI could not show state without (Rune W2, W3, W4, Q050-515)
+
+All additive; every name below is a new reply field.
+
+| Read | New fields | Was |
+|---|---|---|
+| `clip.get_state`, `clip.list` (each row) | `locked` (the clip's own lock), `track_locked`, `loop_ticks` (a MIDI clip's content loop, 0 none), `loop_start_frame`, `loop_frames`, `loop_offset_frames` (an audio clip's loop in source frames, all 0 none) | only `project.locks` and `clip.set_loop`'s own reply |
+| `track.get_state`, `track.list`, `arrangement.get_state` tracks, `track.add` / `track.remove` / role-replacement replies | `locked` | only `project.locks` |
+| `mixer.get_state` channel `sends[]` | `pan` (`mixer.send_pan`), `enabled` (`mixer.send_enable`) | only `routing.matrix` / snapshots |
+| `automation.get_state` points | `curve` (`clip`, `hold`, `linear`, `smooth`, `bend` - `automation.set_curve`'s names), `bend` | never reported |
+| `note.list` rows | `slide` (`note.slide_set`), `lyric` (`note.lyrics`, `""` none) | never reported |
+| `dsp.get_state` devices and instrument; `plugin.editor_open` / `editor_close` replies | `plugin_name`: the plug-in's own name (a hosted plug-in's key name, e.g. "LMMS CLAP Test Gain", where `display_name` / `name` say "CLAP"); devices also `delta` (`plugin.delta`'s switch) | wrapper name only; delta unreadable |
+| `controller.surface_state` and the controller verbs' replies | `display_name` (the model's own name), `track` + `parameter` (its `plugin.param_set` address) when it has one | a `controller.map` target on an instrument was not found at all (`control: ""`): the lookup walked only the song's QObject tree; it now falls back to the journal's objects, so `control` carries the name too |
+| fade shapes (`clip.set_fade`, `clip.crossfade`, `clip.get_state`, ...) | `fade_in_shape` / `fade_out_shape` / `shape` / `in_shape` / `out_shape` are schema enums (`linear`, `exponential`, `logarithmic`, `s_curve`, `equal_power`) | names only in description text |
+
+`clipState()` itself (shared by `clip.add`, `clip.split` and many replies with fixed result schemas) is
+unchanged; the lock and loop are added by `fullClipState()` (clip.get_state) and clip.list only.
+
+Adapted assertion (additive key): `tests/control-plugin-editor-parent.py` "open without placement: reply
+keys unchanged" now expects `plugin_name` beside the four keys it listed.
+
+**Not done in this item:** parameter display text / unit / choice names (VST3/CLAP value-to-text) - see
+the report.
+
+**Tests:** `readback-locks-loops`, `readback-sends`, `readback-points`, `readback-notes`,
+`readback-devices`, `readback-surface` (all red on `f8857491cb`, green after).
