@@ -40,8 +40,10 @@ left in place), `ctest -R "AlsaCaptureDocs$"` exited **8** with **27 checks fail
 Gates: `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — all eight rows
 PASS, exit **0**; `python3 tests/doc-figures-gate.py` — exit **0** (`doc-figures-1.log`);
 `bash tests/fork-sources-gate.sh` — exit **0** (`fork-sources-1.log`);
-`bash tests/all-sources-reproduce.sh` — exit **0** (`all-sources-1.log`). No command metadata
-changed, so the snapshot and the A16 histogram are untouched.
+`bash tests/all-sources-reproduce.sh` — exit **0** (`all-sources-1.log`). No command file changed
+(`ControlCommands*`, the registry, the reversibility table), so the command snapshot and the A16
+histogram needed no update; the brief's `snapshot_live.py` path does not exist in this checkout
+(`snapshot-1.log`, exit 2), and with no metadata change a regeneration would rewrite the same file.
 
 ## Self-check
 
@@ -78,6 +80,13 @@ changed, so the snapshot and the A16 histogram are untouched.
   header (refused), the JACK sentence merged into the ALSA one (refused), the manual command
   dropped (refused), the dated correction removed (refused), `captureLoop` renamed (refused), the
   record command's `max_channels` field renamed (refused).
+- **Command metadata, snapshot and A16.** No command file changed, so no id, schema, description or
+  reversibility class moved: the commit's file list is four files under `docs/`, plus
+  `data/manual/index.html`, `tests/alsa-capture-docs-agree.py`, `tests/CMakeLists.txt` and `tests/fork-sources.txt`. The snapshot
+  regeneration script named in the brief is absent from this checkout (`snapshot-1.log`, exit **2**), and with
+  no metadata change the committed snapshot stays equal to the binary; `python3 tests/doc-figures-gate.py`
+  exited **0** against it (`doc-figures-1.log`, 939 ids / 78 groups). `ReversibilityContractTest` was not run
+  because no table row changed.
 - **GUI test drives the visible control.** Not applicable: this unit adds no GUI entry point and
   changes no widget; `src/gui` is untouched.
 - **Qt 5.15 / MSVC / macOS < 10.15 portability.** Not applicable to a Python gate and new prose;
