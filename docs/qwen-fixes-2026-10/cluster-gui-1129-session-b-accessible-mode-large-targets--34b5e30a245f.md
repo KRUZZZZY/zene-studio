@@ -80,7 +80,25 @@ panel contents were not measured beyond the shell test (plain widgets in the oth
 
 ## Self-check
 
-(answers added below after the completion check lists its ASK items)
+- **Test fails reverted, passes with the fix.** `fix.patch` (the 5 product files) reversed: `ctest -R AccessibleShellSizing`
+  EXIT=8 (1705 px minimum; no overflow row) and `ctest -R ControlAccessibleShell` EXIT=8 (`width=1762`); fix re-applied and
+  rebuilt: both pass (test-green.log, gui-driver.log EXIT=0). The test builds and fails on its behaviour assertions with
+  the product change reversed (it only uses `ShellOverflowRow::moreButton`, `NoteEditor` and `Shell`, which exist on the base).
+- **Deterministic.** No sleeps, timers or timestamps: `resizeEvent` calls `ShellOverflowRow::refit()` synchronously, the
+  test reads `minimumSizeHint()` and the More menu's `overflowed()` list after `qWaitForWindowExposed`, and the process
+  starts with ui/density=accessible written into its config before anything reads `appearance::startedWith()`.
+  The driver reads the screenshot width of a headless offscreen window of fixed size.
+- **Cause and completeness.** All six toolbar builders (`addToolButtons`, `addGridControls`, `addFoldControls`,
+  `addScaleButton`, `addNotesMenu`, `addViewButtons`) moved to the row together; the only other `ShellOverflowRow`
+  user is the footer (`ShellChrome.cpp:474`), whose behaviour is unchanged (no fixed widgets, same minimum). The tests that
+  find toolbar buttons (`NoteEditorTest`, `ItemListButtonsTest`, `NoteEditorFlTest`, `NoteEditorStepInputTest`) pass.
+  Not measured: other panels' toolbars in accessible mode (arranger, mixer, devices); with plain widgets for them the shell
+  fits, and in the real binary's Edit view the window stays at 1600.
+- **Collateral.** No saved data, command, schema or audio code changed. The toolbar's buttons are the same objects, actions
+  and shortcuts; at widths where everything fits (every non-accessible case in the existing tests) they all stay visible. When
+  space is short, the controls that go into More are still reachable, with their action/check/`controlCommand` property.
+  No limit was added.
+- **ALREADY-FIXED / FALSE-POSITIVE:** not applicable (verdict FIXED).
 
 Delegation: Haiku built and ran the probe, the GREEN builds and the family ctest, and read the logs (it ran out of starts
 before the RED run; its wrong guess of two stale Knob targets was my brief's error, from an earlier summary). DeepSeek ran the
