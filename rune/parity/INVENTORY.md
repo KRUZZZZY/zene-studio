@@ -467,10 +467,10 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | marker.list | sends | equivalent | rune/app/src/zene_arrange.rs:230; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | marker.remove | sends | equivalent | rune/app/src/arrange_model.rs:447; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
 | marker.set | sends | equivalent | rune/app/src/arrange_model.rs:452; test:real_engine_arrangement_complete_w2; test:markers_locations_sections_and_selections_from_keys_and_the_panel |
-| meter.arm | sends | equivalent | rune/app/src/mixer_extra.rs:146; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
-| meter.get_state | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:141; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
+| meter.arm | sends | equivalent | rune/app/src/mixer_extra.rs:147; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
+| meter.get_state | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:142; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
 | meter.inputs | sends | equivalent | rune/app/src/zene_record.rs:313; rune/app/src/zene_record.rs:319; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
-| meter.set_peak_watch | sends | equivalent | rune/app/src/mixer_extra.rs:147; rune/app/src/mixer_extra.rs:148; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
+| meter.set_peak_watch | sends | equivalent | rune/app/src/mixer_extra.rs:148; rune/app/src/mixer_extra.rs:149; test:real_engine_records_through_the_loopback_fixture_and_keeps_the_take |
 | midi.device_list | sends | equivalent | rune/app/src/instrument_ui.rs:31; rune/app/src/instrument_ui.rs:75; test:modulators_controllers_latency_scan_cache_and_racks |
 | midi.learn_toggle | sends | blocked | the engine refuses midi.learn_toggle in serve mode (MIDI learn is a GUI mode: 'this instance was started without a GUI'); Rune sends it from the Devices panel and shows that refusal (W3 report, real_engine_desk_routing_groups_and_device_tools) |
 | mixer.add_channel | sends | equivalent | rune/link/src/store/change.rs:204; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
@@ -488,7 +488,7 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | mixer.rename_channel | sends | equivalent | rune/link/src/store/change.rs:146; rune/link/src/store/change.rs:298; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.route_remove | sends | equivalent | rune/app/src/desk_ui.rs:154; rune/app/src/desk_ui.rs:179; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.send_enable | sends | equivalent | rune/app/src/desk_ui.rs:153; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
-| mixer.send_many | sends | equivalent | rune/app/src/mixer_extra.rs:121; rune/app/src/mixer_extra.rs:122; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
+| mixer.send_many | sends | equivalent | rune/app/src/mixer_extra.rs:122; rune/app/src/mixer_extra.rs:123; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.send_meters | sends | equivalent | rune/app/src/desk_ui.rs:74; rune/app/src/desk_ui.rs:134; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.send_to | sends | equivalent | rune/app/src/desk_edit.rs:106; rune/app/src/desk_ui.rs:149; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
 | mixer.set_many | sends | equivalent | rune/app/src/mixer_extra.rs:108; rune/app/src/mixer_extra.rs:109; test:real_engine_mixer_effects_routing_and_offline_renders; test:a_fader_drag_streams_with_one_request_in_flight_and_is_one_undo_step |
@@ -557,8 +557,8 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | note.ungroup | sends | equivalent | rune/app/src/tool_table.rs:144; test:real_engine_piano_roll_note_editing; test:real_engine_note_tools_properties_scale_and_steps; test:a_note_tool_runs_once_on_the_selection_as_one_undo_step |
 | note.velocity_offset | sends | equivalent | rune/app/src/tool_table.rs:131; test:real_engine_piano_roll_note_editing; test:real_engine_note_tools_properties_scale_and_steps; test:a_note_tool_runs_once_on_the_selection_as_one_undo_step |
 | note.velocity_scale | sends | equivalent | rune/app/src/tool_table.rs:130; test:real_engine_piano_roll_note_editing; test:real_engine_note_tools_properties_scale_and_steps; test:a_note_tool_runs_once_on_the_selection_as_one_undo_step |
-| oop.get_state | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:196 |
-| oop.set_mode | sends | equivalent | rune/app/src/mixer_extra.rs:205 |
+| oop.get_state | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:197 |
+| oop.set_mode | sends | equivalent | rune/app/src/mixer_extra.rs:206 |
 | pdc.report | sends | equivalent | rune/app/src/desk_ui.rs:71; rune/app/src/desk_ui.rs:172; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | pdc.set_offset | sends | equivalent | rune/app/src/desk_edit.rs:52; test:real_engine_desk_routing_groups_and_device_tools; test:modulators_controllers_latency_scan_cache_and_racks |
 | plugin.ab | sends | equivalent | rune/app/src/devices_ui.rs:28; rune/app/src/devices_ui.rs:54; test:real_engine_plugin_parameters_editors_automation_and_lifecycle; test:a_parameter_drag_streams_one_request_at_a_time_and_is_one_undo_step |
@@ -726,15 +726,15 @@ Each row is exactly one of: equivalent (verifiable evidence), deferred (not owne
 | vca.list | sends | equivalent | rune/app/src/arrange_extra.rs:22; rune/app/src/desk_ui.rs:71; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.remove | sends | equivalent | rune/app/src/desk_ui.rs:302; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.set_gain | sends | equivalent | rune/app/src/desk_edit.rs:34; rune/app/src/desk_ui.rs:297; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.set_links | sends | equivalent | rune/app/src/mixer_extra.rs:176; rune/app/src/mixer_extra.rs:178; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_links | sends | equivalent | rune/app/src/mixer_extra.rs:177; rune/app/src/mixer_extra.rs:179; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.set_mute | sends | equivalent | rune/app/src/desk_ui.rs:300; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.set_parent | sends | equivalent | rune/app/src/mixer_extra.rs:168; rune/app/src/mixer_extra.rs:170; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.set_phase_lock | sends | equivalent | rune/app/src/mixer_extra.rs:183; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_parent | sends | equivalent | rune/app/src/mixer_extra.rs:169; rune/app/src/mixer_extra.rs:171; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.set_phase_lock | sends | equivalent | rune/app/src/mixer_extra.rs:184; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.set_solo | sends | equivalent | rune/app/src/desk_ui.rs:301; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.track_add | sends | equivalent | rune/app/src/mixer_extra.rs:187; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| vca.track_remove | sends | equivalent | rune/app/src/mixer_extra.rs:187; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.track_add | sends | equivalent | rune/app/src/mixer_extra.rs:188; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
+| vca.track_remove | sends | equivalent | rune/app/src/mixer_extra.rs:188; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
 | vca.unassign | sends | equivalent | rune/app/src/desk_ui.rs:307; test:real_engine_desk_routing_groups_and_device_tools; test:returns_sidechains_solo_listen_pan_law_snapshots_eq_and_groups |
-| window.mixer_view | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:125 |
+| window.mixer_view | sends | equivalent | rune/app/src/mixer_extra.rs:24; rune/app/src/mixer_extra.rs:126 |
 | workflow.list | sends | equivalent | test:workflows_record_run_resume_and_remove; test:real_engine_generic_edits_tasks_history_and_workflows |
 | workflow.record_start | sends | equivalent | test:workflows_record_run_resume_and_remove; test:real_engine_generic_edits_tasks_history_and_workflows |
 | workflow.record_stop | sends | equivalent | test:workflows_record_run_resume_and_remove; test:real_engine_generic_edits_tasks_history_and_workflows |

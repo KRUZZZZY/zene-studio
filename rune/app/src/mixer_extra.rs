@@ -108,11 +108,12 @@ fn mixer_col(s: &App, t: &Theme, d: &DeskView, ch: Option<&str>) -> El {
         .child(row().gap(3.0).child(btn(t, "mx-unmute-all".into(), "Unmute all", "Unmute every channel".into(), act("mixer.set_many", json!({"all": true, "muted": false}), "Unmute All")))
             .child(btn(t, "mx-clear-solos".into(), "Clear solos", "Clear every channel's solo".into(), act("mixer.set_many", json!({"all": true, "soloed": false}), "Clear Solos"))));
     // Route many: the ticked channels to the selected one.
-    let chans: Vec<(String, String)> = d.get("routing.matrix", &json!({})).and_then(|m| m["channels"].as_array().cloned()).unwrap_or_default().iter().map(|x| (x["channel"].as_str().unwrap_or("").to_string(), x["name"].as_str().unwrap_or("").to_string())).collect();
+    // Every channel but the master (the matrix's first, index 0).
+    let chans: Vec<(String, String)> = d.get("routing.matrix", &json!({})).and_then(|m| m["channels"].as_array().cloned()).unwrap_or_default().iter().filter(|x| x["index"].as_i64() != Some(0)).map(|x| (x["channel"].as_str().unwrap_or("").to_string(), x["name"].as_str().unwrap_or("").to_string())).collect();
     if let Some(to) = ch {
         let picked: Vec<String> = s.desk.choice("route-many").map(|x| x.split(',').filter(|y| !y.is_empty()).map(String::from).collect()).unwrap_or_default();
         let mut r = row().gap(3.0).flex_wrap().label("Channels to send");
-        for (id, n) in chans.iter().filter(|x| x.0 != to && x.0 != "ch-0") {
+        for (id, n) in chans.iter().filter(|x| x.0 != to) {
             let on = picked.contains(id);
             let next: Vec<String> = if on { picked.iter().filter(|x| *x != id).cloned().collect() } else { picked.iter().cloned().chain([id.clone()]).collect() };
             r = r.child(chip(t, format!("mx-many-{id}"), n, format!("Include {n} in route many"), on, crate::command::Command::Desk(crate::desk::DeskCmd::Choose { slot: "route-many".into(), value: next.join(",") })));
