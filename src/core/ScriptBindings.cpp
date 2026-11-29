@@ -54,6 +54,7 @@ extern "C"
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -834,11 +835,18 @@ void LuaPatternClip::addNote(const LuaNote& note)
 void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int panning)
 {
 	if (!m_clip) { return; }
+	// Position and length bound each other: the note's end is their sum, and
+	// Note::endPos() (include/Note.h) adds it in tick_t. Clamping one value at
+	// a time does not see that sum, so a position at the top of the range with
+	// a length of one tick wrapped the end negative - a note that ends before
+	// it starts. The position the script asked for is kept and the length
+	// gives way, so only a pair that would overflow changes.
+	constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddNote);
 	setCommandTarget(command, m_clip.data());
 	command.i0 = std::clamp(key, 0, NumKeys - 1);
-	command.i1 = std::max(0, pos);
-	command.i2 = std::max(1, length);
+	command.i1 = std::clamp(pos, 0, static_cast<int>(MaxTick - 1));
+	command.i2 = std::clamp(length, 1, static_cast<int>(MaxTick - command.i1));
 	command.i3 = std::clamp(volume, 0, 255);
 	command.f0 = static_cast<float>(std::clamp(panning, -128, 127));  // panning_t's range, as LuaNote::toNote
 	ScriptEngine::instance()->enqueue(command);

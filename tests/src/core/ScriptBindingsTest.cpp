@@ -29,6 +29,7 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 
+#include <limits>
 #include <stdexcept>
 
 #if defined(Q_OS_UNIX)
@@ -123,6 +124,49 @@ public:
 	bool active() const { return m_active; }
 };
 #endif
+
+//! The end Note::endPos() computes, but added in 64 bits: the product of a
+//! position and a length is added in tick_t there, so summing wide enough here
+//! is what makes an out-of-range pair VISIBLE instead of undefined.
+qint64 noteEndTicks(const lmms::Note& note)
+{
+	return static_cast<qint64>(note.pos().getTicks()) + static_cast<qint64>(note.length().getTicks());
+}
+
+//! Whether \a note's position and length are a pair the tick range can hold:
+//! both inside it, a length of at least one tick, and an end that does not run
+//! past tick_t's maximum.
+bool extentFits(const lmms::Note& note)
+{
+	const qint64 end = noteEndTicks(note);
+	return note.pos().getTicks() >= 0 && note.length().getTicks() >= 1
+		&& end <= std::numeric_limits<lmms::tick_t>::max();
+}
+
+//! The three numbers an extent assertion is about, for its failure message.
+QString describeExtent(const lmms::Note& note)
+{
+	return QStringLiteral("pos %1 + length %2 = %3, tick range 0..%4")
+		.arg(note.pos().getTicks()).arg(note.length().getTicks())
+		.arg(noteEndTicks(note)).arg(std::numeric_limits<lmms::tick_t>::max());
+}
+
+/*! Queue one addNoteAt() request on \a clip, apply it, and return the note the
+ *  apply side stored, or nullptr when exactly one note did not land. The
+ *  assertions are about the stored Note: that is the object endPos() runs on. */
+const lmms::Note* appliedNote(lmms::ScriptEngine* engine, lmms::LuaPatternClip& clip,
+	int key, int pos, int length)
+{
+	using namespace lmms;
+	clip.clearNotes();
+	engine->processCommands();
+	clip.addNoteAt(key, pos, length, 100);
+	if (engine->processCommands() != 1) { return nullptr; }
+	if (clip.noteCount() != 1) { return nullptr; }
+	MidiClip* raw = engine->patternClipAt(clip.patternIndex(), clip.trackIndex());
+	if (raw == nullptr || raw->notes().size() != 1) { return nullptr; }
+	return raw->notes().front();
+}
 
 } // namespace
 
@@ -817,6 +861,56 @@ print('opened views are inert')
 		nullClip.addCheckPoint();
 		QCOMPARE(engine->pendingCommandCount(), 0);
 		QCOMPARE(nullClip.noteCount(), 0);
+	}
+
+	/*! Cluster new-p15-198: a note's position and length are validated
+	 *  TOGETHER, so the end they add up to is a tick the range can hold.
+	 *  Note::endPos() adds them in tick_t (include/Note.h), and clamping the
+	 *  two on their own - which is all addPannedNote() did - leaves the sum:
+	 *  a note at the top tick with a length of one ended before it started
+	 *  (INT_MIN), and a large length wrapped it just as far. */
+	void patternClipNoteExtentStaysWithinTheTickRange()
+	{
+		using namespace lmms;
+		auto* engine = ScriptEngine::instance();
+		LuaPatternStore store;
+		LuaPatternClip& clip = store.addPattern();
+		QVERIFY(clip.isValid());
+		constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
+
+		// The finding's repro: tick INT_MAX with a length of one.
+		const Note* top = appliedNote(engine, clip, 60, MaxTick, 1);
+		QVERIFY(top != nullptr);
+		QVERIFY2(extentFits(*top), qPrintable(describeExtent(*top)));
+
+		// Two large positive values whose sum is past the range: the position
+		// stays where the script put the note, and the length gives way.
+		const Note* wide = appliedNote(engine, clip, 60, 1000, MaxTick);
+		QVERIFY(wide != nullptr);
+		QVERIFY2(extentFits(*wide), qPrintable(describeExtent(*wide)));
+		QCOMPARE(wide->pos().getTicks(), tick_t(1000));
+		QCOMPARE(wide->length().getTicks(), MaxTick - 1000);
+
+		// Exhaustion: both at the top of the range.
+		const Note* both = appliedNote(engine, clip, 60, MaxTick, MaxTick);
+		QVERIFY(both != nullptr);
+		QVERIFY2(extentFits(*both), qPrintable(describeExtent(*both)));
+
+		// Nothing that already fitted changed: an ordinary note, and the lower
+		// clamp the wrapper has always applied.
+		const Note* ordinary = appliedNote(engine, clip, 60, 96, 48);
+		QVERIFY(ordinary != nullptr);
+		QCOMPARE(ordinary->pos().getTicks(), tick_t(96));
+		QCOMPARE(ordinary->length().getTicks(), tick_t(48));
+		const Note* low = appliedNote(engine, clip, 60, -7, 0);
+		QVERIFY(low != nullptr);
+		QCOMPARE(low->pos().getTicks(), tick_t(0));
+		QCOMPARE(low->length().getTicks(), tick_t(1));
+
+		// A null clip is still inert: the same call queues nothing.
+		LuaPatternClip nullClip;
+		nullClip.addNoteAt(60, MaxTick, 1, 100);
+		QCOMPARE(engine->pendingCommandCount(), 0);
 	}
 
 	// --- Transport / PatternStore / Song ---
