@@ -32,6 +32,8 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDir>
+#include <QGridLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QPointer>
 #include <QPushButton>
@@ -50,6 +52,7 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "InspectorPanel.h"
 #include "MainWindow.h"
 #include "ProjectJournal.h"
 #include "SetupDialog.h"
@@ -383,11 +386,12 @@ private slots:
 		{
 			writeProgressionFrom(panel);
 			QCOMPARE(chordtest::notesOf(clip).size(), 12);
+			captureProof(QStringLiteral("%1-1-written").arg(QLatin1String(focusName)), clip);
 			focusPanelControl(panel, focusName);
 			// The key goes to the focused control, as a real key press does: its ShortcutOverride is asked there.
 			pressShortcut(editAction(QStringLiteral("control.undo")), QApplication::focusWidget());
 			QVERIFY2((chordtest::notesOf(clip) == before), focusName);
-			captureProof(focusName);
+			captureProof(QStringLiteral("%1-2-undone").arg(QLatin1String(focusName)), clip);
 		}
 	}
 
@@ -458,12 +462,37 @@ private:
 		write->click();
 	}
 
-	// Proof capture for the review record: only when ZENE_GUI_PROOF_DIR names a folder; otherwise a no-op.
-	static void captureProof(const char* name)
+	// The Inspector's Notes row for the selected MIDI clip, as it is drawn now (empty when it shows none).
+	static QString inspectorNotesText()
+	{
+		auto* inspector = getGUI()->mainWindow()->findChild<InspectorPanel*>();
+		if (inspector == nullptr) { return {}; }
+		for (QLabel* caption : inspector->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+		{
+			auto* grid = caption->text() == QLatin1String("Notes") && caption->parentWidget() != nullptr
+				? qobject_cast<QGridLayout*>(caption->parentWidget()->layout()) : nullptr;
+			if (grid == nullptr) { continue; }
+			int row = 0;
+			int column = 0;
+			int rowSpan = 0;
+			int columnSpan = 0;
+			grid->getItemPosition(grid->indexOf(caption), &row, &column, &rowSpan, &columnSpan);
+			QLayoutItem* item = grid->itemAtPosition(row, 1);
+			if (auto* value = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr) { return value->text(); }
+		}
+		return {};
+	}
+
+	// Proof capture for the review record: only when ZENE_GUI_PROOF_DIR names a folder; otherwise a no-op. The
+	// Inspector follows the model on its own 250 ms poll (InspectorPanel::syncToggles), not on a signal, so the
+	// capture first waits for its Notes row to show the clip's real note count, then takes the window as drawn.
+	static void captureProof(const QString& stage, const QString& clip)
 	{
 		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
 		if (dir.isEmpty()) { return; }
-		const QString stem = QDir(dir).filePath(QStringLiteral("progression-undo-focus-%1").arg(QLatin1String(name)));
+		const QString expected = QString::number(chordtest::notesOf(clip).size());
+		QTRY_COMPARE(inspectorNotesText(), expected);
+		const QString stem = QDir(dir).filePath(QStringLiteral("progression-undo-%1").arg(stage));
 		run(QStringLiteral("window.screenshot"),
 			{{QStringLiteral("path"), stem + QStringLiteral("-panel.png")}, {QStringLiteral("window"), QStringLiteral("active")}});
 		run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), stem + QStringLiteral("-window.png")}});

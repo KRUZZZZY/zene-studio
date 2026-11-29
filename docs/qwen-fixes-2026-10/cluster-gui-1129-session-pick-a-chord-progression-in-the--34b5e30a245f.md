@@ -84,13 +84,45 @@ assertion with the product fix absent (`test-4-direct.log`). The test calls only
 The rest of the `MainWindowTest` family is unchanged: `Totals: 3 passed` for the direct run (initTestCase, the new
 function, cleanupTestCase), and the whole binary passes under ctest (`test-17-green.log`, `test-18-final.log`).
 
-## Screenshots
+## Round 2: the GUI proof (review: "screenshots do not show the restored one-note clip")
 
-`<logs>/proof-shots/` (written by the committed test under `ZENE_GUI_PROOF_DIR`, through the control socket command
-`window.screenshot`, with `window: "active"` for the panel and the default for the main window): for each of the three
-focus cases, `progression-undo-focus-<control>-panel.png` (the panel after the Ctrl+Z, with the Octave field focused in
-the octave case) and `-window.png`. They were taken by the build that has the fix, before a whitespace-only line split
-in the same function (semantics unchanged; the final build and tests are in the table above).
+The reviewer was right that the round-1 captures did not show the result. Cause, verified in the code: the Inspector's
+clip section does not follow the model by signal; `InspectorPanel::syncToggles()` re-reads the note count and the live
+Length field on a 250 ms poll (`src/gui/shell/InspectorPanel.cpp:285`, `:451-465`; `syncClipLabels()`,
+`src/gui/shell/InspectorSections.cpp:209-224`; documented design, `docs/bunny-fixes-2026-10-05/gui/batch-19.md`). The
+round-1 capture ran straight after the key press, before the poll fired, so the window still drew "Notes 12" and "Length
+4.0.0" from the written state although the model was already restored (the test's assertion on the model passed). That is
+refresh latency of an intentionally polled view (a real user sees it within 250 ms), not a product defect, so no product
+code changed in round 2.
+
+Fix to the proof only (`tests/src/gui/MainWindowTest.cpp`, `captureProof`, still a no-op unless `ZENE_GUI_PROOF_DIR` is
+set): before taking a screenshot it waits (`QTRY_COMPARE`) until the Inspector's Notes row shows the clip's real note
+count (`inspectorNotesText()` reads the row next to the "Notes" caption), then captures the active window (the panel) and
+the main window. It now captures twice per focus case: `1-written` and `2-undone`. The regression assertion itself is
+unchanged and never depends on the poll.
+
+What the captures show (`<logs r2>/proof-shots/`, viewed this session):
+- `progression-undo-progressionOctave-1-written-window.png`: Inspector `Length 4.0.0`, `Notes 12`; the arranger clip is
+  four bars wide.
+- `progression-undo-progressionOctave-2-undone-window.png` (after Ctrl+Z sent to the focused Octave spin box): Inspector
+  `Length 1.0.0`, `Notes 1`; the arranger clip is one bar wide. This is the restored one-note clip.
+- The `-panel.png` files show the panel with the focused Octave field. The panel's status line keeps saying "Wrote 12
+  notes into clip-N." after the undo: it is the panel's log of its last write (`ChordProgressionPanel::writeTo`), not a
+  live view of the clip, and it is not changed by this bug fix.
+
+Round-2 commands (log folder `.../gui-1129-...r2/logs`; product file identical to commit 5a10e571b6, checked with `git diff --quiet 5a10e571b6 -- src/gui/ChordProgressionPanel.cpp`, exit 0):
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| build | `cmake --build build --target zene -j4` (`build-1-zene.log`), `--target MainWindowTest` (`build-2-green.log`) | 0, 0 |
+| GREEN | `ctest -R '^(MainWindowTest\|ChordProgressionPanelTest)$' --output-on-failure` in `build/tests` (`test-1-green.log`) | 0 |
+| GREEN + capture | `ZENE_GUI_PROOF_DIR=<logs>/proof-shots ./MainWindowTest ctrlZUndoesAProgressionWrittenFromItsPanel` (`test-2-green-direct.log`) | 0 |
+| 4b revert | `git diff 5a10e571b6~1 5a10e571b6 -- src/gui/ChordProgressionPanel.cpp > <logs>/fix.patch && git apply -R <logs>/fix.patch` | 0 |
+| 4b build reverted | `--target zene` (`build-3-red-zene.log`), `--target MainWindowTest` (`build-4-red.log`) | 0, 0 |
+| 4b RED | `ctest -R '^MainWindowTest$' --output-on-failure` (`test-3-red.log`) | **8** |
+| 4b RED direct | `./MainWindowTest ctrlZUndoesAProgressionWrittenFromItsPanel` (`test-4-red-direct.log`) | **1** (`FAIL! ... (progressionOctave)`, `Loc: MainWindowTest.cpp(393)`) |
+| 4b reapply | `git apply <logs>/fix.patch` | 0 |
+| 4b build/test reapplied | `--target zene` (`build-5-green-zene.log`), `--target MainWindowTest` (`build-6-green.log`), `ctest -R '^MainWindowTest$'` (`test-5-green.log`) | 0, 0, 0 |
 
 ## Self-check
 
@@ -111,6 +143,6 @@ in the same function (semantics unchanged; the final build and tests are in the 
 - Other dialogs in the shell with an editable spin box or line edit (for example `ModulatorPanel`, `UndoHistoryPanel`'s
   siblings) very likely have the same Ctrl+Z capture while a text field is focused. Not checked and not changed here.
 
-Delegation: Haiku built and ran the red/green and the 4b revert-and-reapply sequences and found how the sweep driver
+Delegation: In round 2 Haiku ran the green, capture and 4b revert/reapply sequence. In round 1 Haiku built and ran the red/green and the 4b revert-and-reapply sequences and found how the sweep driver
 sends keys. A first Haiku build run failed on a test compile error (mine); the in-session debugging builds and the
 final build/test/gate run were done by me because the Haiku start budget was used up.
