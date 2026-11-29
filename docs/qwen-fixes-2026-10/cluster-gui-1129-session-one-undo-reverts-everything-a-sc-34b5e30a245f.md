@@ -45,7 +45,7 @@ The "one undo reverts everything a script run changed" half is product-specified
   restore step (`src/core/SessionCheckpoint.cpp:306`).
 - `src/core/SongUndoSnapshot.cpp:66-83` builds that snapshot from the **whole save document**
   (`buildProjectDocument`), and the pattern store is part of that document:
-  `src/core/PatternTrack.cpp:193` (`Engine::patternStore()->saveState(doc, _this)`), so a pattern-store row
+  `src/tracks/PatternTrack.cpp:193` (`Engine::patternStore()->saveState(doc, _this)`), so a pattern-store row
   is inside the checkpoint too.
 - `tests/src/core/SessionCheckpointTest.cpp:245` (`aScriptRunIsOneUndoStepAndRedoReappliesIt`) already locks
   "one run, one step, exact restore, redo reapplies" at the project level.
