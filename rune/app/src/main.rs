@@ -33,7 +33,11 @@ mod roll_edit;
 // The play head is driven by the engine link (unix sockets only until Q050-524).
 #[cfg_attr(not(unix), allow(dead_code))]
 mod playhead;
+mod shell_ui;
 mod state;
+mod surface;
+mod surface_model;
+mod surface_ui;
 mod theme;
 mod timeline;
 mod ui;
@@ -55,6 +59,8 @@ mod zene_plugins;
 mod zene_recovery;
 #[cfg(unix)]
 mod zene_record;
+#[cfg(unix)]
+mod zene_surface;
 #[cfg(unix)]
 mod zene_sync;
 #[cfg(unix)]
@@ -116,6 +122,8 @@ mod plugin_tests;
 mod real_plugin_tests;
 #[cfg(test)]
 mod a11y_tests;
+#[cfg(test)]
+mod surface_tests;
 #[cfg(all(test, unix))]
 mod real_journey_tests;
 
@@ -396,9 +404,15 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.engine.recording().map_or(0, |r| r.version),
         s.engine.renderer_ref().map_or((0, 0), |r| (r.finished, r.settings_seen)),
         plugins.0,
+        // The command surface and the shell panels (W1): runs answered, reads, the catalogue.
+        s.engine.surface().map_or(0, |v| v.version),
     );
     if SHOWN_SEEN.with(|v| v.replace(shown)) != shown {
         changed = true;
+    }
+    // Runs in flight and panels following reads need frames to take their answers (W1).
+    if crate::shell_ui::sync_watch(s) {
+        tx.wake_after(Duration::from_millis(100));
     }
     // A render in the background: its card follows it (Q050-513).
     if let Some(r) = s.engine.renderer_ref() {
@@ -474,7 +488,7 @@ thread_local! {
     static MIXER_FACTS: std::cell::RefCell<(u64, Vec<(i64, bool)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
     static LIB_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     #[allow(clippy::type_complexity)]
-    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64)> = const { std::cell::Cell::new((0, (0, 0), 0)) };
+    static SHOWN_SEEN: std::cell::Cell<(u64, (u64, u64), u64, u64)> = const { std::cell::Cell::new((0, (0, 0), 0, 0)) };
     static TITLE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static A11Y_LAST: std::cell::Cell<(bool, Option<f64>, Option<f64>)> = const { std::cell::Cell::new((false, None, None)) };
 }

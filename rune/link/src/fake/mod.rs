@@ -75,6 +75,8 @@ pub mod record;
 pub mod render;
 #[cfg(unix)]
 pub mod transport;
+#[cfg(unix)]
+pub mod surface;
 
 #[cfg(unix)]
 pub use imp::*;
@@ -178,6 +180,8 @@ mod imp {
         renders: super::render::Renders,
         /// Plug-in editor windows (Q050-515): interface state, never journalled.
         editors: Mutex<super::editors::FEditors>,
+        /// The catalogue, tasks, workflows and the command record (W1).
+        surface: Mutex<super::surface::FSurface>,
     }
 
     /// How events' `changes` reports are cut (the engine does so only past its 16 KiB line bound).
@@ -235,6 +239,7 @@ mod imp {
                 rec: Mutex::new(super::record::Recorder::default()),
                 renders,
                 editors: Mutex::new(Default::default()),
+                surface: Mutex::new(Default::default()),
             });
             let sh = shared.clone();
             std::thread::spawn(move || {
@@ -438,6 +443,14 @@ mod imp {
             self.shared.editors.lock().unwrap().unavailable = unavailable.map(String::from);
         }
         /// The editor windows open now.
+        /// Add a running background task (W1): (kind, title, whether it can be cancelled). Its id.
+        pub fn add_task(&self, kind: &str, title: &str, cancellable: bool) -> i64 {
+            self.shared.surface.lock().unwrap().add_task(kind, title, cancellable)
+        }
+        /// The background tasks as the fake holds them: (id, state).
+        pub fn tasks(&self) -> Vec<(i64, String)> {
+            self.shared.surface.lock().unwrap().tasks.iter().map(|t| (t.id, t.state.clone())).collect()
+        }
         pub fn editors(&self) -> Vec<super::editors::FEditor> {
             self.shared.editors.lock().unwrap().open.clone()
         }
@@ -585,7 +598,24 @@ mod imp {
 
     /// One command. `conn` is the requesting connection (`None`: a test acting as another client).
     fn handle(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Reply {
-        let r = handle_command(sh, conn, cmd, args);
+        if let Some(r) = surface_command(sh, conn, cmd, args) {
+            return r;
+        }
+        let mark = journal_mark(sh);
+        let mut r = handle_command(sh, conn, cmd, args);
+        if r.is_ok() && cmd != "control.redo" && cmd != "control.undo" {
+            let now = journal_mark(sh);
+            // A new journal step, or one the engine merged this command into: the command record (W1).
+            if now.0 > mark.0 || now.2 > mark.2 || (now.0 == mark.0 && now.1 > mark.1 && now.0 > 0) {
+                let merged = now.0 == mark.0 && now.2 == mark.2;
+                sh.surface.lock().unwrap().recorded(cmd, args, merged);
+            }
+        }
+        if let (Ok(v), "control.undo_depth") = (&mut r, cmd) {
+            let f = sh.surface.lock().unwrap();
+            if let Some(n) = f.cap_steps { v["cap_steps"] = json!(n); }
+            if let Some(n) = f.window_ms { v["coalescing"]["window_ms"] = json!(n); }
+        }
         // A device or a project that went takes its editor windows with it (reason `host`).
         if r.is_ok() && matches!(cmd, "plugin.unload" | "track.remove" | "mixer.remove_channel" | "project.open" | "project.new" | "control.undo" | "control.redo") {
             let p = sh.state.lock().unwrap().project.clone();
@@ -595,6 +625,64 @@ mod imp {
             }
         }
         r
+    }
+
+    /// (journal steps, commands in the newest step, evicted): a change says a step was recorded.
+    fn journal_mark(sh: &Shared) -> (usize, u32, u64) {
+        let st = sh.state.lock().unwrap();
+        (st.undo.len(), st.undo_n.last().copied().unwrap_or(0), st.evicted)
+    }
+
+    /// The catalogue and the shell commands (W1, `surface.rs`); workflow runs and history jumps run
+    /// their steps through `handle` as themselves.
+    fn surface_command(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Option<Reply> {
+        if conn.is_some() && sh.refuse_cmd.lock().unwrap().as_deref() == Some(cmd) {
+            return None;
+        }
+        match cmd {
+            "workflow.run" | "workflow.resume" => {
+                let plan = match sh.surface.lock().unwrap().run_plan(cmd, args) {
+                    Ok(p) => p,
+                    Err(e) => return Some(Err(e)),
+                };
+                let (name, from, queued) = (plan.0.clone(), plan.2, plan.1.len().saturating_sub(plan.2));
+                let mut results = Vec::new();
+                for step in plan.1.iter().skip(from) {
+                    let r = handle(sh, conn, step["command"].as_str().unwrap_or(""), &step["args"]);
+                    let failed = r.is_err();
+                    results.push(r.map(|_| ()).map_err(|e| e.1));
+                    if failed {
+                        break;
+                    }
+                }
+                sh.surface.lock().unwrap().ran(plan, results);
+                Some(Ok(json!({"from": from, "name": name, "poll": "workflow.status", "queued": queued})))
+            }
+            "control.history_jump" => {
+                let asked = args["steps"].as_i64().unwrap_or(0);
+                let c = if asked < 0 { "control.undo" } else { "control.redo" };
+                let mut went = 0i64;
+                for _ in 0..asked.unsigned_abs() {
+                    match handle(sh, conn, c, &json!({})) {
+                        Ok(v) if v["undone"] == true || v["redone"] == true => went += asked.signum(),
+                        _ => break,
+                    }
+                }
+                Some(Ok(json!({"asked": asked, "steps": went, "stopped": "", "changes": {"created": [], "modified": [], "removed": [], "states": {}}})))
+            }
+            // Render tasks are the renders' (Q050-513); the others are the surface's, ids from 1000.
+            "task.list" => {
+                let mut v = sh.renders.handle(cmd, args).and_then(Result::ok).unwrap_or_else(|| json!({"active": 0, "tasks": []}));
+                let mine = sh.surface.lock().unwrap().handle(cmd, args).and_then(Result::ok).unwrap_or_default();
+                if let (Some(a), Some(b)) = (v["tasks"].as_array_mut(), mine["tasks"].as_array()) {
+                    a.extend(b.iter().cloned());
+                }
+                v["active"] = json!(v["active"].as_i64().unwrap_or(0) + mine["active"].as_i64().unwrap_or(0));
+                Some(Ok(v))
+            }
+            "task.cancel" if !sh.surface.lock().unwrap().owns(args["id"].as_i64()) => None,
+            _ => sh.surface.lock().unwrap().handle(cmd, args),
+        }
     }
 
     fn handle_command(sh: &Shared, conn: Option<(u64, &Writer)>, cmd: &str, args: &Value) -> Reply {

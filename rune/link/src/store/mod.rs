@@ -439,6 +439,21 @@ impl ProjectStore {
     pub fn refresh_devices(&mut self, target: &str) {
         self.dirty.insert(Scope::Devices(Some(target.to_string())));
     }
+    /// A command this store did not send (a front end's generic command form, W1) was accepted: reread
+    /// what it may have changed, by the same table the `project_changed` events use (a command the
+    /// table does not know means a full resync; a group whose state the store does not hold, nothing).
+    /// Its event, when one comes, is followed as any event is; this covers commands that emit none.
+    pub fn reconcile_command(&mut self, cmd: &str, args: &Value) {
+        let ev = json!({"kind": "edit", "source": "command", "command": cmd, "args": args});
+        match classify(&ev, &self.base) {
+            Effect::Ignore => {}
+            Effect::Dirty(scopes) => self.dirty.extend(scopes),
+            Effect::Set(f) => {
+                self.dirty.insert(f.scope());
+            }
+            Effect::Full(why) | Effect::Changes { cmd: why, .. } => self.full_resync(&why),
+        }
+    }
     /// (request id, `None` if accepted, else the engine's reason) of edits answered since the last call.
     /// An accepted edit that changed nothing (no engine undo step) reads [`NOOP_OUTCOME`].
     pub fn take_outcomes(&mut self) -> Vec<(u64, Option<String>)> {

@@ -180,6 +180,8 @@ pub enum Command {
     Export(crate::export::ExportCmd),
     /// Plug-in editors and parameters (Q050-515).
     Plugin(crate::plugins::PluginCmd),
+    /// The generic command surface and the shell panels (W1, `surface_ui.rs`, `shell_ui.rs`).
+    Surface(crate::surface_ui::SurfaceCmd),
 }
 
 /// How menus, the palette and assistive technology write the primary modifier on this platform.
@@ -350,6 +352,12 @@ pub static ACTIONS: &[Action] = &[
     act("track.toggle_solo", "Solo Track", M::Transport, key('s'), "Solo or unsolo the selected track", C::ToggleSolo),
     div(act("mixer.add_channel", "Add Mixer Channel", M::Transport, None, "Add an empty mixer channel (a bus to route tracks into). One undo step", C::AddChannel)),
     act("mixer.clear_clips", "Clear Clip Lights", M::Transport, None, "Clear every channel's clip light and held peak. Meter state, not an edit: nothing to undo", C::ClearClips),
+    act("window.commands", "Engine Commands", M::Window, ctrl_shift('p'), "Every engine command in groups, with a form made from the engine's description of its arguments: checked before it is sent, its answer shown", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Commands))),
+    act("window.tasks", "Background Tasks", M::Window, None, "The engine's long jobs (renders, stem splits, mastering, indexing, plug-in scans) with progress and Cancel", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Tasks))),
+    act("window.undo_history", "Undo History", M::Window, ctrl_shift('h'), "The engine's undo stack, its record of commands newest first, Undo to Here and the limits", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::History))),
+    act("window.workflows", "Workflows", M::Window, None, "Saved workflows: run, record, resume a stopped run, remove, and where they are kept", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Workflows))),
+    act("workflow.stop_recording", "Stop Recording the Workflow", M::Window, None, "Stop recording and save the workflow (one undo step)", C::Surface(crate::surface_ui::SurfaceCmd::WfStop)),
+    act("window.cpu", "CPU Diagnostics", M::Window, None, "How much of each audio period every channel, instrument and device takes; late periods; the audio device", C::Surface(crate::surface_ui::SurfaceCmd::Show(DockTab::Cpu))),
     act("help.commands", "Search Commands", M::Help, ctrl('k'), "Find any command by name and see where it lives", C::OpenPalette),
     act("browser.add_selected", "Add Browser Item to Track", M::File, named(ChordKey::Enter), "Add the highlighted browser item to the selected track at the playhead", C::AddSelectedItem),
 ];
@@ -369,6 +377,7 @@ pub fn menu_title(m: MenuId) -> &'static str {
         M::Transport => "Transport",
         M::Engine => "Engine",
         M::Help => "Help",
+        M::Window => "Window",
         M::Snap => "Edit > Grid",
         M::Notes => "Notes",
     }
@@ -410,6 +419,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             "transport" => MenuId::Transport,
             "engine" => MenuId::Engine,
             "help" => MenuId::Help,
+            "window" => MenuId::Window,
             m => return Err(format!("menu.open: no menu '{m}'")),
         }),
         "exit.save" => C::ExitSave,
@@ -464,6 +474,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => None,
         }),
         id if id.starts_with("render.") => C::Export(crate::export::parse(id, rest)?),
+        id if id.starts_with("surface.") => C::Surface(crate::surface_ui::parse(id, rest)?),
         id if id.starts_with("editor.") || id.starts_with("param.") => C::Plugin(crate::plugins::parse(id, rest)?),
         _ => action(id).map(|a| a.command.clone()).ok_or(format!("unknown command: {id}"))?,
     })
@@ -920,6 +931,8 @@ impl App {
                 let mut query = rune::TextEdit::new("");
                 query.focused = true;
                 self.palette = Some(Palette { query, picked: 0 });
+                // The engine's commands join the palette's actions once read (W1).
+                let _ = self.engine.surface_ask(crate::surface::SurfaceAsk::Catalog);
             }
             C::OpenMenu(m) => {
                 self.context = None;
@@ -941,6 +954,7 @@ impl App {
             C::EngineRestart => self.engine.restart(),
             C::Export(c) => self.run_export(c),
             C::Plugin(c) => self.run_plugin(c),
+            C::Surface(c) => self.run_surface(c),
             C::ResetDemo if self.engine.link_status().is_some() => {
                 self.status = "Reset Demo Project only applies to the demo; the engine's project was not changed".into();
             }

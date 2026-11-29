@@ -273,6 +273,15 @@ pub trait Engine {
     fn plugin_ask(&mut self, _ask: crate::plugins::Ask) -> Result<String, String> {
         Err("Plug-ins are the engine's: the demo's simulation has none (start with --engine-bin)".into())
     }
+    /// The engine's whole command surface, the commands run through the generic form and the shell
+    /// panels' reads (W1, `surface.rs`); `None`: no engine (the demo has no command surface).
+    fn surface(&self) -> Option<&crate::surface::SurfaceView> {
+        None
+    }
+    /// Ask the engine side of the command surface (`Ok(seq)` names a run). `Err`: why nothing was sent.
+    fn surface_ask(&mut self, _ask: crate::surface::SurfaceAsk) -> Result<u64, String> {
+        Err("The engine's commands are not available in the demo: there is no engine (start with --engine-bin)".into())
+    }
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
 

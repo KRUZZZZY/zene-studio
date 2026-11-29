@@ -210,7 +210,7 @@ fn scrim(fill: Option<rune::Color>) -> El {
     }
 }
 
-const MENUS: [(MenuId, &str); 7] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Notes, "menu-notes"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Help, "menu-help")];
+const MENUS: [(MenuId, &str); 8] = [(MenuId::File, "menu-file"), (MenuId::Edit, "menu-edit"), (MenuId::Notes, "menu-notes"), (MenuId::View, "menu-view"), (MenuId::Transport, "menu-transport"), (MenuId::Engine, "menu-engine"), (MenuId::Window, "menu-window"), (MenuId::Help, "menu-help")];
 
 fn menu_bar(s: &App, t: &Theme) -> El {
     let mut bar = row().center_y().w_full().h(MENU_H).px(8.0).gap(2.0).fill(t.bar).border_sides([0.0, 0.0, 1.0, 0.0], t.line)
@@ -541,15 +541,30 @@ pub fn palette_matches(query: &str) -> Vec<&'static Action> {
     }).collect()
 }
 
+/// Rows the palette shows: up to nine, the menu actions first, then engine commands (W1).
+pub const PALETTE_ROWS: usize = 9;
+
+/// The engine commands the palette shows after `actions` menu actions.
+fn palette_engine_rows(s: &App, query: &str, actions: usize) -> Vec<String> {
+    crate::surface_ui::palette_engine(s, query, PALETTE_ROWS.saturating_sub(actions.min(PALETTE_ROWS)))
+}
+
 pub fn palette_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    let Some(p) = &mut s.palette else { return false };
+    let Some(p) = &s.palette else { return false };
     let found = palette_matches(&p.query.text);
+    let engine = palette_engine_rows(s, &p.query.text, found.len());
+    let total = found.len().min(PALETTE_ROWS) + engine.len();
+    let Some(p) = &mut s.palette else { return false };
     match ev.key {
-        Key::Down if !found.is_empty() => p.picked = (p.picked + 1) % found.len(),
-        Key::Up if !found.is_empty() => p.picked = (p.picked + found.len() - 1) % found.len(),
+        Key::Down if total > 0 => p.picked = (p.picked + 1) % total,
+        Key::Up if total > 0 => p.picked = (p.picked + total - 1) % total,
         Key::Escape => s.palette = None,
         Key::Enter => {
-            let pick = found.get(p.picked.min(found.len().saturating_sub(1))).map(|a| a.command.clone());
+            let i = p.picked.min(total.saturating_sub(1));
+            let pick = match found.get(i).filter(|_| i < PALETTE_ROWS) {
+                Some(a) => Some(a.command.clone()),
+                None => engine.get(i - found.len().min(PALETTE_ROWS)).map(|id| Command::Surface(crate::surface_ui::SurfaceCmd::Pick(id.clone()))),
+            };
             s.palette = None;
             if let Some(c) = pick {
                 s.run(c);
@@ -562,7 +577,9 @@ pub fn palette_key(s: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 
 fn palette(s: &App, t: &Theme, p: &Palette) -> El {
     let found = palette_matches(&p.query.text);
-    let picked = p.picked.min(found.len().saturating_sub(1));
+    let engine = palette_engine_rows(s, &p.query.text, found.len());
+    let total = found.len().min(PALETTE_ROWS) + engine.len();
+    let picked = p.picked.min(total.saturating_sub(1));
     let field = text_input(&p.query, T_BODY).key("palette-query").single_line().grow(1.0).color(t.text).label("Search commands").autofocus()
         .placeholder("Type a command name, e.g. \"mute\" or \"zoom\"", t.text_faint)
         .caret(t.accent, t.accent.alpha(0.3))
@@ -576,9 +593,12 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
             }
         })
         .on_input_key(palette_key);
-    let field = match found.get(picked).filter(|_| picked < 9) {
+    let field = match found.get(picked).filter(|_| picked < PALETTE_ROWS) {
         Some(a) => field.active_descendant(format!("pal-{}", a.id)),
-        None => field,
+        None => match engine.get(picked.wrapping_sub(found.len().min(PALETTE_ROWS))) {
+            Some(id) => field.active_descendant(format!("pal-cmd-{id}")),
+            None => field,
+        },
     };
     let mut list = col().key("palette-list").role("listbox").label("Matching commands").gap(1.0);
     for (i, a) in found.iter().take(9).enumerate() {
@@ -598,8 +618,15 @@ fn palette(s: &App, t: &Theme, p: &Palette) -> El {
             s.run(cmd.clone());
         }));
     }
-    if found.is_empty() {
+    let shown = found.len().min(PALETTE_ROWS);
+    for (j, id) in engine.iter().enumerate() {
+        list = list.child(crate::surface_ui::palette_row(s, t, id, shown + j == picked));
+    }
+    if found.is_empty() && engine.is_empty() {
         list = list.child(label("No command matches. Try a shorter word.", T_BODY, t.text_dim).padding(10.0));
+    }
+    if let Some(note) = crate::surface_ui::palette_note(s) {
+        list = list.child(label(note, T_SMALL, t.text_faint).px(10.0).key("palette-engine-note"));
     }
     row().key("palette").pin(Some(0.0), Some(96.0), Some(0.0), None).justify_center().child(
         col().w(520.0).padding(8.0).gap(6.0).radius(9.0).fill(t.panel).border(1.0, t.line).shadow(10.0, 30.0, rune::Color::BLACK.alpha(0.4)).role("dialog").label("Search commands")

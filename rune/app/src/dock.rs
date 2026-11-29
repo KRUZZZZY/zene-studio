@@ -23,6 +23,7 @@ pub fn view(s: &App, t: &Theme) -> El {
             DockTab::Mixer => Command::ShowMixer,
             DockTab::PianoRoll => Command::ShowPianoRoll,
             DockTab::Record => Command::ShowRecord,
+            tab => Command::Surface(crate::surface_ui::SurfaceCmd::Show(tab)),
         })
     };
     let side = match s.dock_tab {
@@ -32,12 +33,22 @@ pub fn view(s: &App, t: &Theme) -> El {
             None => label("No clip open", T_SMALL, t.text_faint),
         },
         DockTab::Record => label(crate::record_ui::side_text(s), T_SMALL, t.text_dim).key("record-side"),
+        DockTab::Commands => label(s.surface_ui.cmd.clone().unwrap_or_else(|| "Every engine command, with a form".into()), T_SMALL, t.text_dim).key("commands-side"),
+        _ => label(crate::shell_ui::side_text(s), T_SMALL, t.text_dim).key("shell-side"),
     };
     // The tabs are one Tab stop (the open one); Left and Right move between them and open them.
-    let list = row().key("dock-tabs").role("tablist").label("Dock").focus_group().center_y().h(TABS_H)
+    let mut list = row().key("dock-tabs").role("tablist").label("Dock").focus_group().center_y().h(TABS_H)
         .child(tab("Mixer", &icons::SLIDERS_VERTICAL, DockTab::Mixer, "tab-mixer"))
         .child(tab("Piano Roll", &icons::PIANO, DockTab::PianoRoll, "tab-piano-roll"))
         .child(tab("Record", &icons::MIC, DockTab::Record, "tab-record"));
+    // The engine's shell panels (W1): only with an engine (the demo has no command surface).
+    if s.engine.surface().is_some() {
+        list = list.child(tab("Commands", &icons::SEARCH, DockTab::Commands, "tab-commands"))
+            .child(tab("Tasks", &icons::TIMER, DockTab::Tasks, "tab-tasks"))
+            .child(tab("History", &icons::UNDO_2, DockTab::History, "tab-history"))
+            .child(tab("Workflows", &icons::REPEAT, DockTab::Workflows, "tab-workflows"))
+            .child(tab("CPU", &icons::INFO, DockTab::Cpu, "tab-cpu"));
+    }
     let tabs = row().center_y().w_full().h(TABS_H).fill(t.bar).border_sides([1.0, 0.0, 1.0, 0.0], t.line)
         .child(list)
         .child(row().grow(1.0).min_w(0.0).px(12.0).child(side.truncate().grow(1.0).min_w(0.0)))
@@ -46,6 +57,11 @@ pub fn view(s: &App, t: &Theme) -> El {
         DockTab::Mixer => crate::mixer::view(s, t),
         DockTab::PianoRoll => col().key("piano-roll").role("region").label("Piano roll").grow(1.0).min_h(0.0).w_full().child(crate::roll::view(s, t)),
         DockTab::Record => crate::record_ui::view(s, t),
+        DockTab::Commands => crate::surface_ui::view(s, t),
+        DockTab::Tasks => crate::shell_ui::tasks_view(s, t),
+        DockTab::History => crate::shell_ui::history_view(s, t),
+        DockTab::Workflows => crate::shell_ui::workflows_view(s, t),
+        DockTab::Cpu => crate::shell_ui::cpu_view(s, t),
     };
     col().key("dock").w_full().h(DOCK_H).fill(t.panel).child(tabs).child(body)
 }

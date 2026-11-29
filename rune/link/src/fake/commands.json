@@ -1,0 +1,1676 @@
+{
+"commands": [
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The long jobs of this session, oldest first - render-queue renders and conversions, stem splits, mastering runs, library indexing, video audio extraction - each {id, kind, title, status, progress (0..1, or -1 while the job cannot say), state (queued, running, done, failed, cancelled), cancellable, s",
+"group": "task",
+"id": "task.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"id": {
+"type": "integer"
+}
+},
+"required": [
+"id"
+],
+"type": "object"
+},
+"description": "Stop task 'id' (task.list), if its job can be stopped: a queued one is dropped, a running one stops at its next safe point and removes what it had written. Refused for a task that has ended or whose job runs to its end (a mastering run). The project is not touched.",
+"group": "task",
+"id": "task.cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Forget every ended task in the list (done, failed or cancelled); running and queued ones stay. Session state.",
+"group": "task",
+"id": "task.clear_finished",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"active_only": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Every background task in one list - render-queue jobs, the library scan, stem separation jobs, plug-in scans, browser peak reads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); 'active_only' keeps the queued and running ones.",
+"group": "app",
+"id": "app.tasks",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"id": {
+"type": "string"
+}
+},
+"required": [
+"id"
+],
+"type": "object"
+},
+"description": "Cancel background task 'id' (as app.tasks lists it): a render-queue job, the library scan, a stem separation job, a plug-in scan or a browser peak read.",
+"group": "app",
+"id": "app.task_cancel",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The workflows in the library in use, with their steps, and which library that is ('scope': shared or project).",
+"group": "workflow",
+"id": "workflow.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"max_steps": {
+"type": "integer"
+},
+"max_workflows": {
+"type": "integer"
+},
+"scope": {
+"type": "string"
+},
+"workflows": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Start recording workflow 'name': every command that changes something from now on (not undo, redo or the workflow commands) becomes one of its steps, with its arguments, until workflow.record_stop. Refused while another is being recorded. The recording shows in the header and the Workflows menu, and",
+"group": "workflow",
+"id": "workflow.record_start",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Stop recording and save the workflow as workflow.save would (refused when nothing was done; a refused save keeps recording, nothing lost). Commands past the 64th step are not kept: 'dropped' counts them. One undo step.",
+"group": "workflow",
+"id": "workflow.record_stop",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"steps": {
+"type": "array"
+}
+},
+"required": [
+"name",
+"steps"
+],
+"type": "object"
+},
+"description": "Save a workflow: 'steps' is a list of {command, args} run in order by workflow.run (1..64 steps, every command registered, none a workflow.* one). Replaces a workflow of that name ('replaced' says so); at most 64 are kept. The Workflows menu gains an action for it. Kept in the library in use ('scope",
+"group": "workflow",
+"id": "workflow.save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"replaced": {
+"type": "boolean"
+},
+"scope": {
+"type": "string"
+},
+"steps": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Run workflow 'name': acknowledged at once ('queued' steps), then each step runs through the registry on the next turn of the event loop, in order, stopping at the first that fails - workflow.status reports the outcome ('stopped_at', -1 when every step ran; which step failed and why, which applied an",
+"group": "workflow",
+"id": "workflow.run",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"from": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"poll": {
+"type": "string"
+},
+"queued": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The last workflow run: 'state' (idle, running, done), and once done how many steps ran, where it stopped ('stopped_at'), each step's outcome, the failed step with its reason and arguments ('failed'), which steps applied, were skipped or did not run, whether it can be resumed and the outcome as a sen",
+"group": "workflow",
+"id": "workflow.status",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"skip": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Resume the last workflow run, which stopped at a failing step: run that step again and the rest, or with 'skip' leave it out and run the rest - the steps as the workflow is saved now. Acknowledged at once ('queued', 'from' 0-based, 'retried' or 'skipped' the step's number) and run as workflow.run ru",
+"group": "workflow",
+"id": "workflow.resume",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"from": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"poll": {
+"type": "string"
+},
+"queued": {
+"type": "integer"
+},
+"retried": {
+"type": "integer"
+},
+"skipped": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+}
+},
+"required": [
+"name"
+],
+"type": "object"
+},
+"description": "Forget workflow 'name' from the library in use. One undo step.",
+"group": "workflow",
+"id": "workflow.remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+},
+"scope": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"scope": {
+"enum": [
+"shared",
+"project"
+],
+"type": "string"
+}
+},
+"required": [
+"scope"
+],
+"type": "object"
+},
+"description": "Choose where workflows are kept: 'shared' (the default - one library in the config file, for every project) or 'project' (each project's own, saved with it). The other library is kept as it is, and comes back when it is chosen again. The ui/workflows.scope setting; one undo step ('changed' false, an",
+"group": "workflow",
+"id": "workflow.set_scope",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"changed": {
+"type": "boolean"
+},
+"previous": {
+"type": "string"
+},
+"scope": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The transactions recorded for mutating commands (SPEC A16 hook), each with the contract table's class and the serialised size of the record, plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, evicted, capped).",
+"group": "control",
+"id": "control.transactions",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"cap_bytes": {
+"type": "integer"
+},
+"cap_records": {
+"type": "integer"
+},
+"capped": {
+"type": "boolean"
+},
+"count": {
+"type": "integer"
+},
+"evicted": {
+"type": "integer"
+},
+"retained_bytes": {
+"type": "integer"
+},
+"transactions": {
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"steps": {
+"maximum": 1000,
+"minimum": -1000,
+"type": "integer"
+}
+},
+"required": [
+"steps"
+],
+"type": "object"
+},
+"description": "Walk the undo history several steps at once: 'steps' negative undoes that many, positive redoes them - control.undo / control.redo run in turn, so an irreversible command stops the walk where it stands ('stopped' says why) and a coalesced run is one step. 'steps' in the reply is how far it went.",
+"group": "control",
+"id": "control.history_jump",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+}
+},
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Read the engine's own undo stack: its depth and redo depth, the TWO bounds it is kept within (a count cap and a byte budget), the serialised bytes it retains, how many steps a bound has evicted, and the coalescing rule in force (the window, and which commands it groups). Writes nothing.",
+"group": "control",
+"id": "control.undo_depth",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bounded": {
+"type": "boolean"
+},
+"can_redo": {
+"type": "boolean"
+},
+"can_undo": {
+"type": "boolean"
+},
+"cap_bytes": {
+"type": "integer"
+},
+"cap_steps": {
+"type": "integer"
+},
+"coalesced_steps": {
+"type": "integer"
+},
+"coalescing": {
+"type": "object"
+},
+"depth": {
+"type": "integer"
+},
+"evicted": {
+"type": "integer"
+},
+"redo_depth": {
+"type": "integer"
+},
+"retained_bytes": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"maximum": 536870912,
+"minimum": 1,
+"type": "integer"
+},
+"steps": {
+"maximum": 10000,
+"minimum": 1,
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Set the undo stack's two caps: `steps` (how many undo steps are kept) and/or `bytes` (the serialised size they may occupy). Lowering a cap EVICTS the oldest steps immediately and the result reports how many (`dropped`). If no steps are dropped, one control.undo restores the caps; a change that drops",
+"group": "control",
+"id": "control.set_undo_depth",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bounded": {
+"type": "boolean"
+},
+"can_redo": {
+"type": "boolean"
+},
+"can_undo": {
+"type": "boolean"
+},
+"cap_bytes": {
+"type": "integer"
+},
+"cap_steps": {
+"type": "integer"
+},
+"coalesced_steps": {
+"type": "number"
+},
+"depth": {
+"type": "integer"
+},
+"dropped": {
+"type": "integer"
+},
+"evicted": {
+"type": "integer"
+},
+"previous_bytes": {
+"type": "integer"
+},
+"previous_steps": {
+"type": "integer"
+},
+"redo_depth": {
+"type": "number"
+},
+"retained_bytes": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"window_ms": {
+"maximum": 60000,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"window_ms"
+],
+"type": "object"
+},
+"description": "Set the window (milliseconds) inside which a run of the same command on the same target is ONE undo step, so a 200-call drag costs one Ctrl+Z. 0 disables grouping entirely, which is the pre-0.3.0 behaviour. Changing the window ends the gesture in flight, so it can never group two gestures retroactiv",
+"group": "control",
+"id": "control.set_undo_coalescing",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"coalescing": {
+"type": "object"
+},
+"enabled": {
+"type": "boolean"
+},
+"window_ms": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Undo the last agent command: the engine's own ProjectJournal step it recorded (the same stack the GUI's Ctrl+Z unwinds), or the recorded inverse command when the change is file-level. If the last recorded command has no inverse, this FAILS with the typed 'irreversible' error and names the documented",
+"group": "control",
+"id": "control.undo",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"can_redo": {
+"type": "boolean"
+},
+"can_undo": {
+"type": "boolean"
+},
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+},
+"class": {
+"type": "string"
+},
+"inverse_result": {
+"type": "object"
+},
+"mechanism": {
+"type": "string"
+},
+"reason": {
+"type": "string"
+},
+"restored_by": {
+"type": "string"
+},
+"step_serial": {
+"type": "number"
+},
+"undone": {
+"type": "boolean"
+},
+"undone_command": {
+"type": "string"
+},
+"undone_commands": {
+"type": "integer"
+},
+"unrecorded_edit": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Redo the last undone journal checkpoint. A structural step whose inverse was a one-way action has nothing to redo, and says so: the redo stack is emptied at that point rather than replaying an older step. A redo that re-creates a device which cannot be built again FAILS typed, as control.undo does, ",
+"group": "control",
+"id": "control.redo",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"can_redo": {
+"type": "boolean"
+},
+"can_undo": {
+"type": "boolean"
+},
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+},
+"redone": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"name"
+],
+"type": "object"
+},
+"description": "Rename a track. Reversible through the ProjectJournal (Track checkpoint).",
+"group": "track",
+"id": "track.rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"name": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"instrument": {
+"type": "string"
+},
+"name": {
+"type": "string"
+},
+"output": {
+"type": "string"
+},
+"type": {
+"enum": [
+"instrument",
+"pattern",
+"sample",
+"automation",
+"folder",
+"neutral"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Append a track of the given type (default instrument; 'neutral' is a row that holds no clips and is given an audio input or an instrument later) and return its stable trk-<n> id. An instrument or sample track can name its destination: `output` is a ch-<n> id (mixer.get_state lists them; a parallel b",
+"group": "track",
+"id": "track.add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"channel_linked": {
+"type": "boolean"
+},
+"channel_name": {
+"type": "string"
+},
+"child_count": {
+"type": "number"
+},
+"clip_count": {
+"type": "number"
+},
+"collapsed": {
+"type": "boolean"
+},
+"folder": {
+"type": "string"
+},
+"folder_mode": {
+"type": "string"
+},
+"id": {
+"type": "string"
+},
+"index": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"muted": {
+"type": "boolean"
+},
+"muted_by_solo": {
+"type": "boolean"
+},
+"muted_own": {
+"type": "boolean"
+},
+"name": {
+"type": "string"
+},
+"pinned": {
+"type": "boolean"
+},
+"soloed": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+},
+"track_count": {
+"type": "number"
+},
+"type": {
+"type": "string"
+},
+"visible": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"muted": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"muted"
+],
+"type": "object"
+},
+"description": "Mute or unmute a track. Reversible through the ProjectJournal (the track's mute BoolModel checkpoint).",
+"group": "track",
+"id": "track.set_mute",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"muted": {
+"type": "boolean"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"bpm": {
+"maximum": 999,
+"minimum": 10,
+"type": "integer"
+}
+},
+"required": [
+"bpm"
+],
+"type": "object"
+},
+"description": "Set the song tempo in BPM.",
+"group": "transport",
+"id": "transport.set_tempo",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"tempo": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Start playback of the current song.",
+"group": "transport",
+"id": "transport.play",
+"mutating": false,
+"requires": [
+"device"
+],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"playing": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Stop playback.",
+"group": "transport",
+"id": "transport.stop",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"playing": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"volume": {
+"maximum": 2,
+"minimum": 0,
+"type": "number"
+}
+},
+"required": [
+"channel",
+"volume"
+],
+"type": "object"
+},
+"description": "Set a channel fader (0..2). Reversible through the ProjectJournal.",
+"group": "mixer",
+"id": "mixer.set_volume",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"channel": {
+"type": "string"
+},
+"volume": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"format": {
+"enum": [
+"legacy",
+"v2"
+],
+"type": "string"
+},
+"path": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Save the session. With no path, saves over the project's own file. Before the write, the file being replaced is rotated into the named 'keep-3' revision set (<file>.rev0..rev2, each capped at 8 MiB), so the previous revision is recoverable through project.restore_revision - and control.undo dispatch",
+"group": "project",
+"id": "project.save",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"bytes": {
+"type": "integer"
+},
+"file": {
+"type": "string"
+},
+"format": {
+"type": "string"
+},
+"format_note": {
+"type": "string"
+},
+"revision_kept": {
+"type": "boolean"
+},
+"revision_skipped": {
+"type": "string"
+},
+"revisions": {
+"type": "object"
+},
+"saved": {
+"type": "boolean"
+},
+"undo_history": {
+"type": "object"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"path": {
+"type": "string"
+},
+"sections": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [
+"path"
+],
+"type": "object"
+},
+"description": "Load a project file into this running instance.",
+"group": "project",
+"id": "project.open",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"checkpoint": {
+"type": "object"
+},
+"error_count": {
+"type": "integer"
+},
+"errors": {
+"items": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"message": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"type": "array"
+},
+"file": {
+"type": "string"
+},
+"format_upgraded": {
+"type": "boolean"
+},
+"ids_assigned": {
+"type": "integer"
+},
+"loaded_with_errors": {
+"type": "boolean"
+},
+"missing_device_count": {
+"type": "integer"
+},
+"missing_devices": {
+"type": "array"
+},
+"not_loaded": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"not_loaded_count": {
+"type": "integer"
+},
+"partial": {
+"type": "boolean"
+},
+"tempo": {
+"type": "integer"
+},
+"track_count": {
+"type": "integer"
+},
+"unclaimed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"unclaimed_count": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "How much of each audio period every mixer channel's devices and strip take, in percent of the period (smoothed over the last few dozen periods), each of its devices' own share ('devices': device id, name, cpu_percent), their sum, and the engine's whole load. An instrument's own synthesis runs before",
+"group": "mixer",
+"id": "mixer.cpu_load",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The shell's layout: `view` (arrange, mix or edit); `panels`, one {id, title, region, visible, available, shortcut, mounted} per panel, where region is left, center, bottom or right and available says whether the current view offers it; `focused`, the panel that last took keyboard focus; `launcher`, ",
+"group": "window",
+"id": "window.get_state",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"editors": {
+"type": "array"
+},
+"focused": {
+"type": "string"
+},
+"footer": {
+"type": "string"
+},
+"launcher": {
+"type": "boolean"
+},
+"note_editor": {
+"type": "object"
+},
+"panels": {
+"type": "array"
+},
+"regions": {
+"type": "object"
+},
+"selection": {
+"type": "object"
+},
+"tools": {
+"type": "array"
+},
+"view": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"context": {
+"type": "boolean"
+},
+"query": {
+"type": "string"
+},
+"reference": {
+"type": "boolean"
+},
+"topic": {
+"type": "string"
+},
+"whats_this": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Open the manual inside the application - at 'topic' (quickstart, window, arrange, notes, mix, devices, record, launch, workflows, projects, agents, customise, access) - or, with 'reference', the command reference: every command with its description and arguments, built from the registry and grouped ",
+"group": "app",
+"id": "app.help",
+"mutating": false,
+"requires": [
+"display"
+],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"chain": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+},
+"replace": {
+"type": "boolean"
+},
+"target": {
+"type": "string"
+},
+"to": {
+"type": [
+"string",
+"array"
+]
+},
+"to_chain": {
+"maximum": 64,
+"minimum": 0,
+"type": "integer"
+}
+},
+"required": [
+"target",
+"to"
+],
+"type": "object"
+},
+"description": "Copy every device of a chain ('target', 'chain') to another ('to', or a list of them; 'to_chain'), in order, with their settings: appended, or with 'replace' in place of the devices there. 'copies' says what each destination got; a device that cannot be made stops the rest ('stopped'). One undo step",
+"group": "chain",
+"id": "chain.copy",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"root": {
+"description": "key index 0..11, or a name (\"C\", \"C#\", \"Db\")"
+}
+},
+"required": [
+"root"
+],
+"type": "object"
+},
+"description": "Set the CONTEXT's root - the key every later scale.snap_notes and every scale.get_state resolves against when it names no root. Accepts a key index 0..11 or a name (\"C\", \"c\", \"C#\", \"Db\", \"D\u266d\", or the piano roll's \"C# / Db\" spelling; an octave suffix is ignored, because a root here is a pitch class).",
+"group": "scale",
+"id": "scale.root_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"degrees": {
+"type": "array"
+},
+"mask": {
+"type": "string"
+},
+"pitch_classes": {
+"type": "array"
+},
+"previous_root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"root": {
+"maximum": 11,
+"minimum": 0,
+"type": "integer"
+},
+"root_name": {
+"type": "string"
+},
+"scale": {
+"type": "string"
+},
+"scale_set": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"notes": {
+"type": "array"
+}
+},
+"required": [
+"clip",
+"notes"
+],
+"type": "object"
+},
+"description": "Add several notes to a clip as ONE edit: 'notes' is a list of {key 0..127, position (ticks), length (ticks, >= 1), velocity 0..200 (default 100)} - what the note editor's paint tool sends. The whole list is checked first; one bad entry refuses it and adds nothing. One undo step (MidiClip checkpoint)",
+"group": "note",
+"id": "note.add_many",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"quantisation": {
+"enum": [
+"none",
+"1/16",
+"1/8",
+"1/4",
+"1/2",
+"bar",
+"two_bars",
+"four_bars",
+"8_bars"
+],
+"type": "string"
+}
+},
+"required": [
+"quantisation"
+],
+"type": "object"
+},
+"description": "Set the session's global launch quantisation - the grid line every slot whose own quantisation is 'global' waits for. Reversible through the ProjectJournal (action checkpoint on the <session> block).",
+"group": "session",
+"id": "session.set_quantisation",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"quantisation": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"gain_db": {
+"type": "number"
+}
+},
+"required": [
+"clip",
+"gain_db"
+],
+"type": "object"
+},
+"description": "Set a clip's gain in dB (-60..+24, 0 is unity). The gain multiplies every frame the clip renders, on top of its fades; a clip's own gain is independent of any other clip's. Reversible through the ProjectJournal (Clip checkpoint).",
+"group": "clip",
+"id": "clip.set_gain",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"fade_in": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_in_shape": {
+"type": "string"
+},
+"fade_out": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_offset": {
+"maximum": 1919808,
+"minimum": 0,
+"type": "integer"
+},
+"fade_out_shape": {
+"type": "string"
+},
+"gain_db": {
+"type": "number"
+},
+"inverted": {
+"type": "boolean"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"pace_ms": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Start a background plug-in rescan: the same scan plugin.rescan runs, its libraries loaded on a worker thread and one file per event-loop turn, so the window stays usable - plugin.list keeps serving the previous catalogue until the run commits. Follow it with plugin.scan_status, stop it with plugin.s",
+"group": "plugin",
+"id": "plugin.scan_start",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"catalogue_count": {
+"type": "integer"
+},
+"note": {
+"type": "string"
+},
+"pace_ms": {
+"type": "integer"
+},
+"task": {
+"type": "string"
+},
+"task_id": {
+"type": "integer"
+},
+"total_files": {
+"type": "integer"
+}
+},
+"required": [],
+"type": "object"
+}
+}
+],
+"count": 39,
+"proto": 1
+}

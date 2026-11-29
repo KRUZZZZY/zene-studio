@@ -165,6 +165,8 @@ pub struct ZeneEngine {
     pub render: crate::export::Renderer,
     /// Plug-in editor windows and parameter streaming (Q050-515).
     pub editors: crate::zene_plugins::EditorLink,
+    /// The generic command surface and the shell panels' reads (W1).
+    pub surface: crate::zene_surface::SurfaceLink,
 }
 
 /// The model shown while no engine project has been read (start failed, engine unreachable, loading).
@@ -238,6 +240,7 @@ impl ZeneEngine {
             record: Default::default(),
             render: Default::default(),
             editors: Default::default(),
+            surface: Default::default(),
         };
         e.files.recovery.configure(std::env::var_os("ZENE_RUNE_RECOVERY_DIR").map(PathBuf::from));
         let sh = TeleShared { slot: e.tele_conn.clone(), tele: e.tele.clone(), channels: e.meter_channels.clone(), stop: e.stop.clone(), log: e.log.clone(), requests: e.tele_requests.clone() };
@@ -295,6 +298,7 @@ impl ZeneEngine {
             self.record.connected(self.session.ready_kind() != ReadyKind::Reconnected);
             self.on_new_connection(&conn);
             self.editors.on_new_connection(&conn, self.session.ping());
+            self.surface.connected();
         }
         let mut other = Vec::new();
         let evs = self.store.drive(&mut self.session, |c| other.push(c));
@@ -372,6 +376,18 @@ impl ZeneEngine {
                 self.journal.sent_other(id, cmd, label);
             }
             self.messages.extend(self.render.take_messages());
+        }
+        if !self.awaiting_load {
+            // After the frame's edits: generic commands and the shell panels' reads (W1).
+            self.surface.pump(&conn, &self.session.socket_path(), &mut self.store, &mut self.journal);
+            if self.surface.take_jumped() {
+                // A jump through the engine's journal: the UI's own steps no longer match it; Undo goes
+                // one engine step at a time until new steps are recorded (as after a reconnect).
+                self.journal.forget();
+                self.history = History::default();
+                self.history_reset = true;
+            }
+            self.messages.extend(self.surface.take_messages());
         }
         self.journal.pump(&conn);
         self.messages.extend(self.files.take_messages());
@@ -494,6 +510,9 @@ impl ZeneEngine {
 
     /// A reply that is not the store's: library, peaks, transport.
     fn on_completion(&mut self, c: Completion) {
+        if self.surface.on_completion(&c) {
+            return;
+        }
         if self.journal.on_completion(&c) {
             return;
         }
@@ -602,7 +621,7 @@ impl ZeneEngine {
     }
     /// A projection is waiting for the UI or edits are unanswered (tests wait on this).
     pub fn busy(&self) -> bool {
-        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading()
+        self.update.is_some() || self.reload.is_some() || !self.record.idle() || self.store.overlays_len() > 0 || !self.store.settled() || self.store.reads_in_flight() > 0 || self.store.dirty_len() > 0 || self.history.busy() || !self.files.idle() || self.editors.busy() || self.render.reading() || self.surface.busy()
     }
 
     fn send_transport(&mut self, kind: Kind) {
@@ -1117,6 +1136,16 @@ impl Engine for ZeneEngine {
         self.plugin_ask_impl(ask)
     }
 
+    fn surface(&self) -> Option<&crate::surface::SurfaceView> {
+        Some(&self.surface.view)
+    }
+    fn surface_ask(&mut self, ask: crate::surface::SurfaceAsk) -> Result<u64, String> {
+        let m = match &ask {
+            crate::surface::SurfaceAsk::Run { cmd, .. } => self.surface.mutating(cmd),
+            _ => false,
+        };
+        self.surface.ask(ask, |_| m)
+    }
     fn restart(&mut self) {
         self.session.restart();
     }

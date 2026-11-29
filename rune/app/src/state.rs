@@ -34,6 +34,13 @@ pub enum DockTab {
     PianoRoll,
     /// The input, armed tracks, takes and interrupted recordings (Q050-514).
     Record,
+    /// Every engine command with its generated form (W1, `surface_ui.rs`).
+    Commands,
+    /// The shell panels (W1, `shell_ui.rs`): background tasks, undo history, workflows, CPU load.
+    Tasks,
+    History,
+    Workflows,
+    Cpu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +71,8 @@ pub enum MenuId {
     Snap,
     /// The piano roll's note commands (Q050-510).
     Notes,
+    /// The shell's panels and tools (W1): engine commands, background tasks, undo history, workflows.
+    Window,
 }
 
 /// A context menu opened at a window point.
@@ -260,6 +269,8 @@ pub struct App {
     pub export: crate::export::ExportUi,
     /// Plug-in parameters and editors (Q050-515): a drag in progress, the filter, the typed entry.
     pub plugins: crate::plugins::PluginUi,
+    /// The generic command surface's form and the shell panels' fields (W1).
+    pub surface_ui: crate::surface_ui::SurfaceUi,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -372,6 +383,7 @@ impl App {
             file_dialog: None,
             export: Default::default(),
             plugins: Default::default(),
+            surface_ui: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,
