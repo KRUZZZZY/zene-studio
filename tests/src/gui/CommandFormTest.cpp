@@ -235,6 +235,7 @@ class CommandFormTest : public QObject
 
 private slots:
 	void initTestCase() { registerFakes(); }
+	void cleanupTestCase() { if (Engine::getSong() != nullptr) { Engine::destroy(); } }
 
 	void closingRenameDialogRestoresUnconfirmedText()
 	{
@@ -855,12 +856,16 @@ private slots:
 		SessionGridMenus::populateGrid(&menu, 1, 1);
 		QAction* size = menuAction(&menu, {QStringLiteral("Grid Size...")});
 		QVERIFY2(size != nullptr, "the launcher's menu offered no Grid Size...");
+		QCOMPARE(size->property("controlCommand").toString(), QStringLiteral("session.set_grid"));
 		CommandForm* grid = formOpenedBy(size);
 		QVERIFY2(grid != nullptr, "Grid Size... opened no command form");
 		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("ProjectJournal")), qPrintable(aboutOf(grid)));
 		QVERIFY2(!aboutOf(grid).contains(QStringLiteral("<session>")), qPrintable(aboutOf(grid)));
-		QVERIFY2(footnoteOf(grid).contains(QStringLiteral("session.set_grid")), qPrintable(footnoteOf(grid)));
+		QVERIFY(grid->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr);
 		grid->close();
+		// The menu hides this wire detail; the default form still exposes it for scripts.
+		CommandForm defaultGrid(CommandCall{QStringLiteral("session.set_grid"), {}, {}, QString(), true});
+		QVERIFY2(footnoteOf(&defaultGrid).contains(QStringLiteral("session.set_grid")), qPrintable(footnoteOf(&defaultGrid)));
 
 		CommandForm cell(CommandCall{QStringLiteral("session.set_slot"), {}, {}, QString(), true});
 		QVERIFY2(!aboutOf(&cell).contains(QStringLiteral("follow_actions")), qPrintable(aboutOf(&cell)));
