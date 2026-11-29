@@ -308,6 +308,12 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         ("edit menu", Command::OpenMenu(MenuId::Edit)),
         ("view menu", Command::OpenMenu(MenuId::View)),
         ("snap menu", Command::OpenMenu(MenuId::Snap)),
+        // W4: the launcher, step grid and harmony tabs (the demo has no engine: each says so) and the launcher menu.
+        ("launcher", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Launcher))),
+        ("steps", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Steps))),
+        ("harmony", Command::Tools(crate::tools_ui::TCmd::Show(crate::tools_ui::Panel::Harmony))),
+        ("launcher menu", Command::OpenMenu(MenuId::Launcher)),
+        ("record again", Command::ShowRecord),
     ];
     for (stage, c) in stages {
         rt.update(move |s, _| s.run(c));
@@ -317,7 +323,7 @@ fn the_demo_window_names_every_control_in_every_panel_and_overlay() {
         frames(&mut rt, 2);
     }
     let tabs: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["role"] == "tab").collect();
-    assert_eq!(tabs.len(), 3, "{tabs:?}");
+    assert_eq!(tabs.len(), 6, "Mixer, Piano Roll, Record and W4's Launcher, Steps, Harmony: {tabs:?}");
     assert_eq!(tabs.iter().filter(|t| has(t, "states", "selected")).count(), 1, "one dock tab is selected (not 'checked'): {tabs:?}");
     let checks: Vec<Value> = tree_nodes(&rt).into_iter().filter(|n| n["key"] == "loop" || n["key"] == "snap").collect();
     assert!(checks.len() == 2 && checks.iter().all(|n| has(n, "states", "checked") || has(n, "states", "unchecked")), "toggle buttons carry their state: {checks:?}");

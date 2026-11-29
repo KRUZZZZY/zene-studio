@@ -75,6 +75,13 @@ impl History {
         }
     }
 
+    /// The UI step holding request `id` when none of its requests made an engine step (all refused or
+    /// found not journalled, W4): nothing for Undo to unwind, so the App drops it.
+    pub fn empty_step_of(&self, id: u64) -> Option<u64> {
+        let (t, s) = self.steps.iter().find(|(_, s)| s.reqs.iter().any(|(r, _)| *r == id))?;
+        s.reqs.iter().all(|(r, _)| self.outcomes.get(r) == Some(&false)).then_some(*t)
+    }
+
     /// A follow-up the store sent for `parent` (a new clip's notes): same step as its parent.
     pub fn followed(&mut self, parent: u64, id: u64, c: Change) {
         if self.open.iter().any(|(r, _)| *r == parent) {

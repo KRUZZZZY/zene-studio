@@ -94,6 +94,8 @@ pub struct FProject {
     pub takes: std::collections::BTreeMap<String, (i64, bool)>,
     /// Audio clips armed for the next recording pass (`clip.set_record`).
     pub armed_clips: Vec<String>,
+    /// W4: note properties, scale, key names, lanes, chords, grooves, tuning, the launcher (`tools.rs`).
+    pub tools: super::tools::FTools,
     next: u64,
     next_ch: u64,
 }
@@ -238,6 +240,9 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        if let Some(r) = super::tools::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::mixer::read(self, cmd, args) {
             return Some(r);
         }
@@ -292,6 +297,13 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        if let Some(r) = super::tools::edit(self, cmd, a) {
+            let r = r?;
+            if !super::tools::NOT_JOURNALLED.contains(&cmd) && !super::tools::noop(cmd, &r) {
+                self.modified = true;
+            }
+            return Ok(Some(r));
+        }
         let lib = std::mem::take(&mut self.library);
         let done = super::clips::edit(self, cmd, a, &lib);
         self.library = lib;
@@ -509,5 +521,5 @@ impl FNote {
 
 /// Commands that change the project and so are journalled and announced.
 pub fn is_edit(cmd: &str) -> bool {
-    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips")
+    !matches!(cmd, "arrangement.modes" | "mixer.clear_clips") && !super::tools::NOT_JOURNALLED.contains(&cmd)
 }

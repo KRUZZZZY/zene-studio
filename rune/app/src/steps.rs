@@ -80,7 +80,6 @@ pub fn view(s: &App, t: &Theme) -> El {
         }
         grid = grid.child(r);
     }
-    body = body.child(label("Press an empty cell to add a note; press a note to pick it, press it again to remove it.", T_SMALL, t.text_faint).wrap()).child(grid);
     if let Some(n) = picked.as_ref().and_then(|p| notes.iter().find(|n| n["note"].as_str() == Some(p.as_str()))) {
         let id = n["note"].as_str().unwrap_or("").to_string();
         let mut props = row().key("step-props").gap(6.0).flex_wrap().child(label(format!("Picked {} at step {}", pitch_name(n["key"].as_i64().unwrap_or(60) as u8), n["step"].as_i64().unwrap_or(0) + 1), T_STRONG, t.text));
@@ -97,6 +96,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         }
         body = body.child(props);
     }
+    body = body.child(label("Press an empty cell to add a note; press a note to pick it, press it again to remove it.", T_SMALL, t.text_faint).wrap()).child(grid);
     let fill = ToolEdit::new("note.step_fill", json!({"step_ticks": st})).on_clip(clip);
     body.child(on_cmd(button(t).key("step-fill").label("Fill the clip's occupied steps with new keys of the scale (one undo step)").border(1.0, t.line).child(label("Fill steps with scale keys", T_SMALL, t.text)), Command::Tools(TCmd::Ask(ToolAsk::Edit(fill), Some("Fill steps")))))
 }

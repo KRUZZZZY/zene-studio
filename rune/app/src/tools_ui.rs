@@ -298,7 +298,12 @@ impl App {
         if let Some(sel) = &e.select {
             let _ = sel;
         }
-        Ok(ToolAsk::Do { cmd: tl.cmd, args, refresh: e.notes_of.map(|c| vec![ToolKey::NoteRows(c)]).unwrap_or_default() })
+        let mut refresh = e.refresh;
+        refresh.extend(e.notes_of.map(ToolKey::NoteRows));
+        if tl.cmd.starts_with("tuner.") {
+            refresh.push(ToolKey::Tuner);
+        }
+        Ok(ToolAsk::Do { cmd: tl.cmd, args, refresh })
     }
 
     /// The engine id of a clip for a plain command (`clip-<n>`; a clip the engine has not named is refused).

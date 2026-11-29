@@ -403,6 +403,9 @@ impl ZeneEngine {
             // Not journalled by the engine: not a step for Undo to unwind (`zene_tools`).
             self.history.outcome(id, false);
             self.journal.refused(id);
+            if let Some(t) = self.history.empty_step_of(id) {
+                self.absorbed.push(t);
+            }
         }
         self.pump_record(&conn);
         self.publish(ui, deferred);
