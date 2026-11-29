@@ -42,13 +42,13 @@ Needs a Rust toolchain (`rustup` picks up `app/rust-toolchain.toml`). On Linux t
 sh rune/fetch-rune.sh
 cd rune/app
 cargo build --locked --profile perf     # release codegen, no incremental; binary target/perf/zene-rune
-cargo test --locked                     # both crates: 188 tests on Linux (2 Phase 0 engine tests are ignored)
+cargo test --locked                     # both crates: 200 tests on Linux (2 Phase 0 engine tests are ignored)
 ```
 
-On Linux and macOS the count is 188: 31 link unit tests (5 of them the project store's pure tests, 3 the
+On Linux and macOS the count is 200: 31 link unit tests (5 of them the project store's pure tests, 3 the
 `changes` report, 2 the WAV measurements, 1 base64), 13 deterministic lifecycle tests and 21 deterministic
 project-store tests against the fake engine (`link/tests/lifecycle.rs`, `link/tests/store.rs`), 7
-real-engine link tests (`link/tests/real_engine.rs`) and 116 UI tests (10 on project files and history, `app/src/file_tests.rs`; 12 on the piano roll, `app/src/roll_tests.rs`:
+real-engine link tests (`link/tests/real_engine.rs`) and 128 UI tests (12 on recording: 7 against the fake engine in `app/src/record_tests.rs`, 3 pure rules in `app/src/record_model.rs`, 2 real-engine tests in `app/src/real_record_tests.rs`; 10 on project files and history, `app/src/file_tests.rs`; 12 on the piano roll, `app/src/roll_tests.rs`:
 10 against the fake engine, 1 frame-cost measurement, 1 real-engine test in `app/src/real_roll_tests.rs`; 6 on the link, `app/src/link_tests.rs`;
 6 on live engine state, `app/src/sync_tests.rs`; 10 on the transport, `app/src/transport_tests.rs`; 9 on
 arrangement editing, `app/src/arrange_tests.rs`; 5 on the engine browser, `app/src/browser_tests.rs`; 2 on
@@ -56,9 +56,9 @@ waveforms, `app/src/wave_tests.rs`; 8 on the mixer and effects, `app/src/mixer_t
 measurements, `app/src/perf_tests.rs`; 5 play-head rules;
 2 history, 2 waveform-placement and 1 library rules; 29 demo interaction checks, `app/src/tests.rs`; 5
 real-engine tests: `real_sync_tests.rs`, `real_transport_tests.rs`, the two in `real_arrange_tests.rs` and
-`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 16 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7 and
-`real_roll_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
-unix-socket tests compile to one test each that prints why it was skipped: 75 tests (`MIN_TESTS`; counted
+`real_mixer_tests.rs`; 2 in `real_file_tests.rs`). The 18 real-engine tests (the 7 link tests, one in `link_tests.rs`, these 7,
+`real_roll_tests.rs` and the 2 in `real_record_tests.rs`) only print `DID NOT RUN` unless `ZENE_ENGINE_BIN` is set (below). On Windows the
+unix-socket tests compile to one test each that prints why it was skipped: 79 tests (`MIN_TESTS`; counted
 from the `cfg(unix)` gates: every `#[test]` left once the items behind `#[cfg(unix)]` and
 `#[cfg(all(test, unix))]` are removed, following the `mod` declarations from both crate roots).
 The two ignored tests in `app/src/engine_tests.rs` (Phase 0 spikes S1 and S2) need a running engine;
@@ -571,12 +571,132 @@ save, close Rune, reopen, and confirm the song, the title's saved state and the 
 truthful; also: save then Undo (the menu must say it stops at the save), a second client's edit (named
 as theirs), kill the engine (the status says what was lost, the recovery copy is offered).
 
+## Recording and take preservation (Q050-514)
+
+With an engine, audio tracks record (`app/src/zene_record.rs` the engine side, `record_ui.rs` the
+controls, `record_model.rs` the data and its rules). Every state shown is the engine's answer; state
+is written out, never left to colour alone.
+
+- **Controls**: R on an audio track's header arms it (`track.set_arm`, as the product's own arm
+  button); the dock's **Record** tab (View > Recording) lists each audio track with Arm, monitoring
+  Off / Auto / In (`track.set_monitor`; what each means is written beside it), the armed route's input
+  level (`meter.inputs`) and its backup file; the input device and what it captures; the takes of
+  this session; and interrupted recordings. Record / stop: the transport bar's dot button or R (it
+  says REC while a pass runs; Space and Stop end a pass too). Instrument tracks are refused with the
+  reason (MIDI recording is not built here).
+- **The input, in words** (`audio.device_list`, `record.input_get_state`): a real input ("Input open on
+  ALSA (hw:1): 2 channels at 48000 Hz; a take records inputs 1/2"), the Dummy device's loopback test
+  fixture ("not a microphone or line input: regression evidence, not recording proof"), or nothing,
+  with the reason (the Dummy device has no input; a device that refused, with its own message). With
+  no input Record is refused and nothing is made. The device and the stereo input pair a take records
+  (`audio.device_set`, `record.input_set`) apply at the engine's NEXT start, and the panel says so; the
+  engine does not switch a running device and Rune never pretends it did. Restart Engine reopens the
+  last saved file.
+- **A pass** (`Phase`: Preparing, Recording, Landing): an empty one-bar audio clip at the play head on
+  every armed audio track (`clip.add`), armed for the pass (`clip.set_record`), then `transport.record`.
+  When the engine stops (anyone's stop), it lands each take in its clip (latency-compensated) and says
+  nothing: Rune reads each clip back (`clip.get_state` frames, rate, channels; `sample.peaks` level),
+  fits the clip to the take, and **keeps the take as a WAV file** (`clip.consolidate` over the take's
+  region, into `<project> takes/` beside the project file, or `ZENE_RUNE_TAKES_DIR`, else
+  `$XDG_STATE_HOME/zene-rune/takes` for a project never saved; never the temporary folder; names
+  never reused). The take is then named in the panel and the status line: track, bar and beat,
+  length, frames, rate, channels, peak, file; a take whose peak is below -90 dBFS is called SILENT, one
+  with no frames EMPTY. Why a file: measured on the engine, a take held only in the session's memory
+  is left out of `render.render`, and after an undo and redo of its recording out of `project.save`
+  too (engine gaps 2 and 3 below). If other clips overlap the take's region it is not consolidated
+  (that would merge them) and stays in the project as recorded.
+- **One undo step**: the clips, their arming, the fit and the file are one UI step, "Record Take"
+  (`zene_history` `followed`), undone whole. The engine's redo of a recording redoes neither the fit
+  nor the file and leaves the take in memory only (gap 3): after any undo or redo Rune reads each
+  take's clip again and names a take "held in memory only: a save would NOT keep this take", with
+  **Keep as file** (fit + consolidate again, one UI step, "Keep Take as File").
+- **Interruptions**: a disarm during a pass is refused (the take and its backup end together); a
+  dropped connection keeps the pass (on reconnect `transport.get_state` says whether it still runs); a
+  pass that was still starting when the connection dropped is said not to have started. A killed or
+  crashed engine: the supervisor restarts it with the last saved file; the takes of the running pass
+  are said to be gone; the saved takes are found again (by track name, as a restarted engine renames
+  its tracks); the engine's interrupted captures (`record.recovery_get_state`: the route's journalled
+  backup file) are offered: **Place on new track** (`record.recovery_place`, one undo step) or **Keep
+  file only** (`record.recovery_discard`: the offer goes, the file is never deleted). Closing the
+  window during a pass stops it first, so the takes land before the unsaved-changes question.
+- **Bounds and the realtime rule**: the engine's 64 record routes are its own bound; arming a track
+  past the 64th is refused with the engine's sentence, as is a take file it cannot open. Rune adds
+  nothing to the engine's audio path. It reads nothing while nothing is armed; with a track armed or a
+  pass running, `meter.inputs` every 100 ms, `record.get_state` every second and `record.remaining`
+  every 5 s (measured: 9.5 requests/s armed, 9.9 while recording).
+- **Monitoring with the loopback fixture**: what the engine plays comes back as its input, so
+  monitoring the armed track (Auto or In) feeds the take back into itself (measured: peaks at +10 dBFS
+  within seconds). The real-engine test keeps monitoring Off while it records.
+
+**What is and is not proven here.** Every test runs the engine on the Dummy device: no sound, no audio
+or MIDI hardware. `real_record_tests.rs` records through the engine's own deterministic capture
+fixture, `LMMS_DUMMY_LOOPBACK=1` (R2.2: each rendered period fed back as the capture input), so a take
+holds exactly what the engine played: the whole record path is exercised (arm, monitor state,
+capture, landing, fit, the file, undo/redo, save/reopen, interruption and recovery), but **no real
+input device was used: this is not proof that a microphone or line input records**. A real capture
+path (ALSA, JACK) with a safe signal source on each claimed platform remains for a separate, safe
+session (Terra, below). Without the fixture, Record is refused (the second real-engine test). A disk
+filling up mid-take is not simulated (the engine refuses `/dev/full` at arm time, measured); the
+engine's `write_errors` counter is shown per route and said when it rises.
+
+Measured (real engine `0.4.0-alpha.8823`, Dummy device with the loopback, debug build, this machine,
+`$ZENE_ENGINE_EVIDENCE/real-record/metrics.json`): a 2.5 s take, 112,384 frames at 44.1 kHz, 2 ch, peak
+-2.7 dBFS, clip fitted 192 to 245 ticks and kept as a 112,547-frame WAV; stop to take named 285 ms;
+offline render of the take alone equals Tone alone (0.00 dB RMS, 26 of 26 windows non-silent); after
+save and reopen in a fresh engine with no fixture the take has the same frames, length and peak and
+renders the same (0.00 dB); one UI undo removed the pass's 3 engine steps and the redo brought the
+take back (held in memory only, kept as a file again from the panel); the engine killed during a pass
+restarted with the saved file, both saved takes found again, the 10.9 s backup of the route offered and
+placed on a new track. UI frames p50 3.0 / p95 3.8 ms armed, p50 3.7 / p95 7.1 ms recording.
+
+Engine behaviour found here (measured on `0.4.0-alpha.8823`; proposed as engine items, not fixed here):
+
+1. **`track.set_arm {file}` overwrites an existing file without a word.** Arm a sample track with
+   `file` naming an existing 1,004-byte file, disarm: the file is 44 bytes (a fresh WAV header). Rune
+   never passes `file` (the engine then names a new file per arm: `zene-take-trk59-1.wav`).
+2. **`render.render` leaves out a take held in the session.** Record a take (loopback), mute every other
+   track, `render.render` over the take: 0 non-silent windows, while `clip.get_state` reports its
+   111,872 frames. After `clip.consolidate` (a file-backed clip) the same render matches the source.
+3. **After an undo and redo of a recording, `project.save` drops the take, and the redo drops the
+   steps after it.** `clip.add` (sample track), `clip.set_record true`, `transport.record`, stop,
+   `clip.resize`; `control.undo` x3; `control.redo` x3: the third answers `redone: false` (the resize is
+   gone) and the clip is 192 ticks again; `project.save`: the saved file has no `<sampleclip>` for it
+   although the live session still has its frames. Without the undo and redo the take is saved.
+4. **A take lands with no event**: the transport's stop emits none, so a client must read the clip.
+5. **The route capture runs whenever a track is armed, not only while recording**, mono (the route's
+   input channel), while the clip's take is the stereo bus pair: the backup file grows while armed
+   (about 132 KB/s at 44.1 kHz) and the file a crash recovery offers covers the whole armed period, not
+   just the pass. The route's default input channel is the route's index clamped to the input width
+   (route 5 records input 2): Rune passes the pair's first channel explicitly.
+
+Not built in this unit (contract items left open): MIDI recording (`track.set_midi_arm`), punch in and
+out, count-in, pre-roll and the record modes (`transport.record_options`), loop recording, take lanes
+and comping (`comp.*`), retrospective capture, a per-track input channel choice (the route follows the
+pair's first channel), input gain, latency measurement, sampler capture, and the restart that applies
+a new device (the existing Restart Engine does it, after a save).
+
+**Terra human-use review (Q050-514): PENDING TERRA (skipped by owner 2026-11-28)**, not run and not
+passed. What it needs: a perf build of this branch; a machine with a real input and a SAFE signal
+source (a line-level generator or a recorded file played into the input at a low level, monitors at a
+low level or headphones; no live microphone near speakers: monitoring In or Auto with speakers feeds
+back); the engine started WITHOUT `--engine-sandbox`, with a config naming the real device
+(`--engine-config XML`, or choose the device in the Record panel, save, Engine > Restart Engine); the
+scenario `rune-q050-514` in `plans/rune-review-scenarios.json` (select the device, arm and monitor a
+track, record a short signal, stop, save, reopen, verify the take plays back); the fixture
+`$ZENE_ENGINE_EVIDENCE/real-record/song.mmpz` (Tone, A4 on every beat of bars 1-4; Vox, an empty audio
+track); and the reference snapshots made on that fixture with the loopback fixture
+(`LMMS_DUMMY_LOOPBACK=1 zene-rune --engine-bin $B --engine-sandbox --project song.mmpz --commands cmds`,
+`cmds` = `view.record`, `record.arm 59`): the panel with Vox armed, and a scripted pass (`--script` with
+an R key at 0.5 s and again at 3.4 s, `--frames 330 --out frames/`) during recording and after the
+take landed. Platform, device, backend, capture state (`record.input_get_state`) and the resulting take
+(frames, file, a render of it) must be recorded for each claimed platform.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
 (lavapipe software Vulkan under Xvfb), windows-latest (MSVC, D3D12/WARP) and macos-latest (Apple
 silicon, Metal). Each job: fetch Rune, `cargo build --locked --profile perf`, `cargo test --locked`
-(both crates; at least `MIN_TESTS` = 75 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
+(both crates; at least `MIN_TESTS` = 79 must pass, the Windows count), a headless `--snap` checked by `ci/check_png.py`, a real window that must
 report its first frame (`ci/window_check.py`), then `ci/summarize.py` writes `summary.json`, prints one
 `error:` line per failed check and fails the job if any check failed. Logs, the PNG and the summary
 are uploaded as the artifact `rune-<os>`.

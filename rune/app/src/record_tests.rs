@@ -22,7 +22,6 @@ mod unix {
 
     use crate::arrange_tests::unix::{Rig, collect};
     use crate::command::Command;
-    use crate::engine::Engine;
     use crate::model::*;
     use crate::record_model::*;
 
