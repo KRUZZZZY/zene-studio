@@ -293,12 +293,31 @@ File-length: `src/core/ScriptEngine.cpp` is at 661 code lines against its grandf
 ## Self-check
 
 - **Does the regression test fail with the product change reverted and pass with it?** Yes.
-  `15-test-reverted.log` is EXIT 8, and `17-test-reapplied.log` is EXIT 0. The commands are in the table
-  above.
-- **Is the test deterministic?** Yes; see "Determinism" above. The seam is the queued completion: a fire's
+  - Round 4, r4 logs. With `fix.patch` reverted:
+    - `16-test-reverted-scriptrun.log` is EXIT 1, with `seen 5000000 777777`.
+    - `17-test-reverted-clock.log` is EXIT 1, with `seen 5000000 999`; the plain schedule saw the leaked `999`.
+  - Round 4, re-applied: `19-test-reapplied-scriptrun.log` is EXIT 0, and `20-test-reapplied-clock.log` is
+    EXIT 0.
+  - Round 3, r3 logs: `15-test-reverted.log` is EXIT 8, and `17-test-reapplied.log` is EXIT 0.
+  - The commands are in the tables above.
+- **Is the test deterministic?** Yes.
+  - `scriptRunBudgetOverrideIsScopedToTheRun` drives the synchronous `script.run`: it has fixed source,
+    fixed budgets (123456, 777777, 4000000) and no waits.
+  - `aScheduleBudgetIsScopedToItsFire` injects the play head through the file's `crossBars` helper
+    (`Song::setPlayPos`) and waits on a condition, `QTRY_COMPARE_WITH_TIMEOUT(errors, 2)`; the timeout is
+    only the failure bound. Each fire reports a fixed string through `error()`.
+  - Round 3's tests: see "Determinism" above. The seam is the queued completion: a fire's
   result is recorded only when the test's thread processes events. Values are injected with
   `Song::setPlayPos` and fixed Lua loops. The waits are condition waits.
 - **Is the fix at the cause and complete?**
+  - Round 4: the scope opens in `ScriptWorker::run` (`ScriptEngine.cpp:125`), the one function every run
+    goes through: `runString`, `runFile`, `--run-script`, the console and async hook fires.
+  - The only Lua-visible budget accessors are `ScriptBindings.cpp:302-308`, and both now go through the
+    scope.
+  - The other callers of the C++ `setInstructionBudget` and `instructionBudget` are tests and `runWithBudget`
+    (an unscoped run's report), and they keep the engine-budget meaning.
+  - `ControlAutomationScriptTestParts2.h:185`, which checks an unscoped run's `instruction_budget`, still
+    passes (`21-test-reapplied-family.log`).
   - The cause, synchronous Lua inside `pollOnce`, is gone.
   - Every path into hook execution was checked: `pollOnce` and `onFireDone` both go through
     `startNextFire`, which goes through `startFire`.
