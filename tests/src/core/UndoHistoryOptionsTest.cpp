@@ -18,6 +18,11 @@
  *   3. aSettingThatDropsSnapshotsIsNotReversible
  *        turning persistence OFF drops the snapshots the steps carried, and
  *        turning it back on cannot recapture them.
+ *   4. aMergedStepKeepsTheSnapshotItsEditCaptured
+ *        a command that pushes several checkpoints in one edit leaves ONE step
+ *        (the merge keeps the earliest copy of the edit's single capture), and
+ *        that step is still saved with the project when the step limit is 1:
+ *        the bound never drops a copy of a state a newer step still holds.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -177,6 +182,46 @@ private slots:
 		const ControlResult undo = run(QStringLiteral("control.undo"));
 		QCOMPARE(undo.errorKind, ControlErrorKind::Irreversible);
 		QCOMPARE(run(QStringLiteral("project.undo_history")).result.value(QStringLiteral("setting")).toString(), QStringLiteral("off"));
+	}
+
+	/*! A command that pushes SEVERAL object checkpoints in one edit (each target checkpointed in
+	 *  turn) still leaves ONE step, and that step keeps the pre-edit state the edit captured - even
+	 *  with the saved-history step limit at 1. Every step of one edit carries the SAME capture, and
+	 *  the merge keeps the EARLIEST copy ("earliest capture wins", docs/UNDO-HISTORY-PERSISTENCE.md
+	 *  §2), so pruning the earliest copy while the newest step still held it left the command's one
+	 *  step with no snapshot although the edit had captured one: the history lost an edit it had. */
+	void aMergedStepKeepsTheSnapshotItsEditCaptured()
+	{
+		const Baseline base = buildBaseline();
+		QVERIFY(!base.track.isEmpty());
+		QVERIFY(run(QStringLiteral("project.set_undo_history"), {{QStringLiteral("setting"), QStringLiteral("on")}}).ok);
+		QVERIFY(run(QStringLiteral("settings.set"), {{QStringLiteral("key"), QStringLiteral("undohistory/steps")},
+			{QStringLiteral("value"), QStringLiteral("1")}}).ok);
+		Track* track = Engine::getSong()->findTrackById(base.trackId);
+		QVERIFY(track != nullptr);
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		journal->clearJournal();  // the fixture is not a step: the step is the command below
+
+		// What ControlRegistry::runHandler brackets ONE command with, and what the command's own
+		// object checkpoints do: the edit captures once and every step it pushes is given that
+		// capture, so all of them carry the same state.
+		const quint64 before = journal->topStepSerial();
+		journal->beginEdit();
+		track->addJournalCheckPoint();
+		track->addJournalCheckPoint();
+		journal->endEdit();
+		journal->mergeCheckpointsSince(before);  // the merge runHandler does when the handler returns
+		QCOMPARE(journalDepth(), 1);
+
+		// The user's proof: the one step the command left is saved with the project.
+		const QString file = path(QStringLiteral("merged.mmp"));
+		const ControlResult saved = run(QStringLiteral("project.save"), {{QStringLiteral("path"), file}});
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+		const QJsonObject report = saved.result.value(QStringLiteral("undo_history")).toObject();
+		QVERIFY2(report.value(QStringLiteral("saved_steps")).toInt() == 1,
+			qPrintable(QStringLiteral("the merged step lost its pre-edit snapshot: ") + compact(report)));
+		QCOMPARE(textOf(file).count(QStringLiteral("<z:undostep")), 1);
 	}
 };
 
