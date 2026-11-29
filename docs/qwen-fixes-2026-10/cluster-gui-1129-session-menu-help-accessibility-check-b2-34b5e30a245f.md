@@ -72,6 +72,7 @@ separate runs produced a byte-identical evidence PNG (`9b2eb1d0…caf`), which i
 | 4b: the test with the fix | `ZENE_EVIDENCE_PNG=logs/a11y-report-after-notice.png ./GrooveMenuTest theAccessibilityReportIsStillThereAfterItsNoticeCloses > logs/12-test-restored.log 2>&1` | 0 | `12-test-restored.log`: `PASS`, `Totals: 3 passed, 0 failed`; the PNG is byte-identical to log 07's |
 | 4b: the family again | `cd build/tests && ctest -R '^GrooveMenuTest$' --output-on-failure > logs/13-ctest-family-restored.log 2>&1` | 0 | `13-ctest-family-restored.log`: `100% tests passed out of 1` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/14-feature-check.log 2>&1` | 0 | `14-feature-check.log`: `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length) |
+| pre-submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-menu-help-accessibility-check-b2-34b5e30a245f > logs/15-submit-check.log 2>&1` | 0 | `15-submit-check.log`: every mechanical item PASS, `RESULT: PASS - submit` |
 
 Round 1's own runs (the FALSE-POSITIVE submission) are in `…r1/logs/`; they measured only the immediate state and
 are superseded by the RED/GREEN pair above.
