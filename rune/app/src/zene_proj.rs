@@ -22,7 +22,9 @@ use crate::proj::ProjView2;
 
 pub const MAX_READS: usize = 6;
 /// Monitor reads asked again while shown: (command, period).
-pub const PERIODIC: &[(&str, Duration)] = &[("render.queue_list", Duration::from_millis(500)), ("stem.job_status", Duration::from_millis(500))];
+pub const PERIODIC: &[(&str, Duration)] = &[("render.queue_list", Duration::from_millis(500)), ("stem.job_status", Duration::from_millis(500)),
+    // W11: the loudness tap, a mastering run and a latency ping, while their Tools view is shown.
+    ("meter.get_state", Duration::from_millis(200)), ("mastering.get_state", Duration::from_millis(500)), ("mixer.hardware_get", Duration::from_millis(500))];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fresh {

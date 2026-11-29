@@ -105,6 +105,9 @@ pub mod prefs;
 pub mod w7;
 #[cfg(unix)]
 pub mod w7_rec;
+/// W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
+#[cfg(unix)]
+pub mod w11;
 /// W8: note pitch curves, MPE streams and step input.
 #[cfg(unix)]
 mod curves;
@@ -845,6 +848,9 @@ mod imp {
             }
             return r;
         }
+        if cmd == "mastering.get_state" {
+            super::w11::advance(&mut st.project);
+        }
         if let Some(r) = st.project.read(cmd, args) {
             return r;
         }
@@ -904,6 +910,7 @@ mod imp {
                 st.project.overlap = cur.overlap.clone();
                 st.project.ripple = cur.ripple.clone();
                 st.project.library = cur.library.clone();
+                st.project.w11.session = cur.w11.session.clone();
                 let name = if kind == "undo" { st.undo_cmds.pop() } else { st.redo_cmds.pop() }.unwrap_or_default();
                 let n = if kind == "undo" { st.undo_n.pop() } else { st.redo_n.pop() }.unwrap_or(1);
                 st.last_step = None;

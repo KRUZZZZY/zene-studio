@@ -469,7 +469,7 @@ mod unix {
         assert_eq!(read(&mut r, "mixer.solo_mode").as_deref(), Some("additive"), "the panel reread what the form changed");
     }
 
-    /// With an engine the dock has nineteen tabs (every lane's: W5 Project, W7 four): at the minimum window size and each
+    /// With an engine the dock has twenty tabs (every lane's: W5 Project, W7 four, W11 Tools): at the minimum window size and each
     /// display scale the strip scrolls, Right reaches every tab from the first, each focused tab is
     /// scrolled fully into view inside the window, and the hide button stays where it is.
     #[test]
@@ -489,7 +489,7 @@ mod unix {
             });
             r.settle();
             let tabs: Vec<String> = r.rt.elements().into_iter().filter(|e| e.role == "tab").filter_map(|e| e.key).collect();
-            assert_eq!(tabs.len(), 19, "{tabs:?}");
+            assert_eq!(tabs.len(), 20, "{tabs:?}");
             let hide = r.rt.presented("dock-hide").unwrap().0;
             r.rt.update(|_, tx| tx.focus("tab-mixer", true));
             r.frames(2);

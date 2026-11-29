@@ -33,6 +33,8 @@ fn spec(key: &str) -> (PickKind, String, Vec<(String, Vec<String>)>) {
         "re.sections_dir" => folder("Folder for the sections"),
         "re.queue_out" => (PickKind::Save, "Render to".into(), f("Audio", &["wav", "flac", "ogg", "mp3"])),
         "sc.path" => (PickKind::Open, "Run a Lua script".into(), f("Lua", &["lua"])),
+        "pt.master_dir" => folder("Folder for the mastering candidates"),
+        "pt.measure" => (PickKind::Open, "Measure a rendered file".into(), f("Audio", &["wav", "flac", "ogg", "mp3"])),
         k if k.starts_with("media.to:") => (PickKind::Open, "Where is this file now?".into(), Vec::new()),
         _ => (PickKind::Open, "Choose a file".into(), Vec::new()),
     }

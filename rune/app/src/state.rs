@@ -51,6 +51,8 @@ pub enum DockTab {
     W4(crate::tools_ui::Panel),
     /// Files and projects (W5): start, versions, settings, media, interchange, reference, render, stems, scripts.
     Project,
+    /// W11: project tools lists and options, loudness and mastering, masking report, hardware and surround.
+    Tools,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,8 @@ pub enum MenuId {
     Launcher,
     /// W7: recording, takes, the sample editor and audio tools.
     Record,
+    /// W11: the Qt app's Project tools menu: lists, options, mastering, masking, hardware.
+    Tools,
 }
 
 /// A context menu opened at a window point.
@@ -306,6 +310,8 @@ pub struct App {
     pub prefs: crate::prefs::Prefs,
     /// W7: the take lanes', sample editor's and Record extras' interface state.
     pub w7: crate::w7_ui::W7Ui,
+    /// W11: the Tools panel's view, list, row, question, runs, masking and hardware picks.
+    pub ptools: crate::ptools::PtState,
     /// The recovery copy already offered (offered once).
     pub recovery_seen: Option<std::path::PathBuf>,
     /// The close question's Save As path, for a project that was never saved.
@@ -425,6 +431,7 @@ impl App {
             proj: Default::default(),
             prefs: Default::default(),
             w7: Default::default(),
+            ptools: Default::default(),
             recovery_seen: None,
             exit_path: TextEdit::new(""),
             link_seen: None,

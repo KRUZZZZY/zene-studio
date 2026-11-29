@@ -71,7 +71,9 @@ pub struct FArrange {
 pub const REPORTING: &[&str] = &["range.fade", "clip.slip", "clip.repeat", "clip.time_scale", "clip.join", "clip.split_at", "clip.crossfade", "clip.quantize", "range.split", "range.delete", "range.crop", "range.insert_time", "range.duplicate", "range.paste"];
 /// Interface or session state: answered, never journalled or announced.
 // `automation.mode_set` is journalled since the engine's mode-set-undo fix (0.4.0-alpha.8829).
-pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient", "interchange.smf_export", "track.preset_save", "window.mixer_view", "meter.arm", "meter.set_peak_watch", "oop.set_mode"];
+pub const NOT_JOURNALLED: &[&str] = &["range.set", "range.copy", "range.get", "marker.jump", "location.recall", "selection.apply", "arrangement.next_transient", "interchange.smf_export", "track.preset_save", "window.mixer_view", "oop.set_mode"];
+// W11: `meter.arm` and `meter.set_peak_watch` are undo steps in the engine (measured on 0.4.0-alpha.8831: arm 16->17,
+// disarm 18->19; W8 measured the same), so they are journalled here too (a re-arm of an armed tap makes none there).
 pub(super) const FADE_SHAPES: &[&str] = &["linear", "exponential", "logarithmic", "s_curve", "equal_power"];
 const LOCK_CHECKED: &[&str] = &["clip.move", "clip.resize", "clip.trim", "clip.delete", "clip.set_mute", "clip.split", "clip.slip", "clip.set_fade", "clip.set_gain"];
 

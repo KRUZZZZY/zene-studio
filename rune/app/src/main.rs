@@ -32,6 +32,13 @@ mod proj_run2;
 mod proj_ui;
 mod proj_ui2;
 mod proj_ui3;
+// W11 (wave 3): project tools, mastering, metering, hardware I/O and surround.
+mod ptools;
+mod ptools_lists;
+mod ptools_run;
+mod ptools_run2;
+mod ptools_ui;
+mod ptools_ui2;
 mod desk_edit;
 mod desk_ui;
 mod devices_ui;
@@ -199,6 +206,10 @@ mod arrange_w2_tests;
 mod real_arrange_w2_tests;
 #[cfg(test)]
 mod proj_tests;
+#[cfg(test)]
+mod ptools_tests;
+#[cfg(all(test, unix))]
+mod real_ptools_tests;
 #[cfg(test)]
 mod fit_tests;
 #[cfg(all(test, unix))]
@@ -598,6 +609,10 @@ pub fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(8));
     }
     // W5: the Project panel's reads awaited, or its polled render queue and stem jobs shown.
+    // W11: the Tools panel's reads awaited, or its polled meter, mastering run and latency ping shown.
+    if s.show_dock && s.dock_tab == DockTab::Tools {
+        tx.wake_after(Duration::from_millis(if s.engine.idle() { 200 } else { 100 }));
+    }
     if s.show_dock && s.dock_tab == DockTab::Project {
         let polled = matches!(s.proj.view(), proj::ProjView::Render);
         if polled || !s.engine.idle() {

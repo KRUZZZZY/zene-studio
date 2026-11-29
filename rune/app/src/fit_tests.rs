@@ -70,7 +70,7 @@ mod unix {
     fn every_dock_tab_fits_the_minimum_window_at_every_size() {
         let mut r = rig();
         let tabs: Vec<DockTab> = {
-            let mut v = vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Project];
+            let mut v = vec![DockTab::Mixer, DockTab::PianoRoll, DockTab::Record, DockTab::Routing, DockTab::Devices, DockTab::Arrange, DockTab::Commands, DockTab::Tasks, DockTab::History, DockTab::Workflows, DockTab::Cpu, DockTab::Project, DockTab::Tools];
             use crate::tools_ui::Panel;
             v.extend([Panel::Launcher, Panel::Steps, Panel::Harmony, Panel::Takes, Panel::Sample, Panel::Audio, Panel::Capture].map(DockTab::W4));
             v
