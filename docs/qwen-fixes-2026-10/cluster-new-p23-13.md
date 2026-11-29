@@ -76,7 +76,15 @@ Log folder `LOGS` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-13.r1/l
 
 | Step | Command | Exit | Log |
 |---|---|---|---|
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gate-1-feature-check.log` |
+| Gates, before the report | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gate-1-feature-check.log` |
+| Gates, with the report | same command | **0** | `gate-2-feature-check-with-report.log` |
+| Gates, final (after the correction below) | same command | **0** | `gate-3-feature-check-final.log` |
+| Completion check, after commit 1 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-13` | **0** | `check-1-submit.log` |
+| Completion check, final (after commit 2) | same command | **0** | `check-2-submit-final.log` |
+
+Commits on `bugs/qwen-new-p23-13`: `ae923f643b` (this report), `9307b162d0` (corrects the `positionChanged`
+consumer list to include the engine consumer at `src/core/SampleClip.cpp:85,139`). No product or test file is
+touched by either commit.
 
 `gate-1-feature-check.log` (unpiped exit code 0):
 
