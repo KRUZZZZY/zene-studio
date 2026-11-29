@@ -132,12 +132,17 @@ impl DeskLink {
         self.view.get("task.list", &json!({})).and_then(|v| v["active"].as_i64()).unwrap_or(0) > 0
     }
 
+    /// W10: the library index is followed the same way while its scan runs (`browser.index_status`).
+    fn index_running(&self, cmd: &str) -> bool {
+        cmd == "browser.index_status" && self.view.get(cmd, &json!({})).is_some_and(|v| v["running"] == true)
+    }
+
     fn due(&self, key: &str, cmd: &str) -> bool {
         let Some(s) = self.state.iter().find(|s| s.0 == key) else { return true };
         match s.1 {
             Fresh::InFlight { .. } => false,
             Fresh::Stale => true,
-            Fresh::Fresh => PERIODIC.iter().any(|(c, p)| *c == cmd && s.2.is_none_or(|t| t.elapsed() >= *p)) || (cmd == "task.list" && self.tasks_running() && s.2.is_none_or(|t| t.elapsed() >= TASK_POLL)),
+            Fresh::Fresh => PERIODIC.iter().any(|(c, p)| *c == cmd && s.2.is_none_or(|t| t.elapsed() >= *p)) || ((cmd == "task.list" && self.tasks_running() || self.index_running(cmd)) && s.2.is_none_or(|t| t.elapsed() >= TASK_POLL)),
         }
     }
 

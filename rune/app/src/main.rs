@@ -103,6 +103,8 @@ mod w10_tests;
 mod w10_lib_tests;
 #[cfg(all(test, unix))]
 mod real_w10_tests;
+#[cfg(all(test, unix))]
+mod real_w10_lib_tests;
 mod ui;
 #[cfg(unix)]
 mod zene;
