@@ -2,100 +2,104 @@ FIXED
 
 # cluster new-p11-66: a transport jump inside a block used stale automation for the rest of the block
 
-new-p11-66: FIXED
+new-p11-66: FIXED (round 2 addresses the reviewer's two seek points on top of the round-1 loop-wrap fix)
 
 ## Verdict: REAL
 
-Evidence, on this branch before the fix (base 34b5e30a24):
+- `Song::processNextBuffer()` (`src/core/Song.cpp`, the `buildAutomationRamps(...)` call before the tick loop) builds every
+  sample-accurate ramp once, at the block's start position. `AutomatableModel::prepareValueBufferForRender()` reads that ramp
+  for every frame of the period. Before round 1, nothing rebuilt it when the play head moved mid-block:
+  - a loop wrap (`enforceLoop` -> `Timeline::setTicks`, `include/Timeline.h:54`);
+  - a seek from the GUI, which calls `Timeline::setTicks` directly at any moment (`src/gui/editors/TimeLineWidget.cpp:524`).
+- The code itself listed this as limitation 5 of sample accuracy. It is not on the AGENTS.md "by design" list.
+- RED runs (below) measure the defect for a wrap, for a seek into a clip whose target had no ramp, and for a seek after the
+  last tick boundary.
 
-- `src/core/Song.cpp:584` (`Song::processNextBuffer`) called `buildAutomationRamps(trackList, getPlayPos(), framesPerPeriod, ...)`
-  ONCE, before the tick loop, at the block's start position. Every sample-accurate clip's ramp covered the whole period from
-  that start.
-- Inside the tick loop (`src/core/Song.cpp:614-627` at base), `enforceLoop(..., true)` moves the play head back to the loop
-  start (`Timeline::setTicks`, `include/Timeline.h:54`) at a tick boundary in the middle of the period. Nothing rebuilt the
-  ramps, and `AutomatableModel::valueBuffer()` (`src/core/AutomatableModel.cpp:946-953`) reads the published ramp for every
-  frame of the period. So the frames after the wrap followed the curve past the loop end, not the loop start.
-- The code documented this as limitation 5 of sample accuracy (`src/core/ControlReversibilityTableAutomationRamp.cpp:73-75` at
-  base, `docs/SAMPLE-ACCURATE-AUTOMATION.md` item 5). It is not on the AGENTS.md "by design" list. The fix is possible without
-  allocating or locking, so this is a defect and not a contract.
-- The RED run below measures it: frame 62 of the wrapped block read 0.50001222 (the curve past tick 500) where the loop-start
-  curve is 0.1.
+## Reviewer points from round 1, and what changed
 
-## The fix
+1. **A seek into a clip whose target had no ramp at the block start lost the destination tail.**
+   `AutomatableModel::rebaseAutomationRamp()` returned when no ramp was current. Now:
+   - it calls `beginAutomationRampAt()` (`src/core/AutomatableModel.cpp`, after `rebaseAutomationRamp`). That publishes the
+     destination tail from the jump frame, with `m_automationRampFrom` set to that frame;
+   - it records the model's pre-jump render value (`consumePublishedValuePair(); m_automationRampPrefixValue = m_renderValue;`);
+   - in the value buffer's ramp branch, frames before `m_automationRampFrom` hold that pre-jump value, and frames from it on
+     follow the ramp (`std::fill_n` plus the existing per-frame loop). So the prefix before the jump is preserved.
+   - `publishAutomationRamp()` resets `m_automationRampFrom` to 0, so every ramp published at the block start behaves exactly
+     as before.
+2. **A seek after the last tick boundary was never detected in that block.** The jump check ran only in the whole-tick branch.
+   Now:
+   - `rebaseAutomationRampsAfterJump(...)` and the `rampTicks` update run before EVERY stretch of the tick loop, not only
+     after a whole-tick transfer;
+   - one more check runs after the loop. A seek that arrived while the last stretch was played is rebased over that stretch
+     (`lastStretchStart`, `lastStretchOffsetInTick`), from the frame offset the stretch started at. That is the position the
+     next block continues from, so the two blocks join without a step.
+   - `processNextBuffer` gained only calls and assignments, no branches.
+3. **The regression did not exercise seeks.** Two seek cases were added. They drive a deterministic seam:
+   `Song::setTickStretchProbeForTest()` (LMMS_TESTING only, `include/Song.h` / `src/core/Song.cpp`), called at the end of each
+   stretch with the stretch's first frame. The test's probe calls `Timeline::setTicks` there, exactly as the GUI does. The seam
+   was committed on its own first (2a5fcde8c3), so the 4b revert of the product fix leaves it in place and the tests still
+   compile.
 
-- `Song::processNextBuffer()` (`src/core/Song.cpp:586-639`) keeps `rampTicks`, the position the published ramps assume, and
-  advances it with every tick the loop counts. At each tick boundary, after the loop handling, it calls
-  `Song::rebaseAutomationRampsAfterJump()`, which returns at once when the play position equals `rampTicks`. The comparison
-  catches a loop wrap (song loop, pattern loop, MIDI-clip loop). It also catches a seek another thread made while the block
-  renders, from the first tick boundary after that seek.
-- `Song::rebaseAutomationRampsAfterJump()` (`src/core/Song.cpp`, after `buildAutomationRamps`) works in two steps:
-  1. Every ramp-publishing clip's targets HOLD, from the jump frame J on, the value their ramp had on frame J-1. This is
-     `AutomationRamp::holdFrom`, reached through `AutomatableModel::rebaseAutomationRamp(J, nullptr)`. A clip that does not
-     cover the new position therefore stops following its old curve: it holds the last value, as the per-tick path does for a
-     control no clip covers.
-  2. Every clip that covers the new position builds a ramp there for the `period - J` frames left and splices it in from
-     frame J (`AutomationRamp::spliceFrom`). Frames before J keep their curve exactly.
-- The block build and the rebase share one set of helpers (`forEachRampClip`, `clipPublishesRamp`, `deliverClipRamp`,
-  `deliverToTargets`). The publish semantics are unchanged: the Off-mode gate, the Q050-037 per-target pre-first value, the
-  mixed-latency skip and the new-p12-248 try-lock are all kept. `buildAutomationRamps` keeps both signatures.
-- Realtime: the rebase uses stack `AutomationRamp` values of fixed capacity and in-place edits of the model's fixed-size
-  member. The clip lock is only tried (`RenderLock`), never waited for. Nothing is allocated, freed or logged. A knot that does
-  not fit is refused and counted, as before.
-- Limits that remain, stated in the docs: a model with no ramp at the block's start is not given one mid-block (it stays on
-  its ordinary path for that block). A clip whose lock is held by a control-thread edit at the jump keeps its ramp for that
-  block (it was already left out of whole blocks for the same reason). TSan does not run on this box. The seek half relies on
-  the play-head read the tick loop already makes and adds no new shared state.
-- Docs updated: `docs/SAMPLE-ACCURATE-AUTOMATION.md` item 5 and the comment in
-  `src/core/ControlReversibilityTableAutomationRamp.cpp`. Only the comment changed; no table row string changed.
+The round-1 mechanism is unchanged: the hold pass for clips the jump leaves, the splice for clips covering the new position,
+and the helpers the block build and the rebase share.
 
-Product files: `include/AutomatableModel.h`, `include/AutomationRamp.h`, `include/Song.h`, `src/core/AutomatableModel.cpp`,
-`src/core/AutomationRamp.cpp`, `src/core/Song.cpp`. Registration: `tests/fork-sources.txt` (new test) and
-`tests/upstream-modifications.txt` (Song.h, Song.cpp, AutomatableModel.h, AutomatableModel.cpp, tests/CMakeLists.txt).
+Realtime: everything new is fixed-size member writes, stack `AutomationRamp` copies, two relaxed/acquire atomic loads in
+`consumePublishedValuePair()`, and `std::fill_n` on the model's existing buffer. Nothing allocates, locks, waits or logs; the
+clip lock is only tried (`RenderLock`), as in round 1. TSan does not run on this box, so the thread safety is argued from the
+design. The seek check reads the play position on the render thread, the same read the tick loop already makes on every
+stretch, and no new shared state is added. The GUI's unsynchronised `setTicks` itself is pre-existing.
 
-## Regression test
+Product files changed in this cluster: `include/AutomatableModel.h`, `include/AutomationRamp.h`, `include/Song.h`,
+`src/core/AutomatableModel.cpp`, `src/core/AutomationRamp.cpp`, `src/core/Song.cpp`. Docs (comment/text only):
+`docs/SAMPLE-ACCURATE-AUTOMATION.md` item 5, `src/core/ControlReversibilityTableAutomationRamp.cpp` comment item 5.
+Registration: `tests/upstream-modifications.txt` has round-2 lines for AutomatableModel.h/.cpp, Song.cpp and Song.h. Round 1
+registered `tests/fork-sources.txt` and `tests/all-sources.txt`.
 
-`tests/src/core/AutomationRampJumpTest.cpp`, registered in `tests/CMakeLists.txt`. It renders one period through the real
-`Song::processNextBuffer()` at 900 BPM (about 61 frames per tick, 256-frame period), starting at tick 499 with the loop at
-100..500. Timing is deterministic: no clock and no sleeps.
+## Regression test: `tests/src/core/AutomationRampJumpTest.cpp`
 
-- `aLoopWrapInsideABlockFollowsTheLoopStartCurve`: frames before the wrap follow the curve from tick 499. Frames from the wrap
-  frame on follow the curve from tick 100.
-- `aWrapOutOfAClipHoldsTheValueBeforeTheJump`: the clip starts at tick 300, past the loop start. Frames from the wrap on hold
-  the value of the frame before it.
-- `aBlockWithoutAJumpKeepsItsRamp`: control. With the loop off, the published ramp equals `writeBlockRamp` at the block start,
-  so an un-jumped block is untouched.
+Each case renders one period through the real `Song::processNextBuffer()`. The settings are 900 BPM, 61.25 frames per tick
+and a 256-frame period, so stretches start at frames 0, 62, 123, 184 and 245.
+- `aLoopWrapInsideABlockFollowsTheLoopStartCurve` (round 1): a wrap at frame 62 makes the rest of the block follow the
+  loop-start curve.
+- `aWrapOutOfAClipHoldsTheValueBeforeTheJump` (round 1): a clip the wrap leaves holds its frame-61 value.
+- `aBlockWithoutAJumpKeepsItsRamp` (round 1, control): an un-jumped block publishes exactly the block-start ramp.
+- `aSeekIntoAClipWithoutARampFollowsItAfterTheJump` (round 2): the clip starts at tick 300 and the block at tick 10, so no
+  ramp is published at the start; the model's value is 0.9. The probe seeks to tick 400 after the first stretch. The next
+  stretch (frame 62) transfers one tick, giving position 401. The test asserts:
+  - the ramp exists;
+  - the ramp and the value buffer follow the clip from tick 401 for frames 62 and later;
+  - the buffer holds the pre-jump value for frames 0-61.
+- `aSeekAfterTheLastTickBoundaryIsRebasedOverTheLastStretch` (round 2): the block starts at tick 499 inside the clip. The
+  probe seeks to tick 800 during the last stretch (frame 245, fired exactly once). Frames 0-244 keep the block-start curve;
+  frames 245-255 follow the curve from tick 800.
 
-## Commands and EXIT codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-66.r1/logs)
+## Commands and EXIT codes, round 2 (logs: /home/kruzzzzy/.config/kads/zene/state/runs/new-p11-66.r2/logs)
 
 | Step | Command | Log | EXIT |
 |---|---|---|---|
-| build (first, regenerated cmake) | `cmake --build build --target zene AutomationRampJumpTest -j4` | 30-build.log | not captured (cmake regenerated; target not yet known) |
-| build | `cmake --build build --target zene AutomationRampJumpTest -j4` | 31-build.log | 0 |
-| test with fix | `cd build/tests && ctest -R '^AutomationRampJumpTest$' --output-on-failure` | 32-test.log | 0 |
-| 4b revert | `git diff -- include/AutomatableModel.h include/AutomationRamp.h include/Song.h src/core/AutomatableModel.cpp src/core/AutomationRamp.cpp src/core/Song.cpp > .../logs/fix.patch && git apply -R .../logs/fix.patch` | - | 0 |
-| build without fix | `cmake --build build --target zene AutomationRampJumpTest -j4` | 33-build-red.log | 0 |
-| RED test | `cd build/tests && ctest -R '^AutomationRampJumpTest$' --output-on-failure` | 34-test-red.log | 8 |
-| 4b re-apply | `git apply .../logs/fix.patch` | - | 0 |
-| build with fix | `cmake --build build --target zene AutomationRampJumpTest -j4` | 35-build-green.log | 0 |
-| GREEN test | `cd build/tests && ctest -R '^AutomationRampJumpTest$' --output-on-failure` | 36-test-green.log | 0 |
-| family build | `cmake --build build --target SampleAccurateAutomationTest AutomationPreFirstValueTest AutomationRenderLockTest AutomatableModelTest DelayLfoAutomationTest -j4` | 37-build-family.log | 0 |
-| family build (rest) | `cmake --build build --target zene AutomationModesTest ControlAutomationScriptTest ControlAutomationModesTest AutomationRenderAllocationTest AutomationScratchWorkTest AutomationPrepassProofTest AutomationLanesTest AutomationLaneChildrenTest AutomationWriteToEndTest AutomationThinTest AudioAutomationToolsTest AutomationModeMenuTest AutomationEditorEditingTest AutomationClipDisconnectTest AutomationLaneChildGuiTest AutomationTrackTest -j4` | 40-build-family.log | 0 |
-| family test | `cd build/tests && ctest -R 'Automation\|Automatable' --output-on-failure` | 41-test-family.log | 0 (`100% tests passed out of 24`) |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 42-feature-check.log | 0 (`RESULT: PASS`) |
-| all-sources manifest | `bash tests/all-sources-reproduce.sh` (after adding the new test path) | 45-all-sources.log | 0 (`REPRODUCES`) |
-| gates (final, after commit) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 46-feature-check.log | 0 (`RESULT: PASS`) |
+| RED build (seam committed, fix absent, tests added) | `cmake --build build --target zene AutomationRampJumpTest -j4` | 01-red-build.log | 0 |
+| RED run | `cd build/tests && ctest -R '^AutomationRampJumpTest$' --output-on-failure` | 02-red-run.log | 8 |
+| GREEN build | `cmake --build build --target zene AutomationRampJumpTest -j4` | 03-green-build.log | 0 |
+| GREEN run | same ctest | 04-green-run.log | 0 (`100% tests passed out of 1`) |
+| 4b revert | `git diff -- include/AutomatableModel.h src/core/AutomatableModel.cpp src/core/Song.cpp > .../r2/logs/fix.patch && git apply -R .../r2/logs/fix.patch` | - | 0 |
+| build without fix | `cmake --build build --target zene AutomationRampJumpTest -j4` | 05-revert-build.log | 0 |
+| test without fix | same ctest | 06-revert-run.log | 8 |
+| 4b re-apply | `git apply .../r2/logs/fix.patch` | - | 0 |
+| build with fix | `cmake --build build --target zene AutomationRampJumpTest -j4` | 07-reapply-build.log | 0 |
+| test with fix | same ctest | 08-reapply-run.log | 0 |
+| family build (22 targets incl. every automation test; AutomatableModel.h changed) | `cmake --build build --target zene AutomationRampJumpTest SampleAccurateAutomationTest AutomationPreFirstValueTest AutomationRenderLockTest AutomatableModelTest DelayLfoAutomationTest AutomationModesTest ControlAutomationScriptTest ControlAutomationModesTest AutomationRenderAllocationTest AutomationScratchWorkTest AutomationPrepassProofTest AutomationLanesTest AutomationLaneChildrenTest AutomationWriteToEndTest AutomationThinTest AudioAutomationToolsTest AutomationModeMenuTest AutomationEditorEditingTest AutomationClipDisconnectTest AutomationLaneChildGuiTest AutomationTrackTest -j4` | 09-family-build.log | 0 |
+| family run | `cd build/tests && ctest -R 'Automation\|Automatable' --output-on-failure` | 10-family-run.log | 0 (`100% tests passed out of 24`) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 11-feature-check.log | 0 (`RESULT: PASS`) |
 
-The fix.patch used for 4b matched the final product diff byte for byte (`cmp` exit 0).
+`fix.patch` matched the final product diff byte for byte (`cmp` exit 0).
 
-RED output (34-test-red.log):
+RED output (02-red-run.log, and identical in 06-revert-run.log). The three round-1 cases passed in both runs:
 ```
-FAIL!  : AutomationRampJumpTest::aLoopWrapInsideABlockFollowsTheLoopStartCurve() 'after.isEmpty()' returned FALSE. (after the wrap (loop start curve): frame 62 reads 0.50001222, expected 0.1 (tolerance 0.001))
-FAIL!  : AutomationRampJumpTest::aWrapOutOfAClipHoldsTheValueBeforeTheJump() 'after.isEmpty()' returned FALSE. (after the wrap (held value 0.19999592): frame 62 reads 0.20001225, expected 0.19999592 (tolerance 1e-06))
+FAIL!  : AutomationRampJumpTest::aSeekIntoAClipWithoutARampFollowsItAfterTheJump() 'ramp.isEmpty()' returned FALSE. (the seek gave the target no ramp for the rest of the block)
+FAIL!  : AutomationRampJumpTest::aSeekAfterTheLastTickBoundaryIsRebasedOverTheLastStretch() 'after.isEmpty()' returned FALSE. (the last stretch (destination curve): frame 245 reads 0.50300002, expected 0.8 (tolerance 0.001))
 ```
-In the second case the first frame after the wrap is already off the held value. The gap then grows by about 1.6e-5 per frame
-up to the end of the block, so it is far outside float round-off. The held value itself is copied exactly.
 
-Gate table (46-feature-check.log, final; 42 was identical before the all-sources line was needed):
+Gate table (11-feature-check.log):
 ```
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
@@ -108,64 +112,61 @@ Gate table (46-feature-check.log, final; 42 was identical before the all-sources
 RESULT: PASS
 ```
 
-The headers changed are included widely. I built zene and the 22 automation-family test targets and ran the 24 family ctests
-(100% pass). I did not build every test target in the tree.
+Round 1 (logs in `.../new-p11-66.r1/logs`): the loop-wrap RED run was 34-test-red.log (EXIT 8), GREEN was 36-test-green.log
+(EXIT 0), and the family was 41-test-family.log (EXIT 0, 24/24).
+
+Not done: a whole-tree build and ctest. The changed headers are widely included; I built `zene` and the 22 automation-family
+targets only. Other CI platforms (MSVC, macOS, Qt 5) were assessed by reading the code only. The new code uses only standard
+C++ (`std::clamp`, `std::fill_n`, `[[maybe_unused]]`) and no Qt-6-only API.
 
 ## Self-check
 
-- **The test fails with the product change reverted and passes with it.** Yes. I reverted the six product files with
-  `git apply -R .../logs/fix.patch` (EXIT 0) and rebuilt (33-build-red.log, EXIT 0). `ctest -R '^AutomationRampJumpTest$'`
-  then gave EXIT 8 (34-test-red.log): `aLoopWrapInsideABlockFollowsTheLoopStartCurve` and
-  `aWrapOutOfAClipHoldsTheValueBeforeTheJump` failed and the control case passed. After `git apply .../logs/fix.patch`
-  (EXIT 0) and a rebuild (35-build-green.log, EXIT 0), the same ctest gave EXIT 0 (36-test-green.log). The patch matched the
-  committed product diff byte for byte (`cmp` exit 0).
-- **The test is deterministic.** It uses no clock, sleeps or threads. The test drives each period itself: it stops the
-  device thread in `initTestCase`, then calls `AutomatableModel::incrementPeriodCounter()` and `Song::processNextBuffer()`.
-  Its inputs are injected: tempo 900, loop 100..500, start tick 499 at frame offset 0, and a Linear clip of known slope. The
-  wrap frame comes from `Engine::framesPerTick()`, and `QVERIFY2` checks that it lies inside the period.
-- **The fix is at the cause and complete.** The cause is the single ramp build at the block start (`Song.cpp:584`), which no
-  jump inside the tick loop updated. I checked these callers and siblings:
-  - Every in-loop jump runs before the rebase call at `Song.cpp:637`, in the same tick-boundary block: the song loop, the
-    pattern loop and the MIDI-clip loop (`enforceLoop`). A seek another thread makes is caught by the `rampTicks` comparison.
-  - The period-start correction `enforceLoop(..., false)` (`Song.cpp:570`) and the Link re-lock jump (`Song.cpp:494`) both run
-    before the build, so they need no rebase.
-  - Other callers of `buildAutomationRamps`: the tests (`AutomationPreFirstValueTest`, `AutomationRenderLockTest`) use the
-    unchanged public signatures and still pass (41-test-family.log).
-  - The block build and the rebase share one publish helper. The Off-mode gate, the per-target pre-first value, the
-    mixed-latency skip and the try-lock therefore apply to both.
-  - The other ramp publisher, `ModulationLayer.cpp:660`, is time-based modulation and not position-based automation, so it is
-    out of scope. It is not rebuilt on a jump, and its targets are touched only if an automation clip also targets them.
-- **No collateral damage.** Nothing that is saved or loaded changed: no serialization, project format or command changed, and
-  no control command was added. A block with no jump takes the same path as before: the comparison is false and the function
-  returns, and `aBlockWithoutAJumpKeepsItsRamp` shows the published ramp equals the pre-fix build. No new limit or check
-  rejects anything. A spliced ramp beyond `AutomationRamp::MaxKnots` refuses and counts knots, which is the existing
-  behaviour. The family run passed 24/24 and the gates passed.
-- **Sibling commands.** The check lists these commands: automation.add_point, add_trim, clear, draw_shape, editor_mode,
-  get_state, lane_add, lanes_set_collapsed, last_touched, latency_compensation, mode_set, move_point, ramp_get, ramp_set and
-  record_mode_set. It names them because `src/core/ControlReversibilityTableAutomationRamp.cpp` changed. That change is ONLY
-  the C++ comment listing where sample accuracy cannot hold (item 5). The row strings, classes and the
-  ControlCommandsSnapshot are untouched, and no command handler changed. None of these commands runs on the render path
-  this fix changes:
-  - They edit clips or flags on the control thread. Their effect reaches the render through the same per-block ramp build
-    as before.
-  - `automation.ramp_get` still reads `AutomatableModel::automationRamp()`, which after a jump returns the spliced ramp the
-    audio path actually uses.
-  - `automation.ramp_set` (the per-clip `sample_accurate` flag) and `automation.latency_compensation` decide which clips
-    publish ramps. The rebase applies exactly the same predicate (`clipPublishesRamp`) as the block build, so the two stay
-    consistent.
-  - `automation.mode_set` Off is honoured by the shared `targetTakesRamp` gate in both paths.
-  - The automation family ctest, including ControlAutomationScriptTest and ControlAutomationModesTest, passed 24/24
-    (41-test-family.log).
-- **Registration follow-up.** After the commit, the gate also required `tests/all-sources.txt` (the derived whole-tree
-  manifest) to list the new test. I added the one line where the recipe's output puts it, and
-  `bash tests/all-sources-reproduce.sh` printed `REPRODUCES` (EXIT 0, 45-all-sources.log).
-- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is REAL/FIXED, and the RED run shows the defect.
+- **The test fails with the product change reverted and passes with it.** Round 2: I reverted the fix with
+  `git apply -R .../r2/logs/fix.patch` (EXIT 0) and rebuilt (05-revert-build.log, EXIT 0). The test then gave EXIT 8
+  (06-revert-run.log): both seek cases failed, with the FAIL! lines above. After re-applying (EXIT 0) and rebuilding
+  (07-reapply-build.log, EXIT 0), it gave EXIT 0 (08-reapply-run.log). Round 1 did the same for the loop wrap (r1 logs 34/36).
+- **The test is deterministic.** It uses no clock, sleeps or threads. The test stops the device thread and drives each period
+  itself (`AutomatableModel::incrementPeriodCounter()` and `Song::processNextBuffer()`). Seeks are injected through the
+  LMMS_TESTING seam `Song::setTickStretchProbeForTest()` at a known stretch, chosen by its first frame and checked as fired
+  exactly once. Tempo, loop points, start tick, clip position and curve are all fixed constants. An RAII guard clears the probe
+  and restores tempo and loop state.
+- **The fix is at the cause and complete.** Callers and siblings checked:
+  - Every way the play head moves inside a block is now checked before each stretch and once after the last one: the song
+    loop, the pattern loop and the MIDI-clip loop (`enforceLoop`, in the whole-tick branch just before the check), and a GUI
+    or control-thread seek (`Timeline::setTicks`).
+  - The period-start loop correction (`enforceLoop(..., false)`) and the Link re-lock (`followLinkSession`) run before the
+    ramp build, so they need no rebase.
+  - `rebaseAutomationRamp()` covers all three target states: a ramp published at the block start (splice or hold), a ramp
+    begun at an earlier jump (splice or hold on its knots, prefix kept), and no ramp (begin at the jump frame if a tail is
+    given; otherwise the target stays on its ordinary path, as before).
+  - `publishAutomationRamp()` resets the prefix frame. That covers the other ramp publisher, `ModulationLayer.cpp:660`, and
+    the block build.
+  - `automationRamp()` (read by `automation.ramp_get`) returns the ramp the audio path uses.
+  - Other callers of `buildAutomationRamps` (AutomationPreFirstValueTest, AutomationRenderLockTest) pass (10-family-run.log).
+- **No collateral damage.** No saved data, project format, serialization or control command changed. With no jump, every
+  check compares equal and returns, and `m_automationRampFrom` stays 0, so the value buffer is computed exactly as before.
+  `aBlockWithoutAJumpKeepsItsRamp` pins that: the published ramp equals the block-start build. No limit or check that could
+  reject a caller was added. Knots beyond `MaxKnots` are refused and counted, as before. The family run passed 24/24.
+- **Sibling commands** (automation.add_point, add_trim, clear, draw_shape, editor_mode, get_state, lane_add,
+  lanes_set_collapsed, last_touched, latency_compensation, mode_set, move_point, ramp_get, ramp_set, record_mode_set). The
+  only change in a command-table file is the comment in `ControlReversibilityTableAutomationRamp.cpp`; no row string, class,
+  handler or the ControlCommandsSnapshot changed. These commands edit clips, modes and flags on the control thread, and their
+  effect reaches the render through the same ramp build:
+  - the rebase uses the same `clipPublishesRamp` predicate (which `automation.ramp_set` and `automation.latency_compensation`
+    feed) and the same Off gate (`automation.mode_set`);
+  - `automation.ramp_get` reads the ramp the audio path uses;
+  - ControlAutomationScriptTest and ControlAutomationModesTest pass (10-family-run.log).
+- **ALREADY-FIXED / FALSE-POSITIVE.** Not applicable: the verdict is REAL/FIXED, and the RED runs show the defect.
 
-Delegation: Sonnet wrote `AutomationRampJumpTest.cpp` and ran the build, RED/GREEN (4b) and first family runs (logs 30-38).
-Haiku built the 16 family test targets that were missing and ran the 24-test family (logs 40-41). DeepSeek was not used. I
-reviewed the product diff, which came from an earlier session's leftover patch in this run folder, and changed its jump
-detection to a running expected-tick counter. I also did the registration edits, the gates, the report and the commit.
+Delegation: In round 2, Sonnet wrote the two seek cases, implemented the fix to my design (prefix-holding ramp start in
+AutomatableModel, the per-stretch and post-loop checks in Song), and ran RED, GREEN, 4b and the family (logs 01-10). I
+designed the fix, wrote and committed the test seam, reviewed the product diff and logs, added the registration lines, and ran
+the gates, report and commits. Haiku and DeepSeek were not used in round 2: the only remaining runs were the gate and check
+commands, whose output is a few lines. In round 1, Sonnet wrote the loop-wrap test and the proof, and Haiku ran the family
+build.
 
 ## Other findings
 
-- None outside this cluster.
+- `src/gui/editors/TimeLineWidget.cpp:524` writes the song timeline (`Timeline::setTicks`) from the GUI thread with no
+  synchronisation against the render thread. That is a pre-existing data race on `TimePos`, outside this cluster. This fix
+  only makes the render thread react to the write wherever it lands; it does not make the write atomic.

@@ -277,8 +277,10 @@ public:
 	 *  frames before the jump; from @a frame on it follows @a tail (a ramp
 	 *  built at the position jumped to, frame 0 = @a frame) or, for nullptr,
 	 *  holds the value it had on the frame before the jump. A model with no
-	 *  ramp for this period is left on its ordinary path. Audio thread; a
-	 *  fixed-size edit, no allocation, no lock. */
+	 *  ramp for this period that is given a tail gets one, its frames before
+	 *  @a frame holding the value it had before the jump; with no tail it is
+	 *  left on its ordinary path. Audio thread; a fixed-size edit, no
+	 *  allocation, no lock. */
 	void rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept;
 
 	/*! The ramp published for the period being rendered, or nullptr when this
@@ -580,6 +582,8 @@ private:
 	void publishValuePair(float oldValue, float newValue) noexcept;
 	void consumePublishedValuePair() noexcept;
 	void invalidateValueBufferCache() noexcept;
+	//! rebaseAutomationRamp() for a model with no ramp this period: @a tail from @a frame on, the model's own value before.
+	void beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept;
 	void invalidateLinkedValueBufferCaches() noexcept;
 	ValueBuffer* cachedValueBuffer() noexcept;
 	static std::uint64_t packValuePair(float oldValue, float newValue) noexcept;
@@ -680,6 +684,10 @@ private:
 	AutomationRamp m_automationRamp;
 	//! The period m_automationRamp belongs to; -1 = nothing published.
 	long m_automationRampPeriod = -1;
+	//! Frames before this one are not the ramp's: a ramp that began at a jump inside the block.
+	f_cnt_t m_automationRampFrom = 0;
+	//! The value the frames before m_automationRampFrom hold.
+	float m_automationRampPrefixValue = 0.0f;
 
 	bool m_hasSampleExactData;
 

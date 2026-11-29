@@ -25,6 +25,7 @@
 #include "AutomatableModel.h"
 #include "ConnectionRestoreScope.h"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <new>
@@ -947,7 +948,9 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 	{
 		float* nvalues = m_valueBuffer.values();
 		const int length = m_valueBuffer.length();
-		for( int i = 0; i < length; ++i )
+		const int from = std::clamp(static_cast<int>(m_automationRampFrom), 0, length);
+		std::fill_n(nvalues, from, m_automationRampPrefixValue);
+		for( int i = from; i < length; ++i )
 		{
 			nvalues[i] = fittedValue(effectiveAutomationValue(
 				scaledValue(m_automationRamp.valueAt(static_cast<f_cnt_t>(i)))));
@@ -1061,15 +1064,38 @@ void AutomatableModel::publishAutomationRamp(const AutomationRamp& ramp) noexcep
 	// byte-identical.
 	m_automationRamp = ramp;
 	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = 0;
 	invalidateValueBufferCache();
 }
 
 
 void AutomatableModel::rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept
 {
-	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0) { return; }
+	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0)
+	{
+		if (tail != nullptr && tail->knotCount() > 0) { beginAutomationRampAt(frame, *tail); }
+		return;
+	}
 	if (tail != nullptr) { m_automationRamp.spliceFrom(frame, *tail); }
 	else { m_automationRamp.holdFrom(frame); }
+	invalidateValueBufferCache();
+}
+
+
+void AutomatableModel::beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept
+{
+	if (frame <= 0)
+	{
+		publishAutomationRamp(tail);
+		return;
+	}
+	// The frames before the jump are the model's own: the value it holds now, not a curve's.
+	consumePublishedValuePair();
+	m_automationRampPrefixValue = m_renderValue;
+	m_automationRamp.reset(0);
+	m_automationRamp.spliceFrom(frame, tail);
+	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = frame;
 	invalidateValueBufferCache();
 }
 

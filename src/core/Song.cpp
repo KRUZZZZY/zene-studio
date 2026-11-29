@@ -613,6 +613,9 @@ void Song::processNextBuffer()
 	tick_t rampTicks = getPlayPos().getTicks();
 
 	f_cnt_t frameOffsetInPeriod = 0;
+	// The last stretch the loop played, for the seek check after it (new-p11-66).
+	f_cnt_t lastStretchStart = 0;
+	int lastStretchOffsetInTick = 0;
 
 	while (frameOffsetInPeriod < framesPerPeriod)
 	{
@@ -656,12 +659,16 @@ void Song::processNextBuffer()
 			{
 				m_vstSyncController.stopCycle();
 			}
-			// A jump landed inside this block: the ramps built for its start would carry the old
-			// position's curve over the frames left (new-p11-66).
-			rebaseAutomationRampsAfterJump(trackList, rampTicks, frameOffsetInPeriod, framesPerPeriod,
-				static_cast<int>(frameOffsetInTick), latencySnapshot);
-			rampTicks = getPlayPos().getTicks();
 		}
+
+		// A jump landed inside this block (a loop wrap just above, or a seek made since the last stretch):
+		// the ramps built for its start would carry the old position's curve over the frames left. Checked
+		// before EVERY stretch is played, not only after a whole tick (new-p11-66).
+		rebaseAutomationRampsAfterJump(trackList, rampTicks, frameOffsetInPeriod, framesPerPeriod,
+			static_cast<int>(frameOffsetInTick), latencySnapshot);
+		rampTicks = getPlayPos().getTicks();
+		lastStretchStart = frameOffsetInPeriod;
+		lastStretchOffsetInTick = static_cast<int>(frameOffsetInTick);
 
 		const f_cnt_t framesUntilNextPeriod = framesPerPeriod - frameOffsetInPeriod;
 		const auto framesUntilNextTick = static_cast<f_cnt_t>(std::ceil(framesPerTick - frameOffsetInTick));
@@ -728,6 +735,12 @@ void Song::processNextBuffer()
 		frameOffsetInTick += framesToPlay;
 		timeline.setFrameOffset(frameOffsetInTick);
 	}
+
+	// A seek that arrived while the last stretch was played (after the last tick boundary, so no stretch
+	// is left to see it) is rebased over that stretch, from the frame offset it started at, which is where
+	// the next block will continue from (new-p11-66).
+	rebaseAutomationRampsAfterJump(trackList, rampTicks, lastStretchStart, framesPerPeriod,
+		lastStretchOffsetInTick, latencySnapshot);
 
 	// Reset the jumped state after processing this buffer, since presumably it has now been handled.
 	m_vstSyncController.setPlaybackJumped(false);

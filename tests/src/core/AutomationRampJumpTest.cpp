@@ -33,7 +33,9 @@
 //     at the loop's start, the frames before it keep the curve they had;
 //   * when the clip does not cover the loop's start, the frames from the wrap on HOLD the
 //     value of the frame before the wrap (nothing is read there, as on the per-tick path);
-//   * a period with no jump keeps exactly the ramp the clip builds for its start position.
+//   * a period with no jump keeps exactly the ramp the clip builds for its start position;
+//   * a SEEK (Timeline::setTicks, which the GUI can call at any moment) is followed the same way,
+//     also into a clip whose target had no ramp at the block start, and after the last tick boundary.
 //
 // Everything is deterministic: the transport is driven period by period, no timing is used.
 
@@ -61,6 +63,7 @@ constexpr int kLoopBegin = 100;      // ticks
 constexpr int kLoopEnd = 500;        // ticks
 constexpr int kStartTick = 499;      // the last tick before the loop end
 constexpr int kCurveTicks = 1000;    // the curve runs 0 -> 1 over this many ticks of its clip
+constexpr int kSeekTick = 400;       // where the seeks of the seek cases land
 constexpr int kFastTempo = 900;      // short ticks, so a wrap lands well inside a 256-frame period
 constexpr double kCurveTolerance = 1e-3;   // stored units; a stale curve is ~0.4 off
 constexpr double kExactTolerance = 1e-6;
@@ -215,6 +218,133 @@ QString wrapHappened(const Period& period)
 	return QString();
 }
 
+//! What the tick-stretch probe does, and saw. The seam takes a plain function pointer, so the
+//! probe's parameters and captures live here.
+struct SeekProbeState
+{
+	FloatModel* model = nullptr;
+	double startAbove = 0.0;   // the probe acts on the first stretch that starts above this frame
+	tick_t seekTo = 0;
+	int hits = 0;              // stretches that started above startAbove
+	f_cnt_t firedAt = -1;      // the first frame of the stretch the seek was made after
+	float valueBefore = 0.0f;  // the model's value when the seek was made
+};
+
+SeekProbeState g_seekProbe;
+
+//! The seek: the GUI moving the play head while the render thread is inside a stretch.
+void seekProbe(Song* song, f_cnt_t stretchStart)
+{
+	SeekProbeState& state = g_seekProbe;
+	if (static_cast<double>(stretchStart) <= state.startAbove) { return; }
+	if (state.hits++ > 0) { return; }
+	state.firedAt = stretchStart;
+	state.valueBefore = state.model->value();
+	song->getTimeline().setTicks(state.seekTo);
+}
+
+//! Installs the seek probe, and clears it again on every exit path.
+class SeekProbeGuard
+{
+public:
+	SeekProbeGuard(FloatModel* model, double startAbove, tick_t seekTo)
+	{
+		g_seekProbe = SeekProbeState{};
+		g_seekProbe.model = model;
+		g_seekProbe.startAbove = startAbove;
+		g_seekProbe.seekTo = seekTo;
+		Song::setTickStretchProbeForTest(&seekProbe);
+	}
+
+	~SeekProbeGuard() { Song::setTickStretchProbeForTest(nullptr); }
+
+	SeekProbeGuard(const SeekProbeGuard&) = delete;
+};
+
+//! Starts the song at @a startTick with no frame offset and renders ONE period; the reason it
+//! could not, or an empty string.
+QString renderFrom(Song* song, int startTick)
+{
+	song->stop();
+	song->playSong();
+	song->getTimeline().setTicks(startTick);
+	if (song->getTimeline().frameOffset() != 0.0f)
+	{
+		return QStringLiteral("the period does not start at frame offset 0");
+	}
+	AutomatableModel::incrementPeriodCounter();
+	song->processNextBuffer();
+	return QString();
+}
+
+//! Renders one period from @a startTick with the seek probe armed.
+QString renderWithSeek(Song* song, Rig& rig, int startTick, double startAbove, tick_t seekTo)
+{
+	const SeekProbeGuard probe(&rig.model, startAbove, seekTo);
+	return renderFrom(song, startTick);
+}
+
+//! The ramp frames in [from, to) follow the clip's curve from @a tailTick on, @a from being its first frame.
+QString followsCurveFrom(const AutomationRamp& ramp, const Period& period, f_cnt_t from, f_cnt_t to,
+	tick_t tailTick, int clipStart, const QString& what)
+{
+	return firstMismatch(ramp, from, to, kCurveTolerance, what, [&](f_cnt_t f) {
+		return curveAt(tailTick + (f - from) / period.framesPerTick, clipStart);
+	});
+}
+
+//! The value buffer's frames in [from, to) are further than @a tolerance from @a expected(frame):
+//! the first such frame described; an empty string when there is none.
+template<class Expected>
+QString bufferMismatch(const ValueBuffer& buffer, f_cnt_t from, f_cnt_t to, double tolerance,
+	const QString& what, Expected expected)
+{
+	for (f_cnt_t f = from; f < to; ++f)
+	{
+		const double got = static_cast<double>(buffer.value(f));
+		const double want = expected(f);
+		if (std::abs(got - want) > tolerance)
+		{
+			return QStringLiteral("%1: frame %2 reads %3, expected %4 (tolerance %5)")
+				.arg(what).arg(f).arg(got, 0, 'g', 8).arg(want, 0, 'g', 8).arg(tolerance);
+		}
+	}
+	return QString();
+}
+
+//! Case 4's ramp: published after the seek, following the clip from the jump's frame on.
+QString noRampSeekRamp(const Rig& rig, const Period& period, int clipStart)
+{
+	const AutomationRamp* ramp = rig.model.automationRamp();
+	if (ramp == nullptr) { return QStringLiteral("the seek gave the target no ramp for the rest of the block"); }
+	return followsCurveFrom(*ramp, period, period.wrap, period.frames, kSeekTick + 1, clipStart,
+		QStringLiteral("after the seek (destination curve)"));
+}
+
+//! Case 4's value buffer: the model's old value before the jump, the destination curve after it.
+QString noRampSeekBuffer(Rig& rig, const Period& period, int clipStart)
+{
+	const ValueBuffer* buffer = rig.model.valueBuffer();
+	if (buffer == nullptr) { return QStringLiteral("the target has no per-sample buffer"); }
+	const double before = static_cast<double>(g_seekProbe.valueBefore);
+	const QString held = bufferMismatch(*buffer, 0, period.wrap, kExactTolerance,
+		QStringLiteral("before the seek (value %1)").arg(before, 0, 'g', 8), [before](f_cnt_t) { return before; });
+	if (!held.isEmpty()) { return held; }
+	return bufferMismatch(*buffer, period.wrap, period.frames, kCurveTolerance,
+		QStringLiteral("buffer after the seek"), [&](f_cnt_t f) {
+			return curveAt(kSeekTick + 1 + (f - period.wrap) / period.framesPerTick, clipStart);
+		});
+}
+
+//! Case 5: the seek was made in the last stretch, which started inside the period.
+QString lastStretchSeekMade(const Period& period)
+{
+	const f_cnt_t at = g_seekProbe.firedAt;
+	if (g_seekProbe.hits == 1 && at > 0 && at < period.frames) { return QString(); }
+	return QStringLiteral("the probe hit %1 time(s), first stretch at frame %2 of %3: not the last stretch")
+		.arg(g_seekProbe.hits).arg(at).arg(period.frames);
+}
+
 } // namespace
 
 
@@ -307,6 +437,60 @@ private slots:
 				return static_cast<double>(expected.valueAt(f));
 			});
 		QVERIFY2(same.isEmpty(), qPrintable(same));
+	}
+
+	//! The clip starts at tick 300, so its target has NO ramp when the block starts at tick 10. A
+	//! seek to tick 400 lands at the first tick boundary (frame C): from there the target follows
+	//! the clip at the play position the loop reached (tick 401), before it keeps the value it had.
+	void aSeekIntoAClipWithoutARampFollowsItAfterTheJump()
+	{
+		constexpr int clipStart = 300;
+		Song* song = Engine::getSong();
+		TransportGuard guard(song, kFastTempo, false);
+		Rig rig(song, clipStart);
+		rig.model.setValue(0.9f);
+		Period period;
+		const QString geometry = readGeometry(&period);
+		QVERIFY2(geometry.isEmpty(), qPrintable(geometry));
+		const QString why = renderWithSeek(song, rig, 10, -1.0, kSeekTick);
+		QVERIFY2(why.isEmpty(), qPrintable(why));
+		QVERIFY2(g_seekProbe.firedAt == 0, "the seek was not made after the block's first stretch");
+
+		const QString ramp = noRampSeekRamp(rig, period, clipStart);
+		QVERIFY2(ramp.isEmpty(), qPrintable(ramp));
+		const QString buffer = noRampSeekBuffer(rig, period, clipStart);
+		QVERIFY2(buffer.isEmpty(), qPrintable(buffer));
+	}
+
+	//! The block starts on tick 499 inside the clip (a ramp is published at its start). The seek to
+	//! tick 800 is made while the LAST stretch plays, after the last tick boundary, so no tick
+	//! boundary is left to see it: the ramp must follow the clip at tick 800 from that stretch on.
+	void aSeekAfterTheLastTickBoundaryIsRebasedOverTheLastStretch()
+	{
+		constexpr int seekTick = 800;
+		Song* song = Engine::getSong();
+		TransportGuard guard(song, kFastTempo, false);
+		Rig rig(song, 0);
+		Period period;
+		const QString geometry = readGeometry(&period);
+		QVERIFY2(geometry.isEmpty(), qPrintable(geometry));
+		const double lastStart = static_cast<double>(period.frames) - period.framesPerTick;
+		const QString why = renderWithSeek(song, rig, kStartTick, lastStart, seekTick);
+		QVERIFY2(why.isEmpty(), qPrintable(why));
+		const QString made = lastStretchSeekMade(period);
+		QVERIFY2(made.isEmpty(), qPrintable(made));
+		const AutomationRamp* ramp = rig.model.automationRamp();
+		QVERIFY2(ramp != nullptr, "the target has no ramp for the block");
+
+		const f_cnt_t last = g_seekProbe.firedAt;
+		const QString before = firstMismatch(*ramp, 0, last, kCurveTolerance,
+			QStringLiteral("before the last stretch"), [&](f_cnt_t f) {
+				return curveAt(kStartTick + f / period.framesPerTick, 0);
+			});
+		QVERIFY2(before.isEmpty(), qPrintable(before));
+		const QString after = followsCurveFrom(*ramp, period, last, period.frames, seekTick, 0,
+			QStringLiteral("the last stretch (destination curve)"));
+		QVERIFY2(after.isEmpty(), qPrintable(after));
 	}
 };
 

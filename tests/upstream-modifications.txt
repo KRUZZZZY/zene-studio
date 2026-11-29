@@ -6274,3 +6274,7 @@ src/core/Song.cpp	cluster new-p11-66: a loop wrap or seek that lands inside an a
 include/AutomatableModel.h	cluster new-p11-66: declare AutomatableModel::rebaseAutomationRamp(), which splices or holds the ramp published for the current period from the frame a transport jump landed on.
 src/core/AutomatableModel.cpp	cluster new-p11-66: define AutomatableModel::rebaseAutomationRamp() (fixed-size edit of the period's ramp; no allocation, no lock).
 tests/CMakeLists.txt	cluster new-p11-66: register AutomationRampJumpTest (loop wrap inside a block rebuilds the automation ramps), offscreen platform.
+include/AutomatableModel.h	cluster new-p11-66 (round 2): m_automationRampFrom/m_automationRampPrefixValue and beginAutomationRampAt() so a seek into a clip gives a target with no ramp the destination curve after the jump, holding its pre-jump value before it.
+src/core/AutomatableModel.cpp	cluster new-p11-66 (round 2): rebaseAutomationRamp() starts a ramp at the jump frame for a target with none this period; the value buffer holds the pre-jump value before that frame.
+src/core/Song.cpp	cluster new-p11-66 (round 2): the jump check runs before every stretch of the tick loop and once after the last one (a seek after the last tick boundary); LMMS_TESTING tick-stretch probe seam.
+include/Song.h	cluster new-p11-66 (round 2): LMMS_TESTING-only Song::setTickStretchProbeForTest() seam to land a seek at a known stretch of the block.

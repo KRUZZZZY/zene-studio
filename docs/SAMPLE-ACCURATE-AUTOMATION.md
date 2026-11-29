@@ -103,14 +103,16 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    tick boundary plus the block's ends — about 400 BPM with a 512-frame block at 44.1 kHz and 192 ticks
    per bar. Beyond that the surplus knots are refused (`refused_knots` in `automation.ramp_get`) and the
    ramp interpolates over the knots it kept. Nothing allocates.
-5. **A loop wrap inside a block is rebuilt from the frame it lands on** (new-p11-66, 2026-11-29;
-   corrected from "read with the block's own ramp"). `Song::processNextBuffer()` sees the wrap at the
-   tick boundary and `Song::rebaseAutomationRampsAfterJump()` splices each clip's curve at the loop
-   start into the published ramp for the frames left; a clip that does not cover the position jumped
-   to holds the value it had on the frame before the wrap. The loop compares the play position with
-   the one the ramps assume at every tick boundary, so a seek the control or GUI thread made while the
-   block rendered is rebased the same way from the first tick boundary after it. `AutomationRampJumpTest`
-   covers the wrap.
+5. **A loop wrap or a seek inside a block is rebuilt from the frame it lands on** (new-p11-66,
+   2026-11-29; corrected from "read with the block's own ramp"). `Song::processNextBuffer()` compares
+   the play position with the one the ramps assume before every stretch of the block and once after
+   the last one, and `Song::rebaseAutomationRampsAfterJump()` splices each clip's curve at the position
+   jumped to into the published ramp for the frames left; a clip that does not cover that position
+   holds the value it had on the frame before the jump. A seek the control or GUI thread made while the
+   block rendered is rebased the same way: a seek after the last tick boundary is rebased over the last
+   stretch, from the frame offset it started at. A target with no ramp at the block start gets the
+   destination curve after the jump and holds its pre-jump value before it. `AutomationRampJumpTest`
+   covers wraps and seeks.
 
 ## The proof
 
