@@ -145,6 +145,10 @@ mod unix {
     #[test]
     fn play_stop_and_seek_show_at_once_then_follow_the_engine() {
         let mut r = Rig::new(song(120));
+        // The telemetry thread takes its connection from the first frame's follow and polls for it
+        // every 50 ms; until its first read the source is not known yet (""), which a slow runner
+        // showed (hosted macOS, run 46217482540). Wait for that read (bounded), then check the source.
+        r.until("the first telemetry sample", |r| r.link().telemetry().samples > 0);
         assert_eq!(r.link().telemetry_source(), "mixer.meters");
         // Play: the button shows it before any reply, the engine plays, the play head follows.
         r.run(Command::TogglePlay);
