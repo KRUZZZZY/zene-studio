@@ -105,7 +105,8 @@ All logs are in
 | 3 | `QT_QPA_PLATFORM=offscreen python3 <logs>/probe-scan-cache-state.py` (first attempt) | 1 | `probe-1-scan-cache-state.log` |
 | 4 | same probe after fixing its own malformed request id (scratch file, not the repo) | 0 | `probe-2-scan-cache-state.log` |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`) | `gates-1-feature-check.log` |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f` | see `submit-1-*.log` (final run after this commit) | `submit-*.log` |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1129-session-open-the-plugin-quarantine-list-34b5e30a245f` (before this report was committed) | 1 (`FAIL - 2 item(s)`: "nothing committed since the base", "working tree clean") | `submit-1-precommit.log` |
+| 7 | the same command after committing this report | 0 (`RESULT: PASS - submit`) | `submit-2-postcommit.log` |
 
 Run 3 is a scratch-probe bug, reported rather than hidden: the harness requires an integer request id
 (`request 'id' must be an integer`), the server closed the connection, and run 4 sends `id: 1`.
