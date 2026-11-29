@@ -229,7 +229,7 @@ void SampleClip::armRecordTake()
 	// Journalling: the arm is one undo step (the track's checkpoint below). The clip's own changes
 	// while it records - the disarm that ends the recording - are not journalled, so one undo takes
 	// the whole recording back. Journalling resumes when the clip disarms.
-	if (!isRecord()) { setJournalling(true); }
+	if (!isRecord()) { setJournalling(true); m_recordInputChannel = -1; }
 	// The arm transition (the model signals changes only): a new arming, and a clip armed inside
 	// its span must not stay latched as playing from the pass before (BUGS P3).
 	if (isRecord())

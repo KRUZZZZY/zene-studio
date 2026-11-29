@@ -26,7 +26,11 @@
 
 #include <algorithm>
 
+#include <QVector>
+
 #include "ControlEdit.h"
+#include "Engine.h"
+#include "ProjectJournal.h"
 #include "SampleClip.h"
 #include "Song.h"
 #include "Track.h"
@@ -53,20 +57,42 @@ bool needsRecordClip(const Track& track)
 	return track.type() == Track::Type::Sample && control::trackRecordArmed(&track) && !holdsRecordClip(track);
 }
 
-//! Make the clip at @a start and arm it. The track is checkpointed once, before the clip exists, and its
-//! journalling is held off while the clip is armed (the arm would checkpoint again): one undo takes both back.
+//! Make the clip at @a start on @a track and arm it to record the input channel the track's route selected.
+//! The track's journalling is held off meanwhile: the pass checkpoints every track it touches once, as one step.
 bool addArmedClip(Track& track, const TimePos& start)
 {
-	track.addJournalCheckPoint();
 	track.saveJournallingState(false);
 	auto* clip = dynamic_cast<SampleClip*>(track.createClip(start));
 	if (clip != nullptr)
 	{
 		clip->changeLength(TimePos::ticksPerBar());  // visible while the take runs; the take sets the real length
+		clip->setRecordInputChannel(control::trackRecordInputChannel(&track));
 		clip->setRecord(true);
 	}
 	track.restoreJournallingState();
 	return clip != nullptr;
+}
+
+//! The song's tracks that need a clip for this pass.
+QVector<Track*> tracksNeedingClip(const Song& song)
+{
+	QVector<Track*> wanted;
+	for (Track* track : song.tracks())
+	{
+		if (track != nullptr && needsRecordClip(*track)) { wanted.append(track); }
+	}
+	return wanted;
+}
+
+//! One checkpoint for every track in @a tracks, taken before any clip exists: one undo takes the whole pass back.
+void checkpointTogether(const QVector<Track*>& tracks)
+{
+	QVector<JournallingObject*> objects;
+	for (Track* track : tracks)
+	{
+		if (track->isJournalling()) { objects.append(track); }
+	}
+	if (!objects.isEmpty()) { Engine::projectJournal()->addJournalCheckPoint(objects); }
 }
 
 } // namespace
@@ -74,10 +100,12 @@ bool addArmedClip(Track& track, const TimePos& start)
 int prepareRecordClips(Song* song, const TimePos& start)
 {
 	if (song == nullptr) { return 0; }
+	const QVector<Track*> wanted = tracksNeedingClip(*song);
+	checkpointTogether(wanted);
 	int made = 0;
-	for (Track* track : song->tracks())
+	for (Track* track : wanted)
 	{
-		if (track != nullptr && needsRecordClip(*track) && addArmedClip(*track, start)) { ++made; }
+		if (addArmedClip(*track, start)) { ++made; }
 	}
 	return made;
 }

@@ -6271,3 +6271,10 @@ include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Tra
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
 src/core/Song.cpp	gui-1129: Song::startSongPlayback asks armedtrack::prepareRecordClips for a clip on every record-armed sample track when a record pass starts (the one added call, plus its include); the take then lands through the existing SampleClip record path.
 src/core/CMakeLists.txt	gui-1129: lists core/ArmedTrackRecordClips.cpp.
+include/ControlEdit.h	gui-1129 round 2: declares control::trackRecordInputChannel, the input channel the route a track armed records (the record clip reads it).
+include/SampleClip.h	gui-1129 round 2: adds setRecordInputChannel/recordInputChannel: the input channel the clips next takes record (-1 = the stereo bus, as before); transient, not saved.
+include/SampleRecordHandle.h	gui-1129 round 2: adds selectedChannelPeriod() and m_inputChannel: a take whose clip selected an input channel records that channel from the wide capture or the stereo bus.
+src/core/ControlCommandsArrangementState.cpp	gui-1129 round 2: factors armedRouteOf() out of trackRecordArmed (same answer) and adds trackRecordInputChannel().
+src/core/SampleClip.cpp	gui-1129 round 2: a disarm puts the clips record input channel back to -1.
+src/core/SampleRecordHandle.cpp	gui-1129 round 2: a take on a selected input channel stages that channel into a scratch owned by the take (made and freed on the main thread); play() reads it. No allocation on the audio thread.
+src/tracks/SampleTrack.cpp	gui-1129 round 2: a frozen track whose take silences the source still schedules its record-armed clips (holdsRecordClip), so the take lands in them.

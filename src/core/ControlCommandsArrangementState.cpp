@@ -516,23 +516,37 @@ void registerArrangementStateCommands(ControlRegistry& registry)
 namespace control
 {
 
+//! The route @a track's own arm holds, or -1: the route it armed, else the row it stands on when that route is
+//! armed by nobody else (a route armed by number binds no track and stays this row's, as it always was).
+int armedRouteOf(const MultiTrackRecorder& recorder, const Track* track)
+{
+	// The capture this track started outlives its row: ask the route it is bound to first
+	// (cluster 4736), so its arm button keeps showing state once other tracks move around it.
+	const int own = routeArmedByTrack(recorder, track);
+	if (own >= 0) { return own; }
+	const int route = trackRouteOf(track);
+	if (route < 0 || route >= recorder.trackCount()) { return -1; }
+	const TrackRecorder& target = recorder.track(route);
+	if (!target.isArmed()) { return -1; }
+	// A route armed by ANOTHER track is that track's capture, not this row's: this header must not claim it.
+	const int owner = target.armedTrackId();
+	return (owner < 0 || owner == track->id()) ? route : -1;
+}
+
 bool trackRecordArmed(const Track* track)
 {
 	AudioEngine* engine = Engine::audioEngine();
 	if (engine == nullptr) { return false; }
+	return armedRouteOf(engine->recorder(), track) >= 0;
+}
+
+int trackRecordInputChannel(const Track* track)
+{
+	AudioEngine* engine = Engine::audioEngine();
+	if (engine == nullptr) { return -1; }
 	const MultiTrackRecorder& recorder = engine->recorder();
-	// The capture this track started outlives its row: ask the route it is bound to first
-	// (cluster 4736), so its arm button keeps showing state once other tracks move around it.
-	if (routeArmedByTrack(recorder, track) >= 0) { return true; }
-	const int route = trackRouteOf(track);
-	if (route < 0 || route >= recorder.trackCount()) { return false; }
-	const TrackRecorder& target = recorder.track(route);
-	if (!target.isArmed()) { return false; }
-	// A route armed by ANOTHER track is that track's capture, not this row's: this header must not
-	// claim it. A route armed by number (record.arm_track) binds no track and stays this row's, as
-	// it always was.
-	const int owner = target.armedTrackId();
-	return owner < 0 || owner == track->id();
+	const int route = armedRouteOf(recorder, track);
+	return route >= 0 ? recorder.track(route).inputChannel() : -1;
 }
 
 } // namespace control

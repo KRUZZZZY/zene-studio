@@ -130,6 +130,17 @@ bool activeTakeForPlayback(const SampleClip& clip, bool comped, bool playAllTake
 	return !clip.hasTakeGroup() || comped || playAllTakes
 		|| clip.activeTakeLane() == clip.laneIndex();
 }
+
+//! True when one of the track's clips is armed to record (read on the audio thread: no allocation, no lock).
+bool holdsRecordClip( const Track& track )
+{
+	for( const Clip* clip : track.getClips() )
+	{
+		const auto* audio = dynamic_cast<const SampleClip*>( clip );
+		if( audio != nullptr && audio->isRecord() ) { return true; }
+	}
+	return false;
+}
 } // namespace
 
 std::uint64_t SampleTrack::deferredClipStarts() noexcept
@@ -153,15 +164,22 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 	// InstrumentTrack::play makes: inside the take's window the track plays the
 	// render and schedules none of its own clips. A single-clip playback
 	// (_clip_num >= 0) is not the arrangement and keeps playing the source.
+	bool played_a_note = false; // will be return variable
+	// gui-1129: a frozen take silences the source clips, but a clip armed to record still starts: the take it
+	// records is new audio the user asked for, not the source the freeze replaced.
+	bool recordClipsOnly = false;
 	if (isFrozen() && _clip_num < 0)
 	{
 		// A whole-track take owns every pass; a region take only its window, and a take whose audio is
 		// missing none (frozenTakeSilencesSource): outside that the source plays on.
 		const bool played = playFrozenTake(_start, _frames, _offset);
-		if (frozenTakeSilencesSource(_start.getTicks())) { return played; }
+		recordClipsOnly = frozenTakeSilencesSource(_start.getTicks());
+		if (recordClipsOnly)
+		{
+			if (!holdsRecordClip(*this)) { return played; }
+			played_a_note = played;
+		}
 	}
-
-	bool played_a_note = false; // will be return variable
 
 	// Slice 0 of the clip-and-capture wave (task #611, docs/CLIP-CAPTURE-DESIGN.md
 	// §§2.1, 2.5, I1): the playback path READS the clip's authored window and never
@@ -304,7 +322,7 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 					// records (BUGS P3: a latch set here blocked the take until the span was re-entered).
 					const bool startable = !sClip->isRecord() || Engine::getSong()->isRecording();
 					const bool activeTake = activeTakeForPlayback(*sClip, comped, playAllTakes);
-					if( startable && activeTake && ( windowStart < windowEnd || sClip->isRecord() ) )
+					if( startable && activeTake && ( windowStart < windowEnd || sClip->isRecord() ) && ( !recordClipsOnly || sClip->isRecord() ) )
 					{
 						if( clipCount == clips.size() )
 						{
