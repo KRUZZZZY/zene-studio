@@ -126,7 +126,8 @@ than it, so a stale recovery file no longer strands you at a prompt before autos
 - a plugin scan cache with a quarantine list — the JSON data layer the socket drives **and a GUI**:
   **Project tools ▸ Plug-in Modules...** lists every file the scan found with its per-file status (and
   its name, or the error it failed with) and offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. The same actions are the
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when none is
+  quarantined and offers the same add and release. The same actions are the
   commands `plugin.scan_cache_list` / `plugin.scan_cache_quarantine_add` /
   `plugin.scan_cache_quarantine_remove` / `plugin.rescan`, so the interface and the agent surface are
   one implementation;
