@@ -131,9 +131,10 @@ Nothing was piped: every command above redirected its output to a log file and p
 
 ## What was NOT changed
 
-`git diff --stat` against the branch base is `tests/src/gui/ClipWaveformEditTest.cpp | 72 ++++++` only: a new test slot
-and two helpers in the existing test file. No product file, no command, no schema, no description, no snapshot, no
-undo step, no control command. `tools/mcp-zene-control/zene_control/commands_snapshot.json` cannot move.
+`git diff --stat 34b5e30a24 HEAD` is `tests/src/gui/ClipWaveformEditTest.cpp | 72 ++++` plus this report file
+(193 lines): a new test slot and two helpers in the existing test file. No product file, no command, no schema, no
+description, no snapshot, no undo step, no control command.
+`tools/mcp-zene-control/zene_control/commands_snapshot.json` cannot move.
 
 ## Self-check
 
