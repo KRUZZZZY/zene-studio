@@ -141,6 +141,38 @@ Logs in `.../gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f.r3/l
 from `/tmp`.
 
 
+## Round 4 (re-run inside this run's log folder; the ratchet check)
+
+Round 3's submit check failed on a ratchet item and on a proof artifact that lived in an earlier run's
+folder. The product hunk (`src/core/ControlCommandsWarpEdit.cpp`) and the extracted helper
+`assertRubberBandModesStoreOnALinearClip` were already on the branch (`05d88a9cd1`); nothing in the
+product or the tests changed this round. What changed is the evidence: everything below was run in this
+session and logged in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1129-session-choose-a-clip-warp-mode-re-pitch-34b5e30a245f.r4/logs/`.
+
+| # | Command | Log | EXIT |
+| --- | --- | --- | --- |
+| r4-1 | `python3 -m venv logs/venv` then `logs/venv/bin/pip install lizard` (throwaway, in the log folder) | `venv-1.log`, `pip-1.log` | 0 / 0 |
+| r4-2 | `PATH=logs/venv/bin:$PATH bash tests/complexity-gate.sh --check` - `PASS (check mode: no regressions; baseline not written)` | `complexity-1.log` | **0** |
+| r4-3 | `PATH=logs/venv/bin:$PATH bash tests/file-length-gate.sh --check` - `PASS (check mode: no regressions; baseline not written)` | `filelen-1.log` | **0** |
+| r4-4 | **4b red**: `git diff 34b5e30a24 HEAD -- src/core/ControlCommandsWarpEdit.cpp > logs/fix.patch` (62 lines) then `git apply -R logs/fix.patch` | `fix.patch` | 0 / 0 |
+| r4-5 | `cmake --build build --target SampleClipWarpModeMenuTest -j4` (product reversed) | `build-red-1.log` | 0 |
+| r4-6 | `cd build/tests && ctest -R SampleClipWarpModeMenuTest --output-on-failure` - FAILS: `aLinearClipTakesEveryModeWithOneUndoStepPerGesture` (`SampleClipWarpModeMenuTest.cpp:218`, Actual 0 / Expected 2) and `aStoredModeBecomesLiveOnceTheClipHasARateChange` (`:247`, Actual 0 / Expected Tones 3); both preceded by `warp.stretch refused: this clip has no warp markers ...` | `test-red-1.log` | **8** |
+| r4-7 | **4b green**: `git apply logs/fix.patch` (`git status --short` empty afterwards) | - | 0 |
+| r4-8 | `cmake --build build --target zene SampleClipWarpModeMenuTest SampleClipStretchTest SampleClipWarpModesTest -j4` | `build-green-1.log` | 0 |
+| r4-9 | `ctest -R "SampleClipWarpModeMenuTest\|SampleClipStretchTest\|SampleClipWarpModesTest"` - 3/3 passed | `test-green-1.log` | **0** |
+| r4-10 | `cmake --build build --target ClipWarpPersistenceTest LoopImportWarpTest ControlWarpCommandsTest WarpMarkersTest SampleClipWarpTest -j4` (the first family ctest run reported them Not Run because the binaries were not built: `test-family-1-firstrun-notrun.log`) | `build-family-1.log` | 0 |
+| r4-11 | `ctest -R "ClipWarpPersistenceTest\|LoopImportWarpTest\|ControlWarpCommandsTest\|WarpMarkersTest\|SampleClipWarpTest\|ControlCommandsSnapshot"` - 6/6 passed | `test-family-1.log` | 0 |
+| r4-12 | `PATH=logs/venv/bin:$PATH python3 .../feature_check.py <worktree>` - every gate PASS, `RESULT: PASS` | `gates-1.log` | 0 |
+
+Runs r4-4 to r4-11 were executed by the DeepSeek worker with these exact commands; I read its logs
+(copied into the folder above) and confirmed `git status --short` was empty and HEAD unchanged
+afterwards. The earlier tables above point at the r2/r3 folders; those are history, and the proof
+manifest names only the r4 logs.
+
+Delegation: DeepSeek ran the red/green/family build-and-test sequence (r4-4 to r4-11); Haiku was
+unavailable (plan limit). I ran the lizard venv, both gates, `feature_check.py`, the report, the proof
+and the commit myself.
+
 ## Reconciled with the corrected contract (nothing weakened, nothing left contradicting the code)
 
 * `tests/src/gui/SampleClipWarpModeMenuTest.cpp` — the old `aLinearClipRefusesThePitchKeepingModes`
