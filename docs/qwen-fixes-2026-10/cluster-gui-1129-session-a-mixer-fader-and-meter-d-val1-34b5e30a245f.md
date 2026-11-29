@@ -25,9 +25,10 @@ real; its root cause is not the one it names:
   `setToolTip(getModelValueAsDbString())` -> `tr("Volume: %1 dB")`.
 - `src/gui/MixerViewOptions.cpp:441` (before the fix), inside `feedMeter`, replaced it on every meter tick:
   `if (fader->underMouse()) { fader->setToolTip(meterReadout(channel)); }  // only while someone is looking (MX-133)`.
-  `MixerView::updateFaders` (`src/gui/MixerView.cpp:1029`) calls this every 500 ms, so with the pointer on the fader
-  the tooltip was the meter line and nothing else - the meter text is also the only thing left behind after the
-  pointer leaves.
+  The tick is the window's 60 fps `periodicUpdate` (`src/gui/MainWindow.cpp:193`, `m_updateTimer.start(1000/60, this)`,
+  emitted at `:1826`, connected to `MixerView::updateFaders` at `src/gui/MixerView.cpp:329`, which calls `feedMeter` at
+  `:1029`), so with the pointer on the fader the tooltip was the meter line and nothing else - the meter text is also
+  what the tooltip keeps after the pointer leaves.
 
 ## Fix
 
@@ -43,9 +44,9 @@ No other statement changes. `mixerviewoptions::feedMeter`'s only other caller is
 is correct whether the model or the meter tick wrote it last. Owner and density/meter-mode reconfiguration paths
 (`MixerViewOptions::applyToStrip`) do not touch the tooltip and are unchanged.
 
-Realtime, undo and commands: the change is one string assignment in a 500 ms GUI timer callback; nothing on the
-audio thread, no allocation on a render path, no undo step, no control command (the `ControlCommandsSnapshot`
-canary is untouched).
+Realtime, undo and commands: the change is one string assignment in the 60 fps GUI update callback
+(`MainWindow::periodicUpdate` -> `MixerView::updateFaders`); nothing on the audio thread, no allocation on a render
+path, no undo step, no control command (the `ControlCommandsSnapshot` canary is untouched).
 
 ## Regression test
 
@@ -138,8 +139,8 @@ No new product file and no new test file: `src/gui/MixerViewOptions.cpp` is alre
   (`m_volumeModel.setValue(std::pow(10.f, -6.f / 20.f))` = -6.00 dB) and uses the documented widget seam
   `Qt::WA_UnderMouse` for "the pointer rests here" (`QWidget::underMouse()` reads that attribute; the same seam
   `KnobKeyboardTest::hoverIsForEnabledControlsAndSizesStay` uses). One explicit `feedMeter` call stands in for the
-  view's 500 ms timer, so no timer, event loop or sleep is involved; the tooltip text is read from the event the
-  test sends itself.
+  view's 60 fps `periodicUpdate` tick, so no timer, event loop or sleep is involved; the tooltip text is read from the
+  event the test sends itself.
 - **The fix is at the cause and complete.** Every writer of a mixer fader's tooltip was checked: `feedMeter`
   (`src/gui/MixerViewOptions.cpp:441`, fixed) and `Fader::modelValueChanged` (`src/gui/widgets/Fader.cpp:556`,
   already the value line, unchanged). `feedMeter`'s callers: `MixerView::updateFaders` (`src/gui/MixerView.cpp:1029`)

@@ -410,8 +410,8 @@ private slots:
 		channel->m_volumeModel.setValue(std::pow(10.f, -6.f / 20.f));  // -6.00 dB, told apart from the meter numbers
 		QCOMPARE(fader->accessibleValueText(), QStringLiteral("-6.00 dB"));
 		fader->setAttribute(Qt::WA_UnderMouse, true);  // what Qt marks when the pointer enters the fader
-		// One tick of the feed MixerView::updateFaders makes every 500 ms. Its answer says whether it fed the bars
-		// (peak mode feeds them in the view instead), which is this test's business only in that it writes the tooltip.
+		// One tick of the feed MixerView::updateFaders makes on MainWindow's 60 fps periodicUpdate. Its answer says
+		// whether it fed the bars (peak mode feeds them in the view instead); what this test needs is its tooltip write.
 		mixerviewoptions::feedMeter(fader, channel);
 		QVERIFY2(fader->toolTip().startsWith(QStringLiteral("-6.00 dB")), qPrintable(fader->toolTip()));
 		QVERIFY2(fader->toolTip().contains(QStringLiteral("Pre-fader peak")), qPrintable(fader->toolTip()));
