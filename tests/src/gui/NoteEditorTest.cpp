@@ -66,6 +66,10 @@ ControlResult invoke(const QString& id, const QJsonObject& args = {})
 
 bool undo() { return invoke(QStringLiteral("control.undo")).ok; }
 
+//! How far into the key column the tonic's mark reaches and the narrower mark of the other
+//! in-scale keys does not (gui-1129).
+constexpr int kKeyBarProbe = 4;
+
 Note* noteAt(MidiClip* clip, int position, int key)
 {
 	for (Note* note : clip->notes())
@@ -455,6 +459,43 @@ private slots:
 		QVERIFY(piano->isKeyPressed(64));
 		QTest::mouseRelease(keyboard, Qt::LeftButton, Qt::NoModifier, at);
 		QVERIFY(!piano->isKeyPressed(64));
+	}
+
+	//! gui-1129: with a scale highlighted the tonic's rows read stronger than the other in-scale
+	//! rows, so C5 is findable at a glance next to B4 and D5 instead of looking like either.
+	void theScaleHighlightMarksTheRootRowDifferently()
+	{
+		highlightCMajorFrom(64);
+		const NoteGrid& g = m_editor->state().grid;
+		const QImage image = m_editor->canvas()->grab().toImage();
+		const int x = static_cast<int>(g.xOfTick(600)) + 6;  // between two grid lines, past the notes
+		const QColor root = rowColour(image, 60, x);
+		const QColor third = rowColour(image, 64, x);
+		const QColor beyond = rowColour(image, 61, x);  // C#5, outside C major
+		QVERIFY(g.inScale(60) && g.inScale(64) && !g.inScale(61));
+		QVERIFY2(third != beyond, qPrintable(QStringLiteral("an in-scale row is tinted (%1) against an out-of-scale one (%2)")
+			.arg(third.name(), beyond.name())));
+		QVERIFY2(root != third, qPrintable(QStringLiteral("C5 (%1) must not look like the in-scale E5 (%2)")
+			.arg(root.name(), third.name())));
+		QVERIFY2(root != beyond, qPrintable(QStringLiteral("C5 (%1) must stand out from C#5 (%2)")
+			.arg(root.name(), beyond.name())));
+	}
+
+	//! gui-1129: the key column beside the grid marks the same root row more strongly than the
+	//! other in-scale keys, so the two halves of the piano roll agree on which row is the tonic.
+	void theKeyColumnMarksTheRootKeyMoreStronglyThanTheOtherScaleKeys()
+	{
+		highlightCMajorFrom(64);
+		auto* keyboard = m_editor->findChild<NoteKeyboardView*>(QStringLiteral("noteKeyboard"));
+		QVERIFY(keyboard != nullptr && keyboard->isVisible());
+		const QImage image = keyboard->grab().toImage();
+		// Both keys carry the in-scale mark in its first columns ...
+		QVERIFY2(rowColour(image, 60, 1) == rowColour(image, 64, 1), "both in-scale keys carry the accent mark");
+		// ... and only the tonic's reaches the probe column, 4 px in.
+		const QColor root = rowColour(image, 60, kKeyBarProbe);
+		const QColor third = rowColour(image, 64, kKeyBarProbe);
+		QVERIFY2(root != third, qPrintable(QStringLiteral("the tonic's key mark (%1) must differ from another in-scale "
+			"key's (%2)").arg(root.name(), third.name())));
 	}
 
 	void anAgentsEditShowsAtOnce()
@@ -1170,6 +1211,23 @@ private:
 	{
 		const NoteGrid& g = m_editor->state().grid;
 		return QPoint(static_cast<int>(g.xOfTick(tick)) + 2, g.yOfKey(key) + g.rowHeight() / 2);
+	}
+
+	//! The colour @a image paints at @a x in @a key's row: the row's middle, below its top line.
+	QColor rowColour(const QImage& image, int key, int x) const
+	{
+		const NoteGrid& g = m_editor->state().grid;
+		return image.pixelColor(x, g.yOfKey(key) + g.rowHeight() / 2);
+	}
+
+	//! The grid's scale context set to C major (root C), scrolled so @a key's row is the top one.
+	void highlightCMajorFrom(int key)
+	{
+		static const std::array<bool, 12> cMajor{true, false, true, false, true, true, false, true, false, true, false, true};
+		NoteGrid& g = m_editor->state().grid;
+		g.setScaleMask(cMajor, 0);
+		g.setScrollY(g.rowOfKey(key) * g.rowHeight());
+		emit m_editor->stateChanged();
 	}
 
 	void drag(const QPoint& from, const QPoint& to, Qt::KeyboardModifiers mods = Qt::NoModifier)
