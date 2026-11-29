@@ -146,10 +146,17 @@ LMMS_EXPORT QJsonObject controlExportPresetJson(const ControlExportPreset& prese
  */
 LMMS_EXPORT QStringList controlExportPresetRenderArgs(const ControlExportPreset& settings);
 
+/*! The `-c <config file>` a render child is started with: this instance's own config. The child is a
+ *  fresh process that would otherwise read the DEFAULT config, whose working directory is not this one's,
+ *  so a sample the session stores as `usersample:...` (relative to the working directory's samples folder)
+ *  would not resolve there and would render as silence. Empty when no config file is known. */
+LMMS_EXPORT QStringList controlRenderChildConfigArgs();
+
 /*! 0.5.0 L12 (WF-040): the whole command line of the render child - `render <project> -o <out>
- *  -f <format>`, the preset's arguments above, the range (both ends, or neither: -1) and the loudness
- *  report flag when it is selected. ONE definition: render.render and the render queue start the child
- *  with exactly this (ControlCommandsProject.cpp). */
+ *  -f <format>`, the preset's arguments above, the range (both ends, or neither: -1), the loudness
+ *  report flag when it is selected and the instance's own config (controlRenderChildConfigArgs).
+ *  ONE definition: render.render and the render queue start the child with exactly this
+ *  (ControlCommandsProject.cpp). */
 LMMS_EXPORT QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd);
 //! The formats this build can render (render.render's schema enum), as a list.
