@@ -134,8 +134,16 @@ the media copy. The other `project.*` commands (`project.relink`, `project.missi
 covered by `ControlProjectArchiveTest`, `ControlProjectMediaTest` and
 `ControlProjectTemplateTest` (row 13).
 
+**ASK: if the verdict is ALREADY-FIXED or FALSE-POSITIVE, the code or the intended contract
+that shows it?** Not applicable: the verdict is FIXED. The defect reproduced on the branch
+base and with the fix reverted (rows 2 and 8), and the two new tests are red without the
+product change and green with it.
+
 **ASK (realtime):** no render/process/play code was touched; the work is on the control
 command path (file system work) and runs only when `project.collect_media` is invoked.
+
+**Pre-submit check:** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p15-5 > logs/submit-1.log 2>&1` → `RESULT: PASS - submit`, EXIT=0 (logs/submit-1.log).
 
 **Registration:** no product or test file was added; `src/core/ControlCommandsCollectMedia.cpp`
 is already in `tests/fork-sources.txt:1781` and `tests/all-sources.txt:1710`. The gates
