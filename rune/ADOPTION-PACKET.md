@@ -45,7 +45,7 @@ Revisit when all of these hold (each is checkable):
 
 | # | Line (abridged) | Status | Evidence |
 |---|---|---|---|
-| 1 | Keyboard navigation, discoverability, focus/selection feedback, screen-reader roles/names/states, scaling and contrast support the first-session journey across supported platforms | **Done for what deterministic tests can show, on Linux (and the platform-independent tests on Windows/macOS in hosted CI once pushed); NOT done with native assistive technology on any platform** | `rune/app/src/a11y_tests.rs` (11 tests, section 4); real-engine journey with 0 tree violations (`real_journey_tests.rs`) |
+| 1 | Keyboard navigation, discoverability, focus/selection feedback, screen-reader roles/names/states, scaling and contrast support the first-session journey across supported platforms | **Done for what deterministic tests can show, on Linux (and the platform-independent tests on Windows/macOS in hosted CI once pushed); NOT done with native assistive technology on any platform** | `rune/app/src/a11y_tests.rs` (11 tests on Linux, 10 elsewhere; section 4); real-engine journey with 0 tree violations (`real_journey_tests.rs`) |
 | 2 | Traceable inventory: advertised features, control surface, Qt workflows, platforms, each equivalent / owner-accepted deferred / blocked with evidence | **Done** (no deferral is owner-accepted: only the owner can accept one) | `rune/parity/` (section 6); `inventory.py check` and `selftest` in the `rune` workflow |
 | 3 | Complete musician sessions through Terra's review | **NOT RUN** — PENDING TERRA (skipped by owner 2026-11-28; system under rework) | section 7 |
 | 4 | Performance, startup, latency, memory, packaging, audio, recording, plug-in and accessibility evidence with platform and conditions, against Phase 0 budgets | **Done as a table; several rows say "not measured" or "none"** | section 5 |
@@ -242,10 +242,14 @@ no packaging; the hosted `build` workflow red at Configure/Build on all 7 jobs s
 - **Linux:** real-engine runs on CachyOS X11/XWayland and headless only; native Wayland, GNOME, openbox,
   a real HiDPI display and a real GPU frame-time measurement were not tried.
 - **Screen readers:** Orca, NVDA and VoiceOver never used with this build.
-- **Owner's folder:** during this unit, files in `~/Documents/Zene Studio/` changed at 01:53-01:59
-  (`plugin-scan-cache.json`, `browser-tags.json`, a take WAV) while I ran only fake-engine tests and one
-  sandboxed surface capture (01:50); I believe other processes on the machine wrote them, but I did not
-  prove it. My real-engine runs (02:17 onwards) left the folder's time unchanged.
+- **Owner's folder:** during this unit, entries in `~/Documents/Zene Studio/` changed several times
+  (01:53-01:59: `plugin-scan-cache.json`, `browser-tags.json`, a take WAV; 02:28 and 02:29-02:30 and
+  02:37: `zene-session-open.marker` and `zene-safe-start.marker` created and removed). A read-only
+  watcher that listed every young `zene` process the moment a marker appeared (02:37:54) caught the
+  pipeline's UX sweep (`~/.local/share/zene-bunny-fix/ux-sweep/gui.py start zene-studio-latest`, the
+  installed build with its own `--config` under `/tmp/zctl-run-*`) and no engine of mine; my engines
+  run with the sandbox's HOME, `--config` and working folder. The earlier changes were not caught in the
+  act and are attributed by timing only.
 
 ## 10. Switching back, and what adoption would change
 
@@ -262,7 +266,26 @@ Rune keeps none of its own beyond recovery copies. Removing Rune entirely would 
 in `tests/fork-sources.txt`; the engine items (serve mode and the commands of
 Q050-517 to Q050-523) are useful to the agent surface on their own and need not go.
 
-## 11. Reproducing this packet
+## 11. Verification of this branch
+
+- `cargo build --locked` exit 0; `cargo test --locked` 243 passed, 0 failed, three runs; five runs at
+  `--test-threads=16`, 243 passed each (Linux; 104 tests on Windows by the cfg count, MIN_TESTS 104).
+- Real-engine suite once at `--test-threads=1` (sandboxed): 21 tests, 20 passed;
+  `real_roll_tests::real_engine_piano_roll_note_editing` failed its timing bound (another connection's
+  edit shown in 3 frames, bound 2) at load average 11-21. Interleaved A/B of that test with the base
+  commit's sources and this branch's, same engine and load: base failed 1 of 4, this branch 1 of 4; a
+  load-sensitive check that predates this unit (the report saw it at load 40 on int2), not a regression.
+- Static gates with `--check`: complexity, file length, fork sources, no-upstream-regression exit 0;
+  yamllint of the workflow exit 0; `inventory.py check` exit 0 and `selftest` exit 0 (six broken copies
+  rejected), and `check` on a hand-broken copy exit 1 naming the missing command, the bad class and the
+  stale summary and INVENTORY.md.
+- **Cross `cargo check --tests` for x86_64-pc-windows-msvc and aarch64-apple-darwin: NOT DONE.** This
+  machine has only the system Rust 1.100.0 with the Linux standard library; the pinned 1.99.1 toolchain
+  with the cross targets that earlier units used is no longer on disk, and installing one was not done
+  without the owner's word. The hosted `rune` workflow builds and tests both platforms on the next push.
+- Nothing was pushed.
+
+## 12. Reproducing this packet
 
 ```sh
 cd rune/app
