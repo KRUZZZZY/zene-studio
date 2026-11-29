@@ -137,3 +137,5 @@ Commands (logs in `.../gui-1129-session-a-project-new-open-save-b17-34b5e30a245f
 Delegation: Haiku built `zene` and ran the probe and the GREEN/RED ctest runs (one attempt failed
 because the build tree needed regenerating; I verified the logs). DeepSeek rebuilt after the fix was
 re-applied; I re-ran the test myself to confirm.
+
+Delegation (round 2): Haiku built NewProjectPromptTest/zene and ran the RED, GREEN and final ctest runs (three starts; one build first needed cmake_check_build_system); I checked the logs, screenshots and gate output myself.
