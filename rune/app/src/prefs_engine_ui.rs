@@ -302,7 +302,7 @@ fn help(s: &App, t: &Theme, d: &DeskView) -> El {
                     let mut r = rune::col().key(format!("prefs-answer-{i}")).role("article").label(st(a, "title")).gap(2.0).w_full()
                         .child(label(format!("{} ({})", st(a, "title"), st(a, "kind")), T_LABEL, t.text)).child(note(t, st(a, "text")));
                     if st(a, "kind") == "command" {
-                        r = r.child(btn(t, format!("prefs-answer-open-{i}"), "Open Command", format!("Open {}'s form", st(a, "id")), cmd(PrefsCmd::Then(Box::new(Command::Surface(crate::surface_ui::SurfaceCmd::Pick(st(a, "id"))))))));
+                        r = r.child(rune::row().child(btn(t, format!("prefs-answer-open-{i}"), "Open Command", format!("Open {}'s form", st(a, "id")), cmd(PrefsCmd::Then(Box::new(Command::Surface(crate::surface_ui::SurfaceCmd::Pick(st(a, "id")))))))));
                     }
                     ask = ask.child(r);
                 }

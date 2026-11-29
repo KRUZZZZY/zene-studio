@@ -1199,6 +1199,93 @@ every lane is bound once and reaches its own action
 (`every_shortcut_across_the_lanes_is_unique_and_reaches_its_action`; W1's Undo History moved from
 Ctrl+Shift+H, which W4's Harmony panel uses, to Ctrl+Shift+U).
 
+## Preferences, devices, customisation and help (wave 2, W6)
+
+One modal window, **Edit > Preferences** (Ctrl+, / Cmd+,), with a sidebar of pages; the menus open it
+at a page (Edit > Audio and MIDI Devices, View > Appearance, View > Accessibility and Announcements,
+Window > Layouts, Help > Keyboard Shortcuts / Ask / Crash Reports and Privacy / Check for Updates).
+Focus stays inside it; Escape cancels a key capture, a clash question or a typed value first, then
+closes it. `app/src/prefs.rs` (state, Rune's settings file), `prefs_cmd.rs` (`PrefsCmd`, what each
+control does, script lines `prefs.*`), `prefs_ui.rs` (the window and Rune's own pages),
+`prefs_engine_ui.rs` (the engine's pages), `keymap.rs`, `appearance.rs` (the high-contrast table),
+`access.rs`, `indicators.rs`; fake engine `link/src/fake/prefs.rs`; tests `prefs_tests.rs`
+(6 on the demo app, every platform; 4 against the fake engine), `keymap.rs` and `appearance.rs` unit
+tests, `real_prefs_tests.rs` (one real-engine walk).
+
+**The engine's pages** (reads asked only while the page is shown, through the desk link: one read/act
+mechanism, `zene_desk.rs`; asked again after any answered act or `project_changed`; refusals in the
+engine's words):
+
+- **Settings**: the engine's catalogue (`settings.search`, 40 settings on `0.4.0-alpha.8824`), searched
+  by the engine as typed, filtered by its own pages; a value typed (Enter sends `settings.set`) or
+  switched On/Off where the engine's value is `1`/`0`; settings the engine reads at start say they take
+  effect at its next start. Presets (save from a name, apply, remove) and a backup file (export,
+  import). Each change is one engine undo step.
+- **Audio and MIDI**: the audio devices (`audio.device_list`), a choice kept for the engine's next start
+  (`audio.device_set`: the engine answers `restart_required`; nothing is opened), inputs and outputs
+  (`audio.io_list`), the MIDI ports (`midi.device_list`, listed only: no port is connected), controller
+  reconnect on/off (`midi.reconnect_arm`), feedback routing with the engine's warning.
+- **Privacy and Diagnostics**: the crash reporter on/off, a waiting report kept or discarded (the engine
+  has no upload and says so), what telemetry would send (`telemetry.status`; consent needs the engine's
+  own window), safe start (skip third-party plug-ins after a crash, start normally, clear the marker).
+- **Updates**: allow checks, pre-releases, Check Now (refused while checks are off), the last result,
+  the download page. **Tests never allow a check: nothing leaves the machine.**
+- **Help and About**: the engine's version (`app.version`) with Rune's, Online Help (the product's
+  page), the keyboard shortcuts, the command reference, Ask (`app.ask`, offline; a command answer
+  opens its form), What's New, the tours listed.
+
+**Rune's own** (the engine's `shortcuts.list`, `window.layout_save`, `window.fullscreen`, `app.tour`,
+`app.about` answer `requires` in serve mode: they belong to the Qt window), kept in Rune's settings file
+(`$XDG_CONFIG_HOME/zene-rune/settings.json`, `--rune-settings PATH`, inside the sandbox for
+`--engine-sandbox`; an `App` built by a test keeps them in memory unless the test names a file):
+
+- **Keyboard Shortcuts**: every action with its menu and key, found by name or key; Change waits for the
+  key (Escape cancels; Alt chords and keys Rune cannot bind are refused with the reason); a key in use
+  asks Replace (the other action is left without a key) or Cancel; No Key, Default, Reset All; export and
+  import (`zene-rune-keys` JSON, `Primary+Shift+K` chords, checked whole: an unknown action or a chord
+  bound twice refuses the file). `KeyMap::chord` / `action_for` is the one rule the menus, the palette,
+  the window's keys and the editor use.
+- **Appearance**: system, light, dark or **high contrast** (white on black, yellow accent, every text and
+  control 7:1 or more); the **interface size** 90-150% (Rune's page zoom: text, controls and gaps).
+- **Layouts and Window**: save the panels shown (browser, inspector, dock and its tab, track height) under
+  a name, apply, remove; keep one for this project's file; full screen (asked of Rune's window).
+- **Accessibility**: the announcement level (All / Errors only / Off) that every announcement Rune makes
+  obeys, the log of what was said (and what was not, at the level), **Say Play Position**
+  (Ctrl+Shift+Y). **Return presses the focused control** (Rune follows AppKit, where Return does not;
+  it is delivered as Space, and a Space nothing takes is dropped, never playback). **Shift+arrows** on a
+  focused mixer fader or pan are fine steps (0.1 dB, 1 of 100).
+- **Status bar**: REC while a take records; the workflow being recorded (followed until any client
+  stops it), each opening its panel.
+
+Engine behaviour measured here (`0.4.0-alpha.8823`/`8824`, probes in the W6 scratch directory
+`~/.cache/zene-tmp/rune-w6/probe/`, `repro_gaps.py` and its output `gaps.out`): `settings.set`, the
+presets, `settings.import`, `audio.device_set`, `app.update_check_set` and `feedback.*` are one undo step
+each and announce an edit, but leave `modified` false (the link no longer counts them as unsaved changes:
+`session::is_preference`); `crash.enable/disable`, `safestart.set_skip/clear` announce an edit and make no
+step; `midi.reconnect_arm` neither; `app.update_check_run` is refused while checks are off. Gaps:
+**undoing a preference marks the project modified** (so closing then asks to save); `crash.enable/disable`
+are called journalled by the engine's table but make no step; `view.announcements` has no read (Rune keeps
+its own level); telemetry consent cannot be given without the Qt window; no command reads a tour's steps.
+
+Measured on the real engine (`real_prefs_tests.rs`, evidence `$ZENE_ENGINE_EVIDENCE/real-prefs/`): every
+page read compared with the same read on a second connection (0 differences in 25 reads); each act's
+undo steps as above and the project never marked modified by one; a crash-report fixture placed in the
+sandbox is offered by the engine at start, so Keep is refused as already acknowledged and Discard removes
+it; Check Now refused; a key and the high-contrast theme written to Rune's file in the sandbox.
+Reference snapshots (real engine, Dummy device): `zene-rune --engine-bin $B --engine-sandbox --commands
+CMDS --settle-ms 8000 --snap OUT.png --size 1366x768 --scale 1` with `CMDS` = `prefs.open settings` +
+`prefs.type search audio`; `prefs.open audio`; `prefs.open shortcuts`; `prefs.theme high_contrast` +
+`prefs.open appearance`; `prefs.open privacy`; `prefs.open help` + `prefs.type ask how do I record` +
+`prefs.ask`.
+
+Not built: the Settings dialog's Paths tab (the engine's catalogue leaves folder paths out), the MIDI
+interface choice, What's This / Help for This, the manual browsable by section, tours (blocked), the
+accessibility check, crosshair and keep-on-top, Mackie Control and OSC setup, custom theme colours for
+Rune, the touch workspace and touch input, a live background-task count (no task event; Rune sends
+nothing while idle), list rows as single Tab stops. See the inventory.
+
+**Terra human-use review (W6): PENDING TERRA, skipped by owner 2026-11-28**; not run, not passed.
+
 ## Hosted CI
 
 `.github/workflows/rune.yml` runs on every push to a `ci/**` branch (and by hand), on ubuntu-24.04
