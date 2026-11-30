@@ -12,15 +12,17 @@ with it (EXIT 0).
   (`src/core/ControlCommandsRenderQueue.cpp:426-431`). The array schema is `arrayProperty()`
   (`src/core/ControlVocabulary.cpp:98`), which carries only `"type": "array"` — no `minItems` — and the registry's
   validation only checks the argument is present and of the declared type, so `files: []` passed validation.
-- `convertTargets()` (`src/core/ControlCommandsRenderQueue.cpp:191` before the fix) only walked the array:
+- `convertTargets()` (`src/core/ControlCommandsRenderQueue.cpp:190` at base `34b5e30a24`, `:191` after the fix) only
+  walked the array:
   `for (const QJsonValue& value : files) { ... }` then `return true`. With an empty array the loop body never ran,
   nothing failed, and `targets` came back empty.
-- `convertFiles()` (`:223` before the fix) then did: `convertTargets(...)` returned true, the capacity check
+- `convertFiles()` (`:216` at base, `:223` after) then did: `convertTargets(...)` returned true, the capacity check
   `queue().jobs().size() + 0 > RenderQueue::MaxJobs` was false, the queue loop `for (const auto& [source, out] : targets)`
-  queued nothing, and the handler ended at `return ControlResult::success({{QStringLiteral("jobs"), jobs}});` (`:249`)
-  with `ok = true` and `jobs: []`.
-- The patrol's line numbers had moved (`143-167,182-195`; the pre-check was at 191 and the handler at 223). The
-  described behaviour was real: a caller was told a batch conversion had been queued and the queue was untouched.
+  queued nothing, and the handler ended at `return ControlResult::success({{QStringLiteral("jobs"), jobs}});` (`:242` at
+  base, `:249` after) with `ok = true` and `jobs: []`.
+- The patrol's line numbers had moved (`143-167,182-195`; the pre-check was at 190 and the handler at 216 in the base
+  commit). The described behaviour was real: a caller was told a batch conversion had been queued and the queue was
+  untouched.
 
 ## Fix
 
