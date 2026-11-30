@@ -75,21 +75,86 @@ unrelated functions. One writer-reader family stays consistent:
 
 `tests/src/core/SafeStartTest.cpp` (existing file for this area):
 
-- `anUnreadableMarkerStillMakesTheSessionSafe()` (line 1016) — the finding's own
-  case: a crashed marker with **no permissions at all**
-  (`QFile::setPermissions(path, QFileDevice::Permissions())`), precondition asserted
-  (`!opensForReading`, helper at line 98), then `beginSession()` must give
+- `anUnreadableMarkerStillMakesTheSessionSafe()` (line 1087) — the finding's own
+  case: a crashed marker made unreadable by `UnreadableMarker` (the class at line
+  131), which uses the fixture the platform can really produce and asserts it took
+  effect (`isUnreadable()`). Then `beginSession()` must give
   `lastSession().present`, `safeStartActive()`, `!previousRunExitedCleanly()`,
-  `safeStartRunCount() == 1`, and a clean `endSession()` must still clear it.
-- `anUnopenableMarkerStillMakesTheSessionSafe()` (line 1051) — the same code path
-  without depending on the uid: a non-empty directory in the marker's place exists
-  and cannot be opened for reading on every supported platform (a privileged uid
-  does not bypass EISDIR), so the regression still bites where permissions are
-  ignored.
+  `safeStartRunCount() == 1`; the fixture is scoped, so the clean `endSession()`
+  after it still unlinks the marker on both platforms.
+- `anUnopenableMarkerStillMakesTheSessionSafe()` (line 1124) — the same code path
+  without depending on the uid or on permissions at all: a non-empty directory in
+  the marker's place exists and cannot be opened for reading on every platform this
+  build supports (a privileged uid does not bypass EISDIR; Windows answers the same
+  way).
 
-No skip, no `QEXPECT_FAIL`, no sleep, no wall clock: the only inputs are a planted
-file, a `QTemporaryDir`, and file permissions. Both tests fail on the pre-fix code
-(`lastSession().present` returned FALSE at lines 1030 and 1064) and pass with it.
+No skip, no `QEXPECT_FAIL`, no sleep, no wall clock: the inputs are a planted file,
+a `QTemporaryDir`, and the platform fixture. Both tests fail on the pre-fix code
+(`lastSession().present` returned FALSE at lines 1101 and 1137) and pass with it.
+
+## Round 2 — Windows-capable fixture (review follow-up)
+
+The reviewer was right: `QFile::setPermissions(path, QFileDevice::Permissions())` is
+not a way to make a file unreadable on Windows. Qt's own text (qfile.html, Qt 6.12,
+https://doc.qt.io/qt-6/qfile.html, quoted in the fixture's comment) is "On Windows,
+Qt will set only the legacy read-only flag, and that only when none of the Write*
+flags are passed. Qt does not manipulate access control lists (ACLs)", so the round-1
+fixture would have left the marker readable there and the `!opensForReading`
+precondition would have failed. No assertion was removed or weakened; the fixture is
+now platform-specific (`UnreadableMarker`, `tests/src/core/SafeStartTest.cpp:131`):
+
+- POSIX: every permission bit taken away (`QFile::setPermissions` with an empty
+  set), restored by the destructor — the read fails with EACCES.
+- Windows: `CreateFileW(..., dwShareMode = 0, ...)` held for the scope, so the
+  `QFile::open(QIODevice::ReadOnly)` that `readMarker()` performs fails with
+  ERROR_SHARING_VIOLATION. Qt opens files with `FILE_SHARE_READ | FILE_SHARE_WRITE`,
+  which a zero-share handle refuses.
+- The fixture is SCOPED and lifted before the clean-exit half of the test, because a
+  zero-share handle also blocks the unlink: that is what keeps
+  `endSession()` -> `previousRunExitedCleanly()` meaningful on Windows, where the
+  round-1 shape would have failed for a fixture reason rather than a product one.
+- `isUnreadable()` still asserts the fixture took effect, and the four behavioural
+  assertions (`lastSession().present`, `safeStartActive()`,
+  `!previousRunExitedCleanly()`, `safeStartRunCount() == 1`) are unchanged.
+
+Red/green with the new fixture, Linux, this round (log folder
+`/home/kruzzzzy/.config/kads/zene/state/runs/5297.r2/logs`):
+
+```
+$ cmake --build build --target SafeStartTest -j4 > logs/build-1.log 2>&1        EXIT=0
+$ cd build/tests && ./SafeStartTest anUnreadableMarkerStillMakesTheSessionSafe \
+      anUnopenableMarkerStillMakesTheSessionSafe > logs/test-1-green-focused.log 2>&1
+  EXIT=0   ("Totals: 4 passed, 0 failed, 0 skipped")
+$ git diff 34b5e30a24 -- src/core/SafeStart.cpp > logs/fix.patch                EXIT=0
+$ git apply -R logs/fix.patch                                                   EXIT=0
+$ cmake --build build --target SafeStartTest zene -j4 > logs/build-2-red.log 2>&1 EXIT=0
+$ ctest -R SafeStartTest --output-on-failure > logs/test-2-red.log 2>&1         EXIT=8
+$ cd build/tests && ./SafeStartTest anUnreadableMarkerStillMakesTheSessionSafe \
+      anUnopenableMarkerStillMakesTheSessionSafe > logs/test-3-red-focused.log 2>&1
+  EXIT=2
+FAIL!  : …anUnreadableMarkerStillMakesTheSessionSafe() 'lastSession().present' returned
+         FALSE. Loc: [../../tests/src/core/SafeStartTest.cpp(1101)]
+FAIL!  : …anUnopenableMarkerStillMakesTheSessionSafe() 'lastSession().present' returned
+         FALSE. Loc: [../../tests/src/core/SafeStartTest.cpp(1137)]
+$ git apply logs/fix.patch                                                      EXIT=0
+$ cmake --build build --target SafeStartTest zene -j4 > logs/build-3-green.log 2>&1 EXIT=0
+$ ctest -R SafeStart --output-on-failure > logs/test-4-green.log 2>&1           EXIT=0
+$ cd build/tests && ./SafeStartTest anUnreadableMarkerStillMakesTheSessionSafe \
+      anUnopenableMarkerStillMakesTheSessionSafe > logs/test-5-green-focused.log 2>&1
+  EXIT=0
+```
+
+The Windows branch is **not compiled here**: this environment has no MSVC and no
+MinGW (`command -v cl.exe`, `command -v x86_64-w64-mingw32-g++` both empty), so the
+Windows fixture is reasoned from the documented Qt and Win32 contracts, not proved
+by execution. The Linux (`Q_OS_WIN`-absent) branch is the one this round's exit codes
+come from, and the portable directory case (`anUnopenableMarkerStillMakesTheSessionSafe`)
+needs no permissions on either platform.
+
+The untracked `Testing/` directory the reviewer saw is not in the worktree now
+(`ls Testing` -> "No such file or directory") and `git status --short` prints nothing
+after this commit; every ctest run here is made from `build/tests`, so its artifacts
+land under `build/`, not the source root.
 
 ## Test matrix
 
@@ -104,9 +169,14 @@ file, a `QTemporaryDir`, and file permissions. Both tests fail on the pre-fix co
 | acknowledgement sibling (`consumeAcknowledged`) | `acknowledgementThatCannotBeRemovedDoesNotMaskLaterCrashes`, `acknowledgeMakesTheNextLaunchNormal`, `normalSessionCannotAcknowledgeAFutureCrash` | PASS |
 | control reply that carries `present` | `safeStartAcknowledgeNeedsTheOffer` (ControlSuccessPathsTest) | PASS |
 | audio thread | not reachable: `readMarker()` is only called from `install()`/`beginSession()`, and both are called from `src/core/main.cpp:1400-1401` and `:1675-1676` (startup, main thread). No allocation, lock, wait or log is added anywhere on a render path. | n/a |
-| platform build | `QFile::setPermissions` and directory-in-place behave the same on the POSIX and Windows Qt backends; the directory case is portable by construction, and the permission case is a POSIX-only assertion — stated here rather than skipped. | ok |
+| platform build | the unreadable state is produced by `UnreadableMarker`, which is POSIX permissions on POSIX and a deny-share `CreateFileW` handle on Windows (Qt documents that `QFile::setPermissions` only sets the read-only flag there — https://doc.qt.io/qt-6/qfile.html, Qt 6.12), plus the portable directory-in-place case; nothing is skipped and no assertion is dropped. Proved on Linux in this run; the Windows branch is reasoned from the Win32/Qt contracts and is **unverified here** (no Windows toolchain in this environment). | ok on Linux, Windows reasoned |
 
-## Commands (log folder `/home/kruzzzzy/.config/kads/zene/state/runs/5297.r1/logs`)
+## Commands — round 1, superseded (`.../5297.r1/logs`)
+
+These are the round-1 runs, made with the permission-only fixture. The fixture has
+since been replaced; the red/green runs for the CURRENT test file are the ones in
+"Round 2" above (`.../5297.r2/logs`). The product change these runs exercised is
+byte-identical to the one committed.
 
 RED, before the product change (tests only):
 
@@ -153,11 +223,12 @@ $ cd build/tests && ctest -R SafeStart --output-on-failure > logs/test-8-green.l
   EXIT=0
 ```
 
-Gates:
+Gates (this round, `.../5297.r2/logs/gate-1.log`):
 
 ```
 $ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1
   EXIT=0
+  feature-check kads-5297 (base 34b5e30a2, 4 changed files)
   PASS  fork-sources / all-sources-reproduce / no-upstream-regression / check-namespace
   PASS  no-tautology / doc-figures
   PASS  complexity            no new item in your files
@@ -176,17 +247,34 @@ is untouched.
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it
-  (exit codes).** Reverted (`git apply -R`, EXIT=0) and rebuilt (EXIT=0):
-  `ctest -R SafeStartTest` EXIT=8, `Totals: 21 passed, 2 failed`, both failures the
-  new tests (`logs/test-6-red.log`, and the pre-fix `logs/test-1.log`). Re-applied
-  (`git apply`, EXIT=0), rebuilt (EXIT=0): `ctest -R SafeStart` EXIT=0, 2/2 passed
-  (`logs/test-8-green.log`).
+  (exit codes).** This round, with the current platform fixture
+  (`.../5297.r2/logs`): reverted (`git diff 34b5e30a24 -- src/core/SafeStart.cpp >
+  fix.patch`, EXIT=0; `git apply -R fix.patch`, EXIT=0) and rebuilt (EXIT=0) —
+  `ctest -R SafeStartTest` EXIT=8 (`test-2-red.log`) and the focused binary
+  `./SafeStartTest anUnreadable… anUnopenable…` EXIT=2 with
+  `'lastSession().present' returned FALSE` at SafeStartTest.cpp:1101 and :1137
+  (`test-3-red-focused.log`). Re-applied (`git apply fix.patch`, EXIT=0), rebuilt
+  (EXIT=0): `ctest -R SafeStart` EXIT=0, 2/2 passed (`test-4-green.log`) and the
+  focused run EXIT=0 (`test-5-green-focused.log`).
 - **The test is deterministic: no wall-clock timing, sleeps or races.** No sleeps,
   no timers, no threads. Inputs are a `QTemporaryDir`, a planted marker file
-  (`plantCrashedMarker`), file permissions, and a directory created with
+  (`plantCrashedMarker`), the platform fixture (`UnreadableMarker`: permissions on
+  POSIX, a deny-share handle on Windows), and a directory created with
   `QDir().mkpath`. Timestamps come from the planted text (`time_unix=1700000003`),
-  never from the clock; the precondition (`!opensForReading`) is asserted rather
-  than assumed, and the pid field is never compared.
+  never from the clock; the precondition (`isUnreadable()`/`!opensForReading`) is
+  asserted rather than assumed, and the pid field is never compared.
+- **Both supported platforms get a real unreadable fixture, with no skip and no
+  weakened assertion.** `QFile::setPermissions` cannot make a file unreadable on
+  Windows — Qt documents that it only sets the read-only flag there
+  (https://doc.qt.io/qt-6/qfile.html) — so the Windows branch holds the marker open
+  with `dwShareMode = 0` and the read fails with ERROR_SHARING_VIOLATION; the fixture
+  is scoped so the unlink in the clean-exit half still works. Proved on Linux in this
+  round (`logs/test-2-red.log` EXIT=8, `logs/test-4-green.log` EXIT=0); the Windows
+  branch is reasoned, not compiled — no MSVC or MinGW exists in this environment.
+- **The worktree is clean and the reviewer's `Testing/` artifact is gone.** `ls
+  Testing` -> "No such file or directory"; `git status --short` prints nothing after
+  the commit; ctest is only ever run from `build/tests`, whose artifacts land under
+  `build/`.
 - **The fix is at the cause and complete: every caller and sibling checked.**
   `readMarker` has exactly two callers, `install()` (`SafeStart.cpp:346`) and
   `beginSession()` (`:395`); both now see the honest record and are described above.
