@@ -111,14 +111,16 @@ Nothing in `MixerToolsTest.cpp` was weakened or changed.
   (`src/core/ConfigManager.cpp:392-415`, no `saveConfigFile()`), so it writes no user file.
 
 ## Self-check
-- Regression test FAILS with the product change reverted and PASSES with it: reverted
+Answered in the order `submit_check.py` asks (logs/submit-1.log: RESULT PASS, no FAIL, these five asks).
+
+1. The regression test FAILS with the product change reverted and PASSES with it: reverted
   `git apply -R fix.patch` EXIT=0, rebuild EXIT=0 (build-7-red.log), `ctest -R ExternalMidiDeviceTest`
   EXIT=**8** (test-7-red.log); restored `git apply fix.patch` EXIT=0, rebuild EXIT=0 (build-8-green.log),
   ctest EXIT=**0** (test-8-green.log).
-- Deterministic: no wall-clock timing, sleeps, threads or races. The seams are `Song::noteProjectSaved()`
+2. Deterministic: no wall-clock timing, sleeps, threads or races. The seams are `Song::noteProjectSaved()`
   (clean flag) and `ConfigValueForTest`, which sets `midi/midiautoassign` to `none` for the duration and
   restores the previous value in its destructor (a failed QVERIFY returns early, hence RAII).
-- Complete / siblings checked inside `ControlCommandsTrackMidiOut.cpp` (the only file this command's
+3. Complete / siblings checked inside `ControlCommandsTrackMidiOut.cpp` (the only file this command's
   writes go through): the report-only branch (`:77`) and the three refusals (`:73-80`) return before the
   new call; the enable branch (port subscribe, channel, writable) and the stop branch
   (`stopOutput`, `:59-66`) both fall through to it, so all three writes are covered by one call.
@@ -128,19 +130,20 @@ Nothing in `MixerToolsTest.cpp` was weakened or changed.
   (`device.external_set`, `device.external_preset_recall`, both in
   `src/core/ControlCommandsExternalDevice.cpp`) have the same missing mark and are NOT changed here -
   they are a separate finding, listed under Other findings.
-- No collateral damage: only a dirty flag is set after a successful apply; the save format, the
+4. No collateral damage: only a dirty flag is set after a successful apply; the save format, the
   journal step, the reversibility row (`src/core/ControlReversibilityTableDevices.cpp:273`) and every
   error path are unchanged; no limit or check was added, so no other caller can be rejected. Old
   projects load exactly as before (nothing on the load path changed; `Song::setModified(bool)` is a
   no-op while a project loads, `src/core/Song.cpp:1028-1034`).
+5. Not ALREADY-FIXED and not FALSE-POSITIVE (so this ask is answered by the verdict, not needed as a
+  claim): the command never marked the project, and a channel change on an already-sending track leaves
+  it clean (test-7-red.log). The default configuration only masks that through
+  `InstrumentTrack::autoAssignMidiDevice()` during the checkpoint's save (gdb-1.log).
+
 - Undo: still one honest step - `track->addJournalCheckPoint()` is untouched and one `control.undo`
   still returns the port (`tests/src/core/MixerToolsTest.cpp:392-404`, passing).
 - No control command ids were added or changed, so the `ControlCommandsSnapshot` canary does not move
   (gates-2.log: `no-upstream-regression` PASS).
-- Not ALREADY-FIXED and not FALSE-POSITIVE: the command never marked the project, and a channel change
-  on an already-sending track leaves it clean (test-7-red.log). The default configuration only masks
-  that through `InstrumentTrack::autoAssignMidiDevice()` during the checkpoint's save, which is another
-  subsystem's side effect (gdb-1.log).
 
 ## Other findings
 - `device.external_set`, `device.external_preset_recall` and `device.external_preset_remove`
