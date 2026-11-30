@@ -140,6 +140,13 @@ ratchet (feature_check: "no new item in your files").
   (`ControlCommandsImportTracks.cpp:28-29`); teaching the need side to read the element form would be new capability,
   not this bug.
 
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+  new-p21-96 > logs/submit-1.log 2>&1` -> EXIT=0, `RESULT: PASS - submit` (commits on the branch, working tree clean,
+  report, tests added, gates: all PASS). The proof manifest is `logs/proof.json`, naming commit 1ecd51c06.
+- **The ALREADY-FIXED / FALSE-POSITIVE item does not apply:** the verdict is FIXED. The evidence for the REAL decision
+  is in the Decision section (file:line), with the mutation run (`logs/test-2-mutationA.log`) and the pre-fix probe
+  (`logs/test-5-probe.log`) behind it.
+
 ## Other findings
 
 - `ArrangingCatchUpTest` fails in this sandbox, unrelated to this change:
