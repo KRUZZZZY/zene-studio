@@ -143,6 +143,9 @@ RESULT: PASS
 EXIT=0
 ```
 
+Re-run on the committed tree (this report included, so "3 changed files"): `gate-3-feature-check-postcommit.log`,
+same eight PASS rows, `RESULT: PASS`, `EXIT=0`.
+
 ## GUI proof
 
 `logs/ui/tempo-map-panel-new-p16-244.png` — 703 x 360, 26205 bytes, sha256
