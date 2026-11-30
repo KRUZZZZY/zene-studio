@@ -35,6 +35,24 @@ The check has two halves, both deterministic (fixed inputs, no timing, no thread
      behind #ifndef LMMS_WORKER_WAKE_WAIT_ON_ADDRESS, which Apple and Linux both define, so no
      Apple build compiles it; the Apple path is __ulock_wait/__ulock_wake (macOS 10.12).
 
+Cluster ci-f98dfbb1ff83e8f1 (2026-11-30). The hosted macos-x86_64 job at 77485f5b49e5 stopped on
+the fork's WinMM output regression, which had reached for std::jthread:
+
+    tests/src/core/MidiWinMMShortMessageTest.cpp:448:8: error: no type named 'jthread' in
+    namespace 'std'; did you mean 'thread'?
+
+That is the second gating mechanism, and it is not about the deployment target: libc++ hides
+<thread>'s std::jthread and the whole <stop_token> family (std::stop_token, std::stop_source,
+std::stop_callback) behind -fexperimental-library until LLVM 20, and Apple's Xcode 16.4
+toolchain is below that, so a translation unit sees neither at any -std= level unless the flag
+is passed. This project passes no such flag, and adding one would make the shipped binary's
+thread support depend on an experimental library ABI. The shadow cannot model this half: the
+declarations live inside the real <thread> and the gate is a library-wide macro, not a header
+availability attribute. So the SOURCE SCAN refuses std::jthread / std::stop_token /
+std::stop_source / std::stop_callback and #include <stop_token> in every first-party source,
+with no exception. The same class bit the product side once:
+plugins/FreeBoy/FreeBoy.cpp reaped retired voice pools on a std::jthread.
+
 Usage: macos-sync-availability-check.py --root <tree> --build-dir <build>
 """
 
@@ -85,6 +103,9 @@ ATOMIC_DECLARATION = re.compile(
 ATOMIC_RECEIVER_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\.|->)\s*(?:wait|notify_one|notify_all)\s*\(")
 GATED_TYPE = re.compile(r"\bstd::(barrier|latch|binary_semaphore|counting_semaphore)\b")
 GATED_INCLUDE = re.compile(r"^\s*#\s*include\s*<(barrier|latch|semaphore)>")
+#: libc++ hides these behind -fexperimental-library until LLVM 20 (see the module docstring).
+EXPERIMENTAL_TYPE = re.compile(r"\bstd::(jthread|stop_token|stop_source|stop_callback)\b")
+EXPERIMENTAL_INCLUDE = re.compile(r"^\s*#\s*include\s*<(stop_token)>")
 
 
 def strip_comments(text):
@@ -170,6 +191,15 @@ def first_party_sources(root):
 
 def scan_line(relative, number, line, declarations):
 	"""One hit tuple for a line that uses a gated primitive, or None."""
+	experimental_include = EXPERIMENTAL_INCLUDE.match(line)
+	if experimental_include:
+		return (relative, number,
+			"#include <%s> is experimental in libc++ before LLVM 20" % experimental_include.group(1),
+			line.strip())
+	experimental = EXPERIMENTAL_TYPE.search(line)
+	if experimental:
+		return (relative, number,
+			"std::%s is experimental in libc++ before LLVM 20" % experimental.group(1), line.strip())
 	include = GATED_INCLUDE.match(line)
 	if include:
 		return (relative, number, "#include <%s> is macOS 11 only" % include.group(1), line.strip())
@@ -324,7 +354,9 @@ def main():
 			print("FAIL: ... and %d more" % (len(hits) - 20))
 	else:
 		print("PASS: no first-party source uses a macOS-11-only header, type or atomic wait/notify "
-			"(except the audited %s fallback)" % ", ".join(sorted(ATOMIC_SCAN_EXCEPTIONS)))
+			"(except the audited %s fallback), and none uses libc++'s experimental jthread or "
+			"<stop_token> family"
+			% ", ".join(sorted(ATOMIC_SCAN_EXCEPTIONS)))
 
 	if failures or hits:
 		return 1
