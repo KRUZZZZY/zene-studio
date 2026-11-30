@@ -270,7 +270,12 @@ void registerProjectNew(ControlRegistry& registry)
 			ControlResult error;
 			templ = requireAbsolute(args, QStringLiteral("template"), &error);
 			if (templ.isEmpty()) { return error; }
-			if (!QFileInfo::exists(templ))
+			// isFile(), not exists(): a directory exists and is not a template.
+			// createNewProjectFromTemplate() loads it, the load is refused, and
+			// the session's own file name is cleared anyway - so the command
+			// answered success for a session it never replaced (cluster
+			// new-p22-53).
+			if (!QFileInfo(templ).isFile())
 			{
 				return ControlResult::failure(ControlErrorKind::NotFound,
 					QStringLiteral("there is no template at '%1'").arg(templ));
