@@ -111,10 +111,11 @@ After the last comment/cast tidy-up, rebuilt and rerun:
   (`test-5.log`)
 
 Wider family (same command family, `ctest -R Session`, 39 entries) → **EXIT 8**
-(`test-family.log`): `18% tests passed, 32 tests failed out of 39`. The failures are
-environmental, not this change: 28 are `Not Run` because this build tree has only
-`SessionSchedulerRenderTest` built (`Unable to find executable:
-…/build/tests/SessionPlaybackTest` and so on), and `ControlSessionTransitions` fails its
+(`test-family.log`): `18% tests passed, 32 tests failed out of 39` — 7 passed, including
+`SessionSchedulerRenderTest`. The failures are environmental, not this change: 31 are
+`Not Run` because this build tree has only `SessionSchedulerRenderTest` built
+(`Unable to find executable: …/build/tests/SessionPlaybackTest` and so on), and
+`ControlSessionTransitions` (the 32nd) fails its
 "launched MIDI cell sounds" / "landed clip sounds in the arrangement" checks with `None LUFS`
 — it needs the tripleoscillator plugin, which this build does not provide. Neither touches the
 file I changed.
@@ -175,7 +176,7 @@ Gates (`feature_check.py`, saved table and unpiped exit code in `gates-1.log`):
 
 ## Other findings
 
-- `ctest -R Session` in this build tree: 28 `Session*`/`ControlSession*` entries are `Not Run`
+- `ctest -R Session` in this build tree: 31 `Session*`/`ControlSession*` entries are `Not Run`
   (binaries not built here) and `ControlSessionTransitions` fails twice for want of the
   tripleoscillator plugin (`None LUFS`). Pre-existing environment gaps; my change cannot reach
   them (different targets, test-only edit).
