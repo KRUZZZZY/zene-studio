@@ -197,6 +197,11 @@ void registerStateLoad(ControlRegistry& registry)
 		// step before it one further from the keyboard.
 		ControlResult restored = controlRestoreDeviceState(handle, bytes);
 		if (!restored.ok) { return restored; }
+		// The restored settings ARE project content (the device's XML is written into
+		// the project file), so a successful load dirties the project the way the
+		// instrument's file load below does. Without this, project.get_state kept
+		// reporting modified:false after the content had changed (new-p23-16).
+		Engine::getSong()->setModified();
 		control::addUndoStep(
 			[targetId, pluginId, previous]() {
 				controlRestoreCapturedState(targetId, pluginId, previous);

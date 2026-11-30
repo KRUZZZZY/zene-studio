@@ -28,6 +28,8 @@
 #include <QtTest>
 
 #include <QDir>
+#include <QDomDocument>
+#include <QDomElement>
 #include <QFile>
 #include <QJsonArray>
 #include <QStringList>
@@ -37,6 +39,7 @@
 #include "AudioEngine.h"
 #include "ConfigManager.h"
 #include "ControlDeviceMoves.h"
+#include "ControlDeviceSupport.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
@@ -45,6 +48,7 @@
 #include "ControllerConnection.h"
 #include "Effect.h"
 #include "EffectChain.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "LfoController.h"
@@ -52,6 +56,7 @@
 #include "MidiController.h"
 #include "Mixer.h"
 #include "Note.h"
+#include "Plugin.h"
 #include "ProjectJournal.h"
 #include "Rack.h"
 #include "ReversibilityTestSupport.h"
@@ -87,6 +92,93 @@ private:
 };
 
 bool undone() { return run(QStringLiteral("control.undo")).result.value(QStringLiteral("undone")).toBool(); }
+
+/*! A real device whose state plugin.state_save writes and plugin.state_load restores.
+ *
+ *  Built here rather than LOADED from the catalogue: the built-in device modules are
+ *  found through LMMS_PLUGIN_DIR, so this binary exposes no loadable device
+ *  (ReversibilityUndoDeviceTest records the same), and a case that skips proves
+ *  nothing. An effect appended to a mixer channel's chain needs only the chain and
+ *  an `fx-<n>` id - exactly what the state commands address.
+ */
+class StateLoadDirtyControls final : public EffectControls
+{
+public:
+	explicit StateLoadDirtyControls(Effect* effect) :
+		EffectControls(effect),
+		m_gain(0.25f, 0.0f, 1.0f, 0.01f, this, QStringLiteral("Gain")) {}
+
+	QString nodeName() const override { return QStringLiteral("StateLoadDirtyControls"); }
+	int controlCount() override { return 1; }
+	gui::EffectControlDialog* createView() override { return nullptr; }
+
+	FloatModel& gain() { return m_gain; }
+
+protected:
+	void saveSettings(QDomDocument& doc, QDomElement& element) override { m_gain.saveSettings(doc, element, QStringLiteral("gain")); }
+	void loadSettings(const QDomElement& element) override { m_gain.loadSettings(element, QStringLiteral("gain")); }
+
+private:
+	FloatModel m_gain;
+};
+
+class StateLoadDirtyEffect final : public Effect
+{
+public:
+	explicit StateLoadDirtyEffect(EffectChain* parent) : Effect(&s_descriptor, parent, nullptr) {}
+
+	EffectControls* controls() override { return &m_controls; }
+	FloatModel& gain() { return m_controls.gain(); }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+	StateLoadDirtyControls m_controls{this};
+};
+
+const Plugin::Descriptor StateLoadDirtyEffect::s_descriptor
+{
+	"stateloaddirtyeffect", "UndoHonestyStateTest state-load effect",
+	"A pass-through effect with one gain parameter, so a state file has content to restore",
+	"Zene Studio", 0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr
+};
+
+/*! Appends the effect above to the chain of the mixer channel after master (the fixture
+ *  guarantees one) and sets its gain to @a gain. @a args receives the `target` and
+ *  `plugin` arguments plugin.state_save/plugin.state_load address it by; nullptr when
+ *  the mixer has no such channel, so the caller fails honestly instead of asserting
+ *  against nothing.
+ */
+StateLoadDirtyEffect* addStateLoadDevice(float gain, QJsonObject* args)
+{
+	Mixer* const mixer = Engine::mixer();
+	if (mixer == nullptr || mixer->numChannels() <= 1) { return nullptr; }
+	ControlTarget target;
+	ControlResult error;
+	const QString channel = control::channelIdOf(mixer->mixerChannel(1));
+	if (!resolveControlTarget(channel, &target, &error)) { return nullptr; }
+	auto* effect = new StateLoadDirtyEffect(target.chain);
+	target.chain->appendEffect(effect);
+	effect->gain().setValue(gain);
+	*args = QJsonObject{{QStringLiteral("target"), channel}, {QStringLiteral("plugin"), control::effectIdOf(effect)}};
+	return effect;
+}
+
+//! The command arguments above plus the state file they act on.
+QJsonObject withPath(QJsonObject args, const QString& path)
+{
+	args.insert(QStringLiteral("path"), path);
+	return args;
+}
+
+//! Marks the project clean - the state a save leaves it in - and reports whether it took.
+bool markProjectClean(Song* song)
+{
+	song->noteProjectSaved(song->projectFileName());
+	return !song->isModified();
+}
 } // namespace
 
 class UndoHonestyStateTest : public QObject
@@ -571,6 +663,58 @@ private slots:
 		QCOMPARE(missing.errorKind, ControlErrorKind::InvalidArgs);
 
 		QCOMPARE(depth(), before);
+	}
+
+	//! Luna new-p23-16: plugin.state_load restored a device's settings and never marked the
+	//! project modified, so project.get_state could still report `modified: false` over a
+	//! project whose content the load had changed (the nested settings are written into the
+	//! project file). The sibling file load in the same handler file marks it
+	//! (src/core/ControlCommandsPluginState.cpp:280-282, plugin.open_file); the state load
+	//! must as well, and only AFTER a successful restore.
+	void theStateLoadMarksTheProjectModified()
+	{
+		QJsonObject args;
+		StateLoadDirtyEffect* const effect = addStateLoadDevice(0.25f, &args);
+		QVERIFY2(effect != nullptr, "the mixer carries no channel to put the test device on");
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("state.xml"));
+		const ControlResult saved = run(QStringLiteral("plugin.state_save"), withPath(args, path));
+		QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+
+		effect->gain().setValue(0.75f);
+		Song* const song = Engine::getSong();
+		QVERIFY2(markProjectClean(song), "could not mark the project clean");
+
+		const ControlResult loaded = run(QStringLiteral("plugin.state_load"), withPath(args, path));
+		QVERIFY2(loaded.ok, qPrintable(loaded.errorMessage));
+		QCOMPARE(effect->gain().value(), 0.25f);
+		QVERIFY2(song->isModified(), "plugin.state_load restored the device state but left the "
+			"project marked clean, so a close or project.get_state would not report the change");
+	}
+
+	//! The other half of new-p23-16: a REFUSED load changes nothing, so it must not dirty the
+	//! project either. A document written for another device is refused after the read and
+	//! before the restore, which is where a careless `setModified()` would sit.
+	void aRefusedStateLoadLeavesTheProjectClean()
+	{
+		QJsonObject args;
+		StateLoadDirtyEffect* const effect = addStateLoadDevice(0.25f, &args);
+		QVERIFY2(effect != nullptr, "the mixer carries no channel to put the test device on");
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("foreign.xml"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		file.write("<zenepluginstate version=\"1\" plugin=\"anotherdevice\"/>\n");
+		file.close();
+
+		Song* const song = Engine::getSong();
+		QVERIFY2(markProjectClean(song), "could not mark the project clean");
+		const ControlResult refused = run(QStringLiteral("plugin.state_load"), withPath(args, path));
+		QVERIFY2(!refused.ok, "a state document written for another device was accepted");
+		QVERIFY2(!song->isModified(), "a refused state load dirtied the project");
+		QCOMPARE(effect->gain().value(), 0.25f);
 	}
 };
 
