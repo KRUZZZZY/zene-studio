@@ -107,7 +107,7 @@ All ctest commands were run from `build/tests`. Logs are in
 | GREEN again, whole family | `ctest -R '^(ControlVcaLockedEditsTest\|ControlVcaCommandsTest\|ControlVcaEditGroupsTest\|ControlVcaNestTest\|ControlResultSchemaTest\|LinkedClipEditsTest\|ControlVerbInverseTest\|VcaRefreshAtomicityTest)$' --output-on-failure` | 0 | `test-6-restored.log`: 8/8 passed |
 | Command surface unchanged | `ctest -R '^ControlCommandsSnapshot$' --output-on-failure` | 0 | `test-7-snapshot.log`: 1/1 passed |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-25` | 0 | `gates-1.log`: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures all PASS; complexity and file-length "no new item in your files"; RESULT: PASS |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-25 new-p20-25` | see the `submit_check-*.log` in the log folder | recorded in the follow-up note below |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p20-25 new-p20-25` | 0 | `submit_check-1.log`: every CHECK row PASS (commits, clean tree, this report, tests changed, gates) and `RESULT: PASS - submit`; its six ASK items are answered in `## Self-check` |
 
 ## Files committed
 
@@ -156,6 +156,10 @@ Commit: `fix(vca): split and fade replies name every edited clip (cluster new-p2
   a control command handler that runs on the control thread via `ControlRegistry::invoke`. The
   added lines build one `QString` id per entry on that thread; nothing was added to the audio
   thread.
+* **Verdict scope.** The verdict is FIXED, so the ALREADY-FIXED/FALSE-POSITIVE code-citation item does not
+  apply; the evidence that the defect was real before the change is the product code at the pre-fix
+  lines quoted under "Evidence that it was real" (captured from this branch before editing) and the
+  RED run above.
 * **Gates and registration.** `feature_check.py` exits 0 with every row PASS (`gates-1.log`). No
   file was added, so `tests/fork-sources.txt` needs no change; the changed product file is
   already registered there (`tests/fork-sources.txt:1987`) and the test file is already in
