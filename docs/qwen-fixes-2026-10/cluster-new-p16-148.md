@@ -210,9 +210,13 @@ with this change's reason (`:6272`, the regression slot) and a second line for t
 - **Untracked `Testing/` files:** `git status --short --untracked-files=all` in the worktree lists only
   the file this round edits; there is no `Testing/` at the worktree root (`ls` of the root shows none).
   The ctest artifact directory is `build/tests/Testing`, which `.gitignore:1` (`/build*/`) excludes.
-- **Log permissions:** the round-1 proof manifest was written mode `600`; the round-1 and round-2 log
-  folders are made world-readable at the end of this round (`chmod -R a+rX`), so a reviewer running as
-  another user can read every log and PNG.
+- **Log permissions:** `state/runs` is mounted **read-only** here (`mount`:
+  `/dev/nvme0n1p2 on /home/kruzzzzy/.config/kads/zene/state/runs type btrfs (ro,...)`), with only this
+  round's `new-p16-148.r2` bind-mounted read-write; `chmod -R a+rX` on the round-1 folder therefore
+  fails with `chmod: ... Read-only file system` for every file, and the round-1 manifest stays mode
+  `600`. This round's folder is world-readable: `chmod -R a+rX .../new-p16-148.r2/logs` EXIT=0, and its
+  `proof.json` and PNGs are `-rw-r--r--` (verified with `stat`). The evidence a reviewer needs is in
+  this round's folder for that reason.
 
 ## Self-check
 
