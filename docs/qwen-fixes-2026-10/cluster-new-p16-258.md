@@ -45,11 +45,12 @@ regression test encodes MP4.
 - `src/core/VideoDecoder.cpp:142-146`: `displaySize()` now calls `displayWidth()`; its height arm
   (`std::max(1, shown->height)`) is untouched.
 
-Nothing else in the tree computes a display size from a sample aspect ratio: `av_guess_sample_aspect_ratio` and
-`sample_aspect_ratio` appear only in `src/core/VideoDecoder.cpp`, so there is no sibling to keep consistent. The value
-flows into `QSize`, `sws_getCachedContext()` and `QImage` (all `int`), and the clamp keeps it inside both `int` and a
-sizeable image. `displaySize()` is called only from `Impl::scaled()`; `frameAt()` - and through it `VideoFramePump`'s
-worker and `video.render_frames` - is the only consumer.
+Nothing else in the tree computes a display size from a sample aspect ratio: in the product sources
+`av_guess_sample_aspect_ratio` and `sample_aspect_ratio` appear only in `src/core/VideoDecoder.cpp` (the new test file
+sets the ratio on the clips it encodes, which is not a second computation), so there is no sibling to keep consistent.
+The value flows into `QSize`, `sws_getCachedContext()` and `QImage` (all `int`), and the clamp keeps it inside both
+`int` and a sizeable image. `displaySize()` is called only from `Impl::scaled()`; `frameAt()` - and through it
+`VideoFramePump`'s worker and `video.render_frames` - is the only consumer.
 
 Realtime: `displayWidth()` runs inside `frameAt()`, which is called on `VideoFramePump`'s worker and in the
 `video.render_frames` handler - never on the audio thread. The change adds no allocation, lock, wait, I/O or signal;
