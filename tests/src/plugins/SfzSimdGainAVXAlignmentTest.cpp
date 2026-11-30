@@ -105,7 +105,11 @@ bool checkUnalignedGainOnTheScalarPath()
 
 	// Shorter than one AVX block: the guard's scalar prologue covers every sample.
 	const bool matched = matchesGainTimesInput(gainStorage.data() + 1, input.data(), output.data(), 5);
-	return matched && output[5] == 0.0f;
+	const float firstWritten = output[0];
+
+	// A zero-length range writes nothing, whatever the pointer alignment.
+	gainAVX(gainStorage.data() + 1, input.data(), output.data(), 0);
+	return matched && output[0] == firstWritten && output[5] == 0.0f;
 }
 
 bool checkUnalignedGainWithMatchingInputOffset()
