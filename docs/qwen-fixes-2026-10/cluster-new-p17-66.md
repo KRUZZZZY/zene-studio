@@ -48,7 +48,7 @@ receive path, where it is expressed by the `is_stream` argument of `non_blocking
 (`socket_ops.ipp:1014-1022`, `non_blocking_recv1` at `:1055-1059`). Nothing in Zene or in Ableton
 Link calls the recvmsg route: Link's only socket is UDP with `async_receive_from`
 (`link/include/ableton/platforms/asio/Socket.hpp:57-66`), and `seq_packet` / `receive_with_flags`
-appear in the tree only inside asio's own headers.
+appear in the tree only inside asio's own headers (plus the `MANIFEST.tsv` path list).
 
 Two smaller corrections to the finding: the file is `.hpp`, not `.h`, and the code it points at is
 still at line 82 in this tree (no line drift). The cited line is the `internal_non_blocking` test,
@@ -140,8 +140,9 @@ procedure's step 4b applies to fixes. `git status` after the final commit is cle
    above show the compiled-in status and backend selection of the io_uring recvmsg op, and
    `evidence-1.log` shows every code path that could reach it.
 2. **Deterministic.** No test was added, and nothing in this report depends on timing, sleeps or
-   threads. The probes are one-shot compilations of a 4-line program plus the macro values it
-   prints; their exit codes are 0/3, 0/0 and 0/0/0 as recorded.
+   threads. The probes are one-shot compilations of a short program (printed in full in
+   `probe-1.log` and `probe-3.log`) plus the values it prints; their exit codes are 0/3, 0/0 and
+   0/0/0 as recorded.
 3. **Cause and completeness.** The finding names one file; I checked both of its branches
    (internal-nonblocking at `:82-91`, after-completion at `:92-98`), the only caller
    (`io_uring_socket_service_base::async_receive_with_flags`, `:510-541`), the only public entry
@@ -159,11 +160,14 @@ procedure's step 4b applies to fixes. `git status` after the final commit is cle
    three backends and by EOF living in `non_blocking_recv`/`non_blocking_recv1`'s `is_stream`
    argument (`socket_ops.ipp:1014-1022`, `:1055-1059`).
 
-`submit_check.py` on the committed tree (`submit-check-1.log`, EXIT=0): PASS on commits on the
-branch, clean working tree, the report and its verdict, the claim-only closure, and the gates; the
-five ASK items are the five numbered answers above. `feature_check.py` on the same tree
-(`feature-check-2.log`, EXIT=0): fork-sources, all-sources-reproduce, no-upstream-regression,
-check-namespace, no-tautology, doc-figures, complexity and file-length all PASS.
+`submit_check.py` on the committed tree at the verdict commit `b841dbb` (`submit-check-1.log`,
+EXIT=0): PASS on commits on the branch, clean working tree, the report and its verdict, the
+claim-only closure, and the gates; the five ASK items are the five numbered answers above.
+`feature_check.py` on the same tree (`feature-check-2.log`, EXIT=0): fork-sources,
+all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures,
+complexity and file-length all PASS. Both were re-run once more after the final report commit:
+`feature-check-3.log` EXIT=0 (same 8 rows) and `submit-check-2.log` EXIT=0 (`RESULT: PASS -
+submit`).
 
 Proof manifest: `logs/proof.json` in the log folder names the branch commit that holds this report
 and carries the code-reference artifacts listed in "Evidence"; the probe logs are attached as `log`
