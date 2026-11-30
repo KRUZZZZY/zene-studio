@@ -737,6 +737,11 @@ set(LMMS_TESTS
 	# cluster new-p10-380-port-port: a short sid_fillbuffer fill must leave the un-written tail silent.
 	src/plugins/SidInstrument.cpp
 	src/core/ProjectOpenIntegrityTest.cpp
+	# cluster new-p17-21: what project.open's `error_count` counts - the load
+	# errors that OCCURRED, not the distinct messages they were grouped into.
+	# Its own file because ProjectOpenIntegrityTest is at the file-length
+	# ratchet's 500-line limit.
+	src/core/ProjectOpenLoadErrorsTest.cpp
 	src/core/ProjectRecoveryTest.cpp
 	src/core/ProjectVersionTest.cpp
 	src/core/RackMacrosTest.cpp
