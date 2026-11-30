@@ -204,6 +204,23 @@ under 500 code lines.
 5. **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED: the RED runs
    above fail on the unfixed tree and pass on the fixed one.
 
+6. **Sibling commands in the command file I changed.** `src/core/ControlCommandsBrowserMedia.cpp`
+   registers the whole `browser.*` media group, so the completion check lists its siblings.
+   The fix is inside `drawWaveform()`, called only by `browser.thumbnail`; each sibling was
+   read and is unaffected: `browser.thumbnail` is the fixed one; `browser.peaks` and
+   `browser.peaks_start` answer the cache, whose span contract is untouched in round 2;
+   `browser.preview`, `browser.preview_stop` and `browser.preview_output` decode and play
+   audio and never read peaks; `browser.load` puts a file on a track in one undo step and is
+   unchanged; `browser.browse`, `browser.query`, `browser.similar`, `browser.roots`,
+   `browser.sources`, `browser.remember_source`, `browser.history`, `browser.history_go`,
+   `browser.index_query`, `browser.index_status`, `browser.reindex`, `browser.tags`,
+   `browser.categories`, `browser.category.set`, `browser.category.clear`,
+   `browser.collections`, `browser.collection_save`, `browser.collection_run`,
+   `browser.collection_remove` and `browser.save_clip` read or write metadata, the index,
+   history, collections and clips, and touch no drawing code. `LibraryBrowserTest` and
+   `ControlBrowserCommandsTest` exercise the group and pass (`test-19-green-final.log`,
+   `test-21-family-final.log`).
+
 The reviewer's four points:
 
 * *Trailing empty buckets compressed the preview and thumbnails.* Fixed in both paths,
