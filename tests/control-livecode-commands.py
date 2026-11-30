@@ -49,6 +49,7 @@ The checks, in order:
                                   control.undo after a replacement restores the
                                   PREVIOUS definition byte for byte - source,
                                   hook and budget - not merely the id.
+ 10. livecode.schedule (path)     an over-cap FILE is refused at its own size.
 
 Started through the shared harness (tests/control_socket_harness.py), so this
 file adds no second launch path. Usage: QT_QPA_PLATFORM=offscreen python3
@@ -56,6 +57,7 @@ control-livecode-commands.py <zene> <create-pattern.lua>
 Exit code 0 only when every assertion held.
 """
 
+import os
 import sys
 import time
 
@@ -74,6 +76,12 @@ BAR_LINE_TOLERANCE_TICKS = 12
 FIRE_WAIT_S = 25.0
 EDGE_WAIT_S = 5.0
 OVERRUN_WAIT_S = 15.0
+# ScriptClock::SourceByteCap (include/ScriptClock.h) and the window the `path`
+# reader in src/core/ControlCommandsLivecode.cpp stops at: three UTF-8 bytes per
+# UTF-16 unit of the cap, plus a byte-order mark and one. A file past the window
+# is read TRUNCATED, so the window's size is not the file's size.
+SOURCE_BYTE_CAP = 65536
+SOURCE_READ_WINDOW = 3 * SOURCE_BYTE_CAP + 4
 
 
 class Session:
@@ -511,6 +519,36 @@ def check_live_edit_replaces_in_place(session, recorder):
                    "entry=%r ids=%r" % (entry, ids))
 
 
+def write_script(instance, name, content):
+    """A Lua file in the instance's workspace; its path and its size on disk."""
+    path = os.path.join(instance.workspace, name)
+    with open(path, "wb") as handle:
+        handle.write(content)
+    return path, os.path.getsize(path)
+
+
+def check_path_refusals_quote_the_file_size(session, instance, recorder):
+    """An over-cap FILE is refused at its size, never at the window it was read through."""
+    path, size = write_script(instance, "lc-oversized.lua", b"-- oversized\n" + b"local x = 1\n" * 25000)
+    error = session.typed_error("livecode.schedule", {"id": "lc-oversized", "path": path})
+    message = str(error.get("message") or "")
+    recorder.check("an over-cap file is refused as invalid_args", error.get("kind") == "invalid_args",
+                   "kind=%r message=%r" % (error.get("kind"), message))
+    recorder.check("the refusal quotes the file's own size", str(size) in message,
+                   "size=%d message=%r" % (size, message))
+    recorder.check("the refusal does not quote the truncated read window",
+                   str(SOURCE_READ_WINDOW) not in message, "window=%d message=%r" % (SOURCE_READ_WINDOW, message))
+    recorder.check("the refused file scheduled nothing", schedule_entry(clock_state(session), "lc-oversized") == {},
+                   "size=%d" % size)
+    at_cap = b"--" + b"-" * (SOURCE_BYTE_CAP - 2)
+    path, size = write_script(instance, "lc-at-cap.lua", at_cap)
+    scheduled = session.result("livecode.schedule", {"id": "lc-at-cap", "path": path})
+    recorder.check("a file of exactly the cap still schedules, at its own size",
+                   scheduled.get("scheduled") is True and scheduled.get("source_bytes") == size,
+                   "scheduled=%r size=%d" % (scheduled, size))
+    session.result("livecode.unschedule", {"id": "lc-at-cap"})
+
+
 def check_quit(session, instance, recorder):
     reply = session.call("control.quit")
     if reply.get("ok") is not True:
@@ -540,6 +578,7 @@ def run_checks(session, instance, recorder, script_path):
     check_refusals_are_typed(session, recorder)
     check_transactions_and_undo(session, recorder)
     check_live_edit_replaces_in_place(session, recorder)
+    check_path_refusals_quote_the_file_size(session, instance, recorder)
 
 
 def main(argv):
