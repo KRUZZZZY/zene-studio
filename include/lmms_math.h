@@ -387,12 +387,20 @@ inline float safeDbfsToAmp(float dbfs)
 
 // TODO C++20: use std::formatted_size
 // @brief Calculate number of digits which LcdSpinBox would show for a given number
+//! Magnitudes of 1e9 and above, and infinities, saturate at the widest count the
+//! loop below can reach, which is what values that still fit an int already
+//! report. NaN has no digits, like 0.
 inline int numDigitsAsInt(float f)
 {
 	// use rounding:
 	// LcdSpinBox sometimes uses std::round(), sometimes cast rounding
 	// we use rounding to be on the "safe side"
-	int asInt = static_cast<int>(std::round(f));
+	// Clamp before the conversion: the loop below counts up to 1e9, so |asInt| <= 1e9
+	// is enough, and it keeps the negation below from overflowing on INT_MIN.
+	// NaN is unordered, so it is handled first.
+	constexpr float maxCounted = 1000000000.0f;
+	const float finite = std::isnan(f) ? 0.0f : std::clamp(f, -maxCounted, maxCounted);
+	int asInt = static_cast<int>(std::round(finite));
 	int digits = 1; // always at least 1
 	if(asInt < 0)
 	{
