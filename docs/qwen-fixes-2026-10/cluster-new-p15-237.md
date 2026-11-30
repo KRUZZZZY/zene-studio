@@ -160,6 +160,24 @@ registered fork source (`tests/fork-sources.txt`), so no registration list chang
   arithmetic is integer only). Nothing in the undo stack or the control command surface is touched, so undo stays
   one honest step and `ControlCommandsSnapshot` does not move.
 
+## Completion check
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-237` run at commit
+`2c22c1f7a4` (the commit that carries the product code, the test and the first revision of this report — this
+revision only edits prose), log `logs/submit-02.log`, **SUBMIT_EXIT 0**:
+
+```
+PRE-SUBMIT CHECK for new-p15-237
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p15-237.md
+  PASS  tests added or changed - tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+`git status --short` printed nothing after that commit. The five ASK items are answered in the Self-check
+section above, each with a command and its exit code.
+
 ## Other findings
 - `VideoReference::readAttachmentAttributes` (`src/core/VideoReference.cpp:193-194`) accepts any `int` for
   `width`/`height` from the project file. Left as is on purpose: it is the model's tolerated metadata, old
