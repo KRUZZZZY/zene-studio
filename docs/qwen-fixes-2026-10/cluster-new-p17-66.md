@@ -115,17 +115,21 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-66.r1/logs`.
 | 5 | feature gates again on the committed tree (1 changed file: this report) | **0** | `feature-check-2.log`: 8 rows PASS, `RESULT: PASS` |
 | 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-66` | **0** | `submit-check-1.log`: `RESULT: PASS - submit` (5 PASS rows, 5 ASK items answered in "Self-check") |
 
-Both probe sources are printed verbatim inside `probe-1.log` and `probe-3.log`, so the logs are
-self-contained; the sources live in `$TMPDIR` (the run's scratch directory under the log folder's
-parent, not `/tmp`). Reproduce probe 1 by copying the source from `probe-1.log` to
-`$TMPDIR/p.cpp` and running:
+Both probe sources are printed verbatim inside `probe-1.log` and `probe-3.log`, and are kept
+beside them as `probe-1-source.cpp` and `probe-3-source.cpp`, so the logs are self-contained and
+the run's scratch directory (under the log folder's parent, not `/tmp`) has been deleted.
+Reproduce probe 1 with:
 
 ```
 c++ -DASIO_NO_TYPEID=1 -DASIO_STANDALONE=1 -DASIO_VERSION_NAMESPACE=zene_link_asio_1_38_2 \
     -DLINK_PLATFORM_LINUX=1 -DLINK_PLATFORM_UNIX=1 -std=gnu++20 -O2 -g \
-    -isystem $PWD/src/3rdparty/ableton-link/asio/include -o $TMPDIR/p $TMPDIR/p.cpp
-$TMPDIR/p   # prints the ASIO_HAS_IO_URING line, exits 3
+    -isystem $PWD/src/3rdparty/ableton-link/asio/include \
+    -o "$FEATURE_CHECK_SCRATCH/p" "$LOG_FOLDER/probe-1-source.cpp"
+"$FEATURE_CHECK_SCRATCH/p"   # prints the ASIO_HAS_IO_URING line, exits 3
 ```
+
+where `$LOG_FOLDER` is the log folder named above and `$FEATURE_CHECK_SCRATCH` any scratch
+directory of your own.
 
 No product file was changed by this job, so there is no `fix.patch`, no RED/GREEN pair and no
 `ctest` family run: with no behaviour change there is nothing for a test to invert, and the
