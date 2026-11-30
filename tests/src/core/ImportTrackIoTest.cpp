@@ -571,6 +571,22 @@ private slots:
 		QCOMPARE(channelOf(QStringLiteral("Drums")), QStringLiteral("Master"));
 	}
 
+	void anAutomatedSourceChannelWithANameIsTransplanted()
+	{
+		const QString file = m_dir.filePath(QStringLiteral("automated-named.mmp"));
+		buildSource(file);
+		QDomDocument doc = projectAt(file);
+		QVERIFY(moveMixchToElement(doc, QStringLiteral("Drums")));
+		saveProjectAt(file, doc);
+		QCOMPARE(savedMixchOf(file, QStringLiteral("Drums")), 1);
+		addChannel(QStringLiteral("Alpha"));
+		const ControlResult imported = run(QStringLiteral("project.import_tracks"),
+			{{QStringLiteral("path"), file}, {QStringLiteral("tracks"), QJsonArray{0}}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("created_channels")).toArray().size(), 1);
+		QCOMPARE(channelOf(QStringLiteral("Drums")), DrumsBus);
+	}
+
 private:
 	//! A project of two routed channels and three tracks, saved as @a file; then the song is emptied.
 	void buildSource(const QString& file)

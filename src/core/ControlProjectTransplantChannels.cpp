@@ -58,6 +58,12 @@ namespace
 
 constexpr const char* MixchAttribute = "mixch";
 
+QString channelNumberText(const QDomElement& settings)
+{
+	const QDomElement child = settings.firstChildElement(QLatin1String(MixchAttribute));
+	return child.isNull() ? settings.attribute(QLatin1String(MixchAttribute)) : child.attribute(QStringLiteral("value"));
+}
+
 //! A model's plain value as a project file holds it: an attribute, or an element's 'value'. Text that is not a
 //! finite number gives @a fallback, as the engine's own mixer loader does.
 double plainValue(const QDomElement& channel, const char* name, double fallback)
@@ -249,15 +255,16 @@ void noteLiveChannel(QDomElement track, QDomElement mixer, const QString& attrib
 {
 	QDomElement settings = channelSettingsOf(track);
 	if (settings.isNull() || !choosesItsChannel(track)) { return; }
-	settings.setAttribute(attribute, settings.attribute(QLatin1String(MixchAttribute)));
-	describeLiveChannel(mixer, settings.attribute(QLatin1String(MixchAttribute)).toInt());
+	const QString number = channelNumberText(settings);
+	settings.setAttribute(attribute, number);
+	describeLiveChannel(mixer, number.toInt());
 }
 
 int ChannelNeeds::noteFor(QDomElement track, const QString& attribute)
 {
 	QDomElement settings = channelSettingsOf(track);
 	bool ok = false;
-	const int num = settings.attribute(attribute).toInt(&ok);
+	const int num = (attribute == QLatin1String(MixchAttribute) ? channelNumberText(settings) : settings.attribute(attribute)).toInt(&ok);
 	if (attribute != QLatin1String(MixchAttribute)) { settings.removeAttribute(attribute); }
 	if (!choosesItsChannel(track) || !ok || num <= 0) { return -1; }
 	if (const auto known = m_seen.find(num); known != m_seen.end()) { return known->second; }
