@@ -146,8 +146,11 @@ never reached (the test failed first).
   `1.5`, and `collect()` then refuses it — the same write/read contradiction, one type wider
   ([CommandFormFields.cpp:571](../../src/gui/CommandFormFields.cpp#L571) checks only `array`).
   Two things kept it out of this fix: no production caller reaches it (the only integer-list argument
-  in the command surface is `note.step_input.keys`, which has no schema or menu-action default; the
-  only caller of `writeValue()` is `setField()`, fed by those defaults), and the check costs 4-5
+  in the command surface is `note.step_input.keys`, which has no schema default in
+  `tools/mcp-zene-control/zene_control/commands_snapshot.json`, and whose only GUI caller —
+  `NoteEditor::stepEnter`, [NoteStepInput.cpp:249](../../src/gui/noteeditor/NoteStepInput.cpp#L249) —
+  dispatches the registry directly instead of filling a form; the only caller of `writeValue()` is
+  `setField()`, fed by `m_call.defaults`), and the check costs 4-5
   product lines while `CommandFormFields.cpp` sits at 498 of Gate 7's 500 code lines — a gate I may
   not weaken. It is worth its own finding, with room made in that file first.
 - **A whole number beyond `long long` still cannot be read back.** `1e300` passes the whole-number
