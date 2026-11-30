@@ -147,7 +147,16 @@ ControlResult triggerSet(const QJsonObject& args)
 {
 	return editModulator(args, [&args](Modulator* modulator, ControlResult* error) {
 		const QString id = args.value(QStringLiteral("track")).toString();
-		if (id.isEmpty() || id == QLatin1String("none")) { modulator->source.triggerTrack = -1; return true; }
+		if (id.isEmpty() || id == QLatin1String("none"))
+		{
+			// A per-voice modulator runs one cycle per note of the trigger track, so it cannot outlive
+			// that track: voice_set refuses to enable the flag without one (ControlCommandsModulatorVoices.cpp).
+			// Clearing the trigger clears it too, in the same edit and the same undo step, so the two
+			// fields never disagree.
+			modulator->source.triggerTrack = -1;
+			modulator->source.perVoice = false;
+			return true;
+		}
 		Track* track = resolveTrack(id, error);
 		if (track == nullptr) { return false; }
 		if (dynamic_cast<InstrumentTrack*>(track) == nullptr)
@@ -174,7 +183,8 @@ void registerModulatorToolCommands(ControlRegistry& registry)
 		{QStringLiteral("modulator"), QStringLiteral("formula")}, true, formulaSet);
 	addDeviceCommand(registry, "modulator.trigger_set", QStringLiteral("Restart a modulator's cycle on every note 'track' (an "
 		"instrument track, trk-<n>) plays - an envelope or a step sequence per note; before the first note it waits at the start of "
-		"its cycle. An empty 'track' (or 'none') lets it run free on the timeline again. Saved with the layer; one undo step."),
+		"its cycle. An empty 'track' (or 'none') lets it run free on the timeline again, and turns per-voice mode off with it (a "
+		"per-voice modulator needs a track to follow). Saved with the layer; one undo step."),
 		{{QStringLiteral("modulator"), stringProperty()}, {QStringLiteral("track"), stringProperty()}},
 		{QStringLiteral("modulator"), QStringLiteral("track")}, true, triggerSet);
 }
