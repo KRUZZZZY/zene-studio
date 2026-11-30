@@ -156,7 +156,9 @@ PASS, `RESULT: PASS`. `submit_check.py` on that tree (`submit-2.log`, `SUBMIT2_E
 - **Realtime, undo, commands.** No audio-thread code (`processImpl`/`play`/`AudioEngine`) is touched; the handler runs
   on the control thread. No undo step is added or changed — `render.convert` remains `NotMutating`
   (`src/core/ControlReversibilityTableW3Library.cpp:90`). No control command, args schema or reversibility entry was
-  added, so the commands snapshot canary is unchanged (confirmed by all gates passing).
+  added: `git diff --name-only 34b5e30a24..HEAD` lists only `src/core/ControlCommandsRenderQueue.cpp`,
+  `tests/src/core/ProjectToolsTest.cpp`, `tests/upstream-modifications.txt` and this report - no command registration,
+  no `commands_snapshot.json`, no reversibility table.
 
 - **Sibling commands the changed file mentions (`app.*`, `mastering.*`).** `submit_check.py` lists `app.about`,
   `app.ask`, `app.help`, `app.online_help`, `app.tasks`, `app.task_cancel`, `app.tour`, `app.tours`,
