@@ -17,15 +17,16 @@ would break that drag and an existing test. No product code changed.
   `m_start = std::max<tick_t>(0, std::min(start, end));` (:533) and
   `m_end = std::max<tick_t>(0, std::max(start, end));` (:534).
   The only other writer of the ends is `clear()` (:542-543, both 0); the header declares
-  `m_start`/`m_end` private with `set`/`clear` as the only mutators (`include/ArrangementEdits.h:215-218`).
+  `m_start`/`m_end` private with `set`/`clear` as the only mutators (`include/ArrangementEdits.h:216-217`,
+  members at :224-225).
 - **The finding's line is `setRange`'s call, and it is the only route into `set` from the command.**
   `src/core/ControlCommandsRange.cpp:137-150`; the call is at :147-148. Whatever it passes, `set()`
   stores an ordered range, so `range.get` reports ordered ends immediately afterwards.
 - **An empty range is refused by every edit.** `active()` is `m_end > m_start`
   (`include/ArrangementEdits.h:208`). `beginEdit` refuses an inactive range
   (`src/core/ControlCommandsRange.cpp:105-113`) and `range.split`, `delete`, `crop`, `fade`,
-  `insert_time`, `paste` and `duplicate` all enter through it; `range.copy` (:306) and
-  `range.consolidate` (:368) check `active()` themselves and refuse. So `start == end` reaches no edit.
+  `insert_time`, `paste` and `duplicate` all enter through it; `range.copy` (:299) and
+  `range.consolidate` (:367) check `active()` themselves and refuse. So `start == end` reaches no edit.
 - **Negative ticks cannot reach `set`.** `range.set`'s schema uses `tickProperty()` for both ends
   (`src/core/ControlCommandsRange.cpp:545-547`), which is `integerProperty(0, 0x7fffffff)`
   (`src/core/ControlVocabulary.cpp:117-120`), and arguments are validated before the handler
@@ -39,7 +40,7 @@ would break that drag and an existing test. No product code changed.
   length is one bar (:214), and `range.set` with equal ends leaves `range.insert_time` Refused (:219-221).
 - **The other internal re-set is ordered too:** `range.duplicate` calls
   `ArrangerRange::instance().set(range.end(), range.end() + length, ...)`
-  (`src/core/ControlCommandsRange.cpp:357`).
+  (`src/core/ControlCommandsRange.cpp:359`).
 - **The range is interface state, not saved data** (`include/ArrangementEdits.h:199-201`), so no saved
   project can carry an inverted range either.
 
@@ -94,10 +95,10 @@ worktree unless the row says `build/tests`.
   audio thread are involved.
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked and
   stays consistent.** No fix. Every writer of the range ends was checked: `ArrangerRange::set`
-  (ArrangementEdits.cpp:531-539), `clear()` (:542), `range.duplicate` (ControlCommandsRange.cpp:357,
+  (ArrangementEdits.cpp:531-539), `clear()` (:542), `range.duplicate` (ControlCommandsRange.cpp:359,
   ordered ends), and the arranger drag (ArrangerOverlays.cpp:250-251, drag order, normalised by `set`).
   Every reader that acts on the range checks `active()` or goes through `beginEdit`
-  (ControlCommandsRange.cpp:105-113, :306, :368). They are consistent because the single writer
+  (ControlCommandsRange.cpp:105-113, :299, :367). They are consistent because the single writer
   `set()` orders the ends.
 - **No collateral damage: old projects and saved data still load as before, and any limit or check you
   added does not hit other callers that legitimately exceed it.** No product file changed. The range is
