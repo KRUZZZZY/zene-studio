@@ -10,9 +10,9 @@ Cluster `new-p9-31` — "A zoom span at the maximum tick can overflow" (`src/gui
 | # | Where | What it shows |
 | --- | --- | --- |
 | 1 | `include/LmmsTypes.h:35` | `using tick_t = std::int32_t;` - one past the maximum tick is not representable. |
-| 2 | `src/gui/ControlCommandsArrangerView.cpp:189-192` (before this fix) | `const tick_t end = std::max(begin + 1, args.value("end").toInt());` - the `+ 1` is a signed `int32` addition, so `start = 2147483647` overflows it (UB; on this build it wraps to `INT32_MIN`, `std::max` then keeps `2147483647`, and the "one tick wide" span collapses to zero). |
+| 2 | `src/gui/ControlCommandsArrangerView.cpp:187` (at this branch's head, before this fix) | `const tick_t end = std::max(begin + 1, args.value("end").toInt());` - the `+ 1` is a signed `int32` addition, so `start = 2147483647` overflows it (UB; on this build it wraps to `INT32_MIN`, `std::max` then keeps `2147483647`, and the "one tick wide" span collapses to zero). Now `:190-191`, in `long long`. |
 | 3 | `src/core/ControlVocabulary.cpp:117-120` | `tickProperty()` is `integerProperty(0, 0x7fffffff)`: `arrangement.zoom`'s `start`/`end` may be `2147483647`, and `src/core/ControlRegistry.cpp:255-259` validates the arguments before the handler, so `{start: 2147483647, end: 2147483647}` is a well-formed request that reaches the overflow. |
-| 4 | `src/gui/ControlCommandsArrangerView.cpp:110-112` | `fitSpan` divides the arranger's width by the span in bars (`static_cast<double>(end - begin) / ticksPerBar`). A zero span divides by zero: `width / 0.0` is `+inf`, `static_cast<int>(std::floor(inf))` is UB, and the model took the minimum (4 px per bar) instead of the maximum. |
+| 4 | `src/gui/ControlCommandsArrangerView.cpp:109-114` | `fitSpan` divides the arranger's width by the span in bars (`:111`, `static_cast<double>(end - begin) / ticksPerBar`). A zero span divides by zero: `width / 0.0` is `+inf`, `static_cast<int>(std::floor(inf))` is UB, and the model took the minimum (4 px per bar) instead of the maximum. |
 | 5 | RED run `logs/test-1-red.log` | `FAIL! : ... Actual (pastTheEnd.result.value("zoom").toInt()): 0`, `Expected (model->maxValue()): 200`, EXIT 1. The arranger went to its widest zoom OUT. |
 
 The finding is not one of the "by design" facts in AGENTS.md, and no earlier commit on this branch widened this
