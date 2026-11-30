@@ -143,6 +143,26 @@ cd build/tests && ./ControllerSurfaceTest runningTimeIsFractionalWithinTheFirstS
 failures are the two new slots, with the messages quoted under RED.
 `test-8-slots-green.log`: `Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 497ms`.
 
+Each new slot on its own, so each has its own exit code (same cycle, one run per slot):
+
+```
+cd build/tests && ./ControllerSurfaceTest runningTimeIsFractionalWithinTheFirstSecond > logs/test-9-slot1-green.log 2>&1    SLOT1_GREEN_EXIT=0
+cd build/tests && ./ControllerSurfaceTest runningTimeAdvancesByOnePeriodNotByOneSecond > logs/test-10-slot2-green.log 2>&1    SLOT2_GREEN_EXIT=0
+git apply -R logs/fix.patch                                                                                                  REVERT_EXIT=0
+cmake --build build --target ControllerSurfaceTest -j4 > logs/build-8-red.log 2>&1                                            BUILD_EXIT=0
+cd build/tests && ./ControllerSurfaceTest runningTimeIsFractionalWithinTheFirstSecond > logs/test-11-slot1-red.log 2>&1       SLOT1_RED_EXIT=1
+cd build/tests && ./ControllerSurfaceTest runningTimeAdvancesByOnePeriodNotByOneSecond > logs/test-12-slot2-red.log 2>&1      SLOT2_RED_EXIT=1
+git apply logs/fix.patch                                                                                                     RESTORE_EXIT=0
+cmake --build build --target ControllerSurfaceTest -j4 > logs/build-9-restored.log 2>&1                                       BUILD_EXIT=0
+cd build/tests && ./ControllerSurfaceTest runningTimeIsFractionalWithinTheFirstSecond \
+    runningTimeAdvancesByOnePeriodNotByOneSecond > logs/test-13-both-restored.log 2>&1                                        BOTH_EXIT=0
+```
+
+`test-11-slot1-red.log` fails only `runningTimeIsFractionalWithinTheFirstSecond` (`Totals: 2
+passed, 1 failed`); `test-12-slot2-red.log` fails only
+`runningTimeAdvancesByOnePeriodNotByOneSecond` (`Totals: 2 passed, 1 failed`);
+`test-13-both-restored.log` is `Totals: 4 passed, 0 failed`.
+
 ### 5. Gates
 
 ```
@@ -176,8 +196,9 @@ registered (`tests/all-sources.txt`).
 ## Self-check
 
 **1. The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
-See step 4b: reverted slots run `RED_EXIT=2` (two failures, both new slots), restored
-`GREEN2_EXIT=0`. The ctest-level cycle shows the same: `test-4-reverted.log` EXIT=8 with the two new
+See step 4b: reverted, the two slots run `RED_EXIT=2` together and `SLOT1_RED_EXIT=1` /
+`SLOT2_RED_EXIT=1` one at a time (each log names its own failing slot); restored,
+`GREEN2_EXIT=0`, `SLOT1_GREEN_EXIT=0`, `SLOT2_GREEN_EXIT=0`, `BOTH_EXIT=0`. The ctest-level cycle shows the same: `test-4-reverted.log` EXIT=8 with the two new
 failures, `test-5-restored.log` EXIT=8 with only the pre-existing template failure. The product hunk
 is `src/core/Controller.cpp` only (`logs/fix.patch` holds exactly that diff).
 
