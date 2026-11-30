@@ -2856,6 +2856,10 @@ tests/src/core/ControlRegistryDisplayTest.cpp
 tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlRegistryTest.cpp
 tests/src/core/ControlSuccessPathsTest.cpp
+# cluster new-p21-52 (2026-11): the mmpz-git conflict count - 0 for the driver's "none marked"
+# exit, N when the report names N, and -1 (unknown) instead of a clamped 0 for a conflicted exit
+# whose report names no number (fork-NEW regression, fake driver via MMPZ_GIT_TOOL).
+tests/src/core/ControlProjectMmpzGitTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp

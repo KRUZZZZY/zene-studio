@@ -308,6 +308,11 @@ set(LMMS_TESTS
 	# Q050-121: project.media_usage per-file counts/unused states and the irreversible
 	# project.media_cleanup, over a private fixture project (no plug-in modules needed).
 	src/core/ControlProjectMediaTest.cpp
+	# The mmpz-git depth group's conflict count (cluster new-p21-52): 0 for the driver's
+	# "none marked" exit, N when its report names N, and -1 (unknown) - never 0 - when a
+	# conflicted exit's report names no number at all, through a fake driver named by
+	# MMPZ_GIT_TOOL.
+	src/core/ControlProjectMmpzGitTest.cpp
 	# render.render accepts an absolute output path according to this host's
 	# filesystem rules; its source guard catches the POSIX-only regression on
 	# non-Windows builders, while the runtime call exercises a Windows drive path
