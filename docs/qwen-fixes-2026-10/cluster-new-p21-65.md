@@ -81,10 +81,12 @@ Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 533ms
 Transparency about the first probe run (`logs/test-1.log`, EXIT=8): the suite failed there on one
 **probe** assertion of mine, `QVERIFY(!run("control.undo").ok)`, which assumed an empty undo history;
 the shared `Song` still held steps from earlier test functions, so that assertion was wrong about the
-fixture, not about `set_playlist`. The four product-behaviour probes already passed in that run
-(`PASS : SessionPerformTest::aFractionalSceneIsRefusedNotTruncated()` etc. at `test-1.log`). I
-dropped the faulty undo assertion and reran (`test-2.log`, `test-3.log`, both EXIT=0) rather than
-keep a test that asserts something unrelated to the finding.
+fixture, not about `set_playlist`. In that same run `aFractionalSceneIsRefusedNotTruncated`,
+`aWholeDoubleSceneIsAccepted` and `aNonNumericSceneIsRefused` already PASSed
+(`test-1.log`), and the fourth function passed its refusal and untouched-grid assertions too and
+failed only on the undo-history line, its last statement. I dropped the faulty undo assertion and
+reran (`test-2.log`, `test-3.log`, both EXIT=0) rather than keep a test that asserts something
+unrelated to the finding.
 
 ### 4. No other path converts the value
 
