@@ -202,11 +202,19 @@ gate, baseline or limit was edited.)
   evidenced above (`ControlCommandsLivecode.cpp:153,165` + `ScriptClock.cpp:288-292`:
   a truncated read always fails the cap check, so the success reply's `source_bytes`
   cannot be a truncated size).
-* **Sibling commands in the command files I changed** (the `livecode` group):
+* **Sibling commands in the command files I changed** (the `livecode` group, all four):
+  `livecode.schedule` — the changed one: same id, args schema (`path`, `source`, `hook`,
+  `budget`, `id`), result schema and `invalid_args` kind; only the refusal SENTENCE for a
+  path file longer than the read window changes, and the success reply is byte-identical
+  (`source_bytes` = the stored definition's size, proven by the at-cap file: 65536 ->
+  65536).
   `livecode.unschedule` — takes an id, reads no file, unaffected.
-  `livecode.get_state` — reports each stored definition's `source_bytes`; unaffected.
-  `livecode.get_source` — returns a stored definition's source and its byte count;
-  unaffected. None of the three gains a size report from a file.
+  `livecode.get_state` — reports each stored definition's `source_bytes`
+  (`ControlCommandsLivecode.cpp:210` for a fresh schedule, `ScriptClock.cpp:355`/`:469`
+  for stored ones); never a file, unaffected.
+  `livecode.get_source` — returns a stored definition's source and its byte count
+  (`ControlCommandsLivecode.cpp:297`); never a file, unaffected.
+  None of the four gained a command, a field or a size report taken from a file.
 
 ## Other findings
 
