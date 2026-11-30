@@ -159,3 +159,26 @@ the described trigger is safe. No test file was added or changed (the probe was 
   the validator supports `items` (`src/core/ControlSchema.cpp:113-127`). That is a vocabulary gap
   that touches many commands; it belongs to the schema vocabulary, not to this finding, and was not
   changed here.
+
+## submit_check output
+
+`cd <worktree> && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-72`
+(log `submit-1.log`, unpiped EXIT=0):
+
+```
+PRE-SUBMIT CHECK for new-p21-72
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-72.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+ASK (answer each in the report's 'Self-check' section, with the evidence):
+  ?     The regression test FAILS with your product change reverted and PASSES with it (exit codes).
+  ?     The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).
+  ?     The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent.
+  ?     No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it.
+  ?     If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.
+RESULT: PASS - submit
+```
+
+No FAIL. The five ASK items are answered in order by Self-check items 1-5.
