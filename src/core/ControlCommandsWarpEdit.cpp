@@ -326,10 +326,13 @@ ControlResult warpSet(const QJsonObject& args)
  *  the two Rubber Band-backed modes, and a file that asks for one still
  *  loads and renders through WSOLA.
  *
- *  A clip the mode means nothing for - one that renders linearly, i.e. with no
- *  marker and no source tempo - is REFUSED rather than silently accepted, because
- *  the render path deliberately bypasses the stretcher for it and a success
- *  here would promise a pitch that the next playback pass would not deliver.
+ *  A clip that renders linearly - no marker and no source tempo - has no rate
+ *  change to render yet, so it is never routed through the stretcher and keeps
+ *  rendering exactly what it rendered before. The mode is the clip's own
+ *  setting, so it is STORED anyway: choosing a mode before authoring the warp
+ *  changes nothing about the render, and the stored mode renders the rate
+ *  change from the pass a marker or the clip's own source tempo gives it one.
+ *  The reply's `renders_linearly` says which of the two the clip is.
  *  The clip's own state is the checkpoint (the `stretch` attribute of the same
  *  serialized <warp> element), so one control.undo takes the mode back. */
 /*! The wire mode as a WarpStretchMode, or false with the typed refusal in
@@ -419,18 +422,12 @@ ControlResult warpStretch(const QJsonObject& args)
 	WarpStretchMode wanted = WarpStretchMode::Resample;
 	if (!parseStretchMode(args.value(QStringLiteral("mode")).toString(), &wanted, &error)) { return error; }
 
-	// Honest refusal: with no rate change there is nothing to preserve the
-	// pitch across, and SamplePlayHandle does not route such a clip through
-	// the stretcher at all (see renderPreservingPitch).
-	if (warpModeKeepsPitch(wanted) && clip->rendersLinearly())
-	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("this clip has no warp markers and follows the project tempo, so it "
-				"renders linearly: there is no rate change for a pitch-preserving stretch to "
-				"render. Author the warp first (warp.add / warp.set), or declare the clip's own "
-				"source tempo, and then set the stretch mode."));
-	}
-
+	// A clip that renders linearly has no rate change to render YET, and
+	// SamplePlayHandle routes only a clip that has one through the stretcher
+	// (rendersThroughStretcher). The mode is the clip's own setting, so it is
+	// stored regardless: the clip renders exactly as it did until a marker or
+	// its own source tempo gives it a rate change, and the stored mode then
+	// renders it. The reply's renders_linearly says which of the two it is.
 	const WarpStretchMode previous = clip->warpStretchMode();
 	const TransientRepeatRate previousRate = clip->transientRepeatRate();
 	TransientRepeatRate rate;
@@ -589,9 +586,11 @@ void registerWarpStretch(ControlRegistry& registry)
 		"and may be changed with the mode or on its own. A build without librubberband refuses "
 		"'beats' and 'complex', and a file that asks "
 		"for one still loads and renders through WSOLA for the pass in which both of the clip's "
-		"voices are busy. Refused for a clip that renders linearly - with no marker and no "
-		"source tempo there is no rate change to render. Reversible through the ProjectJournal "
-		"(Clip checkpoint).");
+		"voices are busy. The mode is the clip's own setting, so it is stored on any sample clip: "
+		"one that renders linearly (no marker, no source tempo) has no rate change to render yet, "
+		"keeps rendering exactly as it does now, and renders the stored mode from the pass in "
+		"which a marker or its source tempo gives it one - the reply's renders_linearly says "
+		"which of the two it is. Reversible through the ProjectJournal (Clip checkpoint).");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("clip"), stringProperty()},
 		{QStringLiteral("mode"), stretchModeProperty()},

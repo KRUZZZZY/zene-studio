@@ -231,8 +231,9 @@ rate is kept when you change modes, it is saved with the project, and each chang
 found when you choose one of the two modes (the same detector the transient tools use). Agents use the same command,
 <code>warp.stretch</code> with <code>mode</code> <code>repeat</code> or <code>gate</code> and <code>rate_division</code> (<code>1/1</code> to
 <code>1/32</code>) or <code>rate_ms</code> (5 to 2000); <code>warp.list</code> reports <code>repeat_rate</code> (including the interval in
-milliseconds at the current tempo) and <code>transient_count</code>. A clip with no warp markers and no source tempo has nothing
-to fill, so the two modes are refused for it, as the other pitch-keeping modes are.</p>
+milliseconds at the current tempo) and <code>transient_count</code>. A clip with no warp markers and no source tempo has no
+warped length to fill yet: choosing any of the modes stores it, the clip keeps rendering as it does, and
+the stored mode takes over once a marker or the clip's own source tempo gives it a length to fill.</p>
 <p>Edit &gt; Tempo Map... lists the song's tempo and metre changes: add, remove and ramp them, or import and export them as a
 Standard MIDI File.</p>
 <p>Edit &gt; Progression... lists the named progressions and spells each one out in the selected scale and key; Write puts the

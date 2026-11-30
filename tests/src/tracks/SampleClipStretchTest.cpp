@@ -434,12 +434,12 @@ private slots:
 	}
 
 	/*! DRIVABILITY + A16. `warp.stretch` is the command the parent drives this
-	 *  feature with: it refuses the meaningless case (a clip with no rate
-	 *  change), it reports its own state and the previous mode, it carries a
-	 *  contract row, and `control.undo` takes it back through the clip's
-	 *  journal checkpoint.
+	 *  feature with: a clip with no rate change stores the mode (the mode is the
+	 *  clip's own setting and renders once a warp gives it a rate change), it
+	 *  reports its own state and the previous mode, it carries a contract row,
+	 *  and `control.undo` takes it back through the clip's journal checkpoint.
 	 */
-	void theStretchCommandRefusesALinearClipAndUndoesItself()
+	void theStretchCommandStoresTheModeOnALinearClipAndUndoesItself()
 	{
 		ControlRegistry* registry = ControlRegistry::instance();
 		QVERIFY(registry->hasCommand(QStringLiteral("warp.stretch")));
@@ -461,11 +461,17 @@ private slots:
 		const QString clip = makeCommandClip();
 		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
 
-		// A linear clip has no rate change to render: REFUSED, typed, with
-		// nothing written.
-		const ControlResult refused = run(QStringLiteral("warp.stretch"),
+		// A linear clip has no rate change to render, so the mode is stored and
+		// reported as inert - the clip keeps rendering the historical path.
+		const ControlResult stored = run(QStringLiteral("warp.stretch"),
 			{{QStringLiteral("clip"), clip}, {QStringLiteral("mode"), QStringLiteral("preserve_pitch")}});
-		QVERIFY2(!refused.ok, "warp.stretch accepted a clip that renders linearly");
+		QVERIFY2(stored.ok, qPrintable(stored.errorMessage));
+		QCOMPARE(stored.result.value(QStringLiteral("stretch")).toString(),
+			QStringLiteral("preserve_pitch"));
+		QCOMPARE(stored.result.value(QStringLiteral("renders_linearly")).toBool(), true);
+		QCOMPARE(stretchOf(clip), QStringLiteral("preserve_pitch"));
+		// One call, one undo step: back to the varispeed default.
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, "control.undo refused the stored mode");
 		QCOMPARE(stretchOf(clip), QStringLiteral("re_pitch"));
 
 		// A mode the engine does not know is invalid_args.
