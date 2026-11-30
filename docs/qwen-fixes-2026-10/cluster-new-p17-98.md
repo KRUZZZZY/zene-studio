@@ -223,7 +223,20 @@ limit, baseline, exemption or assertion was changed or re-anchored.
 
 ## Self-check
 
-`submit_check.py <worktree> new-p17-98` — answers to each ASK item, with the evidence.
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-98`
+(`logs/submit-check-1.log`, unpiped **EXIT=0**):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p17-98.md
+  PASS  tests added or changed - tests/src/core/MidiClockExpiryTest.cpp
+  PASS  new test files registered in tests/CMakeLists.txt
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+Answers to each ASK item, with the evidence:
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit
    codes)."** Yes, both directions, rebuilt each time:
