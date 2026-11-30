@@ -172,6 +172,27 @@ QList<BrowserPeak> peaksFromBounds(const QVector<float>& lowest, const QVector<f
 
 } // namespace
 
+BrowserPeak browserPeakForFrameSpan(const QList<BrowserPeak>& peaks, qint64 frames,
+	qint64 bucketFrames, qint64 firstFrame, qint64 lastFrame)
+{
+	BrowserPeak merged;
+	if (peaks.isEmpty() || frames <= 0 || bucketFrames <= 0) { return merged; }
+	// The frames are clamped into the file, so a column of a renderer that is
+	// wider than the file still reads a bucket that carries a frame of it.
+	const qint64 first = std::clamp<qint64>(firstFrame, 0, frames - 1);
+	const qint64 last = std::clamp<qint64>(lastFrame, first, frames - 1);
+	const int stored = peaks.size();
+	const int begin = static_cast<int>(std::clamp<qint64>(first / bucketFrames, 0, stored - 1));
+	const int end = static_cast<int>(std::clamp<qint64>(last / bucketFrames, begin, stored - 1));
+	merged = peaks.at(begin);
+	for (int i = begin + 1; i <= end; ++i)
+	{
+		merged.min = std::min(merged.min, peaks.at(i).min);
+		merged.max = std::max(merged.max, peaks.at(i).max);
+	}
+	return merged;
+}
+
 BrowserPeakCache& BrowserPeakCache::instance()
 {
 	static BrowserPeakCache cache;

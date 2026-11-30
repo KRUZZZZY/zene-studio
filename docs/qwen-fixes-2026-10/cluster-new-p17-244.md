@@ -1,154 +1,158 @@
 FIXED
 
-# Cluster new-p17-244: coarse waveform buckets now cover the frames they report
+# Cluster new-p17-244: waveform buckets cover the frames they report, and both renderers cover the whole file
 
-## The defect (REAL, with the code that shows it)
+Round 1 fixed the reported bucket/frame mismatch. The reviewer sent it back for a
+regression that fix introduced in the two rendering paths; round 2 fixes that and keeps
+the round-1 contract and its regression proof.
 
-`src/core/BrowserPeakCache.cpp:63-82` (before this change) reduced the stored
-peaks to the requested bucket count by splitting them **evenly by stored
-index**:
+Logs for round 1: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-244.r1/logs/`.
+Logs for this round: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-244.r2/logs/`.
 
-```
-begin = i * base.size() / buckets
-end   = (i + 1) * base.size() / buckets
-```
+## The finding is real (round 1)
 
-while `peaksFor()` reported `bucketFrames = ceil(frames / buckets)` at
-`src/core/BrowserPeakCache.cpp:271`, documented as "Frames per answered bucket"
-(`include/BrowserPeakCache.h:109`). The two partitions coincide only when the
-frame count is a multiple of the bucket count.
+`src/core/BrowserPeakCache.cpp:63-82` (before round 1) split the stored peaks evenly by
+stored index, while `peaksFor()` reported `bucketFrames = ceil(frames / buckets)` at
+`:271`. The two partitions agree only when the frame count is a multiple of the bucket
+count.
 
-The regression test's first case is the finding's own example. A five-frame
-file is smaller than `BaseBuckets`, so `computeFor()` stores
-`min(BaseBuckets, frames) == 5` peaks and `bucketOf(frame, 5, 5)`
-(`src/core/BrowserPeakCache.cpp:107-111`) puts exactly one frame in each: the
-stored peaks *are* the frames. Asked for two buckets the answer reports
-`bucketFrames == 3`, i.e. bucket 0 = frames 0-2 and bucket 1 = frames 3-4, but
-the even split aggregated stored indices 0-1 (frames 0-1) into bucket 0 and
-2-4 into bucket 1. The fixture's only peak is at frame 2, so it landed in
-bucket 1 - a bucket the report says covers frames 3-4. Observed on the unfixed
-tree (`test-4.log`, `EXIT=8`):
+Five frames at two buckets (the finding's own example, and the regression test's first
+case): five frames are smaller than `BaseBuckets`, so `bucketOf()` stored one frame per
+peak and the answer reports `bucketFrames == 3`, i.e. bucket 0 = frames 0-2 and bucket 1
+= frames 3-4. The even split aggregated stored indices 0-1 (frames 0-1) into bucket 0, so
+the fixture's only peak, at frame 2, landed in bucket 1 - a bucket the report says covers
+frames 3-4. Observed red on the unfixed tree (`r1/test-4.log`, EXIT=8):
 
 ```
 FAIL!  : BrowserCatalogTest::coarseBucketsCoverTheFramesTheyReport() 'bucketCarriesBurst(answer, 0)' returned FALSE. (frame 2 is one of the frames 0-2 the answer reports for bucket 0, so its peak belongs to bucket 0)
 Totals: 14 passed, 1 failed, 0 skipped, 0 blacklisted, 364ms
 ```
 
-## The fix
+### The round-1 fix, kept as it was
 
-`aggregatePeaks()` now aggregates the stored peaks that carry the frames of
-each reported span (`src/core/BrowserPeakCache.cpp:72-103`): bucket `i` covers
-frames `[i*bucketFrames, (i+1)*bucketFrames)` clipped to the file, and its
-stored range is `[first*stored/frames, last*stored/frames]` - the same
-partition `bucketOf()` used to store the frames. `peaksFor()` computes the span
-once and hands the same number to the answer and to the aggregation
-(`src/core/BrowserPeakCache.cpp:291-300`), so the report and the data cannot
-drift apart again. The reported value itself does not change, so
-`bucket_frames` keeps the meaning every other consumer already sees; the header
-now spells the span contract out (`include/BrowserPeakCache.h:109-113`).
+`aggregatePeaks()` aggregates the stored peaks that carry the frames of each reported
+span (`src/core/BrowserPeakCache.cpp:61-103`): bucket i covers
+`[i*bucketFrames, (i+1)*bucketFrames)` clipped to the file, and `peaksFor()` computes that
+span once and hands the same value to the answer and to the aggregation (`:291-300`). The
+reported `bucket_frames` did not change, and the header states the span contract
+(`include/BrowserPeakCache.h:109-113`). `BrowserCatalogTest::coarseBucketsCoverTheFramesTheyReport`
+is untouched by round 2 and still passes (`r2/test-19-green-final.log`, `r2/test-21-family-final.log`).
 
-Two consequences of the reported ceiling span are intended and documented in
-the function's comment:
+## Round 2: the reviewer's regression - empty trailing spans compressed both renderers
 
-* a span that begins past the last frame covers no frame of the file, so its
-  bucket is silence - the same `{0, 0}` `peaksFromBounds()` gives a bucket no
-  frame landed in;
-* for a file longer than `BaseBuckets`, where one stored peak holds more than
-  one frame (`frames/BaseBuckets` frames), a span boundary that falls inside a
-  stored peak gives that peak to both neighbours. A bucket can be one stored
-  peak *wider*, but a frame in the bucket is never dropped. The test's third
-  case is in that regime (2050 frames, 2048 stored peaks, 3 buckets of 684).
+The answer is honest but it can end with spans that start past the last frame: for 513
+frames at 512 buckets `bucket_frames` is 2, so only the first 257 buckets carry audio.
+Both renderers gave one bucket one column, so they drew the file into the left half and a
+false silent tail across the right half. Observed on the tree with only the round-2
+product diff removed (`r2/test-17-red-final.log`, EXIT=8):
+
+```
+FAIL!  : WaveformWidthGuiTest::aThumbnailCoversTheWholeWidthOfANonDivisibleFile() Compared values are not the same
+   Actual   (flat): 255
+FAIL!  : WaveformWidthGuiTest::thePreviewCoversTheWholeWidthOfANonDivisibleFile() Compared values are not the same
+   Actual   (flat): 256
+```
+
+The before/after pictures are `r2/logs/evidence-red/preview-513.png` (compressed, flat
+right half) and `r2/logs/evidence/preview-513.png` (full width).
+
+### The round-2 fix
+
+The mapping rule now lives beside the contract it belongs to and both renderers use it:
+
+* `browserPeakForFrameSpan(peaks, frames, bucketFrames, firstFrame, lastFrame)`
+  (`include/BrowserPeakCache.h:75-86`, definition `src/core/BrowserPeakCache.cpp:175-194`)
+  clamps the frame span into the file and merges the buckets whose spans carry it. Clamping
+  matters: a span past the last frame is never read, and its bucket is never a column.
+* `browser.thumbnail`: `drawWaveform()` now takes the answer and maps column x to the
+  frames `[x*frames/width, (x+1)*frames/width)` of the file
+  (`src/core/ControlCommandsBrowserMedia.cpp:104-128`).
+* `WaveformPreview`: `readPeaks()` keeps the answer's `frames` and `bucket_frames`
+  alongside the buckets (`src/gui/shell/WaveformPreview.cpp:112-137`,
+  `include/WaveformPreview.h:71-77`), and `paintEvent()` maps each column to the file's
+  frames the same way (`src/gui/shell/WaveformPreview.cpp:154-182`). No allocation was
+  added to the paint path: the bucket list is filled when the answer is read.
+* The thumbnail cache key carries a drawing revision
+  (`src/core/ControlCommandsBrowserMedia.cpp:91-93`, `:95-102`), so a picture the old
+  recipe cached is not served in place of the picture this build draws. The cache holds
+  derived PNGs only; no project or save data is involved.
+
+Nothing in `BrowserPeakCache`'s answer changed in round 2: `buckets`, `bucket_frames`,
+`frames` and `peaks` are what round 1 reported, so the frame-span reporting the reviewer
+asked to preserve is exactly the round-1 contract.
 
 ## Callers and siblings checked
 
-* `BrowserPeakCache::peaksFor()` is the only caller of `aggregatePeaks()`
-  (`src/core/BrowserPeakCache.cpp:300`).
-* `browser.peaks` (`src/core/ControlCommandsBrowser.cpp:207`) reports
-  `bucket_frames` from the same `Answer` field (`:222`): the number is
-  unchanged, and `ControlBrowserCommandsTest` passes.
-* `browser.thumbnail` (`src/core/ControlCommandsBrowserMedia.cpp:142`) draws
-  the peaks by index (`:100-113`) and never maps a frame through
-  `bucketFrames`; `LibraryBrowserTest` (thumbnail image size, refusals) passes.
-* `WaveformPreview` (`src/gui/shell/WaveformPreview.cpp:96-127,162-163`)
-  paints the peaks by index too. It includes the changed header, so it was
-  rebuilt (`build-9.log`, `build-16.log`) and its GUI test
-  `BackgroundTasksGuiTest` passes (`test-17.log`).
-* `browser.peaks_start` / `PeakJobs` (`src/core/PeakJobs.cpp:86`) use
-  `computeFor()` / `isCurrent()` / `adopt()`, none of which this change touches;
-  `PeakJobsTest` passes.
-* The storage side, `bucketOf()` and `accumulatePeaks()`
-  (`src/core/BrowserPeakCache.cpp:105-150`), is unchanged; the aggregation now
-  reads the very partition they write.
+* `drawWaveform()` has one caller, `browser.thumbnail` (`src/core/ControlCommandsBrowserMedia.cpp:161`);
+  `LibraryBrowserTest` (picture size, the refusals, another name beside the source) passes.
+* `WaveformPreview` is the only peaks consumer in the GUI (`src/gui/shell/BrowserPanel.cpp:121`
+  creates it; `:291-297` sets its path from a selected row or tile). Its GUI test
+  `BackgroundTasksGuiTest` (small file drawn at once, long file in the background, cancel,
+  selection change) passes.
+* The other `browser.peaks` consumer, `PeakJobs` / `browser.peaks_start`
+  (`src/core/PeakJobs.cpp:86`), only tests cache currency; `PeakJobsTest` passes.
+* `zene_control` reads `peaks` as a length (`tests/control-background-tasks.py:112-113`);
+  `browser.peaks` still answers exactly `buckets` entries.
+* `BrowserCatalogQueryTest` includes the changed header but no peak code; see Other findings.
 
 ## Test matrix
 
 | path | case | where | result |
 |---|---|---|---|
-| normal (divisible) | 2048 frames at 32 and 16 buckets keep their exact bucket and `bucketFrames` | `BrowserCatalogTest::peaksLandInTheRightBucket`, `::theCacheHitsAndIsInvalidated` | PASS (unchanged) |
-| failure (non-divisible, small) | 5 frames at 2 buckets: the frame-2 peak is in bucket 0 (frames 0-2), bucket 1 silent | `::coarseBucketsCoverTheFramesTheyReport` | FAIL before the fix, PASS after |
-| exhaustion / empty span | 5 frames at 4 buckets: frame 2 in bucket 1, bucket 3's span starts at frame 6 and is silence | same slot | FAIL before the fix, PASS after |
-| wider type (long file) | 2050 frames, 3 buckets of 684: frame 683 stays in bucket 0 | same slot | FAIL before the fix, PASS after |
-| cache / reconfiguration | second request is a hit and a coarser request is aggregated from the same entry | `::theCacheHitsAndIsInvalidated` | PASS (unchanged) |
-| refusals | unreadable file, missing file, directory, short read, null error out | `::peaksAreRefusedForNonAudio`, `::peaksSurviveANullErrorOutput`, `::peaksAreRefusedWhenTheFileIsShorterThanItsHeader` | PASS (unchanged) |
-| audio thread | no change: `BrowserPeakCache` is UI-thread/worker-thread only (`include/BrowserPeakCache.h:28-32`); the diff adds no allocation, lock, wait or log to any render path | — | by inspection |
-| platforms | integer arithmetic and `std::clamp`/`std::min`/`std::max` only; no Qt-6-only API, no POSIX path, no `std::filesystem` | — | hosted CI covers Qt 5.15/MSVC; not run here |
+| normal (divisible) | 2048 frames at 32 and 16 buckets keep their exact bucket and `bucket_frames` | `BrowserCatalogTest::peaksLandInTheRightBucket`, `::theCacheHitsAndIsInvalidated` | PASS, unchanged |
+| failure (non-divisible, cache) | 5 frames at 2 and 4 buckets, and 2050 frames at 3: the peak is in the bucket the report assigns to its frame | `BrowserCatalogTest::coarseBucketsCoverTheFramesTheyReport` (round 1) | PASS, unchanged |
+| rendering, thumbnail | 513 frames at 512 columns: no column is left on a span past the end | `WaveformWidthGuiTest::aThumbnailCoversTheWholeWidthOfANonDivisibleFile` | FAIL before, PASS after |
+| rendering, preview widget | same file in `WaveformPreview`: no column is flat | `WaveformWidthGuiTest::thePreviewCoversTheWholeWidthOfANonDivisibleFile` | FAIL before, PASS after |
+| exhaustion / empty span | those trailing spans still carry silence and are asserted as such in the round-1 cache test | `BrowserCatalogTest::coarseBucketsCoverTheFramesTheyReport` | PASS |
+| reconfiguration / cache | second thumbnail request from the cache, and a cached picture under the previous recipe is not reused | key revision at `ControlCommandsBrowserMedia.cpp:91-102`; cache hits covered by `LibraryBrowserTest` | PASS |
+| refusals | unreadable, missing, directory, short read, null error out | `BrowserCatalogTest` (unchanged slots) | PASS |
+| audio thread | untouched: `drawWaveform`/`paintEvent` are control/UI-thread code; the diff adds no lock, allocation or log to any render path | — | by inspection |
+| platforms | integer arithmetic, `std::clamp/min/max`, `qEnvironmentVariable` (Qt 5.10+); no Qt-6-only API, no POSIX path | — | hosted CI covers Qt 5.15/MSVC; not run here |
 
-## Commands and exit codes
-
-All logs are under
-`/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-244.r1/logs/`. Every build
-and test line below was run in this session and its exit code read back from
-the command that produced it.
+## Commands and exit codes (this round)
 
 | # | command | EXIT | log |
 |---|---|---|---|
-| 1 | `cmake --build build --target BrowserCatalogTest -j4` (baseline) | 0 | `build-1.log` |
-| 2 | `cd build/tests && ctest -R '^BrowserCatalogTest$' --output-on-failure` (baseline) | 0 | `test-2.log` |
-| 3 | `cmake --build build --target BrowserCatalogTest -j4` (test added, product code unchanged) | 0 | `build-3.log` |
-| 4 | `ctest -R '^BrowserCatalogTest$'` (RED) | **8** | `test-4.log` |
-| 5 | `cmake --build build --target BrowserCatalogTest -j4` (fix applied) | 0 | `build-5.log` |
-| 6 | `ctest -R '^BrowserCatalogTest$'` (GREEN) | 0 | `test-6.log` |
-| — | (helper corrected to be burst-sign agnostic; case 3 then passed) | — | `test-8.log` |
-| 7 | `cmake --build build --target zene BrowserCatalogTest BrowserCatalogQueryTest BrowserTempoKeyTest ControlBrowserCommandsTest LibraryBrowserTest PeakJobsTest BrowserPreviewWindowTest BrowserFeaturesWindowTest BrowserTempoKeyGuiTest BrowserProjectMediaTest BrowserTagMenuTest BrowserDragUrlTest BrowserCollectionStoreWriteTest BrowserIndexStoreWriteTest -j4` | 0 | `build-9.log` |
-| 8 | `ctest -R 'Browser\|PeakJobs' --output-on-failure` (family) | **8** | `test-10.log` |
+| 1 | `cmake --build build --target zene WaveformWidthGuiTest ... -j4` (target not yet in the generated build system) | **2** | `build-1.log`: `No rule to make target 'WaveformWidthGuiTest'` |
+| 2 | `cmake --build build --target rebuild_cache` | 0 | `build-2.log` |
+| 3 | `cmake --build build --target zene WaveformWidthGuiTest BrowserCatalogTest ControlBrowserCommandsTest LibraryBrowserTest BackgroundTasksGuiTest PeakJobsTest -j4` | 0 | `build-3.log` |
+| 4 | `ZENE_WAVEFORM_PROOF_DIR=<logs>/evidence ctest -R '^WaveformWidthGuiTest$' --output-on-failure` | 0 | `test-4.log` |
+| 5 | `git diff -- include/BrowserPeakCache.h src/core/BrowserPeakCache.cpp src/core/ControlCommandsBrowserMedia.cpp include/WaveformPreview.h src/gui/shell/WaveformPreview.cpp > <logs>/fix.patch` | 0 | `fix.patch` (203 lines) |
+| 6 | `git apply -R <logs>/fix.patch` | 0 (`REVERSE_EXIT=0`) | — |
+| 7 | `cmake --build build --target zene WaveformWidthGuiTest -j4` (round-1 diff reversed) | 0 | `build-5-red.log` |
+| 8 | `ctest -R '^WaveformWidthGuiTest$'` with the round-2 diff reversed | **8** | `test-6-red.log`, `test-8-red2.log` |
+| 9 | `git apply <logs>/fix.patch` | 0 (`RESTORE_EXIT=0`) | — |
+| 10 | `cmake --build build --target zene WaveformWidthGuiTest -j4` | 0 | `build-9-green.log` |
+| 11 | `ctest -R '^WaveformWidthGuiTest$'` | 0 (1/1) | `test-10-green.log` |
+| 12 | `cmake --build build --target LibraryBrowserTest BackgroundTasksGuiTest ControlBrowserCommandsTest BrowserCatalogTest BrowserCatalogQueryTest BrowserTempoKeyTest PeakJobsTest BrowserPreviewWindowTest BrowserFeaturesWindowTest BrowserTagMenuTest BrowserDragUrlTest BrowserCollectionStoreWriteTest BrowserIndexStoreWriteTest BrowserProjectMediaTest BrowserTempoKeyGuiTest -j4` | 0 | `build-11-family.log` |
+| 13 | `ctest -R '^(WaveformWidthGuiTest\|Browser.*\|PeakJobsTest\|LibraryBrowserTest\|BackgroundTasksGuiTest\|ControlBrowserCommandsTest)$' --output-on-failure` | **8** (15/16) | `test-12-family.log` |
 
-`test-10.log` is 13 of 14 passed: `BrowserCatalogQueryTest` fails on the tag
-store (`theQueryMatchesNameTagAndMetadata`, `categoryNarrowsTheQueryAndEmptyMeansAny`).
-It fails identically with the fix reverted (row 11 below), so it is
-pre-existing, not collateral; see Other findings.
-
-### 4b proof: the test fails without the product change and passes with it
-
-| # | command | EXIT | log |
-|---|---|---|---|
-| 9 | `git diff -- src/core/BrowserPeakCache.cpp include/BrowserPeakCache.h > .../logs/fix.patch` | 0 (`DIFF_EXIT=0`) | `fix.patch` (96 lines) |
-| 10 | `git apply -R .../logs/fix.patch` | 0 (`REVERSE_EXIT=0`) | — |
-| 11 | `cmake --build build --target BrowserCatalogTest BrowserCatalogQueryTest -j4` then `ctest -R '^(BrowserCatalogTest\|BrowserCatalogQueryTest)$' --output-on-failure` | build 0, ctest **8** | `build-12-red.log`, `test-13-red.log` |
-| 12 | `git apply .../logs/fix.patch` | 0 (`RESTORE_EXIT=0`) | — |
-| 13 | `cmake --build build --target BrowserCatalogTest -j4` then `ctest -R '^BrowserCatalogTest$'` | build 0, ctest 0 | `build-14-restored.log`, `test-15-restored.log` |
-
-Row 11 is the RED the procedure asks for, on the tree where only the test
-changed: `BrowserCatalogTest` fails on the same assertion as `test-4.log`
-(`'bucketCarriesBurst(answer, 0)' returned FALSE`), and
-`BrowserCatalogQueryTest` fails with exactly the two tag-store failures it
-shows with the fix applied. Row 13 is the restored GREEN (1/1 passed).
+After the thumbnail cache-key revision was added, the whole red/green proof was re-run on
+the final product diff, so the recorded pair matches the code that is committed:
 
 | # | command | EXIT | log |
 |---|---|---|---|
-| 14 | `cmake --build build --target zene BackgroundTasksGuiTest -j4` | 0 | `build-16.log` |
-| 15 | `ctest -R '^(BackgroundTasksGuiTest\|BrowserCatalogTest\|ControlBrowserCommandsTest\|PeakJobsTest\|LibraryBrowserTest)$' --output-on-failure` | 0 (5/5) | `test-17.log` |
-| 16 | `cmake --build build --target BrowserCatalogTest -j4` (comment-only test edit) | 0 | `build-19.log` |
-| 17 | `ctest -R '^BrowserCatalogTest$'` | 0 (1/1) | `test-20.log` |
+| 14 | `git diff -- <the five product files> > <logs>/fix.patch` | 0 (`DIFF_EXIT=0`) | `fix.patch` |
+| 15 | `git apply -R <logs>/fix.patch` | 0 (`REVERSE_EXIT=0`) | — |
+| 16 | `cmake --build build --target zene WaveformWidthGuiTest LibraryBrowserTest -j4` | 0 | `build-16-red-final.log` |
+| 17 | `ctest -R '^WaveformWidthGuiTest$' --output-on-failure` | **8** | `test-17-red-final.log`: `flat` 255 (thumbnail) and 256 (preview) |
+| 18 | `git apply <logs>/fix.patch` | 0 (`RESTORE_EXIT=0`) | — |
+| 19 | `cmake --build build --target zene WaveformWidthGuiTest LibraryBrowserTest -j4` | 0 | `build-18-green-final.log` |
+| 20 | `ctest -R '^(WaveformWidthGuiTest\|BrowserCatalogTest\|LibraryBrowserTest\|BackgroundTasksGuiTest\|ControlBrowserCommandsTest)$' --output-on-failure` | 0 (5/5) | `test-19-green-final.log` |
+| 21 | `cmake --build build --target <the 15-test family> -j4` | 0 | `build-20-family-final.log` |
+| 22 | `ctest -R '^(WaveformWidthGuiTest\|Browser.*\|PeakJobsTest\|LibraryBrowserTest\|BackgroundTasksGuiTest\|ControlBrowserCommandsTest)$' --output-on-failure` | **8** (15/16) | `test-21-family-final.log` |
+
+Row 22's single failure is `BrowserCatalogQueryTest`, explained under Other findings; every
+other test in the family passes, including the round-1 regression and both new ones.
 
 ## Gates
 
 `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3
-~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gate-21-feature-check.log 2>&1`
-exited **0** (`EXIT=0` appended to the log by the same command line; an earlier
-identical run before this report existed is `gate-18-feature-check.log`):
+~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gate-15-feature-check.log 2>&1`
+exited **0** (`EXIT=0` appended by the same command line):
 
 ```
-feature-check kads-new-p17-244 (base 34b5e30a2, 4 changed files; logs in .../logs/feature-check)
+feature-check kads-new-p17-244 (base 34b5e30a2, 12 changed files; logs in .../logs/feature-check)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -160,74 +164,76 @@ feature-check kads-new-p17-244 (base 34b5e30a2, 4 changed files; logs in .../log
 RESULT: PASS
 ```
 
-The three source files are already fork-NEW entries in
-`tests/fork-sources.txt` (`include/BrowserPeakCache.h:1082`,
-`src/core/BrowserPeakCache.cpp:1708`, `tests/src/core/BrowserCatalogTest.cpp:2812`),
-so no registration list changes. The complexity row is green because the new
-helpers (`bucketCarriesBurst`, `bucketIsSilent`) and the changed function are
-within CCN 10; the file-length row because
-`tests/src/core/BrowserCatalogTest.cpp` stays well under 500 code lines.
+Two earlier runs were red (`gate-13`, `gate-14`): the new test file must be tracked and in
+the recipe's own sorted position in BOTH manifests. It is now (`WcagContrastTest.cpp`
+sorts after it under `LC_ALL=C`), and `fork-sources.log` reports `REPRODUCES`. The new
+test source is registered in `tests/CMakeLists.txt:1667,4334`,
+`tests/fork-sources.txt` and `tests/all-sources.txt`; its CCN is under 10 and the file is
+under 500 code lines.
 
 ## Self-check
 
-1. **The regression test FAILS with the product change reverted and PASSES with
-   it.** RED: rows 9-11 - `git apply -R` of `fix.patch` exited 0, the rebuild
-   exited 0, `ctest -R '^(BrowserCatalogTest|BrowserCatalogQueryTest)$'`
-   exited **8** with
-   `BrowserCatalogTest::coarseBucketsCoverTheFramesTheyReport() 'bucketCarriesBurst(answer, 0)' returned FALSE`
-   (`test-13-red.log`). The first RED, before the fix existed at all, was
-   `test-4.log` EXIT=8 on the same assertion. GREEN: rows 12-13 -
-   `git apply fix.patch` exited 0, rebuild 0, `ctest -R '^BrowserCatalogTest$'`
-   exited **0** (1/1 passed, `test-15-restored.log`); row 6 (`test-8.log`) is
-   the same result from the first green run.
-2. **Deterministic: no timing, sleeps or races.** The test writes three fixed
-   RIFF/WAVE fixtures (`BrowserTestSupport.h::writeWave`) into a
-   `QTemporaryDir` and calls `BrowserPeakCache::peaksFor()` directly: 5 frames,
-   channels 1, one burst frame at frame 2; the same file at 4 buckets; then
-   2050 frames with the burst at frame 683. The peak cache is synchronous for
-   these calls (ms-level file reads, no worker), so no thread, timer or clock
-   is involved and the assertions are exact integers and float comparisons
-   with a 0.001 tolerance. No `QSKIP`, `QEXPECT_FAIL` or other skip in the new
-   code.
-3. **Fix at the cause and complete.** The cause was two partitions of the same
-   data: the stored peaks split by index in `aggregatePeaks()` against the
-   frame-aligned span reported by `peaksFor()`. The fix makes the aggregation
-   read the reported span (`src/core/BrowserPeakCache.cpp:72-103,291-300`), and
-   the single span value is now computed once, so no caller can observe the two
-   disagreeing. `peaksFor()` is the only caller; `browser.peaks`,
-   `browser.thumbnail`, `WaveformPreview`, `PeakJobs` were read and either do
-   not use `bucketFrames` or read it unchanged; their tests pass (rows 8, 13,
-   15).
-4. **No collateral damage.** Old project/save data does not carry peak caches
-   (the cache is memory-only: `BrowserPeakCache` has no save path), so nothing
-   on disk changes. The value of `bucket_frames` is unchanged; only the peaks
-   an answer carries change, and only when `frames % buckets != 0`. Divisible
-   requests are bit-identical to before: the new stored range
-   `[i*frames/buckets*stored/frames, ...]` reduces to the old even split when
-   `frames` is a multiple of `buckets` (`::peaksLandInTheRightBucket` and
-   `::theCacheHitsAndIsInvalidated` assert exactly those cases and pass). No
-   limit or check was added, so no other caller is newly refused. Cache hits,
-   invalidations and refusals are exercised unchanged by the existing slots
-   that pass in the same binary.
-5. **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED:
-   the RED runs above fail on the unfixed tree and pass on the fixed one.
+1. **The regression FAILS with the product change reverted and PASSES with it.** RED:
+   rows 14-17 - `git apply -R` exited 0, the rebuild exited 0, and
+   `ctest -R '^WaveformWidthGuiTest$'` exited **8** with `flat` 255 (thumbnail) and 256
+   (preview) columns (`test-17-red-final.log`). GREEN: rows 18-20 - `git apply` exited 0,
+   the rebuild exited 0, the same test exited **0** (5/5 in that run,
+   `test-19-green-final.log`). The earlier pair (rows 5-11) is the same proof before the
+   cache-key revision; the final pair is the one committed.
+2. **Deterministic.** One fixture shape in a `QTemporaryDir`: 513 mono frames, every frame
+   at full scale (`browserfixture::writeWave`, `tests/src/gui/WaveformWidthGuiTest.cpp:92-103`).
+   No thread, timer, sleep or clock: the preview reads a 1 KB file synchronously
+   (`WaveformPreview::setPath` takes the `SynchronousReadBytes` path), and the assertions
+   are exact counts of flat columns over the rendered image (`:70-79`, `:139-188`). No
+   `QSKIP`/`QEXPECT_FAIL` anywhere in the new file.
+3. **Fix at the cause and complete.** The cause was a renderer treating the answer as
+   "one bucket per column" while the answer's spans are ceiling-sized and may start past
+   EOF. The rule now lives beside the contract (`browserPeakForFrameSpan`) and both
+   renderers call it; `peaksFor()`'s answer, `bucket_frames` and the round-1 aggregation
+   are untouched, so the reported spans stay correct. Callers: `drawWaveform` has one
+   caller, `WaveformPreview` is the only GUI peaks consumer, and `browser.peaks` still
+   answers `buckets` entries for `PeakJobs` and the Python client (see Callers and
+   siblings).
+4. **No collateral damage.** Nothing is stored in a project or a save file; the only
+   derived data is the thumbnail PNG cache, whose key now carries a drawing revision so a
+   stale picture is regenerated rather than shown. Divisible frame counts are bit-identical
+   in both renderers (the spans tile the file, so column x still reads bucket x when the
+   width equals the bucket count), and the round-1 cache test plus `LibraryBrowserTest`
+   and `BackgroundTasksGuiTest` pass unchanged. No new limit or check was added, so no
+   caller is newly refused.
+5. **ALREADY-FIXED / FALSE-POSITIVE: not applicable.** The verdict is FIXED: the RED runs
+   above fail on the unfixed tree and pass on the fixed one.
+
+The reviewer's four points:
+
+* *Trailing empty buckets compressed the preview and thumbnails.* Fixed in both paths,
+  with two new deterministic cases that count flat columns on the rendered image (513
+  frames at 512 buckets). Before/after PNGs: `evidence-red/` and `evidence/`.
+* *BrowserCatalogQueryTest failed in two tag-store cases.* Pre-existing and unrelated:
+  see Other findings for the measured cause; it fails identically with the product diff
+  reverted (round 1's `test-13-red.log`) and applied (`test-21-family-final.log`).
+* *Untracked `Testing/Temporary` files remained.* They were not present when this round
+  started or after it: `git status --porcelain` printed nothing before the first edit and
+  is empty again after the commit. They are ctest's own artifacts of a run started
+  outside `build/tests`; nothing in this change writes there.
+* *The proof log directory was read-only for the review.* The round-2 directory
+  (`new-p17-244.r2/logs`) was writable for every command above; `proof.json` and the two
+  evidence PNGs are in it.
 
 ## Other findings
 
-* `BrowserCatalogQueryTest` fails on this machine, in this session, with and
-  without the fix: `theQueryMatchesNameTagAndMetadata` (a tag filter matched 0
-  files) and `categoryNarrowsTheQueryAndEmptyMeansAny`
-  (`store.setCategory(...)` returned FALSE with no reason). Both are tag-store
-  paths the peak cache never touches; the failing lines are
-  `tests/src/core/BrowserCatalogQueryTest.cpp:142,146,180-181`. The test never
-  calls `BrowserTagStore::instance().openAt()` in `initTestCase` (`:80-88`),
-  so it saves through `browserTagStorePath()`
-  (`src/core/BrowserCatalog.cpp:563-568`), the configured working directory.
-  `docs/qwen-fixes-2026-10/cluster-new-p15-2.md:58` recorded the same
-  non-isolation. Not fixed here: it is outside this cluster's scope.
-* Tail spans can be empty when a request is finer than the file allows (for
-  example 5 frames at 4 buckets, or 3000 frames at 2048 buckets: the ceiling
-  span covers more frames than the file has). Those buckets are reported as
-  silence, which the header now states. That is the honest reading of the
-  reported span, and it is asserted in the exhaustion case above; the old code
-  hid it by mis-aligning the peaks instead.
+* `BrowserCatalogQueryTest::theQueryMatchesNameTagAndMetadata` and
+  `::categoryNarrowsTheQueryAndEmptyMeansAny` fail on this machine with and without this
+  change. Cause, measured: the test never opens the tag store at a temporary path
+  (`tests/src/core/BrowserCatalogQueryTest.cpp:80-88`), so `BrowserTagStore::add` /
+  `setCategory` save through `browserTagStorePath()` = `ConfigManager`'s working directory
+  (`src/core/BrowserCatalog.cpp:563-568`), and `~/Documents/Zene Studio` does not exist in
+  this environment (`ls`: "No such file or directory"), so the save fails and the tag is
+  never there. Not fixed here: it is test isolation outside this cluster's scope (the
+  sibling report `docs/qwen-fixes-2026-10/cluster-new-p15-2.md:58` recorded the same
+  non-isolation).
+* `WaveformPreview` keeps the bucket list twice (`m_peaks` for the public `peaks()`
+  accessor, `m_buckets` for painting). That is deliberate: converting inside `paintEvent`
+  would allocate once per repaint.
+* `paintedRows()` counts text pixels as painted; only the bottom-right duration label is
+  affected and the threshold is half the widget's height.

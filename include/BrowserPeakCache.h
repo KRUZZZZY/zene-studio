@@ -72,6 +72,19 @@ struct LMMS_EXPORT BrowserPeak
 	float max = 0.0f;
 };
 
+/*! The peak of the frames [\a firstFrame, \a lastFrame] of \a peaks - the buckets of
+ *  a \a frames-frame file answered at \a bucketFrames frames per bucket.
+ *
+ *  Bucket i carries the frames [i * bucketFrames, (i + 1) * bucketFrames), and a span
+ *  that starts past the last frame carries none of them, so a renderer that spread the
+ *  buckets evenly over its own width would compress the file and draw a false silent
+ *  tail whenever the frame count is not a multiple of the bucket count. Mapping each
+ *  of its columns to the frames of the file and merging the buckets under them draws
+ *  the whole duration at the whole width, whichever bucket count answered it.
+ */
+LMMS_EXPORT BrowserPeak browserPeakForFrameSpan(const QList<BrowserPeak>& peaks, qint64 frames,
+	qint64 bucketFrames, qint64 firstFrame, qint64 lastFrame);
+
 /*! The peak cache. One entry per file, at a fixed fine resolution, aggregated
  *  on read to whatever resolution the caller asked for.
  */
