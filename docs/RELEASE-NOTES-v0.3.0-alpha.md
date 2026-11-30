@@ -2860,7 +2860,12 @@ back. Safe-start mode covers it, with a MARKER and one load-time predicate:
   interface shows, offers, accepts or clears it** — an unclean exit skips third-party plugin
   instances on the next launch, the offer of a normal start is printed on stderr and held on the
   control surface, and there is no dialog, banner, menu item or toolbar button for any of it.
-  `docs/KNOWN-LIMITATIONS.md` carries the same sentence.
+  `docs/KNOWN-LIMITATIONS.md` carries the same sentence. *(Updated 2026-11-29, cluster gui-1129: the
+  offer alone is now a NON-MODAL startup notice — `gui::showSafeStartNotice`,
+  `include/SafeStartPrompt.h`, on the main window before any project is loaded, its two buttons the
+  session switch, `safestart.get_state`'s `offer.shown` reporting that it was displayed, and an
+  agent instance offered it too because nothing waits for a click; the rest of the sentence still
+  holds. See `docs/KNOWN-LIMITATIONS.md` for the live entry.)*
 - **The proof is registered, in two binaries:** `SafeStartTest` (`tests/src/core/SafeStartTest.cpp`)
   raises a REAL signal in a forked child (and SIGKILL, which no handler can catch) and shows the next
   launch reading the crashed session's own record, with the negative control that a clean exit leaves
