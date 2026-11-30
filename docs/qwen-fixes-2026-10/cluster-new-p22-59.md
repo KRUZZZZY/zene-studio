@@ -97,26 +97,35 @@ index 1 to exist (the effect-requiring test next door skips for the same reason)
 
 ## Self-check
 
-- **Regression test with the product change reverted (exit codes).** There is no product change to revert:
-  the verdict is FALSE-POSITIVE. The equivalent proof: with `ControlCommandsReference.cpp:79` replaced by
-  the truncating conversion the finding assumes, `aFractionalClipIndexCopiesNothing` fails (exit 1,
-  test-3-sabotage.log; exit 2 with the sibling sabotage, test-4-sabotage-both.log), and with the
-  branch's code it passes (exit 0, test-2-direct.log, test-5-restored.log). The unmodified branch passing
-  is the finding's refutation, not a gap: `1.5` is refused and nothing is copied.
-- **Determinism.** No timing, sleeps or races. The slot injects fixed values only: `QJsonArray{1.5}` and
+- **ASK 1 — "The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+  There is no product change to revert: the verdict is FALSE-POSITIVE. The equivalent proof: with
+  `ControlCommandsReference.cpp:79` replaced by the truncating conversion the finding assumes,
+  `aFractionalClipIndexCopiesNothing` fails (exit 1, test-3-sabotage.log; exit 2 together with the sibling
+  sabotage, test-4-sabotage-both.log), and with the branch's code it passes (exit 0, test-2-direct.log and
+  test-5-restored.log). The pin passing on the unmodified branch is the finding's refutation, not a gap:
+  `1.5` is refused and nothing is copied.
+- **ASK 2 — "The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+  values it uses)."** No timing, sleeps or races. The slot injects fixed values only: `QJsonArray{1.5}` and
   `QJsonArray{1}` against a project saved to a `QTemporaryDir`, clips at ticks 192 and 480, and asserts on
   the synchronous `ControlResult` and the clip list; no audio, no threads.
-- **Cause and completeness.** The rejection is the `-1` default plus the `index < 0` guard
-  (`ControlCommandsReference.cpp:79-84`). Every caller of `chosen()` was checked: `copyClips` (`:168`),
-  `copyDevices` (`:226`) and `copy_tracks` through `transplant::importTrackElements`
-  (`ControlCommandsImportTracks.cpp:155`, the same `toInt(-1)` + range-check shape), plus the GUI caller
-  (`ReferenceProjectPanel.cpp:249-281`, which sends `int`s). The two siblings get their own pin.
-- **No collateral damage.** No product, header, schema or snapshot file is modified; saved projects load as
-  before; the new assertions only observe. Nothing was added to the audio path, to undo, or to the command
-  registry — the ControlCommandsSnapshot canary is untouched.
-- **Verdict evidence.** `src/core/ControlCommandsReference.cpp:79-84` (default `-1` and the range check),
-  `src/core/ControlSchema.cpp:50` (scalar `integer` args already whole-number only), the Qt 6 `toInt`
-  contract quoted above, and the measured `toInt(-1) == -1` for `1.5` on Qt 6.12.0.
+- **ASK 3 — "The fix is at the cause and complete: every caller and sibling of what you changed was checked
+  and stays consistent."** Nothing is changed in the product. The rejection is the `-1` default plus the
+  `index < 0` guard (`ControlCommandsReference.cpp:79-84`). Every caller of `chosen()` was checked:
+  `copyClips` (`:168`), `copyDevices` (`:226`) and `copy_tracks` through
+  `transplant::importTrackElements` (`ControlCommandsImportTracks.cpp:155`, the same `toInt(-1)` +
+  range-check shape), plus the GUI caller (`ReferenceProjectPanel.cpp:249-281`, which sends `int`s). The
+  two siblings get their own pin.
+- **ASK 4 — "No collateral damage: old projects and saved data still load as before, and any limit or check
+  you added does not hit other callers that legitimately exceed it."** No product, header, schema or
+  snapshot file is modified; saved projects load exactly as before; the new assertions only observe.
+  Nothing was added to the audio path, to undo, or to the command registry — the ControlCommandsSnapshot
+  canary is untouched. The whole `ArrangingSpacerReferenceTest` binary still passes (14 passed, 0 failed,
+  1 pre-existing plugin skip, test-6-restored-all.log).
+- **ASK 5 — "If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+  contract that shows it."** `src/core/ControlCommandsReference.cpp:79-84` (the `-1` default and the range
+  check), `src/core/ControlSchema.cpp:50` (scalar `integer` args are already whole-number only), the Qt 6
+  `toInt` contract quoted above (`https://doc.qt.io/qt-6/qjsonvalue.html#toInt`), and the measured
+  `toInt(-1) == -1` for `1.5` on this box's Qt 6.12.0 (probe-qjson-toint-run.log).
 
 ## Other findings (not fixed here)
 
