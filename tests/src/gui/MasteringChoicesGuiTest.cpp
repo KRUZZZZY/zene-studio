@@ -37,8 +37,10 @@
 #include <QComboBox>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include "CommandForm.h"
@@ -107,6 +109,33 @@ QStringList publishedList(const QJsonObject& published, const char* key)
 {
 	QStringList out;
 	for (const QJsonValue& value : published.value(QLatin1String(key)).toArray()) { out.append(value.toString()); }
+	return out;
+}
+
+/*! The implementation and control-surface prose a form must not show (UX heuristics T03/T04): a C++
+ *  scope or call, the C++ null words, and a raw "group.verb" command id. Each of them names the
+ *  machinery or the wire where the person should be told what happens.
+ */
+QStringList implementationMarkers(const QString& text)
+{
+	static const QRegularExpression commandId(QStringLiteral("[a-z][a-z0-9_]+\\.[a-z][a-z0-9_]+"));
+	QStringList found;
+	for (const char* marker : {"::", "()", "nullptr", "undefined", "NaN", "MasteringJob", "defaultCandidates"})
+	{
+		if (text.contains(QLatin1String(marker))) { found.append(QLatin1String(marker)); }
+	}
+	if (const QRegularExpressionMatch id = commandId.match(text); id.hasMatch()) { found.append(id.captured(0)); }
+	return found;
+}
+
+//! Every description the mastering family publishes, as the Auto-Master form and the help window read it.
+QStringList masteringDescriptions()
+{
+	QStringList out;
+	for (const char* id : {"mastering.run", "mastering.list_candidates", "mastering.get_state", "mastering.sequence_list"})
+	{
+		if (const ControlCommand* command = ControlRegistry::instance()->command(QLatin1String(id))) { out.append(command->description); }
+	}
 	return out;
 }
 
@@ -234,6 +263,43 @@ private slots:
 		QCOMPARE(genreBox->currentData().value<QJsonValue>().toString(), QStringLiteral("electronic"));
 		QCOMPARE(targetBox->currentData().value<QJsonValue>().toString(), QStringLiteral("streaming-14"));
 		form->close();
+	}
+
+	/*! The Auto-Master form explains the run to a musician, not to the machinery. The form shows the
+	 *  registered description (DevicePanelTest pins that identity: the same text control.commands_list
+	 *  and MCP hand an agent), so that paragraph is what this checks: no C++ class name or call, no
+	 *  raw command id, no C++ null word - and still the facts a person acts on, the candidates, the
+	 *  folder they go in and the undo bound. Before the fix it read "branch every candidate of
+	 *  MasteringJob::defaultCandidates() off that one render ... the control surface (control.ping
+	 *  included) stays answerable ... appears in `mastering.get_state`'s `last_run`". */
+	void autoMasterFormReadsAsProseNotAsApi()
+	{
+		QMenu menu;
+		ShellCommandMenus::populateProject(&menu);
+		QAction* entry = lmms::test::menuAction(&menu, {QStringLiteral("Auto-Master...")});
+		QVERIFY2(entry != nullptr, "Project Tools has no Auto-Master entry");
+		entry->trigger();
+		CommandForm* form = nullptr;
+		QTRY_VERIFY_WITH_TIMEOUT((form = visible<CommandForm>()) != nullptr, 3000);
+		QLabel* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
+		QVERIFY2(about != nullptr, "the Auto-Master form has no about paragraph");
+		const QString text = about->text();
+		QCOMPARE(text, ControlRegistry::instance()->command(QStringLiteral("mastering.run"))->description);
+		const QStringList markers = implementationMarkers(text);
+		QVERIFY2(markers.isEmpty(), qPrintable(QStringLiteral("the Auto-Master form shows implementation or "
+			"control API prose: %1").arg(markers.join(QStringLiteral(", ")))));
+		for (const QString& word : {QStringLiteral("candidate"), QStringLiteral("folder"), QStringLiteral("undo")})
+		{
+			QVERIFY2(text.contains(word), qPrintable(QStringLiteral("the paragraph never says '%1'").arg(word)));
+		}
+		form->close();
+		// The rest of the family reads the same way: no description in it names the engine's C++ class
+		// (the help window shows these descriptions, and the candidate list's is one of them).
+		for (const QString& description : masteringDescriptions())
+		{
+			QVERIFY2(!description.contains(QStringLiteral("MasteringJob")) && !description.contains(QStringLiteral("defaultCandidates")),
+				qPrintable(QStringLiteral("a mastering description names the engine's class: %1").arg(description.left(90))));
+		}
 	}
 };
 
