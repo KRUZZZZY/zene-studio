@@ -132,6 +132,17 @@ compile error: the reverted patch removes the escape, not the function.
 
 ## Self-check
 
+Completion check (`submit_check.py <worktree> new-p17-89`, `submit-check-2.log`, unpiped EXIT=0):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p17-89.md
+  PASS  tests added or changed - tests/src/core/ProjectRecoveryTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
 - **The regression test FAILS with the product change reverted and PASSES with it (exit
   codes).** Reverted: rebuild EXIT=0 (`build-4-reverted.log`) then
   `ctest -R '^ProjectRecoveryTest$'` **EXIT=8** (`test-5-reverted-red.log`), assertion
