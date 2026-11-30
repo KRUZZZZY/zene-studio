@@ -118,6 +118,7 @@ are captured before and after) and this report; the product commit is the same.
 | 4b GREEN build | `cmake --build build --target MidiClipStepMenuTest -j4` | 0 | `step4b.log` (`BUILD_GREEN_EXIT=0`), `build-7-restored.log` |
 | 4b GREEN test | `cd build/tests && ctest -R '^MidiClipStepMenuTest$' --output-on-failure` | 0 (1/1) | `step4b.log` (`TEST_GREEN_EXIT=0`), `test-7-green-4b.log` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0, `RESULT: PASS` (8 rows) | `gates-1.log` |
+| submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-157` | 0, `RESULT: PASS - submit` | `submit-check-1.log` |
 
 ## GUI proof
 
@@ -233,7 +234,11 @@ All captures are 1600x1000 PNGs in `LOGDIR2/shots/`, outside git.
 - **Not claimed.** The window captures cannot show the numeric drift itself, and the large clip's strip shows
   no button at all; the wide case's numeric proof is the red/green test output, and the images show the
   entry point driven and the resulting state it leaves.
-- **Completion check.** `submit_check.py <worktree> new-p23-157` → see `submit-check-1.log` in LOGDIR2.
+- **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-157`
+  (`LOGDIR2/submit-check-1.log`, `EXIT=0`): `PASS` for commits on the branch, clean tree, report, tests added
+  or changed, and gates; `RESULT: PASS - submit`. The proof manifest is `LOGDIR2/proof.json` (unit
+  `new-p23-157`, 15 artifacts: two `regression-test` with red 8 / green 0, twelve `screenshot` with their
+  sha256 and driver command, one `log`).
 
 ## Other findings
 
