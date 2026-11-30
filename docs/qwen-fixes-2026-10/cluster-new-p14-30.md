@@ -157,19 +157,58 @@ The whole cycle is summarised in `logs/fix-patch-cycle.log`.
 
 ## Self-check
 
-- **A verdict with evidence** — REAL, evidence above (`:164-173`, `:257`, `:185`, `:202` at base;
-  reproduction message from `test-2-red.log`).
-- **A deterministic regression test that fails without the fix and passes with it** — step 4b
-  (EXIT 8 without the product change, EXIT 0 with it), no timing, sleeps or races; coalescing
-  window pinned to 0 so undo steps do not depend on wall-clock time.
-- **Fix at the cause, callers and siblings checked** — the per-row endpoint check is gone; the
-  combined check is the only endpoint rule; the sibling comment in
-  `ControlCommandsNoteShape.cpp` was updated; other note commands edit one note per argument and
-  are unchanged.
-- **No collateral damage** — no serialization, schema, description or reply shape changed; the
-  limit still refuses a note left past `MaxSongLength` (negative control in the test); the family
-  runs above (10/10 tests across 7 binaries) pass.
-- **Realtime, undo, commands** — no realtime code touched, one undo step (asserted), no control
-  command added (`ControlCommandsSnapshot` canary untouched; no gate failure).
-- **Registration and gates** — both files already registered; `feature_check.py` RESULT: PASS
-  (EXIT 0).
+The five ASK items of `submit_check.py` (`logs/submit-1.log`), answered in its order:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit
+   codes)."** `git apply -R logs/fix.patch` (EXIT 0) then `cmake --build build --target
+   NoteEditRangeTest -j4` (EXIT 0) then `ctest -R NoteEditRangeTest --output-on-failure` **EXIT 8**
+   (`test-7-red-reverse.log`: `FAIL! : NoteEditRangeTest::aBatchWhoseFinalShapeFitsIsAccepted()
+   'moved.ok' returned FALSE. (edits[1] ends at 3839568, past the song limit of 1919808)`,
+   `Totals: 11 passed, 1 failed`). `git apply logs/fix.patch` (EXIT 0), rebuild (EXIT 0),
+   `ctest -R NoteEditRangeTest` **EXIT 0** (`test-8-green-reapply.log`: `100% tests passed out of
+   1`, and `test-4-green-single.log`: `PASS : NoteEditRangeTest::aBatchWhoseFinalShapeFitsIsAccepted()`).
+2. **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+   values it uses)."** No sleeps, threads or timers. The only wall-clock element in this area is
+   undo coalescing (`control.set_undo_coalescing`, a 400 ms window); the test sets `window_ms` 0
+   (every command its own undo step) and restores `control::UndoCoalesceWindowMs` at the end, so
+   the single `control.undo` cannot depend on time. The values are injected through the command's
+   own arguments and the model (`position = MaxSongLength - 48`, `length = 48`), and the limit is
+   read from the engine's constant `MaxSongLength`, not hard-coded.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was
+   checked and stays consistent."** Cause: the per-row `checkEndPosition()` call
+   (base `:257`) is removed with its helper (base `:164-173`), so the endpoint rule is the
+   combined `checkFinalShapes()` only (`:193`, called at `:253`). Callers: `resolveEdits()` has one
+   caller, `editNotes()` (`:423`), unchanged. Siblings: the stale reference to the removed helper
+   in `src/core/ControlCommandsNoteShape.cpp:190-192` was updated; `checkNewEndPosition()` there is
+   a per-new-note check (`note.add_many` has one note per row, no combined shape) and is unchanged;
+   `note.move`, `note.resize`, `note.repeat`, `note.harmony`, `note.melody`, `note.record` and
+   `note.steps` each edit one note per argument and keep their own end checks. The remaining
+   per-row check in the same loop (`checkRecurPattern`) is a different rule and is listed under
+   "Other findings" instead of being changed.
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or
+   check you added does not hit other callers that legitimately exceed it."** No serialization,
+   schema, description, reply shape or checkpoint changed, so saved projects load and save exactly
+   as before. No limit was added; the existing limit is now applied to the shape a batch leaves
+   behind, and `recordFinalShape()` seeds that shape from the note's own position and length, so a
+   note that already ends past `MaxSongLength` is still refused by any batch that leaves it
+   there (no other caller becomes able to exceed it) and a batch that repairs such a note is now
+   accepted. The negative control in the test (`position: 1`, `length: MaxSongLength` -> refused,
+   nothing written) proves the limit is still enforced. Family runs: 5/5 binaries
+   (`test-5-family.log`) and 2/2 GUI binaries (`test-6-gui-family.log`) pass, EXIT 0 both.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+   contract that shows it."** Not applicable: the verdict is FIXED. The code that showed the bug
+   before the fix is `src/core/ControlCommandsNoteEdit.cpp:164-173` and `:257` at base
+   `34b5e30a2`, and the contract it broke is the one `recordFinalShape()` (`:185` at base) and
+   `checkFinalShapes()` (`:202` at base) implement.
+
+Procedure items:
+
+- **Realtime, undo, commands** — no process/render code touched, nothing added that allocates,
+  locks, waits or logs on the audio thread; one `MidiClip` checkpoint and one undo step (asserted
+  by the test); no control command added, so `ControlCommandsSnapshot` and its canary are
+  untouched.
+- **Registration and gates** — no new product file; `src/core/ControlCommandsNoteEdit.cpp`,
+  `src/core/ControlCommandsNoteShape.cpp` and `tests/src/core/NoteEditRangeTest.cpp` are already
+  in `tests/fork-sources.txt`; `feature_check.py` **RESULT: PASS** (EXIT 0, `gates-1.log`).
+- **Honest sequence** — `build-1-red.log` keeps my own first compile error in the new test
+  (EXIT 2) instead of hiding it.
