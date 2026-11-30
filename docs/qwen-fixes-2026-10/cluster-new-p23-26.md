@@ -130,6 +130,13 @@ cannot fail.
   [SessionSceneFollow.cpp:350](src/core/SessionSceneFollow.cpp:350)); idle readings are skipped
   ([ControlCommandsSession.cpp:300](src/core/ControlCommandsSession.cpp:300)). The probe (row 5 above) shows
   a playing column at 255 reported with the song holding 0 tracks.
+- **`submit_check.py` result: PASS, no FAIL.** `python3
+  /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-26` printed `RESULT:
+  PASS - submit` with EXIT=0 (log `logs/submit-check-1.log`); the five ASK items of that run are the five
+  bullets above, answered in order. The gates row ran the shared `feature_check.py` again inside the check
+  and passed. The proof manifest is `logs/proof.json` (`unit` new-p23-26, `commit` the report commit,
+  `code-reference` artifacts at `src/core/ControlCommandsSession.cpp:297` and
+  `include/SessionScheduler.h:378`, and the probe and gate logs).
 
 ## Other findings
 
