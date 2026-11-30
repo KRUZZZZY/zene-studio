@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QEvent>
 #include <QJsonArray>
@@ -109,7 +110,11 @@ tick_t ArrangerRangeOverlay::tickAt(int x) const
 	const float ppb = std::max(1.f, m_editor->pixelsPerBar());
 	const double ticks = m_editor->currentPosition().getTicks() + (x - contentLeft()) * TimePos::ticksPerBar() / ppb;
 	const double snap = std::max(1.0, static_cast<double>(m_editor->getSnapSize()) * TimePos::ticksPerBar());
-	return static_cast<tick_t>(std::max(0.0, std::round(ticks / snap) * snap));
+	const double rounded = std::round(ticks / snap) * snap;
+	// The view's left edge is a tick itself, so snapping can round an edge past the last tick a tick_t holds, and a
+	// floating to integer conversion out of range is undefined. The mapping stops at the tick domain's ends - no point
+	// is negative, and every point inside the range maps as it did before.
+	return static_cast<tick_t>(std::clamp(rounded, 0.0, static_cast<double>(std::numeric_limits<tick_t>::max())));
 }
 
 Track* ArrangerRangeOverlay::trackAt(int y) const
