@@ -90,6 +90,31 @@ void pumpEvents(int passes)
 	for (int i = 0; i < passes; ++i) { QCoreApplication::processEvents(); }
 }
 
+//! A clip whose saved dimensions are @a width x @a height, at a file no decoder reads: every tile stays the plain
+//! block, so the 1 px ground line between two tiles can be counted without any thumbnail.
+VideoAttachment savedAspect(int width, int height)
+{
+	VideoAttachment attachment;
+	attachment.path = QStringLiteral("/nowhere/aspect.mkv");
+	attachment.offset = 2 * Bar;
+	attachment.fps = 25.0;
+	attachment.duration = 8.0;
+	attachment.width = width;
+	attachment.height = height;
+	return attachment;
+}
+
+//! The x of every ground-coloured 1 px line between the tiles of the strip in @a image, inside @a span.
+QVector<int> tileGaps(const QImage& image, QPair<int, int> span, const QColor& ground)
+{
+	QVector<int> gaps;
+	for (int x = span.first + 1; x + 1 < span.second; ++x)
+	{
+		if (image.pixelColor(x, VideoLane::LaneHeight / 2) == ground) { gaps.append(x); }
+	}
+	return gaps;
+}
+
 } // namespace
 
 class ArrangerOverlaysVideoLaneTest : public QObject
@@ -397,6 +422,30 @@ private slots:
 		QCOMPARE(lane->height(), 0);
 	}
 
+	void theStripOfExtremeSavedDimensionsIsNotCutIntoSlivers()
+	{
+		auto* lane = m_editor->findChild<VideoLane*>();
+		QVERIFY(lane != nullptr);
+		const int stripHeight = VideoLane::LaneHeight - 2;  // the lane less its 1 px top and bottom border
+		// The ordinary case is untouched: 160 x 90 is a 49 px tile at the 28 px strip, its ground line 48 px in.
+		const QVector<int> ordinary = gapsForSavedAspect(lane, 160, 90);
+		QVERIFY2(!ordinary.isEmpty(), "the 160 x 90 strip drew no tile at all");
+		QCOMPARE(ordinary.first(), lane->drawnSpan().first + stripHeight * 160 / 90 - 1);
+		// Saved dimensions come from the project file, so they are not bounded: width 920350135 with height 1
+		// overflowed the int product (28 * 920350135 wraps to 4) and the strip came out as 8 px slivers. Widened
+		// and clamped, one tile covers the whole strip, so no ground line is left inside it.
+		for (const int width : {920350135, 460175067, 153391689})
+		{
+			const QVector<int> gaps = gapsForSavedAspect(lane, width, 1);
+			QVERIFY2(gaps.isEmpty(), qPrintable(QStringLiteral("saved %1 x 1: %2 ground lines inside the strip, the first at x=%3")
+				.arg(width).arg(gaps.size()).arg(gaps.value(0))));
+		}
+		// The bound is generous: 3:1 is a real aspect ratio and keeps its own 84 px tile.
+		const QVector<int> wide = gapsForSavedAspect(lane, 3, 1);
+		QVERIFY2(!wide.isEmpty(), "the 3:1 strip drew no tile at all");
+		QCOMPARE(wide.first(), lane->drawnSpan().first + stripHeight * 3 - 1);
+	}
+
 #ifdef ZENE_HAVE_FFMPEG
 	void theThumbnailsArriveOneAtATimeFromARealVideo()
 	{
@@ -435,6 +484,16 @@ private:
 	tick_t visibleTicks() const
 	{
 		return arrangerzoom::visibleTicks(m_editor);
+	}
+
+	//! Attaches a clip saved as @a width x @a height, repaints the lane from the song start and returns the ground
+	//! lines the strip's tiles left inside the span it drew.
+	QVector<int> gapsForSavedAspect(VideoLane* lane, int width, int height)
+	{
+		VideoReference::instance().set(savedAspect(width, height));
+		Engine::getSong()->setPlayPos(0);
+		pumpEvents(2);
+		return tileGaps(lane->grab().toImage(), lane->drawnSpan(), tokens::palette().panel);
 	}
 
 	QTemporaryDir m_home;
