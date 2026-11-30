@@ -374,6 +374,59 @@ private slots:
 	}
 
 
+	/*! The removal's redo, driven to the end (new-p16-49): an enabled chain's
+	 *  only device is unloaded, the undo puts it back and switches the chain on
+	 *  again, and the REDO takes it off again. The original removal switches an
+	 *  emptied chain off inside EffectChain::removeEffect, and the redo takes the
+	 *  rebuilt device off through that same function, so the empty chain is off
+	 *  after the redo exactly as it was after the removal. The recorded enabled
+	 *  value belongs to the undo; a redo that restored it instead would switch
+	 *  the emptied chain BACK ON. */
+	void aRedoneUnloadOfTheSoleEffectLeavesTheEmptyChainOff()
+	{
+		QString device;
+		QString deviceName;
+		QVERIFY2(loadableDevice(&device, &deviceName), "this build lists no loadable effect module");
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		Mixer* mixer = Engine::mixer();
+		const int index = mixer->createChannel();
+		const QString channel = control::channelIdOf(mixer->mixerChannel(index));
+		EffectChain* chain = &mixer->mixerChannel(index)->m_fxChain;
+		ScriptEngine* engine = ScriptEngine::instance();
+		QString error;
+		QCOMPARE(int(engine->runString(qstr(
+			"zene.mixer():channel(%1):chain():loadEffect(\"%2\")\n").arg(index).arg(device), &error)),
+			int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+		QVERIFY(chain->isEnabled());
+		const QString fx = QStringLiteral("fx-%1").arg(chain->effects().front()->id());
+		journal->clearJournal();
+
+		QCOMPARE(int(engine->runString(qstr(
+			"local reply, err = zene.command('plugin.unload', {target = '%1', plugin = '%2'})\n"
+			"print(reply ~= nil and 'unloaded' or ('refused ' .. tostring(err)))\n").arg(channel, fx), &error)),
+			int(ScriptEngine::RunResult::Ok));
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QVERIFY(engine->takeLogMessages().contains(qstr("unloaded")));
+		QVERIFY(chain->effects().empty());
+		QVERIFY2(!chain->isEnabled(), "the removal of the only device did not switch the emptied chain off");
+
+		journal->undo();
+		QCOMPARE(static_cast<int>(chain->effects().size()), 1);
+		QCOMPARE(QString::fromUtf8(chain->effects().front()->descriptor()->name), deviceName);
+		QVERIFY(chain->isEnabled());
+
+		journal->redo();
+		QVERIFY2(chain->effects().empty(), "the redo did not take the device its undo built off the chain");
+		QVERIFY2(!chain->isEnabled(), "the redo left the emptied chain enabled; the removal it replays switches it off");
+
+		mixer->deleteChannel(index);
+		engine->takeLogMessages();
+	}
+
+
 	/*! A chain with two devices, switched off, loses one by a script: the chain
 	 *  stays non-empty, so the flag does not change, and one undo puts the device
 	 *  back in its place with the chain still off and no checkpoint left. */
