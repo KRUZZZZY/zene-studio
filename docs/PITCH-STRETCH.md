@@ -63,10 +63,12 @@ Three consequences, all deliberate:
 * **The default is unchanged.** Every project written before this feature renders through the resampler
   with a ratio of exactly 1.0 in the new code path's terms, i.e. as it always did. There is no new
   `<warp>` element, no new attribute and no `UPGRADE_METHODS` entry for a clip that does not ask.
-* **A clip with no rate change is never routed through the stretcher.** `rendersLinearly()` (no markers
-  and the default tempo mode) means there is nothing to preserve the pitch across, so the historical
-  path stays the historical path even if the mode was somehow set — and the command *refuses* the
-  meaningless case rather than promising a pitch the next playback pass would not deliver.
+* **A clip with no rate change is never routed through the stretcher — but it still stores the
+  mode.** `rendersLinearly()` (no markers and the default tempo mode) means there is nothing to
+  preserve the pitch across, so the historical path stays the historical path. The mode is the
+  clip's own setting, so it is stored anyway and renders the rate change from the pass in which a
+  marker or the clip's source tempo gives it one: choosing a mode before authoring the warp changes
+  nothing yet, and one `control.undo` takes it back.
 * **The two modes agree on everything except the waveform.** The stretcher consumes
   `1 / (converterRatio × sampleRateRatio × freqRatio)` source frames per output frame — the reciprocal
   of the ratio the resample path hands `AudioResampler` — so both modes put the same source frames on
@@ -86,10 +88,13 @@ Three consequences, all deliberate:
 (`src/core/ControlCommandsWarpEdit.cpp`), headless-safe (empty `requires`), and it **refuses**:
 
 * a `mode` the engine does not know — `invalid_args`;
-* `preserve_pitch` on a clip that renders linearly — `refused`, with the reason and the next step
-  ("author the warp first, or declare the clip's own source tempo");
 * `rubberband` in a build configured without the library — `refused`, naming `preserve_pitch` as the
   stretch to use instead (§7; a *file* asking for it is not refused, it loads and renders through WSOLA).
+
+Nothing else is refused: a mode is the clip's own setting, so it is stored on a clip that renders
+linearly too. The reply's `renders_linearly` says whether the mode is in effect yet, and a later
+marker or source tempo makes the same stored mode live without re-setting it — one call is one undo
+step either way.
 
 Over the socket:
 
