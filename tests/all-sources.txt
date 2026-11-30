@@ -811,6 +811,7 @@ include/RetroMidiCapture.h
 include/RetroMidiCaptureSettings.h
 include/RetroMidiClipWriter.h
 include/RetroMidiRing.h
+include/RevisionComparisonText.h
 include/RevisionTimeline.h
 include/RingBuffer.h
 include/RmsHelper.h
@@ -2581,6 +2582,7 @@ src/gui/RecordingRecoveryMenu.cpp
 src/gui/ReferenceProjectPanel.cpp
 src/gui/RenderPresetMenu.cpp
 src/gui/RenderRangeMenu.cpp
+src/gui/RevisionComparisonText.cpp
 src/gui/RowTableView.cpp
 src/gui/SampleEditorDialog.cpp
 src/gui/SampleRangeFields.cpp
@@ -3599,6 +3601,7 @@ tests/src/gui/RenderMenuQueueTest.cpp
 tests/src/gui/RenderPresetMenuTest.cpp
 tests/src/gui/RenderRangeMenuTest.cpp
 tests/src/gui/RevisionsDocsTest.cpp
+tests/src/gui/RevisionsWorkflowTest.cpp
 tests/src/gui/RowTableViewTest.cpp
 tests/src/gui/SampleClipWarpModeMenuTest.cpp
 tests/src/gui/SampleEditorDialogTest.cpp
