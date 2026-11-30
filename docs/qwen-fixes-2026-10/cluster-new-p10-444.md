@@ -74,7 +74,9 @@ All output under `/home/kruzzzzy/.config/kads/zene/state/runs/new-p10-444.r1/log
 | 4b reapply it | `git apply .../logs/fix.patch` (worktree) | 0 | fix restored |
 | Rebuild with the fix | `cmake --build build --target zene vst3effect Vst3EditorTest -j4` (worktree) | 0 | `build-6.log` |
 | GREEN again | `ctest -R Vst3EditorTest --output-on-failure` (`build/tests`) | 0 | `test-7.log` |
+| Family after the commit | `ctest -R "Vst3\|PluginNativeEditor\|EffectEditorTeardown\|ClapHost" --output-on-failure` (`build/tests`) | 0 | `test-8.log` — 11/11 passed |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gate-1.log` — `RESULT: PASS`, complexity and file-length "no new item in your files" |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-444` | 0 | `submit-1.log` — `RESULT: PASS - submit`, no FAIL |
 
 The direct binary run (`./Vst3EditorTest`, `build/tests`, exit 0) printed
 `VST3_EDITOR_SCALE_GUARD_EVIDENCE infinity, NaN, 1e300 and 1e-300 keep 400x300, zoom 3 -> 1200x900`
