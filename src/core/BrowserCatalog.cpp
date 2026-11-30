@@ -330,9 +330,51 @@ bool skippedForDepth(const QFileInfo& entry, int depth)
 		&& depth + 1 > kMaxDepth;
 }
 
+//! True when \a entry is a directory the walk was going to look into but cannot:
+//! it has no read permission, so every file below it is out of reach. A link is
+//! never followed and a dot-directory is never part of the answer by design, so
+//! neither of those hides anything the query was promised.
+bool unreadableDirectory(const QFileInfo& entry)
+{
+	return entry.isDir() && !entry.isSymLink() && !entry.isReadable()
+		&& !entry.fileName().startsWith(QLatin1Char('.'));
+}
+
+/*! Classifies one entry of a directory the walk just read: a file is appended to
+ *  \a out, an ordinary directory is queued for a later visit, an LV2 bundle is
+ *  appended as one item. \a readable is what the entry's permission said, and an
+ *  unreadable one is never part of the answer.
+ *
+ *  Answers whether the answer is now a PREFIX of what the directory holds, i.e.
+ *  whether the entry hides files the walk will never look at: a directory without
+ *  read permission, or one the depth limit keeps out.
+ */
+bool entryHidesFiles(const QFileInfo& entry, bool readable, int depth, QStringList* out,
+		QList<QPair<QString, int>>* queue)
+{
+	if (!readable) { return unreadableDirectory(entry); }
+	if (browserIsLv2Bundle(entry))
+	{
+		out->append(entry.absoluteFilePath());
+		return false;
+	}
+	if (!entry.isDir())
+	{
+		out->append(entry.absoluteFilePath());
+		return false;
+	}
+	if (walkMayDescend(entry, depth))
+	{
+		queue->append({entry.absoluteFilePath(), depth + 1});
+		return false;
+	}
+	return skippedForDepth(entry, depth);
+}
+
 /*! Streams every entry of \a dirPath one at a time into \a out (files) and \a
- *  queue (directories to visit), spending one unit of \a remaining per entry.
- *  An LV2 preset bundle is a file to the walk: it goes into \a out and is not queued.
+ *  queue (directories to visit), spending one unit of \a remaining per readable
+ *  entry. An LV2 preset bundle is a file to the walk: it goes into \a out and is
+ *  not queued.
  *
  *  Entries are read ONE AT A TIME: entryInfoList() would materialise a whole
  *  directory before the limit could apply to any of it. Directories count against
@@ -341,49 +383,46 @@ bool skippedForDepth(const QFileInfo& entry, int depth)
  *
  *  Returns false when the budget ran out mid-directory and the walk must report
  *  truncation. \a truncated is set when a readable directory is skipped for the
- *  depth limit alone, so the caller can report an incomplete answer even though
- *  the scan budget was nowhere near spent.
+ *  depth limit alone, and when a directory cannot be read at all, so the caller
+ *  reports an incomplete answer even though the scan budget was nowhere near
+ *  spent.
+ *
+ *  Readability is applied to each entry here rather than through QDir::Readable,
+ *  because that filter HID the unreadable entry: a directory the user cannot read
+ *  then vanished from the walk without a word, its files were never looked at,
+ *  and the answer still claimed to be complete (cluster new-p12-336).
  */
 bool readDirectory(const QString& dirPath, int depth, int* remaining,
 		QStringList* out, QList<QPair<QString, int>>* queue, bool* truncated)
 {
-	QDirIterator entries(dirPath,
-		QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+	const QFileInfo dirInfo(dirPath);
+	if (dirInfo.isDir() && !dirInfo.isReadable())
+	{
+		// The directory exists but cannot be listed - a query's own root, or one
+		// that lost its permission since its parent was read. Nothing below it is
+		// reachable, so the answer is a prefix of what it holds.
+		*truncated = true;
+		return true;
+	}
+	QDirIterator entries(dirPath, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
 	while (entries.hasNext())
 	{
 		if (*remaining <= 0) { return false; }
-		--(*remaining);
 		entries.next();  // next() + fileInfo(), not nextFileInfo(): that one is Qt 6.3+, and CI builds Qt 5
 		const QFileInfo entry = entries.fileInfo();
-		if (browserIsLv2Bundle(entry))
-		{
-			out->append(entry.absoluteFilePath());
-			continue;
-		}
-		if (entry.isDir())
-		{
-			if (walkMayDescend(entry, depth))
-			{
-				queue->append({entry.absoluteFilePath(), depth + 1});
-			}
-			else if (skippedForDepth(entry, depth))
-			{
-				// There may be matching files below this directory that the walk
-				// will never look at. Reporting a complete answer would be a lie
-				// about what was searched.
-				*truncated = true;
-			}
-			continue;
-		}
-		out->append(entry.absoluteFilePath());
+		// An unreadable entry spends no budget, as QDir::Readable left it; it is
+		// still classified, because an unreadable DIRECTORY hides files.
+		const bool readable = entry.isReadable();
+		if (readable) { --(*remaining); }
+		if (entryHidesFiles(entry, readable, depth, out, queue)) { *truncated = true; }
 	}
 	return true;
 }
 
 //! Every file under \a root, breadth-first, skipping hidden directories and
 //! symlinked ones (a symlink loop is a walk that never ends). \a truncated is set
-//! when the walk stopped early OR when it left a readable directory unread
-//! because it ran out of depth.
+//! when the walk stopped early, when it left a readable directory unread because
+//! it ran out of depth, or when it met a directory it could not read at all.
 QStringList filesUnder(const QString& root, int* remaining, bool* truncated)
 {
 	QStringList out;
