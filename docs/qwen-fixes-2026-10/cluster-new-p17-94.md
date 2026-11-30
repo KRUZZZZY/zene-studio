@@ -2,158 +2,179 @@ FIXED
 
 # Cluster new-p17-94: Clone Steps extends notes but leaves controller curves un-cloned
 
+Round 2. Round 1's repeat was stored-point based and a reviewer showed it broke three things: it
+turned the repeated boundary point into an interpolation target for the *original* half (tick 144
+played 50 instead of 100), it overwrote an existing point at a copied tick, and its offset guard did
+not cover the sum `point.tick + offset`. This round replaces it with a value contract: the first half
+plays exactly what it played, the second half plays those same values one half further along, a lane
+that already carries points in the second half is left alone, and every copied tick is checked in wide
+arithmetic before it is narrowed.
+
+## The finding, and why it is REAL on this branch
+
 `MidiClip::cloneSteps()` doubles a beat clip's step count and copies the step notes into the new
-second half, so the second half is the first half over again. It never touched the clip's controller
-lanes (`MidiClipControllers`, "0.5.0 L07"), so the new half held the curve's last value instead of
-replaying it. The fix repeats the first half's points at the tick of the step the first copied note
-lands on.
-
-## Evidence (file:line, current tree)
-
-**The gap.** Pre-fix `src/tracks/MidiClip.cpp:627` is `MidiClip::cloneSteps()`; the finding's `:632`
-is the note-copy loop inside it (`setStep(oldLength + i, true)` plus key/length/panning/volume
-copies). Nothing in that function referenced `m_controllers`, and nothing else repeated a lane:
-`grep`-equivalent search for `m_controllers` in `src/tracks/MidiClip.cpp` finds only the copy
-constructor (`:65`), `saveSettings` (`:484`), `setControllerPoints` (`:487`) and `loadSettings`
-(`:573`). So a clone left the lanes exactly as they were.
-
-**The content is the clip's, so it must repeat with the clip.** `m_controllers` is serialised as a
-child of the clip's own element (`src/tracks/MidiClip.cpp:484`), and `InstrumentTrack::play` reads
-the lanes under `tryLock`; a lane is clip content with clip-time ticks, exactly like note positions -
-that is what `scaleControllers()` already assumes when a time scale moves both by the same factor
+second half. Before this cluster it never touched `m_controllers`, so the new half held the curve's
+last value. `m_controllers` is serialised as a child of the clip's own element
+(`src/tracks/MidiClip.cpp:484`), and `InstrumentTrack::play` reads the lanes under `tryLock` - the
+lanes are clip content with clip-time ticks, exactly like note positions, which is what
+`scaleControllers()` already assumes when a time scale moves both by the same factor
 (`src/core/ControlCommandsClipArrange.cpp:144-159`).
 
-**The offset.** A step's tick is `TimePos::stepPosition(step)` = `step * ticksPerBar() /
-stepsPerBar()` (`include/TimePos.h:153`), which is the position `setStep()` places the copied notes
-at. With `DefaultTicksPerBar = 192` and `DefaultStepsPerBar = 16` (`include/TimePos.h:39-41`) one
-step is 12 ticks, so the default one-bar clip's second half starts at tick 192.
+A step's tick is `TimePos::stepPosition(step)` = `step * ticksPerBar() / stepsPerBar()`
+(`include/TimePos.h:153`), the position `setStep()` places the copied notes at; with
+`DefaultTicksPerBar = 192` and `DefaultStepsPerBar = 16` (`include/TimePos.h:39-41`) a one-bar clip's
+second half starts at tick 192.
 
-**Fixed (current tree):**
+## What the repeat does now (current tree)
 
 | Line | What |
 | --- | --- |
-| `src/tracks/MidiClip.cpp:635` | `secondHalfIsStorable()`: the second half's tick in `long long`, refused when no `tick_t` can hold it |
-| `src/tracks/MidiClip.cpp:646` | `repeatControllerCurves()`: every lane's points plus a copy of the points that lie in the first half, at `+offset`; applied with `setControllerPoints()` (the existing locked write seam) |
-| `src/tracks/MidiClip.cpp:693` | the call in `cloneSteps()`, after the note loop and before `updateLength()` |
+| `src/tracks/MidiClip.cpp:634` | `secondHalfStart()`: the second half's tick in `long long` |
+| `src/tracks/MidiClip.cpp:645` | `laneIsRepeatable()`: the lane must carry points, every one inside the first half, and `offset + last tick` must still fit a `tick_t` - the wide check over every tick the repeat will write, before anything is narrowed |
+| `src/tracks/MidiClip.cpp:656` | `needsTailPin()`: whether a point just before the boundary is needed to keep the first half's held tail from sloping toward the repeat |
+| `src/tracks/MidiClip.cpp:667` | `repeatedPoints()`: the tail pin at `offset-1`, the boundary step at `offset` (the value the first half holds at tick 0, so a curve whose first point is later still repeats its held value), then the shifted copies |
+| `src/tracks/MidiClip.cpp:682` | `repeatControllerCurves()`: builds every lane first, then writes them through `MidiClip::setControllerPoints` (`:487`), the existing locked seam |
+| `src/tracks/MidiClip.cpp:721` | the call in `cloneSteps()`, after the note loop and before `updateLength()` |
 
-## Test matrix (written before the fix)
+Why the boundary pair is needed: `ControllerLane::valueAt()` (`src/core/MidiClipControllers.cpp:64`)
+interpolates linearly between points, holds before the first and after the last, and is stepped (not
+interpolated) for program change. With `0:0, 96:100` and copies at `192:0, 288:100` the segment
+`(96, 192)` interpolates 100 -> 0, so tick 144 plays 50 where it used to play 100. The tail pin at
+`191:100` makes `(96, 191)` constant 100 - exactly the held value the first half already played - and
+`191`/`192` are adjacent integers, so no tick in between exists. The boundary step at `192` is the
+value the first half holds at tick 0 (`points.front().value`), which is what a curve whose first point
+is at, say, tick 48 is held at everywhere before it.
 
-The regression cases live in the existing controller-lane test file
-(`tests/src/core/MidiClipControllersLoadTest.cpp`), as the brief asks. A new test target is not
-available in this lane: the build guard refuses to reconfigure a lane build tree, so
-`cmake --build build --target MidiClipCloneStepsTest` has no rule and `cmake -S . -B build` exits 97
-(`logs/build-1.log`, `logs/configure-1.log`). The file already builds and runs as ctest target 329.
+**Non-destructive destination.** A lane that already carries a point at or past `offset` is left
+exactly as it is. This is not laziness: with a point `q >= offset`, the first half's tail interpolates
+`last -> q`, and every construction of the repeat writes a point between them - so repeating there
+would rewrite values the first half already plays, which is the round-1 defect the reviewer measured.
+The order of priorities is therefore: (1) never change a value the first half plays, (2) never move or
+delete a point the lane already has, (3) repeat the curve in the free destination. The reviewer's
+example (`0:0, 192:20`) now keeps `192:20` and leaves the lane untouched; the case and the played
+values are pinned by a test.
 
-| Path | Case | Expectation |
+## Test matrix (written before the product change; checked against the round-1 code for RED)
+
+The cases live in the existing controller-lane test file, `tests/src/core/MidiClipControllersLoadTest.cpp`
+(a new test target is impossible in a lane: the build guard refuses to reconfigure, `cmake -S . -B
+build` exits 97 - round 1's `build-1.log`/`configure-1.log` in the r1 log folder).
+
+| Path | Case | What it asserts |
 | --- | --- | --- |
-| normal | `clonedStepsRepeatTheControllerCurve` (`:177`) | 1-bar clip, CC 7 points `0:0 96:100` → `0:0 96:100 192:0 288:100`, 8 notes, `steps` 32 |
-| reconfiguration | `clonedStepsFollowTheClipsStepCount` (`:213`) | after `addSteps()` (32 steps) the repeat is at 384, not 192 |
-| boundary / failure | `aPointAlreadyInTheSecondHalfStaysPut` (`:199`) | a point at 192 and 200 stays put and is not duplicated; only `48:10` repeats, at 240 |
-| every lane kind | `everyLaneKindRepeats` (`:230`) | CC, pitch bend and program each repeat with their own kind and CC number |
-| persistence | `theRepeatedCurveSurvivesASaveAndLoad` (`:248`) | the cloned curve is what the element carries and what `restoreState` brings back |
-| exhaustion | `anOffsetNoTickCanHoldLeavesTheLanesAlone` (`:271`) | 25 clones (16 → 536,870,912 steps): the 25th second half is past `INT_MAX`, the lanes are left untouched (never written at a wrapped tick) |
-| audio thread | not applicable | `cloneSteps()` is a GUI slot (`src/gui/clips/MidiClipView.cpp:332`, `src/gui/editors/PatternEditor.cpp:309`); the lanes are published under the track lock through the same `setControllerPoints` seam the CC command path uses. No render code touched. |
-| platform | not applicable | no new API, no Qt beyond `QStringLiteral`/`QLatin1Char`, no absolute paths; plain C++17/20 containers the file already uses |
+| normal | `clonedStepsRepeatTheControllerCurve` (`:223`) | stored `0:0 96:100 191:100 192:0 288:100`, `steps` 32, 8 notes |
+| regression (values) | `theFirstHalfKeepsEveryValueItPlayed` (`:246`) | `valueAt` at ticks `0,1,48,95,96,144,191` is byte-identical before and after; 144 is 100 |
+| normal (values) | `theSecondHalfReplaysTheFirstHalf` (`:262`) | the same values one half further along (`+192`) |
+| held value | `aLaneWhoseFirstPointIsAfterZeroRepeatsItsHeldValue` (`:276`) | `48:10, 96:60` -> `48:10 96:60 191:60 192:10 240:10 288:60`; 0/48/96/144/191 and 192/240/288/336/383 both mapped |
+| no data loss | `aPointInTheSecondHalfIsKeptAndItsLaneIsLeftAlone` (`:296`) | `0:0, 192:20` survives and the played values do not move |
+| reconfiguration | `clonedStepsFollowTheClipsStepCount` (`:311`) | after `addSteps()` the repeat is at 384, not 192 |
+| every lane kind | `everyLaneKindRepeats` (`:329`) | CC, pitch bend and stepped program change each repeat with their identity; stepped values before the boundary unchanged |
+| persistence | `theRepeatedCurveSurvivesASaveAndLoad` (`:352`) | the cloned curve is what the element carries and what `restoreState` brings back |
+| no lane | `aClipWithNoLaneStillClonesItsNotes` (`:374`) | a clip with no lane clones exactly as before |
+| exhaustion | `aCopiedTickThatDoesNotFitLeavesTheLaneAlone` (`:390`) | after 24 clones the second half (1,610,612,736) fits but `+1000000000` does not; the lane is untouched |
+| audio thread | not applicable | `cloneSteps()` is a GUI slot (`src/gui/clips/MidiClipView.cpp:332`, `src/gui/editors/PatternEditor.cpp:309`); the lane write takes the track mutex through the same seam the CC command path uses and the render thread only `tryLock`s. No render code touched. |
+| platform | not applicable | no new API beyond `QStringList`/`QLatin1Char`; plain C++ containers the file already uses; Qt 5/MSVC unaffected |
 
-## Commands and results
-
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-94.r1/logs/`.
+## Commands and results (logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-94.r2/logs/`)
 
 | Step | Command (from the worktree unless stated) | Result |
 | --- | --- | --- |
-| new target (prerequisite) | `cmake --build build --target MidiClipCloneStepsTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` | **EXIT=2** - `make: *** No rule to make target 'MidiClipCloneStepsTest'` |
-| reconfigure (prerequisite) | `cmake -S . -B build > logs/configure-1.log 2>&1; echo EXIT=$?` | **EXIT=97** - `bunny-guard: configuring is the parent's job; the lane build tree is already configured.` |
-| RED build | `cmake --build build --target MidiClipControllersLoadTest -j4 > logs/build-2.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| RED run | from `build/tests`: `ctest -R MidiClipControllersLoadTest --output-on-failure > logs/test-1-red.log 2>&1; echo EXIT=$?` | **EXIT=8** - `Totals: 5 passed, 4 failed`; the new cases fail on the un-cloned lanes |
-| GREEN build | `cmake --build build --target MidiClipControllersLoadTest -j4 > logs/build-3.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| GREEN run | from `build/tests`: `ctest -R MidiClipControllersLoadTest --output-on-failure > logs/test-2-green.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| product target | `cmake --build build --target zene -j4 > logs/build-4-zene.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| family (before the GUI binaries existed) | from `build/tests`: `ctest -R MidiClip --output-on-failure > logs/test-3-family.log 2>&1; echo EXIT=$?` | **EXIT=8** - `MidiClipLinkedEditTest` and `MidiClipStepMenuTest` were **Not Run** (`Unable to find executable`), not failed |
-| build the two GUI tests | `cmake --build build --target MidiClipStepMenuTest MidiClipLinkedEditTest -j4 > logs/build-5-guitests.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| family, final | from `build/tests`: `ctest -R MidiClip --output-on-failure > logs/test-4-family.log 2>&1; echo EXIT=$?` | **EXIT=0** - 3/3 passed |
-| collateral set build | `cmake --build build --target ClipSerialisationTest ControllerConversionTest MidiExportTest LegacyPatternUpgradeTest ClipTransposeTest -j4 > logs/build-8-collateral.log 2>&1; echo EXIT=$?` | **EXIT=0** |
-| collateral set run | from `build/tests`: `ctest -R "ClipSerialisationTest\|ControllerConversionTest\|MidiExportTest\|LegacyPatternUpgradeTest\|ClipTransposeTest\|MidiClip" --output-on-failure > logs/test-7-collateral.log 2>&1; echo EXIT=$?` | **EXIT=0** - 8/8 passed |
-
-### Proof that the test catches the bug (step 4b, run against the final test file)
-
-| Step | Command | Result |
-| --- | --- | --- |
-| save the product diff | `git diff -- src/tracks/MidiClip.cpp > logs/fix.patch` | **EXIT=0**, 68 lines, md5 `7ca1249b42f7f30ddedb60f5daa4debc` |
-| revert it | `git apply -R logs/fix.patch` | **EXIT=0** - `git diff --stat` then shows only the test file |
-| rebuild | `cmake --build build --target MidiClipControllersLoadTest -j4 > logs/build-10-red-final.log 2>&1; echo BUILD_EXIT=$?` | **BUILD_EXIT=0** |
-| RED | from `build/tests`: `ctest -R MidiClipControllersLoadTest --output-on-failure > logs/test-9-red-final.log 2>&1; echo TEST_EXIT=$?` | **TEST_EXIT=8** - `Totals: 5 passed, 5 failed`: `clonedStepsRepeatTheControllerCurve`, `aPointAlreadyInTheSecondHalfStaysPut`, `clonedStepsFollowTheClipsStepCount`, `everyLaneKindRepeats`, `theRepeatedCurveSurvivesASaveAndLoad` |
+| save the product diff | `git diff -- src/tracks/MidiClip.cpp > logs/fix.patch` | **EXIT=0**, 109 lines, md5 `1e00f9b836802f68e2cab9318b34487f` |
+| revert it (RED state = committed round-1 code) | `git apply -R logs/fix.patch` | **EXIT=0** |
+| RED build | `cmake --build build --target MidiClipControllersLoadTest -j4 > logs/build-7-red-final.log 2>&1; echo BUILD_EXIT=$?` | **BUILD_EXIT=0** |
+| RED run | from `build/tests`: `ctest -R MidiClipControllersLoadTest --output-on-failure > logs/test-7-red-final.log 2>&1; echo TEST_EXIT=$?` | **TEST_EXIT=8** - `Totals: 6 passed, 8 failed` |
 | re-apply | `git apply logs/fix.patch` | **EXIT=0** |
-| rebuild | `cmake --build build --target MidiClipControllersLoadTest zene -j4 > logs/build-11-green-final.log 2>&1; echo BUILD_EXIT=$?` | **BUILD_EXIT=0** (test binary and `zene`) |
-| GREEN | from `build/tests`: `ctest -R "MidiClip\|ClipSerialisationTest\|ControllerConversionTest\|MidiExportTest\|LegacyPatternUpgradeTest\|ClipTransposeTest" --output-on-failure > logs/test-10-green-final-family.log 2>&1; echo TEST_EXIT=$?` | **TEST_EXIT=0** - 8/8 passed |
+| GREEN build | `cmake --build build --target MidiClipControllersLoadTest zene -j4 > logs/build-8-green-final.log 2>&1; echo BUILD_EXIT=$?` | **BUILD_EXIT=0** (test binary and `zene`) |
+| GREEN run | from `build/tests`: `ctest -R "MidiClip\|ClipSerialisationTest\|ControllerConversionTest\|MidiExportTest\|LegacyPatternUpgradeTest\|ClipTransposeTest" --output-on-failure > logs/test-8-green-final.log 2>&1; echo TEST_EXIT=$?` | **TEST_EXIT=0** - 8/8 targets passed |
+| family build (all GUI siblings) | `cmake --build build --target zene MidiClipControllersLoadTest MidiClipStepMenuTest MidiClipLinkedEditTest ClipSerialisationTest ControllerConversionTest MidiExportTest LegacyPatternUpgradeTest ClipTransposeTest -j4 > logs/build-4-family.log 2>&1; echo BUILD_EXIT=$?` | **BUILD_EXIT=0** |
+| family run | from `build/tests`: `ctest -R "MidiClip\|ClipSerialisationTest\|ControllerConversionTest\|MidiExportTest\|LegacyPatternUpgradeTest\|ClipTransposeTest" --output-on-failure > logs/test-4-family.log 2>&1; echo TEST_EXIT=$?` | **TEST_EXIT=0** - 8/8 targets passed |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check.log 2>&1; echo EXIT=$?` | **EXIT=0** - all eight rows PASS, `RESULT: PASS` |
 
-`anOffsetNoTickCanHoldLeavesTheLanesAlone` passes with and without the fix by construction: it is the
-bound test for the guard (nothing writes a lane without the fix, and the guard refuses to write one
-after it), so it is not one of the five RED cases.
+The RED run is the same test file that the GREEN run exercised: the product patch is the only thing
+reverted between them (the git diff of the test file is identical in both builds).
 
-### Gates
+### What the RED run shows, per review item
 
-| Command | Result |
-| --- | --- |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-2.log 2>&1; echo EXIT=$?` | **EXIT=0** - fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and file-length all **PASS**; `RESULT: PASS` |
+The round-1 code, with the new cases:
 
-Registration: no new file, so no manifest changed. `src/tracks/MidiClip.cpp` is already in
-`tests/upstream-modifications.txt` and `tests/all-sources.txt`; the test file is already in
-`tests/fork-sources.txt` and `tests/all-sources.txt`. `bash tests/all-sources-reproduce.sh` prints
-`REPRODUCES` (`logs/allsrc-reproduce.log`, EXIT=0).
+- **"Adding the repeated boundary point changes the original curve."** `theFirstHalfKeepsEveryValueItPlayed`:
+  actual `0:0 1:1 48:50 95:99 96:100 144:50 191:1`, expected `0:0 1:1 48:50 95:99 96:100 144:100 191:100`
+  - exactly the reviewer's 144: 100 -> 50 (and the tail down to 1).
+- **"An existing point at a copied tick is overwritten."** `aPointInTheSecondHalfIsKeptAndItsLaneIsLeftAlone`:
+  actual `0:0 192:0`, expected `0:0 192:20` - `192:20` was lost to the appended `192:0`.
+- **"The offset guard does not guard the sum."** `aCopiedTickThatDoesNotFitLeavesTheLaneAlone`:
+  actual `-1684354560:42 1000000000:42`, expected `1000000000:42` - the copied tick wrapped
+  (`2,610,612,736 - 2^32`), proving the sum needed the wide check.
+
+`theSecondHalfReplaysTheFirstHalf` passes in the RED run on purpose: round 1's second half did replay
+the values; its defect was the first half. It is kept as the contract for that half.
 
 ## Collateral, realtime and undo
 
-- **Old projects.** No loader, no serialiser, no format change: a clip with no lane runs the loop over
-  zero lanes, and a clip that is never cloned is untouched. Points outside the first half are not
-  moved, so nothing is written past the clip's new end.
-- **The guard cannot reject a legitimate clone.** The loader caps `steps` at
-  `INT_MAX / (2 * ticksPerBar)` (`src/tracks/MidiClip.cpp:544-549`), i.e. 5,592,405 steps here, whose
-  second half is tick 67,108,860 - well inside `tick_t`. Only nested doublings past `INT_MAX / 12`
-  steps reach the refusal, and there the note-copy loop's own `stepPosition()` is already past `int`
-  (the separate unbounded-doubling finding below).
-- **Siblings checked.** `addSteps()` deliberately adds empty steps and repeats nothing, so it is
-  unchanged; `removeSteps()` drops notes and leaves lanes as data it does not own; the command path
-  (`scaleControllers` in `src/core/ControlCommandsClipArrange.cpp`) and this fix both write through
-  `MidiClip::setControllerPoints`, which sorts and de-duplicates per tick and resets the lane's
-  `lastSent`/`lastTick`, so the render thread sends the new curve from wherever the clip is.
-- **Realtime.** Nothing added runs on the audio thread. `cloneSteps()` is reached from the clip
-  context menu and the Pattern Editor toolbar; the lane write takes the instrument track's mutex
-  exactly as the existing CC command path does, and the render thread only ever `tryLock`s. No new
-  allocation, lock, wait, log or signal on a render path.
-- **Undo.** `cloneSteps()` had no journal checkpoint before this change and still has none: no
-  checkpoint added or removed, no control command added, so the undo surface is unchanged.
+- **Old projects / saved data.** No loader, serialiser or format change. A clip with no lane, and a
+  clip that is never cloned, are untouched (`aClipWithNoLaneStillClonesItsNotes`,
+  `theRepeatedCurveSurvivesASaveAndLoad`). Points outside the first half are neither moved nor lost.
+- **The checks cannot hit a legitimate clone.** The loader caps `steps` at
+  `INT_MAX / (2 * ticksPerBar)` (`src/tracks/MidiClip.cpp:544-549`) = 5,592,405 here, whose second half
+  is tick 67,108,860 - far inside `tick_t`, and whose copies of any first-half point are inside it too.
+  Only nested doublings past `INT_MAX / 12` steps reach the refusal, where the note-copy loop's own
+  `stepPosition()` is already past `int` (the separate unbounded-doubling finding below).
+- **Siblings checked.** `addSteps()` adds empty steps and repeats nothing (unchanged); `removeSteps()`
+  drops notes and leaves lanes as data it does not own; the command path (`scaleControllers`) and this
+  fix both write through `MidiClip::setControllerPoints`, which sorts, de-duplicates per tick and resets
+  the lane's `lastSent`/`lastTick` so the render thread sends the new curve from wherever the clip is.
+  `ControllerLane`'s copy constructor (which drops the render thread's `lastSent`/`lastTick`) is what
+  the lane copies use.
+- **Realtime.** Nothing added runs on the audio thread; `cloneSteps()` is reached from the clip context
+  menu and the Pattern Editor toolbar. The lane write takes the instrument track's mutex exactly as the
+  existing CC command path does, and the render thread only ever `tryLock`s.
+- **Undo.** `cloneSteps()` had no journal checkpoint before this cluster and still has none: no
+  checkpoint added or removed, no control command added.
 
 ## Other findings (not fixed here)
 
-1. `ClipLinks::writeContent()` mirrors notes only (`src/core/ClipLinks.cpp:189-199`), so members of a
-   link group can carry different controller curves while their notes agree. That is a link-group
-   gap, not this bug.
-2. `cloneSteps()` still doubles `m_steps` without a bound (already recorded by cluster new-p15-117
-   and cluster review-5d126c685); this fix only makes its own tick arithmetic overflow-safe.
-3. Add steps, clone steps and remove steps are available from the Pattern Editor toolbar for every
-   instrument track, not only beat clips; unchanged.
+1. `ClipLinks::writeContent()` mirrors notes only (`src/core/ClipLinks.cpp:189`), so members of a link
+   group can carry different controller curves while their notes agree.
+2. `cloneSteps()` still doubles `m_steps` without a bound (cluster new-p15-117, cluster
+   review-5d126c685); this fix only makes its own tick arithmetic overflow-safe.
+3. A lane with a point at or past the second half's start keeps its own curve there instead of getting
+   the repeat (documented above). Making that case repeat would need a representation that can both
+   keep the first half's interpolation toward that point and insert a step at the boundary; the
+   existing `ControllerPoint` list cannot express both, so it is left as a stated limit.
 
 ## Self-check
 
-1. **Regression test fails without the product change and passes with it.** With
-   `git apply -R logs/fix.patch` the suite exits **8** (`Totals: 5 passed, 5 failed`,
-   `logs/test-9-red-final.log`); restored it exits **0** (8/8, `logs/test-10-green-final-family.log`).
-   The five failing cases are listed in the step 4b table above.
-2. **Deterministic.** No timers, sleeps, threads or wall-clock values: the cases inject ticks
-   (`0/48/96/192/200/300`), one step count grown by `addSteps()`, and one 25-clone chain that is pure
-   integer arithmetic; the only external input is `Engine::init(true)` in `initTestCase`, as in
-   `ClipSerialisationTest`.
-3. **Fix at the cause, every caller and sibling checked.** Both entries into `cloneSteps()` are
-   covered (`src/gui/clips/MidiClipView.cpp:332` menu action and
-   `src/gui/editors/PatternEditor.cpp:309` toolbar loop over every instrument track); the writer used
-   is the existing `setControllerPoints` seam, whose sort/de-duplicate/`lastSent` reset semantics are
-   kept; `addSteps()`/`removeSteps()` were read and left alone for the reasons above; the lane data
-   type (`MidiClipControllers`, one point per tick) and the wider `tick_t` range are respected.
-4. **No collateral damage.** No serialisation, loader or limit change (see "Collateral" above); the
-   new refusal only fires when the offset cannot be stored, which no loaded clip can reach; a clip
-   with no lanes and a clip that is never cloned are byte-identical afterwards; `ClipSerialisationTest`,
-   `ControllerConversionTest`, `MidiExportTest`, `LegacyPatternUpgradeTest`, `ClipTransposeTest`,
-   `MidiClipLinkedEditTest` and `MidiClipStepMenuTest` all pass (exit 0).
-5. **Verdict is FIXED**, not ALREADY-FIXED or FALSE-POSITIVE: the pre-fix
-   `src/tracks/MidiClip.cpp:627-645` copies notes and nothing else, and the RED run above shows the
-   lanes un-repeated on this branch before the change.
+1. **The regression test FAILS with the product change reverted and PASSES with it.** Reverted
+   (`git apply -R logs/fix.patch`, rebuild): **TEST_EXIT=8**, `Totals: 6 passed, 8 failed`
+   (`logs/test-7-red-final.log`). Restored (`git apply logs/fix.patch`, rebuild): **TEST_EXIT=0**, 8/8
+   targets (`logs/test-8-green-final.log`). Builds were `BUILD_EXIT=0` both times.
+2. **Deterministic.** No timers, sleeps, threads or wall-clock values. The cases inject clip points,
+   tick samples and step counts, and the only external input is `Engine::init(true)` in `initTestCase`
+   (the `ClipSerialisationTest` idiom). The exhaustion case is a pure integer chain of 24 clones.
+3. **Fix at the cause, every caller and sibling checked.** Both entries into `cloneSteps()` are covered
+   (`src/gui/clips/MidiClipView.cpp:332` menu action, `src/gui/editors/PatternEditor.cpp:309` editor
+   loop over every instrument track); the writer is the existing `setControllerPoints` seam whose
+   sort/de-duplicate/`lastSent` semantics are kept; `addSteps()`/`removeSteps()`/`scaleControllers()`
+   were read and are consistent; `valueAt()`'s held/interpolated/stepped rules are what the tests
+   assert.
+4. **No collateral damage.** See "Collateral" above: no serialisation or limit change, and the two new
+   refusals (destination occupied, tick unstorable) cannot fire for a clip whose lane lies in its own
+   first half, i.e. every clip written by the UI. `ClipSerialisationTest`, `ControllerConversionTest`,
+   `MidiExportTest`, `LegacyPatternUpgradeTest`, `ClipTransposeTest`, `MidiClipLinkedEditTest` and
+   `MidiClipStepMenuTest` all pass (exit 0).
+5. **Verdict is FIXED**, not ALREADY-FIXED or FALSE-POSITIVE: the pre-cluster
+   `src/tracks/MidiClip.cpp:627` copies notes and nothing else, and the RED run above shows the lanes
+   un-repeated (round 1) and the three reviewer-measured defects on this branch.
+
+### The three review items, answered
+
+- *First-half values / interpolation / first point after zero*: the tail pin at `offset-1` plus the
+  boundary step at `offset` (from the value held at tick 0). Pinned by
+  `theFirstHalfKeepsEveryValueItPlayed` (values at 0,1,48,95,96,144,191 unchanged) and
+  `aLaneWhoseFirstPointIsAfterZeroRepeatsItsHeldValue` (0/48 held value, repeated).
+- *Non-destructive treatment of existing destination points*: such a lane is left exactly as it is;
+  `aPointInTheSecondHalfIsKeptAndItsLaneIsLeftAlone` asserts the points and the played values.
+- *Checked wide arithmetic for every copied tick*: `laneIsRepeatable()` checks
+  `offset + last tick` in `long long` against `tick_t` before any narrowing, and every copy is formed
+  in `long long` too; `aCopiedTickThatDoesNotFitLeavesTheLaneAlone` drives the exact case
+  (1,000,000,000 + 1,610,612,736) and the RED run shows the wrap it prevents.

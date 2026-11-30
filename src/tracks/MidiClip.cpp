@@ -627,41 +627,70 @@ void MidiClip::addSteps()
 namespace
 {
 
-/*! cluster new-p17-94: the tick the second half of a clone starts at - the step position of the
- *  first step note cloneSteps() adds. Wide arithmetic: cloneSteps() doubles m_steps without a bound
- *  (the loader's cap allows one doubling), so this product leaves int long before m_steps does.
- *  False when no tick can hold it, and the caller then leaves the lanes alone rather than write a
- *  point at a wrapped position. */
-bool secondHalfIsStorable(int steps, tick_t* tick)
+/*! cluster new-p17-94: the tick a clone's second half starts at - the step position of the first
+ *  step note cloneSteps() adds, one step per step. Wide arithmetic: cloneSteps() doubles m_steps
+ *  without a bound (the loader's cap allows one doubling), so this product leaves int long before
+ *  m_steps does. */
+long long secondHalfStart(int steps)
 {
-	const long long end = static_cast<long long>(steps) * TimePos::ticksPerBar() / TimePos::stepsPerBar();
-	if (end < 0 || end > static_cast<long long>(std::numeric_limits<tick_t>::max())) { return false; }
-	*tick = static_cast<tick_t>(end);
-	return true;
+	return static_cast<long long>(steps) * TimePos::ticksPerBar() / TimePos::stepsPerBar();
 }
 
-/*! The curves the clip plays in its first half, repeated one half further along - what cloneSteps()
- *  does to the step notes. A point that already lies in the second half is part of the tail of the
- *  half being repeated, so it stays where it is, and nothing is written past the clip's new end. */
-void repeatControllerCurves(MidiClip* clip, tick_t offset)
+/*! Whether this lane can be repeated into [offset, 2*offset) at all: it must carry points, every
+ *  one of them inside the first half, and every tick the repeat writes must fit a ControllerPoint -
+ *  checked here, in wide arithmetic, before anything is narrowed. A lane that already carries a
+ *  point at or past the second half's start is left exactly as it is: the first half's held or
+ *  interpolated tail runs toward that point, and every way of writing the repeat writes between
+ *  them, which would change values the first half already plays. */
+bool laneIsRepeatable(const ControllerLane& lane, long long offset)
+{
+	if (lane.points.empty()) { return false; }
+	if (lane.points.back().tick >= offset) { return false; }
+	return offset + lane.points.back().tick <= std::numeric_limits<tick_t>::max();
+}
+
+/*! Whether the repeat needs a point holding the first half's last value just before the second half.
+ *  Without it the first half's tail would slope toward the repeat's first value instead of holding,
+ *  which is the "tick 144 played 50 where it used to play 100" defect. A stepped lane (program
+ *  change) holds between its points, and a curve that starts and ends on one value slopes nowhere. */
+bool needsTailPin(const ControllerLane& lane, long long offset)
+{
+	return lane.kind != ControllerKind::ProgramChange
+		&& lane.points.front().value != lane.points.back().value
+		&& lane.points.back().tick + 1 < offset;
+}
+
+/*! The lane's points as the clip plays them after a clone: the first half untouched, then the curve
+ *  again from @a offset. The tail pin keeps every value the first half played, the boundary step
+ *  opens the repeat on the value the first half holds at tick 0 (a curve whose first point is later
+ *  is held before it), and the shifted copies carry the rest of the curve. */
+std::vector<ControllerPoint> repeatedPoints(const ControllerLane& lane, long long offset)
+{
+	std::vector<ControllerPoint> points = lane.points;
+	if (needsTailPin(lane, offset)) { points.push_back({static_cast<tick_t>(offset - 1), lane.points.back().value}); }
+	if (lane.points.front().tick > 0) { points.push_back({static_cast<tick_t>(offset), lane.points.front().value}); }
+	for (const ControllerPoint& point : lane.points)
+	{
+		points.push_back({static_cast<tick_t>(offset + point.tick), point.value});
+	}
+	return points;
+}
+
+/*! cloneSteps(): every lane the clip carries, repeated one half further along. A lane the repeat
+ *  cannot place is left alone rather than written partly. The set is built first and written after,
+ *  because setControllerPoints replaces a lane's points. */
+void repeatControllerCurves(MidiClip* clip, long long offset)
 {
 	std::vector<ControllerLane> repeated;
-	repeated.reserve(clip->controllers().lanes().size());
 	for (const ControllerLane& lane : clip->controllers().lanes())
 	{
+		if (!laneIsRepeatable(lane, offset)) { continue; }
 		ControllerLane copy;
 		copy.kind = lane.kind;
 		copy.controller = lane.controller;
-		copy.points = lane.points;
-		for (const ControllerPoint& point : lane.points)
-		{
-			if (point.tick < offset) { copy.points.push_back({point.tick + offset, point.value}); }
-		}
-		if (copy.points.size() == lane.points.size()) { continue; } // nothing in the first half
+		copy.points = repeatedPoints(lane, offset);
 		repeated.push_back(std::move(copy));
 	}
-	// Only once every curve is built: setControllerPoints replaces a lane's points, so a write
-	// inside the loop above would move the cursor it reads.
 	for (const ControllerLane& lane : repeated)
 	{
 		clip->setControllerPoints(lane.kind, lane.controller, lane.points);
@@ -689,8 +718,7 @@ void MidiClip::cloneSteps()
 	}
 	// The clip's curves double with it: a lane that was not repeated held its last value in the new
 	// half while the notes above played the first half over again.
-	tick_t secondHalf = 0;
-	if (secondHalfIsStorable(oldLength, &secondHalf)) { repeatControllerCurves(this, secondHalf); }
+	repeatControllerCurves(this, secondHalfStart(oldLength));
 	updateLength();
 	notesChanged();
 }
