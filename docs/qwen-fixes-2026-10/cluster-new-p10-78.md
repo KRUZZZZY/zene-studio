@@ -114,7 +114,7 @@ product does not have. Nothing in `src/`, `include/` or `plugins/` was modified.
 | 4 | `cd build/tests && ctest -R '^(ControlChainPresetTest\|DeviceCopyTest)$' --output-on-failure` (after step 2) | **0** — 2/2 passed | `test-2.log` |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — 8/8 PASS | `gates-1.log` |
 | 6 | `ctest -N` (registry inventory used for the 939-command count) | **0** | `ctest-list-1.log` |
-| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-78` | **0** — `RESULT: PASS - submit`, five PASS rows (commits on the branch, working tree clean, report, claim-only tests, gates); the five ASK items are answered in `## Self-check` below | `submit-1.log` |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-78` | **0** — `RESULT: PASS - submit`, five PASS rows (commits on the branch, working tree clean, report, claim-only tests, gates); the five ASK items are answered in `## Self-check` below; re-run after each documentation commit: `submit-2.log`, `submit-3.log`, `submit-4.log`, all EXIT=0 with the same five PASS rows | `submit-1.log`, `submit-2.log`, `submit-3.log` |
 
 Procedure step 4b (revert the product change, rebuild, watch the test fail) does not
 apply: there is no product change, so there is no patch to revert
