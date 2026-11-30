@@ -1407,6 +1407,11 @@ set(LMMS_TESTS
 	# same files, and an unknown tempo never matches an active range. Its own executable
 	# because LibraryMenusTest is at the file-length ratchet.
 	src/gui/BrowserTempoKeyGuiTest.cpp
+	# cluster new-p8-288 (round 2): the Search view shows the library index's own error - a
+	# damaged browser-index.json is reported on the scan line beside Rescan Library, not
+	# passed off as an index never built, and the same poll shows the index once the store
+	# is readable again.
+	src/gui/BrowserIndexErrorViewTest.cpp
 	# 0.5.0 L12 (Q050-317.1): Project Tools > Mastering Release... - the release page is the
 	# registered mastering.sequence_list, and its edits and an agent's are the same commands.
 	src/gui/MasteringReleaseGuiTest.cpp

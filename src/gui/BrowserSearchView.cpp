@@ -153,6 +153,9 @@ BrowserSearchView::BrowserSearchView(QWidget* parent) :
 
 	m_scanStatus = new QLabel(contentParent());
 	m_scanStatus->setAccessibleName(tr("Library scan"));
+	// The index's own state is a sentence, not a figure: wrapped, so a damaged store's reason is read
+	// whole in the panel instead of being cut off at its edge.
+	m_scanStatus->setWordWrap(true);
 	addContentWidget(m_scanStatus);
 
 	m_collections = new QListWidget(contentParent());
@@ -533,6 +536,16 @@ void BrowserSearchView::refreshIndexStatus()
 		m_scanStatus->setText(tr("Scanning the library: %1 files, %2 measured").arg(status.value(QStringLiteral("scanned")).toInt())
 			.arg(status.value(QStringLiteral("analysed")).toInt()));
 		QTimer::singleShot(1000, this, &BrowserSearchView::refreshIndexStatus);
+		return;
+	}
+	// cluster new-p8-288: an index the store could not give us (a damaged browser-index.json, or a
+	// write that failed) is said here, on the index's own line beside Rescan Library, instead of
+	// being passed off as an index that was never built - which is what a whole-library search
+	// silently answering nothing used to look like.
+	const QString error = status.value(QStringLiteral("error")).toString();
+	if (!error.isEmpty())
+	{
+		m_scanStatus->setText(tr("Library index: %1").arg(error));
 		return;
 	}
 	const QDateTime built = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(status.value(QStringLiteral("built_ms")).toDouble()));

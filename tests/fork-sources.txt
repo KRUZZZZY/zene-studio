@@ -62,6 +62,10 @@
 # the library index store: a truncated, non-object or empty browser-index.json is reported through
 # Status::error instead of being read as an empty index that loaded, and a rescan rebuilds it. Emitted in
 # the source list below beside BrowserIndexStoreWriteTest.cpp (the write side); no other entry changed.
+# 2026-11-30 (cluster new-p8-288, round 2): tests/src/gui/BrowserIndexErrorViewTest.cpp is fork-NEW - the
+# Search view shows the library index's own error (a damaged browser-index.json is reported on the scan
+# line beside Rescan Library instead of "No library index yet"), and the same poll shows the index once the
+# store is readable again. Emitted beside BrowserTempoKeyGuiTest.cpp; no other entry changed.
 # 2026-11-26 (Q050-211, round 2): three fork-NEW sources for live recording in the note editor - the take
 # state and its one undo step (include/ControlNoteRecord.h, src/core/ControlNoteRecord.cpp) and the
 # note.record_on / note.record_off / note.record_end commands (src/core/ControlCommandsNoteRecord.cpp).
@@ -3160,6 +3164,7 @@ tests/src/tracks/HeadlessGuiGuardTest.cpp
 # snapshot. One file, three slots.
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
+tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/MidiCommandBindingsGuiTest.cpp
 tests/src/gui/ModulatorPanelTest.cpp
 tests/src/plugins/CarlaParamFloatModelTest.cpp

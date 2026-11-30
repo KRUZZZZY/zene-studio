@@ -3447,6 +3447,7 @@ tests/src/gui/AutomationModeMenuTest.cpp
 tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/gui/BitInvaderViewLengthTest.cpp
 tests/src/gui/BrowserDragUrlTest.cpp
+tests/src/gui/BrowserIndexErrorViewTest.cpp
 tests/src/gui/BrowserProjectMediaTest.cpp
 tests/src/gui/BrowserTagMenuTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
