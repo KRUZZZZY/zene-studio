@@ -93,7 +93,8 @@ Nothing in `MixerToolsTest.cpp` was weakened or changed.
   (547)` (gates-1.log). That is why the test lives in the sibling file.
 - Gates, final: same command EXIT=**0**, all 8 rows PASS - fork-sources, all-sources-reproduce,
   no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your
-  files"), file-length ("no new item in your files") (gates-2.log).
+  files"), file-length ("no new item in your files") (gates-2.log). Run once more with this report in the
+  tree (3 changed files): EXIT=**0**, the same 8 rows PASS (gates-3.log).
 
 ## Test matrix (step 3)
 - normal path: enable the output at a channel -> ok, `outputChannel() == 3`, project modified.
