@@ -174,6 +174,15 @@ cd build/tests && ctest -R "ChordDetectTest|ChordProgressionTest|ChordTrackTest|
 The changed file compiled with no warning in `build-5-reapplied.log` (38 lines, the only
 line about `ChordDetect.cpp` is `Building CXX object src/CMakeFiles/lmmsobjs.dir/core/ChordDetect.cpp.o`).
 
+The wider family, every test whose name contains "Chord" (including the GUI panel):
+
+```
+cmake --build build --target ChordProgressionPanelTest -j4 > logs/build-6-panel.log 2>&1  EXIT=0
+cd build/tests && ctest -R Chord --output-on-failure > logs/test-7-chord-family.log 2>&1   EXIT=0
+   7/7 ChordTrackTest, ChordDetectTest, ChordProgressionTest, ControlChordCommandsTest,
+       ControlChordWriteTest, ChordProgressionPanelTest, ControlChordProgression - all Passed
+```
+
 ## Gates
 
 ```
