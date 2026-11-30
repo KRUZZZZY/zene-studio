@@ -96,6 +96,7 @@ Each EXIT value is the last line of its log (or the noted line of `patch-ops.log
 | `{ ./SessionTuningTest; echo EXIT=$?; }` (restored) | test-6-restored-full.log | 0 (39 passed) |
 | `{ cd build/tests && ctest -R '^SessionTuningTest$' --output-on-failure; echo EXIT=$?; }` (restored) | test-7-restored-ctest.log | 0 |
 | `{ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>; echo EXIT=$?; }` | feature-check-1.log | 0 (`RESULT: PASS`, 8 rows PASS) |
+| `{ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-143; echo EXIT=$?; }` | submit-check-1.log | 0 (`RESULT: PASS - submit`, no FAIL) |
 | `{ cmake -S . -B build; echo EXIT=$?; }` (why a new ctest target was not used) | build-2-configure.log | 97 (`bunny-guard: configuring is the parent's job`) |
 
 The failing slot output, verbatim from `test-5-reversed-slots.log`:
@@ -149,7 +150,15 @@ EXIT=4
    `all-sources-reproduce` PASS unchanged); `thirdparty/mts-esp/libMTSClient.cpp`
    is already declared in `tests/upstream-modifications.txt:1127` as fork-ADDED
    vendoring, and the gate prints no undeclared change. feature-check-1.log:
-   8 PASS rows, `RESULT: PASS`, EXIT 0.
+   8 PASS rows, `RESULT: PASS`, EXIT 0; submit-check-1.log: `RESULT: PASS -
+   submit`, EXIT 0.
+8. **What was not measured, said plainly.** No `libMTS.so` is installed on this
+   box (`ls /usr/local/lib/libMTS*` -> no matches this session), so the client's
+   online paths were driven by the fake master only; whether a real libMTS
+   already folds the general filter into its multi-channel answer is unverified
+   here. The fix is safe either way: if it does, the added query reports the
+   same fact and the OR changes nothing. Only `SessionTuningTest` and the gates
+   were run; the wider ctest suite was not.
 
 ## Why the test compiles the client instead of adding a target
 
