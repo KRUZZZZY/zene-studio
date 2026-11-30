@@ -27,12 +27,18 @@
 #include <QCoreApplication>
 #include <QContextMenuEvent>
 #include <QCursor>
+#include <QDir>
 #include <QDomDocument>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWheelEvent>
+
+#include <algorithm>
 
 #include "ClipView.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -88,6 +94,85 @@ bool triggerSubmenuItemOfContextMenu(QWidget* target, const QPoint& at, const QS
 	QContextMenuEvent context(QContextMenuEvent::Mouse, at, target->mapToGlobal(at), Qt::NoModifier);
 	QCoreApplication::sendEvent(target, &context);
 	return found;
+}
+
+//! The most steps a project may load: INT_MAX / (2 * ticksPerBar), the limit MidiClip::loadSettings
+//! (src/tracks/MidiClip.cpp:548) accepts, which is 5,592,405 at 192 ticks per bar.
+constexpr int LoaderMaxSteps = 5'592'405;
+
+//! A zoom the beat step strip is both painted and driven at: it needs 96 pixels per bar
+//! (MidiClipView::wheelEvent, src/gui/clips/MidiClipView.cpp:616).
+constexpr int StepStripPixelsPerBar = 128;
+
+//! One wheel notch up over `view` at widget position (`x`, `y`), delivered as the window system does.
+void wheelUpAt(QWidget* view, int x, int y)
+{
+	const QPoint at(x, y);
+	QWheelEvent wheel(QPointF(at), QPointF(view->mapToGlobal(at)), QPoint(), QPoint(0, 120), Qt::NoButton,
+		Qt::NoModifier, Qt::NoScrollPhase, false);
+	QCoreApplication::sendEvent(view, &wheel);
+}
+
+//! A left click on `view` at widget position (`x`, `y`).
+void leftClickAt(QWidget* view, int x, int y)
+{
+	const QPoint at(x, y);
+	QMouseEvent press(QEvent::MouseButtonPress, QPointF(at), QPointF(view->mapToGlobal(at)), Qt::LeftButton,
+		Qt::LeftButton, Qt::NoModifier);
+	QCoreApplication::sendEvent(view, &press);
+}
+
+//! The step under pixel `x` of a `width`-wide view holding `steps` steps, in the 64-bit arithmetic the
+//! step menu already uses (MidiClipView.cpp:303-304).
+qint64 exactStepAt(int x, int steps, int width)
+{
+	return static_cast<qint64>(x - ClipView::BORDER_WIDTH) * steps
+		/ std::max(1, width - 2 * ClipView::BORDER_WIDTH);
+}
+
+//! The same step in `float` - the arithmetic the wheel and the click used before this fix. A float's
+//! mantissa is exact only up to 2^24 (16,777,216), so with millions of steps the product of the offset
+//! and the count is rounded and the index can land one step away from the pixel's step.
+int floatStepAt(int x, int steps, int width)
+{
+	const float tmp = (static_cast<float>(x) - ClipView::BORDER_WIDTH) * static_cast<float>(steps)
+		/ static_cast<float>(width - 2 * ClipView::BORDER_WIDTH);
+	return static_cast<int>(tmp);
+}
+
+//! The first pixel where `float` and 64-bit arithmetic name different steps, or -1 when they agree
+//! across the strip: the pixel that makes this test prove the fix rather than the geometry.
+int firstFloatStepDivergence(int steps, int width)
+{
+	for (int x = ClipView::BORDER_WIDTH + 1; x < width - ClipView::BORDER_WIDTH; ++x)
+	{
+		if (floatStepAt(x, steps, width) != static_cast<int>(exactStepAt(x, steps, width))) { return x; }
+	}
+	return -1;
+}
+
+//! A step note at rest (volume 0), so one wheel notch shows as 5 instead of being capped at 100.
+Note* addStepNoteAtRest(MidiClip* clip, int step)
+{
+	Note* note = clip->addStepNote(step);
+	if (note != nullptr) { note->setVolume(0); }
+	return note;
+}
+
+//! A beat clip of `bars` bars that loads `steps` steps from a project element, the way a saved project
+//! gives it; `autoresize` 0 keeps the length the clip was made with.
+MidiClip* loadBeatClip(Track* track, int steps, int bars)
+{
+	auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+	if (clip == nullptr) { return nullptr; }
+	clip->changeLength(TimePos(bars * Bar));
+	clip->setAutoResize(false);
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("midiclip"));
+	element.setAttribute(QStringLiteral("steps"), steps);
+	element.setAttribute(QStringLiteral("autoresize"), 0);
+	clip->loadSettings(element);
+	return clip;
 }
 
 } // namespace
@@ -244,7 +329,135 @@ private slots:
 		QCOMPARE(note->probability(), 0.5f);
 	}
 
+	//! Control: on a small beat clip the strip's index is exact in either arithmetic, so the wheel must
+	//! keep bumping the step under the pointer. It also shows the event reaches the wheel's step branch,
+	//! which the wide cases below rely on.
+	void aSmallBeatClipWheelsTheStepUnderTheCursor()
+	{
+		// The strip's pattern mode is the clip's `legacysebb` setting, read when the view is built; with
+		// it the sixteen buttons are painted a whole step each, so the wheel's result is visible.
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("legacysebb"), QStringLiteral("1"));
+		m_editor->setPixelsPerBar(StepStripPixelsPerBar);
+		MidiClip* clip = loadBeatClip(m_track, 16, 16);
+		QVERIFY(clip != nullptr);
+		m_editor->realignTracks();
+		QCoreApplication::processEvents();
+		MidiClipView* view = viewOf(clip);
+		QVERIFY2(view != nullptr, "the song editor built no view for the beat clip");
+		const int width = view->width();
+		QVERIFY2(width > 2 * ClipView::BORDER_WIDTH && view->height() > 8,
+			qPrintable(QStringLiteral("the clip view is %1x%2 px, too small for the step strip")
+				.arg(width).arg(view->height())));
+
+		const int x = width / 8;  // a step the arranger shows, so the shot below has the result in frame
+		const int step = static_cast<int>(exactStepAt(x, 16, width));
+		QVERIFY2(step >= 0 && step < 16, qPrintable(QStringLiteral("step %1 is outside the clip").arg(step)));
+		QVERIFY(addStepNoteAtRest(clip, step) != nullptr);
+		QCoreApplication::processEvents();
+		QCOMPARE(view->width(), width);
+
+		wheelUpAt(view, x, view->height() - 1);
+		QCoreApplication::processEvents();
+
+		const Note* note = clip->noteAtStep(step);
+		QVERIFY2(note != nullptr, "the wheel removed the step note under the pointer");
+		QCOMPARE(note->getVolume(), 5);
+		captureWindowShot(QStringLiteral("beat-clip-wheel-small"));
+	}
+
+	//! A beat clip with the most steps a project may load, wheeled far across the strip: the float index
+	//! is rounded, so it names a different step than the pixel does. The wheel must bump the step under
+	//! the pointer, not its neighbour.
+	void aWheelFarAcrossAHugeBeatClipEditsTheStepUnderTheCursor()
+	{
+		m_editor->setPixelsPerBar(StepStripPixelsPerBar);
+		MidiClip* clip = loadBeatClip(m_track, LoaderMaxSteps, 16);
+		QVERIFY(clip != nullptr);
+		QDomDocument saved;
+		QDomElement element = saved.createElement(QStringLiteral("midiclip"));
+		clip->saveSettings(saved, element);
+		QCOMPARE(element.attribute(QStringLiteral("steps")).toInt(), LoaderMaxSteps);
+		m_editor->realignTracks();
+		QCoreApplication::processEvents();
+		MidiClipView* view = viewOf(clip);
+		QVERIFY2(view != nullptr, "the song editor built no view for the beat clip");
+		const int width = view->width();
+		QVERIFY2(width > 2 * ClipView::BORDER_WIDTH && view->height() > 8,
+			qPrintable(QStringLiteral("the clip view is %1x%2 px, too small for the step strip")
+				.arg(width).arg(view->height())));
+
+		const int x = firstFloatStepDivergence(LoaderMaxSteps, width);
+		QVERIFY2(x > 0, "no pixel of this strip tells the float index and the exact one apart");
+		const int exact = static_cast<int>(exactStepAt(x, LoaderMaxSteps, width));
+		const int drifted = floatStepAt(x, LoaderMaxSteps, width);
+		QVERIFY2(drifted != exact, "the chosen pixel does not distinguish the two computations");
+		QVERIFY(exact >= 0 && exact < LoaderMaxSteps);
+		QVERIFY(addStepNoteAtRest(clip, exact) != nullptr);
+		QCoreApplication::processEvents();
+		QCOMPARE(view->width(), width);
+
+		wheelUpAt(view, x, view->height() - 1);
+		QCoreApplication::processEvents();
+
+		const Note* note = clip->noteAtStep(exact);
+		QVERIFY2(note != nullptr, "the wheel removed the step note under the pointer");
+		QCOMPARE(note->getVolume(), 5);
+		QVERIFY2(clip->noteAtStep(drifted) == nullptr, "the wheel edited the neighbour the float index named");
+		captureWindowShot(QStringLiteral("beat-clip-wheel-huge"));
+	}
+
+	//! The same strip resolves the index for a left click (MidiClipView::mousePressEvent). It must not
+	//! drift either: the click turns off the step under the pointer, not a neighbour.
+	void aClickFarAcrossAHugeBeatClipTogglesTheStepUnderTheCursor()
+	{
+		// The strip's pattern mode is the clip's `legacysebb` setting, read when the view is built.
+		ConfigManager::inst()->setValue(QStringLiteral("ui"), QStringLiteral("legacysebb"), QStringLiteral("1"));
+		m_editor->setPixelsPerBar(StepStripPixelsPerBar);
+		MidiClip* clip = loadBeatClip(m_track, LoaderMaxSteps, 16);
+		QVERIFY(clip != nullptr);
+		m_editor->realignTracks();
+		QCoreApplication::processEvents();
+		MidiClipView* view = viewOf(clip);
+		QVERIFY2(view != nullptr, "the song editor built no view for the beat clip");
+		const int width = view->width();
+		QVERIFY2(width > 2 * ClipView::BORDER_WIDTH && view->height() > 8,
+			qPrintable(QStringLiteral("the clip view is %1x%2 px, too small for the step strip")
+				.arg(width).arg(view->height())));
+
+		const int x = firstFloatStepDivergence(LoaderMaxSteps, width);
+		QVERIFY2(x > 0, "no pixel of this strip tells the float index and the exact one apart");
+		const int exact = static_cast<int>(exactStepAt(x, LoaderMaxSteps, width));
+		const int drifted = floatStepAt(x, LoaderMaxSteps, width);
+		QVERIFY2(drifted != exact, "the chosen pixel does not distinguish the two computations");
+		QVERIFY(exact >= 0 && exact < LoaderMaxSteps);
+		QVERIFY(addStepNoteAtRest(clip, exact) != nullptr);
+		QCoreApplication::processEvents();
+		QCOMPARE(view->width(), width);
+
+		leftClickAt(view, x, 5);  // the strip's row: BeatStepButtonOffset (4) plus the step button's height
+		QCoreApplication::processEvents();
+
+		QVERIFY2(clip->noteAtStep(exact) == nullptr, "the click did not reach the step under the pointer");
+		QVERIFY2(clip->noteAtStep(drifted) == nullptr, "the click edited the neighbour the float index named");
+	}
+
 private:
+	//! The GUI proof for this fix: with ZENE_SHOT_DIR set, the window the driven wheel left is rendered
+	//! by the registered `window.screenshot` command (the control socket carries no wheel verb, so the
+	//! real QWheelEvent delivered above is the interaction). Without the variable nothing extra happens.
+	void captureWindowShot(const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("ZENE_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		const QString path = QDir(dir).filePath(name + QStringLiteral(".png"));
+		const ControlResult shot = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+		qInfo("window.screenshot -> %s (%d x %d)", qPrintable(path),
+			shot.result.value(QStringLiteral("width")).toInt(),
+			shot.result.value(QStringLiteral("height")).toInt());
+	}
+
 	QTemporaryDir m_home;
 	SongEditor* m_editor = nullptr;
 	Track* m_track = nullptr;
