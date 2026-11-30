@@ -271,10 +271,9 @@ void printHelp()
 		"          Default: j\n"
 		"  -o, --output <path>            Render into <path>\n"
 		"          For \"render\", provide a file path\n"
-		"          For \"rendertracks\", provide a directory path\n"
+		"          For \"rendertracks\", provide a directory path (required)\n"
 		"          For \"exportstems\", provide a directory path (required)\n"
 		"          If not specified, render will overwrite the input file\n"
-		"          For \"rendertracks\", this might be required\n"
 		"      --tail-bars <bars>         Bars rendered past the project end so an\n"
 		"          effect tail is not truncated. Default: 1 (the whole-project\n"
 		"          render's convention). \"exportstems\" only.\n"
@@ -1347,6 +1346,16 @@ int main( int argc, char * * argv )
 	if( mastering && !outputGiven )
 	{
 		return usageError( "No output directory specified for master (use -o)" );
+	}
+
+	// A per-track render is several files too, written INTO a directory. Without
+	// -o the project's own path stood in for that directory, so the render asked
+	// for "<project>.mmp/<n>_<track>.wav" and died on the write error instead of
+	// saying what was missing. Refused here, with master's rule and at master's
+	// place: before a project is loaded and before any session marker is armed.
+	if( renderTracks && !outputGiven )
+	{
+		return usageError( "No output directory specified for rendertracks (use -o)" );
 	}
 
 	// A surround export is one whole-project file: per-track renders, stems and the mastering
