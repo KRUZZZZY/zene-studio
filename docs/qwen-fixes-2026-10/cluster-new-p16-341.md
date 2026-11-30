@@ -34,3 +34,8 @@ Only CompressorVisualizerTest includes the header (besides Compressor.h); it is 
 - No control command added; no registration needed (the header and test file are already listed).
 
 Delegation: none. Haiku was unavailable (limit) and the builds/tests were short, so I ran them myself; DeepSeek not used.
+- Revert/apply exit codes: reverted fix -> test-3-red.log EXIT 8 (a2 assertion fails); fix applied -> test-4-green.log EXIT 0.
+- Deterministic: the test calls the pure function `designKeyFilter(hp, lp, rate)` with fixed floats (2000/20000/3200, 1000/20000/3200, 2000/20000/44100); no clock, thread or sleep.
+- Complete: the only caller is `plugins/Compressor/Compressor.cpp:256` (`calcKeyFilter`), which passes `m_sampleRate`; the sibling low-pass already had the 0.45 limit. Nothing else designs a key filter (searched `designKeyFilter`).
+- No collateral: the high-pass knob maxes at 2000 Hz (`CompressorControls.cpp:63`), so `min(hp, 0.45*rate)` is the identity for every rate >= 4445 Hz; saved projects at normal rates design exactly as before (`theKeyHighPassBelowTheLimitIsUnchanged`, 2 kHz at 44.1 kHz). Only sub-4.4 kHz rates change, where the old design was unstable.
+- Verdict is FIXED, so no ALREADY-FIXED/FALSE-POSITIVE reference is needed.
