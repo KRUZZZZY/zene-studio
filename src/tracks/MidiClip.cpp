@@ -624,6 +624,52 @@ void MidiClip::addSteps()
 	emit dataChanged();
 }
 
+namespace
+{
+
+/*! cluster new-p17-94: the tick the second half of a clone starts at - the step position of the
+ *  first step note cloneSteps() adds. Wide arithmetic: cloneSteps() doubles m_steps without a bound
+ *  (the loader's cap allows one doubling), so this product leaves int long before m_steps does.
+ *  False when no tick can hold it, and the caller then leaves the lanes alone rather than write a
+ *  point at a wrapped position. */
+bool secondHalfIsStorable(int steps, tick_t* tick)
+{
+	const long long end = static_cast<long long>(steps) * TimePos::ticksPerBar() / TimePos::stepsPerBar();
+	if (end < 0 || end > static_cast<long long>(std::numeric_limits<tick_t>::max())) { return false; }
+	*tick = static_cast<tick_t>(end);
+	return true;
+}
+
+/*! The curves the clip plays in its first half, repeated one half further along - what cloneSteps()
+ *  does to the step notes. A point that already lies in the second half is part of the tail of the
+ *  half being repeated, so it stays where it is, and nothing is written past the clip's new end. */
+void repeatControllerCurves(MidiClip* clip, tick_t offset)
+{
+	std::vector<ControllerLane> repeated;
+	repeated.reserve(clip->controllers().lanes().size());
+	for (const ControllerLane& lane : clip->controllers().lanes())
+	{
+		ControllerLane copy;
+		copy.kind = lane.kind;
+		copy.controller = lane.controller;
+		copy.points = lane.points;
+		for (const ControllerPoint& point : lane.points)
+		{
+			if (point.tick < offset) { copy.points.push_back({point.tick + offset, point.value}); }
+		}
+		if (copy.points.size() == lane.points.size()) { continue; } // nothing in the first half
+		repeated.push_back(std::move(copy));
+	}
+	// Only once every curve is built: setControllerPoints replaces a lane's points, so a write
+	// inside the loop above would move the cursor it reads.
+	for (const ControllerLane& lane : repeated)
+	{
+		clip->setControllerPoints(lane.kind, lane.controller, lane.points);
+	}
+}
+
+} // namespace
+
 void MidiClip::cloneSteps()
 {
 	int oldLength = m_steps;
@@ -641,6 +687,10 @@ void MidiClip::cloneSteps()
 			newNote->setVolume( toCopy->getVolume() );
 		}
 	}
+	// The clip's curves double with it: a lane that was not repeated held its last value in the new
+	// half while the notes above played the first half over again.
+	tick_t secondHalf = 0;
+	if (secondHalfIsStorable(oldLength, &secondHalf)) { repeatControllerCurves(this, secondHalf); }
 	updateLength();
 	notesChanged();
 }
