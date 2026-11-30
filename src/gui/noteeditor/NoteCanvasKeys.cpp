@@ -154,7 +154,8 @@ bool NoteCanvas::clipboardKey(const QKeyEvent* event)
 
 void NoteCanvas::keyPressEvent(QKeyEvent* event)
 {
-	// Theme 10's keys (NoteCanvasAccess.cpp) come before the nudge, which takes the arrows with Shift or nothing.
+	// Theme 10's keys (NoteCanvasAccess.cpp) come before the nudge, which takes the arrows with nothing or with
+	// Ctrl+Alt (one tick) and Shift+Up / Shift+Down (an octave) - Shift+Left / Shift+Right are the walk's extension.
 	const bool handled = m_state.clip != nullptr && (clipboardKey(event) || selectionKey(event) || editKey(event)
 		|| nudgeForKey(event->key(), event->modifiers()));
 	if (!handled)
