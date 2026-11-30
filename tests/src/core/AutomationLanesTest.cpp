@@ -237,6 +237,23 @@ private slots:
 		QVERIFY(other->getTimeMap().contains(192));
 	}
 
+	/*! cluster new-p8-275: a destination tick is the range's start plus the point's distance
+	 *  from it, and transformRange's arithmetic widened that distance only AFTER computing
+	 *  it: `pos - start` was an int subtraction (src/core/AutomationClipTransforms.cpp:295),
+	 *  so a range wider than int - the method's contract puts no width on [start, end] - did
+	 *  the subtraction in int. Here the range is [-2000000000, 2000000000] and the point sits
+	 *  at 2000000000, a distance of 4000000000: it wrapped to -294967296, and the point was
+	 *  written at tick 0 instead of on its own tick. The subtraction must be widened first. */
+	void aRangeWiderThanIntStillMovesAPointToItsOwnTick()
+	{
+		constexpr int extreme = 2000000000;
+		AutomationClip* clip = freshClip(m_track->volumeModel());
+		clip->removeNode(TimePos(0));  // the point a fresh clip carries: only the extreme one may be in range
+		clip->putValue(TimePos(extreme), 50.f, false, true);
+		QCOMPARE(clip->transformRange(-extreme, extreme, 1.0, 0, 1.0, 0.0), 1);
+		QCOMPARE(clip->getTimeMap().keys(), QList<int>{extreme});
+	}
+
 	/*! ED-186 where two source points round onto one tick: the transform must refuse
 	 *  rather than let the later point silently replace the earlier one while still
 	 *  reporting every source point as moved. Automation was lost and the count lied. */
