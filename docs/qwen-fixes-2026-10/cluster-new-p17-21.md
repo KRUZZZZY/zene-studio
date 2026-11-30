@@ -206,6 +206,10 @@ control-surface ones, plus the new suite: **16/16 passed, exit 0** (`test-12-fam
   only - no Qt-6-only API, no `QString::midRef`, no plugin directory variable - so it builds on
   the Qt 5 / MSVC configurations as well. It needs no plugin: the fixture's errors come from the
   core mixer and effect-chain readers.
+- **If the verdict were ALREADY-FIXED or FALSE-POSITIVE.** It is FIXED, so this item does not
+  apply. The code that made the finding REAL is quoted above with its `file:line`
+  (`src/core/ControlCommandsProjectFiles.cpp:680` at base, `src/core/Song.cpp:3216-3220`,
+  `include/Song.h:174-177`), and the RED run (`test-10-red.log`) shows the reply's own numbers.
 - **What is not verified here.** TSan does not run on this box; nothing in this change is
   concurrent (the handler runs on the control thread and reads a hash the load finished
   filling), so that reasoning is static. `ControlHeadlessProjectOpen` and `ControlGoldenAudio`
