@@ -172,9 +172,10 @@ EXIT=0): PASS on commits on the branch, clean working tree, the report and its v
 claim-only closure, and the gates; the five ASK items are the five numbered answers above.
 `feature_check.py` on the same tree (`feature-check-2.log`, EXIT=0): fork-sources,
 all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures,
-complexity and file-length all PASS. Both were re-run once more after the final report commit:
-`feature-check-3.log` EXIT=0 (same 8 rows) and `submit-check-2.log` EXIT=0 (`RESULT: PASS -
-submit`).
+complexity and file-length all PASS. Both were re-run after the later report-only commits, every run EXIT=0 on all eight gate rows /
+all five check rows: `feature-check-3.log` and `submit-check-2.log`, `feature-check-5.log` and
+`submit-check-4.log`, `feature-check-6.log` and `submit-check-5.log`. The newest pair in the log
+folder is the one that belongs to the last commit of this branch.
 
 Proof manifest: `logs/proof.json` in the log folder names the branch commit that holds this report
 and carries the code-reference artifacts listed in "Evidence"; the probe logs are attached as `log`
