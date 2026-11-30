@@ -201,8 +201,55 @@ Table (verbatim status column): `PASS fork-sources`, `PASS all-sources-reproduce
 
 ## Self-check
 
-(filled from the submit check's ASK items below; each answer names a command or
-file this session produced.)
+Answers to every ASK item from
+`python3 .../qwen/submit_check.py <worktree> new-p22-110` (EXIT=0,
+`RESULT: PASS - submit`; the five checks were commits on the branch, working
+tree clean, report, tests added or changed, gates).
+
+1. **"The regression test FAILS with your product change reverted and PASSES
+   with it (exit codes)."** With `git apply -R logs/fix.patch` applied and the
+   target rebuilt (build EXIT=0), `ctest -R ControlProjectArchiveTest` exited 8
+   and the only failing function was
+   `localReferencesWithoutAPathStayUnresolved`, Actual `unresolved_count` 0,
+   Expected 1, `Loc: [../../tests/src/core/ControlProjectArchiveTest.cpp(492)]`
+   (`logs/build-reverted-1.log`, `logs/test-reverted-1.log`). With
+   `git apply logs/fix.patch` restored and rebuilt (build EXIT=0), the same
+   `ctest` exited 0 (`logs/build-reapplied-1.log`, `logs/test-reapplied-1.log`).
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** It
+   uses no clock, sleep, timer or thread. The inputs are injected: a
+   `QTemporaryDir` plus a project document written with
+   `referenceDocument({"local:", "local:clip.wav"})`, and one synchronous
+   `project.missing_assets` call through `ControlRegistry::invoke` (the `run`
+   helper). Assertions read only that command's JSON (index, raw, resolved,
+   resolved_via, path, exists, unresolved_count); nothing asserts mtime, elapsed
+   time or ordering between threads. No test seam was needed because the whole
+   behaviour is a pure function of the document and the directory.
+3. **"The fix is at the cause and complete."** The cause was the single
+   `local:` join; `forward.mid(6)` occurs nowhere else in the tree (grep for
+   `mid(6)`: only `src/core/ControlProjectAssets.cpp:124`). Both callers of
+   `resolveAssetPath` - `fillReference` (`ControlProjectAssets.cpp:179`) and
+   `ControlCommandsImportTracks.cpp:105` - consume `resolved`/`path` and treat
+   `resolved == false` with an empty path as unresolved, the state the contract
+   in `include/ControlProjectAssets.h:71-73` already describes; neither gains a
+   new state or a new branch. A non-empty remainder still produces byte-identical
+   results, proven by the positive control in the same slot. `PathUtil`'s
+   `LocalDir` handling is not on this path at all.
+4. **"No collateral damage."** The changed lines only add an early return for an
+   empty remainder; all other values take the previous statements unchanged. No
+   limit or check was added, so no caller can be newly rejected. The wider
+   family `ctest -R "ControlProject"` exited 0 with 4/4 tests
+   (`test-wide-reapplied-1.log`), and the 26 QtTest functions of
+   `ControlProjectArchiveTest` all pass (`test-reapplied-1.log`). Projects whose
+   media is on disk resolve exactly as before, and a `local:` reference is still
+   reported (with its stored `raw`), so `project.relink` can still target it by
+   `raw`. The save/bundle path (`DataFile::copyResources`) is untouched.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)
+   or the intended contract that shows it."** Not applicable: the verdict is
+   FIXED, and the pre-fix code that shows the defect
+   (`src/core/ControlProjectAssets.cpp:117-122` at the time of the report:
+   `QFileInfo(out.path).isAbsolute()` over a path equal to `projectDir`) is
+   quoted under "Verdict evidence", against the contract in
+   `include/ControlProjectAssets.h:71-73`.
 
 ## Other findings
 
