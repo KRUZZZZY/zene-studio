@@ -74,7 +74,7 @@ ctest and the test binary from `build/tests`. Logs are new numbered files under
 | 2 | `git merge-base --is-ancestor 9966b721a3 HEAD; echo EXIT=$?` | 0 | `EXIT=0` |
 | 3 | `git blame -L 618,640 plugins/OpulenZ/OpulenZ.cpp` | 0 | shown above |
 | 4 | `cmake --build build --target PluginPortsMigrationTest -j4` | 0 | `build-1.log` |
-| 5 | `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` (cwd `build/tests`) | 8 | `test-1.log` |
+| 5 | `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` (cwd `build/tests`) | 8 | `test-1.log.gz` |
 | 6 | `git diff 9966b721a3^ 9966b721a3 -- plugins/OpulenZ/OpulenZ.cpp > logs/fix.patch` | 0 | `fix.patch` |
 | 7 | `git apply -R logs/fix.patch` | 0 | `REVERSE_APPLY_EXIT=0` |
 | 8 | `cmake --build build --target opulenz -j4` | 0 | `build-2.log` |
@@ -82,7 +82,7 @@ ctest and the test binary from `build/tests`. Logs are new numbered files under
 | 10 | `git apply logs/fix.patch` | 0 | `APPLY_EXIT=0` |
 | 11 | `cmake --build build --target opulenz -j4` | 0 | `build-3.log` |
 | 12 | `QT_QPA_PLATFORM=offscreen ./PluginPortsMigrationTest invalidSbiSignatureIsRejected` | 0 | `test-3-green.log` |
-| 13 | `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` (cwd `build/tests`) | 8 | `test-4-family.log` |
+| 13 | `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` (cwd `build/tests`) | 8 | `test-4-family.log.gz` |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` |
 | 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-155` | see `submit-check-2.log` | `submit-check-2.log` |
 
@@ -184,7 +184,7 @@ field and passes in both RED (old code) and GREEN (new code) runs, so the fix di
 start rejecting valid files. Nothing else changed: `git diff` against the base is empty
 apart from this report, and the family run reports the same totals and the same four
 environment failures before and after the product hunk is reverted (99 passed / 4
-environment failures / 2 skipped in both `test-1.log` and `test-4-family.log`).
+environment failures / 2 skipped in both `test-1.log.gz` and `test-4-family.log.gz`).
 
 **5. If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the
 intended contract that shows it.** `plugins/OpulenZ/OpulenZ.cpp:628`:
@@ -209,6 +209,7 @@ added. `loadFile()` runs on the UI/agent thread when a user opens a patch file, 
 * `tests/reference/OpulenZ/OpulenZ.cpp:600` still contains the old
   `startsWith("SBI\0x1a")`. That is the frozen migration baseline (see item 3), not
   product code; changing it would change the port's baseline render, so I left it.
-* The two family logs (`test-1.log`, `test-4-family.log`) are ~690 MB each because the
-  plugin hosts print one `FileRead::open: could not open ... stk-rawwaves/...` line per
-  missing wave file. That is the same missing-directory problem, not a new leak.
+* The two family logs were ~690 MB each because the plugin hosts print one
+  `FileRead::open: could not open ... stk-rawwaves/...` line per missing wave file (the
+  same missing-directory problem, not a new leak). I gzipped them to ~3 MB each to keep
+  the log folder small: `test-1.log.gz`, `test-4-family.log.gz` (`zcat` to read).
