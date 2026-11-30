@@ -20,7 +20,7 @@ check has already accepted (`<= MaxChannels`), where `first + 1` is `<= 129`.
 | `src/core/AudioIoSetup.cpp:180` `const int first = match.captured(1).toInt();` | `"2147483647"` converts to `INT_MAX` (it fits an `int`, so `toInt()` succeeds) |
 | `src/core/AudioIoSetup.cpp:182` (pre-fix) `if (pair && match.captured(2).toInt() != first + 1)` | the reported expression: `first + 1` is evaluated before any range check |
 | `src/core/AudioIoSetup.cpp:185-188` (pre-fix) `if (first < 1 \|\| first - 1 + width > MaxChannels)` | the intended validation, reachable only after the addition |
-| `include/AudioIoSetup.h:47` `constexpr int MaxChannels = 128;` | the bound: 128 channels, so a "channel number" is at most 128 |
+| `include/AudioIoSetup.h:54` `constexpr int MaxChannels = 128;` | the bound: 128 channels, so a "channel number" is at most 128 |
 | `src/core/AudioIoSetup.cpp:183-192` (fixed) | the range check now answers first: `if (first < 1 \|\| first > MaxChannels - width + 1)`, then the pair check on a bounded `first` |
 
 Reproduction outside the product build, using the pre-fix function body copied verbatim into a
@@ -88,9 +88,9 @@ is refused either way, and it is the difference the regression test pins.
 
 | Path into `parseChannels` | Where | After the fix |
 |---|---|---|
-| A routing target (`"3"`, `"3/4"`, a bus name) | `parseDestination` `src/core/AudioIoSetup.cpp:318-345` | bounded by the side's count with `out->start + out->width > outputs.channels`; `start <= 127` comes out of the fixed parser, so that addition cannot overflow either |
-| A stored setup's bus (`"channels": "3/4"`) | `parseBus` `:196-210`, read by `parseSide` `:288` | a hand-edited `"channels": "2147483647/1"` is refused with the range message instead of storing a wrapped `start` |
-| `validBus` `:141-155` (`bus.start + bus.width`) | `validSide` `:156`, called only by `writeSetup` `:246` | its `start`/`width` come from `parseChannels` (via `parseSide`) in the only product caller of `writeSetup` (`src/core/ControlCommandsHardwareIo.cpp:148`), so `start <= 127` and the addition is safe; no product data path hands it an unbounded `start` |
+| A routing target (`"3"`, `"3/4"`, a bus name) | `parseDestination` `src/core/AudioIoSetup.cpp:318-348` | bounded by the side's count with `out->start + out->width > outputs.channels`; `start <= 127` comes out of the fixed parser, so that addition cannot overflow either |
+| A stored setup's bus (`"channels": "3/4"`) | `parseBus` `:197-211`, read by `parseSide` `:290` | a hand-edited `"channels": "2147483647/1"` is refused with the range message instead of storing a wrapped `start` |
+| `validBus` `:140-154` (the addition at `:144` and `:148`) | `validSide` `:156`, called only by `writeSetup` `:246` | its `start`/`width` come from `parseChannels` (via `parseSide`) in the only product caller of `writeSetup` (`src/core/ControlCommandsHardwareIo.cpp:148`), so `start <= 127` and the addition is safe; no product data path hands it an unbounded `start` |
 
 `writeSetup`'s one product caller is `ioSetup`, and the regression test also calls
 `writeSetup(key, setupFor(key, 2))` - the stored side, whose `start` values come from the config
@@ -116,9 +116,9 @@ binaries were rebuilt anyway (`logs/build-10.log`).
 
 ## The regression
 
-`tests/src/core/HardwareIoTestParts2.h:107-144` -
+`tests/src/core/HardwareIoTestParts2.h:107-145` -
 `HardwareIoTest::aMaximumChannelNumberIsRefusedWithoutOverflow` (declared at
-`tests/src/core/HardwareIoTest.cpp:190-197`). It is a hand-built `audioio::Side` plus string
+`tests/src/core/HardwareIoTest.cpp:193-197`). It is a hand-built `audioio::Side` plus string
 parsing: no clock, no thread, no device, no sleep. It asserts that a maximum-size number is
 refused *by the range check* (the message names `1..128`), that the values one below the maximum
 and too large for `toInt()` are refused the same way, that both edges of the real range still parse
@@ -206,7 +206,7 @@ harness above; the in-tree test pins the defined behaviour the fix produces.
 ## Other findings (not fixed here)
 
 1. A stored setup's bus carries an unbounded `start`: `sideFromStorage`
-   (`src/core/AudioIoSetup.cpp:121-135`) reads `"start"` with `toInt()`, and `validBus` (`:146`)
+   (`src/core/AudioIoSetup.cpp:120-132`) reads `"start"` with `toInt()`, and `validBus` (`:144`)
    then adds `bus.start + bus.width`. A hand-edited config with `"start": 2147483647` reaches that
    addition through `writeSetup(key, setupFor(key, 2))`. The same stored-bus/side path was already
    reported by `docs/qwen-fixes-2026-10/cluster-new-p10-259.md` ("Other findings"; it names
