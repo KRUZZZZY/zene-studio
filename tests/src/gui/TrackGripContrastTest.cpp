@@ -215,7 +215,7 @@ private slots:
 	{
 		if (!qEnvironmentVariableIsSet(ChildVariable))
 		{
-			choosePaletteThroughTheThemeMenu(QStringLiteral("high_contrast"));
+			choosePaletteThroughTheThemeMenu(QStringLiteral("High contrast"));
 			QCOMPARE(appearance::options().palette, QStringLiteral("high_contrast"));
 			// The one command both sides run says the running interface still draws the old colours.
 			const ControlResult state = ControlRegistry::instance()->invoke(QStringLiteral("window.appearance"));
@@ -296,9 +296,10 @@ private slots:
 	}
 
 private:
-	//! Choose @a palette where a person chooses it: Project tools > Customise > Theme > Palette.
-	//! Every entry declares window.appearance, the command the agent surface runs.
-	void choosePaletteThroughTheThemeMenu(const QString& palette)
+	//! Choose the palette whose entry reads @a label where a person chooses it: Project tools >
+	//! Customise > Theme > Palette. Every entry declares window.appearance, the command the agent
+	//! surface runs.
+	void choosePaletteThroughTheThemeMenu(const QString& label)
 	{
 		QMenu customise;
 		populateCustomiseExtras(&customise);
@@ -318,9 +319,9 @@ private:
 		for (QAction* action : paletteMenu->actions())
 		{
 			QCOMPARE(action->property("controlCommand").toString(), QStringLiteral("window.appearance"));
-			if (action->text() == palette) { wanted = action; }
+			if (action->text() == label) { wanted = action; }
 		}
-		QVERIFY2(wanted != nullptr, qPrintable(QStringLiteral("Theme > Palette has no %1 entry").arg(palette)));
+		QVERIFY2(wanted != nullptr, qPrintable(QStringLiteral("Theme > Palette has no %1 entry").arg(label)));
 		wanted->trigger();
 	}
 
