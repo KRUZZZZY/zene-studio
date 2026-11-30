@@ -83,7 +83,7 @@ would pass either way.
 | 3 | `QT_QPA_PLATFORM=offscreen python3 probe-fractional-add-many.py <worktree> <worktree>/build/zene` | **0** | probe-1.log |
 | 4 | `git merge-base --is-ancestor cc54951256 HEAD` | 0 | this report |
 | 5 | `git show cc54951256 -- src/core/ControlCommandsNoteShape.cpp` | 0 | this report |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | feature-check-1.log |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | feature-check-1.log (before the report commit), feature-check-2.log (on the committed tree: 1 changed file) |
 | 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-47` | see below | submit-1.log |
 
 Gate table (command 6):
