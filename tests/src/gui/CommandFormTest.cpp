@@ -416,7 +416,7 @@ private slots:
 		const auto make = [] { return echo({{QStringLiteral("name"), QStringLiteral("n")}}); };
 		QMenu* modes = addCommandChoices(&menu, QStringLiteral("Mode"), QStringLiteral("formtest.echo"), QStringLiteral("mode"), make);
 		QCOMPARE(modes->actions().size(), 2);
-		menuAction(&menu, {QStringLiteral("Mode"), QStringLiteral("b")})->trigger();
+		menuAction(&menu, {QStringLiteral("Mode"), QStringLiteral("B")})->trigger();
 		QCOMPARE(g_lastArgs.value(QStringLiteral("mode")).toString(), QStringLiteral("b"));
 		addCommandChoices(&menu, QStringLiteral("Loud"), QStringLiteral("formtest.echo"), QStringLiteral("loud"), make);
 		menuAction(&menu, {QStringLiteral("Loud"), QStringLiteral("Off")})->trigger();
