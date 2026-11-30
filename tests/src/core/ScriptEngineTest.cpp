@@ -27,9 +27,11 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 
 #include "AutomatableModel.h"
 #include "Engine.h"
@@ -81,6 +83,42 @@ constexpr auto testHostCanLoadPluginModules() -> bool
 	return true;
 #endif
 }
+
+/*!
+ * A script file whose read STOPS part-way: the device delivers \a prefix bytes
+ * and never the rest, while its size still reports the whole file.
+ *
+ * That is how a read error on a filesystem or a network share surfaces: the
+ * bytes already delivered are a syntactically complete prefix of the script
+ * and the remainder never arrives. The double is deterministic - no timing, no
+ * real failing filesystem, no threads - so the reader is driven through the
+ * same code path a real file takes.
+ */
+class PartialReadScriptFile : public QFile
+{
+public:
+	PartialReadScriptFile(const QString& path, const QByteArray& prefix) :
+		QFile(path),
+		m_prefix(prefix)
+	{
+	}
+
+protected:
+	qint64 readData(char* data, qint64 maxSize) override
+	{
+		if (m_prefix.isEmpty())
+		{
+			return -1; // the read FAILS here, mid-script
+		}
+		const qint64 count = qMin<qint64>(maxSize, m_prefix.size());
+		std::memcpy(data, m_prefix.constData(), static_cast<std::size_t>(count));
+		m_prefix.remove(0, static_cast<int>(count));
+		return count;
+	}
+
+private:
+	QByteArray m_prefix;
+};
 
 } // namespace
 
@@ -837,6 +875,62 @@ for i = 1, 20000 do clip:addNoteAt(60, i, 10, 100) end
 		QString okError;
 		QCOMPARE(int(engine->runFile(okPath, &okError)), int(ScriptEngine::RunResult::Ok));
 		QVERIFY2(okError.isEmpty(), qPrintable(okError));
+	}
+
+	//! A read that stops part-way through a script FILE leaves a PREFIX of the
+	//! script behind. Running that prefix reports a successful run while
+	//! silently skipping the rest, so the incomplete read must be refused
+	//! before any of it reaches Lua.
+	void testScriptFileWithPartialReadIsRefused()
+	{
+		using namespace lmms;
+		const QString header = QStringLiteral("--! zene-api %1.%2\n")
+				.arg(ZENE_LUA_API_VERSION_MAJOR).arg(ZENE_LUA_API_VERSION_MINOR);
+		// The prefix ends on a complete statement: it would run cleanly.
+		const QByteArray prefix = (header + QStringLiteral("print('prefix ran')\n")).toUtf8();
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("partial.lua"));
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(prefix);
+			file.write(QStringLiteral("print('the rest of the script ran')\n").toUtf8());
+		}
+
+		// The whole script is on disk, so the size the reader sees is the real
+		// one; the device below serves that prefix and then fails.
+		PartialReadScriptFile file(path, prefix);
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		QString source;
+		QString error;
+		const bool read = readScriptSource(file, path, MaxScriptSourceBytes, source, &error);
+		qInfo().noquote() << "partial script read accepted:" << read << "error:" << error;
+		QVERIFY2(!read, "a read that stopped short of the file's size was accepted as the script");
+		QVERIFY2(error.contains(QStringLiteral("incomplete")), qPrintable(error));
+		QVERIFY2(error.contains(path), qPrintable(error));
+		QVERIFY2(source.isEmpty(), "a partial script must not reach the engine as source");
+	}
+
+	//! A read that reports an ERROR must be refused even where the device has
+	//! no size to compare against: Linux /proc/self/mem opens, fails every read
+	//! with EIO and reports size 0, so only the file's own error state can
+	//! catch it. The case is left out where that device does not exist.
+	void testScriptFileWithReadErrorIsNotRun()
+	{
+		using namespace lmms;
+		const QString unreadablePath = QStringLiteral("/proc/self/mem");
+		if (!QFileInfo::exists(unreadablePath))
+		{
+			qInfo().noquote() << "no" << unreadablePath << "on this platform: case left out";
+			return;
+		}
+		QString error;
+		const auto result = ScriptEngine::instance()->runFile(unreadablePath, &error);
+		qInfo().noquote() << "unreadable script result:" << error;
+		QCOMPARE(int(result), int(ScriptEngine::RunResult::ScriptError));
+		QVERIFY2(error.contains(QStringLiteral("cannot read")), qPrintable(error));
 	}
 
 	//! The MIDI-in buffer is a fixed-size ring: when it is full the write is
