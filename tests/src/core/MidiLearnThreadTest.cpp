@@ -333,6 +333,48 @@ private slots:
 		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
 		QVERIFY(!MidiLearn::instance()->hasPendingBinding());
 	}
+
+	//! Cluster new-p16-127, the deferred path: a control-change whose channel is
+	//! not one a MIDI message can carry (zero-based 0..15) must not even reach
+	//! the pending slot. Queued, it was applied later on the GUI thread and bound
+	//! MidiPort channel 0 ("any channel") or a channel the port clamped, never
+	//! the channel that was transmitted. Dropping it must leave the learn armed
+	//! for the next real control-change.
+	void outOfRangeChannelIsNotQueuedForTheGuiThread()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		// Stop the GUI bind timer so this test owns every drain, then arm the
+		// learn the way the immediate test does.
+		MidiLearnGui::instance()->setArmed(false);
+		MidiLearn::instance()->setFocusTarget(&target);
+		MidiLearn::instance()->setEnabled(true);
+
+		for (const int channel : {-1, 16, 127})
+		{
+			deliverFromMidiInputThread(makeCc(channel, 74, 127));
+			QVERIFY2(!MidiLearn::instance()->hasPendingBinding(),
+				qPrintable(QStringLiteral("channel %1 was queued for the GUI thread").arg(channel)));
+		}
+
+		QVERIFY(!MidiLearn::instance()->applyPendingBinding());
+		QVERIFY(target.controllerConnection() == nullptr);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+		QVERIFY(MidiLearn::instance()->isEnabled());
+		QVERIFY(MidiLearn::instance()->focusTarget() == static_cast<AutomatableModel*>(&target));
+
+		// The highest channel and controller number a message can carry still
+		// bind, deferred as usual, and to the channel that was transmitted.
+		deliverFromMidiInputThread(makeCc(15, 127, 64));
+		QVERIFY(MidiLearn::instance()->hasPendingBinding());
+		QVERIFY(MidiLearn::instance()->applyPendingBinding());
+		const auto* controller = boundMidiController(&target);
+		QVERIFY(controller != nullptr);
+		QCOMPARE(controller->midiPort().inputChannel(), 16);
+		QCOMPARE(controller->midiPort().inputController(), 127);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	}
 };
 
 QTEST_GUILESS_MAIN(MidiLearnThreadTest)

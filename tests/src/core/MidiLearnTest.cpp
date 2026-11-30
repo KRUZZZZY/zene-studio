@@ -374,6 +374,85 @@ private slots:
 		QVERIFY(MidiLearn::instance()->isEnabled());
 	}
 
+	//! Cluster new-p16-127, the lower end: a MIDI control-change carries a
+	//! zero-based channel 0..15, so -1 is not a channel any wire can carry.
+	//! Learn used to add one and bind MidiPort channel 0 - "any channel" - so
+	//! the learned control then followed every channel instead of the one the
+	//! controller transmitted on. The event must bind nothing, and it must not
+	//! spend the learn: the next real control-change still binds.
+	void negativeMidiChannelDoesNotBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+		MidiLearn::instance()->setFocusTarget(&target);
+		MidiLearn::instance()->setEnabled(true);
+
+		const bool bound = MidiLearn::instance()->handleMidiEvent(makeCc(-1, 74, 127));
+
+		const auto* controller = boundMidiController(&target);
+		QVERIFY2(!bound && controller == nullptr,
+			qPrintable(QStringLiteral("channel -1 bound MidiPort channel %1")
+				.arg(controller != nullptr ? controller->midiPort().inputChannel() : -1)));
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+		QVERIFY(MidiLearn::instance()->isEnabled());
+		QVERIFY(MidiLearn::instance()->focusTarget() == static_cast<AutomatableModel*>(&target));
+
+		// ...and it stays usable: the first channel a wire can carry binds.
+		QVERIFY(MidiLearn::instance()->handleMidiEvent(makeCc(0, 74, 127)));
+		controller = boundMidiController(&target);
+		QVERIFY(controller != nullptr);
+		QCOMPARE(controller->midiPort().inputChannel(), 1);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	}
+
+	//! Cluster new-p16-127, the upper end: channel 16 and above is not a channel
+	//! a message can carry either. It used to become MidiPort channel 17+, which
+	//! the port's IntModel clamps back onto channel 16, so the learn bound a
+	//! different channel than the one that was transmitted.
+	void midiChannelAboveFifteenDoesNotBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+
+		for (const int channel : {16, 17, 127})
+		{
+			MidiLearn::instance()->setFocusTarget(&target);
+			MidiLearn::instance()->setEnabled(true);
+
+			const bool bound = MidiLearn::instance()->handleMidiEvent(makeCc(channel, 74, 127));
+
+			const auto* controller = boundMidiController(&target);
+			QVERIFY2(!bound && controller == nullptr,
+				qPrintable(QStringLiteral("channel %1 bound MidiPort channel %2")
+					.arg(channel)
+					.arg(controller != nullptr ? controller->midiPort().inputChannel() : -1)));
+			QCOMPARE(MidiLearn::instance()->bindingCount(), before);
+			// The learn is neither spent nor re-aimed by a malformed message.
+			QVERIFY(MidiLearn::instance()->isEnabled());
+			QVERIFY(MidiLearn::instance()->focusTarget() == static_cast<AutomatableModel*>(&target));
+		}
+	}
+
+	//! Cluster new-p16-127, the other side of the bound: channel 15 and
+	//! controller 127 are the highest values a MIDI message can carry, and the
+	//! new range check must not reject them. Port channels are 1-based, so the
+	//! highest channel is stored as 16.
+	void highestMidiChannelAndControllerStillBind()
+	{
+		FloatModel target(0.5f, 0.0f, 1.0f, 0.01f);
+		const unsigned int before = MidiLearn::instance()->bindingCount();
+		MidiLearn::instance()->setFocusTarget(&target);
+		MidiLearn::instance()->setEnabled(true);
+
+		QVERIFY(MidiLearn::instance()->handleMidiEvent(makeCc(15, 127, 64)));
+
+		const auto* controller = boundMidiController(&target);
+		QVERIFY(controller != nullptr);
+		QCOMPARE(controller->midiPort().inputChannel(), 16);
+		QCOMPARE(controller->midiPort().inputController(), 127);
+		QCOMPARE(MidiLearn::instance()->bindingCount(), before + 1);
+	}
+
 	// The audio device thread is running for the whole of this test
 	// (Engine::init(true) starts AudioDummy, which calls
 	// AudioEngine::renderNextPeriod() in a loop). With learn armed and a control
