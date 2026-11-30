@@ -57,8 +57,8 @@ I reversed the alignment line only (temporary, uncommitted) so the payload lands
 - `git show e26e9903fc --stat > logs/git-show-fix-stat.log 2>&1; echo SHOW_STAT_EXIT=$?` — `SHOW_STAT_EXIT=0`.
 - `cmake --build build --target RemotePluginClientE2ETest -j4 > logs/build-10-e2e.log 2>&1; …` — `BUILD10_EXIT=0`.
 - `cd build/tests && ./RemotePluginClientE2ETest sharedMemoryArrayIsAlignedForItsElementType > logs/test-13-e2e-alignment.log 2>&1; echo TEST13_EXIT=$?` — `TEST13_EXIT=0`.
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1; echo GATE_EXIT=$?` — `GATE_EXIT=0`.
-- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-311 > logs/submit-1.log 2>&1; echo SUBMIT_EXIT=$?` — `SUBMIT_EXIT=0`.
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1; echo GATE_EXIT=$?` — `GATE_EXIT=0`; repeated on the committed tree as `logs/gate-2.log`, `GATE2_EXIT=0` (all eight rows PASS).
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-311 > logs/submit-1.log 2>&1; echo SUBMIT_EXIT=$?` — `SUBMIT_EXIT=0`; repeated on the committed tree as `logs/submit-2.log`, `SUBMIT2_EXIT=0`, "RESULT: PASS - submit" with no FAIL row.
 
 Supporting experiment (not committed): before finding the canonical test, I wrote an additional case in `tests/src/core/RemotePluginShmFifoTest.cpp` covering `alignas(16)` and `alignas(64)` elements through keyless create, keyed create and attach. On the current code it passed (`logs/test-6-green-new-test.log`, EXIT=0); with the alignment line reversed it failed (`logs/test-5-red-unfix.log`, EXIT=1, "payload violates alignof(T): created=0 attached=0"). I reverted it (the diff is kept as `logs/scratch-test-candidate.patch`, and `git status` is clean) because the repository already carries the canonical regression for this property, and a duplicate would add no coverage the two existing tests lack.
 
