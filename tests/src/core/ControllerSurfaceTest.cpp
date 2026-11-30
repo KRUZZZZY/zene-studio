@@ -32,6 +32,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <cmath>
 #include <limits>
 
 #include "LmmsTypes.h"
@@ -188,13 +189,65 @@ private slots:
 
 		const f_cnt_t actualFrames = Controller::runningFrames();
 		const float actualTime = Controller::runningTime();
-		const float expectedTime = static_cast<float>(expectedFrames /
-			Engine::audioEngine()->outputSampleRate());
+		//! Seconds, not whole seconds: the old expectation divided two integers
+		//! before converting, which mirrored the truncation this file's two
+		//! runningTime() tests now pin down.
+		const float expectedTime = static_cast<float>(static_cast<double>(expectedFrames) /
+			static_cast<double>(Engine::audioEngine()->outputSampleRate()));
 		Controller::resetFrameCounter();
 
 		QCOMPARE(actualTime, expectedTime);
 		QCOMPARE(actualFrames, expectedFrames);
 		QCOMPARE(sizeof(Controller::runningFrames()), sizeof(f_cnt_t));
+	}
+
+	/*! One period is a fraction of a second, and runningTime() must report it:
+	 *  the frame count and the sample rate are both integral (f_cnt_t,
+	 *  sample_rate_t), so dividing them before the conversion to float rounded
+	 *  every elapsed time down to whole seconds - 0.0 for the first second,
+	 *  1.0 until the second, and so on. The clock is injected through s_periods,
+	 *  the seam the frame-width test above already uses: no wall clock and no
+	 *  sleeping. */
+	void runningTimeIsFractionalWithinTheFirstSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		//! A period is shorter than a second in every rate the engine accepts;
+		//! otherwise there is no truncation to make visible here.
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float onePeriod = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float expected = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(onePeriod > 0.0f,
+			qPrintable(QStringLiteral("a period of %1 frames at %2 Hz answers 0 s")
+				.arg(frames).arg(rate)));
+		QVERIFY2(std::fabs(onePeriod - expected) <= expected * 1e-5f,
+			qPrintable(QStringLiteral("runningTime() = %1 s, expected %2 s")
+				.arg(onePeriod).arg(expected)));
+	}
+
+	/*! The same clock a period later moves by exactly that period, not by zero
+	 *  and then by a whole second: the quantization the finding describes is
+	 *  only invisible at a one-off reading. */
+	void runningTimeAdvancesByOnePeriodNotByOneSecond()
+	{
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		const double rate = Engine::audioEngine()->outputSampleRate();
+		QVERIFY(rate > static_cast<double>(frames));
+
+		RunningFrameCountProbeController::setPeriods(1);
+		const float first = Controller::runningTime();
+		RunningFrameCountProbeController::setPeriods(2);
+		const float second = Controller::runningTime();
+		Controller::resetFrameCounter();
+
+		const float step = static_cast<float>(static_cast<double>(frames) / rate);
+		QVERIFY2(std::fabs((second - first) - step) <= step * 1e-5f,
+			qPrintable(QStringLiteral("a period advanced the clock by %1 s, expected %2 s")
+				.arg(static_cast<double>(second - first)).arg(static_cast<double>(step))));
 	}
 
 	void resettingFrameCounterRefreshesControllerBuffer()
