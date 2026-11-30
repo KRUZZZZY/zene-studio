@@ -31,19 +31,28 @@
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
+#include <QDir>
+#include <QGridLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QPointer>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QTabBar>
 #include <QTabBar>
 #include <QWidget>
 
+#include "../core/ChordTestSupport.h"
+#include "ChordProgressionPanel.h"
 #include "ConfigManager.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "ShellSelection.h"
 #include "ControllerRackView.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "InspectorPanel.h"
 #include "MainWindow.h"
 #include "ProjectJournal.h"
 #include "SetupDialog.h"
@@ -356,6 +365,36 @@ private slots:
 		QTRY_VERIFY(shell->floatingWindow(QStringLiteral("inspector")) == nullptr);
 	}
 
+	//! gui-1129: a progression written from Edit > Progression is one journal step, and the Undo shortcut
+	//! must reach it while the panel (its own top-level window) is the active window - whichever of its
+	//! controls holds the keyboard focus.
+	void ctrlZUndoesAProgressionWrittenFromItsPanel()
+	{
+		const QString clip = chordtest::makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(chordtest::addNote(clip, 40, 0, 60));
+		const QVector<chordtest::NoteAt> before = chordtest::notesOf(clip);
+		selectClip(clip);
+		const auto deselect = qScopeGuard([] { ShellSelection::instance()->setClip(nullptr); });
+		Q_UNUSED(deselect);
+
+		ChordProgressionPanel* panel = openProgressionPanel();
+		QVERIFY(panel != nullptr);
+		const auto closePanel = qScopeGuard([&] { panel->close(); QCoreApplication::processEvents(); });
+		Q_UNUSED(closePanel);
+		for (const char* focusName : {"progressionWrite", "progressionOctave", "progressionTable"})
+		{
+			writeProgressionFrom(panel);
+			QCOMPARE(chordtest::notesOf(clip).size(), 12);
+			captureProof(QStringLiteral("%1-1-written").arg(QLatin1String(focusName)), clip);
+			focusPanelControl(panel, focusName);
+			// The key goes to the focused control, as a real key press does: its ShortcutOverride is asked there.
+			pressShortcut(editAction(QStringLiteral("control.undo")), QApplication::focusWidget());
+			QVERIFY2((chordtest::notesOf(clip) == before), focusName);
+			captureProof(QStringLiteral("%1-2-undone").arg(QLatin1String(focusName)), clip);
+		}
+	}
+
 	void clickingTheMixerTabOpensTheMixer() { clickBottomTab(QStringLiteral("mixer"), QStringLiteral("mixer")); }
 	void clickingTheDevicesTabOpensTheDevices() { clickBottomTab(QStringLiteral("devices"), QStringLiteral("devices")); }
 	void clickingTheAutomationTabOpensTheAutomation() { clickBottomTab(QStringLiteral("automation"), QStringLiteral("automation")); }
@@ -375,7 +414,7 @@ private:
 
 	// Presses the first key combination the action is bound to on this platform (Ctrl+Y on the offscreen
 	// theme, Ctrl+Shift+Z where that is the binding), so the test follows the shortcut the user has.
-	static void pressShortcut(QAction* action)
+	static void pressShortcut(QAction* action, QWidget* target = getGUI()->mainWindow())
 	{
 		QVERIFY(!action->shortcut().isEmpty());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -387,7 +426,87 @@ private:
 		const Qt::Key key = static_cast<Qt::Key>(combined & ~Qt::KeyboardModifierMask);
 		const Qt::KeyboardModifiers modifiers = static_cast<Qt::KeyboardModifiers>(combined & Qt::KeyboardModifierMask);
 #endif
-		QTest::keyClick(getGUI()->mainWindow(), key, modifiers);
+		QTest::keyClick(target, key, modifiers);
+	}
+
+	static void selectClip(const QString& clip)
+	{
+		control::ClipRef ref;
+		ControlResult error;
+		QVERIFY2(control::resolveClip(clip, &ref, &error), qPrintable(error.errorMessage));
+		ShellSelection::instance()->setClip(ref.clip);
+	}
+
+	// Edit > Progression through the command the menu item dispatches; the panel it opened, or null.
+	static ChordProgressionPanel* openProgressionPanel()
+	{
+		const ControlResult opened = run(QStringLiteral("window.progression"));
+		if (!opened.ok) { return nullptr; }
+		for (QWidget* top : QApplication::topLevelWidgets())
+		{
+			if (auto* panel = dynamic_cast<ChordProgressionPanel*>(top); panel != nullptr && panel->isVisible())
+			{
+				panel->activateWindow();
+				return panel;
+			}
+		}
+		return nullptr;
+	}
+
+	static void writeProgressionFrom(ChordProgressionPanel* panel)
+	{
+		panel->setScale(QStringLiteral("Major"), 0);
+		QVERIFY(panel->selectProgression(QStringLiteral("I-V-vi-IV")));
+		auto* write = panel->findChild<QPushButton*>(QStringLiteral("progressionWrite"));
+		QVERIFY(write != nullptr);
+		write->click();
+	}
+
+	// The Inspector's Notes row for the selected MIDI clip, as it is drawn now (empty when it shows none).
+	static QString inspectorNotesText()
+	{
+		auto* inspector = getGUI()->mainWindow()->findChild<InspectorPanel*>();
+		if (inspector == nullptr) { return {}; }
+		for (QLabel* caption : inspector->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+		{
+			auto* grid = caption->text() == QLatin1String("Notes") && caption->parentWidget() != nullptr
+				? qobject_cast<QGridLayout*>(caption->parentWidget()->layout()) : nullptr;
+			if (grid == nullptr) { continue; }
+			int row = 0;
+			int column = 0;
+			int rowSpan = 0;
+			int columnSpan = 0;
+			grid->getItemPosition(grid->indexOf(caption), &row, &column, &rowSpan, &columnSpan);
+			QLayoutItem* item = grid->itemAtPosition(row, 1);
+			if (auto* value = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr) { return value->text(); }
+		}
+		return {};
+	}
+
+	// Proof capture for the review record: only when ZENE_GUI_PROOF_DIR names a folder; otherwise a no-op. The
+	// Inspector follows the model on its own 250 ms poll (InspectorPanel::syncToggles), not on a signal, so the
+	// capture first waits for its Notes row to show the clip's real note count, then takes the window as drawn.
+	static void captureProof(const QString& stage, const QString& clip)
+	{
+		const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_GUI_PROOF_DIR"));
+		if (dir.isEmpty()) { return; }
+		const QString expected = QString::number(chordtest::notesOf(clip).size());
+		QTRY_COMPARE(inspectorNotesText(), expected);
+		const QString stem = QDir(dir).filePath(QStringLiteral("progression-undo-%1").arg(stage));
+		run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), stem + QStringLiteral("-panel.png")}, {QStringLiteral("window"), QStringLiteral("active")}});
+		run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), stem + QStringLiteral("-window.png")}});
+	}
+
+	// Gives one of the panel's controls the keyboard focus, in the panel as the active window.
+	static void focusPanelControl(ChordProgressionPanel* panel, const char* objectName)
+	{
+		panel->activateWindow();
+		QTRY_VERIFY(QApplication::activeWindow() == panel);
+		auto* control = panel->findChild<QWidget*>(QString::fromLatin1(objectName));
+		QVERIFY(control != nullptr);
+		control->setFocus(Qt::OtherFocusReason);
+		QTRY_VERIFY(QApplication::focusWidget() != nullptr && panel->isAncestorOf(QApplication::focusWidget()));
 	}
 
 	// Opening the Edit menu is what refreshes its Undo/Redo enablement, so open it the same way.
