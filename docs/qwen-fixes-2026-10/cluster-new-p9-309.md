@@ -134,12 +134,12 @@ Test matrix:
 | reverse the product hunk | `git apply -R logs/fix.patch` (line 279 becomes the old `std::clamp(y, 2, height() - 3)`; `logs/proof-1-steps.log`) | 0 |
 | build reverted | `cmake --build build --target LaneReadoutTest -j4 > logs/build-3-reverted.log 2>&1` | 0 |
 | RED again | `cd build/tests && QT_QPA_PLATFORM=offscreen ./LaneReadoutTest aCollapsedLaneReadsAcrossTheRowsItHas > logs/test-1-red.log 2>&1` | 1 |
-| driver, reverted build | `bash logs/lane-shot/build_lane_shot.sh > logs/build-4-lane-shot-reverted.log 2>&1` then `LANE_SHOT_LABEL=before ./lane_short_shot > logs/gui-6-short-lane-before.log 2>&1` | 0, 0 |
+| driver, reverted build | `bash logs/lane-shot/build_lane_shot.sh > logs/build-9-lane-shot-reverted.log 2>&1` then `LANE_SHOT_LABEL=before ./lane_short_shot > logs/gui-6-short-lane-before.log 2>&1` (the first pass, with the earlier driver, is `logs/build-4-lane-shot-reverted.log` and `logs/gui-2-short-lane-before.log`) | 0, 0 |
 | restore the hunk | `git apply logs/fix.patch` (line 279 the fixed comment again) | 0 |
 | build restored | `cmake --build build --target zene LaneReadoutTest -j4 > logs/build-5-restored.log 2>&1` | 0 |
 | GREEN again | `cd build/tests && QT_QPA_PLATFORM=offscreen ./LaneReadoutTest aCollapsedLaneReadsAcrossTheRowsItHas > logs/test-2-green.log 2>&1` | 0 |
 | GREEN, ctest | `cd build/tests && ctest -R '^LaneReadoutTest$' --output-on-failure > logs/test-3-green-ctest.log 2>&1` | 0 |
-| driver, fixed build | `bash logs/lane-shot/build_lane_shot.sh > logs/build-6-lane-shot-restored.log 2>&1` then `LANE_SHOT_LABEL=after ./lane_short_shot > logs/gui-7-short-lane-after.log 2>&1` | 0, 0 |
+| driver, fixed build | `bash logs/lane-shot/build_lane_shot.sh > logs/build-11-lane-shot-restored.log 2>&1` then `LANE_SHOT_LABEL=after ./lane_short_shot > logs/gui-7-short-lane-after.log 2>&1` (the first pass is `logs/build-6-lane-shot-restored.log` and `logs/gui-3-short-lane-after.log`) | 0, 0 |
 | tree after the cycle | `git status --porcelain --untracked-files=all` (empty, `logs/proof-5-status.log`) | 0 |
 
 The round-2 RED, verbatim from `logs/test-1-red.log`:
