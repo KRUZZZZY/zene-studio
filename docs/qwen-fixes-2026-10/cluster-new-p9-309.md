@@ -137,9 +137,14 @@ and with the patch restored (`logs/test-5-green-after-restore.log`): `Totals: 3 
 0 blacklisted`, `EXIT=0`; the latest binary, rebuilt after the last comment edit, in `logs/test-8-final-case.log`,
 `EXIT=0`.
 
-Gates (`logs/gates-1-feature-check.log`): fork-sources, all-sources-reproduce, no-upstream-regression,
+Gates (`logs/gates-1-feature-check.log`, and again with this report in the tree in
+`logs/gates-2-feature-check-after-report.log`): fork-sources, all-sources-reproduce, no-upstream-regression,
 check-namespace, no-tautology, doc-figures PASS (exit 0); complexity and file-length PASS ("no new item in your files");
-`RESULT: PASS`, `EXIT=0`.
+`RESULT: PASS`, `EXIT=0` both times.
+
+Completion check (`logs/check-1-submit.log`): `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree>
+new-p9-309` -> every mechanical row PASS (commits on the branch, working tree clean, report, tests added or changed,
+gates), `RESULT: PASS - submit`, `EXIT=0`.
 
 ## GUI entry point
 
