@@ -6341,3 +6341,4 @@ src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D6-D8): adds core/midi/M
 src/core/Song.cpp	Rune engine lane 3 (2026-12-21, D6-D8): (D9) a render child reads the project's loop points, which --loop-repeats plays; the timeline section stays preserved and reported.
 tests/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D6-D8): registers ControlMidiTestClient (tests/control-midi-test-client.py).
 include/Effect.h	Rune engine lane 3 (2026-12-21, D16): openableFileType() and openedFile(), for a device that runs a file (Neural Amp Modeler's model); after the other virtual functions, so an older module still fits.
+plugins/FreeBoy/FreeBoy.cpp	cluster ci-f98dfbb1ff83e8f1: reap retired voice pools on a std::thread with an atomic stop flag instead of std::jthread and std::stop_token, which libc++ gates behind -fexperimental-library until LLVM 20 (the hosted macOS toolchain is below that); the 100 ms poll, the pause seam and the join at exit are unchanged.
