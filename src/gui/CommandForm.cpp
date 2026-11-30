@@ -200,10 +200,14 @@ void CommandForm::addFooter(QVBoxLayout* layout)
 	m_answer->hide();
 	layout->addWidget(m_answer, 1);
 	// The id stays visible but secondary (theme 4): what a script, the socket or MCP would call.
-	QLabel* id = formfield::captionLabel(tr("Command ID: %1").arg(m_call.id), this);
-	id->setObjectName(QStringLiteral("commandFormId"));
-	id->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	layout->addWidget(id);
+	// A dialog a person opened from an entry that names the command in words leaves it out (gui-1129).
+	if (m_call.showCommandId)
+	{
+		QLabel* id = formfield::captionLabel(tr("Command ID: %1").arg(m_call.id), this);
+		id->setObjectName(QStringLiteral("commandFormId"));
+		id->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		layout->addWidget(id);
+	}
 
 	auto* buttons = new QDialogButtonBox(this);
 	m_run = buttons->addButton(tr("Run"), QDialogButtonBox::AcceptRole);
