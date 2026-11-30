@@ -105,11 +105,13 @@ vendored tree.
 | `logs/probe-phaselock > logs/probe-2.log` | 0 | `probe-2.log` |
 | `cmake --build build --target LinkPhaseLockTest -j4` | 0 | `build-1.log` |
 | `cd build/tests && ctest -R LinkPhaseLock --output-on-failure` | 0 (1/1 passed) | `test-1.log` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (RESULT: PASS, 8 rows) | `gates-1.log` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-219` | see below | `submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the commit) | 0 (RESULT: PASS, 8 PASS rows, 0 changed files) | `gates-1.log` |
+| `git add docs/qwen-fixes-2026-10/cluster-new-p14-219.md && git commit` | 0 (`2e70ec6d38`) | `git log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p14-219` | 0 (RESULT: PASS - submit, 5 PASS, 0 FAIL) | `submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (after the commit) | 0 (RESULT: PASS, 8 PASS rows, 1 changed file: this report) | `gates-2.log` |
 
-The gates ran with 0 changed files (base `34b5e30a2`), which is expected before this report is committed;
-`feature_check.py` was rerun after the commit and its table and exit code are recorded in `submit-1.log`.
+`git status --porcelain` was empty after both runs, so the tree this evidence describes is the tree that was
+submitted.
 
 ## Other findings
 
@@ -121,6 +123,9 @@ The gates ran with 0 changed files (base `34b5e30a2`), which is expected before 
   guards `period > 0.0` on the fork's side). Worth an upstream note, not a fork change.
 
 ## Self-check
+
+The pre-submit check (`submit-1.log`) reports 5 PASS, 0 FAIL, RESULT: PASS - submit, and asks the five items
+below; each is answered here.
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Not
   applicable: the verdict is FALSE-POSITIVE, no product code changed, so there is no fix to revert and a test
