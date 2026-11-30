@@ -192,16 +192,26 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktr
   PASS no-tautology | PASS doc-figures | PASS complexity | PASS file-length    RESULT: PASS
 ```
 
-The complexity gate's tool, `lizard`, is not installed in this box's system python (`python3 -c "import lizard"` →
+The complexity gate's tool, `lizard`, is not installed for this box's system python (`python3 -c "import lizard"` →
 `ModuleNotFoundError`; `tests/complexity-gate.sh --check` → exit 2 with "lizard is not installed", recorded as
 `gates-1.log` PASS from an earlier run and `gates-2-final.log` FAIL "the gate itself failed" — that FAIL is the tool,
-not my code). PEP 668 blocks a system pip install, so I measured through a throwaway venv and put its `bin` first on
-`PATH` for the run: `python3 -m venv ~/.cache/zene-tmp/venv-p17-26 && pip install lizard`
-(`logs/venv-1.log`, VENV_EXIT=0, PIP_EXIT=0). With the gate really measuring 29108 functions
-(`build/feature-check/complexity.log`) it reports no new item in my files; lizard's own numbers for the functions this
-patch adds (`logs/complexity-measure.log`, MEASURE_EXIT=0): `readVolume` CCN 2, `setVolumeReadingForTest` CCN 1,
-`groupByVolume` CCN 6, `anUnmeasurableVolumeIsRefused` CCN 1 — all ≤ 10. The venv is scratch and was deleted after
-the measurement.
+not my code). Neither a system install (PEP 668) nor a user install is possible here: `pip install --user
+--break-system-packages lizard` fails with `[Errno 30] Read-only file system: '/home/kruzzzzy/.local/lib'`
+(`logs/pip-user-lizard.log`, PIP_USER_EXIT=1). I therefore measured through a throwaway venv and put its `bin` first
+on `PATH` for the run: `python3 -m venv ~/.cache/zene-tmp/venv-p17-26 && pip install lizard` (`logs/venv-1.log`,
+VENV_EXIT=0, PIP_EXIT=0). With the gate really measuring 29108 functions (`build/feature-check/complexity.log`) it
+reports no new item in my files; lizard's own numbers for the functions this patch adds
+(`logs/complexity-measure.log`, MEASURE_EXIT=0): `readVolume` CCN 2, `setVolumeReadingForTest` CCN 1, `groupByVolume`
+CCN 6, `anUnmeasurableVolumeIsRefused` CCN 1 — all ≤ 10. To re-run the gate the same way:
+
+```
+PATH=/home/kruzzzzy/.cache/zene-tmp/venv-p17-26/bin:$PATH \
+    python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>
+```
+
+That venv is a tool install, not a scratch tree, and it is left in place for the re-run; without it on `PATH` the
+complexity row reads "the gate itself failed (exit 2, no REGRESSION line)", which is the missing tool, not a new
+item in my files.
 
 Note on `gates-1.log`: it also read `PASS complexity`, before the tool disappeared from the box's python. I report
 both runs; `gates-3-with-lizard.log` is the one with a real measurement behind it.
