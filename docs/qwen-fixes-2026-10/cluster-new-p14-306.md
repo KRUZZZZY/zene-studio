@@ -33,27 +33,83 @@ REAL — as a defect in the TEST, not in the product. Measured both halves this 
 The fix is in the test: the fixture can now give the launched cell audio of its own, and the new
 case asserts that this audio is IN the render instead of only that the render changed.
 
+## Round 2 — the send-back: Qt 5 `std::min` in `pcmData` (fixed)
+
+**Blocker.** The WAV helper built `std::min( declared, wav.size() - ( at + 8 ) )` with `declared`
+a `qsizetype` and, on Qt 5, `QByteArray::size()` an `int` (Qt 5.15.19 headers:
+`/usr/include/qt/QtCore/qbytearray.h:198` `inline int size() const;`, `qglobal.h:263`
+`typedef ptrdiff_t qsizetype;`), so template argument deduction failed and the test could not
+compile there. The QA commit already on the branch (`96c0529b77`, "fix Qt 5 byte array size
+types") cast the second argument to `qsizetype`: that compiles, but it hands Qt 5's
+`QByteArray mid(int index, int len)` (`qbytearray.h:249`) a `long long` — a narrowing conversion.
+
+**Fix at the cause.** Take the width from `QByteArray::size()` itself, so on each Qt version both
+`std::min` arguments — and both `mid()` arguments — are that version's own type
+(`tests/src/core/SessionSchedulerRenderTest.cpp:153-155`):
+
+```cpp
+const auto declared = static_cast<decltype( wav.size() )>( qFromLittleEndian<quint32>( bytes ) );
+const auto available = wav.size() - ( at + 8 );
+return wav.mid( at + 8, std::min( declared, available ) );
+```
+
+Qt 5: `int`/`int`. Qt 6: `qsizetype`/`qsizetype`.
+
+**Qt 5 evidence, executed** against the real Qt 5.15.19 headers (`pkg-config --cflags Qt5Core`
+gives `-I/usr/include/qt/QtCore -I/usr/include/qt`). `qt5-probe-old.cpp` carries the pre-fix
+expression, `qt5-probe-new.cpp` the fixed helper verbatim, `qt5-probe-qa.cpp` the QA cast:
+
+| command (run in the r2 log folder) | exit | what it shows |
+|---|---|---|
+| `g++ -std=c++20 -DQT_CORE_LIB -I/usr/include/qt/QtCore -I/usr/include/qt -fPIC -Wall -Wextra -c qt5-probe-old.cpp` | **1** | `no matching function for call to 'min(long int&, int)'` — the reviewer's blocker (`qt5-compile-old.log`) |
+| same flags, `qt5-probe-new.cpp` | **0** | the fixed helper compiles (`qt5-compile-new.log`) |
+| same flags + `-Wconversion`, `qt5-probe-new.cpp` | **0** | no warning from the helper (`qt5-compile-new-conv.log`) |
+| same flags + `-Wconversion`, `qt5-probe-qa.cpp` | **0** | `warning: conversion from 'long long int' to 'int' may change value` at the probe's `mid()` line (`qt5-compile-qa.log`) |
+
+No whole LMMS Qt 5 build was run here (this host has the Qt 5.15.19 headers; the configured build
+tree is Qt 6), so the header-level compile above is the executed check — and it compiles the
+helper's exact text.
+
+**Rebuild, focused regression and the silent-renderer negative control (Qt 6 tree, r2 logs):**
+
+| command | exit |
+|---|---|
+| `cmake --build build --target SessionSchedulerRenderTest -j4` | **0** (`build-1.log`) |
+| `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` | **0**, `100% tests passed out of 1` (`test-1.log`) |
+| probe installed, `git diff -- src/core/SessionAudioCells.cpp > fix.patch`, `git apply -R`, `git apply` | **0 / 0 / 0** (`probe-steps.log`) |
+| `cmake --build build --target SessionSchedulerRenderTest -j4` | **0** (`build-red.log`) |
+| `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` | **8**, `Totals: 7 passed, 1 failed` (`test-red.log`) |
+| `./SessionSchedulerRenderTest` | **1** (`test-red-direct.log`): `PASS launchedClipChangesTheRender()`, `FAIL! launchedCellAudioIsInTheRender() … first_frame=-1` |
+| `git apply -R fix.patch`, rebuild | **0 / 0** (`probe-steps.log`, `build-green.log`) |
+| `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` | **0** (`test-green.log`) |
+| `./SessionSchedulerRenderTest` | **0**, `Totals: 8 passed`, `first_frame=0` (`test-2-direct.log`) |
+| `python3 …/feature_check.py <worktree>` | **0**, every row PASS (`gates-1.log`) |
+
+The portability fix changes no behaviour: the same case fails under the silent-renderer probe and
+passes without it, both runs logged above, and the working tree is clean of the probe
+(`git diff -- src/` is empty, `git status --porcelain` shows only the test file).
+
 ## What changed (tests only — no product file touched)
 
 Three files, no product code: the test, its registration reason, and this report.
 
 - `tests/src/core/SessionSchedulerRenderTest.cpp:107` `cellAudio()` — the cell's clip:
   deterministic +-0.25 per frame from a fixed LCG, distinct from the arrangement clip's pattern.
-- `:124` `signsOf()`, `:139` `pcmData()`, `:153` `leftSigns()`, `:170` `firstSignRun()` —
+- `:124` `signsOf()`, `:145` `pcmData()`, `:160` `leftSigns()`, `:177` `firstSignRun()` —
   the measurement: the render is searched for the clip's first `kMarkerFrames` (= 64, `:88`)
   LEFT-channel **signs, in order**. Signs are invariant under any positive gain (track volume,
   pan law, master fader), so the check cannot be satisfied by a level coincidentally matching,
   and 64 frames of the cell's own pseudo-random sequence cannot occur by accident (2^-64).
-- `:336` `buildFixture( bool withSessionAudio = false )` — the three existing cases call it
+- `:343` `buildFixture( bool withSessionAudio = false )` — the three existing cases call it
   unchanged (default argument), so their fixtures and bytes are untouched
   (`no-launch-run1/2` and `gate-cancelled` still hash to `1bf81f9c…40a66e` before and after).
-- `:368` `addSessionCellAudio()` — the same two steps `publishSessionCell()` takes: publish the
+- `:375` `addSessionCellAudio()` — the same two steps `publishSessionCell()` takes: publish the
   cell's content (`publishSlotContent(0, 0, -1, 0, false, 0, clip)`, the AUDIO-cell shape:
   patternId -1 WITH its clip) and give the column its renderer (`SessionCellPlayHandle` on the
   sample track). No plugin, no file — the fixture stays plugin-free.
-- `:273` `launchedCellAudioIsInTheRender()` — the regression test: render before, launch,
+- `:280` `launchedCellAudioIsInTheRender()` — the regression test: render before, launch,
   render after; assert the launch reached the audio thread, the never-launched render does NOT
-  carry the cell's audio, the launched render DOES (`:293`), and the bytes differ. It prints the
+  carry the cell's audio, the launched render DOES (`:300`), and the bytes differ. It prints the
   match offset as evidence (`AB_EVIDENCE launched-cell-audio first_frame=0`).
 - `tests/upstream-modifications.txt` (the entry for this inherited test file, line 2249) — the
   reason for the fork's divergence now also names this cluster, as the registration rule asks.
@@ -61,7 +117,7 @@ Three files, no product code: the test, its registration reason, and this report
 Nothing runs on the audio thread: the new code is test-side model-thread setup and file parsing.
 No control command, no undo step, no limit, no saved format.
 
-## Commands and exit codes (copied from the logs in
+## Round 1 — commands and exit codes (logs in
 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-306.r1/logs`)
 
 Baseline, before any edit:
@@ -167,6 +223,13 @@ Gates (`feature_check.py`, saved table and unpiped exit code in `gates-1.log`):
   leak past `clearProject()`.
 - **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
   contract that shows it.** Not applicable — the verdict is FIXED and the evidence is above.
+- **Qt 5.15 / MSVC / macOS portability (the ci-compile send-back).** `pcmData()` takes its size
+  type from `QByteArray::size()` (`:153-155`), so `std::min` and `mid()` receive matching types on
+  Qt 5 (`int`) and Qt 6 (`qsizetype`), with no `qsizetype` spelling left in the helper and nothing
+  Qt-6-only. Compiled against the real Qt 5.15.19 headers: pre-fix **EXIT 1**, fixed **EXIT 0**
+  (and **EXIT 0** under `-Wconversion` with no warning from the helper). MSVC and macOS were not
+  built here; the code uses no compiler- or platform-specific construct beyond `decltype` on a
+  member function, which both support.
 - **Completeness along the real path.** The fixture publishes the cell exactly as
   `publishSessionCell()` does (AUDIO shape: patternId -1 with the clip) and installs the renderer
   the way `sessionaudio::prepare()` does on a sample track, then goes through the product's real
@@ -180,6 +243,8 @@ Gates (`feature_check.py`, saved table and unpiped exit code in `gates-1.log`):
   (binaries not built here) and `ControlSessionTransitions` fails twice for want of the
   tripleoscillator plugin (`None LUFS`). Pre-existing environment gaps; my change cannot reach
   them (different targets, test-only edit).
+- This host has the Qt 5.15.19 headers and pkg-config metadata but no LMMS Qt 5 build tree, so
+  Qt 5 was exercised through a header-level compile of the helper (round 2), not a full build.
 - The old `launchedClipChangesTheRender()` case is kept as the "the launch fires at all" control
   next to the new one, rather than rewritten: together they separate "the launch fired" from
   "the session clip sounded". The wider `ctest -R Session` family still reports the environment

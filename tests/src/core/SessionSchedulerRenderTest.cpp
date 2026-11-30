@@ -135,7 +135,13 @@ std::vector<int> signsOf( const std::vector<SampleFrame>& frames, std::size_t co
 
 /*! The WAV's sample payload (the `data` chunk's bytes), or an empty array when
  *  there is none. Searched from offset 12, so the RIFF/WAVE preamble - which
- *  contains no `data` - cannot match. */
+ *  contains no `data` - cannot match.
+ *
+ *  The size type is taken from QByteArray::size() itself: Qt 5 returns int and
+ *  takes int in mid() (qbytearray.h), Qt 6 returns and takes qsizetype. That
+ *  keeps std::min's two arguments identical on both versions - the mixed
+ *  qsizetype/int call did not deduce on Qt 5 (ci-compile) - and leaves mid()
+ *  without a narrowing conversion on either. */
 QByteArray pcmData( const QByteArray& wav )
 {
 	const int at = wav.indexOf( "data", 12 );
@@ -144,8 +150,9 @@ QByteArray pcmData( const QByteArray& wav )
 		return QByteArray();
 	}
 	const auto* bytes = reinterpret_cast<const uchar*>( wav.constData() + at + 4 );
-	const auto declared = static_cast<qsizetype>( qFromLittleEndian<quint32>( bytes ) );
-	return wav.mid( at + 8, std::min( declared, static_cast<qsizetype>( wav.size() - ( at + 8 ) ) ) );
+	const auto declared = static_cast<decltype( wav.size() )>( qFromLittleEndian<quint32>( bytes ) );
+	const auto available = wav.size() - ( at + 8 );
+	return wav.mid( at + 8, std::min( declared, available ) );
 }
 
 //! The sign of every frame's LEFT channel of the fixture's 16-bit stereo WAV:
