@@ -302,7 +302,9 @@ public:
 
 	void select(const QList<int>& rows) override
 	{
-		if (rows.isEmpty() || m_clips.at(rows.first()) == nullptr) { return; }
+		// One current clip: several rows are a deletion set the list keeps for itself, and the note area - which holds
+		// several notes at once - selects them all instead (new-p8-137).
+		if (rows.size() > 1 || rows.isEmpty() || m_clips.at(rows.first()) == nullptr) { return; }
 		GuiApplication* gui = getGUI();
 		SongEditor* editor = gui != nullptr && gui->songEditor() != nullptr ? gui->songEditor()->m_editor : nullptr;
 		arrangerkeys::selectClip(editor, m_clips.at(rows.first()));
