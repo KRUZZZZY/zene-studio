@@ -6269,3 +6269,4 @@ tests/CMakeLists.txt	cluster new-p8-212: register SampleClipWarpCrossingTest, th
 src/core/CMakeLists.txt	Luna cluster 5736 (2026-11-27): lists the fork-NEW core/ProjectRevisionUndo.cpp (project.save takes its revision rotation back when the write fails). One added source path, nothing else.
 include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Track::freezeToAudio() so a region freeze opens its take before it cuts any clip.
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
+tests/CMakeLists.txt	cluster new-p10-74: registers the fork-NEW tests/src/core/MasteringRunReportTest.cpp - a completed mastering.run publishes replaced_count as the prior .wav files it wrote, not every one the output directory held.
