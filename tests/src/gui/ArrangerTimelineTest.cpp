@@ -208,6 +208,12 @@ private slots:
 
 	void anOversizedZoomStepClampsToMaximum();
 
+	//! Cluster new-p9-31: an empty span is filled one tick wide, so its end is `start + 1` - at the last tick
+	//! that end is past every tick_t. Computed in tick_t it wrapped to the minimum, the span came out zero wide
+	//! and `fitSpan` divided the width by zero, so the arranger jumped to its widest zoom OUT. The span at the
+	//! last tick zooms in as tightly as one away from it, and a span that ends on the last tick keeps its width.
+	void aZoomSpanAtTheLastTickIsOneTickWide();
+
 	//! gui-1106: Navigate > Zoom Out (step -4) at the minimum zoom - the 4 px per bar a fresh project can
 	//! inherit from the saved UI setting - must say it cannot zoom further instead of reporting a success
 	//! that left the view unchanged; likewise Zoom In at the maximum. A step off the bound still zooms.

@@ -103,8 +103,10 @@ bool fitRange(gui::SongEditor* editor, const QString& fit, tick_t* begin, tick_t
 	return *end > *begin;
 }
 
-//! Zoom and scroll so [@a begin, @a end) fills the arranger's width.
-void fitSpan(gui::SongEditor* editor, tick_t begin, tick_t end)
+//! Zoom and scroll so [@a begin, @a end) fills the arranger's width. @a end is one integer wider than a tick
+//! because an empty span is filled as [@a begin, @a begin + 1), an end past the last tick when @a begin is it;
+//! callers pass @a end > @a begin, so the span never reaches the division as zero (cluster new-p9-31).
+void fitSpan(gui::SongEditor* editor, tick_t begin, long long end)
 {
 	const int width = gui::arrangerzoom::visibleWidth(editor);
 	const double bars = static_cast<double>(end - begin) / TimePos::ticksPerBar();
@@ -182,9 +184,11 @@ ControlResult zoom(const QJsonObject& args)
 	tick_t anchor = -1;
 	if (args.contains(QStringLiteral("start")) && args.contains(QStringLiteral("end")))
 	{
-		// ED-008: the zoom tool's span fills the width.
+		// ED-008: the zoom tool's span fills the width. An empty span is one tick wide, so its end is past the
+		// last tick when it starts there: the sum and the span are 64-bit (cluster new-p9-31).
 		const tick_t begin = args.value(QStringLiteral("start")).toInt();
-		const tick_t end = std::max(begin + 1, args.value(QStringLiteral("end")).toInt());
+		const long long end = std::max(static_cast<long long>(begin) + 1,
+			static_cast<long long>(args.value(QStringLiteral("end")).toInt()));
 		fitSpan(editor, begin, end);
 	}
 	else if (args.contains(QStringLiteral("fit")))
