@@ -43,18 +43,18 @@ into `wiringIds` the same probe fails. The logs are named below.
    cannot reach a null node: `wireGraph` resolves refs through `nodeIdFor`
    (`src/core/EffectChainPatcher.cpp:68-78`, -1 for a missing node) and refuses at
    `:96` / `:101`; `RoutingGraph::connect` refuses `"node does not exist"` and
-   out-of-range ports (`src/core/RoutingGraph.cpp:205-217`). A saved `<patchwiring>`
+   out-of-range ports (`src/core/RoutingGraph.cpp:204-215`). A saved `<patchwiring>`
    goes through the same rebuild (`rebuildRoutingGraph`, `:120-190`), which drops a
    patch the node set cannot take and rebuilds the derivation.
 6. A chain graph cannot even hold a hole in product code:
    `EffectChain::rebuildRoutingGraph` clears and re-adds every node from the effect list
    (`src/core/EffectChainPatcher.cpp:122-190`), and `RoutingGraph::removeNode`
-   (`include/RoutingGraph.h:93`, which does leave a hole) has no product caller — it is
+   (`include/RoutingGraph.h:104-105`, which does leave a hole) has no product caller — it is
    listed as unused product API in `tests/QA-GATES.md:1879`. Even if a hole existed,
    `patchNodeId` skips it and returns -1 (`:201`), so item 4 still refuses.
 7. What the existing tests already pin: an unknown reference and the port-arity refusal
-   (`tests/src/core/PatcherCommandsTest.cpp:452-502`, `refusalsWriteNothing`), and a
-   chain with no graph refusing an edit (`:547-578`, `aChainWithNoGraphRefusesAnEdit`).
+   (`tests/src/core/PatcherCommandsTest.cpp:453-503`, `refusalsWriteNothing`), and a
+   chain with no graph refusing an edit (`:548-584`, `aChainWithNoGraphRefusesAnEdit`).
 
 ## Measurement: the claim driven, and not reproduced
 
@@ -137,16 +137,16 @@ another, changing a command's message for no behavioural gain.
    `src/core/ControlCommandsPatcherEdit.cpp:77-91` and `:271-301` (the id check runs
    unconditionally after the port check and refuses every -1), and the second line of
    defence at `src/core/EffectChainPatcher.cpp:68-102` and
-   `src/core/RoutingGraph.cpp:205-217`.
+   `src/core/RoutingGraph.cpp:204-215`.
 
 ## Other findings
 
 Not fixed here (different findings, out of this cluster's scope):
 
-- `wiringEdgesAreDistinct` (`src/core/ControlCommandsPatcherEdit.cpp:155-186`) is
+- `wiringEdgesAreDistinct` (`src/core/ControlCommandsPatcherEdit.cpp:166-197`) is
   `[[maybe_unused]]` and nothing calls it, so a wiring with a duplicated edge passes
   `validateWiring` and is refused later by `RoutingGraph::connect`
-  (`src/core/RoutingGraph.cpp:220-228`) as a typed `Refused` rather than `InvalidArgs`.
+  (`src/core/RoutingGraph.cpp:217-224`) as a typed `Refused` rather than `InvalidArgs`.
   The outcome is still a refusal that writes nothing; only the error class and message
   differ.
 - `EffectChain::patchNodeId` loops to `m_graph->nodeCount()` (the count of NON-NULL
