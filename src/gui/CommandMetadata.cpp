@@ -32,6 +32,7 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QSet>
 
 #include "CommandForm.h"
@@ -136,9 +137,83 @@ const QHash<QString, const char*>& nameOverrides()
 	return names;
 }
 
+/*! The few descriptions whose wording is the script's rather than a musician's: the argument key a person
+ *  never types, the id of the command that follows on. The forms and the palette say these with the names
+ *  the launcher's menus carry; the registry keeps its own text, which is where `control.commands_list`, MCP
+ *  and the help centre still reach the key and the route. */
+const QHash<QString, const char*>& descriptionWordings()
+{
+	static const QHash<QString, const char*> wordings{
+		{QStringLiteral("session.set_scene"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Name a scene and give it its own tempo, time signature and colour, and its Follow Action chain. "
+			"A field you fill in is written, and a tempo or time signature you give applies to that scene; a "
+			"field you leave alone keeps what it had. Switch the tempo override or the metre override off to "
+			"keep the stored value for later without applying it, and leave the colour blank to clear it. The "
+			"Follow Actions you give replace the scene's own chain, and giving none clears it; Follow Action "
+			"Chain... in the scene's menu sets them, and a chain moves the whole row together when it fires. "
+			"Undo reverses this in one step.")},
+		{QStringLiteral("session.set_slot"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Define one grid cell: a MIDI clip and the pattern it plays, an audio clip and its file, or an "
+			"empty cell; plus how it launches, how it is quantised, how it plays back, and its Follow Action "
+			"chain. Only the fields you fill in are written: a cell that is playing takes its new content at "
+			"once, and one you empty stops. Follow Action Chain... in the cell's menu sets that cell's chain, "
+			"and Follow Actions there switches it on or off. Undo reverses this in one step.")},
+		{QStringLiteral("session.set_grid"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
+			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
+			"holds it stops. Undo reverses the resize in one step.")},
+	};
+	return wordings;
+}
+
 QString tr(const char* text)
 {
 	return QCoreApplication::translate("CommandMetadata", text);
+}
+
+//! A code span as prose says it: the backticks are gone, and an identifier that is words joined by
+//! underscores is said as words. A dotted id or a path is left whole (it names a thing, not two words).
+QString codeSpanText(const QString& span)
+{
+	if (span.contains(QLatin1Char('.')) || span.contains(QLatin1Char('/'))) { return span; }
+	return QString(span).replace(QLatin1Char('_'), QLatin1Char(' '));
+}
+
+//! @a text with every prose snake_case word said as words ("in_sync" -> "in sync"); a dotted id or a path
+//! is not one, so "session.set_slot" and "docs/KNOWN-LIMITATIONS.md" keep their spelling.
+QString spacedWords(const QString& text)
+{
+	static const QRegularExpression snake(QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
+	QList<QRegularExpressionMatch> found;
+	QRegularExpressionMatchIterator it = snake.globalMatch(text);
+	while (it.hasNext()) { found.append(it.next()); }
+	QString out = text;
+	for (int i = found.size() - 1; i >= 0; --i)
+	{
+		const QRegularExpressionMatch& match = found.at(i);
+		out.replace(match.capturedStart(), match.capturedLength(),
+			QString(match.captured()).replace(QLatin1Char('_'), QLatin1Char(' ')));
+	}
+	return out;
+}
+
+//! @a text as a musician reads it: Markdown code spans lose their backticks, and their identifiers and any
+//! prose snake_case word are said as words. The registry keeps the original for commands_list and MCP.
+QString proseText(const QString& text)
+{
+	QString out;
+	int at = 0;
+	while (at <= text.size())
+	{
+		const int open = text.indexOf(QLatin1Char('`'), at);
+		if (open < 0) { out += spacedWords(text.mid(at)); break; }
+		out += spacedWords(text.mid(at, open - at));
+		const int close = text.indexOf(QLatin1Char('`'), open + 1);
+		const int end = close < 0 ? text.size() : close;
+		out += codeSpanText(text.mid(open + 1, end - open - 1));
+		at = end + 1;
+	}
+	return out;
 }
 
 //! A word as prose spells it: its form, else itself lower-cased.
@@ -277,6 +352,12 @@ QString commandDescription(const QString& id)
 {
 	const ControlCommand* command = ControlRegistry::instance()->command(id);
 	return command != nullptr ? command->description : QString();
+}
+
+QString commandDescriptionInWords(const QString& id)
+{
+	const auto wording = descriptionWordings().find(id);
+	return proseText(wording != descriptionWordings().end() ? tr(wording.value()) : commandDescription(id));
 }
 
 bool commandIsIrreversible(const QString& id)
