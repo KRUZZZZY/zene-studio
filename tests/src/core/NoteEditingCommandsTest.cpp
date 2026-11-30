@@ -80,17 +80,6 @@ QStringList shape(const MidiClip* clip)
 	return out;
 }
 
-//! Whether any note of @a track is playing (the render pipeline started one).
-bool anyNotePlaying(const InstrumentTrack* track)
-{
-	for (PlayHandle* handle : Engine::audioEngine()->playHandles())
-	{
-		auto* note = dynamic_cast<NotePlayHandle*>(handle);
-		if (note != nullptr && note->instrumentTrack() == track) { return true; }
-	}
-	return false;
-}
-
 QList<int> velocities(const MidiClip* clip)
 {
 	QList<int> out;
@@ -286,27 +275,19 @@ private slots:
 		QVERIFY(ok(QStringLiteral("note.list"), {{QStringLiteral("clip"), clip()}}).value(QStringLiteral("notes")).toArray()
 			.first().toObject().value(QStringLiteral("muted")).toBool());
 		Song* song = Engine::getSong();
-		song->playSong();
-		bool played = false;
-		for (int period = 0; period < 32 && !played; ++period)
-		{
-			Engine::audioEngine()->renderNextPeriod();
-			played = anyNotePlaying(m_track);
-		}
+		playFromClipStart();
+		bool played = rendersANote(32);
 		song->stop();
 		Engine::audioEngine()->renderNextPeriod();
 		QVERIFY2(!played, "a muted note was played");
 		// The same render with the note unmuted does play it - the check above can fail.
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!m_clip->notes().front()->muted());
-		song->playSong();
-		for (int period = 0; period < 32 && !played; ++period)
-		{
-			Engine::audioEngine()->renderNextPeriod();
-			played = anyNotePlaying(m_track);
-		}
-		song->stop();
-		Engine::audioEngine()->renderNextPeriod();
+		// gui-1129: a stop keeps the head where it halted - here past the note's end at 96, set on
+		// purpose - so the next pass has to start at the clip's start itself.
+		song->setPlayPos(240, Song::PlayMode::Song);
+		playFromClipStart();
+		played = rendersANote(32);
 		QVERIFY2(played, "the unmuted note never started");
 		ok(QStringLiteral("note.transform_where"), {{QStringLiteral("clip"), clip()}, {QStringLiteral("filter"), QJsonObject{}},
 			{QStringLiteral("action"), QStringLiteral("mute")}});
@@ -434,7 +415,7 @@ private slots:
 		lane = m_clip->controllers().lane(ControllerKind::ControlChange, 74);
 		QCOMPARE(lane->lastSent, -1);
 		Song* song = Engine::getSong();
-		song->playSong();
+		playFromClipStart();
 		for (int period = 0; period < 16 && lane->lastSent < 0; ++period) { Engine::audioEngine()->renderNextPeriod(); }
 		song->stop();
 		Engine::audioEngine()->renderNextPeriod();
@@ -581,6 +562,35 @@ private slots:
 	}
 
 private:
+	//! A pass from the clip's own start. The transport does not have to rewind on a stop: gui-1129
+	//! (B17) makes a fresh timeline KEEP the position a stop halted at (Timeline::
+	//! DefaultStopBehaviour), so a test that only pressed play again would start the pass where the
+	//! last one halted - past a short clip's end - and the note under the clip's start would never be
+	//! reached. The transport keeps one position per play mode and a stopped song is in None, so the
+	//! seek names the Song timeline: the test seeks, it never trusts stop() to rewind.
+	void playFromClipStart()
+	{
+		Engine::getSong()->setPlayPos(m_clip->startPosition().getTicks(), Song::PlayMode::Song);
+		Engine::getSong()->playSong();
+	}
+
+	//! Renders one period at a time until a note of m_track plays, at most @a periods of them - and
+	//! whether one did. No wall clock and no sleep: the bound is a count of periods, so every machine
+	//! waits the same.
+	bool rendersANote(int periods)
+	{
+		for (int period = 0; period < periods; ++period)
+		{
+			Engine::audioEngine()->renderNextPeriod();
+			for (PlayHandle* handle : Engine::audioEngine()->playHandles())
+			{
+				auto* note = dynamic_cast<NotePlayHandle*>(handle);
+				if (note != nullptr && note->instrumentTrack() == m_track) { return true; }
+			}
+		}
+		return false;
+	}
+
 	Note* noteAtStart(int position, int key) const
 	{
 		for (Note* note : m_clip->notes())
