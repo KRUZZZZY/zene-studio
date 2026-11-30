@@ -81,13 +81,14 @@ The probe's EXIT=0 is the driver's own status; the two refusals above are the pr
 ## Gates
 
 ```text
-python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-1.log 2>&1
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gate-2.log 2>&1
 ```
 
-Unpiped EXIT=0 (`logs/gate-1.log`):
+Unpiped EXIT=0, run against the committed tree (`logs/gate-2.log`; `logs/gate-1.log` is the same table before the
+report existed):
 
 ```text
-feature-check kads-new-p20-34 (base 34b5e30a2, 0 changed files; logs in .../build/feature-check)
+feature-check kads-new-p20-34 (base 34b5e30a2, 1 changed files; logs in .../build/feature-check)
   PASS  fork-sources              exit 0
   PASS  all-sources-reproduce     exit 0
   PASS  no-upstream-regression    exit 0
@@ -98,6 +99,8 @@ feature-check kads-new-p20-34 (base 34b5e30a2, 0 changed files; logs in .../buil
   PASS  file-length               no new item in your files
 RESULT: PASS
 ```
+
+The one changed file is this report: no product file, header, test or list file was modified.
 
 ## Self-check
 
