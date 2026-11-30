@@ -7,10 +7,11 @@ requested but the render is silent and produces no report text, the dialog takes
 'no report requested' and closes without telling the user why no report appeared."
 
 The premise — that a silent render with the report requested produces no report text — is false on
-this branch. A silent render has always produced a full report whose every measurement is the
-meter's `-inf` sentinel and whose verdict is `NOT MEASURED (no measurable signal)`, so
-`onRenderFinished()` takes the report path and keeps the dialog open. A real silent render driven
-through the dialog's own Start button shows that report; no product code was changed.
+this branch. Since the loudness report was introduced it has produced a full report for silence,
+with every measurement at the meter's `-inf` sentinel and the verdict
+`NOT MEASURED (no measurable signal)`, so `onRenderFinished()` takes the report path and keeps the
+dialog open. A real silent render driven through the dialog's own Start button shows that report;
+no product code was changed.
 
 ## Evidence (read and run this session)
 
@@ -67,9 +68,9 @@ Reproduction (new test, no product change):
 
 | Path | Covered by | Result here |
 |---|---|---|
-| Normal (audible) render with the report requested | `aPresetSavedFromTheDialogReopensSelectsAndRendersAtItsSettings` renders through the same Start button; the measured-report path is unchanged | Pass in `test-5-family.log` |
+| Normal (audible) render, measured report | `LoudnessReportTest` (the meter/API level: EBU cases, pass/warn, sidecar) in `test-5-family.log`; the dialog's display block is the same `ExportProjectDialog.cpp:580-596` for a measured and a silent report | API pass, 4/4; no dialog-level audible render existed or was added |
 | Silent render with the report requested (the finding) | new `aSilentRenderKeepsTheNotMeasuredReportOnScreen` | Pass, EXIT=0 |
-| No report requested | `ExportProjectDialog.cpp:569-576` (unchanged; a product-free path) | Not touched, not changed |
+| No report requested | `ExportProjectDialog.cpp:569-576` (unchanged product code; the existing preset test renders with the checkbox off) | Not touched, not changed |
 | Render whose output cannot be written | `ExportProjectDialog.cpp:557-567` (unchanged); its own test is `ExportWavWriteErrorTest` (not built in this tree) | Not touched |
 | Exhaustion / reconfiguration | Not applicable: the report is one string per render, no queue, limit or stored state | — |
 | Audio thread | No product change; the passive tap (`ProjectRenderer.cpp:315-321`) is untouched | — |
@@ -95,8 +96,8 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-56.r1/logs/
 | test-5 | `cd build/tests && ctest -R '^(ExportProjectDialogPresetTest\|LoudnessReportTest\|ExportChannelsTest\|ExportQualityControlsTest)$' --output-on-failure > …/logs/test-5-family.log 2>&1` | 0 (4/4) |
 | gates-1 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-56 > …/logs/gates-1.log 2>&1` | 0 (8 PASS, `RESULT: PASS`) |
 
-The test passed on the unmodified tree from its first green run; nothing in `src/` or `include/`
-was changed in this cluster.
+The test's final form passes on the unmodified tree (`test-2.log`, `test-4-restored.log`); nothing
+in `src/` or `include/` was changed in this cluster.
 
 ## Files changed
 
