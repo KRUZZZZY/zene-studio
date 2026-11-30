@@ -74,6 +74,8 @@ command redirected its output into its log and appended `EXIT=<code>` to it.
 | 14 | `FEATURE_CHECK_LOG_DIR=LOG/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py WT` | **0** | `feature-check-1.log` | fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length: **8 PASS**, `RESULT: PASS` |
 | 15 | `python3 .../qwen/submit_check.py WT new-p9-35` (before the commit) | 1 | `submit-check-0-precommit.log` | expected: "nothing committed since the base", "working tree clean", report missing. Gates row already PASS |
 | 16 | `git status --short` after 6 and 9 | 0 | — | `M src/core/ControlCommandsDeviceParams.cpp`, `M tests/src/core/DeviceToolsChainTest.cpp` |
+| 17 | `python3 .../qwen/submit_check.py WT new-p9-35` (after the commit) | **0** | `submit-check-1-postcommit.log` | `RESULT: PASS - submit`; commits, clean tree, report, tests and gates rows all PASS |
+| 18 | `cmp` of `git diff HEAD~1 HEAD -- src/core/ControlCommandsDeviceParams.cpp` with `LOG/fix.patch` | 0 | — | `PATCH_MATCHES_COMMIT`: the patch proved in rows 6-11 is the commit's product diff |
 
 ## Test matrix
 
