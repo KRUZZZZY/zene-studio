@@ -101,6 +101,19 @@ shared `taketest::makeTakeTrack` already writes.
 | 13 | `cd build/tests && ctest -R '^TakeLaneCompTest$' --output-on-failure > $LOGS/test-5-green-restored.log 2>&1` | `test-5-green-restored.log` | 0 — `1/1 Test #265: TakeLaneCompTest ... Passed` (GREEN) |
 | 14 | `FEATURE_CHECK_LOG_DIR=$LOGS/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOGS/gates-1.log 2>&1` | `gates-1.log` | 0 — table below |
 
+The same round trip, re-run after the commit and against the commit's own diff — this is the pair
+`proof.json` names, and it is the one anyone can replay:
+
+| # | command | log | EXIT |
+|---|---------|-----|------|
+| 15 | `git diff 34b5e30a24 0de5f67f1b -- src/core/ControlCompSupport.cpp include/ControlCompSupport.h > $LOGS/fix-committed.patch` (38 lines, identical to `fix.patch`) | `fix-committed.patch` | 0 |
+| 16 | `git apply -R $LOGS/fix-committed.patch` | — | 0 |
+| 17 | `cmake --build build --target zene TakeLaneCompTest --parallel 4 > $LOGS/build-6-red-committed.log 2>&1` | `build-6-red-committed.log` | 0 |
+| 18 | `cd build/tests && ctest -R '^TakeLaneCompTest$' --output-on-failure > $LOGS/test-6-red-committed.log 2>&1` | `test-6-red-committed.log` | **8** — `Totals: 16 passed, 1 failed`; the failure is the new slot (RED) |
+| 19 | `git apply $LOGS/fix-committed.patch` | — | 0 |
+| 20 | `cmake --build build --target zene TakeLaneCompTest --parallel 4 > $LOGS/build-7-green-committed.log 2>&1` | `build-7-green-committed.log` | 0 |
+| 21 | `cd build/tests && ctest -R '^TakeLaneCompTest$' --output-on-failure > $LOGS/test-7-green-committed.log 2>&1` | `test-7-green-committed.log` | 0 — `1/1 Test #265: TakeLaneCompTest ... Passed` (GREEN); `git status --porcelain` afterwards is empty |
+
 Gate table (`gates-1.log`, unpiped exit code 0):
 
 ```
@@ -165,7 +178,9 @@ RESULT: PASS
    `ctest -R '^TakeLaneCompTest$'` → `test-4-red-reverted.log` **EXIT 8** (1 failed: the new slot).
    Restored: `git apply $LOGS/fix.patch` EXIT 0, rebuild `build-5-restored.log` EXIT 0,
    `ctest -R '^TakeLaneCompTest$'` → `test-5-green-restored.log` **EXIT 0**. The same RED appears in
-   step 2 (`test-1-red.log`, EXIT 8) before the fix was written at all.
+   step 2 (`test-1-red.log`, EXIT 8) before the fix was written at all, and the pair was re-run
+   against the commit itself: reverted `test-6-red-committed.log` **EXIT 8**, restored
+   `test-7-green-committed.log` **EXIT 0** (rows 15-21, the pair `proof.json` names).
 2. **The test is deterministic.** It calls a pure predicate with literal arguments (`nullptr`/`10`,
    `nullptr`/`0`, one fixture `SampleTrack`/`10`), on one thread, with no sleeps, no wall-clock
    reads and no injected timestamps needed. The only I/O is the fixture WAV that
@@ -179,6 +194,11 @@ RESULT: PASS
    slips are still accepted, proved in the new slot and by `RecordToolsTest` /
    `TakeLaneCompPlaybackTest`.
 5. **ALREADY-FIXED / FALSE-POSITIVE ask:** not applicable — the verdict is FIXED.
+
+The pre-submit check (`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+<worktree> new-p22-92`) exits 0 on the committed tree: PASS for commits on the branch, working tree
+clean, the report, tests changed and the gates; its five ASK items are the five answers above
+(log `submit-check-2.log`).
 
 ## Other findings
 
