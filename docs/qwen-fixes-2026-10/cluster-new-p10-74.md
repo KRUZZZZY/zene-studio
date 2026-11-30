@@ -170,6 +170,8 @@ this change (now 659) and is not a new file.
 - **Not due here (non-feature unit):** no GUI path, no command id, no reversibility class and no snapshot were
   changed, so no GUI harness or screenshot evidence applies. No file matching `src/core/Song*`, `*Record*`, `*Undo*`,
   `*Transport*`, `Take*` or `AudioEngine*` was touched, so no state-sequence artifact is due.
+- **Completion check:** `python3 .../qwen/submit_check.py <worktree> new-p10-74` → **EXIT 0**, `RESULT: PASS - submit`
+  (`submit-check-1.log`): no FAIL row, and the five ASK items are the five answers above.
 
 ## Other findings
 
