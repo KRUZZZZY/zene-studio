@@ -70,6 +70,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-49.r1/logs`.
 | family run | `cd build/tests && ctest -R '^(ScriptDawRemovalUndoTest\|ReversibilityUndoDeviceTest)$' --output-on-failure` | **0** (2/2) | `test-family-1.log` |
 | gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (RESULT: PASS, all rows PASS) | `feature-1.log` |
 | completion check (before the commit) | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-49` | 1 (nothing committed yet, report missing) | `submit-1.log` |
+| gates on the committed tree (2 files) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** (RESULT: PASS, every row PASS) | `feature-2.log` |
+| completion check on the committed tree | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-49` | **0** (RESULT: PASS - submit) | `submit-2.log` |
 
 The failing run with the finding's redo applied, verbatim from `test-proposed-fix-1.log`:
 
