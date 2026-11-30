@@ -235,10 +235,10 @@ All captures are 1600x1000 PNGs in `LOGDIR2/shots/`, outside git.
   no button at all; the wide case's numeric proof is the red/green test output, and the images show the
   entry point driven and the resulting state it leaves.
 - **Completion check.** `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-157`
-  (`LOGDIR2/submit-check-1.log`, `EXIT=0`): `PASS` for commits on the branch, clean tree, report, tests added
-  or changed, and gates; `RESULT: PASS - submit`. The proof manifest is `LOGDIR2/proof.json` (unit
-  `new-p23-157`, 15 artifacts: two `regression-test` with red 8 / green 0, twelve `screenshot` with their
-  sha256 and driver command, one `log`).
+  (`LOGDIR2/submit-check-1.log`, `EXIT=0`; re-run after the report commit: `LOGDIR2/submit-check-2.log`,
+  `EXIT=0`): `PASS` for commits on the branch, clean tree, report, tests added or changed, and gates;
+  `RESULT: PASS - submit`. The proof manifest is `LOGDIR2/proof.json` (unit `new-p23-157`, 15 artifacts: two
+  `regression-test` with red 8 / green 0, twelve `screenshot` with their sha256 and driver command, one `log`).
 
 ## Other findings
 
