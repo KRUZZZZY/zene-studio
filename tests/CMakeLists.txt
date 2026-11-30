@@ -2404,6 +2404,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 			ZENE_APP_BINARY="$<TARGET_FILE:zene>"
 			ZENE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 		add_dependencies(${LMMS_TEST_NAME} zene)
+		add_test(NAME MainCliRenderTracksTest COMMAND MainCliStartupTest
+			missingTrackOutputIsRejectedBeforeSessionStartup trackRenderWritesIntoTheGivenDirectory)
 	endif()
 	if(LMMS_TEST_NAME STREQUAL "HydrogenImportTest")
 		target_sources(${LMMS_TEST_NAME} PRIVATE

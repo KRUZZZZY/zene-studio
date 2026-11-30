@@ -1355,7 +1355,8 @@ int main( int argc, char * * argv )
 	// place: before a project is loaded and before any session marker is armed.
 	if( renderTracks && !outputGiven )
 	{
-		return usageError( "No output directory specified for rendertracks (use -o)" );
+		fprintf( stderr, "No output directory specified for rendertracks (use -o).\n" );
+		return EXIT_FAILURE;
 	}
 
 	// A surround export is one whole-project file: per-track renders, stems and the mastering

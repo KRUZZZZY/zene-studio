@@ -71,6 +71,10 @@ CliRun runCli(const QString& home, const QStringList& arguments, bool forceConso
 	{
 		environment.insert(QStringLiteral("QT_ASSUME_STDERR_HAS_CONSOLE"), QStringLiteral("1"));
 	}
+	else
+	{
+		environment.remove(QStringLiteral("QT_ASSUME_STDERR_HAS_CONSOLE"));
+	}
 	QProcess process;
 	process.setProcessEnvironment(environment);
 	process.start(zeneBinary(), arguments);
@@ -289,6 +293,12 @@ private slots:
 		QCOMPARE(entriesIn(home.path()), before);
 		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-session-open.marker"))));
 		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-safe-start.marker"))));
+		const CliRun redirected = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("rendertracks"), project});
+		QCOMPARE(redirected.status, QProcess::NormalExit);
+		QCOMPARE(redirected.exitCode, EXIT_FAILURE);
+		QVERIFY2(redirected.standardError.contains("No output directory specified for rendertracks (use -o)"),
+			redirected.standardError.constData());
 	}
 
 	//! The refusal above must not take the destination away from a caller that

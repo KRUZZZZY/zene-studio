@@ -6270,3 +6270,4 @@ src/core/CMakeLists.txt	Luna cluster 5736 (2026-11-27): lists the fork-NEW core/
 include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Track::freezeToAudio() so a region freeze opens its take before it cuts any clip.
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
 src/core/main.cpp	BUG new-p23-145: `rendertracks` without -o is refused before the project loads or any session marker is armed, like `master`; it used to take the project file as its output directory and die on "<project>.mmp/<n>_<track>.wav". -o stays optional for `render` and required for `exportstems` as before, and the --help text says so; regression MainCliStartupTest::missingTrackOutputIsRejectedBeforeSessionStartup.
+tests/CMakeLists.txt	cluster new-p23-145 QA: register the focused rendertracks CLI regression and normal-path test.
