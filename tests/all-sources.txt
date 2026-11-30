@@ -3465,6 +3465,7 @@ tests/src/gui/ChainPresetMenuTest.cpp
 tests/src/gui/ChordProgressionPanelTest.cpp
 tests/src/gui/ClipEditsMenuTest.cpp
 tests/src/gui/ClipEffectsDialogTest.cpp
+tests/src/gui/ClipMuteRepaintTest.cpp
 tests/src/gui/ClipWaveformEditTest.cpp
 tests/src/gui/CollabPanelTest.cpp
 tests/src/gui/CommandFormTest.cpp
