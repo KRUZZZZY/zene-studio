@@ -152,6 +152,18 @@ RESULT: PASS
   (`src/core/ControlReversibilityTableW3Library.cpp:90`). No control command, args schema or reversibility entry was
   added, so the commands snapshot canary is unchanged (confirmed by all gates passing).
 
+- **Sibling commands the changed file mentions (`app.*`, `mastering.*`).** `submit_check.py` lists `app.about`,
+  `app.ask`, `app.help`, `app.online_help`, `app.tasks`, `app.task_cancel`, `app.tour`, `app.tours`,
+  `app.update_check_get`, `app.update_check_run`, `app.update_check_set`, `app.version`, `app.whats_new`,
+  `mastering.get_state`, `mastering.list_candidates` — it groups by the command group named in the changed file, and
+  this file registers `app.tasks`/`app.task_cancel` and *reads* `mastering.get_state` (`:373`) for the task list.
+  None of them takes a file list: the `app.*` handlers are registered under `src/gui/ControlCommandsShell.cpp`
+  (`app.about` at `:166`) and `src/gui/MainWindow.cpp:553`, and `mastering.*` is registered in the mastering commands;
+  this file only invokes `mastering.get_state` and lists tasks. The changed function `convertTargets` is static to
+  `render.convert`, so none of them is affected or needs a matching change.
+- **Verdict is not ALREADY-FIXED/FALSE-POSITIVE**, so that ASK has no answer beyond this note: the behaviour was
+  reproduced on this branch (RED run above) and the code that produced it is cited by file:line under "What was wrong".
+
 ## Other findings
 
 - `ControlSuccessPathsTest` fails three slots in this session (`controllerFeedbackTakeoverAndTemplates`,
