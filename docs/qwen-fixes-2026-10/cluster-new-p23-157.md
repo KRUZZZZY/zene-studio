@@ -157,6 +157,14 @@ the image.
   `QMouseEvent(QEvent::Type, QPointF localPos, QPointF globalPos, Qt::MouseButton, Qt::MouseButtons,
   Qt::KeyboardModifiers)`, both present in Qt 5.12+ and Qt 6; no Qt-6-only API, no `windows.h` names, no
   `std::filesystem`.
+- **Verdict is FIXED, not ALREADY-FIXED or FALSE-POSITIVE.** The pre-fix float index is quoted above
+  (`:621-625` and `:552-555`), and the RED runs on this tree (`test-2-red.log`, `test-6-red-4b.log`, both
+  EXIT 8) show the wrong step being edited, so there is nothing already fixed and nothing false about the
+  finding - only its "off by hundreds" is corrected to one step in the evidence above.
+- **Pre-submit check.** `submit_check.py <worktree> new-p23-157` reports `RESULT: PASS - submit`, EXIT 0
+  (`submit-check-1.log`): commits on the branch, clean tree, report, tests and gates all PASS. The proof
+  manifest is `LOGDIR/proof.json` (unit `new-p23-157`, commit `5103383934`, two `regression-test`
+  artifacts with red 8 / green 0, two `screenshot` artifacts with their sha256, and the gates log).
 - **Not claimed.** The screenshot cannot show the numeric drift itself (at 5,592,405 steps no step button is
   a whole pixel wide), so the wide case's proof is the red/green test output; the images show the entry point
   and the resulting state of the small strip.
