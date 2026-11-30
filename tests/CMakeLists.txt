@@ -1628,6 +1628,9 @@ set(LMMS_TESTS
 	# A mixer strip's tooltip names its delay compensation.
 	# A sample clip's Gain and fades (clip.set_gain / clip.set_fade), with one control.undo.
 	src/gui/ClipEditsMenuTest.cpp
+	# gui-1129: a clip muted through the arrangement's context menu is PAINTED muted, and the undo paints
+	# it back (the clip mute model announces through Clip::dataChanged; a selected clip takes a muted tone).
+	src/gui/ClipMuteRepaintTest.cpp
 	# Q050-111: the audio clip's Clip effects... window - add, move, bypass, a parameter and remove, CLICKED.
 	src/gui/ClipEffectsDialogTest.cpp
 	# Q050-125: the clip-gain handle, envelope points and the polarity item are DRAGGED/TRIGGERED on the
