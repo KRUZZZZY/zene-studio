@@ -37,6 +37,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -54,6 +55,17 @@ namespace
 QJsonObject mapState()
 {
 	return ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_get"), QJsonObject{}).result;
+}
+
+//! The panel's own summary line: the label that reports the map's size and the project tempo, and
+//! where a refused edit leaves the command's message.
+QLabel* summaryLabel(QWidget* panel)
+{
+	for (QLabel* label : panel->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("the map holds at most"))) { return label; }
+	}
+	return nullptr;
 }
 
 //! The panel's own "Ramp to Next" button: the only one whose label names a ramp.
@@ -208,6 +220,42 @@ private slots:
 		QCOMPARE(added.value(QStringLiteral("numerator")).toInt(), 3);  // the metre in force, not the song's 4/4
 		QCOMPARE(added.value(QStringLiteral("denominator")).toInt(), 4);
 		QCOMPARE(added.value(QStringLiteral("bpm")).toInt(), 120);  // the tempo in force, not the song's
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+	}
+
+	//! BUG 8 (cluster new-p16-244): the helper documents 0 - and only 0 - as "the tempo the map has in
+	//! force there, else the song's", but treated EVERY non-positive BPM that way: addEvent(tick, -1)
+	//! stored a valid event at the song's current tempo instead of refusing the invalid BPM.
+	void aNegativeTempoIsRefused()
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 0);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("bpm"), 120}}).ok);
+		TempoMapPanel panel;
+		auto* table = panel.findChild<QTableWidget*>();
+		QLabel* summary = summaryLabel(&panel);
+		QVERIFY(table != nullptr);
+		QVERIFY(summary != nullptr);
+		QCOMPARE(panel.rowCount(), 1);
+		// A negative BPM is not the sentinel: no event, and the panel says why.
+		QVERIFY(!panel.addEvent(2 * 192, -1));
+		QCOMPARE(panel.rowCount(), 1);
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 1);
+		QVERIFY2(summary->text().contains(QStringLiteral("below the minimum")), qPrintable(summary->text()));
+		// A tempo under the engine's own floor takes the same path (the command refuses it).
+		QVERIFY(!panel.addEvent(2 * 192, 9));
+		QCOMPARE(panel.rowCount(), 1);
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 1);
+		// 0 is still the sentinel: the event takes the tempo the map has in force at its tick ...
+		QVERIFY(panel.addEvent(2 * 192, 0));
+		QCOMPARE(panel.rowCount(), 2);
+		QCOMPARE(mapState().value(QStringLiteral("events")).toArray().at(1).toObject()
+			.value(QStringLiteral("bpm")).toInt(), 120);
+		// ... and a positive BPM is still the event's own.
+		QVERIFY(panel.addEvent(4 * 192, 90));
+		QCOMPARE(panel.rowCount(), 3);
+		QCOMPARE(table->item(2, 2)->text(), QStringLiteral("90"));
 		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
 	}
 

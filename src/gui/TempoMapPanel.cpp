@@ -353,7 +353,11 @@ bool TempoMapPanel::addEvent(int tick, int bpm)
 	const TempoMapTimeSignature globalSignature{song->getTimeSigModel().getNumerator(),
 		song->getTimeSigModel().getDenominator()};
 	const TempoMapTimeSignature signature = map.timeSignatureAtTick(tick, globalSignature);
-	const int tempo = bpm > 0 ? bpm : map.tempoAtTick(tick, song->getTempo());
+	// 0 - and only 0 - is the "the tempo the map has in force there" sentinel. Every other value is
+	// the event's own tempo, negative ones included: the command refuses a tempo outside the
+	// engine's range, so a negative one is reported rather than quietly stored at the song's
+	// tempo (cluster new-p16-244).
+	const int tempo = bpm == 0 ? map.tempoAtTick(tick, song->getTempo()) : bpm;
 	QJsonObject args{{QStringLiteral("tick"), tick}, {QStringLiteral("bpm"), tempo},
 		{QStringLiteral("numerator"), signature.numerator},
 		{QStringLiteral("denominator"), signature.denominator}};
