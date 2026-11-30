@@ -150,6 +150,11 @@ product did not have, and it exists so a reversed run reports the defect instead
 - **Verdict evidence (REAL).** `src/core/ControlServerWin32.cpp:185`, `:200-201` (pre-fix
   loop), `:296` (the read sibling's rule), `:187-209` (post-fix adapter),
   `include/NamedPipeWrite.h:74` (the stall rule), and the WriteFile reference quoted above.
+- **The ALREADY-FIXED / FALSE-POSITIVE ask is not applicable.** The verdict is `FIXED`;
+  the code that shows the defect and the contract it broke is cited under "Verdict: REAL"
+  above, and there is no claim that the tree already had the fix.
+- **Pre-submit check.** `python3 …/submit_check.py <worktree> new-p21-105` printed
+  `RESULT: PASS - submit` with no FAIL item (exit 0, `submit-1.log`).
 
 ## Other findings
 
