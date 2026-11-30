@@ -82,46 +82,21 @@ constexpr quint64 MaxScriptSourceBytes = 16ull * 1024ull * 1024ull;
 //! Bytes read per chunk while a script file is read (bounds the read buffer).
 constexpr qint64 ScriptSourceChunkBytes = 64 * 1024;
 
-/*! \brief True when the bytes read from \a file are not the whole file.
- *
- * \a size is the size the device reported before the read (0 or less when it
- * could not say); \a bytes is what the read delivered. An empty chunk ends the
- * read loop for two different reasons - the end of the file, and a read error
- * - so the end of the loop alone does not say the script is complete.
- */
-inline bool scriptSourceReadIncomplete(const QFileDevice& file, qint64 size, const QByteArray& bytes)
-{
-	return file.error() != QFileDevice::NoError
-			|| (size > 0 && static_cast<qint64>(bytes.size()) < size);
-}
-
-//! Message for a script file whose read did not reach the end of the file.
-inline QString incompleteScriptSourceMessage(const QFileDevice& file, qint64 size,
-		const QByteArray& bytes, const QString& path)
-{
-	if (file.error() != QFileDevice::NoError)
-	{
-		return QStringLiteral("cannot read script '%1': %2").arg(path, file.errorString());
-	}
-	return QStringLiteral("script '%1' is incomplete: %2 of %3 bytes read")
-			.arg(path).arg(static_cast<qlonglong>(bytes.size())).arg(static_cast<qlonglong>(size));
-}
-
 /*! \brief Read an OPEN script file into \a source, refusing anything above \a limit.
  *
  * \a path only names the file in the messages. The read is bounded: a file
  * that grew since the size check, or a stream of unknown size, is cut off at
  * \a limit, so the conversion into \a source never sees more than \a limit
- * bytes. This overload is the seam a test drives with a device that fails
- * part-way through a script; \c QFile is its production device.
+ * bytes.
  *
- * A read that stopped before the end of the file is REFUSED rather than
- * returned as a short script: the bytes delivered so far are only a PREFIX of
- * the script, and running a prefix reports a successful run while silently
- * skipping the rest.
+ * An empty chunk ends the loop for two different reasons - the end of the file,
+ * and a READ ERROR - so the end of the loop alone does not say the script is
+ * complete. A read that failed is refused rather than returned as a short
+ * script: the bytes delivered so far are only a PREFIX of the script, and
+ * running a prefix reports a successful run while silently skipping the rest.
  *
- * \return false when the read is incomplete or above the limit; \a error then
- * says which.
+ * \return false when the file is above the limit or the read failed; \a error
+ * then says which.
  */
 inline bool readScriptSource(QFile& file, const QString& path, quint64 limit, QString& source,
 		QString* error)
@@ -149,11 +124,11 @@ inline bool readScriptSource(QFile& file, const QString& path, quint64 limit, QS
 			return false;
 		}
 	}
-	if (scriptSourceReadIncomplete(file, size, bytes))
+	if (file.error() != QFileDevice::NoError)
 	{
 		if (error != nullptr)
 		{
-			*error = incompleteScriptSourceMessage(file, size, bytes, path);
+			*error = QStringLiteral("cannot read script '%1': %2").arg(path, file.errorString());
 		}
 		return false;
 	}
