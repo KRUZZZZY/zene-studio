@@ -157,9 +157,10 @@ compile error: the reverted patch removes the escape, not the function.
   two sentences, the buttons, the icons and the default/escape buttons are byte-for-byte
   what they were; only the label gains HTML entities. No save format, sidecar, decision
   or limit changed, so old projects and recovery files load exactly as before. The
-  whole `ProjectRecoveryTest` file (36 pre-existing cases plus 4 new ones) passes 40/40,
-  and the 6-test recovery family passes 6/6 (`test-4-family.log`). `zene` builds and
-  links (`build-2-green.log`, `build-5-restored.log`).
+  whole `ProjectRecoveryTest` file passes (QtTest totals in
+  `test-3-verbose-new-cases.log`: 40 passed, 0 failed, 0 skipped, the 4 new cases
+  included), and the 6-test recovery family passes 6/6 (`test-4-family.log`). `zene`
+  builds and links (`build-2-green.log`, `build-5-restored.log`).
 - **Verdict evidence.** REAL, cited above by `file:line` on the unfixed commit and by
   the failing assertion the bug produces, plus Qt's `QMessageBox::text` /
   `QString::toHtmlEscaped` contract.
