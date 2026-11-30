@@ -63,7 +63,8 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r1/logs/` (each c
 | GREEN build | `... -j4 > build-3.log 2>&1` | 0 |
 | GREEN test | `./ArrangerOverlaysVideoLaneTest aRangeDraggedPastTheLastTickStopsAtIt > test-3.log 2>&1` | 0 |
 | file family | from `build/tests`: `ctest -R '^ArrangerOverlaysVideoLaneTest$' --output-on-failure > test-6.log 2>&1` | 0 (all 13 cases) |
-| ctest family | `ctest -R '^Arranger' --output-on-failure > test-7.log 2>&1` | 8 - the 3 built cases pass (`ArrangerOverlaysVideoLaneTest`, `ArrangerTimelineTest`, `ArrangerZoomNoGestures`); the other 5 are "Not Run" because their binaries are not built in this tree |
+| family build | `CCACHE_DISABLE=1 cmake --build build --target ArrangerZoomBoundTest ArrangerTakePunchTest ArrangerFileDropTest ArrangerKeysNavigatorTest ArrangerClipboardKeysTest -j4 > build-8-family.log 2>&1` | 0 |
+| ctest family | from `build/tests`: `ctest -R '^Arranger' --output-on-failure > test-10-family-full.log 2>&1` | 0 (8/8: both `Arranger*Test` files built here plus `ArrangerZoomNoGestures`; an earlier run, `test-7.log` EXIT=8, had 5 "Not Run" only because their binaries were not built yet) |
 | 4b revert | `git diff -- src/gui/ArrangerOverlays.cpp > fix.patch && git apply -R fix.patch` | 0 |
 | 4b reverted build | `... -j4 > build-6-reverted.log 2>&1` | 0 |
 | 4b reverted test | `./ArrangerOverlaysVideoLaneTest aRangeDraggedPastTheLastTickStopsAtIt > test-8-reverted.log 2>&1` | 1 (`'range.active()' returned FALSE (the drag past the last tick selected no range)`) |
@@ -108,7 +109,8 @@ gesture leaves.
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Reverted:
   `git apply -R fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=**1** (`FAIL! 'range.active()' returned FALSE`).
   Restored: `git apply fix.patch` EXIT=0, rebuild EXIT=0, test EXIT=**0**. Full case list green: `ctest -R
-  '^ArrangerOverlaysVideoLaneTest$'` EXIT=0.
+  '^ArrangerOverlaysVideoLaneTest$'` EXIT=0, and the whole `^Arranger` family (8 tests, after building the five
+  binaries that were missing from this tree) EXIT=0.
 - **The test is deterministic.** No timers, sleeps, `QTRY_*` or event-loop waits: the state is injected through
   `SongEditor::scrolled` (the editor's own slot), the geometry comes from `init()`'s fixed 40 px/bar zoom, the snap is
   read back and the drag's span asserted to be more than four snaps before it is used, and `QTest::mousePress/Move/Release`
@@ -127,8 +129,17 @@ gesture leaves.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence**: does not apply - the verdict is FIXED, and the file:line evidence is in
   "Verdict and evidence" above.
 - **Completion check (`submit_check.py`)**: `python3 .../submit_check.py <worktree> new-p16-288 > submit-1.log 2>&1`
-  EXIT=0, every item PASS (the output is in `submit-1.log`; the table is copied below this section when it is not a
-  clean PASS).
+  EXIT=**0**, `RESULT: PASS - submit`, no FAIL item; the five ASK items are the first five bullets above.
+
+  ```
+  PRE-SUBMIT CHECK for new-p16-288
+    PASS  commits on the branch
+    PASS  working tree clean
+    PASS  report docs/qwen-fixes-2026-10/cluster-new-p16-288.md
+    PASS  tests added or changed - tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp
+    PASS  gates (feature_check.py)
+  RESULT: PASS - submit
+  ```
 - **Realtime / undo / commands**: nothing added to an audio path (this is a QWidget event handler; the changed
   expression allocates nothing, locks nothing, waits on nothing and logs nothing). No control command was added or
   changed, so the `ControlCommandsSnapshot` canary does not move, and `range.set` is `mutating = false` - the range is
