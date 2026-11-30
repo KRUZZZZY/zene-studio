@@ -85,7 +85,7 @@ contract — a directory module path loads, and the CLAP catalogue tests stay gr
 | Command | Result |
 | --- | --- |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-44 > .../logs/gate-1.log 2>&1; echo EXIT=$?` | EXIT=0. `RESULT: PASS`. Every row PASS: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your files"), file-length ("no new item in your files"). One changed file (this report). |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py .../kads-new-p23-44 new-p23-44 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | see `logs/submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py .../kads-new-p23-44 new-p23-44 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | EXIT=0. `RESULT: PASS - submit`. PASS on commits on the branch, working tree clean, report, tests added or changed (claim-only closure), gates (feature_check.py). No FAIL. Five ASK items, answered in the Self-check below. |
 
 ## Self-check
 
@@ -95,10 +95,11 @@ contract — a directory module path loads, and the CLAP catalogue tests stay gr
   loads passes today (`logs/test-2.log`, EXIT=0). A regression test asserting that a directory is
   refused would have to fail against this product, because the directory form is the documented
   bundle contract.
-- **The test is deterministic: no wall-clock timing, sleeps or races.** Not applicable: I added no
-  test. The tests I ran are the existing `ClapLoaderErrorTest` and
-  `ControlHostedDeviceCatalogueTest`; `testBundleDirectoryLoadsItsContentsBinary` uses a
-  `QTemporaryDir` and a copied fixture, no timing.
+- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values
+  it uses).** Not applicable: I added no test. The tests I ran are the existing
+  `ClapLoaderErrorTest` and `ControlHostedDeviceCatalogueTest`; the bundle case
+  (`testBundleDirectoryLoadsItsContentsBinary`) uses a `QTemporaryDir` and a copied fixture, with
+  no timing, sleep or race, and it passed in 8 ms.
 - **The fix is at the cause and complete: every caller and sibling of what you changed was checked
   and stays consistent.** There is no fix. Callers checked: `ControlDeviceHosted.cpp:170-174`,
   `PluginOrganiser.cpp:60`, `ControlCommandsPlugin.cpp:227` — all reach the same function and all
