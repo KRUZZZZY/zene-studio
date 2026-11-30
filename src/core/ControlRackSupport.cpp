@@ -33,6 +33,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
+#include <limits>
 
 #include <QJsonArray>
 
@@ -94,6 +96,21 @@ Rack* resolveRack(const QString& id, ControlResult* error)
 {
 	MixerChannel* channel = resolveRackChannel(id, error);
 	return channel != nullptr ? &channel->m_rack : nullptr;
+}
+
+bool chainArg(const QJsonObject& args, int& index)
+{
+	const QJsonValue value = args.value(QStringLiteral("chain"));
+	if (!value.isDouble()) { return false; }
+	const double number = value.toDouble();
+	if (!std::isfinite(number) || std::floor(number) != number ||
+		number < static_cast<double>(std::numeric_limits<int>::lowest()) ||
+		number > static_cast<double>(std::numeric_limits<int>::max()))
+	{
+		return false;
+	}
+	index = static_cast<int>(number);
+	return true;
 }
 
 QString macroId(int index)
