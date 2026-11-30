@@ -53,6 +53,7 @@
 #include "GroovePool.h"
 #include "GrooveTemplate.h"
 #include "GrooveTestSupport.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -294,6 +295,64 @@ private slots:
 			{QStringLiteral("strength"), 1.0}, {QStringLiteral("humanise_ticks"), 3},
 			{QStringLiteral("humanise_velocity"), 5}, {QStringLiteral("seed"), 8}}).ok);
 		QVERIFY2(takeOf(third) != humanised, "a second seed produced the same take");
+	}
+
+	/*! THE WINDOW IS HALF-OPEN, SO 'start' MUST COME BEFORE 'end'. Both bounds
+	 *  pass their own schema - `tickProperty()` is 0..INT_MAX - so a reversed
+	 *  pair such as {start: 1000, end: 500} reached the filter, selected no note
+	 *  at all, and the command reported SUCCESS having moved nothing after it had
+	 *  already checkpointed the clip: a silent no-op that still cost an undo step.
+	 *  It is a typed refusal now, taken before anything is journalled, which is
+	 *  the rule the comp.* range check already applies (a reversed or empty range
+	 *  is refused, never silently clamped - `ControlCommandsCompEdits.cpp:91`). */
+	void quantizeRefusesAReversedWindow()
+	{
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 5, 90));
+		QVERIFY(addNote(clip, 62, 17, 130));
+		const QVector<NoteAt> take = takeOf(clip);
+		const int depth = Engine::projectJournal()->undoDepth();
+
+		// Reversed: [1000, 500) holds no tick, and used to succeed as a no-op.
+		const ControlResult reversed = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 1000}, {QStringLiteral("end"), 500}});
+		QVERIFY2(!reversed.ok, "a reversed quantise window was accepted");
+		QCOMPARE(reversed.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(reversed.errorMessage.contains(QStringLiteral("'start'")),
+			qPrintable(reversed.errorMessage));
+		QVERIFY2(reversed.errorMessage.contains(QStringLiteral("'end'")),
+			qPrintable(reversed.errorMessage));
+		// Refused BEFORE the checkpoint: the take is intact and no undo step was taken.
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+
+		// EMPTY windows are the same refusal: [12, 12), and an 'end' at or before
+		// the default 'start' of 0.
+		const ControlResult empty = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 12}, {QStringLiteral("end"), 12}});
+		QCOMPARE(empty.errorKind, ControlErrorKind::InvalidArgs);
+		const ControlResult oneSided = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("end"), 0}});
+		QCOMPARE(oneSided.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth);
+
+		// A FORWARD window is untouched: it moves the one note inside it, takes
+		// exactly one undo step, and that step is the one control.undo reverses.
+		const ControlResult forward = run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("start"), 0}, {QStringLiteral("end"), 12},
+				{QStringLiteral("strength"), 1.0}});
+		QVERIFY2(forward.ok, qPrintable(forward.errorMessage));
+		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{0, 90}, {17, 130}}),
+			qPrintable(describe(takeOf(clip))));
+		QCOMPARE(Engine::projectJournal()->undoDepth(), depth + 1);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY2(takeOf(clip) == take, qPrintable(describe(takeOf(clip))));
 	}
 
 	/*! THE SWING NEVER CROSSES THE MIDPOINT of its step: full swing delays an
