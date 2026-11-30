@@ -264,8 +264,16 @@ public:
 		checkAdditionalSize(count);
 		assert(cbegin() <= pos && pos <= cend());
 		const auto mutPos = begin() + (pos - cbegin());
+		// uninitialized_fill_n destroys what it constructed if it throws
 		const auto newEnd = std::uninitialized_fill_n(end(), count, value);
-		std::rotate(mutPos, end(), newEnd);
+		try {
+			std::rotate(mutPos, end(), newEnd);
+		} catch (...) {
+			// The rotation threw: the new elements are still live past the end and
+			// the size does not cover them, so destroy them instead of leaking them.
+			std::destroy(end(), newEnd);
+			throw;
+		}
 		m_size += count;
 		return mutPos;
 	}
@@ -282,12 +290,11 @@ public:
 				std::construct_at(end() + inserted, *first);
 				++inserted;
 			}
+			std::rotate(mutPos, end(), end() + inserted);
 		} catch (...) {
 			std::destroy(end(), end() + inserted);
 			throw;
 		}
-		const auto newEnd = end() + inserted;
-		std::rotate(mutPos, end(), newEnd);
 		m_size += inserted;
 		return mutPos;
 	}
