@@ -124,6 +124,10 @@ feature-check kads-new-p11-46 (base 34b5e30a2, 3 changed files; logs in .../buil
 RESULT: PASS
 ```
 
+The same table re-run on the committed tree (4 changed files, `gates-2-final-tree.log`, `GATES2_EXIT=0`): every row
+PASS, `RESULT: PASS`. `submit_check.py` on that tree (`submit-2.log`, `SUBMIT2_EXIT=0`): 5 PASS, 0 FAIL,
+`RESULT: PASS - submit`.
+
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it.** `git apply -R .../fix.patch`
