@@ -163,6 +163,8 @@ Builds ran from the worktree root, CTest from `build/tests`. Every log is in
 | `gate-feature-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | every gate PASS (complexity and file-length: "no new item in your files") |
 | `gate-feature-check-2.log` | the same, with this report in the tree | 0 | every gate PASS |
 | `submit-check.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-271` | 0 | `RESULT: PASS - submit` |
+| `gate-feature-check-3.log` | the same `feature_check.py`, on the committed tree with this report | 0 | every gate PASS |
+| `submit-check-2.log` | the same `submit_check.py`, on the committed tree | 0 | `RESULT: PASS - submit` (every mechanical PASS; the five ASK items are the bullets below) |
 
 `FIXED` means the reported undefined behaviour is gone from this function and is pinned by a test
 that fails on the reverted code (`test-9.log`, exit 1) and passes with it (`test-10.log`, exit 0).
