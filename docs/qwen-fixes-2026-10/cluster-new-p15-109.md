@@ -99,11 +99,13 @@ rebuilt the untouched branch and ran the area's test to show it is green as it s
 | Command | Exit |
 |---|---|
 | `cmake --build build --target SessionPerformTest -j4 > logs/build-1.log 2>&1; echo EXIT=$?` (the seam + test attempt) | `EXIT=2` - private `Song()`; see `logs/build-1.log` |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1; echo EXIT=$?` | `EXIT=0` - every row PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1; echo EXIT=$?` (branch as it stands, before the report commit) | `EXIT=0` - every row PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`) |
 | `git diff > logs/seam-and-test-attempt.patch` (save the attempt before reverting) | `EXIT=0` |
 | `git checkout -- include/MarkerActions.h src/core/MarkerActions.cpp tests/src/core/SessionPerformTest.cpp` | `EXIT=0` |
 | `cmake --build build --target SessionPerformTest -j4 > logs/build-2.log 2>&1; echo EXIT=$?` (branch as it stands) | `EXIT=0` - `Built target SessionPerformTest` |
 | `cd build/tests && ctest -R '^SessionPerformTest$' --output-on-failure > logs/test-1.log 2>&1; echo EXIT=$?` | `EXIT=0` - 1/1 passed |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-2.log 2>&1; echo EXIT=$?` (after the report commit) | `EXIT=0` - every row PASS |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-109 > logs/submit-check-1.log 2>&1; echo EXIT=$?` | `EXIT=0` - `RESULT: PASS - submit` |
 
 Evidence reads were `sed -n`/`awk` line ranges on the files cited above (all `EXIT=0`); the search for
 `new Song`, `friend`, `Engine::init`, `Engine::destroy` and `markeractions::advance` used the fff grep tool.
