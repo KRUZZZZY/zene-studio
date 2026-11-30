@@ -77,6 +77,7 @@
 
 #include "ControlEventHub.h"
 #include "ControlRegistry.h"
+#include "NamedPipeWrite.h"
 
 namespace lmms
 {
@@ -177,31 +178,34 @@ quint64 nextClientIdleDeadlineMs()
 }
 
 //! Write every byte of \p bytes to \p pipe, or return false when the peer is
-//! gone or the instance is closing.  Chunked: a byte-mode pipe completes a write
-//! when its buffer takes what it can, so the tail is written by the next call.
+//! gone, the instance is closing, or a completed chunk takes no bytes.  Chunked:
+//! a byte-mode pipe completes a write when its buffer takes what it can, so the
+//! tail is written by the next call.  The loop itself is portable
+//! (NamedPipeWrite.h) so a POSIX host can drive it; a chunk that completes with
+//! zero bytes is a stall, not progress (BUG 6), and ends the connection instead
+//! of re-offering the same range for ever.
 bool writeAll(HANDLE pipe, HANDLE ioEvent, HANDLE quitEvent, const QByteArray& bytes,
 	quint64* idleDeadlineMs)
 {
-	int sent = 0;
-	while (sent < bytes.size())
-	{
+	const auto writeChunk = [&](int offset, unsigned int size, unsigned int* written) {
 		OVERLAPPED operation;
 		std::memset(&operation, 0, sizeof(operation));
 		ResetEvent(ioEvent);
 		operation.hEvent = ioEvent;
-		DWORD written = 0;
-		if (!WriteFile(pipe, bytes.constData() + sent,
-				static_cast<DWORD>(bytes.size() - sent), &written, &operation))
+		DWORD transferred = 0;
+		if (!WriteFile(pipe, bytes.constData() + offset, static_cast<DWORD>(size),
+				&transferred, &operation))
 		{
 			const DWORD error = GetLastError();
 			if (error != ERROR_IO_PENDING) { return false; }
 			if (!waitForIo(pipe, &operation, quitEvent,
-				clientIdleWaitMs(*idleDeadlineMs), &written)) { return false; }
+				clientIdleWaitMs(*idleDeadlineMs), &transferred)) { return false; }
 		}
-		sent += static_cast<int>(written);
-		if (written > 0) { *idleDeadlineMs = nextClientIdleDeadlineMs(); }
-	}
-	return true;
+		*written = static_cast<unsigned int>(transferred);
+		return true;
+	};
+	return writeAllChunked(static_cast<int>(bytes.size()), writeChunk,
+		[&]() { *idleDeadlineMs = nextClientIdleDeadlineMs(); }) == PipeWriteEnd::Complete;
 }
 
 //! The over-cap refusal, in the surface's own vocabulary: the SAME line, byte
