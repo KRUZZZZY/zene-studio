@@ -442,7 +442,13 @@ library to work.
   channel's own chain; `addTargetChain`, `:171-179`). Both run `plugin.load` with a `chain` field - the call the
   socket takes, one undo step (`RackMenuTest::anEmptyParallelChainHasItsOwnAddDeviceButton`,
   `::addDeviceLoadsIntoTheSelectedChain`, `::anEmptyParallelChainTakesItsFirstDeviceFromTheInsertForm`, which
-  keeps the Inspector's Add Insert... form route proven too). A track's Add device (a track has no rack) still loads
+  drives the `plugin.load` form's `chain` field directly). *Corrected 2026-11-29 (gui-1129): the Inspector's
+  **Add Insert...** no longer opens that form - the command-oriented help ('fx-<n>', plugin.param_get /
+  plugin.param_set, "Command ID: plugin.load") is not what an effect picker should show. Each chain heading there
+  now has a button that opens the searchable device picker the Device panel and the rack use (DevicePicker.h) and
+  runs `plugin.load` with the chosen device on the chain it stands under - the channel's own, or its post-fader one
+  (`src/gui/shell/InspectorChannelRouting.cpp:102-121`, used at `:168`; `InspectorChannelRoutingTest`).* A track's
+  Add device (a track has no rack) still loads
   into the track's own chain. Still socket-only: a binding
   narrower than the full range, a visual key map for the zones, and a Lua binding. The two bullets below are the
   pre-menu record.
