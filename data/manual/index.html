@@ -840,7 +840,8 @@ follows an incoming clock (<b>Follow External Clock</b>, and <b>Follow Its Tempo
 into the song); a line in that submenu says what the clock is doing, from not sending through following with no
 lock to locked at a measured BPM, and names a refusal. <b>Clock Source</b> there chooses which input drives the
 follower - <b>Any Input</b> or one of the readable MIDI ports - and clock messages from any other port are
-dropped and counted. The drift bound (how far one pulse may stray from the average before the lock is lost,
+dropped and counted; choosing a port does not turn sending or following on, and the line names the chosen port
+(for example "(source: System:Timer)"). The drift bound (how far one pulse may stray from the average before the lock is lost,
 0-100 ms) has no item of its own: open <b>Project tools &gt; Sync &gt; Follow MIDI Clock...</b> for the form of
 the same clock.slave_set command, which sets the mode, the source port and the drift bound together - one undo
 step. Send MIDI Clock... beside it opens the master's form. An agent sets the same fields over the control
