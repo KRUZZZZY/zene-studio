@@ -123,9 +123,9 @@ regression test above; the screenshot records the state that gesture leaves.
   (audition position), `finishGesture` (the zoom tool's span) and `dispatchRange` (the range's start and end), all of
   which now receive a tick inside the domain. The command that receives the value, `range.set`, keeps its schema
   (`tickProperty`, 0..INT32_MAX) - unchanged. The sibling of the same sum, `Navigator::spanTicks()`
-  (`ArrangerNavigator.cpp:366-371`), already clamps to the same ends, so this file now matches it. No header changed,
-  so nothing else needs rebuilding; `zene` itself does not include this translation unit's behaviour outside the
-  overlay.
+  (`ArrangerNavigator.cpp:366-371`), already clamps to the same ends, so this file now matches it. No header changed, so
+  no declaration/definition pair moves; `zene` was relinked with the change anyway (`build-9-zene.log`, EXIT=0), and
+  the GUI harness was re-run over that binary.
 - **No collateral damage.** No save or load path was touched, so old projects load as before. The clamp binds only
   where the old cast was undefined (above INT32_MAX); every point inside the domain maps exactly as before, and the
   lower clamp (0) is preserved in the same expression. `range.set` still accepts every tick from 0 to INT32_MAX, so no
