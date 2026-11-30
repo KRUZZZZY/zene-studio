@@ -102,7 +102,7 @@ Logs live in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p21-16.r1/logs/`.
 | Gates, combined, before the report existed (`0 changed files`) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gate-1.log 2>&1` | 0 | `gate-1.log` |
 | Gates, combined, with this report in the tree (`1 changed files`) | same command `> .../gate-2.log 2>&1` | 0 | `gate-2.log` |
 | Completion check, uncommitted tree | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-16 > .../submit-check-1.log 2>&1` | 1 (the two "not committed yet" rows) | `submit-check-1.log` |
-| Completion check, committed tree | same command `> .../submit-check-2.log 2>&1` | recorded in this row by the follow-up commit that copies it from the log | `submit-check-2.log` |
+| Completion check, committed tree | same command `> .../submit-check-2.log 2>&1` | 0 | `submit-check-2.log` |
 
 Both gate runs printed every row PASS - `fork-sources`, `all-sources-reproduce`,
 `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`,
@@ -113,7 +113,8 @@ Both gate runs printed every row PASS - `fork-sources`, `all-sources-reproduce`,
 `submit_check.py` on the uncommitted tree (`submit-check-1.log`, EXIT 1) reported exactly two
 failing items, both of them "not committed yet": `commits on the branch - nothing committed since
 the base` and `working tree clean - ?? docs/qwen-fixes-2026-10/cluster-new-p21-16.md`. Its `report`,
-`tests added or changed` (claim-only closure) and `gates` rows were PASS. The five ASK items:
+`tests added or changed` (claim-only closure) and `gates` rows were PASS. Rerun after the commit
+(`submit-check-2.log`, EXIT 0) is `RESULT: PASS - submit`, all five rows PASS. The five ASK items:
 
 - **Regression test FAILS with the product change reverted and PASSES with it.** Not applicable:
   there is no product change to revert, because the code is already correct (evidence items 1-5).
