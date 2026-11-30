@@ -127,6 +127,10 @@ no-upstream-regression, check-namespace, no-tautology, doc-figures PASS; complex
 file-length "no new item in your files"; `RESULT: PASS`. `submit-1.log`: five checks PASS,
 `RESULT: PASS - submit`.
 
+Re-run at the final commit `dfd39d2dc9` (test-10-final.log `EXIT=0`, gates-3.log
+`RESULT: PASS` / `EXIT=0`, submit-2.log `RESULT: PASS - submit` / `EXIT=0`): all eight gates
+PASS, the completion check reports no FAIL, and the working tree is clean.
+
 ## Self-check
 
 Answers to the five ASK items of `submit_check.py`, in order.
