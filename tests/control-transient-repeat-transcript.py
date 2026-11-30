@@ -7,8 +7,9 @@ and asserts what an agent sees:
 
   1. `track.add` + `sample.generate`   a 1-bar tone clip made through the
                                         commands an agent has;
-  2. `warp.stretch` repeat             REFUSED, typed, while the clip renders
-                                        linearly (no warp to fill);
+  2. `warp.stretch` repeat             stored on the linear clip (no warp to
+                                        fill yet): the reply says it renders
+                                        linearly and the mode waits for a span;
   3. `warp.set`                         a half-speed warp (the clip spans 2 bars);
   4. `warp.stretch` repeat 1/8          accepted: mode, rate, the interval at the
                                         project tempo (250 ms at 120 BPM) and the
@@ -89,9 +90,14 @@ def render(session, outdir, name):
 
 
 def check_refusals(session, clip, recorder):
-    error = session.typed_error("warp.stretch", {"clip": clip, "mode": "repeat"})
-    recorder.check("repeat on a clip that renders linearly is REFUSED, typed",
-                   error.get("kind") == "refused", "kind=%r" % error.get("kind"))
+    # The mode is the clip's own setting: a linear clip stores it and renders it
+    # from the pass its warp gives it a span to fill.
+    stored = session.result("warp.stretch", {"clip": clip, "mode": "repeat"})
+    recorder.check("repeat on a clip that renders linearly is stored",
+                   stored.get("stretch") == "repeat" and stored.get("changed") is True
+                   and stored.get("renders_linearly") is True,
+                   "stretch=%r renders_linearly=%r"
+                   % (stored.get("stretch"), stored.get("renders_linearly")))
     session.result("warp.set", {"clip": clip, "markers": WARP_MARKERS})
     error = session.typed_error("warp.stretch", {"clip": clip, "mode": "repeat",
                                                  "rate_division": "1/8", "rate_ms": 100})
