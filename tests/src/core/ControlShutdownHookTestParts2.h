@@ -242,14 +242,18 @@ void ControlShutdownHookTest::aFinishedAcceptThreadIsJoinedBeforeTheNextStart() 
 // phase below drives the real loop with a writer that plays the pipe: no timing, no
 // sleeps, no threads and no pipe, so a result cannot depend on the clock. A completion
 // that takes nothing must end the write as a stall after ONE offer of the range.
+//
+// There is no fallback branch and no second spelling of the loop here: this case calls
+// the product's own function in every configuration. With the zero-progress guard in
+// include/NamedPipeWrite.h it passes; with that guard removed - the pre-fix product
+// behaviour, which is what step 4b reverses - the SAME assertions run and fail, because
+// the loop then re-offers the same range. The stall phase's writer is bounded so such a
+// loop reports through those assertions instead of hanging the run.
 
-#if defined(LMMS_HAVE_NAMED_PIPE_WRITE)
 namespace
 {
 
-//! "0,128,256" - the offsets a case offered, as one comparable value. Only the seam
-//! branch below uses it, so it lives inside that branch: the pre-fix branch that runs
-//! when the seam is absent must not fail the -Werror build with a dead helper.
+//! "0,128,256" - the offsets a case offered, as one comparable value.
 QString namedPipeWriteOffsets(const QVector<int>& offsets)
 {
 	QStringList parts;
@@ -258,10 +262,8 @@ QString namedPipeWriteOffsets(const QVector<int>& offsets)
 }
 
 } // namespace
-#endif
 
 void ControlShutdownHookTest::namedPipeWriteStopsWhenAChunkTakesNothing() {
-#if defined(LMMS_HAVE_NAMED_PIPE_WRITE)
 	// Normal path: a byte-mode pipe takes what fits, and the tail goes out next call.
 	{
 		QVector<int> offsets;
@@ -298,18 +300,23 @@ void ControlShutdownHookTest::namedPipeWriteStopsWhenAChunkTakesNothing() {
 
 	// THE BUG: WriteFile returns TRUE and reports zero bytes. The write must end as a
 	// stall after ONE offer; the pre-fix loop offered the same range again, and again.
+	// The writer refuses the peer after three identical offers, so a loop without the
+	// guard stops and reports through the assertions below instead of spinning: with the
+	// guard the FIRST offer ends the write, without it the fourth call is what ends it.
 	{
 		QVector<int> offsets;
 		int progress = 0;
 		const PipeWriteEnd end = writeAllChunked(300,
 			[&offsets](int offset, unsigned int size, unsigned int* written) {
 				offsets.append(offset);
+				if (offsets.size() > 3) { return false; }  // the bound, for a loop that retries
 				*written = 0;
 				return size > 0u;  // the pipe accepted the request and completed it
 			},
 			[&progress]() { ++progress; });
 		QVERIFY2(end == PipeWriteEnd::Stalled,
-			"a completed zero-byte chunk was not reported as a stall");
+			"a completed zero-byte chunk was not reported as a stall: the same range was "
+			"offered again instead of the write ending");
 		QCOMPARE(namedPipeWriteOffsets(offsets), QStringLiteral("0"));
 		QCOMPARE(progress, 0);
 	}
@@ -358,23 +365,4 @@ void ControlShutdownHookTest::namedPipeWriteStopsWhenAChunkTakesNothing() {
 			"a write did not finish as the pipe's appetite changed");
 		QCOMPARE(namedPipeWriteOffsets(offsets), QStringLiteral("0,1,3,6"));
 	}
-#else
-	// The seam is not in this tree: this is the PRE-FIX loop from
-	// src/core/ControlServerWin32.cpp (`sent += static_cast<int>(written)`), driven
-	// with a pipe that completes every write and takes nothing. Bounded so the run
-	// reports the defect instead of hanging; the bound is the only thing here the
-	// product does not have.
-	int sent = 0;
-	int attempts = 0;
-	const int payload = 300;
-	while (sent < payload && attempts < 8)
-	{
-		++attempts;
-		unsigned int written = 0;  // WriteFile returned TRUE and took nothing
-		sent += static_cast<int>(written);
-	}
-	QFAIL(qPrintable(QStringLiteral("a completed zero-byte pipe write re-offered the same "
-		"%1-byte range %2 times without advancing the offset: the write never ends")
-		.arg(payload).arg(attempts)));
-#endif
 }

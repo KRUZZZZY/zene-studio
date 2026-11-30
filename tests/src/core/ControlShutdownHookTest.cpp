@@ -64,13 +64,10 @@
 // BUG 6 (cluster new-p21-105): the chunked pipe-write loop behind
 // ControlServerWin32::writeAll is portable (include/NamedPipeWrite.h) because the
 // Windows half of the control transport is inside `#if defined(Q_OS_WIN)` and this
-// host compiles none of it. When the seam is not in the tree, the case below drives
-// the PRE-FIX loop over the same sequence instead, so its run reports the defect the
-// bug is rather than stopping at a compile error.
-#if __has_include("NamedPipeWrite.h")
-#	include "NamedPipeWrite.h"
-#	define LMMS_HAVE_NAMED_PIPE_WRITE 1
-#endif
+// host compiles none of it. The case below calls THAT loop - the product's own code,
+// with a writer that plays the pipe - so it runs the same assertions whether the
+// zero-progress guard is in the tree or has been reversed out of it.
+#include "NamedPipeWrite.h"
 
 // The monotonic-deadline case reads the accepted client's stored deadline, which
 // is private state. The same `#define private public` seam the collab invite
