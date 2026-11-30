@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -83,6 +84,17 @@ void SampleSelectionView::setRange(int from, int to)
 	if (a == this->from() && b == this->to()) { return; }
 	m_anchor = a;
 	m_end = b;
+	update();
+	emit selectionChanged();
+}
+
+void SampleSelectionView::setSourceFrames(int frames)
+{
+	const int clamped = std::clamp(frames, 0, std::numeric_limits<int>::max());
+	if (clamped == m_frames) { return; }
+	m_frames = clamped;
+	m_anchor = m_end = 0;
+	m_viewFrom = m_viewSpan = 0;
 	update();
 	emit selectionChanged();
 }

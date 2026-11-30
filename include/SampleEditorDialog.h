@@ -114,6 +114,11 @@ public:
 	int frames() const { return m_frames; }
 	//! Select [@a from, @a to) - clamped to the source, the ends swapped if reversed.
 	void setRange(int from, int to);
+	/*! Draw a source of @a frames frames, clamped to representableFrameCount()'s limit - the fixture for the
+	 *  largest sources, which cannot be held as a buffer (INT_MAX stereo frames is 16 GB), so the zoom
+	 *  arithmetic at that boundary is driven from a stated count. The waveform's thumbnail stays whatever
+	 *  setClip() last gave it, and a later setClip() of another length starts afresh as usual. */
+	void setSourceFrames(int frames);
 	//! The frames the view shows: from viewFrom(), viewFrames() of them.
 	int viewFrom() const { return m_viewFrom; }
 	int viewFrames() const;
