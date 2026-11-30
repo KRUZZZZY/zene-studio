@@ -93,8 +93,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-54.r1/logs`.
 | 3 | `cmake --build build --target NoteEditRangeTest -j4` (from the worktree) | 0 | `build-1.log` |
 | 4 | `ctest -R '^NoteEditRangeTest$' --output-on-failure` (from `build/tests`) | 0 (`1/1 Passed`) | `test-1.log` |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the report existed, 0 changed files) | 0 (`RESULT: PASS`) | `gates-1.log` |
-| 6 | same `feature_check.py` with this report present | see `## Self-check` | `gates-2.log` |
-| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-54` | see `## Self-check` | `submit-check-*.log` |
+| 6 | same `feature_check.py` with this report present (1 changed file) | 0 (`RESULT: PASS`) | `gates-2.log` |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-54` at commit `b47d0d1fbd` | 0 (`RESULT: PASS - submit`) | `submit-check-1.log` |
 
 Probe source: `logs/punch-clamp-ub-check.cpp` (evidence only; not in the repository).
 
@@ -122,6 +122,23 @@ not applicable, with the reason.
   reach the handler; NaN refused), `ub-check-2.log` (no conversion outside `tick_t`'s range for any input, including
   `1e300` and `+/-infinity`), and `git show 57980beef4 -- src/core/ControlCommandsPunch.cpp` (the clamp itself arrived
   as the fix for the neighbouring, previously reported hazard).
+
+## Completion check result (`submit_check.py`, log `submit-check-1.log`, EXIT 0)
+
+At commit `b47d0d1fbd`, the command printed `RESULT: PASS - submit` with every mechanical row PASS:
+
+```
+PASS  commits on the branch
+PASS  working tree clean
+PASS  report docs/qwen-fixes-2026-10/cluster-new-p22-54.md
+PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items it lists are answered in `## Self-check` above (the first, second and third as not applicable to a
+claim-only closure, with the reason and the substitute evidence). The section you are reading was added after that
+run, so the same command was run once more on the commit that carries it; that run's log is `submit-check-2.log`.
 
 ## Other findings
 
