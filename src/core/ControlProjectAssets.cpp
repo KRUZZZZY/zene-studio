@@ -116,8 +116,14 @@ Resolution resolveAssetPath(const QString& projectDir, const QString& raw)
 	const QString forward = QString(raw).replace(QLatin1Char('\\'), QLatin1Char('/'));
 	if (forward.startsWith(QLatin1String("local:"), Qt::CaseInsensitive))
 	{
-		out.path = QDir::cleanPath(projectDir + QLatin1Char('/') + forward.mid(6));
 		out.via = QStringLiteral("local:");
+		// `local:` with nothing after it carries no path element, so it names no
+		// file. Joining the empty remainder would hand back the project directory
+		// itself - and mark it resolved, because that directory is an absolute
+		// path (the contract wants `path` empty there: ControlProjectAssets.h).
+		const QString remainder = forward.mid(6);
+		if (remainder.isEmpty()) { return out; }
+		out.path = QDir::cleanPath(projectDir + QLatin1Char('/') + remainder);
 		out.resolved = QFileInfo(out.path).isAbsolute();
 		return out;
 	}

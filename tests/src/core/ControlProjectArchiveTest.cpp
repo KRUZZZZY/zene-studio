@@ -470,6 +470,41 @@ private slots:
 			QStringLiteral("unresolved-prefix"));
 		QCOMPARE(unresolved.value(QStringLiteral("path")).toString(), QString());
 	}
+	//! `local:` with nothing after it carries no path element, so it names no
+	//! file: it stays unresolved with an empty path instead of folding to the
+	//! project directory (which is absolute, so the join marked it resolved and
+	//! reported the directory as the missing file). The non-empty remainder still
+	//! resolves against the project FILE's own directory.
+	void localReferencesWithoutAPathStayUnresolved()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QVERIFY(writeBytes(dir.filePath(QStringLiteral("clip.wav")), fakeWave(32)));
+		const QString project = dir.filePath(QStringLiteral("emptylocal.mmp"));
+		QVERIFY(writeBytes(project, referenceDocument(QStringList{QStringLiteral("local:"),
+			QStringLiteral("local:clip.wav")})));
+
+		const ControlResult scanned = run(QStringLiteral("project.missing_assets"),
+			QJsonObject{{QStringLiteral("project"), project}});
+		QVERIFY2(scanned.ok, qPrintable(scanned.errorMessage));
+		const QJsonArray references = scanned.result.value(QStringLiteral("references")).toArray();
+		QCOMPARE(references.size(), 2);
+		QCOMPARE(scanned.result.value(QStringLiteral("unresolved_count")).toInt(), 1);
+
+		const QJsonObject empty = referenceWithRaw(references, QStringLiteral("local:"));
+		QVERIFY2(!empty.isEmpty(), "the empty-remainder reference was not reported");
+		QCOMPARE(empty.value(QStringLiteral("resolved")).toBool(), false);
+		QCOMPARE(empty.value(QStringLiteral("resolved_via")).toString(), QStringLiteral("local:"));
+		QCOMPARE(empty.value(QStringLiteral("path")).toString(), QString());
+
+		const QJsonObject clip = referenceWithRaw(references, QStringLiteral("local:clip.wav"));
+		QVERIFY2(!clip.isEmpty(), "the local: reference was not reported");
+		QCOMPARE(clip.value(QStringLiteral("resolved")).toBool(), true);
+		QCOMPARE(clip.value(QStringLiteral("resolved_via")).toString(), QStringLiteral("local:"));
+		QCOMPARE(clip.value(QStringLiteral("path")).toString(),
+			QDir::cleanPath(dir.path() + QStringLiteral("/clip.wav")));
+		QCOMPARE(clip.value(QStringLiteral("exists")).toBool(), true);
+	}
 	//! The positive half: the four files that are gone are named by the value
 	//! the project STORES (so the caller can pass it straight back to relink),
 	//! including the legacy relative one, which resolves against the project's
