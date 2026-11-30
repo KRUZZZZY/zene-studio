@@ -57,23 +57,45 @@ namespace
 //! small enough that the block is a few hundred KiB at most.
 constexpr int kReadBlockFrames = 4096;
 
-//! Reduces the base-resolution peaks to \a buckets output buckets. Every output
-//! bucket spans at least one base peak, so a request coarser than the base is a
-//! min/max merge and never a resample of samples that are no longer there.
-QList<BrowserPeak> aggregatePeaks(const QList<BrowserPeak>& base, int buckets)
+/*! Reduces the base-resolution peaks to \a buckets output buckets, bucket i
+ *  covering the frames [i * \a bucketFrames, (i + 1) * \a bucketFrames) that the
+ *  answer reports for it - the two cannot disagree when the frame count is not a
+ *  multiple of the bucket count, which an even split of the stored peaks got
+ *  wrong.
+ *
+ *  A bucket whose span begins past the last frame covers no frame and is
+ *  silence, the same {0, 0} peaksFromBounds gives a bucket no frame landed in.
+ *  A span boundary that falls inside one stored peak gives that peak to both
+ *  neighbours: it can widen a bucket by one stored peak (frames / BaseBuckets
+ *  frames of a long file), but a frame in the bucket is never dropped.
+ */
+QList<BrowserPeak> aggregatePeaks(const QList<BrowserPeak>& base, qint64 frames,
+	qint64 bucketFrames, int buckets)
 {
 	QList<BrowserPeak> out;
 	if (base.isEmpty() || buckets <= 0) { return out; }
+	const qint64 stored = base.size();
+	out.reserve(buckets);
 	for (int i = 0; i < buckets; ++i)
 	{
-		const int begin = static_cast<int>(static_cast<qint64>(i) * base.size() / buckets);
-		const int end = static_cast<int>(static_cast<qint64>(i + 1) * base.size() / buckets);
-		BrowserPeak merged = base.at(begin);
-		for (int j = begin + 1; j < std::max(end, begin + 1); ++j)
+		const qint64 firstFrame = static_cast<qint64>(i) * bucketFrames;
+		BrowserPeak merged;
+		if (firstFrame < frames)
 		{
-			const BrowserPeak& peak = base.at(j);
-			merged.min = std::min(merged.min, peak.min);
-			merged.max = std::max(merged.max, peak.max);
+			const qint64 lastFrame = std::min(firstFrame + bucketFrames, frames) - 1;
+			// The stored peak a frame belongs to, the same partition
+			// bucketOf() used to store it.
+			const int begin = static_cast<int>(std::clamp<qint64>(
+				firstFrame * stored / frames, 0, stored - 1));
+			const int end = static_cast<int>(std::clamp<qint64>(
+				lastFrame * stored / frames, begin, stored - 1));
+			merged = base.at(begin);
+			for (int j = begin + 1; j <= end; ++j)
+			{
+				const BrowserPeak& peak = base.at(j);
+				merged.min = std::min(merged.min, peak.min);
+				merged.max = std::max(merged.max, peak.max);
+			}
 		}
 		out.append(merged);
 	}
@@ -266,13 +288,16 @@ bool BrowserPeakCache::peaksFor(const QString& path, int buckets, Answer* answer
 	if (!entryFor(path, &entry, &cached, error)) { return false; }
 
 	const int wanted = std::clamp(buckets, 1, std::max(entry.baseBuckets, 1));
+	// One number for both the report and the aggregation: this is what makes the
+	// answer's bucket spans the spans it was actually aggregated with.
+	const qint64 bucketFrames = std::max<qint64>(1, (entry.frames + wanted - 1) / wanted);
 	answer->cached = cached;
 	answer->buckets = wanted;
-	answer->bucketFrames = std::max<qint64>(1, (entry.frames + wanted - 1) / wanted);
+	answer->bucketFrames = bucketFrames;
 	answer->sampleRate = entry.sampleRate;
 	answer->channels = entry.channels;
 	answer->frames = entry.frames;
-	answer->peaks = aggregatePeaks(entry.peaks, wanted);
+	answer->peaks = aggregatePeaks(entry.peaks, entry.frames, bucketFrames, wanted);
 	return true;
 }
 

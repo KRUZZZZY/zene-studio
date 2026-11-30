@@ -106,7 +106,10 @@ public:
 		bool cached = false;
 		//! The resolution actually answered: the request, clamped to the base.
 		int buckets = 0;
-		//! Frames per answered bucket (at least 1).
+		//! Frames per answered bucket (at least 1): bucket i holds the frames
+		//! [i * bucketFrames, (i + 1) * bucketFrames), the last span ending at
+		//! the file's own length. A span that begins past the last frame covers
+		//! no frame and its bucket is silence.
 		qint64 bucketFrames = 1;
 		int sampleRate = 0;
 		int channels = 0;
