@@ -139,6 +139,9 @@ ArrangerRulerLanes::ArrangerRulerLanes(SongEditor* editor) :
 	connect(&ProjectMarkers::instance(), &ProjectMarkers::changed, this, qOverload<>(&QWidget::update));
 	connect(editor, &SongEditor::pixelsPerBarChanged, this, qOverload<>(&QWidget::update));
 	connect(editor->horizontalScroll(), &QScrollBar::valueChanged, this, qOverload<>(&QWidget::update));
+	// The tempo lane draws the song's tempo, read when it is painted (ArrangerRulerTempo.cpp): without this the
+	// lane kept the old tempo until something else repainted the arranger.
+	connect(Engine::getSong(), &Song::tempoChanged, this, qOverload<>(&QWidget::update));
 	auto* chordPoll = new QTimer(this);
 	connect(chordPoll, &QTimer::timeout, this, &ArrangerRulerLanes::followChordTrack);
 	chordPoll->start(ChordPollMs);
