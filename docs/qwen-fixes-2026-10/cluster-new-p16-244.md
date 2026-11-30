@@ -54,12 +54,33 @@ const int tempo = bpm == 0 ? map.tempoAtTick(tick, song->getTempo()) : bpm;
   control command was added, so `tools/mcp-zene-control/zene_control/commands_snapshot.json` is
   untouched and the snapshot canary still matches.
 
+## Round 2 (review send-back): the refusal is now in the picture
+
+Round 1 was sent back as **test-proves-nothing**: "The screenshot captures a valid populated panel
+without driving or showing the changed negative-BPM behavior … Capture the panel after the existing
+in-process test invokes addEvent with a negative BPM, showing the refusal message and unchanged event
+state."
+
+- The product fix is unchanged (commit `64f07bab92`): `src/gui/TempoMapPanel.cpp:356-360`.
+- Only the regression test grew the capture, `tests/src/gui/TempoMapPanelTest.cpp:256-266`: right after
+  `addEvent(2 * 192, -1)` returned false and the map still held one event, the test renders the panel
+  it just drove and saves `<ZENE_SHOT_DIR>/tempo-map-negative-bpm-refused.png`; without
+  `ZENE_SHOT_DIR` it writes into a `QTemporaryDir` it discards, so the train's run takes the same code
+  path.
+- The artifact, its sha256 and the exact command are in **GUI proof** below; it shows
+  `bpm: -1 is below the minimum 10` on the summary line and the table still holding its one row.
+- Red/green was re-run this round from that test (log names in the round-2 table below): **EXIT=8**
+  with the product hunk reversed, **EXIT=0** restored. With the fix reversed the capture is never
+  reached — the `QVERIFY(!panel.addEvent(2 * 192, -1))` above it fails — so a picture of the refusal
+  cannot be produced without the fix.
+
 ## Tests
 
-`tests/src/gui/TempoMapPanelTest.cpp:226-260` — `aNegativeTempoIsRefused`, plus a `summaryLabel()`
-helper (`:60-69`) that finds the panel's own summary line. It asserts, in order: a map with one
+`tests/src/gui/TempoMapPanelTest.cpp:236-266` — `aNegativeTempoIsRefused`, plus a `summaryLabel()`
+helper (`:61-70`) that finds the panel's own summary line. It asserts, in order: a map with one
 120 BPM event at tick 0; `addEvent(2*192, -1)` returns false; the table and `transport.tempo_map_get`
-still hold one event; the summary now carries the refusal ("below the minimum"); `addEvent(2*192, 9)`
+still hold one event; the summary now carries the refusal ("below the minimum"); then it renders the
+panel to the review's PNG (`:256-266`); then `addEvent(2*192, 9)`
 (a tempo under the engine's floor) is refused the same way and stores nothing; `addEvent(2*192, 0)`
 still takes the mapped tempo (120) and adds a row; `addEvent(4*192, 90)` still stores its own tempo.
 No wall clock, no sleeps, no threads: every value is an input and every observation a synchronous
@@ -127,6 +148,25 @@ absent binary cannot fail there) or passed (fixed builds). The same two-target b
 with the exit code appended into the log (`build-06-verify.log`, `EXIT=0`), so the exact code for this
 command is recorded as well.
 
+### Round 2 commands (this review round; logs in `.../runs/new-p16-244.r2/logs/`)
+
+Every one of these writes its exit code into its own log (`EXIT=` as the last line).
+
+| Step | Command | EXIT | Log |
+| --- | --- | --- | --- |
+| Build the changed test | `cmake --build build --target TempoMapPanelTest -j4` | **0** | `build-02-shot.log` (the first attempt, `build-01-shot.log`, failed to compile on `QPixmap::save(name, QLatin1String)` — EXIT=2 — and was fixed to a `const char*` format) |
+| GREEN with the capture | `cd build/tests && ZENE_SHOT_DIR=<logs>/ui ctest -R '^TempoMapPanelTest$' --output-on-failure` | **0** | `test-01-shot.log`; writes the PNG |
+| 4b: patch | `git diff 34b5e30a24 -- src/gui/TempoMapPanel.cpp > .../logs/fix.patch` | **0** | product hunk only, 17 lines |
+| 4b: unfix | `git apply -R .../logs/fix.patch` | **0** | |
+| 4b: unfixed build | `cmake --build build --target zene TempoMapPanelTest -j4` | **0** | `build-03-4b-unfixed.log` |
+| 4b: unfixed run | `cd build/tests && ZENE_SHOT_DIR=<logs>/ui ctest -R '^TempoMapPanelTest$' --output-on-failure` | **8** | `test-02-4b-unfixed.log`: `FAIL! : TempoMapPanelTest::aNegativeTempoIsRefused() '!panel.addEvent(2 * 192, -1)' returned FALSE` |
+| 4b: refix | `git apply .../logs/fix.patch` | **0** | |
+| 4b: fixed build | `cmake --build build --target zene TempoMapPanelTest -j4` | **0** | `build-04-4b-fixed.log` |
+| 4b: fixed run | `cd build/tests && ZENE_SHOT_DIR=<logs>/ui ctest -R '^TempoMapPanelTest$' --output-on-failure` | **0** | `test-03-4b-fixed.log`; rewrites the PNG |
+| Plain family run (no `ZENE_SHOT_DIR`, the train's path) | `cd build/tests && ctest -R '^(TempoMapPanelTest\|ControlTempoMapCommandsTest\|TempoMapPersistenceTest\|TempoMapTest\|TapTempoTest\|BrowserTempoKeyGuiTest\|ControlTempoMapPersistence)$' --output-on-failure` | **0** | `test-04-family-plain.log`, 7/7 passed |
+| GUI harness (real app) | `QT_QPA_PLATFORM=offscreen python3 <logs>/gui-shot-new-p16-244.py <worktree>/build/zene <logs>/ui` | **0** | `gui-shot-1.log`, 5 PASS lines |
+| Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `gate-1-feature-check.log`: eight PASS rows, `RESULT: PASS`, last line `EXIT=0` |
+
 ### Gates, verbatim
 
 ```
@@ -144,26 +184,57 @@ EXIT=0
 ```
 
 Re-run on the committed tree (this report included, so "3 changed files"): `gate-3-feature-check-postcommit.log`,
-same eight PASS rows, `RESULT: PASS`, `EXIT=0`.
+same eight PASS rows, `RESULT: PASS`, `EXIT=0`. Round 2 re-ran it again with the capture in the test
+("4 changed files"): `.../runs/new-p16-244.r2/logs/gate-1-feature-check.log`, eight PASS rows,
+`RESULT: PASS`, `EXIT=0`.
 
 ## GUI proof
 
-`logs/ui/tempo-map-panel-new-p16-244.png` — 703 x 360, 26205 bytes, sha256
-`9dbc47ec6bbdddee9ae5b936fbc7a45b8da5c5cd30cf8d6362b7edf62e947f7b`. The driver
-(`logs/gui-shot-new-p16-244.py`, scratch, not committed) starts the real `build/zene` headless over
-`--control-socket`, stores one mapped event (`transport.tempo_map_add`, 3/4 at 120 BPM from tick 0),
-opens the panel with `window.tempo_map` — the command the Edit > Tempo Map menu item runs, which
-constructs `gui::TempoMapPanel` (`src/gui/ControlCommandsShell.cpp:278-287`) — checks `rows == 1` and
+Both images sit in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-244.r2/logs/ui/` (this round's
+log folder; the second is byte-identical to round 1's copy).
+
+### The refusal itself, captured by the test that drives it (round 2: the artifact review asked for)
+
+`ui/tempo-map-negative-bpm-refused.png` — 682 x 360, 21802 bytes, sha256
+`00c18fa8af3cd440303896433b5f3587eb3d51951cc72edba7fa9f1e4f906739`.
+
+It is produced by the regression test itself, not by a separate driver: in
+`TempoMapPanelTest::aNegativeTempoIsRefused`, immediately after `panel.addEvent(2 * 192, -1)` returned
+false and the map was still one event, the test renders the panel it just drove
+(`panel.show()`, `QCoreApplication::processEvents()`, `panel.grab()`) to
+`<ZENE_SHOT_DIR>/tempo-map-negative-bpm-refused.png` (`tests/src/gui/TempoMapPanelTest.cpp:256-266`,
+path chosen by `refusalShotPath()`, `:72-79`). Without `ZENE_SHOT_DIR` the same code writes into a
+`QTemporaryDir` it discards, so the train's plain `ctest` run takes the same path and asserts the same
+things (`test-04-family-plain.log`, 7/7 passed).
+
+The image shows the state the test asserted: the summary line carrying the command's refusal
+`bpm: -1 is below the minimum 10`, the table still holding its one row (bar 1, 1.1.1, 120 BPM), and
+Remove / Ramp to Next still off because no row is selected. A picture of the refusal cannot exist
+without the fix: with the product hunk reverted the call returns true and the test fails at that
+`QVERIFY` before it reaches the render (`test-02-4b-unfixed.log`).
+
+Command and exit code (recorded in the log, last line `EXIT=0`):
+
+```
+cd <worktree>/build/tests && ZENE_SHOT_DIR=<logs>/ui ctest -R '^TempoMapPanelTest$' --output-on-failure
+```
+
+### The panel in the real application (the GUI harness, unchanged by this cluster)
+
+`ui/tempo-map-panel-new-p16-244.png` — 703 x 360, 26205 bytes, sha256
+`9dbc47ec6bbdddee9ae5b936fbc7a45b8da5c5cd30cf8d6362b7edf62e947f7b` (re-run this round; the file is
+byte-identical to round 1's — `sha256sum` of both gives the same hash). The driver
+(`logs/gui-shot-new-p16-244.py`, scratch, not committed) starts the real `build/zene` headless over `--control-socket`, stores one mapped event
+(`transport.tempo_map_add`, 3/4 at 120 BPM from tick 0), opens the panel with `window.tempo_map` — the
+command the Edit > Tempo Map menu item runs, which constructs `gui::TempoMapPanel`
+(`src/gui/ControlCommandsShell.cpp:278-287`) — checks `rows == 1` and
 `transport.tempo_map_get.event_count == 1`, then captures the panel with
-`window.screenshot {"window": "active"}`. The image shows the panel with its Active box on, the
-summary line "1 events (the map holds at most 128); project tempo 140 BPM", the row (bar 1, 1.1.1,
-120 BPM, 3/4) and the Add at playhead / Add... / Ramp to Next / Remove / Import MIDI... / Export
-MIDI... / Clear buttons.
+`window.screenshot {"window": "active"}`. It proves the entry point still opens, fills its table and
+renders in the shipped application; the refusal above is the picture of the changed behaviour.
 
 Limitation, stated rather than papered over: the control socket has no command that presses a Qt
-widget, and no user-facing control passes a negative BPM to `addEvent` (the button passes `0`). The
-refusal itself is therefore driven by the ctest regression in-process; the screenshot proves the
-entry point this file changes still opens, fills its table and renders.
+widget, and no user-facing control passes a negative BPM to `addEvent` (the "Add at playhead" button
+passes `0`), so the refusal is driven in-process by the ctest and captured there.
 
 ## Self-check
 
@@ -176,7 +247,12 @@ Answers to the five items `submit_check.py` asks, in order:
    fix.patch` **EXIT=0**, rebuild **EXIT=0** (`build-04-4b-unfixed.log`), ctest **EXIT=8** with the same
    line (`test-05-4b-unfixed.log`); `git apply fix.patch` **EXIT=0**, rebuild **EXIT=0**
    (`build-05-4b-fixed.log`), ctest **EXIT=0** (`test-06-4b-fixed.log`). `fix.patch` carries only
-   `src/gui/TempoMapPanel.cpp`, so the test file was present in every run.
+   `src/gui/TempoMapPanel.cpp`, so the test file was present in every run. Round 2 repeated 4b from the
+   test as it now stands (capture included): `git diff 34b5e30a24 -- src/gui/TempoMapPanel.cpp >
+   .../r2/logs/fix.patch` **EXIT=0**, `git apply -R` **EXIT=0**, rebuild **EXIT=0**
+   (`build-03-4b-unfixed.log`), ctest **EXIT=8** with the same `FAIL!` line
+   (`test-02-4b-unfixed.log`); `git apply` **EXIT=0**, rebuild **EXIT=0** (`build-04-4b-fixed.log`),
+   ctest **EXIT=0** (`test-03-4b-fixed.log`).
 2. **The test is deterministic.** No wall clock, sleeps, threads or process timing. Inputs are fixed
    integers (tick, bpm) and fixed command replies; the seam is the panel's own return value plus
    `transport.tempo_map_get` and the summary label's text, all synchronous on the test thread.
@@ -203,12 +279,18 @@ Also checked, as the brief requires:
 - **Registration**: no new file — `src/gui/TempoMapPanel.cpp` is already in `tests/fork-sources.txt`
   (`:2467`), `include/TempoMapPanel.h` (`:1484`), and `tests/src/gui/TempoMapPanelTest.cpp` is already
   registered in `tests/CMakeLists.txt:1579` and `tests/all-sources.txt`. Neither list changed.
+- **GUI proof of the changed behaviour**: the artifact is rendered by the regression test itself
+  (`tests/src/gui/TempoMapPanelTest.cpp:256-266`), one statement after the refused `addEvent` and its
+  state assertions, so it can only show the state those assertions just proved; its sha256 and the
+  command are in **GUI proof**. The socket harness run (`gui-shot-1.log`, EXIT=0) separately shows the
+  panel still opens in the real application and lists the map's event.
 
 ## Other findings
 
-- The control socket has no command that presses a widget, so a GUI-only helper such as
-  `addEvent` cannot be exercised end-to-end over the socket; this run's screenshot therefore proves
-  the panel renders, not the refusal. Not fixed here (a widget-press command would be a new command,
-  which a bug fix must not add).
+- The control socket's `window.screenshot` can only target the main window or `QApplication::activeWindow()`
+  (`src/gui/ControlCommandsShell.cpp:413-418`), so a child dialog such as the tempo map panel cannot be
+  named directly from a socket driver; that is why the refusal's picture is taken by the test that
+  drives the call. A "press this widget" command would be a new control command, which a bug fix must
+  not add.
 - `src/gui/TempoMapPanel.cpp` shows a tempo cell as "-" for an event without a tempo (`cell()` at
   `:57`) while the summary counts events only; cosmetic, unrelated to this defect, left alone.

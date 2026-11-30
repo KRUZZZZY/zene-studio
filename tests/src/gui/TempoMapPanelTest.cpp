@@ -38,6 +38,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -66,6 +67,15 @@ QLabel* summaryLabel(QWidget* panel)
 		if (label->text().contains(QStringLiteral("the map holds at most"))) { return label; }
 	}
 	return nullptr;
+}
+
+//! Where a driven run keeps the panel's picture: ZENE_SHOT_DIR names the directory the review's
+//! artifact goes to, and a plain run keeps it in @a fallback, a directory it throws away. The same
+//! checks run either way; only the file's home changes.
+QString refusalShotPath(const QString& fallback)
+{
+	const QString dir = qEnvironmentVariable("ZENE_SHOT_DIR");
+	return (dir.isEmpty() ? fallback : dir) + QStringLiteral("/tempo-map-negative-bpm-refused.png");
 }
 
 //! The panel's own "Ramp to Next" button: the only one whose label names a ramp.
@@ -243,6 +253,17 @@ private slots:
 		QCOMPARE(panel.rowCount(), 1);
 		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 1);
 		QVERIFY2(summary->text().contains(QStringLiteral("below the minimum")), qPrintable(summary->text()));
+		// The picture this cluster's review asks for: the panel AS IT STANDS after that refused call -
+		// the command's message on the summary line, the table still holding its one row. The test that
+		// made the call takes it, so the assertion and the picture cannot drift apart.
+		QTemporaryDir throwaway;
+		QVERIFY(throwaway.isValid());
+		const QString shot = refusalShotPath(throwaway.path());
+		panel.show();
+		QCoreApplication::processEvents();
+		const QPixmap picture = panel.grab();
+		QVERIFY2(!picture.isNull(), "the panel did not render");
+		QVERIFY2(picture.save(shot, "PNG"), qPrintable(shot));
 		// A tempo under the engine's own floor takes the same path (the command refuses it).
 		QVERIFY(!panel.addEvent(2 * 192, 9));
 		QCOMPARE(panel.rowCount(), 1);
