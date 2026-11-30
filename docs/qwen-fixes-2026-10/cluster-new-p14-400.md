@@ -159,19 +159,48 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktr
 
 ## Self-check
 
-- Is the verdict backed by code lines? Yes: pre-fix `include/ArrayVector.h:262-271` and `:273-293` (quoted above); the
-  fix is at `:262-279` and `:281-300`.
-- Does the regression test fail without the fix and pass with it? Yes, proven twice with the recorded exit codes:
-  `test-1-red.log` (EXIT=8, red) / `test-2-green.log` (EXIT=0, green), and the 4b cycle
-  `test-7-proof-red.log` (EXIT=8) / `test-8-proof-green.log` (EXIT=0).
-- Any skip added? None. No `QSKIP`, `QEXPECT_FAIL` or disabled test was introduced; `git diff` on the test file adds only
-  the three slots and the `ThrowingMove` helper.
+Answers to the five ASK items from `submit_check.py` (`submit-1.log`), in order:
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Proven twice.
+   First: `test-1-red.log` EXIT=8 (test added, product untouched) → `test-2-green.log` EXIT=0 (fix applied). Final,
+   against the committed product files: `proof-cycle.log` records `REVERT_EXIT=0`, `BUILD_REVERTED_EXIT=0`,
+   `TEST_REVERTED_EXIT=8` (`test-7-proof-red.log`), then `REAPPLY_EXIT=0`, `BUILD_REAPPLIED_EXIT=0`,
+   `TEST_REAPPLIED_EXIT=0` (`test-8-proof-green.log`). In the red run exactly the three new slots fail with
+   `Actual (ThrowingMove::alive): 4 / 6 / 7` against `Expected: 2 / 4 / 5`; every pre-existing slot still passes.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** The seam is `ThrowingMove::throwOnMove`
+   (`tests/src/core/ArrayVectorTest.cpp:102-125`), a static flag set for exactly the duration of the call under test; the
+   failure is injected at the next move, not timed. The assertion is `ThrowingMove::alive`, a count of constructor minus
+   destructor calls, and every expectation is an exact integer (`2`, `4`, `5`, `0`). No sleep, no clock, no thread, no
+   random, no iteration over a container of unknown order.
+3. **The fix is at the cause and complete; every caller and sibling was checked.** The cause is "rotation runs after the
+   handler"; the rotation of both overloads is now covered by the destruction of `[end(), end() + inserted)` /
+   `[end(), newEnd)` and `m_size` is only advanced after it, `include/ArrayVector.h:262-300`. Siblings:
+   `emplace`/`emplace_back` (`:297-305`, `:323-330`) already advance `m_size` before rotating, so they cannot leak and
+   were left alone; the delegating `insert` overloads (`:259-260`, `:295`) route through the two fixed functions and
+   inherited the fix. Callers: `include/AudioBuffer.h:421` (`m_groups`, only `emplace_back`, `src/core/AudioBuffer.cpp:286`)
+   and `plugins/Sf2Player/Sf2Player.h:192` (`fluidVoices`, only `emplace_back`,
+   `plugins/Sf2Player/Sf2Player.cpp:1073`); no product caller of `insert` exists, so none needed adapting. All includers
+   of the header were rebuilt (`build-8-includers.log`, `build-9-sf2.log`, `build-12-zene-final.log`, all EXIT=0) and
+   their ctests pass (`test-9-final-family.log`, EXIT=0, 10/10).
+4. **No collateral damage; old data still loads and no limit or check hits other callers.** The change touches only the
+   exception path of `insert`; no serialisation, project format, schema, ID, capacity or validation code was edited, so
+   saved projects and their data load exactly as before. No limit or check was added: `checkAdditionalSize`
+   (`include/ArrayVector.h:264`) and the in-loop `inserted == N - m_size` test (`:289`) are unchanged and still throw the
+   same `std::length_error` from the same places, which the existing oversized-insert tests still verify. Undo is
+   untouched (no command, handler or `ControlCommandsSnapshot` entry changed), and the non-throwing path adds no
+   allocation, free, lock, wait or log. Behaviour outside the throw is identical: `insertFillValueTest`,
+   `insertRangeTest`, `insertInitializerListTest`, `insertValueTest` pass unchanged.
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED because the pre-fix code at
+   `include/ArrayVector.h:262-271` and `:273-293` is the code the finding describes (rotation outside the handler) and the
+   red run shows the leak it predicts (`test-7-proof-red.log`). The code lines quoted above are the evidence for REAL.
+
+Additional gates:
+
+- Any skip added? None. No `QSKIP`, `QEXPECT_FAIL` or disabled test was introduced; the diff on the test file adds only
+  the `ThrowingMove` helper and the three slots.
 - Registration: `tests/upstream-modifications.txt` gained one line for `include/ArrayVector.h` and one for
   `tests/src/core/ArrayVectorTest.cpp`, both naming cluster new-p14-400, and the file still ends with a newline.
 - Complexity and file length: `feature_check.py` reports "no new item in your files" for both gates.
-- Audio thread: see Collateral-damage checks; nothing new runs per period.
-- Determinism: no sleep, no wall-clock, no thread, no random: the failure is a flag on a test type and the assertion is a
-  live-object count.
 
 ## Other findings
 
