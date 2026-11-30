@@ -34,6 +34,8 @@
 #include <QString>
 #include <QVector>
 
+#include <limits>
+
 #include "ChordTrack.h"
 #include "ChordVocabulary.h"
 #include "Engine.h"
@@ -467,6 +469,28 @@ private slots:
 		QCOMPARE(ChordVocabulary::keyOf(0, 4), 60);
 		QCOMPARE(ChordVocabulary::keyOf(7, 4), 67);
 		QCOMPARE(ChordVocabulary::keyOf(0, 5), 72);
+	}
+
+	// The octave is a plain int in keyOf()'s signature and the header promises
+	// that a key outside MIDI range clamps to 0..127, so an octave at the int's
+	// own ends must clamp too rather than wrap: 12 * (INT_MAX + 1) is not
+	// representable in int, and int arithmetic returned 0 for INT_MAX.
+	void keyOfClampsAnExtremeOctave()
+	{
+		const int highest = std::numeric_limits<int>::max();
+		const int lowest = std::numeric_limits<int>::min();
+		QCOMPARE(ChordVocabulary::keyOf(0, highest), 127);
+		QCOMPARE(ChordVocabulary::keyOf(11, highest), 127);
+		QCOMPARE(ChordVocabulary::keyOf(0, lowest), 0);
+		QCOMPARE(ChordVocabulary::keyOf(11, lowest), 0);
+		// The clamp at the documented end of the vocabulary's range, unchanged:
+		// octave 9 cannot hold every pitch class (12 * 10 + 11 is 131), and C-1
+		// is key 0.
+		QCOMPARE(ChordVocabulary::keyOf(11, ChordVocabulary::MaxOctave), 127);
+		QCOMPARE(ChordVocabulary::keyOf(0, ChordVocabulary::MinOctave), 0);
+		// A pitch class outside 0..11 still folds into its class: INT_MAX % 12
+		// is 7, so the C octave 4 plus seven semitones is G4.
+		QCOMPARE(ChordVocabulary::keyOf(highest, 4), 67);
 	}
 };
 
