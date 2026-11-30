@@ -21,10 +21,11 @@ REAL — as a defect in the TEST, not in the product. Measured both halves this 
    With `SessionCellPlayHandle::play()` made to render silence (the exact failure mode the
    finding describes; a temporary probe patch, logged as `logs/fix.patch`), the pre-existing
    case `launchedClipChangesTheRender()` still PASSED (`AB_EVIDENCE launched-trigger
-   sha256=6b07c10591fdc9adedc0155b2e6854a5fde939e29f924971b0256f37d4e9b328`, byte-identical to
-   the empty-cell render), while the new case failed with `first_frame=-1`. That is the
-   finding's claim reproduced in one binary:
-   `logs/test-red-direct.log`. The state is not hypothetical either: the sibling test
+   sha256=6b07c10591fdc9adedc0155b2e6854a5fde939e29f924971b0256f37d4e9b328`), and the new case's
+   launched render — a cell that DOES hold audio — produced the very same bytes
+   (`launched-cell-audio sha256=6b07c105…b328`) and failed with `first_frame=-1`: the render of
+   a cell with audio was indistinguishable from the render of a cell with nothing to play.
+   That is the finding's claim reproduced in one binary, `logs/test-red-direct.log`. The state is not hypothetical either: the sibling test
    `SessionPlaybackRenderTest::aColumnTakenOverByAnEmptyCellStaysSilent()`
    (`tests/src/core/SessionPlaybackRenderTest.cpp:243`) proves that a take-over with nothing to
    play is silent — which is exactly what "before != after" can be measuring.
