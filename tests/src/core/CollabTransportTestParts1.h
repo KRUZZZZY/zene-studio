@@ -26,9 +26,12 @@
 // Complete fixture method definitions; included once after the fixture declaration.
 
 void CollabTransportTest::init() {
+	m_got = Received();
+	// The lifecycle cases drive the client's receive path by hand: no invite, socket or TLS stack is involved, so
+	// they run on a host that cannot do TLS-PSK as well.
+	if (QString::fromLatin1(QTest::currentTestFunction()).startsWith(QStringLiteral("lifecycle"))) { return; }
 	const QString reason = tlsPskUnavailableReason();
 	if (!reason.isEmpty()) { QSKIP(qPrintable(reason)); }
-	m_got = Received();
 	m_host = std::make_unique<CollabHost>();
 	m_editorKey = randomInviteKey();
 	m_host->setKey(CollabRole::Editor, m_editorKey);
