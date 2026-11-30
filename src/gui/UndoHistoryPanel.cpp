@@ -39,6 +39,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include "CommandMetadata.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "Engine.h"
@@ -68,10 +69,27 @@ QString depthText(const QJsonObject& depth)
 		.arg(depth.value(QStringLiteral("evicted")).toInt());
 }
 
+//! A transaction's command as a person reads it: the name the palette, the forms and the keyboard
+//! shortcuts page give it ("script.set_memory_budget" -> "Set Memory Budget"), never the raw id.
+QString commandText(const QString& id)
+{
+	const QString name = commandName(id);
+	return name.isEmpty() ? id : name;
+}
+
+//! A row's tooltip: the command id it was recorded under - the row's text is the name now, and the id is
+//! what a person scripts - then how the step is undone, or why it cannot be.
+QString transactionTip(const QJsonObject& tx)
+{
+	const QString id = tx.value(QStringLiteral("command")).toString();
+	const QString mechanism = tx.value(QStringLiteral("mechanism")).toString();
+	return mechanism.isEmpty() ? id : id + QLatin1Char('\n') + mechanism;
+}
+
 QString transactionText(const QJsonObject& tx)
 {
 	const int commands = tx.value(QStringLiteral("commands")).toInt(1);
-	QString text = tx.value(QStringLiteral("command")).toString();
+	QString text = commandText(tx.value(QStringLiteral("command")).toString());
 	if (commands > 1) { text += UndoHistoryPanel::tr("  (x%1, one step)").arg(commands); }
 	if (!tx.value(QStringLiteral("reversible")).toBool(true)) { text += UndoHistoryPanel::tr("  - cannot be undone"); }
 	return text;
@@ -313,7 +331,7 @@ void UndoHistoryPanel::refresh()
 	{
 		const QJsonObject tx = transactions.at(i).toObject();
 		auto* item = new QListWidgetItem(transactionText(tx), m_list);
-		item->setToolTip(tx.value(QStringLiteral("mechanism")).toString());
+		item->setToolTip(transactionTip(tx));
 		// WHICH journal step this row names, so a jump to it counts journal steps, not rows.
 		item->setData(Qt::UserRole, static_cast<qlonglong>(tx.value(QStringLiteral("step")).toDouble()));
 	}
