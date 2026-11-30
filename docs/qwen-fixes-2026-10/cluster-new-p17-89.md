@@ -123,12 +123,13 @@ RESULT: PASS
 
 ## Note on the shape of the change
 
-The branch has two commits on purpose. The first moves the paragraph out of `main()`
-(identical markup, identical sentences, still unescaped) and adds the regression test;
-on that commit the test fails exactly as quoted above. The second is the fix — the
-escaped label — and it turns that test green. Keeping the extraction committed is what
-makes step 4b a real assertion failure (`test-5-reverted-red.log`, EXIT=8) rather than a
-compile error: the reverted patch removes the escape, not the function.
+The code change is two commits on purpose. The first moves the paragraph out of
+`main()` (identical markup, identical sentences, still unescaped) and adds the
+regression test; on that commit the test fails exactly as quoted above. The second is
+the fix — the escaped label — and it turns that test green. Keeping the extraction
+committed is what makes step 4b a real assertion failure (`test-5-reverted-red.log`,
+EXIT=8) rather than a compile error: the reverted patch removes the escape, not the
+function. The commits after those two only touch this report.
 
 ## Self-check
 
