@@ -104,6 +104,8 @@ assertions. The seam it asserts on is `MidiLearn::hasPendingBinding()`.
 | Detail counts | `cd build/tests && ./MidiLearnTest` | `test-10-detail-midilearntest.log` | 0 (19 passed, 0 skipped) |
 | Detail counts | `cd build/tests && ./MidiLearnThreadTest` | `test-11-detail-midilearnthreadtest.log` | 0 (9 passed, 0 skipped) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1-feature-check.log` | 0 (`RESULT: PASS`, 8/8 gates) |
+| Commit | `git commit -m "fix(midi-learn): bind only channels a MIDI message can carry (cluster new-p16-127)"` | `commit-1.log` | 0 (`878a42abc`) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-127` | `submit-2.log` | 0 (`RESULT: PASS`, 5/5 checks PASS) |
 
 The reverted run failed with exactly the two reported messages plus
 `MidiLearnThreadTest::outOfRangeChannelIsNotQueuedForTheGuiThread() '!MidiLearn::instance()->hasPendingBinding()'
