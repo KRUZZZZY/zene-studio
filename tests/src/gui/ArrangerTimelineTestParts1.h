@@ -255,6 +255,27 @@ void ArrangerTimelineTest::theRulerHasALaneEachUnderTheBarRuler() {
 	QVERIFY(run(QStringLiteral("arrangement.ruler_lanes"), {{QStringLiteral("tempo"), true}}).ok);
 	QCOMPARE(lanes->height(), sections.height() + markers.height() + tempo.height());
 }
+void ArrangerTimelineTest::aTempoChangeRepaintsTheTempoLane() {
+	auto* lanes = m_editor->findChild<ArrangerRulerLanes*>();
+	QVERIFY2(lanes != nullptr, "no ruler lanes on the song editor");
+	QVERIFY2(!lanes->laneRect(ArrangerRulerLanes::Lane::Tempo).isEmpty(), "the tempo lane is hidden");
+	PaintCounter painted;
+	lanes->installEventFilter(&painted);
+	deliverQueuedRepaints(lanes);  // what is already queued is not this tempo change's
+	lanes->repaint();
+	painted.reset();
+
+	QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 120}}).ok);
+	deliverQueuedRepaints(lanes);
+	painted.reset();
+	QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 144}}).ok);
+	QCOMPARE(Engine::getSong()->getTempo(), 144);
+	// Nothing else runs here: no timer, no other event-loop turn, no repaint of the arranger.
+	deliverQueuedRepaints(lanes);
+	QVERIFY2(painted.count() > 0, qPrintable(QStringLiteral(
+		"the tempo lane was not repainted when the song tempo changed to 144: nothing queued a repaint for it")));
+}
+
 void ArrangerTimelineTest::theBarRulerHasAUsableHeightAndSeeksWhereItIsDragged() {
 	constexpr int MinBarRulerHeight = 24;  // a bar number, the loop brace and the punch band fit in it
 	TimeLineWidget* ruler = m_editor->timeLine();
