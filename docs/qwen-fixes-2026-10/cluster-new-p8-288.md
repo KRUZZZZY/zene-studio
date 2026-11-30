@@ -144,6 +144,11 @@ list; `tests/CMakeLists.txt` carries a reason in `tests/upstream-modifications.t
 
 ## Self-check
 
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-288` —
+`logs/submit-check-1.log`, **EXIT=0**, `RESULT: PASS - submit`: commits on the branch, working tree
+clean, the report, the test file, its registration in `tests/CMakeLists.txt`, and the gates all
+PASS. The five ASK items are answered below, in their order.
+
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
   Reverted: `APPLY_R_EXIT=0`, rebuild, `ctest -R BrowserIndexLoadTest` → **EXIT=8**, the four
   `FAIL!` lines quoted above (`logs/test-2.log`). Restored: `APPLY_EXIT=0`, rebuild → **EXIT=0**,
@@ -174,7 +179,10 @@ list; `tests/CMakeLists.txt` carries a reason in `tests/upstream-modifications.t
 - **Verdict evidence (REAL).** The pre-fix source is quoted above
   (`src/core/BrowserIndex.cpp:353-359` at base `34b5e30a2`), and the unfixed product reproduces the
   finding: `test-1.log` and `test-2.log` show a truncated store read as an empty index with
-  `status().error == ""`.
+  `status().error == ""`. (The fifth ASK — "if your verdict is ALREADY-FIXED or FALSE-POSITIVE, the
+  code or contract that shows it" — is not applicable: the verdict is FIXED, and the defect is a
+  `QJsonParseError` that no one passed to `fromJson()`, fixed in this commit, not pre-existing code
+  that already handled it.)
 - **Audio thread.** Nothing was added to `process`/`play`/render code: the diff is one helper and
   the load path of a cache file, called under `BrowserIndex::m_mutex` from the control surface, the
   UI's status poll, and the scan worker. No new lock, wait, log or I/O in any render path; the added
