@@ -561,6 +561,52 @@ private slots:
 #endif
 	}
 
+	/*! An EMPTY file at the temporary path is not an export. The path was taken, so the exporter
+	 *  created nothing; with the old existence-only check the handler read "the path exists" as
+	 *  "this call wrote it", installed the zero-byte file over the previous export and reported
+	 *  success. The command must be refused, the file left exactly as it was, and the
+	 *  previous export kept byte for byte. The case is portable: the file is put at the temporary
+	 *  path through the product's own seam, exactly where the export claims it. */
+	void anEmptyFileAtTheTemporaryPathIsNotAnExport()
+	{
+		// The export works at all in this process (the filter loads), so the refusal below
+		// is the occupied temporary path and nothing else.
+		const ControlResult works = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), m_dir.filePath(QStringLiteral("works.mid"))}});
+		QVERIFY2(works.ok, qPrintable(works.errorMessage));
+
+		const QString path = m_dir.filePath(QStringLiteral("empty-collision.mid"));
+		const QByteArray previous("PREVIOUS-EXPORT-BYTES");
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			QVERIFY(file.write(previous) == previous.size());
+		}
+
+		QString candidate;
+		bool wroteEmptyFile = false;
+		control::setControlExportMidiTempPathHook([&](const QString& tempPath) {
+			candidate = tempPath;
+			QFile file(tempPath);
+			// Opened, nothing written: the file at the temporary path is empty.
+			wroteEmptyFile = file.open(QIODevice::WriteOnly);
+		});
+		const ControlResult result = run(QStringLiteral("project.export_midi"),
+			{{QStringLiteral("path"), path}});
+		control::setControlExportMidiTempPathHook(nullptr);
+
+		QVERIFY(!candidate.isEmpty());
+		QVERIFY(wroteEmptyFile);
+		QVERIFY2(!result.ok, "the export reported success for an empty file at its temporary path");
+		// The file that was already there is untouched: not written to, not removed.
+		QVERIFY2(QFileInfo::exists(candidate), "the file at the temporary path was removed");
+		QCOMPARE(QFileInfo(candidate).size(), qint64(0));
+		// The previous export is still there, byte for byte.
+		QFile kept(path);
+		QVERIFY(kept.open(QIODevice::ReadOnly));
+		QCOMPARE(kept.readAll(), previous);
+	}
+
 	//! Zero pattern steps: writePatternClip() divides by `steps * 12`. The loader keeps a clip's step count at
 	//! one bar or more (MidiClip::loadSettings), so the export never divides by zero. This runs the pattern path
 	//! with a note in a pattern-store clip restored from a project element that says steps="0".

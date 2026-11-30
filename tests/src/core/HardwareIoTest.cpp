@@ -192,6 +192,11 @@ private slots:
 
 	void theInterfaceIsNamedPerDeviceAndUndone();
 
+	/*! Cluster new-p15-262: a 'buses' value that is not an array is refused as InvalidArgs before the
+	 *  handler runs, so audioio::parseSide never reads it as an empty list; the stored buses and the
+	 *  undo depth stay as they were. */
+	void aWronglyTypedBusesFieldIsRefusedAndKeepsTheBuses();
+
 	/*! A store that is set but is not a JSON object holds the setups of every device, and it is kept as it is:
 	 *  a write or an undo refuses rather than read it as empty and store that empty object with its one new
 	 *  entry, which would drop every other device's setup. */

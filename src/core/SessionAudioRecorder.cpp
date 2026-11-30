@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "MidiClock.h"
@@ -38,10 +39,18 @@ namespace
 {
 
 //! Frames in @a ticks at @a framesPerTick, rounded; never negative.
+/*! A tick rate the take cannot use - not finite, not positive - or a product past the range a frame target
+ *  can name leaves the length unknown (0, the recorder's "not known yet", which the stop can still fill in),
+ *  never a wrapped-around huge count: llround() is undefined outside its range, and an unusable project
+ *  tempo reached it as NaN/infinity and named a 2^63-frame target no commit of frames could reach (BUG 7,
+ *  cluster new-p10-369). A product the range does hold still names its length, however large. */
 std::uint64_t framesOfTicks(tick_t ticks, float framesPerTick) noexcept
 {
-	if (ticks <= 0 || framesPerTick <= 0.0f) { return 0; }
-	return static_cast<std::uint64_t>(std::llround(static_cast<double>(ticks) * static_cast<double>(framesPerTick)));
+	constexpr double MaxTarget = static_cast<double>(std::numeric_limits<std::int64_t>::max());
+	if (ticks <= 0 || !std::isfinite(framesPerTick) || framesPerTick <= 0.0f) { return 0; }
+	const double frames = static_cast<double>(ticks) * static_cast<double>(framesPerTick);
+	if (!(frames < MaxTarget)) { return 0; }
+	return static_cast<std::uint64_t>(std::llround(frames));
 }
 
 } // namespace

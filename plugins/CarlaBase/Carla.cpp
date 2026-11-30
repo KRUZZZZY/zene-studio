@@ -25,6 +25,7 @@
 #include "Carla.h"
 
 #include "AudioEngine.h"
+#include "CarlaKnobCleanup.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "InstrumentPlayHandle.h"
@@ -1091,24 +1092,11 @@ void CarlaParamsView::addKnob(uint32_t index)
 void CarlaParamsView::clearKnobs()
 {
 	// Remove knobs from layout.
-	for (uint16_t i = 0; i < m_knobs.size(); ++i)
-	{
-		m_knobs[i]->close();
-	}
+	closeAllKnobs(m_knobs);
 
 	// Remove spacers
-	for (int16_t i=m_inputScrollAreaLayout->count() - 1; i > 0; i--)
-	{
-		auto item = m_inputScrollAreaLayout->takeAt(i);
-		if (item->widget()) {continue;}
-		delete item;
-	}
-	for (int16_t i=m_outputScrollAreaLayout->count() - 1; i > 0; i--)
-	{
-		auto item = m_outputScrollAreaLayout->takeAt(i);
-		if (item->widget()) {continue;}
-		delete item;
-	}
+	removeLayoutSpacers(*m_inputScrollAreaLayout);
+	removeLayoutSpacers(*m_outputScrollAreaLayout);
 
 	// Reset position data.
 	m_curColumn = 0;

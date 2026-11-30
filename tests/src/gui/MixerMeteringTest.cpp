@@ -32,6 +32,8 @@
 
 #include <QtTest>
 
+#include <array>
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -71,6 +73,7 @@
 #include "PeakIndicator.h"
 #include "PhaseScopeTap.h"
 #include "PhaseScopeView.h"
+#include "SampleFrame.h"
 #include "ShellSelection.h"
 #include "Song.h"
 #include "SongEditor.h"
@@ -525,6 +528,33 @@ private slots:
 		QCOMPARE(meter.held(0), meter.level(0));  // no hold: the line is the level
 		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("meter_falloff"), QStringLiteral("fast")},
 			{QStringLiteral("peak_hold"), QStringLiteral("1.5s")}}).ok);
+	}
+
+	//! cluster new-p16-82: an infinite capture sample is not a meter level. The reading the poll gets is finite,
+	//!  so the input meter falls back to silence; before, every silent tick computed infinity / fall-off, which
+	//!  is still infinity, and the bar sat at full scale with an infinite dB reading for good.
+	void anInfiniteInputFallsBackToSilence()
+	{
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("meter_falloff"), QStringLiteral("fast")},
+			{QStringLiteral("peak_hold"), QStringLiteral("1.5s")}}).ok);
+		const auto infinity = std::numeric_limits<float>::infinity();
+		std::array<SampleFrame, 256> frames{};
+		for (auto& frame : frames) { frame = SampleFrame(infinity, -infinity); }
+		inputmeter::measure(frames.data(), static_cast<f_cnt_t>(frames.size()));
+		float left = -1.f;
+		float right = -1.f;
+		inputmeter::live(&left, &right);  // exactly what InputLevelMeter::poll() hands its tick
+		QVERIFY(std::isfinite(left));
+		QVERIFY(std::isfinite(right));
+		InputLevelMeter meter(nullptr);
+		meter.tick(left, right);
+		QVERIFY2(std::isfinite(meter.level(0)), qPrintable(QString::number(meter.level(0))));
+		QVERIFY2(std::isfinite(meter.level(1)), qPrintable(QString::number(meter.level(1))));
+		QVERIFY(meter.level(0) < 1.f);  // full scale is where the bug left it, for good
+		QVERIFY(meter.level(1) < 1.f);
+		meter.tick(0.f, 0.f);  // the input is silent again
+		QVERIFY(meter.level(0) < 1.f);  // and the bar falls back instead of staying at full scale
+		QVERIFY(meter.level(1) < 1.f);
 	}
 
 	//! MX-134: Large Meters shows the input beside the master.

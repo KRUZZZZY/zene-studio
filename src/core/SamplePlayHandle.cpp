@@ -265,9 +265,15 @@ void SamplePlayHandle::snapshotClipEdits(const SampleClip* clip, const SampleWin
 {
 	m_edits = withValidOffsetFades(clip->clipEdits(), clip->length().getTicks());
 	// The comp gate (R3.1) measures against the same span, so the span is taken
-	// for a comped clip too; a clip with neither stays on the early return.
+	// for a comped clip too; a clip with neither stays on the early return. An
+	// auditioned lane IS a comp - the schedule's own predicate
+	// (src/tracks/SampleTrack.cpp:275), and snapshotComp below - so a pass that
+	// starts mid-clip takes the offset even when no segment names the clip's
+	// lane and the clip itself is neutral: the gate's run then begins at the
+	// clip's own edge, not at wherever playback started.
 	const Track* owner = clip->getTrack();
-	const bool comped = owner != nullptr && !owner->takeLanes().segments().empty();
+	const bool comped = owner != nullptr
+		&& (!owner->takeLanes().segments().empty() || owner->takeLanes().auditionLane() >= 0);
 	// ED-177: the automatic fade (a relaxed atomic, set from the UI) applies to unedited clips too.
 	const int autoFadeMs = arrangement::autoFadeMs();
 	if (!comped && !editsOrAutoFade(autoFadeMs)) { return; }
@@ -580,6 +586,7 @@ void SamplePlayHandle::armPooledVoice(std::shared_ptr<const SampleBuffer> buffer
 void SamplePlayHandle::resetPooledVoice() noexcept
 {
 	m_state.reset();
+	m_spanWarpRatio = 0.0f;
 	m_sample->setBuffer(SampleBuffer::emptyBuffer());
 	m_sample->setAmplification(1.0f);
 	m_sample->setFrequency(DefaultBaseFreq);
@@ -680,11 +687,12 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 				m_volumeModel->value() / DefaultVolume } };*/
 		// SamplePlayHandle always plays the sample at its original pitch;
 		// it is used only for previews, SampleTracks and the metronome.
-		// #597: the fifth argument is the warp's rate for this period - the
+		// #597: the fifth argument of Sample::play is the warp's rate - the
 		// local source-frames-per-output-frame, as a multiple of natural
-		// playback. It is exactly 1.0 for every clip without markers and
-		// without a declared source tempo, which is the value this call
-		// already passed.
+		// playback, one call per warp segment the period crosses
+		// (renderResampled, cluster new-p8-212). It is exactly 1.0 for every
+		// clip without markers and without a declared source tempo, which is
+		// the value this call already passed.
 		//
 		// Row 30: a clip whose stretch mode is PreservePitch does NOT come
 		// through here - its rate change is rendered by the stretcher, which
@@ -699,14 +707,7 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 		}
 		else
 		{
-			const double ratio = warpRatio() / speedHere();
-			// 0.5.0 ED-029: Loop::On only for a looped clip (snapshotAudioLoop); Off, as always, for every other.
-			if (!m_sample->play(workingBuffer, &m_state, frames, m_loopMode, ratio))
-			{
-				zeroSampleFrames(workingBuffer, frames);
-			}
-			// 0.5.0 E2: the slipped spans' frames, from their slipped reads, before the comp gate runs.
-			if (m_compSlip != nullptr) { m_compSlip->render(*m_sample, workingBuffer, frames, m_envelopeStart + m_frame, ratio); }
+			renderResampled(workingBuffer, frames, 0);
 		}
 
 		/*! The clip's fade-and-gain envelope (the fade/crossfade/clip-gain wave).
@@ -750,16 +751,87 @@ void SamplePlayHandle::play( std::span<SampleFrame> buffer )
 
 
 
-float SamplePlayHandle::warpRatio() const
+/*! cluster new-p8-212: the resample render, one `Sample::play` per warp segment.
+ *
+ *  `Sample::play` takes one ratio per call, and this used to be one call per
+ *  period with the rate of the frame the period started on - so a marker
+ *  crossed inside the period was rendered at the previous segment's speed
+ *  until the next period, and the source fell behind the timeline the handle's
+ *  length was computed from. Each span now ends where the converter reaches
+ *  the next marker; the span after it takes the new segment's ratio as a STEP
+ *  (`stepRatioOnNextPlay`), because libsamplerate would otherwise glide to it
+ *  over the whole span. The clip's own speed curve stays one value per period,
+ *  as before. A clip with fewer than two markers is one span: the call, its
+ *  ratio and its output are what they always were.
+ */
+void SamplePlayHandle::renderResampled(SampleFrame* dst, f_cnt_t frames, f_cnt_t periodOffset)
+{
+	const float speed = speedHere();
+	for (f_cnt_t done = 0; done < frames;)
+	{
+		const double position = resampledPosition();
+		const float warp = warpRatioAt(position);
+		const double ratio = warp / speed;
+		const f_cnt_t count = framesBeforeNextMarker(position, sourceSpeedFor(ratio), frames - done);
+		if (m_spanWarpRatio > 0.0f && warp != m_spanWarpRatio) { m_state.stepRatioOnNextPlay(); }
+		m_spanWarpRatio = warp;
+		// 0.5.0 ED-029: Loop::On only for a looped clip (snapshotAudioLoop); Off, as always, for every other.
+		if (!m_sample->play(dst + done, &m_state, count, m_loopMode, ratio)) { zeroSampleFrames(dst + done, count); }
+		// 0.5.0 E2: the slipped spans' frames, from their slipped reads, before the comp gate runs.
+		if (m_compSlip != nullptr)
+		{
+			m_compSlip->render(*m_sample, dst + done, count, m_envelopeStart + m_frame + periodOffset + done, ratio);
+		}
+		done += count;
+	}
+}
+
+
+f_cnt_t SamplePlayHandle::framesBeforeNextMarker(double position, double speed, f_cnt_t frames) const
+{
+	// Fewer than two markers is one rate everywhere (WarpMarkers::framesPerTickAt).
+	if (m_naturalFramesPerTick <= 0.0f || m_warp.size() < 2 || !(speed > 0.0)) { return frames; }
+	for (const WarpMarker& marker : m_warp.all())
+	{
+		const double ahead = static_cast<double>(marker.sourceFrame) - position;
+		if (ahead <= 0.0) { continue; }
+		const double outputFrames = std::ceil(ahead / speed);
+		if (outputFrames >= static_cast<double>(frames)) { return frames; }
+		return std::max<f_cnt_t>(1, static_cast<f_cnt_t>(outputFrames));
+	}
+	return frames;
+}
+
+
+double SamplePlayHandle::sourceSpeedFor(double ratio) const
+{
+	const double sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
+		/ static_cast<double>(m_sample->sampleRate());
+	const double freqRatio = static_cast<double>(m_sample->frequency()) / DefaultBaseFreq;
+	return ratio > 0.0 ? 1.0 / (ratio * sampleRateRatio * freqRatio) : 1.0;
+}
+
+
+double SamplePlayHandle::resampledPosition() const
+{
+	const int staged = m_state.stagedFrames();
+	return static_cast<double>(std::max(0, m_state.backwards()
+		? m_state.frameIndex() + staged : m_state.frameIndex() - staged));
+}
+
+
+
+
+float SamplePlayHandle::warpRatioAt(double position) const
 {
 	// No usable natural rate: the pre-#597 value of this argument, unchanged.
 	if (m_naturalFramesPerTick <= 0.0f) { return 1.0f; }
 
-	// The rate that governs from the source frame this period starts on. The
-	// render has to pick one rate per period because `Sample::play` takes one
-	// ratio per call; segments are half-open to the right, so a rate change
-	// takes effect at the marker, and within a segment it is exact.
-	const auto frame = std::clamp(static_cast<f_cnt_t>(std::max(0, m_state.frameIndex())),
+	// The rate that governs from `position`. Segments are half-open to the
+	// right, so a rate change takes effect at the marker; the renders split
+	// their periods there (framesBeforeNextMarker), so within a segment the
+	// rate is exact.
+	const auto frame = std::clamp(static_cast<f_cnt_t>(std::max(0.0, std::floor(position))),
 		m_window.sourceIn, m_window.sourceOut);
 	const auto rate = m_warp.framesPerTickAt(frame, m_baseFramesPerTick);
 	if (rate <= 0.0f) { return 1.0f; }
@@ -822,29 +894,7 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 	}
 	const SampleFrame* window = source + static_cast<std::ptrdiff_t>(m_window.sourceIn);
 
-	/*! source frames consumed per output frame.
-	 *
-	 *  `warpRatio()` is `natural / rate` (the converter ratio, output frames
-	 *  per input frame), and the clip's own speed curve (ED-152 / ED-179)
-	 *  divides into it exactly as `play()` divides it into the resample path's
-	 *  ratio (`warpRatio() / speedHere()`), so its reciprocal is the speed the
-	 *  mapping AND the clip's speed edits ask for in source frames per output
-	 *  frame. The sample's own rate ratio and its tuning divide into it exactly
-	 *  as they multiply into the resampler's ratio - the two modes therefore
-	 *  consume the source identically and the difference between them is only
-	 *  the waveform. */
-	const double sampleRateRatio = static_cast<double>(Engine::audioEngine()->outputSampleRate())
-		/ static_cast<double>(m_sample->sampleRate());
-	const double freqRatio = static_cast<double>(m_sample->frequency()) / DefaultBaseFreq;
-	const double converterRatio = static_cast<double>(warpRatio()) / static_cast<double>(speedHere());
-	const double speed = converterRatio > 0.0
-		? 1.0 / (converterRatio * sampleRateRatio * freqRatio)
-		: 1.0;
-
-	// Owner decision 12: the same speed, the same window, a different stretcher.
-	const f_cnt_t written = m_rubberBand != nullptr
-		? m_rubberBand->render(window, windowFrames, dst, frames, speed)
-		: m_stretcher.process(window, windowFrames, dst, frames, speed);
+	const f_cnt_t written = renderStretchedSpans(window, windowFrames, dst, frames);
 	// The clip's own gain, as Sample::render applies it on the resample path. The
 	// stretcher input stays raw, so this one multiply serves WSOLA and Rubber Band
 	// alike; only the rendered frames are scaled, the zero-filled tail is untouched.
@@ -861,6 +911,39 @@ void SamplePlayHandle::renderPreservingPitch(SampleFrame* dst, f_cnt_t frames)
 		? m_rubberBand->sourcePosition() : m_stretcher.sourcePosition();
 	m_state.setFrameIndex(static_cast<int>(m_window.sourceIn
 		+ static_cast<f_cnt_t>(std::llround(sourcePosition))));
+}
+
+
+/*! The stretcher's spans for one render, split at every warp marker crossed
+ *  (cluster new-p8-212) exactly as the resample path splits its own; the
+ *  stretcher's cursor is exact, so the span ends on the marker.
+ *
+ *  Source frames consumed per output frame: `warpRatioAt()` is `natural / rate`
+ *  (the converter ratio, output frames per input frame), and the clip's own
+ *  speed curve (ED-152 / ED-179) divides into it exactly as the resample path
+ *  divides it into its ratio, so `sourceSpeedFor` of that quotient - its
+ *  reciprocal with the sample's own rate ratio and tuning - is the speed the
+ *  mapping AND the clip's speed edits ask for. The two modes therefore consume
+ *  the source identically and differ only in the waveform.
+ */
+f_cnt_t SamplePlayHandle::renderStretchedSpans(const SampleFrame* window, f_cnt_t windowFrames,
+	SampleFrame* dst, f_cnt_t frames)
+{
+	const double speedCurve = static_cast<double>(speedHere());
+	for (f_cnt_t done = 0; done < frames;)
+	{
+		const double cursor = m_rubberBand != nullptr ? m_rubberBand->sourcePosition() : m_stretcher.sourcePosition();
+		const double position = static_cast<double>(m_window.sourceIn) + cursor;
+		const double speed = sourceSpeedFor(static_cast<double>(warpRatioAt(position)) / speedCurve);
+		const f_cnt_t count = framesBeforeNextMarker(position, speed, frames - done);
+		// Owner decision 12: the same speed, the same window, a different stretcher.
+		const f_cnt_t written = m_rubberBand != nullptr
+			? m_rubberBand->render(window, windowFrames, dst + done, count, speed)
+			: m_stretcher.process(window, windowFrames, dst + done, count, speed);
+		if (written < count) { return done + written; }
+		done += count;
+	}
+	return frames;
 }
 
 
@@ -893,8 +976,8 @@ void SamplePlayHandle::advanceSourceSilently(f_cnt_t frames)
 		}
 		return;
 	}
-	// One ratio for the period, exactly as the audible branch takes one per `Sample::play` call.
-	const double ratio = warpRatio() / speedHere();
+	// The audible branch's renders, split at the same warp markers (cluster new-p8-212): the
+	// frames are discarded, so they only have to leave the state where the read after them starts.
 	for (f_cnt_t done = 0; done < frames;)
 	{
 		const f_cnt_t count = std::min<f_cnt_t>(frames - done, DEFAULT_BUFFER_SIZE);
@@ -905,18 +988,8 @@ void SamplePlayHandle::advanceSourceSilently(f_cnt_t frames)
 		}
 		else
 		{
-			// The return value only decides whether the block ended early; the frames are
-			// discarded either way, so it just has to leave the state where the read after
-			// it starts.
-			if (!m_sample->play(chunk, &m_state, count, m_loopMode, ratio))
-			{
-				zeroSampleFrames(chunk, count);
-			}
-			// 0.5.0 E2: the slipped spans' readers keep step with the handle's own read.
-			if (m_compSlip != nullptr)
-			{
-				m_compSlip->render(*m_sample, chunk, count, m_envelopeStart + m_frame + done, ratio);
-			}
+			// 0.5.0 E2: renderResampled keeps the slipped spans' readers in step with the handle's own read.
+			renderResampled(chunk, count, done);
 		}
 		done += count;
 	}

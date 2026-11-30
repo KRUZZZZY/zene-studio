@@ -701,6 +701,15 @@ void Song::processNextBuffer()
 
 bool Song::enforceLoop(const TimePos& begin, const TimePos& end, bool wrapping)
 {
+	// cluster new-p16-235: an empty (or, by way of a caller this does not control, reversed) range is
+	// not a loop. There is nothing to wrap to, and moving the play head to `begin` there would put it
+	// back on its own start on every tick: the position never leaves `begin`, and every period renders
+	// from it again. The timeline normalises a reversed pair in its setters (Timeline::setLoopPoints),
+	// so the empty pair a project file can still carry (lp0pos == lp1pos with the loop enabled) is the
+	// reachable case; a pattern of zero length is the same shape through this function's other caller.
+	// Two comparisons, on the render thread, with nothing to allocate or lock.
+	if (begin >= end) { return false; }
+
 	const bool playedToEnd = getPlayPos() >= end;
 	if (!playedToEnd && getPlayPos() >= begin) { return false; }
 	// 0.5.0 W2: counted BEFORE setTicks announces the jump, so a listener of that jump already sees the
