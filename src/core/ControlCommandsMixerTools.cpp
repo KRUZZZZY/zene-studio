@@ -173,7 +173,11 @@ ControlResult createReturn(const QJsonObject& args)
 	// The master cannot send (the mixer's rule): a return fed from it would play back into it.
 	if (from->index() == 0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("the master cannot feed a return")); }
 	const int fromId = from->id();
+	// 'name' defaults only when it is LEFT OUT: an explicit empty or blank one was
+	// stored as the channel's name, making a return that no strip, mixer.find or
+	// project file can tell apart from any other nameless bus (BUG 14).
 	const QString name = args.value(QStringLiteral("name")).toString(QStringLiteral("Return"));
+	if (name.trimmed().isEmpty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'name' must not be empty")); }
 	const double wanted = args.value(QStringLiteral("amount")).toDouble(1.0);
 	if (wanted < 0.0 || wanted > 1.0) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'amount' is 0..1")); }
 	const auto amount = static_cast<float>(wanted);

@@ -48,6 +48,7 @@
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerSendPan.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "VcaGroup.h"
@@ -504,6 +505,32 @@ private slots:
 		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
 		QVERIFY2(run(QStringLiteral("mixer.route_remove"), sidechainRemove).ok, "sidechain route_remove failed");
 		QVERIFY2(song->isModified(), "mixer.route_remove removed a sidechain without marking the song modified");
+	}
+
+	//! BUG 14: 'name' defaulted only when the argument was ABSENT - QJsonValue::toString(defaultValue) answers the
+	//! default for a value that is not a string, never for an empty one - so an explicit "" was stored as the
+	//! return's name: a bus no strip, mixer.find or project file can tell apart from any other nameless one.
+	void aReturnNameMustNotBeEmpty()
+	{
+		const int before = static_cast<int>(Engine::mixer()->numChannels());
+		const int undoBefore = Engine::projectJournal()->undoDepth();
+		for (const QString& name : {QStringLiteral(""), QStringLiteral("   ")})
+		{
+			const ControlResult refused = run(QStringLiteral("mixer.create_return"),
+				{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("name"), name}});
+			QVERIFY2(!refused.ok, "mixer.create_return must refuse an empty name");
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		}
+		QCOMPARE(static_cast<int>(Engine::mixer()->numChannels()), before);  // nothing was created, and
+		QCOMPARE(Engine::projectJournal()->undoDepth(), undoBefore);  // no undo step was recorded
+		// Left out still means "Return": the refusal is for an explicit empty name only.
+		QVERIFY2(run(QStringLiteral("mixer.create_return"), {{QStringLiteral("channel"), ch(1)}}).ok, "a return with no name is accepted");
+		QCOMPARE(Engine::mixer()->mixerChannel(before)->m_name, QStringLiteral("Return"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(static_cast<int>(Engine::mixer()->numChannels()), before);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);  // the redo rebuilds the return with the name it recorded
+		QCOMPARE(Engine::mixer()->mixerChannel(before)->m_name, QStringLiteral("Return"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // leave the mixer as the other cases found it
 	}
 };
 
