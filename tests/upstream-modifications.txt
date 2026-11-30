@@ -34,6 +34,10 @@ tests/src/gui/RowTableViewTest.cpp	Train 51: use QAbstractItemView's effective d
 tests/src/gui/TouchLayoutTest.cpp	Train 51: qualify the arranger's lmms::gui::ClipView where lmms::ClipView and lmms::gui::ClipView are both visible.
 tests/src/plugins/SfzDistoBuffersTest.cpp	Train 51: pair Windows aligned allocation/free APIs on every Windows compiler while retaining allocation tracking and failure checks.
 
+# cluster new-p8-288: the library index store's load path reports a damaged file instead of reading it as
+# an empty index; its regression binary is registered beside BrowserIndexStoreWriteTest.cpp.
+tests/CMakeLists.txt	cluster new-p8-288: register BrowserIndexLoadTest, the read side of the library index store.
+
 # Train 48: preserve complete fixture tests across hosted platform configurations.
 tests/CMakeLists.txt	Train 48: give SfzPlayerTest its direct Abseil dependency include root and register Train48Portability compiler regressions; preserve every existing test and option.
 

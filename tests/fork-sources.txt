@@ -58,6 +58,10 @@
 # (src/core/ControlCommandsNoteStepInput.cpp), the editor's MIDI/computer-key step entry
 # (src/gui/noteeditor/NoteStepInput.cpp) and its regression test (tests/src/gui/NoteEditorStepInputTest.cpp).
 # Emitted in the sorted source list below; no other entry changed.
+# 2026-11-30 (cluster new-p8-288): tests/src/core/BrowserIndexLoadTest.cpp is fork-NEW - the read side of
+# the library index store: a truncated, non-object or empty browser-index.json is reported through
+# Status::error instead of being read as an empty index that loaded, and a rescan rebuilds it. Emitted in
+# the source list below beside BrowserIndexStoreWriteTest.cpp (the write side); no other entry changed.
 # 2026-11-26 (Q050-211, round 2): three fork-NEW sources for live recording in the note editor - the take
 # state and its one undo step (include/ControlNoteRecord.h, src/core/ControlNoteRecord.cpp) and the
 # note.record_on / note.record_off / note.record_end commands (src/core/ControlCommandsNoteRecord.cpp).
@@ -2811,6 +2815,7 @@ tests/src/core/BandLimitedWaveTest.cpp
 tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
 tests/src/core/BrowserPreviewWindowTest.cpp
 tests/src/core/BrowserTestSupport.h
