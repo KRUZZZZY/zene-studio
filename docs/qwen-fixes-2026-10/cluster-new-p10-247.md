@@ -83,6 +83,8 @@ control and the RIFF alignment expression from `MidiImport.cpp:582`.
 | 4 | `./probe20 riff > LOGS/probe-4-riff-len-plus-one.log 2>&1` | 1 | `signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'` — see Other findings |
 | 5 | `g++ -std=gnu++17 -O2 -g -fsanitize=undefined -fno-sanitize-recover=all probe.cpp -o probe17 > LOGS/probe-5-build-cxx17.log 2>&1` | 0 | built |
 | 6 | `./probe17 > LOGS/probe-6-read32-cxx17.log 2>&1` | 1 | `left shift of negative value -1` at `probe.cpp:23:45` — the *truncated-file* case, under the pre-C++20 rule only |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > LOGS/gates-1.log 2>&1` | 0 | all eight gates PASS, `RESULT: PASS`, the report as committed the only changed file |
+| 8 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-247 > LOGS/submit-1.log 2>&1` | 0 | `RESULT: PASS - submit`, no FAIL; the five ASK items are answered in Self-check below |
 
 Probe output, run 2 (`LOGS/probe-2-read32-cxx20.log`), the C++20 build with the tree's own flag:
 
