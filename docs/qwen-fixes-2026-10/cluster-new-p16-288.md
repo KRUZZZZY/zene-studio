@@ -72,7 +72,9 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r1/logs/` (each c
 | 4b restored build | `... -j4 > build-7-refixed.log 2>&1` | 0 |
 | 4b restored test | `./ArrangerOverlaysVideoLaneTest aRangeDraggedPastTheLastTickStopsAtIt > test-9-refixed.log 2>&1` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-1.log 2>&1` | 0 (8/8 PASS) |
+| `zene` rebuild | `CCACHE_DISABLE=1 cmake --build build --target zene -j4 > build-9-zene.log 2>&1` | 0 |
 | GUI harness | `QT_QPA_PLATFORM=offscreen python3 logs/gui-drive.py build/zene <worktree>/tests logs/arranger-range.png > gui-1.log 2>&1` | 0 |
+| GUI harness, fixed binary | the same command over the relinked `zene`, output `> gui-2.log 2>&1` | 0 (byte-identical PNG, same sha256) |
 | completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-288 > submit-1.log 2>&1` | see `## Self-check` |
 
 The test in `tests/src/gui/ArrangerOverlaysVideoLaneTest.cpp` is `aRangeDraggedPastTheLastTickStopsAtIt`: the view's
@@ -100,9 +102,11 @@ sha256 `943052cbc8fe7bd949e31752db3cf30f142f62e4d59a465f879cb66144efc205`): the 
 `QT_QPA_PLATFORM=offscreen`, three tracks, the RANGE tool chosen (`arrangement.set_tool`, i.e.
 `ArrangerRangeOverlay::setTool`, what makes the overlay take the mouse), the ticks a drag from bar 2 to bar 8 maps to
 (`range.set`, the command the drag dispatches), and `window.screenshot` of the result - the teal range over every row
-from bar 2 to bar 8. The drag's own mouse events cannot be synthesised over the socket (there is no input command), so
-the widget gesture itself is driven by `QTest` in the regression test above; the screenshot records the state that
-gesture leaves.
+from bar 2 to bar 8. It was taken twice: with the tree's existing `zene`, and again after `--target zene` relinked the
+binary with this fix (`build-9-zene.log`, `gui-2.log`) - both runs exited 0 and wrote the same bytes, which is what an
+in-range screenshot should do for a clamp that only binds above the last tick. The drag's own mouse events cannot be
+synthesised over the socket (there is no input command), so the widget gesture itself is driven by `QTest` in the
+regression test above; the screenshot records the state that gesture leaves.
 
 ## Self-check
 
