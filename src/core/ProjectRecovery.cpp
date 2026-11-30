@@ -385,6 +385,15 @@ RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& pro
 	return decision;
 }
 
+QString recoveryProjectParagraph(const QString& projectLabel,
+		const QString& belongsToFormat, const QString& unsavedText)
+{
+	const QString text = projectLabel.isEmpty()
+			? unsavedText
+			: belongsToFormat.arg(projectLabel);
+	return QStringLiteral("<p style=\"margin-left:6\">%1</p>").arg(text);
+}
+
 } // namespace ProjectRecovery
 
 } // namespace lmms

@@ -523,6 +523,51 @@ private slots:
 		QVERIFY(info.fileExists);
 		QVERIFY(!info.hasIdentity);
 	}
+
+	// ------------------------------------------------------------ dialog text --
+	// BUG new-p17-89: the label in the dialog is a file name and the dialog's text
+	// is rich text, so markup in a name must reach the user as the name.
+
+	//! The paragraph the dialog shows, with the sentences src/core/main.cpp passes.
+	static QString paragraph(const QString& label)
+	{
+		return recoveryProjectParagraph(label,
+				QStringLiteral("Project it belongs to: %1"),
+				QStringLiteral("It is a project that has not been saved yet."));
+	}
+
+	void aProjectNameIsShownAsItsNameAndNotAsMarkup()
+	{
+		// `Rock & Roll <live>.mmp` is a legal file name. Unescaped, the `<live>`
+		// is a tag to the rich-text engine and the `&` starts an entity, so the
+		// dialog shows something other than the project the recovery belongs to.
+		const QString shown = paragraph(QStringLiteral("Rock & Roll <live>.mmp"));
+		QVERIFY2(shown.contains(QStringLiteral("Rock &amp; Roll &lt;live&gt;.mmp")),
+				qPrintable(shown));
+		QVERIFY2(!shown.contains(QStringLiteral("<live>")), qPrintable(shown));
+	}
+
+	void anOrdinaryProjectNameIsShownUnchanged()
+	{
+		QCOMPARE(paragraph(QStringLiteral("Track.mmp")),
+				QStringLiteral("<p style=\"margin-left:6\">"
+						"Project it belongs to: Track.mmp</p>"));
+	}
+
+	void anUntitledProjectIsSaidToHaveNoName()
+	{
+		QCOMPARE(paragraph(QString()),
+				QStringLiteral("<p style=\"margin-left:6\">"
+						"It is a project that has not been saved yet.</p>"));
+	}
+
+	void aProjectNameThatLooksLikeAPlaceholderStaysLiteral()
+	{
+		// A name is data: `%1.mmp` must reach the dialog as `%1.mmp` and not be
+		// taken for a placeholder by the formatting around it.
+		const QString shown = paragraph(QStringLiteral("%1.mmp"));
+		QVERIFY2(shown.contains(QStringLiteral("%1.mmp")), qPrintable(shown));
+	}
 };
 
 QTEST_GUILESS_MAIN(ProjectRecoveryTest)

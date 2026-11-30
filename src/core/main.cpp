@@ -1735,12 +1735,10 @@ int main( int argc, char * * argv )
 			QMessageBox mb;
 			mb.setWindowTitle( MainWindow::tr( "Project recovery" ) );
 			// Name the project the recovery actually belongs to. Upstream's dialog
-			// says "the project of this session", which a user cannot check.
-			QString const recoveredProject =
-				recoveryDecision.projectLabel.isEmpty()
-					? MainWindow::tr( "It is a project that has not been saved yet." )
-					: MainWindow::tr( "Project it belongs to: %1" )
-						.arg( recoveryDecision.projectLabel );
+			// says "the project of this session", which a user cannot check. The
+			// paragraph is built by ProjectRecovery::recoveryProjectParagraph,
+			// which treats the label as the file name it is rather than as markup
+			// in the dialog's rich text.
 			mb.setText( QString(
 				"<html>"
 				"<p style=\"margin-left:6\">%1</p>"
@@ -1766,8 +1764,11 @@ int main( int argc, char * * argv )
 				MainWindow::tr( "Discard" ),
 				MainWindow::tr( "Launch a default session and delete "
 					"the restored files. This is not reversible." )
-							) + QStringLiteral( "<p style=\"margin-left:6\">%1</p>" )
-							.arg( recoveredProject ) );
+							) + ProjectRecovery::recoveryProjectParagraph(
+								recoveryDecision.projectLabel,
+								MainWindow::tr( "Project it belongs to: %1" ),
+								MainWindow::tr( "It is a project that has not "
+									"been saved yet." ) ) );
 
 			mb.setIcon( QMessageBox::Warning );
 			mb.setWindowIcon( embed::getIconPixmap( "icon_small" ) );
