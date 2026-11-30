@@ -145,7 +145,7 @@ QByteArray pcmData( const QByteArray& wav )
 	}
 	const auto* bytes = reinterpret_cast<const uchar*>( wav.constData() + at + 4 );
 	const auto declared = static_cast<qsizetype>( qFromLittleEndian<quint32>( bytes ) );
-	return wav.mid( at + 8, std::min( declared, wav.size() - ( at + 8 ) ) );
+	return wav.mid( at + 8, std::min( declared, static_cast<qsizetype>( wav.size() - ( at + 8 ) ) ) );
 }
 
 //! The sign of every frame's LEFT channel of the fixture's 16-bit stereo WAV:
