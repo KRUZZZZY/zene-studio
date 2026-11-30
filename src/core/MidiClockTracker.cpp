@@ -164,7 +164,14 @@ void MidiClockTracker::pulse(quint64 timestampNs) noexcept
 void MidiClockTracker::received(MidiClockMessage message, quint32 value,
 	quint64 timestampNs) noexcept
 {
-	m_messageCounts[static_cast<std::size_t>(messageIndex(message))].fetch_add(1);
+	// None is the empty monitor slot, not a MIDI message, and the byte parser
+	// hands it over for every real-time byte outside the family (0xF9, 0xFD,
+	// 0xFE). The message is checked BEFORE its index is used: counting None
+	// would write a slot no reader can reach - messageCount(None) answers 0 -
+	// and a value outside the enum would index past the array.
+	const std::size_t index = static_cast<std::size_t>(messageIndex(message));
+	if (message == MidiClockMessage::None || index >= m_messageCounts.size()) { return; }
+	m_messageCounts[index].fetch_add(1);
 	if (message == MidiClockMessage::Clock)
 	{
 		pulse(timestampNs);
@@ -238,8 +245,12 @@ void MidiClockTracker::setDriftBoundMs(double ms) noexcept
 
 quint32 MidiClockTracker::messageCount(MidiClockMessage message) const noexcept
 {
-	if (message == MidiClockMessage::None) { return 0; }
-	return m_messageCounts[static_cast<std::size_t>(messageIndex(message))].load();
+	// The same guard as received(), and for the same reason: this is the array's
+	// only reader and its index comes from the same enum. MidiClock::emittedCount
+	// bounds its counter array this way already.
+	const std::size_t index = static_cast<std::size_t>(messageIndex(message));
+	if (message == MidiClockMessage::None || index >= m_messageCounts.size()) { return 0; }
+	return m_messageCounts[index].load();
 }
 
 } // namespace lmms
