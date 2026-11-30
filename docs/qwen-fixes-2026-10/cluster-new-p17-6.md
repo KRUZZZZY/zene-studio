@@ -138,6 +138,23 @@ Complexity of the touched functions (`lizard`): `readQuantizeWindow` CCN 4, `qua
 - **? If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it.** Not
   applicable - the verdict is FIXED, and the pre-fix code that proves the defect is quoted above
   (`git show HEAD:src/core/ControlCommandsGrooveEdit.cpp` lines 281-282, 287, 355-356).
+- **? Sibling commands in the command files you changed - confirm each is consistent with your fix
+  (or say why it is not affected): groove.apply, groove.extract, groove.list, groove.quantize,
+  groove.remove, groove.rename, groove.set.**
+  - `groove.quantize` - the verb that changed: it now takes `end > start` for a supplied window
+    (`src/core/ControlCommandsGrooveEdit.cpp:132-153`, called at `:380-383`).
+  - `groove.apply` (`ControlCommandsGrooveEdit.cpp:246-308`) - the other verb in this translation
+    unit; its schema has no `start`/`end` (it moves every note by the named groove), so the check
+    does not apply to it. It still passes its own tests (`applyMovesNotesReally`,
+    `quantizeStrengthAndHumaniseAreMeasured`'s apply half, the pool undo test).
+  - `groove.list`, `groove.extract`, `groove.set`, `groove.remove`, `groove.rename`
+    (`ControlCommandsGroovePool.cpp`) - a read-only verb and pool-editing verbs. None takes a
+    note window: `extract` reads a whole clip (`grid`/`length` only), `set`/`remove`/`rename`
+    edit the pool by name, `list` reads it. Not affected, and unchanged - `requiredCommandsAreRegistered`,
+    `poolEditsAreReversibleThroughTheRecordedAction`, `refusalsAreTypedAndChangeNothing` and the
+    e2e `ControlGrooveCommands` all pass on the fixed binary.
+  - The shared helpers this file uses (`readTicks`, `readStrength`, `resolveGrooveClip`) are
+    untouched, so no other command's refusal order changed.
 
 ## Other findings
 
