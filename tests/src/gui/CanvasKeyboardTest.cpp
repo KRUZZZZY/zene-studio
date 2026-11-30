@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <limits>
 
 #include <QAccessible>
 #include <QJsonArray>
@@ -382,6 +383,33 @@ private slots:
 		QVERIFY(undo());
 		QCOMPARE(points().size(), std::size_t{2});
 		QVERIFY(a11y::canvasValue(lane).startsWith(QStringLiteral("cc:1")));
+	}
+
+	//! BUG 5 (cluster new-p16-148): a grid step that runs past the clip's last tick stops on it.
+	//! A project file may carry any positive `len` (MidiClip::loadSettings, src/tracks/MidiClip.cpp:553,
+	//! no MaxSongLength clamp), so the last tick can lie within one grid step of tick_t's maximum -
+	//! where the step, added in `int` before the clamp, wrapped to a negative tick and the clamp
+	//! sent the controller cursor to the clip's start.
+	void aGridStepPastTheLastTickStaysAtTheEnd()
+	{
+		m_editor->setControllerLane(QStringLiteral("cc:1"));
+		QWidget* lane = m_editor->findChild<QWidget*>(QStringLiteral("noteControllerLane"));
+		QVERIFY(lane != nullptr);
+		m_editor->setGridTicks(12);
+		m_clip->setAutoResize(false);
+		m_clip->changeLength(TimePos(std::numeric_limits<tick_t>::max() - 1));  // what such a file loads
+		QTest::keyClick(lane, Qt::Key_End);
+		const QString atEnd = a11y::canvasValue(lane);
+		QVERIFY2(atEnd.startsWith(QStringLiteral("cc:1 at ")), qPrintable(atEnd));
+		QTest::keyClick(lane, Qt::Key_Right);  // twelve ticks past the end: the clamp holds it there
+		QCOMPARE(a11y::canvasValue(lane), atEnd);
+		QTest::keyClick(lane, Qt::Key_Left);  // and a step that fits still moves
+		QVERIFY2(a11y::canvasValue(lane) != atEnd, "a grid step back from the clip's end did not move");
+		QTest::keyClick(lane, Qt::Key_Home);  // the start is the other end of the same clamp
+		const QString atStart = a11y::canvasValue(lane);
+		QTest::keyClick(lane, Qt::Key_Left);
+		QCOMPARE(a11y::canvasValue(lane), atStart);
+		m_editor->setControllerLane(QString());
 	}
 
 	void theXyPadMovesFromTheKeys()
