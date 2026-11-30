@@ -132,5 +132,65 @@ no-tautology, doc-figures PASS; complexity and file-length "no new item in your 
 
 ## Self-check
 
-Answers to the ask items are added after the completion check below this section when it reports
-any.
+Answers to the completion check's ASK items (`submit-check-1.log`, RESULT: PASS).
+
+**1. The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+`git diff -- include/DocumentIndex.h src/core/DocumentIndex.cpp
+src/core/ProjectContainerEntries.cpp > logs/fix.patch` exit 0 (135 lines);
+`git apply -R logs/fix.patch` exit 0; `cmake --build build --target DocumentIndexTest
+ProjectContainerEntriesTest -j4` exit 0 (`build-red-2.log`);
+`ctest -R '^(DocumentIndexTest|ProjectContainerEntriesTest)$' --output-on-failure` **exit 8**,
+both tests FAILED with the three new slots named at `DocumentIndexTest.cpp(425)`,
+`DocumentIndexTest.cpp(469)` and `ProjectContainerEntriesTest.cpp(296)` (`test-red-2.log`, and
+identically the first RED in `test-red-1.log`). `git apply logs/fix.patch` exit 0;
+`cmake --build build --target zene DocumentIndexTest ProjectContainerEntriesTest -j4` exit 0
+(`build-green-2.log`); `ctest -V -R '^(DocumentIndexTest|ProjectContainerEntriesTest)$'`
+**exit 0**, with `PASS` lines for all three slots by name (`test-green-2.log`).
+
+**2. The test is deterministic: no wall-clock timing, sleeps or races.**
+Both new slots build their documents from string literals with `QDomDocument::setContent()` and
+assert on the parse result only — no file I/O, no clock, no thread, no environment variable. The
+container slot works on an in-memory `QByteArray` and the existing in-memory `sentinelEntries()`
+helper. No seam or injected value is needed: the input IS the document text. The one slot in this
+file that does measure time (`manySelectedSectionsDoNotRescanTheDocumentPrefix`) is pre-existing
+and untouched.
+
+**3. The fix is at the cause and complete: every caller and sibling was checked.**
+`parseDocumentIndex()` was the site. Its only product caller is
+`projectcontainer::deriveContainerEntries` through `validatedIndexRows()`, which performed the
+*same* literal lookup one line above the parser (`ProjectContainerEntries.cpp:139` at base,
+`:142` now) — it now asks `documentIndexElement()` too, so a foreign index reaches the existing
+"no `<z:index>`" refusal instead of being paired with scanned ranges. The remaining users of
+`documentIndexNodeName()` were listed and each was classified: the writer
+(`src/core/DocumentIndex.cpp:317`) binds the prefix; `documentIndex()` (`:295` now) and
+`UndoHistory::outsideFingerprint` (`src/core/UndoHistory.cpp:124`) **exclude** a node from a
+section list or a fingerprint and never accept one as the index, so narrowing them would change
+what gets indexed (behaviour outside this bug) — left unchanged, recorded above. The header
+declaration and its documentation were changed together with the definition
+(`include/DocumentIndex.h:75`), and every includer of the header was rebuilt: `build-green-1.log`
+shows the nine translation units (`UndoHistory`, `DataFile`, `Song`, `SessionCheckpoint`,
+`DocumentIndex`, `ProjectContainerEntries`, `SessionSubScenes`, `ProvenanceSection`,
+`SessionModel`) plus the `zene` binary, exit 0.
+
+**4. No collateral damage.**
+Every index this build can write carries the binding: `writeDocumentIndex()` sets `xmlns:z` on the
+root before writing a row (`src/core/DocumentIndex.cpp:317`), and the other `z` sections bind it on
+their own element or root (`SessionModel.cpp:503`, `SessionSubScenes.cpp:110`, `Song.cpp:2446`,
+`ProvenanceSection.cpp:419`, `UndoHistory.cpp:338`). Documents that declare the binding on the
+`<z:index>` element itself keep working — that is what every `ProjectContainerEntriesTest` fixture
+does (`:73`), and `theIndexBindingIsResolvedInScopeAtTheIndexElement` pins it. The saved-and-
+reparsed integration slot `anUnclaimedSectionEarnsAnIndexAndNoUnclaimedSectionDoesNot` still passes,
+so a real project's index round trip is unchanged. Five neighbours were built and run:
+`DataFileContainerRecoveryTest`, `DocumentSectionsTest`, `ProjectContainerSaveTest`,
+`ProvenanceSectionTest`, `SessionModelTest` plus both regression targets — 7/7 passed, exit 0
+(`test-collateral-2.log`). The fix adds **no limit or threshold**: it is an equality between the
+in-scope binding and `urn:zene:core:1`, so there is no magnitude a legitimate caller could exceed.
+The one behaviour it does tighten is intended and stated in the contract: a `z:index` with no
+binding in scope at all is not this project's index. The single fixture that spelled such a
+document (`DocumentIndexTest.cpp:376`) was made namespace-legal with its assertions unchanged; no
+assertion anywhere was weakened and no test is skipped.
+
+**5. ALREADY-FIXED / FALSE-POSITIVE evidence.**
+Not applicable: the verdict is FIXED, with the reading shown under "The finding is real"
+(`src/core/DocumentIndex.cpp:313` and `:279` at base `34b5e30a2`) and the RED failures above.
+
