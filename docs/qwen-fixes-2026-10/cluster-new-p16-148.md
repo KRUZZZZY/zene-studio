@@ -105,7 +105,7 @@ All logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-148.r1/logs`.
 | 12 | `cd build/tests && ctest -R CanvasKeyboardTest --output-on-failure` | `test-5-green-reapplied.log` | 0 (`100% tests passed`) |
 | 13 | `cmake --build build --target NoteEditorTest ItemListPanelTest ItemListButtonsTest LaneReadoutTest -j4` | `build-5-family.log` | 0 |
 | 14 | `cd build/tests && ctest -R "CanvasKeyboardTest\|NoteEditorTest\|LaneReadoutTest\|ItemList" --output-on-failure` | `test-7-family.log` | 0 (`100% tests passed out of 5`) |
-| 15 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 — `PASS fork-sources`, `PASS all-sources-reproduce`, `PASS no-upstream-regression`, `PASS check-namespace`, `PASS no-tautology`, `PASS doc-figures`, `PASS complexity` (no new item in your files), `PASS file-length`; `RESULT: PASS` |
+| 15 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-3.log` (final run; `gates-1.log` before the report existed) | 0 — `PASS fork-sources`, `PASS all-sources-reproduce`, `PASS no-upstream-regression`, `PASS check-namespace`, `PASS no-tautology`, `PASS doc-figures`, `PASS complexity` (no new item in your files), `PASS file-length`; `RESULT: PASS` |
 
 Note: an earlier family run (`test-6-family.log`, EXIT=8) said `***Not Run` for the four tests: their
 binaries were not built in this build tree. Command #13 built them, and #14 is the run that counts.
@@ -170,8 +170,9 @@ inherited test `tests/src/gui/CanvasKeyboardTest.cpp` gains a line in `tests/ups
   (`src/gui/noteeditor/NoteLaneKeys.cpp:296-300` before, `:300-305` after).
 
 Checked with `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-148`
-(`logs/submit-check-1.log`): every mechanical row PASS — commits on the branch, working tree clean,
-report, tests changed, gates — and `RESULT: PASS - submit`.
+(`logs/submit-check-3.log`, the final run; `submit-check-1.log` was the first): every mechanical row
+PASS — commits on the branch, working tree clean, report, tests changed, gates — and
+`RESULT: PASS - submit`.
 
 ## Other findings
 
