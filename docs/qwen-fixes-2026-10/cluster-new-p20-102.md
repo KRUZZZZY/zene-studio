@@ -19,7 +19,7 @@ recorded history. The writer always fills all four with a nonempty value.
 
 Reproduced before changing anything: the new slots failed with the product code at base — `ctest -R ProvenanceSectionTest` exited 8 with `FAIL! ... an entry whose at is EMPTY must be refused ...` (`logs/test-1-red.log`), and the file-level slot failed with `heldChanges().isEmpty() returned FALSE` (`logs/test-10-revert.log`, run after the test moved to its own binary).
 
-## Fix (product code, 1 file, 7 lines changed)
+## Fix (product code, 1 file, +14/-7 in that file)
 
 `hasRequiredAttributes()` now asks for a VALUE, not for the attribute's presence
 (`src/core/ProvenanceSection.cpp:189-196`):
