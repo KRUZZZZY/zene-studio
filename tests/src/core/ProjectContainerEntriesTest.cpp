@@ -103,6 +103,23 @@ QByteArray readBytes( const QString& path )
 	return file.readAll();
 }
 
+//! The skeleton cluster new-p9-368 is about: an index declaring one section,
+//! then a content element spelled by \a contentTag - passed complete, with its
+//! own '>' - and the body that index row expects.
+std::vector<std::pair<QString, QByteArray>> entriesAroundContentTag( const QByteArray& contentTag )
+{
+	const QByteArray skeleton = QByteArray(
+		"<?xml version=\"1.0\"?>\n"
+		"<lmms-project version=\"31\" type=\"song\">\n"
+		"  <z:index xmlns:z=\"urn:zene:core:1\">\n"
+		"    <z:section name=\"trackcontainer\" entry=\"trackcontainer.xml\" "
+		"v=\"31\" digest=\"sha256:x0\"/>\n"
+		"  </z:index>\n  " ) + contentTag + QByteArray( "\n</lmms-project>\n" );
+	return { { projectcontainer::skeletonEntryName(), skeleton },
+		{ QStringLiteral( "sections/0000-trackcontainer" ),
+			QByteArray( "<trackcontainer/>\n" ) } };
+}
+
 } // namespace
 
 
@@ -495,6 +512,74 @@ private slots:
 			QString::fromLatin1( kContent ), &document, &error ) );
 		QVERIFY( error.contains( QStringLiteral( "element is empty" ) ) );
 		QCOMPARE( document, QByteArray( "untouched" ) );
+	}
+
+	/*! The contract cluster new-p9-368 reports as broken. XML allows whitespace
+	 *  before the `/` of an empty-element tag (XML 1.0 3.1: EmptyElemTag ::=
+	 *  '<' Name (S Attribute)* S? '/>'), so `<song />` closes itself exactly as
+	 *  `<song/>` does - and the byte immediately before that tag's '>' is still
+	 *  the slash, because the grammar puts the whitespace BEFORE '/>' and never
+	 *  between '/' and '>'. Every legal spelling is therefore refused as empty,
+	 *  with the caller's destination untouched, so the interior walk cannot run
+	 *  past a self-closed <song> and splice the sections outside it. */
+	void reassemblingRefusesSelfClosingContentWhicheverWhitespacePrecedesTheSlash()
+	{
+		const QString content = QString::fromLatin1( kContent );
+		for( const char* const spelling : { "<song/>", "<song />", "<song\t/>", "<song\n/>" } )
+		{
+			QByteArray document( "untouched" );
+			QString error;
+			const bool reassembled = projectcontainer::reassembleContainerDocument(
+				entriesAroundContentTag( spelling ), content, &document, &error );
+			QVERIFY2( !reassembled, qPrintable( QStringLiteral( "%1 was accepted: %2" )
+				.arg( QString::fromLatin1( spelling ), QString::fromUtf8( document ) ) ) );
+			QVERIFY2( error.contains( QStringLiteral( "element is empty" ) ),
+				qPrintable( error ) );
+			QCOMPARE( document, QByteArray( "untouched" ) );
+		}
+	}
+
+	/*! The one spelling that WOULD put a whitespace byte immediately before the
+	 *  '>', `<song / >`, is not an empty-element tag at all - the grammar keeps
+	 *  '/' and '>' adjacent - so it is not well-formed XML, and the DOM parse
+	 *  refuses the skeleton before the byte check in walkToContentStart() is
+	 *  ever reached (measured: Qt 6.12 answers "Expected '>', but got ' '"). With
+	 *  the slot above this closes the finding's premise from both sides: no
+	 *  well-formed skeleton can put whitespace between the slash and the '>', so
+	 *  skipping whitespace there would change no answer. */
+	void reassemblingRefusesWhitespaceBetweenTheSlashAndTheGreaterThan()
+	{
+		QByteArray document( "untouched" );
+		QString error;
+		QVERIFY( !projectcontainer::reassembleContainerDocument(
+			entriesAroundContentTag( "<song / >" ), QString::fromLatin1( kContent ),
+			&document, &error ) );
+		// The parse refuses it, not walkToContentStart()'s empty-element
+		// statement, whose message is the one pinned above.
+		QVERIFY2( !error.contains( QStringLiteral( "element is empty" ) ),
+			qPrintable( error ) );
+		QCOMPARE( document, QByteArray( "untouched" ) );
+	}
+
+	/*! The control for the refusals above: XML also allows whitespace at the end
+	 *  of a start tag that is NOT self-closed, so `<song >` still OPENS <song>
+	 *  and the sections must still be spliced INSIDE it. Skipping whitespace
+	 *  back to the last real byte must not turn a start tag into an empty one. */
+	void reassemblingAcceptsWhitespaceBeforeANonEmptyContentStartTagEnd()
+	{
+		QByteArray original = twoSectionDocument();
+		QVERIFY( original.contains( "<song>\n" ) );
+		original.replace( "<song>\n", "<song >\n" );
+
+		const QString content = QString::fromLatin1( kContent );
+		std::vector<std::pair<QString, QByteArray>> derived;
+		QByteArray rebuilt;
+		QString error;
+		QVERIFY2( projectcontainer::deriveContainerEntries( original, content,
+			&derived, &error ), qPrintable( error ) );
+		QVERIFY2( projectcontainer::reassembleContainerDocument( derived, content,
+			&rebuilt, &error ), qPrintable( error ) );
+		QCOMPARE( rebuilt, original );
 	}
 
 	/*! Two entries sharing a name is one body for two index rows - a section
