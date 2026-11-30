@@ -56,7 +56,7 @@ Determinism: the test uses no timer, no sleep, no thread and no injected clock. 
 
 All commands ran from `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p22-53`; logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-53.r1/logs`. `T=<that log folder>`.
 
-The 4b cycle below is the authoritative one; it ran against the committed test file.
+Rows 13 and 14 are the exact chained command lines recorded in the proof manifest (`logs/proof.json`), run in that order from the committed tree: the reverse-apply leaves the product change out, the chain exits 1, then the apply puts it back, the chain exits 0, and `git status` is clean afterwards. Rows 3-9 are the same two states run as separate commands.
 
 | # | Command | EXIT | Log |
 | --- | --- | --- | --- |
@@ -72,6 +72,8 @@ The 4b cycle below is the authoritative one; it ran against the committed test f
 | 10 | `cd build/tests && ctest -R "ControlProject\|ProjectOpenIntegrity" --output-on-failure` | 0 (5/5) | `test-16-family.log` |
 | 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-3.log` |
 | 12 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-53` | 0 (`RESULT: PASS - submit`) | `submit-2.log` |
+| 13 | `cd <worktree> && git apply -R $T/fix.patch && cmake --build build --target ControlProjectTemplateTest -j4 && cd build/tests && ./ControlProjectTemplateTest projectNewRefusesADirectoryAsTemplate projectNewStillRefusesAMissingTemplate projectNewStillAcceptsATemplateFile` | **1** (4 passed, 1 failed) | `build-13-red.log`, `test-17-red.log` |
+| 14 | `cd <worktree> && git apply $T/fix.patch && cmake --build build --target zene ControlProjectTemplateTest -j4 && cd build/tests && ./ControlProjectTemplateTest projectNewRefusesADirectoryAsTemplate projectNewStillRefusesAMissingTemplate projectNewStillAcceptsATemplateFile` | **0** (`EXIT=0` recorded in the log) | `build-14-green.log`, `test-18-green.log` |
 
 Earlier runs from the same session, kept so nothing is hidden (they used the same test file before its two guard cases were added; both show the same failure):
 
