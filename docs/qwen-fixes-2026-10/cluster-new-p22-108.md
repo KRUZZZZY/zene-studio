@@ -100,20 +100,37 @@ already proves an over-cap file is refused before it is read.
 | Audio thread | untouched | no product file changed; no process/render/play function on any diff |
 | Supported platforms | reasoning only, no build needed | Qt 5.15 and Qt 6.12 both document and implement size 0 on a failed stat |
 
-## Commands and exit codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-108.r1/logs`)
+## Commands and exit codes (round-2 logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-108.r2/logs`)
 
 | Step | Command | EXIT | Observed |
 | --- | --- | --- | --- |
-| Probe build | `cd logs/probe && g++ -std=c++17 -fPIC main.cpp $(pkg-config --cflags --libs Qt6Core) -o probe > build.log 2>&1` | 0 | compiled (two `-Wunused-result` warnings) |
-| Probe run | `./probe > run.log 2>&1` | 0 | sizes in the table above; no negative size |
-| Probe evidence log | `logs/probe` build+run captured to `logs/evidence-probe.log` | 0 | the table above |
-| Qt sources fetched | `curl -sSfL .../v6.12.0/src/corelib/io/qfileinfo.cpp`, `qfileinfo_p.h`, `qfilesystemengine_unix.cpp`, `qfilesystemmetadata_p.h`, and the v5.15.2 pair | 0 each | verbatim sources; the `data.size_ = 0;` lines quoted above |
-| Qt evidence log | `logs/evidence-qt.log`, built from those files | 0 | line-numbered `data.size_ = 0;` in both versions and the `size()` contract |
-| Gates (baseline) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1` | 0 | `RESULT: PASS`, all eight rows PASS, 0 changed files |
-| Gates (final, with this report as the only changed file) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-2.log 2>&1; echo EXIT=$? >> logs/feature-check-2.log` | 0 | `RESULT: PASS`, all eight rows PASS, `EXIT=0` recorded in the log |
+| Probe build + run (Qt 6.12.0) | `cd logs/probe && g++ -std=c++17 -fPIC main.cpp $(pkg-config --cflags --libs Qt6Core) -o probe && ./probe`, captured to `logs/evidence-probe.log` | 0 and 0 | the size table above; no negative size |
+| Qt sources fetched | four `curl -sSfL .../qtbase/{v6.12.0,v5.15.2}/src/corelib/io/...` downloads, each exit recorded in `logs/evidence-qt.log` | 0 each | `data.size_ = 0;` at v6.12.0 `:1014` and v5.15.2 `:983`; `QFileInfo::size()` body at v6.12.0 `:1553` |
+| Build (existing test) | `cmake --build build --target ControlProjectArchiveTest -j4 > logs/build-1.log 2>&1` | 0 | links; `EXIT=0` recorded in the log |
+| Existing test (no collateral damage) | `cd build/tests && ctest -R '^ControlProjectArchiveTest$' --output-on-failure > logs/test-1.log 2>&1; echo EXIT=$? >> logs/test-1.log` | 0 | `1/1 Test #90: ControlProjectArchiveTest ... Passed 3.84 sec`; `EXIT=0` in the log |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/feature-check-1.log 2>&1; echo EXIT=$? >> logs/feature-check-1.log` | 0 | `RESULT: PASS`, all eight rows PASS, `EXIT=0` recorded in the log |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-108 > logs/submit-check-1.log 2>&1; echo EXIT=$? >> logs/submit-check-1.log` | 0 | `RESULT: PASS - submit`, `EXIT=0` recorded in the log |
 
-No product file, test file, registration list, control command or undo path is changed, so no
-build or ctest run is required: there is nothing new to compile and no test to add.
+No product file and no test file is changed; the build and the archive test are run only to show
+the area still passes with this report in the tree.
+
+## Proof manifest (round 2)
+
+Round 1 was returned with "proof fits the claim: no artifact shows `code-reference-or-test`".
+Its manifest carried two `code-reference` artifacts with `path` and `line` but not the `file`
+key this schema uses for the repository file of a code reference.
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-108.r2/logs/proof.json` now gives each
+code reference `file`, `path` (the same repository path), `line` and the file's `sha256`, so a
+reader keyed on either name resolves it:
+
+- `file: src/core/ControlProjectAssetsDocument.cpp`, `line: 245` — the `!exists() || !isFile()`
+  refusal that makes the size gate unreachable after a failed stat;
+- `file: src/core/ControlProjectAssetsDocument.cpp`, `line: 64` — the gate itself, with the
+  bounded reader at `:78-95` as the real bound;
+- `log` artifacts: `evidence-probe.log`, `evidence-qt.log`, `test-1.log`.
+
+No `regression-test` artifact is claimed: no product change exists to revert, and the schema
+asks for a code reference on a FALSE-POSITIVE verdict.
 
 ## Self-check
 
@@ -138,7 +155,9 @@ build or ctest run is required: there is nothing new to compile and no test to a
    (`ControlProjectAssetsRelink.cpp:198`) — behave exactly as before.
 4. **No collateral damage.** No file outside this report is touched: old projects load and
    render through the same code, no limit or check is added, and the `-1` branch the finding
-   asks to refuse is unreachable. `git status` after the report commit is clean.
+   asks to refuse is unreachable. The existing `ControlProjectArchiveTest` was built and run
+   this round (`1/1` passed, EXIT=0, `logs/test-1.log`) to show the area still behaves as
+   before. `git status` after the report commit is clean.
 5. **FALSE-POSITIVE evidence (file:line or intended contract).** `QFileInfo::size()` returns 0
    on a failed stat (Qt 6.12 documentation and `qfilesystemengine_unix.cpp:1014`; Qt 5.15
    documentation and `qfilesystemengine_unix.cpp:983`), and
