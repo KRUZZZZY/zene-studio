@@ -59,11 +59,18 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-47.r1/logs/
 | build them | `cmake --build build --target HardwareIoTest HardwareOutputBusTest -j4` | 0 | `build-1.log` |
 | family, rebuilt | same `ctest -R` line as above | 0 | `test-2.log` - `100% tests passed out of 3` |
 | live probe | `cd tests && QT_QPA_PLATFORM=offscreen python3 $TMPDIR/ping-failed-probe.py build/zene` | 0 | `probe-1.log` |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` - `RESULT: PASS`, every gate `PASS` (complexity and file-length: "no new item in your files"; the run saw 0 changed files, and this commit adds only this report) |
+| gates, before the commit | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` - `RESULT: PASS`, every gate `PASS`, 0 changed files at that point |
+| gates, on the commit | the same `feature_check.py` line, after this report's commit | 0 | `gates-2.log` - `RESULT: PASS`, every gate `PASS`, 1 changed file (this report); complexity and file-length "no new item in your files" |
+| pre-submit check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-47` | 0 | `submit-1.log` - `RESULT: PASS - submit`, no FAIL |
 
 No `fix.patch` revert was run: no product file changed, so there is nothing to revert. No regression test was added,
 because the verdict is FALSE-POSITIVE; step 6 of the procedure and the proof schema ask for a `code-reference` instead,
 and `ControlHardwareIo` (which pins the two in-flight/measured strings) already passes.
+
+## Files committed
+
+- `docs/qwen-fixes-2026-10/cluster-new-p23-47.md` (this report). No product file, no test, no registration or list
+  file, and no command, schema or gate changed.
 
 ## Self-check
 
