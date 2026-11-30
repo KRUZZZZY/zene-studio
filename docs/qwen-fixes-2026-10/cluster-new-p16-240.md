@@ -104,9 +104,13 @@ Test matrix (paths checked, and where they are covered):
 | 4b GREEN run | `ctest -R '^StemModelStoreTest$' --output-on-failure` (`test-6-restored.log`) | 0 | `1/1 Test #694: StemModelStoreTest … Passed` |
 | Gate (as shipped) | `python3 …/qwen/feature_check.py <worktree>` (`gate-1-feature-check.log`) | 1 | `FAIL complexity — the gate itself failed (exit 2, no REGRESSION line)`; `build/feature-check/complexity.log`: `complexity-gate: lizard is not installed — run: pip install lizard`. Nothing in this change; the machine lacks the gate's tool and the sandbox mounts `~/.local` read-only (`pip install --user …`: `OSError: [Errno 30] Read-only file system: '/home/kruzzzzy/.local/lib'`, `pip-lizard.log`) |
 | Gate (with lizard) | `PYTHONPATH=/home/kruzzzzy/.cache/zene-tmp/pylib python3 …/qwen/feature_check.py <worktree>` (`gate-2-feature-check-with-lizard.log`) | 0 | `RESULT: PASS`; all eight gates PASS (`complexity`: "no new item in your files", `file-length`: same), lizard 1.26.1 installed with `pip install --target …/pylib lizard` (`pip-lizard.log` EXIT=0) |
+| Final committed run | `ctest -R '^StemModelStoreTest$' --output-on-failure` in `build/tests` on the committed tree (`test-7-final-committed.log`) | 0 | `1/1 Test #694: StemModelStoreTest … Passed` |
+| Pre-submit check | `PYTHONPATH=/home/kruzzzzy/.cache/zene-tmp/pylib python3 …/qwen/submit_check.py <worktree> new-p16-240` (`submit-1.log`) | 0 | `RESULT: PASS - submit`, no FAIL left |
 
 Files committed: `src/core/StemModelStore.cpp`, `include/StemSeparation/StemModelStore.h`,
-`tests/src/core/StemModelStoreTest.cpp`, `docs/qwen-fixes-2026-10/cluster-new-p16-240.md`. All four
+`tests/src/core/StemModelStoreTest.cpp`, `docs/qwen-fixes-2026-10/cluster-new-p16-240.md` (the report is
+a second commit on top of the tested product commit `1d0b052164`, since the final runs cited below
+came after it). All four
 are already registered (`tests/fork-sources.txt`), no new product file, so no list change was
 needed; the `fork-sources` and `all-sources-reproduce` gates confirm it.
 
