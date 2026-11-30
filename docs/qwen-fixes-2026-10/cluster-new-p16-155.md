@@ -84,7 +84,7 @@ ctest and the test binary from `build/tests`. Logs are new numbered files under
 | 12 | `QT_QPA_PLATFORM=offscreen ./PluginPortsMigrationTest invalidSbiSignatureIsRejected` | 0 | `test-3-green.log` |
 | 13 | `ctest -R '^PluginPortsMigrationTest$' --output-on-failure` (cwd `build/tests`) | 8 | `test-4-family.log.gz` |
 | 14 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` |
-| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-155` | see `submit-check-2.log` | `submit-check-2.log` |
+| 15 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-155` | 0 | `submit-check-2.log` (`RESULT: PASS - submit`) |
 
 Step 9 (RED, the historical buggy expression back in the product file):
 
