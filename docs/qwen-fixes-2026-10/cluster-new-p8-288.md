@@ -228,9 +228,10 @@ its poll), so the assertion that fails without the fix is on the widget, not on 
 ## Self-check
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p8-288` —
-`logs/submit-check-1.log`, **EXIT=0**, `RESULT: PASS - submit`: commits on the branch, working tree
-clean, the report, the test file, its registration in `tests/CMakeLists.txt`, and the gates all
-PASS. Re-run at the final commit (`logs/submit-check-2.log`, **EXIT=0**, same rows, `RESULT: PASS -
+round 1's `logs/submit-check-1.log` (r1 folder) and round 2's `logs/submit-check-1.log` (r2 folder),
+both **EXIT=0**, `RESULT: PASS - submit`: commits on the branch, working tree
+clean, the report, both test files, their registration in `tests/CMakeLists.txt`, and the gates
+all PASS. Re-run at the final commit (`logs/submit-check-2.log`, **EXIT=0**, same rows, `RESULT: PASS -
 submit`), and the green run at that commit is `logs/test-9.log` (`HEAD=65fd16b27d…`, `1/1 …
 Passed`, `EXIT=0`). The five ASK items are answered below, in their order.
 
