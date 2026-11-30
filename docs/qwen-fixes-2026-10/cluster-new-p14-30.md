@@ -133,6 +133,7 @@ The whole cycle is summarised in `logs/fix-patch-cycle.log`.
 | Command | EXIT | Result |
 |---|---|---|
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | gates-1.log: fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS ("no new item in your files"), file-length PASS ("no new item in your files"), **RESULT: PASS** |
+| same command, re-run with this report in the tree (4 changed files) | **0** | gates-2.log: same eight PASS rows, **RESULT: PASS** |
 
 ## Registration, realtime, undo
 
