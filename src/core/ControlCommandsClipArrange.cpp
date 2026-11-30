@@ -174,6 +174,16 @@ ControlResult timeScale(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("a tick would scale past the largest tick; nothing was changed"));
 	}
+	// factor 1 is the identity - no time scaling was asked for - so it writes nothing: no journal
+	// checkpoint, no warp mode (a sample clip switched to SourceTempo would stop following the song
+	// tempo and lead the one it had at the call instead, cluster new-p17-274), no auto-resize change,
+	// and the project is not marked modified. A call that changed nothing records no transaction.
+	if (factor == 1.0)
+	{
+		QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("factor"), factor},
+			{QStringLiteral("length"), ref.clip->length().getTicks()}};
+		return ControlResult::success(result);
+	}
 	const tick_t before = ref.clip->length().getTicks();
 	ref.clip->addJournalCheckPoint();
 	if (auto* midi = dynamic_cast<MidiClip*>(ref.clip))
