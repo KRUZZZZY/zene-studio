@@ -266,9 +266,10 @@ private slots:
 	//!
 	//! What is asserted is the process: a refusal is visible here as a clean
 	//! EXIT_FAILURE with no project loaded and nothing written - before the fix
-	//! the same command CRASHED instead. The sentence itself is checked too, with
-	//! QT_ASSUME_STDERR_HAS_CONSOLE because Qt hides qCritical() output when
-	//! stderr is not a console.
+	//! the same command CRASHED instead. The sentence is checked twice: once with
+	//! QT_ASSUME_STDERR_HAS_CONSOLE (stderr is a console) and once on the plain
+	//! run whose stderr is redirected, which is the invocation a script sees and
+	//! the one that was silent while the refusal went through Qt logging.
 	void missingTrackOutputIsRejectedBeforeSessionStartup()
 	{
 		QTemporaryDir home;
