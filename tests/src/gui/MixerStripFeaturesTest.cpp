@@ -30,18 +30,23 @@
  *    the VU or loudness reading;
  *  - Q050-339: the track and channel menus' delay entries show the stored offset and set it through their form;
  *  - Q050-340: the Input Meters window (the mixer view's menu) draws a meter per capture channel and per armed
- *    track, and window.input_meters answers what it shows.
+ *    track, and window.input_meters answers what it shows;
+ *  - D-VAL1 (gui-1129 session-a-mixer-fader-and-meter): the hovered fader's readout - its level and unit - survives
+ *    the strip's meter feed, which only adds its own numbers under it.
  *  Needs the real application; loads the build's console module for the Console's own controls. */
 
 #include <QtTest>
 
 #include <QApplication>
 #include <QJsonArray>
+#include <QApplication>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QJsonDocument>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QToolTip>
 
 #include <array>
 #include <cmath>
@@ -443,6 +448,35 @@ private slots:
 		QCOMPARE(window->armed()[0].level, 0.f);
 		recorder.track(0).disarm();
 		window->close();
+	}
+
+	//! D-VAL1 (gui-1129 session-a-mixer-fader-and-meter): the strip's live meter line must not swallow the fader's
+	//! own readout. With the pointer resting on the master fader, one tick of the mixer's meter feed leaves the
+	//! fader's level and its unit as the tooltip's first line, the meter numbers under it, and the application's
+	//! tooltip path (the cue filter) shows exactly that.
+	void theHoveredFaderKeepsItsValueAboveTheMeterLine()
+	{
+		MixerChannelView* master = strip(0);
+		QVERIFY(master != nullptr);
+		Fader* fader = master->fader();
+		QVERIFY(fader != nullptr);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(0);
+		QVERIFY(channel != nullptr && channel->isMaster());
+		channel->m_volumeModel.setValue(std::pow(10.f, -6.f / 20.f));  // -6.00 dB, told apart from the meter numbers
+		QCOMPARE(fader->accessibleValueText(), QStringLiteral("-6.00 dB"));
+		fader->setAttribute(Qt::WA_UnderMouse, true);  // what Qt marks when the pointer enters the fader
+		// One tick of the feed MixerView::updateFaders makes on MainWindow's 60 fps periodicUpdate. Its answer says
+		// whether it fed the bars (peak mode feeds them in the view instead); what this test needs is its tooltip write.
+		mixerviewoptions::feedMeter(fader, channel);
+		QVERIFY2(fader->toolTip().startsWith(QStringLiteral("-6.00 dB")), qPrintable(fader->toolTip()));
+		QVERIFY2(fader->toolTip().contains(QStringLiteral("Pre-fader peak")), qPrintable(fader->toolTip()));
+		QToolTip::hideText();
+		QHelpEvent help(QEvent::ToolTip, QPoint(2, 2), fader->mapToGlobal(QPoint(2, 2)));
+		QApplication::sendEvent(fader, &help);
+		const QString shown = QToolTip::text();
+		QToolTip::hideText();
+		QVERIFY2(shown.startsWith(QStringLiteral("-6.00 dB")), qPrintable(shown));
+		QVERIFY2(shown.contains(QStringLiteral("Pre-fader peak")), qPrintable(shown));
 	}
 
 private:
