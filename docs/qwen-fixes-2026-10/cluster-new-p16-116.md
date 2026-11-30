@@ -90,7 +90,7 @@ from this lane).
 | RED message | `FAIL!: ... 'tracker.m_messageCounts[i].load() == counts[i]' returned FALSE. (an unrecognized message was counted in slot 0)`, `Loc: ...MidiClockSourceTest.cpp(585)` | `test-1-red.log` | |
 | GREEN build | `cmake --build build --target MidiClockSourceTest -j4` | `build-2-green.log` | 0 |
 | GREEN run | `cd build/tests && ./MidiClockSourceTest unrecognizedClockMessageIsNotCounted` | `test-2-green.log` | **0** |
-| step 4b (first shape), save | `git diff -- src/core/MidiClockTracker.cpp > <logs>/fix.patch` | `fix.patch` | 0 |
+| step 4b (first shape), save | `git diff -- src/core/MidiClockTracker.cpp > <logs>/fix.patch` (this file was later overwritten by the final diff; only the final one is cited as evidence) | `fix.patch` (first shape) | 0 |
 | step 4b (first shape), reverse | `git apply -R <logs>/fix.patch` | — | 0 |
 | step 4b (first shape) build | `cmake --build build --target MidiClockSourceTest -j4` | `build-3-4b-unfixed.log` | 0 |
 | step 4b (first shape) RED | `cd build/tests && ./MidiClockSourceTest unrecognizedClockMessageIsNotCounted` | `test-3-4b-red.log` | **1** |
