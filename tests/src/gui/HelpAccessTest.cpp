@@ -45,6 +45,8 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTabWidget>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QTreeWidget>
 
@@ -262,6 +264,35 @@ private slots:
 				qPrintable(topic));
 		}
 		centre->close();
+	}
+
+	//! gui-1129: the UMP paragraph shows the MIDI input support document as a link, as the
+	//! accessibility paragraph does - the path is the anchor's own text and the anchor names the
+	//! document in the repository, so the manual renders it as a link rather than bare words.
+	void theMidiInputSupportDocumentIsALink()
+	{
+		QFile manual(ConfigManager::inst()->dataDir() + QStringLiteral("manual/index.html"));
+		QVERIFY(manual.open(QIODevice::ReadOnly));
+		QTextDocument page;
+		page.setHtml(QString::fromUtf8(manual.readAll()));
+		const QString path = QStringLiteral("docs/MIDI-INPUT-SUPPORT.md");
+		const QString url = QStringLiteral("https://github.com/KRUZZZZY/zene-studio/blob/main/") + path;
+		bool paragraphSeen = false;
+		bool linkSeen = false;
+		for (QTextBlock block = page.begin(); block.isValid(); block = block.next())
+		{
+			if (!block.text().contains(QStringLiteral("MIDI 2.0 and UMP input."))) { continue; }
+			paragraphSeen = true;
+			for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+			{
+				const QTextFragment piece = it.fragment();
+				if (!piece.text().contains(path)) { continue; }
+				linkSeen = piece.charFormat().isAnchor() && piece.charFormat().anchorHref() == url;
+			}
+		}
+		QVERIFY2(paragraphSeen, "the manual has no 'MIDI 2.0 and UMP input.' paragraph");
+		QVERIFY2(linkSeen, qPrintable(QStringLiteral("the manual shows %1 as text, not a link to %2").arg(path, url)));
+		QVERIFY2(QFile::exists(QStringLiteral("../../") + path), qPrintable(path));  // the link is not dead
 	}
 
 	//! Q050-159: one manual section and one tour step compare patterns, clips and launcher
