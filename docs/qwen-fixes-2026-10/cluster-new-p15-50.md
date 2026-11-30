@@ -68,7 +68,7 @@ static_assert(std::is_same_v<decltype(qMax(1, channels.size())), qsizetype>,
 | 3 | `QT_QPA_PLATFORM=offscreen ./probe-qmax` | **0** | `002-probe-qmax-build.log` (`RUN_EXIT=0`, `qt=6.12.0 keep=3 promoted=3`) |
 | 4 | header/version excerpt (`qtcoreversion.h`, `qminmax.h`, `g++ --version`) | **0** | `003-qt-qmax-headers.log` |
 | 5 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `004-feature-check.log` - all eight gates PASS |
-| 6 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-50` | 0 | `005-submit-check.log` |
+| 6 | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-50` | **0** | `005-submit-check.log` - `RESULT: PASS - submit`, five checks PASS, five ASKs answered below |
 
 ## Limits
 
@@ -85,7 +85,7 @@ static_assert(std::is_same_v<decltype(qMax(1, channels.size())), qsizetype>,
 - **FALSE-POSITIVE evidence (code / intended contract):** `/usr/include/qt6/QtCore/qminmax.h:37-44` (the promoted `qMax`) with `CMakeLists.txt:368` (Qt 6.0.0 floor) and Qt 6.0.4's `qglobal.h` (URL above); the contract the line implements at `src/core/DawProjectSession.cpp:354-358`; the successful rebuild of the TU (log 001); `src/core/DawProjectSession.cpp:650` is the site itself.
 - **Audio-thread, undo, commands:** no code changed. The line runs on the project-apply path (GUI/import thread), not on the audio thread; undo is untouched, and no control command was added, so the `ControlCommandsSnapshot` canary does not move.
 - **Registration and gates:** no product or test source added, so `tests/fork-sources.txt` and `tests/upstream-modifications.txt` need no entry; `feature_check.py` exits 0 with all eight gates PASS (log 004).
-- **Completion check:** `submit_check.py <worktree> new-p15-50` is run after this commit; its table is in `005-submit-check.log`.
+- **Completion check:** `submit_check.py <worktree> new-p15-50` exits **0** (`RESULT: PASS - submit`): commits on the branch, working tree clean, this report, "claim-only closure: independent QA must verify its cited code/contract", and the gates all PASS (log `005-submit-check.log`).
 
 ## Other findings
 
