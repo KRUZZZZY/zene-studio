@@ -111,6 +111,7 @@ SET(LMMS_SRCS
 	gui/CommandFormFields.cpp
 	gui/CommandMetadata.cpp
 	gui/CommandRun.cpp
+	gui/RevisionComparisonText.cpp
 	gui/LayoutMenu.cpp
 	gui/CommandListDialog.cpp
 	gui/ListTable.cpp
