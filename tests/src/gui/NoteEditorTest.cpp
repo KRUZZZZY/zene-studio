@@ -75,6 +75,25 @@ Note* noteAt(MidiClip* clip, int position, int key)
 	return nullptr;
 }
 
+//! Counts the paints one widget receives. A test drains the queue, acts, and pumps it again: what a paint
+//! went to then was asked for by the act (no waits and no timers - the queue is empty when the act starts).
+class PaintProbe : public QObject
+{
+public:
+	void reset() { m_paints = 0; }
+	int paints() const { return m_paints; }
+
+protected:
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++m_paints; }
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	int m_paints = 0;
+};
+
 } // namespace
 
 class NoteEditorTest : public QObject
@@ -1015,7 +1034,96 @@ private slots:
 		QVERIFY(paint->isChecked());
 	}
 
+	//! gui-1129-session-note-editor-undo-v19 (Terra sweep m0-train-55): a note drawn with the Draw tool, then
+	//! Ctrl+Z without moving the pointer. The undo removes the note from the clip and repaints the note area and
+	//! the velocity lane - the note and its stem go. What the repaint then paints in that cell is the Draw tool's
+	//! idle hover preview, the one it paints over every empty cell (NoteCanvasInput.cpp:532 calls
+	//! paintHoverPreview at Drag::None, :555-566 fills the cell at 90/255), not the undone note: the sweep's
+	//! leftover is that preview, and it goes with the pointer. The velocity lane has no such preview - its stems
+	//! come from the clip's notes only (NoteLanePaint.cpp:89-111) - so nothing of it may stay. The three steps
+	//! are separate so that each one's branching stays small (the complexity gate counts test functions too).
+	void theUndoOfADrawnNoteRepaintsItsCellAsTheIdleHoverPreview()
+	{
+		drawTheNoteUnderTheIdlePointer();
+		undoTheNoteAndCountItsRepaints();
+		theUndoneCellPaintsTheIdlePreviewAndNoStem();
+		thePreviewGoesWithThePointer();
+	}
+
 private:
+	//! Hover an empty cell inside the clip, then click it: the cell's preview pixel, the drawn note's own pixel,
+	//! and the velocity lane's picture before and with the note. The pointer rests on the cell, as in the sweep.
+	void drawTheNoteUnderTheIdlePointer()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QVERIFY2(m_editor->laneView()->isVisible(), "the velocity lane is not on screen - it cannot be seen going empty");
+		m_editor->setTool(NoteTool::Draw);
+		m_undoCell = point(288, 62);
+		QVERIFY2(canvas->noteAt(m_undoCell) == nullptr, "the cell is not empty");
+
+		QTest::mouseMove(canvas, m_undoCell);
+		m_hoverPreviewPixel = canvas->grab().toImage().pixel(m_undoCell);
+		m_laneEmpty = m_editor->laneView()->grab().toImage();
+
+		// The click draws the note there (one note.add), and a drawn note paints solid, unlike the preview.
+		QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, m_undoCell);
+		QVERIFY2(noteAt(m_clip, 288, 62) != nullptr, "the click drew no note");
+		m_drawnPixel = canvas->grab().toImage().pixel(m_undoCell);
+		QVERIFY2(m_drawnPixel != m_hoverPreviewPixel, "a drawn note and the idle preview paint the same pixel");
+		QVERIFY2(m_editor->laneView()->grab().toImage() != m_laneEmpty, "the velocity lane painted no stem for the note");
+	}
+
+	//! Ctrl+Z, the pointer still on the cell - the Edit menu's Undo action runs control.undo (MainWindow.cpp:399,
+	//! :405) - and the repaints it asks the two views for. The probe's own control runs first, so a zero below is
+	//! the undo's and not the probe's.
+	void undoTheNoteAndCountItsRepaints()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QWidget* lane = m_editor->laneView();
+		PaintProbe canvasProbe;
+		PaintProbe laneProbe;
+		canvas->installEventFilter(&canvasProbe);
+		lane->installEventFilter(&laneProbe);
+		QCoreApplication::processEvents();
+		canvasProbe.reset();
+		laneProbe.reset();
+		canvas->update();
+		lane->update();
+		QCoreApplication::processEvents();
+		QVERIFY2(canvasProbe.paints() > 0 && laneProbe.paints() > 0, "the repaint probe sees no paint at all");
+		QCoreApplication::processEvents();
+		canvasProbe.reset();
+		laneProbe.reset();
+		QVERIFY(undo());
+		QVERIFY2(noteAt(m_clip, 288, 62) == nullptr, "the undo did not remove the note");
+		QCoreApplication::processEvents();
+		const int canvasPaints = canvasProbe.paints();
+		const int lanePaints = laneProbe.paints();
+		canvas->removeEventFilter(&canvasProbe);
+		lane->removeEventFilter(&laneProbe);
+		QVERIFY2(canvasPaints > 0, "the undo asked the note area for no repaint");
+		QVERIFY2(lanePaints > 0, "the undo asked the velocity lane for no repaint");
+	}
+
+	//! What the undo's repaint leaves under the pointer: the idle preview the same hole painted before a note
+	//! existed, not the note - and the velocity lane's empty picture, with no stem for the removed note.
+	void theUndoneCellPaintsTheIdlePreviewAndNoStem()
+	{
+		const QImage undone = m_editor->canvas()->grab().toImage();
+		QVERIFY2(undone.pixel(m_undoCell) != m_drawnPixel, "the undone note is still painted in its cell");
+		QCOMPARE(undone.pixel(m_undoCell), m_hoverPreviewPixel);
+		QVERIFY2(m_editor->laneView()->grab().toImage() == m_laneEmpty, "the velocity lane still paints the undone stem");
+	}
+
+	//! The preview is the pointer's paint, not the undo's: the pointer leaving the note area takes it away.
+	void thePreviewGoesWithThePointer()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		QEvent leave(QEvent::Leave);
+		QCoreApplication::sendEvent(canvas, &leave);
+		QVERIFY2(canvas->grab().toImage().pixel(m_undoCell) != m_hoverPreviewPixel,
+			"the idle preview is painted with the pointer off the note area");
+	}
 	//! The toolbar's button for the action named @a text, found as a user finds it: by its label.
 	ShellButton* toolButtonNamed(const QString& text) const
 	{
@@ -1093,6 +1201,12 @@ private:
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
 	NoteEditor* m_editor = nullptr;
+	//! The gui-1129 scenario's captured pictures: the cell under the idle pointer, its preview pixel, the
+	//! drawn note's own pixel, and the velocity lane's picture before the note.
+	QPoint m_undoCell;
+	QRgb m_hoverPreviewPixel = 0;
+	QRgb m_drawnPixel = 0;
+	QImage m_laneEmpty;
 };
 
 QTEST_MAIN(NoteEditorTest)
