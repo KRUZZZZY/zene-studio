@@ -173,8 +173,9 @@ from the patch reaches the Linux product binary.
   whole `build/` tree is git-ignored (`git status --ignored` reports `!! build/`).
   `git status --porcelain` is clean apart from this cluster's own files, and nothing in that
   directory is a build input or is committed. I left them in place.
-- **Pre-submit check.** Run after this commit; its output is saved as `submit-1.log` in this
-  run's log folder, and the verdict line is added to this section once it has run.
+- **Pre-submit check.** `python3 …/submit_check.py <worktree> new-p21-105` printed
+  `RESULT: PASS - submit` with no FAIL item (exit 0, `submit-1.log` in this run's log
+  folder; re-run on the final commit as `submit-2.log`).
 
 ## Other findings
 
