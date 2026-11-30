@@ -1260,6 +1260,11 @@ set(LMMS_TESTS
 	src/core/SmfInterchangeRoundTripTest.cpp
 	# Q050-020: the MIDI export's conductor track, track identity and 480-ppq timing, parsed back.
 	src/core/MidiExportTest.cpp
+	# Cluster new-p15-124: a time-signature denominator that is not a power of two has no
+	# exponent in an SMF, so the writer refuses it and the export refuses a session that would
+	# have to state another metre. Its own executable: the writer cases check exact bytes and
+	# the export cases drive project.export_midi, and MidiExportTest.cpp is at the file cap.
+	src/core/MidiExportTimeSignatureTest.cpp
 	# DAWproject import / export (feature row 37): the round trip that compares
 	# the MODEL - tracks, clips, notes, mixer channels, tempo map - rather than
 	# the file or its hash. A separate executable so the file stays inside the
@@ -3120,6 +3125,7 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# 0.5.0 W3 engine: post-fader inserts and chain.receive load the build's amplifier and receiver modules.
 		OR LMMS_TEST_NAME STREQUAL "W3EngineTest"
 		OR LMMS_TEST_NAME STREQUAL "MidiExportTest"
+		OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest"
 		# 0.5.0 wave 2: layers and parts load a real instrument; the reference project copies a real effect.
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLayersCommandsTest"
 		OR LMMS_TEST_NAME STREQUAL "InstrumentLayerZonePublishTest"
@@ -3352,7 +3358,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	endif()
 
 	# Q050-020: the MIDI export test loads the midiexport module through the plug-in factory.
-	if(LMMS_TEST_NAME STREQUAL "MidiExportTest")
+	# Cluster new-p15-124: its time-signature half drives project.export_midi the same way.
+	if(LMMS_TEST_NAME STREQUAL "MidiExportTest" OR LMMS_TEST_NAME STREQUAL "MidiExportTimeSignatureTest")
 		add_dependencies(${LMMS_TEST_NAME} midiexport)
 		set_tests_properties(${LMMS_TEST_NAME} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 	endif()
