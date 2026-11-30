@@ -51,6 +51,9 @@ namespace
 {
 
 constexpr int kKeyboardWidth = 84;
+//! How wide the accent mark beside an in-scale key is; the tonic's is twice as wide, as its row's tint is
+//! stronger (gui-1129).
+constexpr int kScaleMark = 3;
 constexpr int kRulerHeight = 24;
 
 bool centred(const NoteLaneSpec& spec) { return spec.minimum < 0; }
@@ -89,7 +92,11 @@ void NoteKeyboardView::paintEvent(QPaintEvent*)
 		QColor face = black ? pal.base : pal.control;
 		if (key == m_pressed) { face = pal.accent; }
 		p.fillRect(r.adjusted(black ? width() / 3 : 0, 0, 0, 0), face);
-		if (m_state.highlightScale && g.inScale(key)) { p.fillRect(QRect(0, r.top(), 3, r.height()), pal.accent); }
+		if (m_state.highlightScale && g.inScale(key))
+		{
+			const int mark = key % 12 == g.scaleRoot() ? 2 * kScaleMark : kScaleMark;
+			p.fillRect(QRect(0, r.top(), mark, r.height()), pal.accent);
+		}
 		paintLabel(p, r, key);
 	}
 	p.fillRect(QRect(width() - 1, 0, 1, height()), pal.base);
