@@ -66,16 +66,17 @@ attempt is saved at `logs/seam-and-test-attempt.patch`. The test built a spare s
 `std::make_unique<Song>()` and failed to compile in `logs/build-1.log`:
 
 ```
-error: 'lmms::Song::Song()' is private within this context
-error: 'virtual lmms::Song::~Song()' is private within this context
+error: ‘lmms::Song::Song()’ is private within this context
+error: ‘virtual lmms::Song::~Song()’ is private within this context
 ...
 make: *** [Makefile:9588: SessionPerformTest] Error 2
 EXIT=2
 ```
 
 The only other way to obtain a second `Song` is `Engine::destroy()` followed by `Engine::init()` in one test
-process (legal: `Engine` is the friend). No test does that - every test file has one `init`/`destroy` pair in
-`initTestCase`/`cleanupTestCase` - and no run mode does either (E5, E6). I did not add such a restart to a
+process (legal: `Engine` is the friend). No test does that - each test file has one `init`/`destroy` pair (e.g.
+`tests/src/core/SessionPerformTest.cpp:105`/`:114`, `tests/src/core/ArrangeToolsTestParts1.h:28`/`:33`)
+- and no run mode does either (E5, E6). I did not add such a restart to a
 test: it would tear down and rebuild the mixer, audio engine, journal and song inside a suite that never does
 this, to exercise a state the product cannot reach. That is an environment change, not a regression test.
 
