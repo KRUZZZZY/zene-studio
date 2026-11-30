@@ -195,7 +195,15 @@ void MidiClockTracker::unlock() noexcept
 
 void MidiClockTracker::update(quint64 timestampNs) noexcept
 {
-	if (!m_locked.load()) { return; }
+	// The timeout belongs to the WINDOW, not to the lock: a stream that stops
+	// after a few pulses and never locked still keeps its old timestamps in the
+	// measurement window, and the next pulse after the pause would measure
+	// across the gap - a window that reports a tempo several times too slow,
+	// whose drift check then throws the lock away a whole quarter note later
+	// than the stream's own rate would have given it. So the window is aged
+	// whether or not it locked, and only when there is one to age: after an
+	// expiry (or a reset, or a STOP) `m_windowStartNs` is back to 0.
+	if (!m_locked.load() && m_windowStartNs.load() == 0) { return; }
 	const quint64 last = m_lastPulseNs.load();
 	const quint64 ageMs = timestampNs > last ? (timestampNs - last) / 1000000 : 0;
 	if (ageMs > LockTimeoutMs) { unlock(); }

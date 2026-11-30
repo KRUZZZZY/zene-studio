@@ -70,6 +70,11 @@
 # on a pipe it could not create, then a retried listen() assigned over the joinable std::thread and called
 # std::terminate). It is under include/, so the recipe below derives it with no pathspec change; the entry
 # is emitted in the sorted source list and no other entry changed.
+# 2026-11-30 (cluster new-p17-98): tests/src/core/MidiClockExpiryTest.cpp is fork-NEW - the regression for
+# the MIDI clock lock timeout belonging to the pulse WINDOW and not to the lock: a stream that stopped
+# before it locked kept its old timestamps, so a resumed device measured across the pause and needed an
+# extra quarter note to lock. Its own binary because MidiClockTest.cpp, which covers the same tracker's
+# rate arithmetic, is at the file-length ratchet (500 of 500 code lines). No other entry changed.
 # Regenerate with (base = 4e677cb6c6ab, the upstream commit this fork is based on):
 #   { git diff --name-only --diff-filter=A 4e677cb6c6ab HEAD -- src include plugins tests/src/core tests/src/plugins tests/src/tracks \
 #       | grep -E '\.(cpp|c|h|hpp|cc|cxx)$' \
@@ -2942,6 +2947,7 @@ tests/src/core/MasteringUndoFailureTest.cpp
 tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
+tests/src/core/MidiClockExpiryTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
 tests/src/core/MidiExportTest.cpp
 tests/src/core/MidiInputTransformTest.cpp

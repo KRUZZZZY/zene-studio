@@ -601,6 +601,11 @@ set(LMMS_TESTS
 	# unnamed raw-client stream is still followed while no source is chosen, and a
 	# name the follower cannot hold is refused invalid_args.
 	src/core/MidiClockSourceTest.cpp
+	# Cluster new-p17-98: the lock timeout belongs to the pulse WINDOW, not to the lock - a
+	# stream that stops before it locked is aged out too, so a resumed device locks after one
+	# quarter note of its own pulses. Own binary because MidiClockTest.cpp is at the file-length
+	# ratchet (500 of 500 code lines).
+	src/core/MidiClockExpiryTest.cpp
 	src/core/MidiInputGateTest.cpp
 	src/core/MidiWinMMShortMessageTest.cpp
 	src/core/MidiLearnThreadTest.cpp
