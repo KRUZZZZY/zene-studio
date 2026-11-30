@@ -32,6 +32,10 @@
 //!      (the OFF build has no session code at all, so that is the same claim).
 //!   2. a Trigger launch on track 0 -> MUST differ: the launched clip takes the
 //!      track over (SPEC-zene-studio A1) and its arrangement content stops.
+//!      "differs" is not enough on its own (BUG 9, cluster new-p14-306): a
+//!      launch that only silences the arrangement track also differs, so one
+//!      case gives the cell deterministic audio of its own and asserts that
+//!      audio is IN the render.
 //!   3. a Gate press+release        -> MUST be byte-identical to (1): the
 //!      trigger was released before its grid line, so nothing ever launched.
 //!      This is the control that shows (2) is caused by the *launch firing*,
@@ -46,13 +50,16 @@
 #include <QFile>
 #include <QString>
 #include <QTemporaryDir>
+#include <QtEndian>
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <thread>
 #include <type_traits>
 #include <vector>
 
+#include "AudioEngine.h"
 #include "Engine.h"
 #include "AllocationProbe.h"
 #include "LinkRealtimeProbe.h"
@@ -62,6 +69,7 @@
 #include "SampleClip.h"
 #include "SampleFrame.h"
 #include "SampleTrack.h"
+#include "SessionAudioCells.h"
 #include "SessionScheduler.h"
 #include "Song.h"
 
@@ -74,6 +82,11 @@ namespace
 //! test quick, long enough to be a whole bar of song at the default tempo.
 constexpr int kSampleRate = 44100;
 
+//! Frames of the launched cell's audio the render is searched for. Long enough
+//! that no other signal can carry the same sequence of signs by accident
+//! (2^-64), short enough to survive a launch that fires late in the render.
+constexpr std::size_t kMarkerFrames = 64;
+
 QString sha256( const QByteArray& data )
 {
 	return QString::fromLatin1(
@@ -85,6 +98,83 @@ void printEvidence( const char* label, const QByteArray& data )
 	std::fprintf( stdout, "AB_EVIDENCE %s bytes=%d sha256=%s\n",
 		label, static_cast<int>( data.size() ), qPrintable( sha256( data ) ) );
 	std::fflush( stdout );
+}
+
+/*! The audio the launched SESSION CELL holds: deterministic +-0.25, one value
+ *  per frame, from a fixed LCG. Only the ORDER OF SIGNS is used below, so the
+ *  measurement survives any positive gain the mixer applies; the sequence is
+ *  the cell's own, distinct from the arrangement clip's own pattern. */
+std::vector<SampleFrame> cellAudio()
+{
+	constexpr unsigned kStep = 1103515245u;
+	constexpr unsigned kIncrement = 12345u;
+	std::vector<SampleFrame> frames( static_cast<std::size_t>( kSampleRate ) );
+	unsigned state = 0x1234567u;
+	for( SampleFrame& frame : frames )
+	{
+		state = state * kStep + kIncrement;  // unsigned: wraps the same way everywhere
+		const float value = ( ( state >> 16 ) & 1u ) != 0 ? 0.25f : -0.25f;
+		frame[0] = value;
+		frame[1] = -value;
+	}
+	return frames;
+}
+
+//! The sign of the first @a count frames' LEFT channel: +1, -1, or 0.
+std::vector<int> signsOf( const std::vector<SampleFrame>& frames, std::size_t count )
+{
+	const std::size_t end = std::min( count, frames.size() );
+	std::vector<int> signs;
+	signs.reserve( end );
+	for( std::size_t f = 0; f < end; ++f )
+	{
+		signs.push_back( frames[f][0] > 0.0f ? 1 : ( frames[f][0] < 0.0f ? -1 : 0 ) );
+	}
+	return signs;
+}
+
+/*! The WAV's sample payload (the `data` chunk's bytes), or an empty array when
+ *  there is none. Searched from offset 12, so the RIFF/WAVE preamble - which
+ *  contains no `data` - cannot match. */
+QByteArray pcmData( const QByteArray& wav )
+{
+	const int at = wav.indexOf( "data", 12 );
+	if( at < 0 || at + 8 > wav.size() )
+	{
+		return QByteArray();
+	}
+	const auto* bytes = reinterpret_cast<const uchar*>( wav.constData() + at + 4 );
+	const auto declared = static_cast<qsizetype>( qFromLittleEndian<quint32>( bytes ) );
+	return wav.mid( at + 8, std::min( declared, wav.size() - ( at + 8 ) ) );
+}
+
+//! The sign of every frame's LEFT channel of the fixture's 16-bit stereo WAV:
+//! +1, -1, or 0. The export is always Depth16Bit/Stereo (see render()). */
+std::vector<int> leftSigns( const QByteArray& wav )
+{
+	const QByteArray pcm = pcmData( wav );
+	const int frames = static_cast<int>( pcm.size() / 4 );  // 2 bytes per sample, 2 channels
+	std::vector<int> signs;
+	signs.reserve( static_cast<std::size_t>( frames ) );
+	for( int f = 0; f < frames; ++f )
+	{
+		const auto* sample = reinterpret_cast<const uchar*>( pcm.constData() + f * 4 );
+		const auto value = static_cast<qint16>( qFromLittleEndian<quint16>( sample ) );
+		signs.push_back( value > 0 ? 1 : ( value < 0 ? -1 : 0 ) );
+	}
+	return signs;
+}
+
+//! Offset of the first frame at which @a file carries @a marker as consecutive
+//! frames, or -1 when it does not.
+long firstSignRun( const std::vector<int>& file, const std::vector<int>& marker )
+{
+	if( marker.empty() || file.size() < marker.size() )
+	{
+		return -1;
+	}
+	const auto at = std::search( file.begin(), file.end(), marker.begin(), marker.end() );
+	return at == file.end() ? -1 : static_cast<long>( at - file.begin() );
 }
 
 } // namespace
@@ -174,6 +264,39 @@ private slots:
 			"not driving the audio path" );
 	}
 
+	//! BUG 9 (cluster new-p14-306): the launched cell HOLDS audio of its own,
+	//! and that audio has to be in the render. "before != after" cannot say
+	//! that: a launch that only takes the arrangement track over changes the
+	//! bytes while the session clip renders nothing - the state
+	//! SessionPlaybackRenderTest::aColumnTakenOverByAnEmptyCellStaysSilent
+	//! measures as silence.
+	void launchedCellAudioIsInTheRender()
+	{
+		buildFixture( /*withSessionAudio=*/true );
+		const QByteArray before = render();
+
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		QVERIFY( scheduler.requestLaunch( 0, 0, LaunchMode::Trigger, LaunchQuantisation::Bar ) );
+
+		const QByteArray after = render();
+		printEvidence( "launched-cell-audio", after );
+
+		const long at = cellAudioFrame( after );
+		std::fprintf( stdout, "AB_EVIDENCE launched-cell-audio first_frame=%ld\n", at );
+		std::fflush( stdout );
+
+		QVERIFY2( scheduler.completedLaunches() > 0,
+			"the launch never reached the audio thread" );
+		QVERIFY2( cellAudioFrame( before ) < 0,
+			"the never-launched render already carries the cell's audio, so finding "
+			"it after a launch would prove nothing" );
+		QVERIFY2( at >= 0,
+			"the launched session cell's own audio is not in the render - the launch "
+			"silenced the arrangement track without rendering the clip" );
+		QVERIFY2( before != after,
+			"a launched session clip did not change the render" );
+	}
+
 	//! The control on the control: a Gate trigger released before its grid line
 	//! never starts, so the render must be exactly the one with no launch at
 	//! all. This separates "the launch fired" from "a request was made".
@@ -202,8 +325,15 @@ private:
 	/*! One plugin-free arrangement: a sample track whose clip carries an
 	 *  in-memory, deterministic stereo buffer. No instrument plugin, no file,
 	 *  so the fixture cannot depend on what is loadable in the test
-	 *  environment. */
-	void buildFixture()
+	 *  environment.
+	 *
+	 *  @a withSessionAudio also gives the launched session cell audio of its
+	 *  own: the content a cell publishes (`publishSlotContent`, an AUDIO cell's
+	 *  shape: patternId -1 WITH its clip) and the renderer such a column gets
+	 *  on a sample track (sessionaudio::prepare's ensureHandle,
+	 *  src/core/SessionAudioCells.cpp:241) - so a launch renders the clip
+	 *  instead of only silencing the track. */
+	void buildFixture( bool withSessionAudio = false )
 	{
 		Song* song = Engine::getSong();
 		song->clearProject();
@@ -225,7 +355,32 @@ private:
 		clip->setSampleBuffer( buffer );
 		clip->movePosition( TimePos( 0 ) );
 
+		if( withSessionAudio )
+		{
+			addSessionCellAudio( *song, track );
+		}
+
 		song->updateLength();
+	}
+
+	//! Publishes the cell's audio and gives its column the renderer that plays
+	//! it. Model thread, the same two steps publishSessionCell() takes.
+	void addSessionCellAudio( Song& song, SampleTrack* track )
+	{
+		std::vector<SampleFrame> audio = cellAudio();
+		m_cellSigns = signsOf( audio, kMarkerFrames );
+		m_cell = std::make_shared<const SampleBuffer>( std::move( audio ), kSampleRate );
+		QVERIFY( song.sessionScheduler().publishSlotContent(
+			0, 0, -1, 0, false, 0, m_cell.get() ) );
+		QVERIFY( Engine::audioEngine()->addPlayHandle( new SessionCellPlayHandle( track ) ) );
+	}
+
+	//! Where in @a wav the launched cell's own audio starts: the first offset
+	//! at which the render carries the first kMarkerFrames frames' signs of its
+	//! clip, in order, or -1 when the cell's audio is not in the render at all.
+	long cellAudioFrame( const QByteArray& wav ) const
+	{
+		return firstSignRun( leftSigns( wav ), m_cellSigns );
 	}
 
 	//! Renders the current song through the real export path and returns the
@@ -256,6 +411,11 @@ private:
 	}
 
 	QTemporaryDir m_dir;
+	//! The launched cell's clip and the sign sequence the render is searched
+	//! for. The clip outlives every fixture: the scheduler's content table and
+	//! its renderer name it until the next clearProject() resets them.
+	std::shared_ptr<const SampleBuffer> m_cell;
+	std::vector<int> m_cellSigns;
 };
 
 QTEST_GUILESS_MAIN( SessionSchedulerRenderTest )

@@ -1,0 +1,184 @@
+FIXED
+
+# cluster new-p14-306 — BUG 9: "Render test can pass without rendering a session clip"
+
+`tests/src/core/SessionSchedulerRenderTest.cpp` (historically line 163)
+
+## Verdict and why
+
+REAL — as a defect in the TEST, not in the product. Measured both halves this session:
+
+1. **The product renders a launched session cell's audio through the export path.**
+   `Song::processNextBuffer()` asks the scheduler what the column plays
+   (`src/core/Song.cpp:678-679`), skips the arrangement track while a session slot owns it
+   (`src/core/Song.cpp:666-686`) and renders the published content; an AUDIO cell's clip is
+   published by `publishSessionCell()` (`src/core/SessionPlayback.cpp:204-226`) and played by
+   `SessionCellPlayHandle::play()` (`src/core/SessionAudioCells.cpp:109-140`), whose handle a
+   sample track's column gets from `sessionaudio::prepare()` (`src/core/SessionAudioCells.cpp:241`).
+   My new case measures the cell's own deterministic audio **at frame 0** of the launched export.
+
+2. **The old assertion could pass with session clip rendering broken — measured, not argued.**
+   With `SessionCellPlayHandle::play()` made to render silence (the exact failure mode the
+   finding describes; a temporary probe patch, logged as `logs/fix.patch`), the pre-existing
+   case `launchedClipChangesTheRender()` still PASSED (`AB_EVIDENCE launched-trigger
+   sha256=6b07c10591fdc9adedc0155b2e6854a5fde939e29f924971b0256f37d4e9b328`, byte-identical to
+   the empty-cell render), while the new case failed with `first_frame=-1`. That is the
+   finding's claim reproduced in one binary:
+   `logs/test-red-direct.log`. The state is not hypothetical either: the sibling test
+   `SessionPlaybackRenderTest::aColumnTakenOverByAnEmptyCellStaysSilent()`
+   (`tests/src/core/SessionPlaybackRenderTest.cpp:243`) proves that a take-over with nothing to
+   play is silent — which is exactly what "before != after" can be measuring.
+
+The fix is in the test: the fixture can now give the launched cell audio of its own, and the new
+case asserts that this audio is IN the render instead of only that the render changed.
+
+## What changed (tests only — no product file touched)
+
+Three files, no product code: the test, its registration reason, and this report.
+
+- `tests/src/core/SessionSchedulerRenderTest.cpp:107` `cellAudio()` — the cell's clip:
+  deterministic +-0.25 per frame from a fixed LCG, distinct from the arrangement clip's pattern.
+- `:124` `signsOf()`, `:139` `pcmData()`, `:153` `leftSigns()`, `:170` `firstSignRun()` —
+  the measurement: the render is searched for the clip's first `kMarkerFrames` (= 64, `:88`)
+  LEFT-channel **signs, in order**. Signs are invariant under any positive gain (track volume,
+  pan law, master fader), so the check cannot be satisfied by a level coincidentally matching,
+  and 64 frames of the cell's own pseudo-random sequence cannot occur by accident (2^-64).
+- `:336` `buildFixture( bool withSessionAudio = false )` — the three existing cases call it
+  unchanged (default argument), so their fixtures and bytes are untouched
+  (`no-launch-run1/2` and `gate-cancelled` still hash to `1bf81f9c…40a66e` before and after).
+- `:368` `addSessionCellAudio()` — the same two steps `publishSessionCell()` takes: publish the
+  cell's content (`publishSlotContent(0, 0, -1, 0, false, 0, clip)`, the AUDIO-cell shape:
+  patternId -1 WITH its clip) and give the column its renderer (`SessionCellPlayHandle` on the
+  sample track). No plugin, no file — the fixture stays plugin-free.
+- `:273` `launchedCellAudioIsInTheRender()` — the regression test: render before, launch,
+  render after; assert the launch reached the audio thread, the never-launched render does NOT
+  carry the cell's audio, the launched render DOES (`:293`), and the bytes differ. It prints the
+  match offset as evidence (`AB_EVIDENCE launched-cell-audio first_frame=0`).
+- `tests/upstream-modifications.txt` (the entry for this inherited test file, line 2249) — the
+  reason for the fork's divergence now also names this cluster, as the registration rule asks.
+
+Nothing runs on the audio thread: the new code is test-side model-thread setup and file parsing.
+No control command, no undo step, no limit, no saved format.
+
+## Commands and exit codes (copied from the logs in
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p14-306.r1/logs`)
+
+Baseline, before any edit:
+
+- `cmake --build build --target SessionSchedulerRenderTest -j4` → **EXIT 0** (`build-1.log`)
+- `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` → **EXIT 0**,
+  `1/1 … Passed 0.60 sec` (`test-1.log`)
+
+New test built and run (product untouched — it PASSES, which is how I learned the product path
+works; the first build failed to compile because of my own `std::min(int, qsizetype)`:
+**EXIT 2** in `build-2.log`):
+
+- `cmake --build build --target SessionSchedulerRenderTest -j4` → **EXIT 0** (`build-3.log`)
+- `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` → **EXIT 0**
+  (`test-2.log`)
+- `./SessionSchedulerRenderTest` → **EXIT 0**, `Totals: 8 passed, 0 failed, 0 skipped`
+  (`test-3-direct.log`), then after adding the offset evidence: **EXIT 0**, 8 passed
+  (`test-4-direct.log`, `AB_EVIDENCE launched-cell-audio first_frame=0`)
+
+Step 4b — proof the test catches the bug. No product file is part of this fix, so the product
+side was demonstrated the only honest way: by breaking the session cell's renderer and showing
+the new assertion fails where the old one does not.
+
+```
+git diff -- src/core/SessionAudioCells.cpp > $LOG/fix.patch   # DIFF_EXIT=0, 12-line patch
+git apply -R $LOG/fix.patch                                   # REVERSE_APPLY_EXIT=0
+git apply $LOG/fix.patch                                      # APPLY_EXIT=0 (probe active)
+```
+
+- `cmake --build build --target SessionSchedulerRenderTest -j4` → **EXIT 0** (`build-red.log`)
+- `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` → **EXIT 8**
+  (`test-red.log`): `Totals: 7 passed, 1 failed`
+- `./SessionSchedulerRenderTest` → **EXIT 1** (`test-red-direct.log`):
+  `PASS launchedClipChangesTheRender()` and
+  `FAIL! launchedCellAudioIsInTheRender() 'at >= 0' returned FALSE … first_frame=-1`
+- restore: `git apply -R $LOG/fix.patch` → **REVERSE_APPLY_EXIT=0** (`sensitivity-step2.log`);
+  `git status --short` shows only the test file
+- `cmake --build build --target SessionSchedulerRenderTest -j4` → **EXIT 0** (`build-green.log`)
+- `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` → **EXIT 0**
+  (`test-green.log`); `./SessionSchedulerRenderTest` → **EXIT 0**, 8 passed
+  (`test-green-direct.log`)
+
+After the last comment/cast tidy-up, rebuilt and rerun:
+
+- `cmake --build build --target SessionSchedulerRenderTest -j4` → **EXIT 0** (`build-5.log`)
+- `cd build/tests && ctest -R SessionSchedulerRenderTest --output-on-failure` → **EXIT 0**
+  (`test-5.log`)
+
+Wider family (same command family, `ctest -R Session`, 39 entries) → **EXIT 8**
+(`test-family.log`): `18% tests passed, 32 tests failed out of 39`. The failures are
+environmental, not this change: 28 are `Not Run` because this build tree has only
+`SessionSchedulerRenderTest` built (`Unable to find executable:
+…/build/tests/SessionPlaybackTest` and so on), and `ControlSessionTransitions` fails its
+"launched MIDI cell sounds" / "landed clip sounds in the arrangement" checks with `None LUFS`
+— it needs the tripleoscillator plugin, which this build does not provide. Neither touches the
+file I changed.
+
+Gates (`feature_check.py`, saved table and unpiped exit code in `gates-1.log`):
+
+- `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` →
+  **EXIT 0** (1 changed file, `gates-1.log`; and again for the final 3 changed files,
+  `gates-2.log`): fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS,
+  check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS
+  (`no new item in your files`), file-length PASS (`no new item in your files`).
+  `bash tests/fork-sources-gate.sh` after the manifest edit → **EXIT 0**
+  (`gate-fork-sources-2.log`).
+
+## Self-check
+
+- **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
+  This fix has no product hunk: the render path is correct (`src/core/SessionAudioCells.cpp:109`,
+  `:241`; `src/core/SessionPlayback.cpp:149`, `:225`; `src/core/Song.cpp:678-683`) and the
+  defect was the test's weak assertion. So the revert was done the other way round, against a
+  deliberately broken renderer, which is the state the finding says the old test cannot see:
+  probe applied → `ctest` **EXIT 8**, binary **EXIT 1**, new case FAILED with
+  `first_frame=-1` while `launchedClipChangesTheRender` PASSED (`test-red.log`,
+  `test-red-direct.log`); probe reversed → `ctest` **EXIT 0**, binary **EXIT 0**, 8 passed
+  (`test-green.log`, `test-green-direct.log`).
+- **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
+  values it uses).** The cell's clip is a fixed LCG (`:107`), the arrangement clip an integer
+  formula, and the launch is driven by the render's own transport clock: `ProjectRenderer` is
+  driven synchronously (`renderer.startProcessing(); renderer.wait();`, unchanged from the
+  existing cases), so there is no sleep, no timer and no polling. The measurement compares the
+  first 64 frames' signs, not a timestamp or a level. Both runs in this session gave the same
+  hashes and the same `first_frame=0`.
+- **The fix is at the cause and complete: every caller and sibling of what you changed was
+  checked and stays consistent.** The only callers of the changed helper are the four cases in
+  this file; the three that predate the fix keep the default fixture and still hash exactly as
+  before (`1bf81f9c…40a66e` for `no-launch-run1/2` and `gate-cancelled`, `6b07c1…b328` for
+  `launched-trigger`). Siblings: `SessionPlaybackRenderTest` already proves a MIDI cell's audio
+  through a real instrument and owns the empty-cell silence control
+  (`tests/src/core/SessionPlaybackRenderTest.cpp:243`); `SessionAudioCellPlaybackTest` proves the
+  audio-cell renderer per period. The new case covers the gap they left — an audio cell's clip in
+  the real export path — and duplicates no assertion. No product file, header, command or
+  registration list needed a change: the test file is already registered
+  (`tests/upstream-modifications.txt`, cluster 37881021912).
+- **No collateral damage: old projects and saved data still load as before, and any limit or
+  check you added does not hit other callers that legitimately exceed it.** No product code,
+  no saved-format field and no limit changed. Inside the binary, the case that runs after the new
+  one (`gateReleasedBeforeTheBoundaryLeavesTheRenderUnchanged`) is byte-identical to the
+  never-launched render, which also proves the added play handle and published content do not
+  leak past `clearProject()`.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+  contract that shows it.** Not applicable — the verdict is FIXED and the evidence is above.
+- **Completeness along the real path.** The fixture publishes the cell exactly as
+  `publishSessionCell()` does (AUDIO shape: patternId -1 with the clip) and installs the renderer
+  the way `sessionaudio::prepare()` does on a sample track, then goes through the product's real
+  export path (`ProjectRenderer`), the same one `lmms render` uses. Edge cases tried: no launch
+  (cell audio absent), launch (cell audio present, at frame 0), and a following case with a
+  fixture that has no cell audio (silent take-over, unchanged bytes).
+
+## Other findings
+
+- `ctest -R Session` in this build tree: 28 `Session*`/`ControlSession*` entries are `Not Run`
+  (binaries not built here) and `ControlSessionTransitions` fails twice for want of the
+  tripleoscillator plugin (`None LUFS`). Pre-existing environment gaps; my change cannot reach
+  them (different targets, test-only edit).
+- The old `launchedClipChangesTheRender()` case is kept as the "the launch fires at all" control
+  next to the new one, rather than rewritten: together they separate "the launch fired" from
+  "the session clip sounded". The wider `ctest -R Session` family still reports the environment
+  gaps above; nothing else was touched.
