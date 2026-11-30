@@ -3737,6 +3737,7 @@ tests/src/plugins/SfzFlexEnvelopeZeroStageTest.cpp
 tests/src/plugins/SfzGateStereoLinkTest.cpp
 tests/src/plugins/SfzPlayerRealtimeTest.cpp
 tests/src/plugins/SfzPlayerTest.cpp
+tests/src/plugins/SfzSimdGainAVXAlignmentTest.cpp
 tests/src/plugins/SfzSimdGainAVXTest.cpp
 tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h

@@ -3542,6 +3542,8 @@ tests/src/plugins/SfzSimdHelperAlignmentTest.cpp
 tests/src/plugins/SfzTestSupport.h
 # cluster new-p21-182: the sfizz AVX gain kernel advances per-sample gains across vector blocks.
 tests/src/plugins/SfzSimdGainAVXTest.cpp
+# cluster new-p23-115: the sfizz AVX gain kernel keeps a misaligned gain array off the aligned load.
+tests/src/plugins/SfzSimdGainAVXAlignmentTest.cpp
 # Q050-087 (2026-10-21): the device-chain patcher canvas and its test (fork-NEW).
 include/PatcherCanvas.h
 include/PatcherGraph.h
