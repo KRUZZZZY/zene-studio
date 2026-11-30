@@ -84,6 +84,25 @@ using namespace lmms::safestart;
 //! can and falls back to its absolute form.
 const std::string ThirdPartyPath = "/tmp/some-user-drop-in/libtotallythirdparty.so";
 
+//! Plant the marker a crashed run leaves behind, the way the other cases do.
+bool plantCrashedMarker(const QString& path)
+{
+	QFile marker(path);
+	if (!marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return false; }
+	return marker.write("Zene Studio safe-start marker v1\npid=4249\ntime_unix=1700000003\n") > 0;
+}
+
+//! True when the object at \a path can be opened for reading. The unreadable
+//! marker cases assert this PRECONDITION instead of assuming the machine can
+//! produce it.
+bool opensForReading(const QString& path)
+{
+	QFile file(path);
+	const bool opened = file.open(QIODevice::ReadOnly);
+	if (opened) { file.close(); }
+	return opened;
+}
+
 #ifndef Q_OS_WIN
 
 //! A wait() status in words, so the message names the mechanism, not a bare FALSE.
@@ -983,6 +1002,70 @@ private slots:
 		QVERIFY2(!isInstalled(), "a failed install leaves the module uninstalled");
 		QVERIFY2(previousRunExitedCleanly(),
 			"the stale snapshot of a session that no longer exists must not answer after a failed install");
+	}
+
+	// -----------------------------------------------------------------------
+	// 11. AN UNREADABLE MARKER IS STILL A MARKER (cluster 5297). The marker's
+	//     PRESENCE is the signal and its content is only the diagnostic, so a
+	//     marker that is on disk and cannot be opened must NOT be read as "the
+	//     previous run exited cleanly": that reading is the one failure mode the
+	//     whole feature exists to prevent (include/SafeStart.h, SessionRecord).
+	//     Here the unreadable state is produced by permissions, which is the
+	//     case the finding names.
+	// -----------------------------------------------------------------------
+	void anUnreadableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(plantCrashedMarker(path), "could not plant a crashed run's marker");
+		QVERIFY2(QFile::setPermissions(path, QFileDevice::Permissions()),
+			"could not take the marker's permissions away");
+		QVERIFY2(!opensForReading(path),
+			"the precondition broke: this uid can read a file that has no permissions at all");
+
+		beginSession();
+
+		QVERIFY2(lastSession().present,
+			"the marker is on disk, so its record is real even when its content cannot be read");
+		QVERIFY2(safeStartActive(),
+			"an unreadable marker must not be read as 'the previous run exited cleanly'");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"the launch after a crash must report the previous run as unclean, readable or not");
+		QCOMPARE(safeStartRunCount(), 1ULL);
+
+		// The degraded reading is not sticky: a clean exit still clears the
+		// state, so the next launch is a normal one.
+		endSession();
+		QVERIFY2(previousRunExitedCleanly(), "a clean exit clears the marker, unreadable or not");
+	}
+
+	// -----------------------------------------------------------------------
+	// 12. The same contract without depending on the uid: with a NON-EMPTY
+	//     DIRECTORY in the marker's place the object exists and cannot be
+	//     opened for reading on every platform this build supports (a
+	//     privileged uid does not bypass EISDIR), so a context that ignores
+	//     permissions still exercises "exists, unopenable".
+	// -----------------------------------------------------------------------
+	void anUnopenableMarkerStillMakesTheSessionSafe()
+	{
+		QTemporaryDir dir;
+		QVERIFY2(dir.isValid(), "could not create a temporary working directory");
+		QVERIFY(install(dir.path().toStdString()));
+		const QString path = QString::fromStdString(markerPath());
+		QVERIFY2(QDir().mkpath(path + QStringLiteral("/occupied")),
+			"could not plant an unopenable object at the marker's path");
+		QVERIFY2(!opensForReading(path),
+			"the precondition broke: a directory at the marker's path opened for reading");
+
+		beginSession();
+
+		QVERIFY2(lastSession().present,
+			"whatever is at the marker's path, its existence is what the module reads as a crash");
+		QVERIFY2(safeStartActive(), "an unopenable marker must still make the session a safe start");
+		QVERIFY2(!previousRunExitedCleanly(),
+			"an unopenable marker must not be reported as a clean previous run");
 	}
 
 };

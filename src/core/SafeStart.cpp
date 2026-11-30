@@ -231,6 +231,13 @@ SessionRecord readMarker(const std::string& path)
 {
 	SessionRecord record;
 	if (!pathExists(path)) { return record; }
+	// EXISTENCE is the signal, reading is not (see the file header): a marker
+	// that is there and cannot be opened - permissions, something else in its
+	// place, a descriptor-starved process - still says "the previous run did not
+	// exit cleanly". Only its CONTENT is lost, and that is the diagnostic.
+	// Reporting it absent here would call an unclean exit clean and turn
+	// safe-start off for exactly the launch that needs it.
+	record.present = true;
 	QFile file(QString::fromStdString(path));
 	if (!file.open(QIODevice::ReadOnly)) { return record; }
 	// The cap is a read bound as well as a write bound: a marker grown by
