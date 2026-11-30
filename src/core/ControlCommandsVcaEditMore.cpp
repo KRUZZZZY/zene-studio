@@ -188,7 +188,12 @@ ControlResult editSplit(const QJsonObject& args)
 		const tick_t start = entry.clip->startPosition().getTicks();
 		const tick_t end = entry.clip->endPosition().getTicks();
 		cutLockedClip(entry, at);
-		edits.append(QJsonObject{{QStringLiteral("track"), trackIdOf(entry.track)},
+		// `clip` is the one the cut hit - the LEFT half, which keeps the id it had
+		// before the cut. One member track can hold several clips in the anchor's
+		// span, and then this reply carries several entries for that one track
+		// (the same reason clipEdge's entries carry it).
+		edits.append(QJsonObject{{QStringLiteral("clip"), control::clipIdOf(entry.clip)},
+			{QStringLiteral("track"), trackIdOf(entry.track)},
 			{QStringLiteral("from"), start}, {QStringLiteral("at"), at}, {QStringLiteral("to"), end}});
 	}
 	QJsonObject result = editReply(args, group, anchor, edits, unlocked, skipped);
@@ -338,7 +343,11 @@ ControlResult editFade(const QJsonObject& args)
 		if (hasOut) { after.fadeOutTicks = fadeOut; }
 		entry.clip->addJournalCheckPoint();
 		entry.clip->setClipEdits(after);
-		edits.append(QJsonObject{{QStringLiteral("track"), trackIdOf(entry.track)},
+		// Every locked clip takes the SAME fade lengths, so on a member track with
+		// two clips the lengths identify nothing: the clip id does (clipEdge's
+		// reason for carrying it too).
+		edits.append(QJsonObject{{QStringLiteral("clip"), control::clipIdOf(entry.clip)},
+			{QStringLiteral("track"), trackIdOf(entry.track)},
 			{QStringLiteral("fade_in"), after.fadeInTicks}, {QStringLiteral("fade_out"), after.fadeOutTicks}});
 	}
 	QJsonObject result = editReply(args, group, anchor, edits, unlocked, skipped);
