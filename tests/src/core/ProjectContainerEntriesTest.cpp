@@ -271,6 +271,36 @@ private slots:
 		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );
 	}
 
+	/*! The same refusal when the document carries a `<z:index>` that is NOT
+	 *  this project's: a root that binds `z` to a foreign namespace leaves no
+	 *  index to derive entries from, and the rows a foreign element names are
+	 *  not sections this container may cut. Refused, destination untouched -
+	 *  never a container assembled from another vocabulary's claims. */
+	void derivingRefusesAnIndexBoundToAForeignNamespace()
+	{
+		QByteArray foreign =
+			"<?xml version=\"1.0\"?>\n"
+			"<lmms-project version=\"31\" type=\"song\" xmlns:z=\"urn:example:foreign\">\n"
+			"  <head/>\n"
+			"  <z:index>\n"
+			"    <z:section name=\"trackcontainer\" entry=\"trackcontainer.xml\" "
+			"v=\"31\" digest=\"sha256:x\"/>\n"
+			"  </z:index>\n"
+			"  <song>\n"
+			"    <trackcontainer/>\n"
+			"  </song>\n"
+			"</lmms-project>\n";
+
+		auto entries = sentinelEntries();
+		QString error;
+		QVERIFY( !projectcontainer::deriveContainerEntries( foreign,
+			QString::fromLatin1( kContent ), &entries, &error ) );
+		QVERIFY2( error.contains( QStringLiteral( "no <z:index>" ) ), qPrintable( error ) );
+		QCOMPARE( int( entries.size() ), 1 );
+		QCOMPARE( entries.at( 0 ).first, QStringLiteral( "sentinel.xml" ) );
+		QCOMPARE( entries.at( 0 ).second, QByteArray( "untouched" ) );
+	}
+
 	/*! A `<z:section>` with no name: parseDocumentIndex() skips such a row by
 	 *  contract, which is right for a reader selecting sections by name and
 	 *  WRONG for a deriver, because a dropped row silently shifts every later

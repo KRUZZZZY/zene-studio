@@ -53,6 +53,27 @@ LMMS_EXPORT QString documentIndexSectionNodeName();
 LMMS_EXPORT QString documentIndexNamespaceAttribute();
 LMMS_EXPORT QString documentIndexNamespaceUri();
 
+/*! The `<z:index>` \a root carries, or a null element when it carries none -
+ *  including when the only element with that name is bound to another namespace.
+ *
+ *  The project's reader parses with QDomDocument namespace processing OFF (the
+ *  MEASURED properties on reduceDocumentSections() below depend on it), so
+ *  `z:index` is matched by its literal name and the binding that makes it OURS
+ *  has to be checked by hand. Without that check, a document that uses the `z`
+ *  prefix for a foreign namespace - and carries a `z:index` of its own - hands
+ *  this build an index it never wrote, whose rows name sections it would then
+ *  cut or skip on another vocabulary's authority. The check is the one XML
+ *  itself makes: the nearest `xmlns:z` declaration in scope at the element
+ *  wins, so the writer's declaration on the document's root
+ *  (writeDocumentIndex()) and one on the index element itself are both
+ *  honoured, and a nearer redeclaration is neither ignored nor overruled.
+ *
+ *  Answers a null element, never a foreign one, so every caller that asks
+ *  "which element is the index" - the row reader (parseDocumentIndex()) and the
+ *  container deriver (projectcontainer::deriveContainerEntries) - gets the same
+ *  answer and the two cannot disagree about whether the document carries one. */
+LMMS_EXPORT QDomElement documentIndexElement( const QDomElement & root );
+
 /*! One section of a project document: a child of the document's CONTENT element
  *  that a reader may skip. SPEC-ARCH-4 1.4: "each section named, versioned,
  *  digested".
@@ -174,10 +195,13 @@ LMMS_EXPORT QString sectionDigest( const QDomElement & section );
 LMMS_EXPORT bool writeDocumentIndex( const DocumentIndex & index, QDomDocument & document,
 	QDomElement & root );
 
-/*! Read the index \a root carries, or an empty one when it carries none. An
- *  entry with no `name` is skipped - a section that cannot be named cannot be
- *  loaded by name, so admitting it would turn a corrupt index into a load that
- *  silently omits a section. */
+/*! Read the index \a root carries, or an empty one when it carries none. What
+ *  counts as the index is documentIndexElement()'s answer: an element spelled
+ *  `z:index` whose `xmlns:z` binding is not the index's own namespace is a
+ *  foreign element and this reader does not act on it. An entry with no `name`
+ *  is skipped - a section that cannot be named cannot be loaded by name, so
+ *  admitting it would turn a corrupt index into a load that silently omits a
+ *  section. */
 LMMS_EXPORT DocumentIndex parseDocumentIndex( const QDomElement & root );
 
 /*! Reduce \a data - a project document's own bytes, before anything parses it -
