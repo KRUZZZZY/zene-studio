@@ -78,6 +78,9 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-23.r2/logs`. `XDG_CAC
 | 14 | `cmake --build build --target ControlVerbInverseTest ArrangingSpacerReferenceTest -j4 > .../build-5-siblings.log 2>&1; echo EXIT=$?` | 0 |
 | 15 | `cd build/tests && XDG_CACHE_HOME=.../cache ctest -R '^(ControlVerbInverseTest|ArrangingCatchUpTest|ArrangingSpacerReferenceTest)$' --output-on-failure > .../test-6-siblings.log 2>&1; echo EXIT=$?` | 0 - `100% tests passed out of 3` (ControlVerbInverseTest, ArrangingCatchUpTest, ArrangingSpacerReferenceTest) |
 | 16 | `python3 .../feature_check.py <worktree> > .../gates-1.log 2>&1; echo EXIT=$?` | 0 - `RESULT: PASS`, 8 PASS rows (`complexity`/`file-length`: "no new item in your files") |
+| 17 | `python3 .../submit_check.py <worktree> new-p11-23 > .../submit-0-precommit.log 2>&1; echo EXIT=$?` (before the commit) | 1 - the only FAIL was `working tree clean`, as expected with the fix uncommitted |
+| 18 | `python3 .../submit_check.py <worktree> new-p11-23 > .../submit-1.log 2>&1; echo EXIT=$?` (after the commit) | 0 - `RESULT: PASS - submit`, no FAIL |
+| 19 | `python3 .../feature_check.py <worktree> > .../gates-2.log 2>&1; echo EXIT=$?` (committed tree) | 0 - `RESULT: PASS`, 8 PASS rows |
 
 ## Self-check
 
