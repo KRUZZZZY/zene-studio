@@ -201,7 +201,34 @@ private slots:
 		QVERIFY(claimedBy(canvas, Qt::Key_Right, Qt::AltModifier));
 		QVERIFY(claimedBy(canvas, Qt::Key_Up, Qt::ControlModifier));
 		QVERIFY(claimedBy(canvas, Qt::Key_Insert, Qt::NoModifier));
+		QVERIFY(claimedBy(canvas, Qt::Key_Right, Qt::ShiftModifier));  // the walk's extension key too
 		QVERIFY(!claimedBy(canvas, Qt::Key_Right, Qt::ControlModifier | Qt::AltModifier));
+	}
+
+	//! gui-1129: the walk extends with plain Shift too. After Alt+Right and Alt+Up the reported sequence
+	//! presses Shift+Right to extend the selection; bare Shift+Right used to reach the horizontal nudge
+	//! and move the cursor note a grid step instead of adding the next note.
+	void shiftExtendsTheNoteWalkWithoutAlt()
+	{
+		QWidget* canvas = m_editor->canvas();
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::AltModifier);  // the first note
+		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("0:60")});
+		QTest::keyClick(canvas, Qt::Key_Up, Qt::AltModifier);  // the chord tone above it
+		QCOMPARE(selected(m_clip), QStringList{QStringLiteral("0:64")});
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);  // the next note in time joins the selection
+		QCOMPARE(selected(m_clip), (QStringList{QStringLiteral("0:64"), QStringLiteral("192:62")}));
+		QVERIFY2(noteAt(m_clip, 0, 64) != nullptr, "Shift+Right moved the cursor note instead of extending the selection");
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		// With no note after the last one the key says so and changes nothing.
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);
+		QCOMPARE(selected(m_clip), (QStringList{QStringLiteral("0:64"), QStringLiteral("192:62")}));
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		// The vertical Shift nudge stays: Shift+Up moves the whole selection an octave.
+		QTest::keyClick(canvas, Qt::Key_Up, Qt::ShiftModifier);
+		QVERIFY(noteAt(m_clip, 0, 76) != nullptr);
+		QVERIFY(noteAt(m_clip, 192, 74) != nullptr);
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
 	//! BUG 8 (cluster new-p12-154): with no clip the area keeps the focus and paints its no-clip line,
@@ -215,6 +242,7 @@ private slots:
 		QTest::keyClick(canvas, Qt::Key_Left, Qt::AltModifier);
 		QTest::keyClick(canvas, Qt::Key_Up, Qt::AltModifier);
 		QTest::keyClick(canvas, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+		QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);  // the walk's extension key
 		QTest::keyClick(canvas, Qt::Key_Home);
 		QTest::keyClick(canvas, Qt::Key_End);
 		QTest::keyClick(canvas, Qt::Key_Right, Qt::ControlModifier);
