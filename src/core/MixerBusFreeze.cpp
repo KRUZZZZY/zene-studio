@@ -25,6 +25,7 @@
 #include "MixerBusFreeze.h"
 
 #include "BounceInPlace.h"
+#include "ControlExportPresetSupport.h"
 
 #include <algorithm>
 #include <atomic>
@@ -108,10 +109,11 @@ bool runChild(const BounceInPlace::PreparedRender& prepared, int channelId, QStr
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
-		{QStringLiteral("render"), prepared.projectPath, QStringLiteral("-o"), prepared.stagedPath,
-			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate),
-			QStringLiteral("--float"), QStringLiteral("--capture-channel"), QString::number(channelId)});
+	QStringList arguments{QStringLiteral("render"), prepared.projectPath, QStringLiteral("-o"), prepared.stagedPath,
+		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate),
+		QStringLiteral("--float"), QStringLiteral("--capture-channel"), QString::number(channelId)};
+	arguments += controlRenderChildConfigArgs();
+	renderer.start(QCoreApplication::applicationFilePath(), arguments);
 	const bool finished = renderer.waitForStarted(30000) && renderer.waitForFinished(600000);
 	if (!finished) { renderer.kill(); }
 	const int exitCode = finished ? renderer.exitCode() : -1;
