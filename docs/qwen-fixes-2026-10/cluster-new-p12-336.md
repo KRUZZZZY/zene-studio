@@ -215,6 +215,11 @@ test file was already registered. `fork-sources` and `no-upstream-regression` pa
 7. **Registration and gates.** Table above, EXIT=0; the complexity failure of the first run is
    reported with its fix. No new file, so no registration line was needed.
 8. **`git status` clean** after the commit; the worktree holds only the commit's files.
+9. **Completion check** (`submit_check.py`, logs/submit-check-1.log, EXIT=0):
+   `PASS commits on the branch`, `PASS working tree clean`, `PASS report
+   docs/qwen-fixes-2026-10/cluster-new-p12-336.md`, `PASS tests added or changed`,
+   `PASS gates (feature_check.py)`, `RESULT: PASS - submit`. Its five ASK items are answered by
+   items 1-5 above.
 
 ## Files committed
 
