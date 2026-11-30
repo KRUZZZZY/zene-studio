@@ -47,6 +47,9 @@ namespace
 
 constexpr double MaxDecodeAhead = 2.0;  //!< seconds: further ahead than this, a seek is cheaper than decoding forward
 constexpr double Epsilon = 1e-4;
+//! pixels: the widest a frame is displayed at - beyond any real frame (an 8K picture stretched 2:1 is 15360), and
+//! inside what an image of it can hold in memory, so a sample aspect that asks for more is malformed metadata.
+constexpr int MaxDisplayWidth = 32768;
 
 VideoProbe probeOf(const video::MediaStream& media)
 {
@@ -126,12 +129,20 @@ struct VideoDecoder::Impl
 		}
 	}
 
+	//! The shown frame's width on screen: its pixels stretched by their sample aspect. The product is computed in
+	//! 64 bits (the ratio reaches INT_MAX, so `width * num` overflows an int) and capped at MaxDisplayWidth.
+	int displayWidth() const
+	{
+		const AVRational aspect = av_guess_sample_aspect_ratio(media.format, media.stream(), shown);
+		const int64_t stretched = aspect.num > 0 && aspect.den > 0
+			? static_cast<int64_t>(shown->width) * aspect.num / aspect.den : shown->width;
+		return static_cast<int>(std::clamp<int64_t>(stretched, 1, MaxDisplayWidth));
+	}
+
 	//! The shown frame's size on screen: its pixels stretched by their aspect ratio.
 	QSize displaySize()
 	{
-		const AVRational aspect = av_guess_sample_aspect_ratio(media.format, media.stream(), shown);
-		const int width = aspect.num > 0 && aspect.den > 0 ? shown->width * aspect.num / aspect.den : shown->width;
-		return QSize(std::max(1, width), std::max(1, shown->height));
+		return QSize(displayWidth(), std::max(1, shown->height));
 	}
 
 	QImage scaled(const QSize& box)

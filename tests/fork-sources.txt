@@ -3133,6 +3133,8 @@ tests/src/core/UnmuteChaseTest.cpp
 tests/src/core/UpnpMapperFakeRouterTest.cpp
 tests/src/core/UpgradeExtendedNoteRangeTest.cpp
 tests/src/core/VideoAudioNameTest.cpp
+# cluster new-p16-258 (BUG 17): a frame's display width, stretched by its sample aspect ratio, cannot overflow.
+tests/src/core/VideoDecoderDisplayTest.cpp
 tests/src/core/VideoFfmpegTest.cpp
 tests/src/core/VideoTestClip.h
 tests/src/core/VideoTestClipTest.cpp

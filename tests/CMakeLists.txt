@@ -1279,6 +1279,8 @@ set(LMMS_TESTS
 	src/core/VideoClipsTest.cpp
 	# cluster new-p8-242-port: the FFmpeg stream's refused seek (the video track's decoder behind it)
 	src/core/VideoFfmpegTest.cpp
+	# cluster new-p16-258 (BUG 17): a frame's display width, stretched by its sample aspect ratio, cannot overflow
+	src/core/VideoDecoderDisplayTest.cpp
 	# 0.5.0 L12 (Q050-042): old-version patterns keep their note and pattern lengths after upgrade and save/reopen.
 	src/core/LegacyPatternUpgradeTest.cpp
 	src/core/VideoTestClipTest.cpp
