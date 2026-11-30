@@ -264,6 +264,11 @@ public:
 	//! Audio thread: take the take prepared for this clip (see prepareRecordTake), or nullptr
 	//! when none is ready. Allocates nothing; the caller owns the handle.
 	SampleRecordHandle* claimRecordHandle() noexcept;
+	//! Main thread: the input channel the clip's next takes record (a record route's selected channel,
+	//! gui-1129), or -1 for the engine's stereo input bus, which is what an armed clip always recorded.
+	//! Set it before arming: a take reads it when it is built. Disarming puts it back to -1. Not saved.
+	void setRecordInputChannel(int channel) noexcept { m_recordInputChannel = channel; }
+	int recordInputChannel() const noexcept { return m_recordInputChannel; }
 	//! Main thread: a recording pass ended with \a take (may be null) and \a droppedFrames lost
 	//! on overflow. While the transport still records (\a continues, a loop wrap or a jump) the
 	//! take becomes a new take clip on a take lane and the clip stays armed; otherwise a
@@ -323,6 +328,7 @@ private:
 	// to Clip with its `<warp>` serialisation (SPEC-ARCH-4 census row 5); the
 	// accessors and the mapping above read the inherited members unchanged.
 	BoolModel m_recordModel;
+	int m_recordInputChannel = -1;  //!< see setRecordInputChannel()
 	//! The take prepared for the next recording pass (main thread builds it, the audio thread
 	//! claims it through claimRecordHandle()). Written under the engine's change lock.
 	SampleRecordHandle* m_preparedRecord = nullptr;
