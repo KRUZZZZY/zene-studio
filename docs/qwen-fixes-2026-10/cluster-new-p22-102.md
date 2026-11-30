@@ -77,14 +77,17 @@ the logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-102.r1/logs
 | `cd <worktree>/build/tests && ./ControlBrowserCommandsTest requiredCommandsAreRegistered categoryCommandsWriteTheStoreAndUndoThroughTheRecordedInverse tagCommandsWriteTheStore -v1 > .../logs/test-2.log 2>&1; echo EXIT=$?` | `EXIT=0` (`Totals: 5 passed, 0 failed, 0 skipped`) |
 | `cd <worktree>/build/tests && ./ControlBrowserCommandsTest -v1 2>&1 \| tail -25` | `Totals: 14 passed, 0 failed, 0 skipped, 0 blacklisted, 598ms` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS` (all eight rows PASS) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gates-2.log 2>&1; echo EXIT=$?` (with this report added, `1 changed files`) | `EXIT=0`, `RESULT: PASS` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-102 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | `EXIT=0`, `RESULT: PASS - submit` (5 PASS, 0 FAIL; the five ASK items are answered in the Self-check section below) |
 
 ## Gates
 
 `feature-check kads-new-p22-102 (base 34b5e30a2, 0 changed files)` - every row PASS:
 fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace,
 no-tautology, doc-figures, complexity (`no new item in your files`), file-length
-(`no new item in your files`). `RESULT: PASS`, `EXIT=0` (gates-1.log). Rerun after the
-report commit is recorded in the Self-check section.
+(`no new item in your files`). `RESULT: PASS`, `EXIT=0` (gates-1.log). Rerun with this
+report added: `RESULT: PASS`, `EXIT=0` (gates-2.log). `submit_check.py` for
+`new-p22-102`: `RESULT: PASS - submit`, `EXIT=0` (submit-1.log).
 
 ## Self-check
 
