@@ -162,6 +162,13 @@ inherited test `tests/src/gui/CanvasKeyboardTest.cpp` gains a line in `tests/ups
 - **Undo, commands, realtime.** No command was added or changed (no new id, so no snapshot/canary
   change), no undo step is produced by moving the cursor (it never was: `step()` writes no model), and
   `step()` runs on the GUI thread only — one `int` store, no allocation, lock, wait, I/O or signal.
+- **ALREADY-FIXED / FALSE-POSITIVE item.** Not applicable: the verdict is FIXED and the evidence is the
+  failing RED runs above (`test-1-red.log`, `test-4-red-reverted.log`) plus the code cited at the top
+  (`src/gui/noteeditor/NoteLaneKeys.cpp:296-300` before, `:300-305` after).
+
+Checked with `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-148`
+(`logs/submit-check-1.log`): every mechanical row PASS — commits on the branch, working tree clean,
+report, tests changed, gates — and `RESULT: PASS - submit`.
 
 ## Other findings
 
