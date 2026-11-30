@@ -83,12 +83,14 @@ worktree `W=/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program
 | GREEN test run | from `$W/build/tests`: `ctest -R ScriptEngineTest --output-on-failure > $R/test-3-green.log 2>&1` | 0 - 1/1 passed |
 | GREEN, the two tests verbosely | from `$W/build/tests`: `./ScriptEngineTest testScriptFileWithPartialReadIsRefused testScriptFileWithReadErrorIsNotRun > $R/test-4-green-newtests.log 2>&1` | 0 - `Totals: 4 passed, 0 failed`; messages `...is incomplete: 37 of 73 bytes read` and `cannot read script '/proc/self/mem': Input/output error` |
 | RED, guard reverted (behaviour only, seam kept) | the guard line set to `if (false && scriptSourceReadIncomplete(...))`, `cmake --build build --target ScriptEngineTest -j4 > $R/build-4-red-guard-disabled.log 2>&1`, then `./ScriptEngineTest testScriptFileWithPartialReadIsRefused testScriptFileWithReadErrorIsNotRun > $R/test-5-red-guard-disabled.log 2>&1` | build 0, test 2 - `Totals: 2 passed, 2 failed`, `'!read' returned FALSE` |
+| RED, reproducible command (the manifest's `red_command`) | `sed -i 's/^\\tif (scriptSourceReadIncomplete(file, size, bytes))$/\\tif (false \\&\\& scriptSourceReadIncomplete(file, size, bytes))/' include/ScriptEngine.h` (1 file changed, 1 insertion, 1 deletion), `cmake --build build --target ScriptEngineTest -j4`, then from `$W/build/tests` `./ScriptEngineTest testScriptFileWithPartialReadIsRefused testScriptFileWithReadErrorIsNotRun > $R/10-red-sed.log 2>&1` | build 0, test 2 - `Totals: 2 passed, 2 failed` |
+| GREEN, reproducible command (the manifest's `green_command`) | `sed -i 's/^\\tif (false \\&\\& scriptSourceReadIncomplete(file, size, bytes))$/\\tif (scriptSourceReadIncomplete(file, size, bytes))/' include/ScriptEngine.h`, `cmake --build build --target ScriptEngineTest -j4`, then the same two-test run > `$R/11-green-sed.log 2>&1` | build 0, test 0 - `Totals: 4 passed, 0 failed`; `git status --porcelain` empty afterwards |
 | 4b, product patch reverted | `git diff -- include/ScriptEngine.h > $R/fix.patch` then `git apply -R $R/fix.patch` (`$R/4b-revert.log`) | 0, 0 |
 | 4b, rebuild without the product change | `cmake --build build --target ScriptEngineTest -j4 > $R/build-5-red-reverted.log 2>&1` | 2 - the test cannot compile without the reader seam (`no matching function ... readScriptSource`) |
 | 4b, run without the product change | `./ScriptEngineTest testScriptFileWithPartialReadIsRefused testScriptFileWithReadErrorIsNotRun > $R/test-6-red-reverted.log 2>&1` (same no-guard binary as the row above; the rebuilt one does not exist) | 2 - `Totals: 2 passed, 2 failed` |
 | 4b, fix restored | `git apply $R/fix.patch` (`$R/4b-reapply.log`) then `cmake --build build --target ScriptEngineTest -j4 > $R/build-6-green-restored.log 2>&1` | 0, 0 |
 | 4b, run with the fix restored | same two-test run > `$R/test-7-green-restored.log` | 0 - `Totals: 4 passed, 0 failed` |
-| header rebuild (every target that includes the changed header) | `for t in zene ScriptEngineTest ScriptBindingsTest ScriptCommandBridgeTest ScriptDawBindingTest ControlAutomationScriptTest ScriptDawModelRegistrationTest ScriptDawEffectsTest ScriptMemoryBudgetTest ScriptImportTest ScriptDawPairReservationTest; do cmake --build build --target "$t" -j4; done > $R/build-8-targets-including-header.log 2>&1` | 0 for all eleven (`$R/build-8-targets-including-header.log`) |
+| header rebuild (every target that includes the changed header) | `for t in zene ScriptEngineTest ScriptBindingsTest ScriptCommandBridgeTest ScriptDawBindingTest ControlAutomationScriptTest ScriptDawModelRegistrationTest ScriptDawEffectsTest ScriptMemoryBudgetTest ScriptImportTest ScriptDawPairReservationTest; do cmake --build build --target "$t" -j4; done > $R/build-8-targets-including-header.log 2>&1` | 0 for all eleven (`$R/build-8-targets-including-header.log`); these are every target present in this build tree that includes the header |
 | family | from `$W/build/tests`: `ctest -R ScriptEngineTest --output-on-failure > $R/test-9-final-family.log 2>&1` | 0 - 1/1 passed |
 | wider sweep | from `$W/build/tests`: `ctest -R "Script" -j2 --output-on-failure > $R/test-8-family-script.log 2>&1` | 8 - 10 of 17 passed; the 7 red are six `Not Run` (binaries never built in this tree) and `ScriptMemoryBudgetTest`, proven pre-existing below |
 | `ScriptMemoryBudgetTest` without the product change | `git apply -R $R/fix.patch` (0), `cmake --build build --target ScriptMemoryBudgetTest -j4` (0), `./ScriptMemoryBudgetTest > $R/9b-budget-test-without-fix.log 2>&1` | 1 - the same `aSystemAllocationFailureIsNotReportedAsBudgetExhaustion` assertion, so it is not mine (memory overcommit on this box) |
@@ -108,11 +110,12 @@ last binary built without the guard; the unambiguous runtime RED is the guard-on
   codes).** FAIL: guard reverted, build 0 then `./ScriptEngineTest
   testScriptFileWithPartialReadIsRefused testScriptFileWithReadErrorIsNotRun` exit **2**
   (`Totals: 2 passed, 2 failed`, `partial script read accepted: true`,
-  `$R/test-5-red-guard-disabled.log`); with the whole product patch reverted the target does
-  not even compile (build exit **2**, `$R/build-5-red-reverted.log`) and the same run exits
-  **2** (`$R/test-6-red-reverted.log`). PASS: exit **0**, `Totals: 4 passed, 0 failed`
-  (`$R/test-7-green-restored.log`, `$R/test-4-green-newtests.log`), and the family
-  `ctest -R ScriptEngineTest` exit **0** (`$R/test-9-final-family.log`).
+  `$R/10-red-sed.log` and `$R/test-5-red-guard-disabled.log`); with the whole product patch
+  reverted the target does not even compile (build exit **2**,
+  `$R/build-5-red-reverted.log`) and the same run exits **2**
+  (`$R/test-6-red-reverted.log`). PASS: exit **0**, `Totals: 4 passed, 0 failed`
+  (`$R/11-green-sed.log`, `$R/test-7-green-restored.log`, `$R/test-4-green-newtests.log`),
+  and the family `ctest -R ScriptEngineTest` exit **0** (`$R/test-9-final-family.log`).
 - **The test is deterministic.** Two seams, no timing: `PartialReadScriptFile` (a `QFile`
   subclass overriding `readData`, serving a fixed prefix and then a failed read) and the real
   `/proc/self/mem` device whose reads always fail with EIO. No sleeps, no wall clock, no
