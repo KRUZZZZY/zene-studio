@@ -43,7 +43,7 @@ Test matrix (written before editing):
 | Path | Case | Expected | Proven by |
 | --- | --- | --- | --- |
 | normal | an empty span away from the end (`start == end == 2 bars`) | one tick wide: the tightest zoom in, scrolled to its start | test, second block |
-| normal | a 20-bar span away from the end | zooms in, not at the bound | test, third block (`fitted > minValue`) |
+| normal | a 20-bar span away from the end | zooms in at all (the model moves above its minimum) | test, third block (`fitted > minValue`) |
 | boundary / the bug | an empty span at the last tick (`start == end == 2147483647`) | succeeds, tightest zoom in (200), scrolled to the end | test, last block - the RED assertion |
 | boundary | a 20-bar span ending exactly on the last tick | the same zoom as the same span away from the end | test, fourth block (`model->value() == fitted`) |
 | failure (unchanged) | `end < start` | refused `InvalidArgs` by `spanProblem` (`:121-125`), reached before the span arithmetic; no behaviour change, so no new test | code reference |
@@ -105,6 +105,10 @@ Registration: no new file, and every changed file is already in a scope manifest
 Both product files are fork-authored, not inherited: `git cat-file -e 4e677cb6c6ab:tests/src/gui/ArrangerTimelineTest.cpp`
 and `... :src/gui/ControlCommandsArrangerView.cpp` both answer "exists on disk, but not in '4e677cb6c6ab'"
 (EXIT 128), so no `tests/upstream-modifications.txt` entry is owed.
+
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-31`
+→ `submit-check-1.log`, unpiped EXIT 0, `RESULT: PASS - submit` (5 PASS rows, every ASK answered in the
+Self-check below).
 
 ## GUI evidence
 
