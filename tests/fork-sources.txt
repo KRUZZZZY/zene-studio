@@ -3310,6 +3310,7 @@ tools/local-ci.sh
 # also covering a click on an LFO graph with no attached parameter model.
 # BUG-RENDER-PATH: host-native absolute output path validation for render.render.
 tests/src/core/ControlRenderOutputPathTest.cpp
+tests/src/core/RenderChildConfigTest.cpp
 tools/ncpu-shim.c
 tests/src/core/InputChannelRingTest.cpp
 tests/src/core/ControllerConversionTest.cpp
