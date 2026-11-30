@@ -60,8 +60,11 @@
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "PatternStore.h"
+#include "ProjectJournal.h"
 #include "RackTestSupport.h"
 #include "Song.h"
+#include "Track.h"
 #include "TrackContainer.h"
 
 using namespace lmms;
@@ -152,9 +155,9 @@ Effect* channelDevice()
 	return target.chain->effects().front();
 }
 
-/*! The channel's own fx-chain Gain parameter: the model the audio path reads and
- *  the id the surface addresses, resolved through the same resolver the commands
- *  use.
+/*! One of the channel's own fx-chain parameters, by display name: the model the
+ *  audio path reads and the id the surface addresses, resolved through the same
+ *  resolver the commands use.
  *
  *  THE DEVICE ID IS ASKED OF THE ENGINE, never spelled "fx-0". An Effect's id is
  *  `ProjectIds::allocate()`d in its constructor (SPEC-stable-ids.md slice 2,
@@ -165,7 +168,7 @@ Effect* channelDevice()
  *  to that same device's own children as well, so a "Gain" some other device
  *  exposes could not be mistaken for the fixture's.
  */
-bool channelGainParameter(control::AutomationParameter* out, QString* why)
+bool channelParameterNamed(const QString& displayName, control::AutomationParameter* out, QString* why)
 {
 	ControlTarget target;
 	ControlResult error;
@@ -186,15 +189,22 @@ bool channelGainParameter(control::AutomationParameter* out, QString* why)
 	for (const control::AutomationParameter& candidate : control::automationParameters(target))
 	{
 		if (candidate.pluginId == deviceId && candidate.model != nullptr
-			&& candidate.model->displayName() == QStringLiteral("Gain")
+			&& candidate.model->displayName() == displayName
 			&& own.contains(candidate.model))
 		{
 			*out = candidate;
 			return true;
 		}
 	}
-	*why = QStringLiteral("the channel's %1 effect exposes no parameter named Gain").arg(deviceId);
+	*why = QStringLiteral("the channel's %1 effect exposes no parameter named %2")
+		.arg(deviceId, displayName);
 	return false;
+}
+
+//! The channel's fx-chain Gain parameter, the model most of these tests drive.
+bool channelGainParameter(control::AutomationParameter* out, QString* why)
+{
+	return channelParameterNamed(QStringLiteral("Gain"), out, why);
 }
 
 //! Invoke a command through the registry, exactly as the socket does.
@@ -250,6 +260,37 @@ bool writeCurveThroughTheSurface(const QString& parameterId, QString* why)
 		}
 	}
 	return true;
+}
+
+/*! An automation clip on a track of the PATTERN store - the state a project gives a
+ *  pattern-internal automation, and the state the loader builds (`automationTracks()`
+ *  walks the song's tracks AND the pattern store's, ControlAutomationSupport.cpp:218).
+ *  It carries, as the stored values the model reads, the same curve the surface writes.
+ *
+ *  The clip is addressed by the parameter it drives, so `automation.ramp_get` and
+ *  `automation.ramp_set` find it through the SAME `existingAutomationClip()` lookup
+ *  (no song-track clip may hold @a model, or that one wins).
+ */
+AutomationClip* patternAutomationClip(AutomatableModel* model, QString* why)
+{
+	Track* track = Track::create(Track::Type::Automation, Engine::patternStore());
+	if (track == nullptr)
+	{
+		*why = QStringLiteral("the engine could not create an automation track in the pattern store");
+		return nullptr;
+	}
+	AutomationClip* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(0)));
+	if (clip == nullptr)
+	{
+		*why = QStringLiteral("the pattern automation track created no AutomationClip");
+		return nullptr;
+	}
+	clip->addObject(model);
+	for (const CurveNode& node : kCurve)
+	{
+		clip->putValue(TimePos(node.ticks), model->inverseScaledValue(node.value), false, true);
+	}
+	return clip;
 }
 
 //! What a run measured: the largest distance between the audio path's own value
@@ -967,6 +1008,82 @@ private slots:
 		// The no-op consumed no undo step: undo still reverses the change that WAS made.
 		QVERIFY2(run(QStringLiteral("control.undo")).ok, qPrintable(QStringLiteral("undo failed")));
 		QCOMPARE(reportedMode(gain.id()), before);
+	}
+
+	/*! BUG 9 (new-p12-8): a clip in a PATTERN is never sample-accurate, and the surface must
+	 *  say so instead of reporting a mode no caller can take back.
+	 *
+	 *  The ramp is built per SONG block by `Song::buildAutomationRamps()`, which walks the
+	 *  track list it is given and keeps only Automation/HiddenAutomation tracks
+	 *  (src/core/Song.cpp:1641-1650); a pattern's automation track lives in the pattern store
+	 *  and its automation is re-read against the pattern's own tick grid, so no ramp is ever
+	 *  published for it. The clip's own flag can nevertheless READ "sample": since R1.2
+	 *  `RampSetting::Default` resolves ON for a Linear or CubicHermite clip
+	 *  (include/AutomationClip.h:332-339), and a project file's `sample_accurate` attribute
+	 *  loads as an explicit On even inside a pattern (src/core/AutomationClip.cpp:1296-1297).
+	 *
+	 *  `automation.ramp_get` reported that resolved flag as mode "sample" while
+	 *  `automation.ramp_set` refused EVERY mode for a pattern clip - so a client read a mode
+	 *  the engine never renders and could not switch it back to block. Both directions are
+	 *  pinned here: ramp_get reports the mode the ENGINE has (block), ramp_set `block` - the
+	 *  request to not be sample-accurate - is answered as already satisfied (`changed:false`,
+	 *  no journal step, no transaction), and the request that cannot work, `sample`, keeps its
+	 *  typed `Refused` (docs/KNOWN-LIMITATIONS.md). Nothing here is timed: both flag states
+	 *  are set directly on the clip, which is what the loader does with the file attribute. */
+	void aPatternClipReportsAndAcceptsBlockMode()
+	{
+		control::AutomationParameter pan;
+		QString why;
+		// Panning, not Gain: no other test in this file automates it, so the pattern clip
+		// below is the one existingAutomationClip() answers for this parameter.
+		QVERIFY2(channelParameterNamed(QStringLiteral("Panning"), &pan, &why), qPrintable(why));
+		QVERIFY2(control::existingAutomationClip(pan.model) == nullptr,
+			"the fixture's panning parameter already carries an automation clip");
+
+		AutomationClip* clip = patternAutomationClip(pan.model, &why);
+		QVERIFY2(clip != nullptr, qPrintable(why));
+		QVERIFY2(clip->isInPattern(), "the fixture's clip is not in a pattern");
+		QVERIFY2(clip->hasAutomation(), "the fixture's clip holds no curve");
+		QCOMPARE(control::existingAutomationClip(pan.model), clip);
+
+		// State 1: the resolution that reads "sample" - no explicit setting, Linear curve.
+		clip->setProgressionType(AutomationClip::ProgressionType::Linear);
+		clip->setRampSetting(AutomationClip::RampSetting::Default);
+		QVERIFY2(clip->sampleAccurate(), "the fixture did not reach the resolved-sample state");
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+
+		// State 2: the explicit On that a project file's sample_accurate="1" loads as.
+		clip->setSampleAccurate(true);
+		QCOMPARE(clip->rampSetting(), AutomationClip::RampSetting::On);
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+
+		// The request the finding is about: block, i.e. "do not be sample-accurate". It is the
+		// mode the clip already renders in, so the honest answer is "nothing changed" - not a
+		// refusal, and no undo step for a call that recorded no change.
+		const int stepsBefore = ControlRegistry::instance()->transactions().size();
+		const quint64 journalBefore = Engine::projectJournal()->topStepSerial();
+		ControlResult result;
+		QVERIFY2(setMode(pan.id(), QStringLiteral("block"), &result), qPrintable(result.errorMessage));
+		QCOMPARE(result.result.value(QStringLiteral("mode")).toString(), QStringLiteral("block"));
+		QCOMPARE(result.result.value(QStringLiteral("mode_before")).toString(), QStringLiteral("block"));
+		QCOMPARE(result.result.value(QStringLiteral("changed")).toBool(), false);
+		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsBefore);
+		QCOMPARE(Engine::projectJournal()->topStepSerial(), journalBefore);
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+
+		// The request that cannot work keeps its typed refusal and changes nothing either.
+		const ControlResult refused = run(QStringLiteral("automation.ramp_set"),
+			rampArgs(pan.id(), QStringLiteral("sample")));
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsBefore);
+		QCOMPARE(Engine::projectJournal()->topStepSerial(), journalBefore);
+
+		evidence("pattern-block",
+			QStringLiteral("pattern clip mode=%1; ramp_set block -> changed:%2, sample -> refused:%3")
+				.arg(reportedMode(pan.id()))
+				.arg(result.result.value(QStringLiteral("changed")).toBool())
+				.arg(refused.errorKind == ControlErrorKind::Refused));
 	}
 };
 

@@ -94,7 +94,9 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    start value and no per-sample movement.
 2. **A clip in a PATTERN has no single block timeline** — its automation is re-read against the
    pattern's own tick grid — so `automation.ramp_set` **refuses** it typed (`Refused`) rather than
-   pretending.
+   pretending: asking for `sample` there is the refusal. The clip always renders at block precision,
+   so `automation.ramp_get` reports its mode as `block` and a `block` request is answered
+   `changed: false` — a no-op that records no checkpoint, not a second way in.
 3. **`CubicHermite` (tangent-edited) curves are approximated.** The stored shape inside one tick is a
    cubic and a ramp is piecewise linear, so a tangent-edited curve is interpolated as one straight
    segment per tick. `Linear` and `Discrete` are exact; the surface reports the progression type beside

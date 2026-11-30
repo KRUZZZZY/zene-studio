@@ -14,7 +14,8 @@ page records.
 2026-09-11 verification. Automation clips carrying a Linear or CubicHermite curve now ramp at sample
 precision by default; Discrete clips remain stepped and a CubicHermite curve is approximated as one
 straight segment per tick. Each per-block ramp holds 32 knots, surplus knots are refused and counted,
-and `automation.ramp_set` refuses a clip in a pattern. §4 item 1 below is the record of the tree as
+and `automation.ramp_set` refuses a clip in a pattern the sample mode it cannot render, answering a
+`block` request with `changed: false` (a pattern clip always renders at block precision). §4 item 1 below is the record of the tree as
 it was verified then; the current account is `docs/KNOWN-LIMITATIONS.md` §Sample-accurate automation
 and `docs/SAMPLE-ACCURATE-AUTOMATION.md`.
 

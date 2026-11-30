@@ -6269,3 +6269,7 @@ tests/CMakeLists.txt	cluster new-p8-212: register SampleClipWarpCrossingTest, th
 src/core/CMakeLists.txt	Luna cluster 5736 (2026-11-27): lists the fork-NEW core/ProjectRevisionUndo.cpp (project.save takes its revision rotation back when the write fails). One added source path, nothing else.
 include/Track.h	cluster new-p14-51: declare Track::openFrozenTakeAudio() and Track::freezeToAudio() so a region freeze opens its take before it cuts any clip.
 src/core/Track.cpp	cluster new-p14-51: split freezeTo() into openFrozenTakeAudio() (the fallible file load) and freezeToAudio() (the install); freezeTo() keeps its behaviour and errors.
+docs/KNOWN-LIMITATIONS.md	cluster new-p12-8: the pattern-clip entry now says the refusal is the sample request only, and that automation.ramp_get reports such a clip as block and a block request is answered changed:false (BUG 9: the refusal covered every mode, so the surface reported a mode no caller could take back).
+docs/SAMPLE-ACCURATE-AUTOMATION.md	cluster new-p12-8: limitation 2 adds that a pattern clip always renders at block precision, so its reported mode is block and a block request is a no-op rather than a second way in.
+docs/FEATURE-LIST-0.3.0.md	cluster new-p12-8: row 9 says the pattern-clip refusal is the sample mode it cannot render, and that a block request there is answered changed:false.
+data/manual/index.html	cluster new-p12-8: the sample-accurate paragraph says a pattern clip renders at block precision, so automation.ramp_get reports block and a block request is answered changed:false.
