@@ -172,6 +172,10 @@ the 500 code-line ratchet, `ProjectToolsTest.cpp` at 437 - that is why the clipb
 - **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-96`
   -> see `submit-1.log` (EXIT=0, RESULT: PASS - submit). The proof manifest is `logs/proof.json`.
 
+- **Working tree.** `git status --porcelain` is empty at the start of this round and after the commit: nothing
+  untracked is left behind (the `Testing/` directory from the round-1 note is not present; ctest logs stay inside
+  `build/tests`).
+
 ## Other findings
 
 - `ArrangingCatchUpTest` fails in this sandbox for two environment reasons seen in the round-1 run on this branch
