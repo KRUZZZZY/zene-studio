@@ -55,6 +55,10 @@ return wav.mid( at + 8, std::min( declared, available ) );
 
 Qt 5: `int`/`int`. Qt 6: `qsizetype`/`qsizetype`.
 
+Its only caller is `leftSigns()` (`:160`), and it returns the same bytes on either version — the
+length is `std::min` of the declared chunk length and the bytes actually present — so the render
+measurement and every assertion above are unchanged.
+
 **Qt 5 evidence, executed** against the real Qt 5.15.19 headers (`pkg-config --cflags Qt5Core`
 gives `-I/usr/include/qt/QtCore -I/usr/include/qt`). `qt5-probe-old.cpp` carries the pre-fix
 expression, `qt5-probe-new.cpp` the fixed helper verbatim, `qt5-probe-qa.cpp` the QA cast:
