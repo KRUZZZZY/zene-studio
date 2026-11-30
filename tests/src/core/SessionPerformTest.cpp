@@ -285,6 +285,30 @@ private slots:
 		Engine::getSong()->sessionScheduler().reset();
 	}
 
+	//! cluster new-p17-32: the grid is its own model, so a folder column past its tracks addresses no cell. The
+	//! launch is refused like every other out-of-grid column, not answered with success and nothing launched.
+	void aGroupOutsideTheGridIsRefused()
+	{
+		Song* song = Engine::getSong();
+		const int column = static_cast<int>(song->tracks().size());
+		auto* folder = static_cast<TrackFolder*>(Track::create(Track::Type::Folder, song));
+		Track* inside = Track::create(Track::Type::Sample, song);
+		QVERIFY(folder != nullptr && inside != nullptr);
+		inside->setParentFolder(folder);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), column}, {QStringLiteral("scenes"), 3}}).ok);
+		QCOMPARE(run(QStringLiteral("session.launch_group"), {{QStringLiteral("track"), column}, {QStringLiteral("scene"), 0}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		// Growing the grid back makes the same folder launch again: the refusal is about the address alone.
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), column + 2}, {QStringLiteral("scenes"), 3}}).ok);
+		QVERIFY(run(QStringLiteral("session.set_slot"), audioCell(column + 1, 0)).ok);
+		const ControlResult launched = run(QStringLiteral("session.launch_group"), {{QStringLiteral("track"), column}, {QStringLiteral("scene"), 0}});
+		QVERIFY2(launched.ok, qPrintable(launched.errorMessage));
+		const QJsonArray launchedColumns = launched.result.value(QStringLiteral("launched")).toArray();
+		QCOMPARE(launchedColumns.size(), 1);
+		QCOMPARE(launchedColumns.first().toInt(), column + 1);
+		song->sessionScheduler().reset();
+	}
+
 	//! WF-071: setlist_go opens the entry as project.open does and remembers where the set stands. Last: it replaces the song.
 	void theSetlistOpensItsProjects()
 	{
