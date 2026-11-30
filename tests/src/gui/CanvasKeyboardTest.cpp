@@ -32,6 +32,7 @@
 #include <limits>
 
 #include <QAccessible>
+#include <QDir>
 #include <QJsonArray>
 #include <QTemporaryDir>
 
@@ -106,6 +107,17 @@ bool handledBy(QWidget* widget, Qt::Key key, Qt::KeyboardModifiers mods)
 	event.ignore();
 	QApplication::sendEvent(widget, &event);
 	return event.isAccepted();
+}
+
+//! BUG 5 (cluster new-p16-148): the proof's capture. With ZENE_LANE_CAPTURE_DIR set, save @a widget as it
+//! stands - the controller lane's cursor mark shows where the pressed keys left the cursor - so the driven
+//! state is a picture and not only the readout string. Nothing is written when the variable is unset.
+void captureWidget(QWidget* widget, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_LANE_CAPTURE_DIR");
+	if (dir.isEmpty()) { return; }
+	QDir().mkpath(dir);
+	widget->grab().save(QStringLiteral("%1/%2.png").arg(dir, name), "PNG");
 }
 
 } // namespace
@@ -399,14 +411,23 @@ private slots:
 		m_clip->setAutoResize(false);
 		m_clip->changeLength(TimePos(std::numeric_limits<tick_t>::max() - 1));  // what such a file loads
 		QTest::keyClick(lane, Qt::Key_End);
+		const tick_t endTick = m_clip->length().getTicks() - 1;
+		QCOMPARE(m_editor->clip()->length().getTicks(), static_cast<tick_t>(std::numeric_limits<tick_t>::max() - 1));
+		lane->setFocus(Qt::OtherFocusReason);  // the cursor mark is painted while the lane has the focus
+		m_editor->state().grid.setScrollTicks(static_cast<double>(endTick) - 600.0);  // the clip's last ticks on screen
 		const QString atEnd = a11y::canvasValue(lane);
 		QVERIFY2(atEnd.startsWith(QStringLiteral("cc:1 at ")), qPrintable(atEnd));
+		captureWidget(lane, "lane-cursor-at-end");
 		QTest::keyClick(lane, Qt::Key_Right);  // twelve ticks past the end: the clamp holds it there
+		captureWidget(lane, "lane-cursor-after-right-at-end");  // fixed: the mark is still on the last tick
+		m_editor->state().grid.setScrollTicks(0);  // the other end of the same clip
+		captureWidget(lane, "lane-cursor-after-right-at-start");  // fixed: no mark here; before the fix the mark sat on tick 0
 		QCOMPARE(a11y::canvasValue(lane), atEnd);
 		QTest::keyClick(lane, Qt::Key_Left);  // and a step that fits still moves
 		QVERIFY2(a11y::canvasValue(lane) != atEnd, "a grid step back from the clip's end did not move");
 		QTest::keyClick(lane, Qt::Key_Home);  // the start is the other end of the same clamp
 		const QString atStart = a11y::canvasValue(lane);
+		captureWidget(m_editor, "editor-after-home");
 		QTest::keyClick(lane, Qt::Key_Left);
 		QCOMPARE(a11y::canvasValue(lane), atStart);
 		m_editor->setControllerLane(QString());
