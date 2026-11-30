@@ -3417,6 +3417,7 @@ tests/src/core/WarpQuantizeTest.cpp
 tests/src/core/WaveformDataTest.cpp
 tests/src/core/WideDiscreteBusTest.cpp
 tests/src/core/WidePinRoutingTest.cpp
+tests/src/core/Win32SemaphoreCreateTest.cpp
 tests/src/core/WorkerAltStackTest.cpp
 tests/src/core/WriteRefusalGateTest.cpp
 tests/src/core/esp32-freertos-host/freertos/FreeRTOS.h
@@ -3786,6 +3787,7 @@ tests/src/wasm/WasmAbiConformanceTest.cpp
 tests/src/wasm/WasmSandboxHostFuelTest.cpp
 tests/src/wasm/WasmSandboxTest.cpp
 tests/src/wasm/WasmWorkerPoolTest.cpp
+tests/win32stub/windows.h
 thirdparty/mts-esp/libMTSClient.cpp
 thirdparty/mts-esp/libMTSClient.h
 thirdparty/mts-esp/libMTSMaster.cpp

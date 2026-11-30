@@ -3566,6 +3566,37 @@ target_compile_features(RemotePluginShmFifoCompileCheck PRIVATE cxx_std_20)
 target_compile_definitions(RemotePluginShmFifoCompileCheck PRIVATE LMMS_STATIC_DEFINE LMMS_TESTING SYNC_WITH_SHM_FIFO)
 add_dependencies(RemotePluginShmFifoTest RemotePluginShmFifoCompileCheck)
 
+# The create path of the system semaphore's Windows branch, compiled against the stand-in Win32
+# header in tests/win32stub/ so that its "is this name already in use" decision - which reads the
+# thread's last error after CreateSemaphoreA() - is driven on every host instead of only on
+# Windows (cluster new-p10-408). The stand-in models the documented contract: a name that exists
+# returns its object with ERROR_ALREADY_EXISTS, and a call that creates a name says nothing about
+# the last error, so the earlier call's value stays in place. Windows hosts compile the real
+# backend from lmmsobjs already, and Apple hosts select the POSIX branch for themselves, so this
+# target is limited to the remaining hosts.
+if(NOT WIN32 AND NOT APPLE)
+	add_library(Win32SemaphoreObjects OBJECT ${CMAKE_SOURCE_DIR}/src/common/SystemSemaphore.cpp)
+	target_include_directories(Win32SemaphoreObjects PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/win32stub
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
+	# LMMS_BUILD_WIN32 selects the branch; __MINGW32__ is what the file's POSIX branch excludes,
+	# and a MinGW build of the same file reaches the same branch this way.
+	target_compile_definitions(Win32SemaphoreObjects PRIVATE
+		LMMS_STATIC_DEFINE LMMS_TESTING LMMS_BUILD_WIN32 __MINGW32__)
+	target_compile_features(Win32SemaphoreObjects PRIVATE cxx_std_20)
+
+	add_executable(Win32SemaphoreCreateTest
+		src/core/Win32SemaphoreCreateTest.cpp
+		$<TARGET_OBJECTS:Win32SemaphoreObjects>)
+	target_include_directories(Win32SemaphoreCreateTest PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/win32stub
+		$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
+	target_link_libraries(Win32SemaphoreCreateTest PRIVATE ${QT_LIBRARIES} ${QT_QTTEST_LIBRARY})
+	target_compile_features(Win32SemaphoreCreateTest PRIVATE cxx_std_20)
+	target_compile_definitions(Win32SemaphoreCreateTest PRIVATE LMMS_STATIC_DEFINE LMMS_TESTING)
+	add_test(NAME Win32SemaphoreCreateTest COMMAND Win32SemaphoreCreateTest)
+endif()
+
 # RemotePluginAudioPortsTest has socket-transport-only helpers. A host without
 # <sys/ipc.h> (mingw64) selects SYNC_WITH_SHM_FIFO in RemotePluginBase.h, which
 # compiles those tests out; an unguarded helper is then -Werror=unused-function
