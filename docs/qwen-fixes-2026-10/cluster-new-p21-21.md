@@ -75,6 +75,7 @@ family that was run:
 | Build the product and the two test targets | `cmake --build build --target zene MidiInputTransformTest ControlNoteScaleVerbsTest -j4` (worktree root) | `logs/build-1.log` | EXIT=0 |
 | Input-transform family | `ctest -R MidiInputTransformTest --output-on-failure` (`build/tests`) | `logs/test-1.log` | EXIT=0 - `1/1 Test #345: MidiInputTransformTest ... Passed` |
 | Scale family (shared resolver) | `ctest -R ControlNoteScaleVerbsTest --output-on-failure` (`build/tests`) | `logs/test-2.log` | EXIT=0 - `1/1 Test #116: ControlNoteScaleVerbsTest ... Passed` |
+| Input-transform functions one by one | `./MidiInputTransformTest` (`build/tests`, the working directory ctest uses) | `logs/test-3.log` | EXIT=0 - `Totals: 19 passed, 0 failed, 0 skipped`; `theChannelFilterAndTheScaleSnap` and `theCommandsUndoAndTheFile` both `PASS`, so the `0xAB5` mask assertion really ran |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-21` | `logs/feature-check-1.log` (+ per-gate logs in `logs/feature-check-1/`) | EXIT=0 - all eight gates PASS |
 | Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-21 new-p21-21` | `logs/submit-check-1.log` (gate logs in `logs/feature-check-2/`) | EXIT=0 - `RESULT: PASS - submit`; the five ASK items are answered in `## Self-check` below |
 | Regression RED/GREEN | not applicable: FALSE-POSITIVE, no product fix and no new test. No RED or GREEN result is claimed. | - | - |
@@ -101,7 +102,8 @@ Gate table from `logs/feature-check-1.log`:
   test could not distinguish the two states; none was added. The manifest carries a `code-reference` instead, and
   the existing family test was run green (`logs/test-1.log`, EXIT=0).
 - **Deterministic test / no timing, sleeps or races:** no test was added or changed. The runs above are the existing
-  deterministic suites (`ctest`, EXIT=0 for both); no wall-clock, sleep or race is involved.
+  deterministic suites (`ctest`, EXIT=0 for both), and the direct run of the binary reports `19 passed, 0 failed,
+  0 skipped` (`logs/test-3.log`, EXIT=0), so no case was skipped past. No wall-clock, sleep or race is involved.
 - **Fix at the cause, every caller and sibling checked:** there is no fix. Callers checked: `scaleSnapMask()` is
   called only from `setTransform()` (`ControlCommandsInputTransform.cpp:110`), and its one data source is
   `resolveScale()` (`:89`). Siblings checked: `scaleMask()` (`src/core/ControlScaleSupport.cpp:125-133`, string form
