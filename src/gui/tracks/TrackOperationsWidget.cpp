@@ -73,6 +73,21 @@
 namespace lmms::gui
 {
 
+namespace
+{
+
+//! Runs @a box modally and says whether OK was chosen. Whatever the answer, keyboard focus goes back
+//! to @a owner's window afterwards: a closed modal box leaves no active window, and the
+//! application-wide Ctrl+Z (Undo) only fires when one of the application's windows is active.
+bool answeredOk(QMessageBox& box, QWidget* owner)
+{
+	const bool ok = box.exec() == QMessageBox::Ok;
+	owner->window()->activateWindow();
+	return ok;
+}
+
+} // namespace
+
 /*! \brief Create a new trackOperationsWidget
  *
  * The trackOperationsWidget is the grip and the mute button of a track.
@@ -271,8 +286,8 @@ bool TrackOperationsWidget::confirmRemoval()
 	bool needConfirm = ConfigManager::inst()->value("ui", "trackdeletionwarning", "1").toInt();
 	if (!needConfirm){ return true; }
 	
-	QString messageRemoveTrack = tr("After removing a track, it can not "
-					"be recovered. Are you sure you want to remove track \"%1\"?")
+	QString messageRemoveTrack = tr("Are you sure you want to remove track \"%1\"? "
+					"Undo (Ctrl+Z) brings it back.")
 					.arg(m_trackView->getTrack()->name());
 	QString messageTitleRemoveTrack = tr("Confirm removal");
 	QString askAgainText = tr("Don't ask again");
@@ -288,7 +303,7 @@ bool TrackOperationsWidget::confirmRemoval()
 	connect(askAgainCheckBox, &QCheckBox::stateChanged, onCheckedStateChanged);
 #endif
 
-	QMessageBox mb;
+	QMessageBox mb(window());
 	mb.setText(messageRemoveTrack);
 	mb.setWindowTitle(messageTitleRemoveTrack);
 	mb.setIcon(QMessageBox::Warning);
@@ -297,7 +312,26 @@ bool TrackOperationsWidget::confirmRemoval()
 	mb.setCheckBox(askAgainCheckBox);
 	mb.setDefaultButton(QMessageBox::Cancel);
 
-	return mb.exec() == QMessageBox::Ok;
+	return answeredOk(mb, this);
+}
+
+/*! \brief Ask whether to remove a track although no undo step could be recorded for it.
+ *
+ *  Asked even when "Don't ask again" silenced the ordinary confirmation: that one
+ *  promises nothing about undo, this one reports that Ctrl+Z will not bring the
+ *  track (and its automation lanes) back. Cancel is the default. */
+bool TrackOperationsWidget::confirmUnrecoverableRemoval()
+{
+	QMessageBox mb(window());
+	mb.setText(tr("Undo could not be recorded for track \"%1\" and its automation lanes, "
+					"so Ctrl+Z will not bring them back. Remove them anyway?")
+					.arg(m_trackView->getTrack()->name()));
+	mb.setWindowTitle(tr("Confirm removal"));
+	mb.setIcon(QMessageBox::Warning);
+	mb.addButton(QMessageBox::Cancel);
+	mb.addButton(QMessageBox::Ok);
+	mb.setDefaultButton(QMessageBox::Cancel);
+	return answeredOk(mb, this);
 }
 
 /*! \brief Clone this track
@@ -358,8 +392,15 @@ void TrackOperationsWidget::removeTrack()
 		// leave a row following a track that is gone.
 		Track* track = m_trackView->getTrack();
 		const std::vector<Track*> lanes = track->automationLaneChildren();
-		if (lanes.empty()) { control::journalTrackRemoval(track); }
-		else { control::journalTrackRemovalWithLanes(track); }
+		// A person deleting their own track is not held to the control surface's
+		// document bound: a big track must still come back with Ctrl+Z. The capture
+		// stays fallible (a journal that is not recording): when no inverse was
+		// recorded the user is told and decides rather than losing the track silently.
+		const int limit = control::UserRemovalSnapshotLimit;
+		const bool recorded = lanes.empty()
+			? control::journalTrackRemoval(track, limit)
+			: control::journalTrackRemovalWithLanes(track, limit);
+		if (!recorded && !confirmUnrecoverableRemoval()) { return; }
 
 		TrackContainerView* container = m_trackView->trackContainerView();
 		for (Track* lane : lanes)
