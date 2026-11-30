@@ -43,6 +43,7 @@ class QComboBox;
 class QSpinBox;
 class QFormLayout;
 class QGroupBox;
+class QScrollArea;
 
 namespace lmms::gui {
 
@@ -80,6 +81,9 @@ private:
 	void updateTitleBar(int prog);
 	//! Shows the loudness report when one was produced, otherwise closes.
 	void onRenderFinished();
+	//! gui-1129: the room this dialog may take on the screen it is on - the available geometry less
+	//! a title bar and frame; empty when there is no screen to measure.
+	QRect availableRoom() const;
 	//! 0.5.0 L12 (Q050-009): the preset picker - "Default Settings" and one entry per stored
 	//! render preset, the applied one selected; selecting one applies it and moves the combos.
 	void rebuildPresetList();
@@ -128,8 +132,11 @@ private:
 	QCheckBox* m_exportBetweenLoopMarkersBox = nullptr;
 	//! Ask the render for an EBU R128 loudness report (OutputSettings).
 	QCheckBox* m_loudnessReportBox = nullptr;
-	//! The report itself, shown once the render finished.
+	//! The report itself, shown once the render finished - inside the scroll area, because a wrapped
+	//! report laid out directly made the dialog taller than the screen (gui-1129).
 	QLabel* m_loudnessResultLabel = nullptr;
+	//! The bounded, scrollable home of that label (gui-1129).
+	QScrollArea* m_loudnessResultArea = nullptr;
 	QLabel* m_loopRepeatLabel = nullptr;
 	QSpinBox* m_loopRepeatBox = nullptr;
 	QPushButton* m_startButton = nullptr;
