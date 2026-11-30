@@ -46,6 +46,7 @@
 #include "CommandForm.h"
 #include "CommandListDialog.h"
 #include "CommandLists.h"
+#include "CommandMetadata.h"
 #include "ControlMasteringSupport.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -266,8 +267,7 @@ private slots:
 	}
 
 	/*! The Auto-Master form explains the run to a musician, not to the machinery. The form shows the
-	 *  registered description (DevicePanelTest pins that identity: the same text control.commands_list
-	 *  and MCP hand an agent), so that paragraph is what this checks: no C++ class name or call, no
+	 *  display-formatted command description, so that paragraph is what this checks: no C++ class name or call, no
 	 *  raw command id, no C++ null word - and still the facts a person acts on, the candidates, the
 	 *  folder they go in and the undo bound. Before the fix it read "branch every candidate of
 	 *  MasteringJob::defaultCandidates() off that one render ... the control surface (control.ping
@@ -284,7 +284,8 @@ private slots:
 		QLabel* about = form->findChild<QLabel*>(QStringLiteral("commandFormAbout"));
 		QVERIFY2(about != nullptr, "the Auto-Master form has no about paragraph");
 		const QString text = about->text();
-		QCOMPARE(text, ControlRegistry::instance()->command(QStringLiteral("mastering.run"))->description);
+		QCOMPARE(text, commandDescriptionInWords(QStringLiteral("mastering.run")));
+		QVERIFY(!text.contains(QLatin1Char('`')));
 		const QStringList markers = implementationMarkers(text);
 		QVERIFY2(markers.isEmpty(), qPrintable(QStringLiteral("the Auto-Master form shows implementation or "
 			"control API prose: %1").arg(markers.join(QStringLiteral(", ")))));
