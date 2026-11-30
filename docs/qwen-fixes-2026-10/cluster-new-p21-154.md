@@ -28,16 +28,32 @@ All commands ran from the worktree `/home/kruzzzzy/Documents/AI_KOS_PROJECT/proj
 | The same binary, per test function | `cd build/tests && QT_QPA_PLATFORM=offscreen ./ExportProjectDialogPresetTest -v1 > .../logs/test-2-functions.log 2>&1; echo EXIT=$?` | EXIT=0; `Totals: 5 passed, 0 failed, 0 skipped, 0 blacklisted, 1187ms`; `aSurroundChannelModeRoundTripsWithThePreset()` stated PASS |
 | Socket probe of the command's filter (throwaway script in `$TMPDIR`, not committed) | `QT_QPA_PLATFORM=offscreen python3 $TMPDIR/probe-preset-list-name.py > .../logs/probe-1-preset-list-name.log 2>&1; echo EXIT=$?` | EXIT=0; `PROBE RESULT: PASS`; the six replies quoted above |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-1-feature-check.log 2>&1; echo EXIT=$?` | EXIT=0; every row PASS (`fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures`, `complexity`, `file-length`: "no new item in your files") |
-| Gates, after this report was committed | see `gate-2-feature-check.log` quoted in Self-check | EXIT recorded there |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-154` | see `submit-1.log` quoted in Self-check |
+| Gates, after this report was committed | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../logs/gate-2-feature-check-after-commit.log 2>&1; echo EXIT=$?` | EXIT=0; `base 34b5e30a2, 1 changed files` (this report); every row PASS (`complexity` and `file-length`: "no new item in your files"); `RESULT: PASS` |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-154 > .../logs/submit-1.log 2>&1; echo EXIT=$?` | EXIT=0; `RESULT: PASS - submit` (5 PASS rows, no FAIL) |
 
 ## Self-check
 
 - **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Not applicable: there is no product change. The verdict is FALSE-POSITIVE, the only committed file is this report, and the existing test family was run as shipped (`test-1-baseline.log` EXIT=0, `test-2-functions.log` EXIT=0).
-- **The test is deterministic: no wall-clock timing, sleeps or races.** No test was added or changed. The existing `ExportProjectDialogPresetTest` replaces the modal name prompt through the `setExportPresetNamePrompt` seam ([include/ExportProjectDialog.h:58](include/ExportProjectDialog.h:58)) instead of a dialog or a sleep, and its render is driven by the dialog's own `QDialog::finished` signal, not by a timeout. The socket probe is a throwaway script, not part of the suite; its waits are the harness's bounded readiness poll.
+- **The test is deterministic: no wall-clock timing, sleeps or races.** No test was added or changed. The existing `ExportProjectDialogPresetTest` replaces the modal name prompt through the `setExportPresetNamePrompt` seam ([include/ExportProjectDialog.h:52](include/ExportProjectDialog.h:52)) instead of a dialog or a sleep, and its render is driven by the dialog's own `QDialog::finished` signal, not by a timeout. The socket probe is a throwaway script, not part of the suite; its waits are the harness's bounded readiness poll.
 - **The fix is at the cause and complete: every caller and sibling was checked.** No fix was made. The two callers of `export.preset_list` were read: the dialog's existence check ([src/gui/modals/ExportProjectDialog.cpp:470](src/gui/modals/ExportProjectDialog.cpp:470)) and `RenderPresetMenu::savePreset` ([src/gui/RenderPresetMenu.cpp:116-118](src/gui/RenderPresetMenu.cpp:116)), which tests `.ok` on the same named call; under the same contract that is the same predicate, so the two siblings agree. `ExportProjectDialog::rebuildPresetList` ([src/gui/modals/ExportProjectDialog.cpp:391](src/gui/modals/ExportProjectDialog.cpp:391)) and `RenderPresetMenu::rebuild` ([src/gui/RenderPresetMenu.cpp:192](src/gui/RenderPresetMenu.cpp:192)) call the command without a name because they need the whole store, as documented.
 - **No collateral damage.** Nothing in product code, tests or data changed; the working tree at the end holds only this report.
 - **Verdict evidence (file:line and contract).** `src/gui/modals/ExportProjectDialog.cpp:464-472` (the name is the one asked about), `src/core/ControlCommandsExportPresets.cpp:167-174` (the contract), `:185-206` (the filter), `:78-89` and `:204` (a missing name is `not_found`); plus the runtime probe and the passing dialog test above.
+
+Completion check (`submit-1.log`, EXIT=0), unedited:
+
+```
+PRE-SUBMIT CHECK for new-p21-154
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-154.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+Gate table after the commit (`gate-2-feature-check-after-commit.log`, EXIT=0), unedited: `base 34b5e30a2, 1 changed files` — `fork-sources`, `all-sources-reproduce`, `no-upstream-regression`, `check-namespace`, `no-tautology`, `doc-figures` each `exit 0`; `complexity` and `file-length` "no new item in your files"; `RESULT: PASS`.
+
+The five ASK items above are answered in the same order as `submit_check.py` lists them.
 
 ## Other findings
 
