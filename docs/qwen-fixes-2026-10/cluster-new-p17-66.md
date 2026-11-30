@@ -34,7 +34,10 @@ independent reasons, each of which alone removes the defect:
    to `service.async_receive` (`:1144-1155`), i.e. `io_uring_socket_recv_op`. That op *does*
    translate a zero-byte stream read to EOF (`io_uring_socket_recv_op.hpp:110-115`), so the
    composed-read scenario the finding describes is served by the recv path, not the recvmsg path.
-   A `basic_seq_packet_socket` opens `SOCK_SEQPACKET`, and the service sets
+   A `basic_seq_packet_socket` takes a sequenced-packet protocol - `local::seq_packet_protocol`
+   returns `SOCK_SEQPACKET` from `type()` (`asio/local/seq_packet_protocol.hpp:50-53`), and
+   `generic::seq_packet_protocol` is documented for `IPPROTO_SCTP`
+   (`asio/generic/seq_packet_protocol.hpp:38`) - and the service sets
    `socket_ops::stream_oriented` only for `SOCK_STREAM` (`.../impl/io_uring_socket_service_base.ipp:182-184`
    for `do_open`, `:206-208` for `do_assign`; the default branch is `impl.state_ = 0`), so the
    guard the proposed fix is conditioned on is always false for this op.
