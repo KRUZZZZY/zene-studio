@@ -14,17 +14,19 @@ exist now.** The defect was still on this branch at base `34b5e30a2`.
   it stores to `[0, bankable().size() - 1]` only *at the moment of the write*.
 - `src/core/McuSurface.cpp:139-145` — `bankedFirst()` re-clamps `m_bank` for **reads**, because the
   track list can shrink under it ("tracks deleted, a folder unlinked"). `bank()` (`:134-137`),
-  `stripTrack()` (`:147-154`) and `state()` (`:319`) all read through it.
-- `include/McuSurface.h:74-75` states the contract: `bank()` is "the first strip's index among the
+  `stripTrack()` (`:147-153`) and `state()` (`:323`) all read through it.
+- `include/McuSurface.h:75-76` states the contract: `bank()` is "the first strip's index among the
   bankable tracks, **as clamped to the tracks that exist now**".
-- `src/core/McuSurface.cpp:211-224` — the buttons did not use that number. `applyBank()` computed
+- `src/core/McuSurface.cpp:209-225` — the buttons did not use that number. `applyBank()` computed
   `setBank(std::clamp(m_bank + offset, 0, lastPage))` at `:218` and `setBank(m_bank ± 1)` at
   `:221-222` from the **raw** `m_bank`.
 
 Reproduction by arithmetic, exactly the finding's `when`: 10 tracks, `setBank(9)` stores 9. Delete 8
 tracks: `bankable().size()` is 2, so `bank()` reports 1 while `m_bank` stays 9. Channel Left then runs
 `setBank(8)`, which `setBank` clamps to 1 — the bank the strips already show — so the press visibly
-does nothing. Bank Left ran `setBank(clamp(9 + 8, 0, 8)) = 8`, one track back instead of a page.
+does nothing. Bank Left had the same cause with a wider track list (the second new test's setup): 20
+tracks, `setBank(19)`, delete 10, so `bank()` is 9 and `lastPage` is 8; Bank Left ran
+`setBank(clamp(19 - 8, 0, 8)) = 8`, one track back instead of a page to 1.
 
 The earlier cluster-5123 fix (`docs/bunny-fixes-2026-10-05/core/batch-19.md`, commit `df86a54db`)
 clamped the read path only (`bankedFirst()`), which is why the buttons still used the stale value
@@ -32,13 +34,13 @@ here. That is the residue this fix closes; it is not an already-fixed defect.
 
 ## Fix
 
-`src/core/McuSurface.cpp:208-227`: `applyBank()` resolves the starting point once —
+`src/core/McuSurface.cpp:209-228`: `applyBank()` resolves the starting point once —
 
 ```cpp
 const int first = bank();          // src/core/McuSurface.cpp:214
 ```
 
-— and every button of the family moves from it: Bank Left/Right (`:223`) and Channel
+— and every button of the family moves from it: Bank Left/Right (`:222`) and Channel
 Left/Right (`:225-226`). All four are the same cause (a step computed from a bank the deleted tracks
 left behind), so all four are fixed together; the finding names the family ("bank-button movement"),
 and leaving half of it on `m_bank` would leave the sibling inconsistent.
@@ -153,7 +155,7 @@ Answers, in the order `submit_check.py` asks them.
 3. **"The fix is at the cause and complete: every caller and sibling checked and consistent."**
    Cause: the button's next bank was computed from the unclamped `m_bank`. `applyBank()` now resolves
    `const int first = bank()` (`src/core/McuSurface.cpp:214`) and all four of its cases move from it:
-   Bank Left/Right (`:223`) and Channel Left/Right (`:225-226`) — the whole family, each covered by a
+   Bank Left/Right (`:222`) and Channel Left/Right (`:225-226`) — the whole family, each covered by a
    test. Callers/writers: `setBank()` (`:127-132`) is the only writer of `m_bank`, `bankedFirst()`
    (`:139-145`) and `applyBank()` the only readers; `bank()`, `stripTrack()`, `state()` already read
    through `bankedFirst()`. The other entry into the bank, the `surface.mcu_bank` command
@@ -172,7 +174,7 @@ Answers, in the order `submit_check.py` asks them.
    rec-routing test.
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it."** Not applicable:
    the verdict is FIXED. For completeness, the residue that made it real is
-   `src/core/McuSurface.cpp:211-224` at base `34b5e30a2` (raw `m_bank` in the three `setBank` calls)
+   `src/core/McuSurface.cpp:209-225` at base `34b5e30a2` (raw `m_bank` in the three `setBank` calls)
    while the read path was already clamped at `:139-145`.
 
 Further checks:
