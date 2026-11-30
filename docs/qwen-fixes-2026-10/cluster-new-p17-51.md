@@ -107,9 +107,9 @@ Logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-51.r1/logs/`.
 | 4b run with fix | `ctest -R "DawProjectInterchangeRoundTripTest|DawProjectDeflateImportTest" --output-on-failure` | **0** | `test-4-reapplied.log` - 2/2 passed |
 | Header consumer rebuilt | `cmake --build build --target ProjectContainerTest -j4` | 0 | `build-5-projectcontainer.log` |
 | Header consumer run | `ctest -R ProjectContainerTest --output-on-failure` | **0** | `test-5-projectcontainer.log` - 1/1 passed |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `feature-check-1.log` |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** | `feature-check-1.log` (before the registration line), `feature-check-2.log` (all five changed files) |
 
-Gate table (`feature-check-1.log`, unpiped exit 0):
+Gate table (`feature-check-2.log`, unpiped exit 0):
 
 ```
   PASS  fork-sources            exit 0
@@ -135,22 +135,47 @@ RESULT: PASS
 
 ## Self-check
 
+Answers to the pre-submit check's five ASK items (`submit-check-1.log`).
+
+1. **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Reverted
+   (`git apply -R logs/fix.patch`, EXIT 0; rebuild EXIT 0): `ctest -R DawProjectInterchangeRoundTripTest`
+   **EXIT 8**, `FAIL! : …aRefusedContainerReplacesWhatTheReportDescribed() '!report.ok' returned FALSE.` and
+   the same for `aRefusedDocumentReplacesWhatTheReportDescribed()`, `Totals: 66 passed, 2 failed`
+   (`test-3-reverted.log`; same result in the first RED run, `test-1.log`). With the fix (`git apply
+   logs/fix.patch`, EXIT 0; rebuild EXIT 0): **EXIT 0**, 2/2 tests passed (`test-2.log`, `test-4-reapplied.log`).
+2. **The test is deterministic.** No clock, sleep, thread, environment variable or ordering dependency. The
+   inputs are fixed byte fixtures written into the test's own `QTemporaryDir`: a valid container whose
+   `project.xml` references `media/kick.wav` (which the container does not hold), a 26-byte non-ZIP file, a
+   container whose `project.xml` declares `<Tempo value="5000"/>`, and a document with the same out-of-range
+   tempo. The seam the test drives is the documented API itself: one `DawProjectReadReport` reused across two
+   reads, which is exactly the caller the bug is about.
+3. **The fix is at the cause and complete: every caller and sibling checked.** `readDawProject`'s callers are
+   `src/core/ControlCommandsDawProject.cpp:451` and `:520` (fresh local report each; message unchanged) and
+   `tools/dawproject-roundtrip-proof.cpp:177`, `:190` (`nullptr` report; the helper returns early).
+   `dawProjectModelFromXml`'s only product caller is `readDawProject` (`src/core/DawProjectRead.cpp:533`),
+   which keeps its own container report, so the parser's new refusal fill changes nothing there. The sibling
+   writer `writeDawProject` assigns its report only on success, but `DawProjectWriteReport`
+   (`include/DawProjectInterchange.h:380-393`) has no `ok`/`error` field - it can only describe a written file,
+   so there is nothing to fill and it was left untouched. The layer below, `dawProjectZipReadTolerant`,
+   documents its report on success only, so the container refusal carries its (empty) counts rather than
+   inventing values.
+4. **No collateral damage.** The success path is untouched (`*report = parsed`, `ok = true`); old projects load
+   exactly as before (`ProjectContainerTest` 1/1, `test-5-projectcontainer.log`), the 66 pre-existing cases in
+   the round-trip test still pass, and `DawProjectDeflateImportTest` 1/1 passes (`test-2.log`,
+   `test-4-reapplied.log`). No limit, bound or check was added or changed - the ZIP limits are untouched - so no
+   other caller can be newly rejected. Command reply text is unchanged because the new container refusal
+   carries no deviations. The header change is comments only.
+5. **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED. The REAL evidence is
+   `src/core/DawProjectRead.cpp:502-506` and `:340-360` on `34b5e30a2` (report never written) against the
+   intended contract at `include/DawProjectInterchange.h:457-458` and `:475-477` and the already-correct
+   failure path at `src/core/DawProjectRead.cpp:535-538`.
+
+Additional self-checks:
+
 - **Verdict backed by evidence.** REAL, with the pre-fix lines quoted above from `git show 34b5e30a2:…`, and
   the RED run failing on `!report.ok` for both new tests.
-- **The test catches the bug.** `test-1.log` (no fix) and `test-3-reverted.log` (fix reverted by `git apply -R`)
-  both exit 8 with the two new cases failing on `!report.ok`; `test-2.log` and `test-4-reapplied.log` exit 0
-  with them passing (`Totals: 66 passed, 2 failed` versus 2/2 ctest tests passing).
-- **Deterministic.** Fixed byte fixtures in a `QTemporaryDir`, no clock, sleep, thread, environment variable or
-  ordering dependency; the same `report` object is reused deliberately.
-- **Fix at the cause and complete.** One helper fills the report on both `dawProjectModelFromXml` refusal
-  returns and on `readDawProject`'s ZIP refusal; the three other read failure paths (missing `project.xml`,
-  refused `project.xml`, referenced-file deviations) already filled it and still do (test 1's control asserts
-  the refused-document path). Every caller is either a fresh local report (two commands), `nullptr`
-  (the proof tool) or the tests.
-- **No collateral damage.** Successful reads are byte-for-byte the same code path (`*report = parsed` with
-  `ok = true`), old projects load as before (`ProjectContainerTest` passes), and the command messages are
-  unchanged because the new container refusal carries no deviations. The header change is comments only.
-- **Realtime, undo and commands.** No audio-thread code, no undo step, no control command added.
+- **Realtime, undo and commands.** No audio-thread code, no undo step, no control command added, so the
+  `ControlCommandsSnapshot` canary and the reversibility tables are unaffected.
 - **Registration.** `src/core/DawProjectRead.cpp` and `include/DawProjectInterchange.h` are fork-authored and
   already in `tests/fork-sources.txt`; the modified inherited test file got a new line in
   `tests/upstream-modifications.txt` (file ends with a newline). The `fork-sources` gate passes.
