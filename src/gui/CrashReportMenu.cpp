@@ -25,13 +25,22 @@
 #include "CrashReportMenu.h"
 
 #include <QAction>
+#include <QDateTime>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QTableWidget>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #include "ControlRegistry.h"
 
@@ -95,6 +104,44 @@ QString refusalOf(const ControlResult& result)
 	return result.ok ? QString() : QMenu::tr("Refused: %1").arg(result.errorMessage);
 }
 
+//! How big the report is, in the reader's own units.
+QString reportSizeText(const QJsonObject& report)
+{
+	return QLocale().formattedDataSize(static_cast<qint64>(report.value(QStringLiteral("bytes")).toDouble()));
+}
+
+//! When it was written, in the reader's own date format; the reply's 0 means "not written yet".
+QString reportTimeText(const QJsonObject& report)
+{
+	const qint64 writtenAt = static_cast<qint64>(report.value(QStringLiteral("modified_unix")).toDouble());
+	return writtenAt > 0 ? QLocale().toString(QDateTime::fromSecsSinceEpoch(writtenAt), QLocale::ShortFormat)
+		: QMenu::tr("not written yet");
+}
+
+//! One row per report the reply names; @a empty replaces the table when there is none, or says why
+//! the read failed - "there is no report" is an answer, not an error (crash.list_reports).
+void fillReportList(QTableWidget* table, QLabel* empty, const ControlResult& state)
+{
+	const QJsonArray listed = state.result.value(QStringLiteral("reports")).toArray();
+	table->setRowCount(int(listed.size()));
+	for (int row = 0; row < table->rowCount(); ++row)
+	{
+		const QJsonObject report = listed.at(row).toObject();
+		const QString path = report.value(QStringLiteral("path")).toString();
+		table->setItem(row, 0, new QTableWidgetItem(QFileInfo(path).fileName()));
+		table->setItem(row, 1, new QTableWidgetItem(reportSizeText(report)));
+		table->setItem(row, 2, new QTableWidgetItem(reportTimeText(report)));
+		// The file's full path, which the name column cannot show.
+		table->item(row, 0)->setToolTip(path);
+	}
+	const bool held = table->rowCount() > 0;
+	table->setVisible(held);
+	empty->setText(state.ok ? QMenu::tr("No crash report is saved. The reporter writes one file when the "
+			"program crashes while Report Crashes is armed.")
+		: QMenu::tr("The reports could not be read: %1").arg(state.errorMessage));
+	empty->setVisible(!held);
+}
+
 } // namespace
 
 void setCrashReportDeleteConfirm(std::function<bool(const QString&)> confirm) { s_confirm = std::move(confirm); }
@@ -119,12 +166,51 @@ QString crashReportStatusText(const QJsonObject& state)
 		: QMenu::tr("%1, %2 reports (already offered)").arg(armed).arg(reportCount);
 }
 
+QDialog* createCrashReportList(QWidget* parent)
+{
+	QDialog* dialog = new QDialog(parent);
+	dialog->setObjectName(QStringLiteral("crashReportList"));
+	dialog->setWindowTitle(QMenu::tr("Crash Reports"));
+	dialog->resize(560, 280);
+	QVBoxLayout* layout = new QVBoxLayout(dialog);
+
+	QLabel* intro = new QLabel(QMenu::tr("Reports the crash reporter has written on this machine. Nothing "
+		"is ever sent: attach a report to a bug report by hand."), dialog);
+	intro->setWordWrap(true);
+	layout->addWidget(intro);
+
+	QTableWidget* table = new QTableWidget(0, 3, dialog);
+	table->setObjectName(QStringLiteral("crashReportListTable"));
+	table->setHorizontalHeaderLabels({QMenu::tr("Report"), QMenu::tr("Size"), QMenu::tr("Last written")});
+	table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	table->verticalHeader()->setVisible(false);
+	table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+	// The size and the date are what the user came to read: neither may elide.
+	table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+	table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+	layout->addWidget(table, 1);
+
+	QLabel* empty = new QLabel(dialog);
+	empty->setObjectName(QStringLiteral("crashReportListEmpty"));
+	empty->setWordWrap(true);
+	layout->addWidget(empty);
+
+	QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+	layout->addWidget(buttons);
+	QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+
+	fillReportList(table, empty, invoke("crash.list_reports"));
+	return dialog;
+}
+
 QMenu* addCrashReportMenu(QMenu* menu)
 {
 	QMenu* crash = menu->addMenu(QMenu::tr("Crash Reports"));
 	QAction* arm = crash->addAction(QMenu::tr("Report Crashes"));
 	QAction* status = crash->addAction(QString());
 	crash->addSeparator();
+	QAction* showList = crash->addAction(QMenu::tr("Show Reports..."));
 	QAction* folder = crash->addAction(QMenu::tr("Show Report Folder"));
 	QAction* acknowledge = crash->addAction(QMenu::tr("Stop Offering the Report"));
 	QAction* discard = crash->addAction(QMenu::tr("Delete the Report..."));
@@ -133,6 +219,8 @@ QMenu* addCrashReportMenu(QMenu* menu)
 	status->setEnabled(false);
 	// The line shows crash.list_reports; declaring it keeps the item a registry action (A15).
 	status->setData(QStringLiteral("crash.list_reports"));
+	showList->setData(QStringLiteral("crash.list_reports"));
+	showList->setToolTip(QMenu::tr("Open the list of crash reports saved on this machine"));
 	arm->setCheckable(true);
 	arm->setData(QStringLiteral("crash.enable"));
 	arm->setToolTip(QMenu::tr("Write a local report file if the program crashes. Nothing is ever sent: "
@@ -143,6 +231,15 @@ QMenu* addCrashReportMenu(QMenu* menu)
 
 	QObject::connect(arm, &QAction::toggled, crash, [items](bool on) {
 		showState(items, refusalOf(invoke(on ? "crash.enable" : "crash.disable")));
+	});
+	// The list belongs to the menu's own WINDOW, not to the menu: a popup that closes on the click
+	// that opened it must not take the report it shows with it.
+	QObject::connect(showList, &QAction::triggered, crash, [menu] {
+		QDialog* list = createCrashReportList(menu->parentWidget());
+		list->setAttribute(Qt::WA_DeleteOnClose);
+		list->setAttribute(Qt::WA_QuitOnClose, false);
+		list->show();
+		list->raise();
 	});
 	QObject::connect(folder, &QAction::triggered, crash, [] {
 		openFolder(invoke("crash.list_reports").result.value(QStringLiteral("report_directory")).toString());
