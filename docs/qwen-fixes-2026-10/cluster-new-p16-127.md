@@ -24,7 +24,7 @@ FAIL!  : MidiLearnTest::midiChannelAboveFifteenDoesNotBind() '!bound && controll
   `src/core/AutomatableModel.cpp:495-533`). Port channel 16 is zero-based channel 15, so the
   binding was installed on a channel the message did not carry.
 
-The cause was in `MidiLearn.cpp` alone: the conversion at `src/core/MidiLearn.cpp:238-241` (before
+The cause was in `MidiLearn.cpp` alone: the conversion at `src/core/MidiLearn.cpp:232-235` (before
 this change) had no range check, and the guard in `requestBinding()` used the payload field widths
 `0xFF`/`0xFFFF` (`src/core/MidiLearn.cpp:71-72` before this change), so nothing could reject the
 converted value either.
@@ -56,8 +56,9 @@ undo step exists in this path (`doc-figures` and the ControlCommandsSnapshot can
 
 ## Regression tests
 
-Both new tests live in the existing test file for the area and share the `makeCc()` helper that
-feeds exactly what the MIDI clients feed.
+The new tests live in the two existing test files for the area (both already registered in
+`tests/fork-sources.txt`) and share the `makeCc()` helper that feeds exactly what the MIDI clients
+feed.
 
 | File | Test | What it pins |
 | --- | --- | --- |
