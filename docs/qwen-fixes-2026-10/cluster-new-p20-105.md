@@ -123,9 +123,9 @@ or timer in the program.
 | # | command | log | EXIT | result |
 |---|---|---|---|---|
 | 1 | `c++ -std=c++20 -O0 -g -Wall -Wextra -pthread -DASIO_STANDALONE=1 -DASIO_NO_TYPEID=1 -DASIO_VERSION_NAMESPACE=zene_link_asio_1_38_2 -I <worktree>/src/3rdparty/ableton-link/asio/include demo.cpp -o demo-unmodified` | `build-1.log` | 0 | builds against the worktree headers |
-| 2 | `timeout 60 ./demo-unmodified` | `test-1.log` | 0 | `handler_called=1 error="Operation aborted."` / `RESULT: CANCELLED-OPERATION-ABORTED` |
+| 2 | `timeout 60 ./demo-unmodified` | `test-1.log`, repeated with its exit code in `test-3.log` | 0 | `handler_called=1 error="Operation aborted."` / `RESULT: CANCELLED-OPERATION-ABORTED` |
 | 3 | copy of the same include tree with lines 238-245 of `reactive_socket_service_base.hpp` deleted, then `diff -u` against the worktree original and `c++ ... -I <copy> demo.cpp -o demo-mutated` | `build-2.log` | `DIFF_EXIT=1` (the removed block, as expected), `BUILD_EXIT=0` | the only difference is the eight deleted lines of the registration |
-| 4 | `timeout 30 ./demo-mutated` | `test-2.log` | 124 | no output: `io_context::run()` never returns, the handler stays pending — exactly the reported symptom |
+| 4 | `timeout 30 ./demo-mutated` | `test-2.log`, repeated with its exit code in `test-4.log` | 124 | no output: `io_context::run()` never returns, the handler stays pending — exactly the reported symptom |
 
 So the described defect is what the code would do without that block, and this tree has the
 block. The mutation was made in a scratch copy; the worktree was never touched
@@ -173,11 +173,11 @@ above), which is the red/green pair for the claim without touching the product.
 | # | command | log | EXIT |
 |---|---|---|---|
 | 1 | `c++ -std=c++20 ... -I <worktree>/src/3rdparty/ableton-link/asio/include demo.cpp -o demo-unmodified` | `build-1.log` | 0 |
-| 2 | `timeout 60 ./demo-unmodified` (from the scratch dir) | `test-1.log` | 0 (`RESULT: CANCELLED-OPERATION-ABORTED`) |
+| 2 | `timeout 60 ./demo-unmodified` (from the scratch dir) | `test-1.log`, `test-3.log` | 0 (`RESULT: CANCELLED-OPERATION-ABORTED`) |
 | 3 | scratch copy + `sed -i '238,245d'` + `diff -u` + `c++ ... -I <copy> demo.cpp -o demo-mutated` | `build-2.log` | `DIFF_EXIT=1` (expected: the copy differs), `BUILD_EXIT=0` |
-| 4 | `timeout 30 ./demo-mutated` | `test-2.log` | 124 (no output: handler never ran) |
+| 4 | `timeout 30 ./demo-mutated` | `test-2.log`, `test-4.log` | 124 (no output: handler never ran) |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1.log` | 0 — eight rows PASS, `RESULT: PASS` |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-105` | `submit-check-1.log` | see below |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-105` | `submit-check-1.log` | 0 — `RESULT: PASS - submit`, five rows PASS, no FAIL |
 
 The code reads behind evidence 1-5 (function body, blame, manifest hash, contract, the
 callback class) are captured in `logs/evidence-1-code.log` (EXIT 0).
