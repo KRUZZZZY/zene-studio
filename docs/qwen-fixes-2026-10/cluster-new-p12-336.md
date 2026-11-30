@@ -170,33 +170,51 @@ test file was already registered. `fork-sources` and `no-upstream-regression` pa
 
 ## Self-check
 
-1. **Decision with evidence.** REAL, not already fixed: `QDir::Readable` in the iterator
-   (`src/core/BrowserCatalog.cpp:350-351` before the change) hid the unreadable directory, and no
-   other code set `truncated` for it (`grep truncated` over `src/core` found only the budget, depth
-   and probe sites). The probe logs above show the filter's behaviour on this Qt.
-2. **The test fails without the fix and passes with it.** `test-1-red.log` (test only, product
-   untouched) EXIT 8 with the new case failing; `test-11-slot-red-final.log` EXIT 1 with the product
-   patch reversed by `git apply -R`; `test-12-slot-green-final.log` EXIT 0 after re-applying it.
-3. **At the cause, complete.** The hole is reported where the walk learns about it: the directory it
-   is about to read (`:397-406`) and each entry it classifies (`:412-417`). Both routes into the same
-   function are covered — a directory below a readable root and the queried root itself. The one
-   consumer of the flag (`ControlCommandsBrowser.cpp:168`) and its GUI reader
-   (`BrowserSearchView.cpp:85-88`) carry it unchanged. The index walk is a different search with a
-   different meaning for `Status::truncated`; it is named under Other findings, not silently changed.
-4. **No collateral damage.** Old data: nothing persisted changes — no store, save format or project
-   field is touched, and `browser.tag.*`/index files are untouched. Behaviour outside the hole: an
-   unreadable FILE is still excluded and still spends no scan budget (the `readable` test decides the
-   decrement, `:415-416`), an LV2 bundle is still one item, a symlinked or hidden directory still
-   never makes the answer incomplete, and a path that does not exist still answers empty and complete
-   (`isDir()` gates the root check, `:399`). No limit or check was added. The whole 13-test `Browser`
-   family was run before and after the change with the same result.
-5. **Realtime, undo and commands.** No render code is touched; `runBrowserQuery` runs on the control
+1. **The regression test FAILS with the product change reverted and PASSES with it.** RED:
+   `test-1-red.log` (only the test file changed, product code untouched) EXIT 8 with
+   `FAIL! : ... unreadableDirectoryMarksTheAnswerIncomplete() 'hiding.truncated' returned FALSE`.
+   Reverted with `git apply -R logs/fix.patch` and rebuilt (`build-9-reversed-final.log` EXIT 0):
+   `./BrowserCatalogQueryTest unreadableDirectoryMarksTheAnswerIncomplete` →
+   `test-11-slot-red-final.log` EXIT 1, same assertion at `:651`. Re-applied with
+   `git apply logs/fix.patch` and rebuilt (`build-10-reapplied-final.log` EXIT 0): same command →
+   `test-12-slot-green-final.log` EXIT 0, `PASS`. The ctest runs show the same pair
+   (`test-4b-reversed.log` vs `test-5-reapplied.log`).
+2. **The test is deterministic.** No wall clock, sleep, thread or race. The seam is the filesystem
+   permission itself: `LockedDirectory` (`tests/src/core/BrowserCatalogQueryTest.cpp:77-95`) clears a
+   real directory's permissions with `QFile::setPermissions` before the query and restores them in its
+   destructor; no value is injected and none is timed. `QVERIFY2(lock.isLocked())` (`:644`) makes the
+   case fail loudly instead of passing on a platform where the permission cannot be removed. The
+   answer is read from the synchronous `runBrowserQuery` call, so there is nothing to wait for.
+3. **The fix is at the cause and complete.** REAL, not already fixed: `QDir::Readable` in the
+   iterator (`src/core/BrowserCatalog.cpp:350-351` before the change) hid the unreadable directory,
+   and no other code set `truncated` for it. The hole is reported where the walk learns about it: the
+   directory it is about to read (`:397-406`) and each entry it classifies (`:412-417`). Both routes
+   into the same function are covered — a directory below a readable root and the queried root
+   itself. Callers: `readDirectory` ← `filesUnder` (`:426`, call `:434`) ← `runBrowserQuery` (`:617`,
+   call `:640`), one walk and one place to report; the flag's only consumer
+   (`ControlCommandsBrowser.cpp:168`) and its GUI reader (`BrowserSearchView.cpp:85-88`) carry it
+   unchanged. Sibling checked and deliberately not changed: `openListing`
+   (`src/core/BrowserIndex.cpp:192-195`) — its `Status::truncated` is the loop condition at `:214`,
+   so the same trick would abort a scan; named under Other findings with that evidence.
+4. **No collateral damage.** Old projects and saved data load exactly as before: nothing persisted
+   changes — no store, save format, project field or wire schema is touched (`browser.tag.*`, the
+   index file and `.mmp` loading are untouched). An unreadable FILE is still excluded and still
+   spends no scan budget (the `readable` test decides the decrement, `:415-416`), an LV2 bundle is
+   still one item, a symlinked or hidden directory still never makes the answer incomplete, and a
+   path that does not exist still answers empty and complete (`isDir()` gates the root check,
+   `:399`). No limit or check was added, so no caller can be newly rejected. The whole 13-test
+   `Browser` family ran before and after with the same result (`test-3-browser-family.log`,
+   `test-13-family-post-4b.log`: 12 of 13 pass, the same two pre-existing `BrowserTagStore` cases
+   fail in both).
+5. **ALREADY-FIXED / FALSE-POSITIVE:** not claimed; the verdict is FIXED, so this item does not
+   apply. The evidence for the alternative verdicts is item 3: the code path existed and was wrong.
+6. **Realtime, undo and commands.** No render code is touched; `runBrowserQuery` runs on the control
    thread (`ControlCommandsBrowser.cpp:157-158`). No allocation, lock, wait or log was added to any
-   process path. No control command, so `ControlCommandsSnapshot` and its canary are untouched. No
-   undo step is involved.
-6. **Registration and gates.** Table above, EXIT=0; the complexity failure of the first run is
-   reported with its fix.
-7. **`git status` clean** after the commit; the worktree holds only the commit's files.
+   process path. No control command was added, so `ControlCommandsSnapshot` and its canary are
+   untouched. No undo step is involved (the query is read-only).
+7. **Registration and gates.** Table above, EXIT=0; the complexity failure of the first run is
+   reported with its fix. No new file, so no registration line was needed.
+8. **`git status` clean** after the commit; the worktree holds only the commit's files.
 
 ## Files committed
 
