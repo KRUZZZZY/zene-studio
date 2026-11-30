@@ -553,9 +553,13 @@ bool readValue(const QWidget* editor, const QJsonObject& spec, QJsonValue* value
 }
 
 //! The JSON types a schema type can have, so a value is checked without guessing its type again.
+//! An integer is a JSON number with no fraction: an integer field reads its text back with
+//! toLongLong(), so a fractional number written into it could never be read back - it is not of
+//! that type. A whole number is an integer however JSON spells it (3 and 3.0 alike).
 bool isOfType(const QJsonValue& value, const QString& type)
 {
-	if (type == QStringLiteral("integer") || type == QStringLiteral("number")) { return value.isDouble(); }
+	if (type == QStringLiteral("integer")) { return itemMatchesType(value, type); }
+	if (type == QStringLiteral("number")) { return value.isDouble(); }
 	if (type == QStringLiteral("boolean")) { return value.isBool(); }
 	if (type == QStringLiteral("array")) { return value.isArray(); }
 	if (type == QStringLiteral("object")) { return value.isObject(); }

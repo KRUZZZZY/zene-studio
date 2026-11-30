@@ -37,6 +37,7 @@
 #include <QtTest>
 
 #include <QComboBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeySequenceEdit>
@@ -160,6 +161,18 @@ bool underAdvanced(const QWidget* widget)
 	return false;
 }
 
+//! Keep a picture of @a widget when ZENE_FORM_SHOT names a folder: the GUI proof of what a test drove.
+//! Without the variable there is no picture to keep, and nothing to check.
+bool saveFormShot(QWidget& widget, const QString& name)
+{
+	const QString folder = qEnvironmentVariable("ZENE_FORM_SHOT");
+	if (folder.isEmpty()) { return true; }
+	if (!QDir().mkpath(folder)) { return false; }
+	widget.resize(560, 480);
+	widget.show();
+	return widget.grab().save(QDir(folder).filePath(name));
+}
+
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
@@ -272,6 +285,34 @@ private slots:
 		QVERIFY2(form.collect(&args, &error), qPrintable(error));
 		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 3);
 		QVERIFY(!args.contains(QStringLiteral("ratio")));
+	}
+
+	//! An integer field reads its text back with toLongLong(), so a fractional number could be written
+	//! into it but never read back: setField() refuses it before the field holds it. A whole number is
+	//! an integer however JSON spells it, and a number field beside it still takes a fraction.
+	void anIntegerFieldRefusesAFractionalValue()
+	{
+		CommandForm form(echo());
+		auto* count = form.findChild<QLineEdit*>(QStringLiteral("field:count"));
+		QVERIFY(count != nullptr);
+		QVERIFY2(!form.setField(QStringLiteral("count"), 1.5), "an integer field took a fractional value");
+		QVERIFY2(!form.setField(QStringLiteral("count"), -3.25), "an integer field took a negative fraction");
+		QCOMPARE(count->text(), QString());  // refused means untouched: the field still holds nothing
+		QVERIFY2(form.setField(QStringLiteral("count"), 3), "an integer field refused a whole number");
+		QCOMPARE(count->text(), QStringLiteral("3"));
+		QVERIFY2(form.setField(QStringLiteral("count"), 4.0), "an integer field refused a whole number written 4.0");
+		QCOMPARE(count->text(), QStringLiteral("4"));
+		QJsonObject args;
+		QString error;
+		QVERIFY(form.setField(QStringLiteral("name"), QStringLiteral("x")));
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("count")).toInt(), 4);
+		// The number field beside it still takes a fraction: only integer fields changed.
+		QVERIFY2(form.setField(QStringLiteral("ratio"), 1.25), "a number field refused a fraction");
+		QVERIFY2(form.collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("ratio")).toDouble(), 1.25);
+		QVERIFY2(saveFormShot(form, QStringLiteral("command-form-integer-count.png")),
+			"the form's state could not be kept for the GUI proof");
 	}
 
 	void stringFieldsPreserveEdgeWhitespace()
