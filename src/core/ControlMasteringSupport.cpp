@@ -417,12 +417,12 @@ QStringList filesWrittenBy(const QJsonObject& report)
 {
 	QStringList written;
 	const QString source = report.value(QStringLiteral("source_render_file")).toString();
-	if (!source.isEmpty()) { written.append(source); }
+	if (!source.isEmpty()) { written.append(QDir::cleanPath(source)); }
 	const QJsonArray candidates = report.value(QStringLiteral("candidates")).toArray();
 	for (const QJsonValue& candidate : candidates)
 	{
 		const QString file = candidate.toObject().value(QStringLiteral("file")).toString();
-		if (!file.isEmpty()) { written.append(file); }
+		if (!file.isEmpty()) { written.append(QDir::cleanPath(file)); }
 	}
 	return written;
 }

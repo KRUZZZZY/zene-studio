@@ -248,6 +248,28 @@ private slots:
 		QCOMPARE(intField(run, "replaced_count"), 3);
 	}
 
+	void replacedCountNormalizesAbsoluteOutputPaths()
+	{
+		const QString outDir = makeRunDirectory(QStringLiteral("path-spelling"));
+		QVERIFY(!outDir.isEmpty());
+		const QString source = QDir(outDir).filePath(QStringLiteral("00_source-mix.wav"));
+		const QString candidate = QDir(outDir).filePath(QStringLiteral("01_streaming-14.wav"));
+		QVERIFY(writeBytes(source, QByteArray("prior source")));
+		QVERIFY(writeBytes(candidate, QByteArray("prior candidate")));
+		QVERIFY(writeBytes(QDir(outDir).filePath(QStringLiteral("unrelated.wav")), QByteArray("unrelated")));
+		QMap<QString, QByteArray> before;
+		QVERIFY(captureBefore(outDir + QStringLiteral("/."), &before));
+		QVERIFY(writeBytes(source, QByteArray("new source")));
+		QVERIFY(writeBytes(candidate, QByteArray("new candidate")));
+		const QString reportedDir = outDir + QStringLiteral("/.");
+		QVERIFY(completeRun(reportedDir, before, reportDocument(
+			reportedDir + QStringLiteral("/00_source-mix.wav"),
+			QJsonArray{candidateRow(QStringLiteral("streaming-14"),
+				reportedDir + QStringLiteral("/01_streaming-14.wav"))})));
+		QCOMPARE(masteringRunState(), QStringLiteral("completed"));
+		QCOMPARE(intField(masteringLastRun(), "replaced_count"), 2);
+	}
+
 	//! The failure path publishes no document at all, so a run that wrote no
 	//! report cannot invent a replaced count either, and leaves the directory
 	//! exactly as it found it.
