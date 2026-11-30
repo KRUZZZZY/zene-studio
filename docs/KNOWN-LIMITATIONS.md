@@ -2267,8 +2267,12 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   comparison of the two artefacts**, so a `.mmpz` revision and the equivalent `.mmp` document are
   not "identical" while their element counts are the same (a `.mmpz` container is decompressed
   before it is counted, and reported unreadable only when it cannot be read at all); **`revisions.restore` does not reload the
-  session** — it restores the FILE, and `project.open` is how a caller works on the restored bytes
-  (the same sentence `project.restore_revision` carries); the restore is reversible only through the
+  session by default** — it restores the FILE, and `project.open` is how a caller works on the restored
+  bytes (the same sentence `project.restore_revision` carries); with `reload: true`, when the file is the
+  project open in the session, it reloads the session from the restored file and ONE `control.undo`
+  puts back the file and the displaced session together, unsaved changes included (what the Revisions
+  list's Restore asks for; a session whose undo journal is not recording, or a file this build refuses to
+  load, is left as it was and the reply says so in `reload_note`); the restore is reversible only through the
   keep-3 set, so a live file over the policy's 8 MiB per-revision cap is **refused, typed, before
   anything is written** rather than restored without an inverse; and **`mmpz` documents are compared
   after `qUncompress`**, so a document over 64 MiB decompressed is reported unreadable rather than
@@ -2278,13 +2282,16 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   `revisions.list` (`CommandLists::revisions`, `src/gui/CommandLists.cpp`) whose rows carry the id,
   source, UTC timestamp and size; **Restore** (asking first) runs `revisions.restore` on the row's id,
   and **Compare With Now** runs `revisions.compare` with the row as `a` and the live file as `b` and
-  shows the reply. The menu runs the same registered commands the socket and MCP expose, so the person
+  shows a plain-lines comparison. The list also carries the project as it is now, as the `live` row
+  (source `project`, `include_current`), so two saves leave two entries: the older saved state and the
+  current one. The menu runs the same registered commands the socket and MCP expose, so the person
   and an agent read one list and take one action. It keeps these limits: the list reports only the
-  artefacts above (at most 24 entries, 10 of them git commits) - a numbered **File ▸ Save as New
+  artefacts above and the `live` row (at most 24 entries, 10 of them git commits) - a numbered **File ▸ Save as New
   Version** file and a named **alternative** are separate files the session switches to, not sources;
   the git half is optional and bounded as stated; **Compare With Now** is the structural summary, not
-  a musical diff; and **Restore** changes the file on disk only - the session already open keeps the
-  state it had, and `project.open` is how the restored bytes are read back.
+  a musical diff (a change inside an element, such as a mute, shows as a difference inside elements, not
+  as a tag); and **Restore** reloads the open session from the restored file in one undo step - it
+  refuses the `live` row, and the first save of a project leaves no older revision to list.
 
 **Import detection (`detect.*`) suggests a tempo and a key, and it is drivable only through the socket.**
 `detect.analyze` reads one audio file and reports a tempo (BPM), the first transient it carries and a key;
