@@ -79,6 +79,7 @@ worktree unless the row says `build/tests`.
 | GREEN ctest family | `cd build/tests && ctest -R RangeEditsTest --output-on-failure` | 0 (1 test passed) | test-5-ctest-restored.log |
 | Gates | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (8 rows PASS) | gate-1-feature-check.log |
 | Gates after the report commit | same command | 0 (8 rows PASS) | gate-2-feature-check.log |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-65` | 0 (`RESULT: PASS - submit`, no FAIL) | submit-check-1.log |
 
 ## Self-check
 
