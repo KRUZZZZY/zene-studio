@@ -123,6 +123,47 @@ same failure in this environment (`docs/qwen-fixes-2026-10/cluster-new-p16-209.m
 allocation of an impossible size returned non-null in this environment) ... They are pre-existing in
 this environment"). This change touches neither `ScriptMemoryState` nor the allocator.
 
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Reverted: `git apply -R .../fix.patch` EXIT=0, `cmake --build ...` EXIT=0, then
+  `./ScriptCommandBridgeTest anOverDeepArgumentIsRefusedNotConvertedToNull
+  aSelfReferencingArgumentIsRefusedNotConvertedToNull anArgumentAtTheNestingLimitStillRuns` →
+  **TEST_EXIT=2**, `3 passed, 2 failed`, both over-deep cases `lua: table nil false` (`build-3.log`).
+  Reapplied: `git apply .../fix.patch` EXIT=0, rebuild EXIT=0, same three tests → **TEST_EXIT=0**,
+  `5 passed, 0 failed` (`build-4.log`). The plain ctest run tells the same story: `test-1.log`
+  EXIT=8 (`11 passed, 2 failed`) before the fix, `test-2.log` EXIT=0 after it.
+- **The test is deterministic (no wall-clock timing, sleeps or races).** It drives the engine
+  synchronously through `ScriptEngine::runString` and the existing `flushCommandsForRead` seam the
+  file already uses; the arguments are built inside the Lua script itself, the depth limit is the
+  compile-time `MaxDepth = 16`, and every expectation is an exact string (`nil invalid_args true`,
+  `table true`) rather than a timing or ordering observation. `events.get_state` reads process state
+  only (`ControlCommandsEvents.cpp:130-147`) and runs on the test's one thread; there is no seam to
+  inject because nothing time- or thread-dependent is involved.
+- **The fix is at the cause and complete.** The cause was inside the conversion, so the conversion
+  is what reports it (`ScriptCommandBridge.cpp:145-153`); both callers of it were changed:
+  `luaCommand` (`:305-311`) and the exported `tableToObject` (`:358-366`) used by
+  `ControllerScript::luaCommand` (`ControllerScript.cpp:442-453`). `tableToObject` had exactly one
+  caller (`src/core/ControllerScript.cpp:442`; grep of the tree). The `bool` signature makes a
+  caller that ignores the failure fail to compile, and the controller-script path refuses with the
+  same `invalid_args` kind and message shape. The other branch of `luaToJson` (unsupported value
+  types) is a different substitution and is listed under Other findings rather than folded into this
+  fix. Stack discipline, the sequence/object split and the 16-level limit are unchanged.
+- **No collateral damage.** No schema, result or serialization change, so saved projects and old
+  scripts load exactly as before; a refused call never enqueues, so it takes no undo step, and no
+  control command was added (the `ControlCommandsSnapshot` canary is untouched). The limit does not
+  hit callers that legitimately exceed it: a table nested exactly 16 levels still converts and the
+  command still runs (`anArgumentAtTheNestingLimitStillRuns`, `table true` in `test-3.log` and
+  `test-1.log`). No process/render code was touched, so nothing new runs on the audio thread. The
+  family run is 19/20 (`test-7.log`); the one failure is the pre-existing overcommit test, proven to
+  fail identically on the reverted code (`build-8.log`, TEST_EXIT=1).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence: not applicable.** The verdict is FIXED. The defect is
+  quoted at the base commit (`src/core/ScriptCommandBridge.cpp:133`, `:285`,
+  `include/ScriptCommandBridge.h:92`, `src/core/ControllerScript.cpp:442`) and reproduced before any
+  product change in `test-1.log` (`lua: table nil false` — the command ran).
+- **No skip was added.** The three new slots contain only `QCOMPARE`/`QVERIFY`-style assertions; no
+  `QSKIP`, `QEXPECT_FAIL` or disabled case, in the new tests or anywhere in the file.
+
 ## Other findings
 
 - `ScriptEngineTest::testInstrumentParameterReadWrite` needed `build/libtripleoscillator.so`; it was
