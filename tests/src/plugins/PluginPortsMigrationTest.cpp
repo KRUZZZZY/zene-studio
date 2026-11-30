@@ -1124,6 +1124,8 @@ private slots:
 	void gigOneFrameReleaseSampleIsAudible();
 	void waterfallHistoryIsCopiedUnderProcessorLocks();
 	void fastBassBoostFrequencySetterHonoursFloor();
+	void dspEffectChainComposesProvidedMonoEffects();
+	void dspEffectChainAppliesItsDefaultBypassTail();
 	void xpressiveRandomVectorRejectsOutOfRangeFloatInputs();
 	void multitapEchoRetunesAllTapsAfterSampleRateChange();
 	void multitapEchoGraphEditsAreDeferredToAudioThread();
@@ -1683,6 +1685,65 @@ void PluginPortsMigrationTest::fastBassBoostFrequencySetterHonoursFloor()
 		QVERIFY(std::isfinite(actual));
 		QCOMPARE(actual, expected);
 	}
+}
+
+void PluginPortsMigrationTest::dspEffectChainComposesProvidedMonoEffects()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::FoldbackDistortion;
+
+	// Cluster new-p12-73: Chain takes its sample type from the library. It used to
+	// require a nested FX0::sample_t that no effect in DspEffectLibrary.h declares,
+	// so instantiating it with a provided effect did not compile.
+	static_assert(std::is_same_v<Chain<Distortion>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type");
+
+	Chain<FoldbackDistortion, Distortion> chain{FoldbackDistortion{0.0f, 2.0f}, Distortion{0.2f, 1.5f}};
+
+	const std::array<lmms::sample_t, 4> input{0.25f, -0.5f, 0.125f, 0.75f};
+	std::array<lmms::sample_t, 4> actual = input;
+	std::array<lmms::sample_t*, 4> frames{&actual[0], &actual[1], &actual[2], &actual[3]};
+	chain.process(frames.data(), static_cast<lmms::f_cnt_t>(frames.size()));
+
+	FoldbackDistortion referenceFoldback{0.0f, 2.0f};
+	Distortion referenceDistortion{0.2f, 1.5f};
+	for (std::size_t i = 0; i < actual.size(); ++i)
+	{
+		const lmms::sample_t expected = referenceDistortion.nextSample(referenceFoldback.nextSample(input[i]));
+		QCOMPARE(actual[i], expected);
+	}
+}
+
+void PluginPortsMigrationTest::dspEffectChainAppliesItsDefaultBypassTail()
+{
+	using lmms::DspEffectLibrary::Chain;
+	using lmms::DspEffectLibrary::Distortion;
+	using lmms::DspEffectLibrary::StereoEnhancer;
+
+	// The reported reproduction: one effect, the second slot defaulting to that
+	// effect's own bypass type.
+	static_assert(std::is_same_v<Chain<StereoEnhancer>::sample_t, lmms::sample_t>,
+		"Chain must expose the library sample type for stereo effects");
+
+	Chain<Distortion> monoChain{Distortion{0.2f, 1.5f}};
+	const lmms::sample_t monoInput = 0.25f;
+	lmms::sample_t monoSample = monoInput;
+	lmms::sample_t* monoFrames[1] = {&monoSample};
+	monoChain.process(monoFrames, 1);
+	Distortion monoReference{0.2f, 1.5f};
+	QCOMPARE(monoSample, monoReference.nextSample(monoInput));
+
+	Chain<StereoEnhancer> stereoChain{StereoEnhancer{45.0f}};
+	lmms::SampleFrame frame{0.25f, -0.5f};
+	lmms::sample_t* stereoFrames[1] = {frame.data()};
+	stereoChain.process(stereoFrames, 1);
+	lmms::sample_t expectedLeft = 0.25f;
+	lmms::sample_t expectedRight = -0.5f;
+	StereoEnhancer stereoReference{45.0f};
+	stereoReference.nextSample(expectedLeft, expectedRight);
+	QCOMPARE(frame.left(), expectedLeft);
+	QCOMPARE(frame.right(), expectedRight);
 }
 
 void PluginPortsMigrationTest::delayLfoControlDescribesItsPeriod()
