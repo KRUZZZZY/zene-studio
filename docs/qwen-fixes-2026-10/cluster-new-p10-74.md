@@ -214,10 +214,10 @@ this change (now 659) and is not a new file.
   asserts `created_count 0`, which is the evidence that the capture side is already normalised by
   `QDir::absoluteFilePath` and needs no second normaliser.
 - **The test is deterministic.** It injects everything the completion reads: the captured before-state (from the
-  product's own `captureMasteringWavDirectory`), the file bytes, and the child's report document, which is written to
-  a file the test owns. Nothing waits: no sleep, no timer, no thread, no clock, no child process. The only ordering
-  is the journal's LIFO stack, and the undo assertion runs immediately after the completion it belongs to in the same
-  slot.
+  product's own `captureMasteringWavDirectory`), the file bytes, the accepted directory's spelling for the
+  normalisation slots (`.../out/.` and `.../out/sub/..`), and the child's report document, which is written to a file
+  the test owns. Nothing waits: no sleep, no timer, no thread, no clock, no child process. The only ordering is the
+  journal's LIFO stack, and the undo assertion runs immediately after the completion it belongs to in the same slot.
 - **The fix is at the cause and complete.** The field had one producer; the count now comes from the run's own record
   of what it wrote. `created`/`created_count`, the undo capture, `masteringCaptureJson`, the ACK's transaction record
   and every command id are untouched (checked above, each with its line). The one re-entry point into
