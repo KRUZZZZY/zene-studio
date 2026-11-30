@@ -76,6 +76,7 @@ family that was run:
 | Input-transform family | `ctest -R MidiInputTransformTest --output-on-failure` (`build/tests`) | `logs/test-1.log` | EXIT=0 - `1/1 Test #345: MidiInputTransformTest ... Passed` |
 | Scale family (shared resolver) | `ctest -R ControlNoteScaleVerbsTest --output-on-failure` (`build/tests`) | `logs/test-2.log` | EXIT=0 - `1/1 Test #116: ControlNoteScaleVerbsTest ... Passed` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-21` | `logs/feature-check-1.log` (+ per-gate logs in `logs/feature-check-1/`) | EXIT=0 - all eight gates PASS |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-21 new-p21-21` | `logs/submit-check-1.log` (gate logs in `logs/feature-check-2/`) | EXIT=0 - `RESULT: PASS - submit`; the five ASK items are answered in `## Self-check` below |
 | Regression RED/GREEN | not applicable: FALSE-POSITIVE, no product fix and no new test. No RED or GREEN result is claimed. | - | - |
 
 Gate table from `logs/feature-check-1.log`:
