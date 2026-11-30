@@ -47,6 +47,7 @@ No signed overflow is possible, and no tick can come back wrong: `m_begin + cast
 | 1 | `cmake --build build --target TakeLanesPanelTest TakeLaneCompTest -j4` | 0 | `build-1.log`: `[100%] Built target TakeLaneCompTest`, `EXIT=0` |
 | 2 | `cd build/tests && ctest -R '^(TakeLanesPanelTest\|TakeLaneCompTest)$' --output-on-failure` | 0 | `test-1.log`: `TakeLaneCompTest 0.73 s`, `TakeLanesPanelTest 1.43 s`, `100% tests passed out of 2`, `EXIT=0` |
 | 3 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-343` | 0 | `gate-1-feature-check.log`: all 8 gates `PASS`, `RESULT: PASS`, `EXIT=0` |
+| 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-343 new-p16-343` | 0 | `submit-1.log`: 5 `PASS`, no `FAIL`, `RESULT: PASS - submit`, `EXIT=0` |
 
 Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-343.r1/logs`.
 
@@ -116,3 +117,8 @@ No new source file (so no `tests/fork-sources.txt` entry), no inherited file cha
   `[m_begin, m_end]`).
 - `xOf()` (`src/gui/CompSwipeStrip.cpp:269-272`) has the same `m_end - m_begin` shape as `tickAt()`,
   so it is covered by the same range proof: no change needed.
+- Not checked (so not claimed either way): `paintMidiNotes()` also sums in `int` -
+  `midi.startPosition() + midi.startTimeOffset() + note->pos()` and then
+  `songTick + note->length()` (`src/gui/CompSwipeStrip.cpp:233-235`). Whether a take clip can legally
+  sit close enough to `INT_MAX` for those sums to overflow depends on `clip.add`/`clip.move`'s tick
+  bound, which I did not verify in this session.
