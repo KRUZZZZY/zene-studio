@@ -299,6 +299,7 @@ private slots:
 		// The same render with the note unmuted does play it - the check above can fail.
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(!m_clip->notes().front()->muted());
+		song->setPlayPos(0, Song::PlayMode::Song); // Stop retains the position reached by the muted render.
 		song->playSong();
 		for (int period = 0; period < 32 && !played; ++period)
 		{
