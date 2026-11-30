@@ -195,8 +195,10 @@ back, so it is not the evidence for this fix.
   caller that legitimately exceeds the song length is rejected.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence**: does not apply - the verdict is FIXED, and the file:line evidence is in
   "Verdict and evidence" above.
-- **Completion check (`submit_check.py`)**: `python3 .../submit_check.py <worktree> new-p16-288 > submit-1.log 2>&1`
-  EXIT=**0**, `RESULT: PASS - submit`, no FAIL item; the five ASK items are the first five bullets above.
+- **Completion check (`submit_check.py`)**: round 2, `python3 .../submit_check.py <worktree> new-p16-288 >
+  /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r2/logs/submit-1.log 2>&1` EXIT=**0**,
+  `RESULT: PASS - submit`, no FAIL item, working tree clean at `0b230501a0`; the five ASK items are answered by the
+  bullets above (the GUI one by "The GUI capture drives the changed widget").
 
   ```
   PRE-SUBMIT CHECK for new-p16-288
