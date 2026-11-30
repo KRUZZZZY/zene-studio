@@ -51,6 +51,8 @@
 #include <QtTest>
 
 #include <atomic>
+#include <cmath>
+#include <numbers>
 #include <type_traits>
 
 // The compressor's header pulls in the control dialog's and Qt's headers; they are included
@@ -172,6 +174,39 @@ private slots:
 		QVERIFY(mailbox.take(taken));
 		QCOMPARE(taken.hp.b0, latest.hp.b0);
 		QCOMPARE(taken.lp.b0, latest.lp.b0);
+	}
+
+	//! Cluster new-p16-341: the key high-pass knob goes up to 2 kHz, but the design only limited the
+	//! low-pass by the sample rate. At 3.2 kHz (Nyquist 1.6 kHz) a 2 kHz high-pass was designed with
+	//! its cutoff above Nyquist, which gives poles outside the unit circle: an unstable detector.
+	void theKeyHighPassIsDesignedBelowNyquist()
+	{
+		const float rate = 3200.f;
+		const lmms::KeyFilterDesign design = lmms::designKeyFilter(2000.f, 20000.f, rate);
+		QVERIFY(design.hpOn);
+		// stable biquad: |a2| < 1 and |a1| < 1 + a2 (the design stores a1, a2 normalised)
+		QVERIFY2(std::abs(design.hp.a2) < 1.f, "key high-pass above Nyquist: pole outside the unit circle");
+		QVERIFY2(std::abs(design.hp.a1) < 1.f + design.hp.a2, "key high-pass above Nyquist: unstable");
+
+		// a cutoff past the safe fraction is held at it, the same 0.45 of the rate the low-pass uses
+		const lmms::KeyFilterDesign held = lmms::designKeyFilter(0.45f * rate, 20000.f, rate);
+		QCOMPARE(design.hp.b0, held.hp.b0);
+		QCOMPARE(design.hp.a1, held.hp.a1);
+		QCOMPARE(design.hp.a2, held.hp.a2);
+	}
+
+	//! A cutoff inside the range, and every cutoff at a normal rate, is designed exactly as before.
+	void theKeyHighPassBelowTheLimitIsUnchanged()
+	{
+		const lmms::KeyFilterDesign design = lmms::designKeyFilter(1000.f, 20000.f, 3200.f);
+		const float w = 2.f * std::numbers::pi_v<float> * 1000.f / 3200.f;
+		const float alpha = std::sin(w) / std::numbers::sqrt2_v<float>;
+		QCOMPARE(design.hp.a2, (1.f - alpha) / (1.f + alpha));
+
+		const lmms::KeyFilterDesign top = lmms::designKeyFilter(2000.f, 20000.f, 44100.f);
+		const float wt = 2.f * std::numbers::pi_v<float> * 2000.f / 44100.f;
+		const float at = std::sin(wt) / std::numbers::sqrt2_v<float>;
+		QCOMPARE(top.hp.a2, (1.f - at) / (1.f + at));
 	}
 };
 

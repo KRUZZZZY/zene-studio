@@ -26,6 +26,7 @@
 #define LMMS_COMPRESSOR_KEY_FILTER_H
 
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -54,6 +55,7 @@ struct KeyFilterDesign
 
 //! RBJ high-pass and low-pass at Q = 1/sqrt(2); a cutoff at the end of its range switches that half
 //! off (a high-pass at 20.5 Hz or below; a low-pass at 19999 Hz or above, or above 0.45 of the rate).
+//! A high-pass above 0.45 of the rate (only a rate under 4.4 kHz: the knob stops at 2 kHz) is held at 0.45.
 //! The arithmetic is the 0.5.0 L09 slot's, in float, so a saved project detects exactly as before.
 inline KeyFilterDesign designKeyFilter(float hpHz, float lpHz, float sampleRate)
 {
@@ -69,7 +71,8 @@ inline KeyFilterDesign designKeyFilter(float hpHz, float lpHz, float sampleRate)
 	KeyFilterDesign out;
 	out.hpOn = hpHz > 20.5f;
 	out.lpOn = lpHz < 19999.f && lpHz < sampleRate * 0.45f;
-	if (out.hpOn) { out.hp = design(hpHz, true); }
+	// a high-pass past the safe fraction of the rate is held at it: above Nyquist the design's poles leave the unit circle
+	if (out.hpOn) { out.hp = design(std::min(hpHz, sampleRate * 0.45f), true); }
 	if (out.lpOn) { out.lp = design(lpHz, false); }
 	return out;
 }
