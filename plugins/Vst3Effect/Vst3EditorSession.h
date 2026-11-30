@@ -25,6 +25,7 @@
 #ifndef LMMS_VST3_EDITOR_SESSION_H
 #define LMMS_VST3_EDITOR_SESSION_H
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -72,7 +73,8 @@ public:
 	void size(int* width, int* height) const;
 
 	//! 0.5.0 MX-094: the zoom the next open() applies (1: none), and how the open view took it.
-	void setScale(double scale) { m_scale = scale > 0.0 ? scale : 1.0; }
+	//! Only a finite, positive factor is a zoom: an infinity or a NaN is 1 (as ClapHostGui.cpp does).
+	void setScale(double scale) { m_scale = std::isfinite(scale) && scale > 0.0 ? scale : 1.0; }
 	EditorScaling scaling() const { return m_scaling; }
 
 	//! Q050-490: the window system the next open() embeds in, instead of the running one (tests).

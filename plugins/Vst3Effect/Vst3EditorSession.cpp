@@ -28,6 +28,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 
 #include "PluginEditorHost.h"
@@ -67,6 +68,23 @@ bool refuseOpen(QString* error, const QString& why)
 {
 	if (error != nullptr) { *error = why; }
 	return false;
+}
+
+/*! @a width x @a height at @a scale, in pixels, into @a scaledWidth and @a scaledHeight: true only
+ *  when the factor turns the view into a size a view can be given. std::lround() of an infinity, of
+ *  a NaN or of a product past long's range is undefined and hands back a value that is no size at
+ *  all (BUG 14: a view was asked for 0 x 0, which it raised to its minimum, so an extreme zoom
+ *  shrank the editor); a factor too small to fill a pixel is no size either. */
+bool scaledSize(int width, int height, double scale, int* scaledWidth, int* scaledHeight)
+{
+	const double limit = static_cast<double>(std::numeric_limits<int>::max());
+	const double w = width * scale;
+	const double h = height * scale;
+	if (!std::isfinite(w) || w < 0.5 || w > limit) { return false; }
+	if (!std::isfinite(h) || h < 0.5 || h > limit) { return false; }
+	*scaledWidth = static_cast<int>(std::lround(w));
+	*scaledHeight = static_cast<int>(std::lround(h));
+	return true;
 }
 } // namespace
 
@@ -243,7 +261,9 @@ bool Vst3EditorSession::open(void* parentWindow, QString* error)
  *  view that can do neither keeps its size. At 1 nothing is asked of the view, so an editor opens
  *  exactly as it did before the option existed. On macOS the SDK keeps IPlugViewContentScaleSupport
  *  out (an NSView's coordinates are logical: the OS applies the screen's factor itself), so there the
- *  zoom is only ever the window's (Q050-490). */
+ *  zoom is only ever the window's (Q050-490). A factor that would not make a size at all is no
+ *  zoom: at 0 or below, an infinity, a NaN, a product past int's range or one that rounds away, the
+ *  view is asked for nothing and keeps its own size (BUG 14). */
 void Vst3EditorSession::applyScale(PluginWindowSystem system)
 {
 	m_scaling = EditorScaling::Unscaled;
@@ -263,8 +283,10 @@ void Vst3EditorSession::applyScale(PluginWindowSystem system)
 	int width = 0;
 	int height = 0;
 	size(&width, &height);
-	if (width > 0 && height > 0
-		&& resize(static_cast<int>(std::lround(width * m_scale)), static_cast<int>(std::lround(height * m_scale))))
+	int scaledWidth = 0;
+	int scaledHeight = 0;
+	// BUG 14: only a factor that makes a real size is applied; the view keeps its own size otherwise.
+	if (scaledSize(width, height, m_scale, &scaledWidth, &scaledHeight) && resize(scaledWidth, scaledHeight))
 	{
 		m_scaling = EditorScaling::ByWindow;
 	}
@@ -336,7 +358,9 @@ void HostedPlugin::setEditorWindowSystem(PluginWindowSystem system)
 
 void HostedPlugin::setEditorScale(double scale)
 {
-	m_editorScale = scale > 0.0 ? scale : 1.0;
+	// As ClapHostGui.cpp does: only a finite, positive factor is a zoom. An infinity reached the
+	// multiply in applyScale, where lround() of the overflow is undefined (BUG 14).
+	m_editorScale = std::isfinite(scale) && scale > 0.0 ? scale : 1.0;
 }
 
 auto HostedPlugin::editorScaling() const -> EditorScaling
