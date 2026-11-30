@@ -93,6 +93,12 @@ $ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py \
     /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-65 > <logs>/gate-1.log 2>&1
 GATE_EXIT=0           (RESULT: PASS, all 8 gate rows PASS)
 
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py \
+    /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p17-65 new-p17-65 \
+    > <logs>/submit-1.log 2>&1
+SUBMIT_EXIT=0         (RESULT: PASS - submit; 5 checks PASS, no FAIL, five ASK items answered below.
+                       Logged on commit 0451fbbf9c, the commit that holds this report.)
+
 $ git status --porcelain
 (empty)
 ```
