@@ -249,8 +249,9 @@ with this change's reason (`:6272`, the regression slot) and a second line for t
   (`src/gui/noteeditor/NoteLaneKeys.cpp:296-300` before, `:300-305` after).
 
 Checked with `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-148`
-(`logs/submit-check-3.log`, the final run; `submit-check-1.log` was the first): every mechanical row
-PASS — commits on the branch, working tree clean, report, tests changed, gates — and
+(round 1: `logs/submit-check-3.log`; round 2, after this report's round-2 sections:
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-148.r2/logs/submit-check-1.log`, EXIT=0): every
+mechanical row PASS — commits on the branch, working tree clean, report, tests changed, gates — and
 `RESULT: PASS - submit`.
 
 ## Other findings
