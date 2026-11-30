@@ -68,8 +68,9 @@ LMMS_EXPORT QString takeClipId(const Clip* clip);
 LMMS_EXPORT bool resolveTakeClip(const QString& id, ClipRef* ref, ControlResult* error);
 
 /*! 0.5.0 E2: whether \p srcpos is a slip \p track's comp can play: non-negative (invalid_args), and 0 on a track
- *  that is not a sample track (refused: a MIDI take is gated per note and has no slipped read). Asked BEFORE a
- *  checkpoint, like TakeLaneModel::canSelect. */
+ *  that is not a sample track (refused: a MIDI take is gated per note and has no slipped read) - and 0 when no
+ *  track is given at all (refused: a slip is a sample track's read, so a missing track cannot satisfy it). Asked
+ *  BEFORE a checkpoint, like TakeLaneModel::canSelect. */
 LMMS_EXPORT bool slipAccepted(const Track* track, int srcpos, ControlResult* error);
 
 //! One lane: its index, its name and the ids of the takes assigned to it.

@@ -354,6 +354,32 @@ private slots:
 		QVERIFY(revtest::run(QStringLiteral("comp.select"), plain).ok);
 	}
 
+	//! Cluster new-p22-92: the slip rule is about an AUDIO track's read, so a
+	//! request that names no track cannot satisfy it either. The helper used to
+	//! skip its check when the track was null and answer "accepted" for a slip
+	//! nothing could play - a wrong answer to its own question. A zero slip asks
+	//! for no slip and stays accepted, and a real sample track keeps accepting a
+	//! slip (the guard must not reject the caller it exists for).
+	void aSlipWithoutATrackIsRefusedAndASampleTrackStillTakesOne()
+	{
+		ControlResult error;
+		QVERIFY2(!control::slipAccepted(nullptr, 10, &error), "a slip was accepted with no track to play it");
+		QCOMPARE(error.errorKind, ControlErrorKind::Refused);
+		QVERIFY(!error.errorMessage.isEmpty());
+
+		// Nothing asked for, nothing to check: 0 is not a slip.
+		ControlResult noSlip;
+		QVERIFY(control::slipAccepted(nullptr, 0, &noSlip));
+
+		// The caller the rule exists for is unchanged: a slip on an audio track.
+		QVector<SampleClip*> clips;
+		SampleTrack* track = makeTakeTrack(m_dir.path(), 1, &clips);
+		QVERIFY(track != nullptr);
+		ControlResult onAudio;
+		QVERIFY(control::slipAccepted(track, 10, &onAudio));
+		QCOMPARE(onAudio.errorKind, ControlErrorKind::None);
+	}
+
 	// ------------------------------------------------------------------ the surface
 
 	//! The command group, driven the way an agent drives it: lanes, assignment,
