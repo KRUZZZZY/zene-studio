@@ -131,6 +131,9 @@ file-length             PASS  no new item in your files
 RESULT: PASS   EXIT=0  (unpiped)
 ```
 
+Re-run on the final tree, after this report's last edit (`feature-check-2.log`): the same eight gates
+PASS, `RESULT: PASS`, unpiped EXIT=0.
+
 ## Self-check
 
 Answers, in the order `submit_check.py` asks them.
