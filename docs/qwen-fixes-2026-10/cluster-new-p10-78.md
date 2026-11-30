@@ -112,7 +112,7 @@ product does not have. Nothing in `src/`, `include/` or `plugins/` was modified.
 | 4 | `cd build/tests && ctest -R '^(ControlChainPresetTest\|DeviceCopyTest)$' --output-on-failure` (after step 2) | **0** — 2/2 passed | `test-2.log` |
 | 5 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — 8/8 PASS | `gates-1.log` |
 | 6 | `ctest -N` (registry inventory used for the 939-command count) | **0** | `ctest-list-1.log` |
-| 7 | `python3 .../submit_check.py <worktree> new-p10-78` | see below | `submit-1.log` |
+| 7 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p10-78` | **0** — `RESULT: PASS - submit`, five PASS rows (commits on the branch, working tree clean, report, claim-only tests, gates); the five ASK items are answered in `## Self-check` below | `submit-1.log` |
 
 Procedure step 4b (revert the product change, rebuild, watch the test fail) does not
 apply: there is no product change, so there is no patch to revert
@@ -131,27 +131,32 @@ apply: there is no product change, so there is no patch to revert
 
 ## Self-check
 
-- **Regression test fails reverted, passes restored:** not applicable — verdict is
-  FALSE-POSITIVE and no product code changed, so there is nothing to revert. The
-  claim-only closure is the submitted form; the evidence is the code references and
-  the live probe above.
-- **Deterministic:** there is no test and no timing. The probe sends four fixed
-  literal indices over the control socket and reads the typed replies; it uses no
-  clock, sleep or race.
-- **Cause and complete — every caller and sibling:** `resolveDeviceChain` has one
-  direct caller besides `resolveChainTarget` (`ControlCommandsPlugin.cpp:163`);
-  `resolveChainTarget`'s nine call sites are enumerated in Evidence item 1, and all
-  of them pass args from the eight bounded schemas in item 4 (or, for
-  `ControlStructuralSupport.cpp:601`, args rebuilt from a live chain pointer).
-  The sibling unbounded `chain` properties (`modulator.target_set`, `rack.zone_add`)
-  do not reach this function (item 5).
-- **No collateral damage:** no file under `src/`, `include/` or `plugins/` is
-  modified; no schema, limit, command id, undo step or save format changed, so no
-  project or caller can behave differently.
-- **ALREADY-FIXED / FALSE-POSITIVE evidence:** the code that shows it is
-  `src/core/ControlRegistry.cpp:255` (validate-before-handler),
-  `src/core/ControlSchema.cpp:50-52,84-100` (integer type and `maximum`/`minimum`),
-  the eight schema sites in item 4, and the live replies in `probe-4.log`.
+The five ASK items of `submit_check.py` (`submit-1.log`), in order:
+
+- **"The regression test FAILS with your product change reverted and PASSES with
+  it (exit codes)."** Not applicable — verdict is FALSE-POSITIVE and no product
+  code changed, so there is nothing to revert. The claim-only closure is the
+  submitted form; the evidence is the code references and the live probe above.
+- **"The test is deterministic: no wall-clock timing, sleeps or races."** There is
+  no test and no timing. The probe sends four fixed literal indices over the
+  control socket and reads the typed replies; it uses no clock, sleep or race.
+- **"The fix is at the cause and complete — every caller and sibling."**
+  `resolveDeviceChain` has one direct caller besides `resolveChainTarget`
+  (`ControlCommandsPlugin.cpp:163`); `resolveChainTarget`'s nine call sites are
+  enumerated in Evidence item 1, and all of them pass args from the eight bounded
+  schemas in item 4 (or, for `ControlStructuralSupport.cpp:601`, args rebuilt from
+  a live chain pointer). The sibling unbounded `chain` properties
+  (`modulator.target_set`, `rack.zone_add`) do not reach this function (item 5).
+- **"No collateral damage: old projects and saved data still load as before, and
+  any limit or check you added does not hit other callers that legitimately exceed
+  it."** No file under `src/`, `include/` or `plugins/` is modified; no schema,
+  limit, command id, undo step or save format changed, so no project or caller can
+  behave differently.
+- **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or
+  the intended contract that shows it."** `src/core/ControlRegistry.cpp:255`
+  (validate-before-handler), `src/core/ControlSchema.cpp:50-52,84-100` (integer
+  type and `maximum`/`minimum`), the eight schema sites in item 4, and the live
+  replies in `probe-4.log`.
 - **Undo/realtime:** nothing was added; no audio-thread function was touched.
 - **Sibling commands:** no `ControlCommands*`/`ControlReversibilityTable*` file is
   part of this change, so the sibling list the pre-submit check prints belongs to
