@@ -22,7 +22,7 @@ The finding's path and line were stale: the file is `plugins/MidiExport/MidiFile
   hand-edited `<timesig_denominator>3</timesig_denominator>` loaded through
   `MeterModel::loadSettings`, `src/core/MeterModel.cpp:65-70`, or automation). `MidiExport`'s
   conductor writer passes that global metre into `interchange::exportEvents`
-  (`plugins/MidiExport/MidiExport.cpp:326-340` at the base; `src/core/SmfInterchange.cpp:395`)
+  (`plugins/MidiExport/MidiExport.cpp:324-338` at the base; `src/core/SmfInterchange.cpp:395`)
   and writes every event it returns with `addTimeSignature` (`MidiExport.cpp:335`).
   `exportEvents` performs no validation, and `MidiExport` is the only caller that skips
   `writeConductorTrack`'s `globalSeedRepresentable` guard (`src/core/SmfInterchange.cpp:362-400`,
@@ -143,7 +143,7 @@ EXIT=0
   values (3/3, 6/8, a 5/4 map event at tick 0) and exports into a `QTemporaryDir` path. The only
   external input is the exporter's own file, read back after the command returns.
 - **The fix is at the cause and complete.** `MIDITrack::addEvent` is the single entry point for
-  events (`plugins/MidiExport/MidiFile.hpp:228-244`), covering `addTimeSignature` and direct
+  events (`plugins/MidiExport/MidiFile.hpp:232-244`), covering `addTimeSignature` and direct
   `addEvent`; the only product caller is `MidiExport.cpp:335`. The sibling writer
   (`src/core/SmfInterchange.cpp:125-136`) was checked and is guarded upstream by
   `globalSeedRepresentable` + `TempoMap::validEvent` (lines above), so it stays consistent and
