@@ -244,6 +244,26 @@ Answers to the completion check's ASK items.
    design (`TransportReadouts.cpp:303`).
 5. **Verdict evidence for ALREADY-FIXED / FALSE-POSITIVE.** Not claimed: the verdict is FIXED, with the pre-fix
    code at `34b5e30a2:src/core/ControlCommandsRecordTools.cpp:157-169` and `:200-205` quoted above.
+6. **Sibling commands in the command files I changed.** The check lists the `record.*` group, because
+   `src/core/ControlCommandsRecordTools.cpp` is one of the files the patch touches. None of them reads a volume
+   reading: `readVolume` has a single caller in the whole tree (`groupByVolume`,
+   `src/core/ControlCommandsRecordTools.cpp:159`), and that has a single caller (`remaining`, `:188`), which is the
+   handler of `record.remaining` alone. By command:
+   - `record.remaining` — the fixed one: refuses a valid-but-not-ready volume and a `-1` reading.
+   - `record.arm_track` — chooses the take path (`takePathArg`, `ControlRecordingSupport.cpp`), reserves a file
+     name, never measures free space; the budget query is a later, separate call. Unaffected.
+   - `record.disarm_track`, `record.disarm_all` — clear arming flags; `record.get_state`, `record.input_get_state`,
+     `record.input_set` — read/report the recorder and the input path (`recorderJson`, `inputPathJson`), no disk
+     measurement. Unaffected.
+   - `record.journal_begin`, `record.journal_finish`, `record.journal_update`, `record.recovery_get_state`,
+     `record.recovery_place`, `record.recovery_restore`, `record.recovery_discard` — the take journal and its
+     recovery; they read and write journal files but ask for no free-space reading. Unaffected.
+   - `record.midi_capture_status`, `record.midi_capture_commit` — MIDI capture state. Unaffected.
+   - `transport.metronome_options`, `transport.punch_here` (and the `transport.punch_get_state` / `punch_set` /
+     `punch_clear` handlers they run) — also in the changed file, but they touch the metronome and the punch region,
+     not the budget. Unaffected.
+   The one reply shape that changed is `record.remaining`'s for a volume it cannot measure (a refusal instead of a
+   negative success); its keys are unchanged for every answer it still gives.
 
 ## Other findings
 
