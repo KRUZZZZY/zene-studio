@@ -53,6 +53,28 @@ the tick it produced was negative - a tick `range.set` refuses, so the drag sele
 
 ## Commands and results
 
+### Round 2 (the GUI capture the review asked for; logs in `.../new-p16-288.r2/logs/`)
+
+The fix is committed on this branch (round 1), so the product patch for step 4b comes from that commit rather than
+from the working tree; `git apply -R` on it still reverts exactly the product hunks and nothing else.
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| product patch | `git diff 18e9d7a1c0^ 18e9d7a1c0 -- src/gui/ArrangerOverlays.cpp > fix.patch` | 0 (25 lines) |
+| 4b revert | `git apply -R fix.patch` | 0 |
+| 4b reverted build | `CCACHE_DISABLE=1 cmake --build build --target ArrangerOverlaysVideoLaneTest -j4 > build-1-reverted.log 2>&1` | 0 |
+| 4b reverted test | from `build/tests`: `./ArrangerOverlaysVideoLaneTest aRangeDraggedPastTheLastTickStopsAtIt > test-1-reverted.log 2>&1` | 1 (`'range.active()' returned FALSE (the drag past the last tick selected no range)`) |
+| 4b reverted GUI run | `python3 gui-drive-ceiling-build.py <worktree> <logs> > build-gui-driver-unfixed.log 2>&1` then `QT_QPA_PLATFORM=offscreen gui-drive-ceiling logs/arranger-range-ceiling-unfixed.png > gui-ceiling-unfixed.log 2>&1` | 0 / 1 (`tickAt(1075)=-2147483648`, `range active=0`) |
+| 4b re-apply | `git apply fix.patch` | 0 |
+| 4b restored build | `... -j4 > build-2-fixed.log 2>&1` | 0 |
+| 4b restored test | `./ArrangerOverlaysVideoLaneTest aRangeDraggedPastTheLastTickStopsAtIt > test-2-fixed.log 2>&1` | 0 |
+| GUI run, fixed | `python3 gui-drive-ceiling-build.py <worktree> <logs> > build-gui-driver-fixed.log 2>&1` then `QT_QPA_PLATFORM=offscreen gui-drive-ceiling logs/arranger-range-ceiling.png > gui-ceiling-fixed.log 2>&1` | 0 / 0 (`range active=1 start=2147480208 end=2147483647`) |
+| ctest family | from `build/tests`: `ctest -R '^Arranger' --output-on-failure > test-3-family.log 2>&1` | 0 (8/8) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-1.log 2>&1` | 0 (8/8 PASS) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p16-288 > submit-1.log 2>&1` | see `## Self-check` |
+
+### Round 1 (the original red/green, family and socket harness; logs in `.../new-p16-288.r1/logs/`)
+
 Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r1/logs/` (each command's output is in the file named;
 `EXIT` was read from the shell, never from a pipe).
 
@@ -97,16 +119,52 @@ code was touched.
 
 ## GUI evidence
 
+### The gesture, driven at the tick ceiling (round 2 - this supersedes the socket capture below)
+
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r2/logs/arranger-range-ceiling.png` (1600x1000, 122022 bytes,
+sha256 `38f744fb1d53dbda3ed3589685cd6f53e64faa28171ecde0e894edf19ac4192d`). The driver runs the tree's own GUI
+launch (`tests/src/gui/GuiTestApplication.h`, the real `GuiApplication`, main window and main window show path), adds
+three tracks, chooses the RANGE tool through `arrangement.set_tool` (what the toolbar button and the tool menu
+dispatch), puts the arranger's left edge at tick 2147481877 with `SongEditor::scrolled` - the slot the editor's
+horizontal scroll bar drives, and the only seam that reaches the ceiling, since the scroll bar's own maximum is the
+song's length - and then drives **the changed widget itself** with real mouse events:
+
+```
+QTest::mousePress(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(0, 16));
+QTest::mouseMove(overlay, QPoint(1075, 16));
+QTest::mouseRelease(overlay, Qt::LeftButton, Qt::NoModifier, QPoint(1075, 16));
+```
+
+The gesture leaves `range active=1 start=2147480208 end=2147483647` (the last tick) on a 715 px row
+(`gui-ceiling-fixed.log`), and the capture is the control surface's own `window.screenshot`, invoked through
+`ControlRegistry` - the same handler the socket exposes - so the PNG is the window as rendered after the gesture. The
+ruler in the image reads bars 1184803..1184819, the tick ceiling's neighbourhood, and the teal range band runs from the
+left edge to where the release's tick sits. `gui-drive-ceiling` exited 0.
+
+**Contrast, same driver, same gesture, same build with only the product change reverted** (`git apply -R fix.patch`,
+rebuilt): `tickAt(1075)` answered `-2147483648`, `range active=0 start=0 end=0` (`gui-ceiling-unfixed.log`), the driver
+exited **1**, and the capture `logs/arranger-range-ceiling-unfixed.png` (sha256
+`0bc740917c326df276f35f5423e6cd297295aacb5ff6a30e10962041587f2d41`) shows the same arranger at the same ceiling with
+**no range band** - the defect as the user met it.
+
+The driver is not product code and is not registered with CMake: `logs/gui-drive-ceiling.cpp` is built by
+`logs/gui-drive-ceiling-build.py`, which reuses this tree's own recipe for `ArrangerOverlaysVideoLaneTest` - its
+`compile_commands.json` entry for the flags, and its `link.txt` plus `objects1.rsp` for the object list, with the test's
+two objects swapped for the driver's. Both files sit in the round-2 log folder for a reviewer to rebuild and re-run; the
+widget gesture cannot be synthesised over the socket because the control surface has no input command, and no command
+can put the view at the ceiling either, which is exactly why the driver runs the real application in process.
+
+### The socket capture from round 1 (superseded: it set the range with `range.set` instead of driving the drag)
+
 `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-288.r1/logs/arranger-range.png` (1600x1000, 146697 bytes,
 sha256 `943052cbc8fe7bd949e31752db3cf30f142f62e4d59a465f879cb66144efc205`): the real `zene` binary under
 `QT_QPA_PLATFORM=offscreen`, three tracks, the RANGE tool chosen (`arrangement.set_tool`, i.e.
 `ArrangerRangeOverlay::setTool`, what makes the overlay take the mouse), the ticks a drag from bar 2 to bar 8 maps to
 (`range.set`, the command the drag dispatches), and `window.screenshot` of the result - the teal range over every row
 from bar 2 to bar 8. It was taken twice: with the tree's existing `zene`, and again after `--target zene` relinked the
-binary with this fix (`build-9-zene.log`, `gui-2.log`) - both runs exited 0 and wrote the same bytes, which is what an
-in-range screenshot should do for a clamp that only binds above the last tick. The drag's own mouse events cannot be
-synthesised over the socket (there is no input command), so the widget gesture itself is driven by `QTest` in the
-regression test above; the screenshot records the state that gesture leaves.
+binary with this fix (`build-9-zene.log`, `gui-2.log`) - both runs exited 0 and wrote the same bytes. It is kept for the
+record; it called the command the gesture dispatches rather than driving the gesture, which is what the review sent
+back, so it is not the evidence for this fix.
 
 ## Self-check
 
@@ -119,6 +177,11 @@ regression test above; the screenshot records the state that gesture leaves.
   `SongEditor::scrolled` (the editor's own slot), the geometry comes from `init()`'s fixed 40 px/bar zoom, the snap is
   read back and the drag's span asserted to be more than four snaps before it is used, and `QTest::mousePress/Move/Release`
   deliver their events synchronously.
+- **The GUI capture drives the changed widget, not the command it dispatches (round-1 send-back).**
+  `logs/gui-drive-ceiling.cpp` sends `QTest::mousePress`/`mouseMove`/`mouseRelease` to `ArrangerRangeOverlay` itself with
+  the view at the tick ceiling and captures with `window.screenshot`; the fixed run exits 0 with
+  `range active=1 end=2147483647`, and the identical run on the reverted build exits 1 with `range active=0` and a PNG
+  that shows no band. No `range.set` call appears in the driver.
 - **The fix is at the cause and complete.** The one conversion is `tickAt`; its callers are `mousePressEvent`
   (audition position), `finishGesture` (the zoom tool's span) and `dispatchRange` (the range's start and end), all of
   which now receive a tick inside the domain. The command that receives the value, `range.set`, keeps its schema
