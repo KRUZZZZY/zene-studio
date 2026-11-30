@@ -96,8 +96,9 @@ the redo the chain is empty and `!chain->isEnabled()` (`:421-423`), and after th
 device is back and the chain is enabled. The plugin.unload path had undo coverage
 (`aPluginUnloadOfTheLastEffectOfAnEnabledChainRestoresItOnUndo`) but no redo coverage; the
 script path's two redo cases (`:187`, `:230`) already existed. The test contains no
-`QSKIP`: the device fixture is a `QVERIFY2` because this build has a loadable module
-(`QDEBUG ... Lv2 plugin SUMMARY: 36 of 36 loaded`, and the case loads `BassBooster`).
+`QSKIP`: the device fixture is a `QVERIFY2` because this build lists a loadable module
+(the run logs `Lv2 plugin SUMMARY: 36 of 36 loaded`, and the case loads the first
+catalogue device the suite's own helper returns).
 
 ## Test matrix
 
@@ -141,8 +142,8 @@ script path's two redo cases (`:187`, `:230`) already existed. The test contains
 * **No collateral damage.** The patch adds one test function to an existing fork test file
   and this report; no product file, no save format, no project loader, no command and no
   gate is touched, so old projects load exactly as before. The file is already registered
-  (`tests/all-sources.txt:3311`; `tests/fork-sources.txt` lists it as a fork file), so no
-  registration entry was needed. The family run
+  (`tests/all-sources.txt:3311`; `tests/fork-sources.txt` carries it in its fork-file
+  list, and the `fork-sources` gate row is PASS), so no registration entry was needed. The family run
   (`ScriptDawRemovalUndoTest`, `ReversibilityUndoDeviceTest`) is 2/2, and the gate table is
   all PASS including `complexity` and `file-length` ("no new item in your files"). No
   limit or check was added, so no other caller can be rejected by one.
