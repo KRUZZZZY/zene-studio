@@ -388,9 +388,12 @@ RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& pro
 QString recoveryProjectParagraph(const QString& projectLabel,
 		const QString& belongsToFormat, const QString& unsavedText)
 {
+	// The dialog's text is rich text and the label is a file name, where `<` and
+	// `&` are ordinary characters: `Rock & Roll <live>.mmp` must read as that
+	// name instead of being interpreted as markup.
 	const QString text = projectLabel.isEmpty()
 			? unsavedText
-			: belongsToFormat.arg(projectLabel);
+			: belongsToFormat.arg(projectLabel.toHtmlEscaped());
 	return QStringLiteral("<p style=\"margin-left:6\">%1</p>").arg(text);
 }
 

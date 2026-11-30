@@ -193,7 +193,9 @@ RecoveryDecision decideRecovery(const RecoveryInfo& recovery, const QString& pro
  * in tests/src/core/ProjectRecoveryTest.cpp instead of only in a modal dialog.
  *
  * \param projectLabel the decision's projectLabel: a FILE NAME, which can hold
- *        any character a file name can (`Rock & Roll <live>.mmp`).
+ *        any character a file name can (`Rock & Roll <live>.mmp`). It is
+ *        HTML-escaped here, because the dialog's text is rich text and a name is
+ *        not markup.
  * \param belongsToFormat the translated "Project it belongs to: %1".
  * \param unsavedText the translated sentence shown when the project has no name.
  *
