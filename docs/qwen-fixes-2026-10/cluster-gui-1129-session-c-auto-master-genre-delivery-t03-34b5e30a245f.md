@@ -230,3 +230,17 @@ edited.
 - `ControlCommandsSnapshot` compares command ids only (`tests/control-commands-snapshot.py`), so the
   committed `commands_snapshot.json` still carries the old `mastering.run` description text until
   the train recaptures it; nothing gates that text.
+
+## Train 57 test repair
+
+`tests/src/gui/MasteringChoicesGuiTest.cpp` is fork-registered in `tests/fork-sources.txt`.
+The shared command-description formatter now turns registry code spans into GUI prose, so
+comparing the label to the raw registry description was stale. The test compares it to the
+shared display description and also requires no visible backticks; its existing prose and
+choice assertions remain.
+
+- `cmake -S . -B build`: passed (repair configure guard).
+- `CCACHE_DIR=/home/kruzzzzy/.cache/ccache-bunny cmake --build build --target zene MasteringChoicesGuiTest -j12`: passed before and after the edit.
+- From `build/tests`, `ctest -R '^MasteringChoicesGuiTest$' --output-on-failure`: before edit failed at the raw-description comparison (5 passed, 1 failed); after edit passed (1/1 CTest tests).
+- `bash tests/no-upstream-regression-gate.sh`: passed.
+- `bash tests/evidence-gate.sh`: passed; 14,480 files scanned, none refused.
