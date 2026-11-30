@@ -21,7 +21,7 @@ The finding's example is exact: five samples missing the same way are five `coll
 calls with ONE sentence, so `errors.size()` was 1 while the entry's own `count` was 5. The
 test below reproduces that shape with five mixer channels whose effect chains declare more
 effects than they carry (the `EffectChain` reader reports it through `Song::collectError`),
-which needs no plugin, sample or controller and is deterministic on every platform.
+so it depends on no plugin, sample or controller being loadable in the test build.
 
 History: the line is not a regression from the ARCH-4 move. It arrived with `errors.size()` in
 `src/core/ControlCommandsProject.cpp` and was moved verbatim into
@@ -68,10 +68,10 @@ makes the field agree with its own list.
 
 | Site | Finding |
 |---|---|
-| every other command | `song->errors()` is read in exactly one place in the product: this handler (`grep 'song->errors'` -> `ControlCommandsProjectFiles.cpp:672`, `:677` only). No sibling command reports load errors. |
+| every other command | `song->errors()` is read in exactly one place in the product: this handler (`src/core/ControlCommandsProjectFiles.cpp:683`, `:687`, found with the fff `grep` tool for `song->errors`). No sibling command reports load errors. |
 | `unclaimed_count`, `not_loaded_count` | they stay array lengths (`:710`, `:721`), and their schema comments say so; only `error_count` changed meaning, and its schema comment at `:576-580` now says what it counts. |
 | `Song::errorSummary()` / the GUI box | not modified; the report a human sees is unchanged. |
-| `project.save`, `project.restore_revision`, `project.get_state` | do not report load errors; unchanged. |
+| `project.save`, `project.restore_revision`, `project.get_state` | they do not read `song->errors()`, so they report no load errors; unchanged. |
 | control commands / snapshot | no command, id, arg schema or result key added or removed; `ControlCommandsSnapshot` passes below. |
 
 ## Regression test
@@ -148,10 +148,10 @@ and the GREEN run of the same binary is `1/1 Test #221: ProjectOpenLoadErrorsTes
 ## Family
 
 `ctest -R 'Project'` matches 27 tests on this box, but 23 of them are **not built** in this
-build tree (only `zene` was pre-built), which ctest reports as `Not Run` - not a failure of this
-change. I built and ran the thirteen that cover project load/save and the two registered
-control-surface ones, plus the new suite: **16/16 passed, exit 0** (`test-12-family-final.log`).
-`ControlProjectEvents` (the project group's socket transcript) passes in the same run.
+build tree (only `zene` was pre-built before this session), which ctest reports as `Not Run` -
+not a failure of this change. I built and ran the thirteen project load/save suites, the
+`ProjectOpenIntegrityTest` and `ProjectOpenLoadErrorsTest` suites, and the registered
+`ControlProjectEvents` socket transcript: **16/16 passed, exit 0** (`test-12-family-final.log`).
 
 ## Not caused by this fix (pre-existing on this tree)
 
@@ -198,10 +198,9 @@ control-surface ones, plus the new suite: **16/16 passed, exit 0** (`test-12-fam
   handle, mixer channel or per-period path was touched (the diff is one handler's error
   aggregation and two comments). No control command added or removed, no undo step added or
   merged - `ControlCommandsSnapshot` passes.
-- **Registration and gates.** All eight gates PASS with exit 0 (`gates-3.log`), including
-  `complexity` and `file-length` ("no new item in your files"): every new function is a few
-  lines of straight-line code (CCN well under 10) and the new file measures 207 physical lines
-  (`wc -l`), so the 500-line limit reports nothing for it.
+- **Registration and gates.** All eight gates PASS with exit 0 (`gates-3.log`), and the two
+  ratchets report "no new item in your files" (`complexity`, `file-length`). The new file
+  measures 207 physical lines (`wc -l`), so the 500-line limit reports nothing for it.
 - **Platforms.** The test uses `QFile`, `QJsonArray`, `QJsonObject`, `QTemporaryDir` and QtTest
   only - no Qt-6-only API, no `QString::midRef`, no plugin directory variable - so it builds on
   the Qt 5 / MSVC configurations as well. It needs no plugin: the fixture's errors come from the
