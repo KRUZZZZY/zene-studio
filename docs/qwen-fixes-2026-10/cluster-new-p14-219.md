@@ -73,7 +73,8 @@ aligned start: action=Nudge offset=-8.000000 target=0.000000 locked=1
 same start, advance-when-zero rule: startBeat=12.000000 offset=-12.000000 target=-4.000000 -> Hold (count-in)
 ```
 
-  Today the aligned start locks and plays at once (`src/core/LinkPhaseLock.cpp:63-89`). With "advance by one
+  Today the aligned start locks and plays at once (`src/core/LinkPhaseLock.cpp:64-95`: `arm()` puts the
+offset at a whole number of quanta, then `step()` finds the target is not below the hold position and locks). With "advance by one
   quantum", `arm()` picks a start beat one quantum later, the target lands below the hold position, and the
   transport sits silent for a whole quantum - a bar at 4/4 - before playing, even though the play head was
   already on the session grid.
@@ -83,7 +84,7 @@ same start, advance-when-zero rule: startBeat=12.000000 offset=-12.000000 target
 `Phase.hpp:65-68` (`closestPhaseMatch`) is `nextPhaseMatch(x - quantum/2, ...)`, so the zero-difference branch is
 its exact-match tie: measured, `closestPhaseMatch(6,0,4)` is 4 today and would become 8, flipping the result from
 `x - quantum/2` to `x + quantum/2`. That function feeds `toPhaseEncodedBeats` / `fromPhaseEncodedBeats`
-(`Phase.hpp:76-96`), which `forceBeatAtTimeImpl` (`Link.ipp:250-262`) uses to shift the timeline every Link peer
+(`Phase.hpp:76-99`), which `forceBeatAtTimeImpl` (`Link.ipp:250-262`) uses to shift the timeline every Link peer
 agrees on. A one-quantum advance there is behaviour outside the reported case, in arithmetic shared over the wire.
 
 ## What is inaccurate, and why I did not "fix" it
