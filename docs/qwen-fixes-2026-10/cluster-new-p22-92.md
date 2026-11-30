@@ -136,7 +136,7 @@ RESULT: PASS
 - `comp.select_group` — `src/core/ControlCommandsCompGroup.cpp:222`, the other call; it refuses the
   whole group on the first track that cannot take the choice, and its tracks come from
   `groupTracks()` (`:202-204`), which never stores a null. Unchanged.
-- `comp.move_edge` — `moveEdge()` (`ControlCommandsCompGroup.cpp:153`) takes no `srcpos` argument at
+- `comp.move_edge` — `moveEdge()` (`ControlCommandsCompGroup.cpp:151`) takes no `srcpos` argument at
   all: it moves an existing boundary and inherits the segment's own slip, so it never asks this
   helper whether a *new* slip is allowed. Unchanged, and its family test
   (`TakeLaneCompPlaybackTest`, `RecordToolsTest`) passes.
@@ -204,7 +204,7 @@ clean, the report, tests changed and the gates; its five ASK items are the five 
 
 - None that this job did not fix. Worth noting for the patrol, not changed here and not verified as
   a defect: `TakeLaneModel::loadSettings` reads a segment's `slip` without consulting the track's
-  type (`src/core/TakeLanePersistence.cpp:97-110`), so a hand-edited or foreign project file could
+  type (`src/core/TakeLanePersistence.cpp:98-106`), so a hand-edited or foreign project file could
   carry a slip on a non-sample track. No supported writer produces one (this helper now refuses to
   create it), and changing the load path would alter how existing files sound, so it is out of
   scope for this finding.
