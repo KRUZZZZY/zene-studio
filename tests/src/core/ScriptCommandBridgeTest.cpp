@@ -157,6 +157,53 @@ private slots:
 			QStringLiteral("true true")}));
 	}
 
+	/*! BUG 15 (cluster 5343): a table nested past the conversion's limit, or one that refers to
+	 *  itself, used to be cut off and the cut-off data handed to the registry as JSON null - the
+	 *  comment above MaxDepth promised a refusal that never happened. A command whose schema
+	 *  checks nothing (`events.get_state` has no args schema) then RAN on arguments the script
+	 *  never passed. The conversion reports the failure now, and the call is refused. */
+	void anOverDeepArgumentIsRefusedNotConvertedToNull()
+	{
+		const QStringList out = run(QStringLiteral(
+			"local function nest(depth)\n"
+			"  local value = {leaf = 1}\n"
+			"  for i = 2, depth do value = {inner = value} end\n"
+			"  return value\n"
+			"end\n"
+			"local reply, err, kind = zene.command('events.get_state', {deep = nest(40)})\n"
+			"print(type(reply) .. ' ' .. tostring(kind) .. ' '\n"
+			"  .. tostring(err ~= nil and err:find('deeper than 16', 1, true) ~= nil))\n"));
+		QCOMPARE(out, QStringList{QStringLiteral("nil invalid_args true")});
+	}
+
+	void aSelfReferencingArgumentIsRefusedNotConvertedToNull()
+	{
+		// The cycle the limit exists for: conversion stops at the limit instead of recursing
+		// forever, and the call is refused like any other over-deep argument.
+		const QStringList out = run(QStringLiteral(
+			"local loop = {}\n"
+			"loop.self = loop\n"
+			"local reply, err, kind = zene.command('events.get_state', {deep = loop})\n"
+			"print(type(reply) .. ' ' .. tostring(kind) .. ' ' .. tostring(err ~= nil))\n"));
+		QCOMPARE(out, QStringList{QStringLiteral("nil invalid_args true")});
+	}
+
+	void anArgumentAtTheNestingLimitStillRuns()
+	{
+		// The limit itself does not move: a table nested exactly MaxDepth (16) levels below the
+		// arguments still converts, and the command runs. A refusal that also rejected this
+		// would reject data scripts legitimately pass.
+		const QStringList out = run(QStringLiteral(
+			"local function nest(depth)\n"
+			"  local value = {leaf = 1}\n"
+			"  for i = 2, depth do value = {inner = value} end\n"
+			"  return value\n"
+			"end\n"
+			"local reply, err = zene.command('events.get_state', {deep = nest(16)})\n"
+			"print(type(reply) .. ' ' .. tostring(err == nil))\n"));
+		QCOMPARE(out, QStringList{QStringLiteral("table true")});
+	}
+
 	void aRegistryRefusalComesBackTyped()
 	{
 		const QStringList out = run(QStringLiteral(
