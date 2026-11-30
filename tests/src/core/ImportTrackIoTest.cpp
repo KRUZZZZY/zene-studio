@@ -250,6 +250,8 @@ bool moveMixchToElement(QDomDocument& doc, const QString& name)
 		QDomElement settings = track.firstChildElement();
 		if (settings.isNull() || !settings.hasAttribute(QStringLiteral("mixch"))) { return false; }
 		QDomElement element = doc.createElement(QStringLiteral("mixch"));
+		// A saved automated model carries its journal id; without one the loader takes the element for a plug-in name.
+		element.setAttribute(QStringLiteral("id"), 1);
 		element.setAttribute(QStringLiteral("value"), settings.attribute(QStringLiteral("mixch")));
 		settings.removeAttribute(QStringLiteral("mixch"));
 		settings.appendChild(element);

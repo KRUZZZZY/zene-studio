@@ -35,7 +35,10 @@
 #include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
+#include <QMimeData>
 #include <QTemporaryDir>
 
 #include <sndfile.h>
@@ -45,11 +48,13 @@
 
 #include "ControlRegistry.h"
 #include "ControlEdit.h"
+#include "ControlProjectTransplant.h"
 #include "ControlVocabulary.h"
 #include "EditLocks.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "MidiClip.h"
+#include "Mixer.h"
 #include "RenderQueue.h"
 #include "Song.h"
 #include "Track.h"
@@ -349,6 +354,47 @@ private slots:
 		// the pasted track belongs at the top level, not in an unrelated folder that happens
 		// to hold the same id.
 		QVERIFY2(copy->parentFolder() != folder, "a track copied from another unsaved project joined a folder by id");
+	}
+
+	//! new-p21-96: a track whose mixer channel is saved as an element (the form an automated channel model takes, which
+	//! the engine's loader reads before an attribute of the same name) carries that channel to the clipboard and pastes
+	//! into the channel of its name here. The clipboard document is the one project.copy_tracks writes, made the same way.
+	void aCopiedAutomatedChannelIsTransplantedOnPaste()
+	{
+		const QString name = QStringLiteral("Copied Bus");
+		const int bus = Engine::mixer()->createBusChannel();
+		const QString live = control::channelIdOf(Engine::mixer()->mixerChannel(bus));
+		QVERIFY(run(QStringLiteral("mixer.rename_channel"), {{QStringLiteral("channel"), live}, {QStringLiteral("name"), name}}).ok);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("zene-tracks"));
+		doc.appendChild(root);
+		QDomElement track = doc.createElement(QStringLiteral("track"));
+		track.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+		track.setAttribute(QStringLiteral("name"), QStringLiteral("Lead"));
+		root.appendChild(track);
+		QDomElement settings = doc.createElement(QStringLiteral("instrumenttrack"));
+		track.appendChild(settings);
+		QDomElement mixch = doc.createElement(QStringLiteral("mixch"));
+		mixch.setAttribute(QStringLiteral("id"), 1);  // a saved automated model carries its journal id
+		mixch.setAttribute(QStringLiteral("value"), bus);
+		settings.appendChild(mixch);
+		QDomElement mixer = doc.createElement(QStringLiteral("zene-mixer"));
+		root.appendChild(mixer);
+		control::transplant::noteLiveChannel(track, mixer, QStringLiteral("source-mixch"));
+		QCOMPARE(settings.attribute(QStringLiteral("source-mixch")).toInt(), bus);  // the element's number was read
+		QCOMPARE(mixer.firstChildElement(QStringLiteral("mixerchannel")).attribute(QStringLiteral("name")), name);
+		control::transplant::detach(track);  // what copy_tracks does once it has noted the channel
+
+		auto* data = new QMimeData;
+		data->setData(QStringLiteral("application/x-zene-tracks"), doc.toString().toUtf8());
+		QGuiApplication::clipboard()->setMimeData(data);
+		const ControlResult pasted = run(QStringLiteral("project.paste_tracks"));
+		QVERIFY2(pasted.ok, qPrintable(pasted.errorMessage));
+		Track* copy = Engine::getSong()->tracks().back();
+		QCOMPARE(copy->name(), QStringLiteral("Lead"));
+		// The source's number means nothing here on its own: the paste resolves the CHANNEL by its name.
+		QCOMPARE(Engine::mixer()->mixerChannel(copy->mixerChannelModel()->value())->m_name, name);
 	}
 
 	void subprojectsRefuseThemselves()
