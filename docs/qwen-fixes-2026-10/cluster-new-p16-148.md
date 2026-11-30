@@ -119,7 +119,10 @@ it passes (EXIT=0). The test file itself was never reverted.
   **EXIT=1**. The single problem was `a real instrument is available for the conversion (devices=[])`
   (this build tree's `plugin.list {kind: instrument, loadable_only: true}` answered nothing), which is
   independent of this change (it reads no product file I touched). Every other check held, and
-  `shots-harness/note-editor-edit-view.png` was written.
+  `shots-harness/note-editor-edit-view.png` was written. Measured with `logs/probe_plugin_list.py
+  build/zene` (`gui-plugin-probe.log`, EXIT=0): `loadable_only=True: 0  all instruments: 2` both with
+  and without `LMMS_PLUGIN_DIR=build/plugins` — the built instruments are simply not loadable in this
+  environment, which is what the harness's conversion setup needs.
 - `window.screenshot` of the changed surface: `python3 logs/drive_controller_lane.py build/zene
   logs/controller-lane-keys-148.png` — `gui-driver-1.log`, **EXIT=0**,
   `controller_lane='cc:1' width=1600`; the PNG is the Edit view with the note editor's "Mod w" controller
@@ -176,6 +179,7 @@ report, tests changed, gates — and `RESULT: PASS - submit`.
   `tick + ticks` in `int` for the automation editor's key cursor, the same latent class as this finding;
   reachable only from an automation clip whose length is loaded near `INT32_MAX`. Different cluster and
   file — not fixed here.
-- `tests/control-note-editor.py` cannot find an instrument in this build tree (`plugin.list
-  {kind: instrument, loadable_only: true}` -> `devices=[]`), so its conversion checks fail regardless of
-  this change (`gui-harness-1.log`, EXIT=1). Worth a look on that lane's own ticket.
+- `tests/control-note-editor.py` cannot find a LOADABLE instrument in this build tree
+  (`plugin.list {kind: instrument, loadable_only: true}` -> `devices=[]`, while the same call without
+  `loadable_only` lists 2 — `gui-plugin-probe.log`), so its conversion checks fail regardless of this
+  change (`gui-harness-1.log`, EXIT=1). Worth a look on that lane's own ticket.
