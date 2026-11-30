@@ -244,11 +244,15 @@ header was not changed (declaration and definition stay in step), so only
   negative. `detectKey` and `noteOrder` do no position arithmetic and are unchanged.
 * **No collateral damage.** For every in-range input the arithmetic is value-identical
   (int32 subtraction that does not overflow equals the int64 one; `std::min` leaves an
-  in-range span alone), so saved projects, note positions and existing detections load
-  and detect exactly as before - the six-test chord family passes. No limit was added
-  to any caller: the window stays `tick_t` and no position is refused; the only pin is
-  the report field's own type (`INT32_MAX` ticks), which the command surface cannot
-  reach because `window_ticks` <= `DefaultTicksPerBar`.
+  in-range span alone), so existing detections return exactly what they returned before
+  and note positions are not rewritten. No save, load or schema code is touched - the
+  diff is `src/core/ChordDetect.cpp` and its test - and the round-trip that does cover
+  the data this feeds (`ChordTrackTest` `fromXml(track.toXml())`,
+  `tests/src/core/ChordTrackTest.cpp:236`) passes. I did not run a project-load test in
+  this session; the evidence for untouched persistence is the two-file diff plus that
+  round-trip. No limit was added to any caller: the window stays `tick_t` and no
+  position is refused; the only pin is the report field's own type (`INT32_MAX` ticks),
+  which the command surface cannot reach because `window_ticks` <= `DefaultTicksPerBar`.
 * **ALREADY-FIXED / FALSE-POSITIVE evidence requirement.** Not applicable to this
   verdict; the code that shows the defect is `src/core/ChordDetect.cpp:82-93` at
   `HEAD` before this commit, quoted above.
