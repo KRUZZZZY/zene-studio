@@ -182,6 +182,9 @@ Completion check (`logs/check-1-submit.log`): `python3 ~/.local/share/zene-bunny
 new-p9-309` -> every mechanical row PASS (commits on the branch, working tree clean, report, tests added or changed,
 gates), `RESULT: PASS - submit`, `EXIT=0`.
 
+Round 2 re-ran both on the updated branch: gates `logs/gates-1-feature-check.log` (8/8 PASS, `RESULT: PASS`,
+`EXIT=0`) and completion `logs/check-1-submit.log` (every row PASS, `RESULT: PASS - submit`, `EXIT=0`).
+
 ## GUI evidence: the live lane widget driven at 4, 5 and 0 px
 
 The shipped editor fixes the lane at `lanescale::laneHeight()` px (`src/gui/noteeditor/NoteEditor.cpp:189`) and the
