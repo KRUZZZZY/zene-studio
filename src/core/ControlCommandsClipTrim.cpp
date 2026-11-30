@@ -212,12 +212,14 @@ void registerClipTrim(ControlRegistry& registry)
 		ref.clip->setAutoResize(false);
 		QJsonObject result = edgeState(ref);
 		result.insert(QStringLiteral("peers_trimmed"), 0);
-		QJsonObject inverseArgs;
-		inverseArgs.insert(QStringLiteral("clip"), clipId(ref.id));
-		inverseArgs.insert(QStringLiteral("start"), before.value(QStringLiteral("position")));
-		inverseArgs.insert(QStringLiteral("end"), before.value(QStringLiteral("end")));
+		// The inverse this record ADVERTISES is the engine's own undo, as the frame path's is
+		// (clipframes::trim). A client re-issues it by hand, possibly long after the trim and
+		// with a different arrangement.modes: 'control.undo' unwinds the Clip checkpoint above,
+		// so the clip comes back exactly. Re-issuing 'clip.trim' here would re-read the global
+		// zero-crossing snap (its 'zero_crossing' option, omitted, defaults to that mode), take
+		// the frame path and move the restored edges instead of restoring them.
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(before, QStringLiteral("clip.trim"), inverseArgs, true,
+			transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
 				ClauseClipEdgeJournalled));
 		return ControlResult::success(result);
 	};
