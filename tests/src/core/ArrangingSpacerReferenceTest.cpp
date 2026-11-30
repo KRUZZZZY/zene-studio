@@ -234,6 +234,52 @@ private slots:
 			{QStringLiteral("to"), control::trackIdOf(target)}}).errorKind, ControlErrorKind::NotFound);
 	}
 
+	//! cluster new-p22-59: a fractional index is not a clip index. QJsonValue::toInt answers its default -1 for a
+	//! non-integral double, so chosen() refuses [1.5] before anything is copied: 1.5 must never land on clip 1.
+	void aFractionalClipIndexCopiesNothing()
+	{
+		const QString source = writeTwoClipSourceProject();
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), source}});
+		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
+		const int vox = indexOfReferenceTrack(QStringLiteral("Vox"));
+		QVERIFY(vox >= 0);
+		Track* target = Track::create(Track::Type::Sample, Engine::getSong());
+		const ControlResult refused = run(QStringLiteral("reference.copy_clips"), {{QStringLiteral("track"), vox},
+			{QStringLiteral("to"), control::trackIdOf(target)}, {QStringLiteral("clips"), QJsonArray{1.5}}});
+		QVERIFY2(!refused.ok, "a fractional clip index must not name a clip");
+		QCOMPARE(refused.errorKind, ControlErrorKind::NotFound);
+		QVERIFY(target->getClips().empty());
+		// The same index as a whole number does name clip 1 (the clip at 480), so the refusal above is the
+		// conversion's and not a missing clip: a truncating conversion would have copied that clip here.
+		const ControlResult second = run(QStringLiteral("reference.copy_clips"), {{QStringLiteral("track"), vox},
+			{QStringLiteral("to"), control::trackIdOf(target)}, {QStringLiteral("clips"), QJsonArray{1}}});
+		QVERIFY2(second.ok, qPrintable(second.errorMessage));
+		QCOMPARE(target->getClips().size(), std::size_t{1});
+		QCOMPARE(target->getClips().front()->startPosition().getTicks(), 480);
+	}
+
+	//! The two commands that share chosen() refuse a fractional index the same way, before they change anything.
+	void aFractionalTrackOrDeviceIndexIsRefused()
+	{
+		const QString source = writeTwoClipSourceProject();
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		QVERIFY(run(QStringLiteral("reference.open"), {{QStringLiteral("path"), source}}).ok);
+		const std::size_t tracks = Engine::getSong()->tracks().size();
+		const ControlResult copiedTracks = run(QStringLiteral("reference.copy_tracks"), {{QStringLiteral("tracks"), QJsonArray{1.5}}});
+		QVERIFY2(!copiedTracks.ok, "a fractional track index must not name a track");
+		QCOMPARE(copiedTracks.errorKind, ControlErrorKind::NotFound);
+		QCOMPARE(Engine::getSong()->tracks().size(), tracks);
+		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
+		const std::size_t before = master.effects().size();
+		const QString masterId = QStringLiteral("ch-%1").arg(Engine::mixer()->mixerChannel(0)->id());
+		const ControlResult copiedDevices = run(QStringLiteral("reference.copy_devices"), {{QStringLiteral("channel"), 0},
+			{QStringLiteral("devices"), QJsonArray{1.5}}, {QStringLiteral("to"), masterId}});
+		QVERIFY2(!copiedDevices.ok, "a fractional device index must not name a device");
+		QCOMPARE(copiedDevices.errorKind, ControlErrorKind::NotFound);
+		QCOMPARE(master.effects().size(), before);
+	}
+
 	void theReferenceCopiesDevices()
 	{
 		EffectChain& master = Engine::mixer()->mixerChannel(0)->m_fxChain;
@@ -368,6 +414,25 @@ private:
 		auto* clip = dynamic_cast<SampleClip*>(vox->createClip(TimePos(192)));
 		clip->setSampleFile(m_tone);
 		const QString path = QDir(m_dir.path()).filePath(QStringLiteral("source.mmp"));
+		Engine::getSong()->saveProjectFile(path);
+		return path;
+	}
+
+	//! A project with an instrument track "Lead" and a sample track "Vox" holding two clips (at 192 and 480).
+	QString writeTwoClipSourceProject()
+	{
+		run(QStringLiteral("project.new"));
+		Track* lead = Track::create(Track::Type::Instrument, Engine::getSong());
+		lead->setName(QStringLiteral("Lead"));
+		Track* vox = Track::create(Track::Type::Sample, Engine::getSong());
+		vox->setName(QStringLiteral("Vox"));
+		const int positions[] = {192, 480};
+		for (const int position : positions)
+		{
+			auto* clip = dynamic_cast<SampleClip*>(vox->createClip(TimePos(position)));
+			clip->setSampleFile(m_tone);
+		}
+		const QString path = QDir(m_dir.path()).filePath(QStringLiteral("two-clips.mmp"));
 		Engine::getSong()->saveProjectFile(path);
 		return path;
 	}
