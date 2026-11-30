@@ -112,8 +112,8 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-66.r1/logs`.
 | 2 | same with `-DASIO_HAS_IO_URING=1` (positive control for probe 1), then run it | compile 0, run **0** | `probe-2.log`: `io_uring backend compiled in` / `io_uring_socket_recvmsg_op_base present` |
 | 3 | the macro matrix with (a) Zene's flags, (b) `+ASIO_HAS_IO_URING`, (c) `+ASIO_HAS_IO_URING_AS_DEFAULT` | 0 / 0 / 0 | `probe-3.log`: `EPOLL=1 IO_URING=0 IO_URING_AS_DEFAULT=0`; `EPOLL=1 IO_URING=1 IO_URING_AS_DEFAULT=0`; `EPOLL=1 IO_URING=1 IO_URING_AS_DEFAULT=1` |
 | 4 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the report commit: 0 changed files) | **0** | `feature-check-1.log`: 8 rows PASS, `RESULT: PASS` |
-| 5 | feature gates again on the committed tree (report file changed) | see Self-check | `feature-check-2.log` |
-| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-66` | see Self-check | `submit-check-*.log` |
+| 5 | feature gates again on the committed tree (1 changed file: this report) | **0** | `feature-check-2.log`: 8 rows PASS, `RESULT: PASS` |
+| 6 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-66` | **0** | `submit-check-1.log`: `RESULT: PASS - submit` (5 PASS rows, 5 ASK items answered in "Self-check") |
 
 Both probe sources are printed verbatim inside `probe-1.log` and `probe-3.log`, so the logs are
 self-contained; the sources live in `$TMPDIR` (the run's scratch directory under the log folder's
@@ -158,6 +158,16 @@ procedure's step 4b applies to fixes. `git status` after the final commit is cle
    (file:line) proof; the intended contract is shown by the family behaving identically in all
    three backends and by EOF living in `non_blocking_recv`/`non_blocking_recv1`'s `is_stream`
    argument (`socket_ops.ipp:1014-1022`, `:1055-1059`).
+
+`submit_check.py` on the committed tree (`submit-check-1.log`, EXIT=0): PASS on commits on the
+branch, clean working tree, the report and its verdict, the claim-only closure, and the gates; the
+five ASK items are the five numbered answers above. `feature_check.py` on the same tree
+(`feature-check-2.log`, EXIT=0): fork-sources, all-sources-reproduce, no-upstream-regression,
+check-namespace, no-tautology, doc-figures, complexity and file-length all PASS.
+
+Proof manifest: `logs/proof.json` in the log folder names the branch commit that holds this report
+and carries the code-reference artifacts listed in "Evidence"; the probe logs are attached as `log`
+artifacts.
 
 ## Other findings
 
