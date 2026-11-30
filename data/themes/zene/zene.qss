@@ -631,10 +631,14 @@ lmms--gui--TrackContentWidget {
 	qproperty-embossOffset: 0;
 }
 
-/* The track header's buttons: 20 px squares, flat, a glyph each. */
+/* The track header's buttons: 20 px squares, flat, a glyph each. They are named one by one on
+ * purpose: a selector scoped by the header's class (lmms--gui--TrackOperationsWidget QPushButton)
+ * also styles every button in a window the header owns, and Qt parents a dialog to its opener -
+ * the command form the Actions menu opens is a child of the header, where its Run and Cancel came
+ * out 20 px wide (gui-1129-session-c-track-delay-offset-v03). */
 QPushButton#btn-mute, QPushButton#btn-mute-inv, QPushButton#btn-solo,
 QPushButton#btn-stepper-down, QPushButton#btn-stepper-left, QPushButton#btn-stepper-right,
-lmms--gui--TrackOperationsWidget QPushButton {
+QPushButton#btn-track-ops {
 	background: transparent;
 	border: none;
 	border-radius: 4px;
@@ -647,19 +651,19 @@ lmms--gui--TrackOperationsWidget QPushButton {
 
 QPushButton#btn-mute:hover, QPushButton#btn-solo:hover, QPushButton#btn-stepper-down:hover,
 QPushButton#btn-stepper-left:hover, QPushButton#btn-stepper-right:hover,
-lmms--gui--TrackOperationsWidget QPushButton:hover {
+QPushButton#btn-track-ops:hover {
 	background-color: @controlHover;
 }
 
-lmms--gui--TrackOperationsWidget QPushButton:pressed {
+QPushButton#btn-track-ops:pressed {
 	background-color: @selected;
 }
 
-lmms--gui--TrackOperationsWidget QPushButton {
+QPushButton#btn-track-ops {
 	image: url(:/zene/gear.svg);
 }
 
-lmms--gui--TrackOperationsWidget QPushButton::menu-indicator, QPushButton#btn-stepper-down::menu-indicator,
+QPushButton#btn-track-ops::menu-indicator, QPushButton#btn-stepper-down::menu-indicator,
 QPushButton#btn-stepper-left::menu-indicator, QPushButton#btn-stepper-right::menu-indicator {
 	image: none;
 }
