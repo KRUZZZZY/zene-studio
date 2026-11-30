@@ -123,7 +123,7 @@ Builds from `.../kads-new-p16-3/build`, tests from `.../build/tests`; logs in
 | 2 | `ctest -R TakeLaneCompTest --output-on-failure` -> `test-1.log` (first test draft) | 8 |
 | 3 | `cmake --build . --target TakeLaneCompTest -j4` -> `build-2.log` | 0 |
 | 4 | `ctest -R TakeLaneCompTest --output-on-failure` -> `test-2.log` | 0 |
-| 5 | `git diff -- src/core/ControlCommandsCompGroup.cpp > logs/reintroduce-bug.patch` | 0 |
+| 5 | one-off edit of the single line to the finding's `groupId <= 0` form (Python heredoc, no other change), then `git diff -- src/core/ControlCommandsCompGroup.cpp > logs/reintroduce-bug.patch` | 0 |
 | 6 | `cmake --build . --target TakeLaneCompTest -j4` (bug reintroduced) -> `build-3-red.log` | 0 |
 | 7 | `ctest -R TakeLaneCompTest --output-on-failure` (RED) -> `test-3-red.log` | 8 |
 | 8 | `git apply -R logs/reintroduce-bug.patch` | 0 |
