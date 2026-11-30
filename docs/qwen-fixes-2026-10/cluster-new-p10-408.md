@@ -35,7 +35,7 @@ Reproduced before the fix, in this session, on the real production Windows branc
 a Win32 stand-in (see "The test"): `test-2-red.log`, `staleAlreadyExistsDoesNotRefuseANewSemaphore`
 - `FAIL! '!error' returned FALSE. (refused with error 183)`, ctest EXIT=8.
 
-## The fix (src/common/SystemSemaphore.cpp:148-179)
+## The fix (src/common/SystemSemaphore.cpp:150-178)
 
 The last error is cleared before the call and read back before anything else, and only the
 documented collision case is acted on; the create path keeps the POSIX `O_EXCL` semantics it had.
@@ -103,7 +103,7 @@ added there: the changed code runs in the constructor on the main/control thread
 `acquire` and `release` are untouched, so no allocation, lock, wait or log entered the audio path),
 supported platforms (POSIX branch: `zene`, `SystemSemaphoreTest` and `RemotePluginShmFifoTest`
 rebuilt and green - see the table; Windows hosts compile the real backend from `lmmsobjs` and skip
-this target; Apple hosts select the POSIX branch and skip it, `tests/CMakeLists.txt:3572`).
+this target; Apple hosts select the POSIX branch and skip it, `tests/CMakeLists.txt:3577`).
 
 ## Commands and exit codes (all logs in the run's log folder)
 
@@ -127,7 +127,7 @@ this target; Apple hosts select the POSIX branch and skip it, `tests/CMakeLists.
 
 ## Registration
 
-- `tests/CMakeLists.txt:3572-3601` - the `Win32SemaphoreObjects` object library and the
+- `tests/CMakeLists.txt:3569-3598` - the `Win32SemaphoreObjects` object library and the
   `Win32SemaphoreCreateTest` executable + ctest entry, guarded by `if(NOT WIN32 AND NOT APPLE)`.
 - `tests/fork-sources.txt` - `tests/src/core/Win32SemaphoreCreateTest.cpp`,
   `tests/win32stub/windows.h` and this report (fork-NEW, cluster note appended).
@@ -158,7 +158,7 @@ or starts a thread.
 
 **ASK: the fix is at the cause and complete - every caller and sibling checked.**
 Callers: `SystemSemaphore(key, value)` is used only through `SystemSemaphore`
-(`src/common/SystemSemaphore.cpp:190-193`, the public constructors); the class keeps a
+(`src/common/SystemSemaphore.cpp:205-213`, the public constructors); the class keeps a
 `unique_ptr<detail::SystemSemaphoreImpl>` and the impl is private to the .cpp, so no caller sees the
 change. Other paths into the class: the open-by-name constructor (checked, above) and the POSIX
 constructor (never reads `errno` after a success). Siblings: `SharedMemory.cpp:274-280` has the same
