@@ -64,7 +64,43 @@ Callers and siblings checked:
 - The wider type is unchanged: still an `int` under the same JSON key; `ControlCommandsMastering.cpp:188-192` only
   names the field, and no command id, snapshot or reversibility row moved.
 
-## Test: `tests/src/core/MasteringRunReportTest.cpp` (new file, 275 lines)
+## Round 2 — redundant components in the accepted output path (the reviewer's point)
+
+The round-1 fix compared the child's reported paths with the captured keys literally. The capture keys are built by
+`masteringWavFiles` → `QDir::absoluteFilePath` (`src/core/ControlMasteringSupport.cpp:139`), and a QDir absolute
+path never holds redundant `.`, `..` or doubled separators. The child builds its report paths as
+`QDir(m_outputDirectory).filePath(name)` (`src/core/MasteringJob.cpp:301-307`) from the `-o` argument verbatim, and
+`QDir::filePath` keeps its parent's spelling. An accepted `out_dir` such as `/tmp/x/./out` IS absolute — so
+`ControlCommandsMasteringRun.cpp:188` accepts it — and it made every reported path differ from its captured key:
+`replaced_count` was 0 while the run had rewritten files.
+
+Reproduced this round with the normalisation reverted (`test-2-red-without-fix.log`, ctest **EXIT 8**):
+
+```
+FAIL!  : MasteringRunReportTest::replacedCountNormalizesAbsoluteOutputPaths() Compared values are not the same
+   Actual   (intField(masteringLastRun(), "replaced_count")): 0
+   Expected (2)                                             : 2
+   Loc: [../../tests/src/core/MasteringRunReportTest.cpp(270)]
+FAIL!  : MasteringRunReportTest::replacedCountNormalizesParentReferenceOutputPaths() Compared values are not the same
+```
+
+The fix is in `filesWrittenBy` (`src/core/ControlMasteringSupport.cpp:416-428`): both kinds of reported path are
+normalised with `QDir::cleanPath` before they are compared with the captured keys (`:420` for
+`source_render_file`, `:425` for each candidate `file`). `cleanPath` is a pure string function — no filesystem
+access, no symlink resolution — so it cannot merge two different directories, and the captured keys need no change
+because `QDir::absoluteFilePath` has already normalised them.
+
+That the capture side needs nothing is measured, not assumed: `replacedCountNormalizesParentReferenceOutputPaths`
+captures an accepted path spelled `<out>/sub/..` and completes a run whose report names
+`<out>/sub/../01_streaming-14.wav`; it passes with only the report-side normalisation, and its `created_count 0`
+shows the captured keys and the directory scan agree about the spelling too.
+
+Siblings of that comparison re-checked for the same trap: `created`/`created_count` (`completeMasteringRun:638-639`)
+compares `before.keys()` with `masteringWavFiles(outDir)` — both product-built, so both normalised — and
+`masteringFileFacts` only ever emits `QDir` absolute paths. The undo capture keys are the same normalised paths and
+are written back by path, so nothing there moved.
+
+## Test: `tests/src/core/MasteringRunReportTest.cpp` (new file, 332 lines)
 
 Driven through `completeMasteringRun` — the product's own completion path — on real files under a `QTemporaryDir`,
 with the child's report laid down as JSON (no child process is started; the `QProcess` the run owns is never started
@@ -76,6 +112,8 @@ property), `tests/fork-sources.txt`, `tests/all-sources.txt`, and the `tests/CMa
 |---|---|---|
 | `replacedCountExcludesWavsTheRunNeverWrote` | reconfiguration: an `unrelated-take.wav` beside one candidate the run rewrites and one it writes fresh | **FAILS before** (`replaced_count is 2`), PASSES after (1); `created_count` 1; the unrelated file keeps its bytes; then ONE journal undo restores the replaced file byte for byte, removes the created one and leaves the unrelated one alone |
 | `replacedCountHoldsEveryPriorFileTheRunRewrote` | normal path: a second run over the first run's directory, rewriting its source render and both candidates | passes both ways (3 replaced, 0 created) — this is the contract the fix must not narrow |
+| `replacedCountNormalizesAbsoluteOutputPaths` | reconfiguration: the accepted `out_dir` is `.../out/.`, so every reported path carries a redundant `.` | **FAILS before** the normalisation (0 instead of 2), PASSES after |
+| `replacedCountNormalizesParentReferenceOutputPaths` | reconfiguration: the accepted `out_dir` is `.../out/sub/..`, redundant by a parent reference | **FAILS before** the normalisation (0 instead of 2), PASSES after; `created_count` 0 shows the capture and the directory scan agree about the spelling |
 | `aRunWithoutAReportPublishesNoReplacedCount` | failure: a completion whose child wrote no report | passes both ways: state `failed` with a reason, `last_run` still empty, the directory untouched |
 
 - Exhaustion: the capture bound (`MasteringCaptureLimitBytes`) is checked before the run starts and is untouched by
@@ -119,6 +157,23 @@ real `mastering.run` over the control socket, and all five passed (EXIT 0 each; 
 | run | `cd build/tests && ctest -R MasteringRunReportTest --output-on-failure` | **0** | `test-6-green-with-fix.log` |
 | `zene` rebuilt with the fix | `cmake --build build --target zene -j4` | 0 | `build-8-zene-final.log` |
 
+### Round 2 evidence (`LOGS2 = /home/kruzzzzy/.config/kads/zene/state/runs/new-p10-74.r2/logs`)
+
+| Step | Command | EXIT | Log |
+|---|---|---|---|
+| build with the normalisation | `cmake --build build --target MasteringRunReportTest -j4` | 0 | `build-1.log` |
+| test, normalisation in place | `cd build/tests && ctest -R MasteringRunReportTest --output-on-failure` | **0** | `test-1.log` |
+| every case, incl. the two normalisation slots | `cd build/tests && ./MasteringRunReportTest` | 0 | `qtest-1.log` — `Totals: 7 passed, 0 failed, 0 skipped` |
+| capture the normalisation patch | `git diff 2de6cdb9d6 -- src/core/ControlMasteringSupport.cpp > $LOGS2/fix.patch` | 0 | `fix.patch` (19 lines) |
+| revert it | `git apply -R $LOGS2/fix.patch` | **0** (`GIT_APPLY_R_EXIT=0`) | `proof-revert.log` |
+| rebuild | `cmake --build build --target MasteringRunReportTest -j4` | 0 | `build-2-red.log` |
+| run (must fail) | `cd build/tests && ctest -R MasteringRunReportTest --output-on-failure` | **8** | `test-2-red-without-fix.log` — `Totals: 5 passed, 2 failed`; `replaced_count` 0 vs 2 at `:270` |
+| re-apply | `git apply $LOGS2/fix.patch` | **0** (`GIT_APPLY_EXIT=0`) | `proof-reapply.log` |
+| rebuild | `cmake --build build --target MasteringRunReportTest -j4` | 0 | `build-3-green.log` |
+| run (must pass) | `cd build/tests && ctest -R MasteringRunReportTest --output-on-failure` | **0** | `test-3-green.log` |
+| `zene` rebuilt | `cmake --build build --target zene -j4` | 0 | `build-4-zene.log` |
+| family | `cd build/tests && ctest -R 'Mastering\|mastering' --output-on-failure` | **8** | `test-4-family.log` — 11/12 passed, the same pre-existing `MasteringSequenceTest` failure (see Other findings) |
+
 ## Gates
 
 `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — **EXIT 0**
@@ -151,6 +206,13 @@ this change (now 659) and is not a new file.
   (`test-5-red-without-fix.log`, `replaced_count is 2`); `git apply fix.patch` (EXIT 0) + rebuild (EXIT 0) →
   `ctest` **EXIT 0** (`test-6-green-with-fix.log`). The first RED, on the untouched tree before any product edit,
   was the same EXIT 8 (`test-1-red.log`).
+- **Round 2 — the reviewer's point (redundant components in an accepted output path).** Reproduced with the
+  normalisation reverted: `replaced_count` 0 instead of 2 at `MasteringRunReportTest.cpp:270`, ctest **EXIT 8**
+  (`test-2-red-without-fix.log`); green with it (`test-3-green.log`, **EXIT 0**). The fix normalises both reported
+  path kinds with `QDir::cleanPath` in `filesWrittenBy` (`src/core/ControlMasteringSupport.cpp:420`, `:425`), and two
+  slots cover it: the `/./` spelling the reviewer measured and a `/sub/..` spelling. The parent-reference slot also
+  asserts `created_count 0`, which is the evidence that the capture side is already normalised by
+  `QDir::absoluteFilePath` and needs no second normaliser.
 - **The test is deterministic.** It injects everything the completion reads: the captured before-state (from the
   product's own `captureMasteringWavDirectory`), the file bytes, and the child's report document, which is written to
   a file the test owns. Nothing waits: no sleep, no timer, no thread, no clock, no child process. The only ordering

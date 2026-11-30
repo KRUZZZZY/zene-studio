@@ -270,6 +270,40 @@ private slots:
 		QCOMPARE(intField(masteringLastRun(), "replaced_count"), 2);
 	}
 
+	//! The same normalisation for a PARENT reference: the accepted output path is
+	//! absolute and redundant by ".." rather than ".", and the two files the run
+	//! rewrote must still be recognised as the captured ones (cluster new-p10-74,
+	//! round 2: "an accepted absolute output path containing redundant path
+	//! components"). `created_count` is asserted too: if the capture and the
+	//! report disagree about the spelling, the run's own files are reported as new.
+	void replacedCountNormalizesParentReferenceOutputPaths()
+	{
+		const QString outDir = makeRunDirectory(QStringLiteral("parent-spelling"));
+		QVERIFY(!outDir.isEmpty());
+		QVERIFY(QDir().mkpath(outDir + QStringLiteral("/sub")));
+		const QString spelling = outDir + QStringLiteral("/sub/..");
+		const QString source = QDir(outDir).filePath(QStringLiteral("00_source-mix.wav"));
+		const QString candidate = QDir(outDir).filePath(QStringLiteral("01_streaming-14.wav"));
+		QVERIFY(writeBytes(source, QByteArray("prior source")));
+		QVERIFY(writeBytes(candidate, QByteArray("prior candidate")));
+		QVERIFY(writeBytes(QDir(outDir).filePath(QStringLiteral("unrelated.wav")),
+			QByteArray("unrelated")));
+
+		QMap<QString, QByteArray> before;
+		QVERIFY(captureBefore(spelling, &before));
+		QVERIFY(writeBytes(source, QByteArray("new source")));
+		QVERIFY(writeBytes(candidate, QByteArray("new candidate")));
+		QVERIFY(completeRun(spelling, before, reportDocument(
+			spelling + QStringLiteral("/00_source-mix.wav"),
+			QJsonArray{candidateRow(QStringLiteral("streaming-14"),
+				spelling + QStringLiteral("/01_streaming-14.wav"))})));
+
+		QCOMPARE(masteringRunState(), QStringLiteral("completed"));
+		const QJsonObject run = masteringLastRun();
+		QCOMPARE(intField(run, "replaced_count"), 2);
+		QCOMPARE(intField(run, "created_count"), 0);
+	}
+
 	//! The failure path publishes no document at all, so a run that wrote no
 	//! report cannot invent a replaced count either, and leaves the directory
 	//! exactly as it found it.
