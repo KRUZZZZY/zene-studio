@@ -59,3 +59,17 @@ None.
 - Cause and siblings: the cause is the single folder derivation in `resolveControlDevice`; both users of `handle.folder` (`controlUserPresetDir`, `controlFactoryPresetDir`) share it. The LV2, AU and VST2 hosts had the same defect (their keys carry `uri`, `component`, `name`) and are covered by the same helper; LADSPA (`plugin`) and built-ins/instruments take the unchanged path. `resolveControlDevice` callers (`ControlCommandsChain.cpp:110`, `ControlCommandsPluginPreset.cpp:97,126`, `ControlCommandsPluginState.cpp:91,169,272`, `ControlCommandsPorts.cpp:94`, `ControlDeviceState.cpp:201`) only read `pluginName`/`effect`/`folder` and need no change.
 - Collateral: no project or saved-document format changes; the folder only addresses preset files. Presets already saved under the old shared folder (`vst3effect`, `clapeffect`, `lv2effect`, ...) are no longer listed for individual plug-ins (stated above, no migration added); LADSPA, built-in effect and instrument folders are identical to before (`ladspaAndBuiltinFoldersAreUnchanged`). The 160-character cut applies only to the new folder names, and a new name is never rejected.
 - Not ALREADY-FIXED / FALSE-POSITIVE: verdict is FIXED, see Evidence.
+
+## Round 2 re-verification (logs in /home/kruzzzzy/.config/kads/zene/state/runs/4984.r2/logs)
+
+Round 1 left the work committed (fe099a0083); round 2 re-ran the proof from scratch, run by me (the Haiku assistant was unavailable).
+
+- `git diff fe099a0083~1 fe099a0083 -- src/core/ControlDeviceState.cpp > logs/fix.patch` EXIT=0; `git apply -R logs/fix.patch` EXIT=0
+- RED build `cmake --build build --target ControlDeviceVendorTest -- -j4 > logs/build-red.log 2>&1` EXIT=0
+- RED run `cd build/tests && ctest -R ControlDeviceVendorTest --output-on-failure > logs/test-red.log 2>&1` **EXIT=8** (5 passed, 4 failed)
+- `git apply logs/fix.patch` EXIT=0 (git status clean again afterwards)
+- GREEN build `cmake --build build --target zene ControlDeviceVendorTest ControlDeviceCatalogueTest ControlChainPresetTest ControlHostedBusLayoutTest -- -j4 > logs/build-green.log 2>&1` EXIT=0
+- GREEN run `ctest -R "ControlDeviceVendorTest|ControlDeviceCatalogueTest|ControlChainPresetTest|ControlHostedBusLayoutTest" --output-on-failure > logs/test-green.log 2>&1` **EXIT=0**, 4/4 passed
+- Gates `python3 .../feature_check.py <worktree> > logs/gates.log 2>&1` EXIT=0, RESULT: PASS (8 rows)
+
+Delegation: none this round, because Haiku was unavailable (account blocked); I ran the builds and tests myself.
