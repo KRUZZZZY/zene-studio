@@ -9,10 +9,11 @@ An integer field in a command form is a `QLineEdit` whose value is read back wit
 number, so `setField("count", 1.5)` returned `true`, wrote `1.5` into the field, and `collect()`
 then refused the very value the form had reported as accepted.
 
-- [CommandFormFields.cpp:559](../../src/gui/CommandFormFields.cpp#L559) `isOfType()` — the old
-  line 561 was `if (type == QStringLiteral("integer") || type == QStringLiteral("number")) { return value.isDouble(); }`,
+- [CommandFormFields.cpp:559](../../src/gui/CommandFormFields.cpp#L559) `isOfType()` — before this
+  change it stood at line 556 and its line 558 was
+  `if (type == QStringLiteral("integer") || type == QStringLiteral("number")) { return value.isDouble(); }`,
   so any JSON number was "of type integer".
-- [CommandFormFields.cpp:571](../../src/gui/CommandFormFields.cpp#L571) `fitsEditor()` states the
+- [CommandFormFields.cpp:570](../../src/gui/CommandFormFields.cpp#L570) `fitsEditor()` states the
   contract the old code broke: *"Whether `value` is what `editor` (spec `spec`) can be read back
   as"*.
 - [CommandFormFields.cpp:309](../../src/gui/CommandFormFields.cpp#L309) `parseScalar()` reads an
@@ -144,7 +145,7 @@ never reached (the test failed first).
 - **The integer *list* item has the same latent shape and is not fixed here.**
   `writeValue()` on a plain integer list (e.g. `note.step_input`'s `keys`) accepts `[1.5]`, writes
   `1.5`, and `collect()` then refuses it — the same write/read contradiction, one type wider
-  ([CommandFormFields.cpp:571](../../src/gui/CommandFormFields.cpp#L571) checks only `array`).
+  ([CommandFormFields.cpp:578](../../src/gui/CommandFormFields.cpp#L578) checks only `array`).
   Two things kept it out of this fix: no production caller reaches it (the only integer-list argument
   in the command surface is `note.step_input.keys`, which has no schema default in
   `tools/mcp-zene-control/zene_control/commands_snapshot.json`, and whose only GUI caller —
