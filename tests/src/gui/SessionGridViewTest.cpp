@@ -260,9 +260,9 @@ private slots:
 		QAction* chain = menuAction(&cell, {QStringLiteral("Follow Action Chain...")});
 		QVERIFY2(chain, "the cell menu should offer the per-cell Follow Action Chain... editor (WF-061)");
 		QCOMPARE(chain->property("controlCommand").toString(), QStringLiteral("session.set_slot"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("gate")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Gate")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("gate"));
-		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("trigger")})->trigger();
+		menuAction(&cell, {QStringLiteral("Launch Mode"), QStringLiteral("Trigger")})->trigger();
 		QCOMPARE(slotState(0, 0).value(QStringLiteral("mode")).toString(), QStringLiteral("trigger"));
 		QVERIFY(menuAction(&cell, {QStringLiteral("Clear Cell")})->isEnabled());
 		QMenu empty;
@@ -286,9 +286,9 @@ private slots:
 
 		QMenu grid;
 		view.populateMenu(&grid, nullptr);
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("bar")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("Bar")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("bar"));
-		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("none")})->trigger();
+		menuAction(&grid, {QStringLiteral("Launch Quantisation"), QStringLiteral("None")})->trigger();
 		QCOMPARE(run(QStringLiteral("session.get_state")).result.value(QStringLiteral("quantisation")).toString(), QStringLiteral("none"));
 		QCOMPARE(view.gridButton()->text(), QStringLiteral("Grid..."));
 	}
