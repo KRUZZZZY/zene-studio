@@ -118,7 +118,7 @@ The reverted run fails on the same assertion the RED run failed on
    this tree. Unrelated to this diff (no plugin or loader code touched); it is excluded from the
    family re-run and left failing for whoever owns that build configuration — see *Other findings*.
 
-`feature_check.py`, final tree:
+`feature_check.py` on the working tree that became this commit (9 changed files):
 
 ```
 feature-check kads-new-p12-8 (base 34b5e30a2, 9 changed files; logs in …/build/feature-check)
@@ -133,6 +133,10 @@ feature-check kads-new-p12-8 (base 34b5e30a2, 9 changed files; logs in …/build
 RESULT: PASS
 EXIT=0
 ```
+
+Re-run on the committed tree, with the report file itself as the tenth changed file
+(`logs/gates-feature-check-committed.log`): `10 changed files`, the same eight PASS rows,
+`RESULT: PASS`, `EXIT=0`.
 
 ## Self-check
 
