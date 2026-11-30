@@ -109,7 +109,7 @@ the command that produced it.
 | 5 | `cmake --build build --target BrowserCatalogTest -j4` (fix applied) | 0 | `build-5.log` |
 | 6 | `ctest -R '^BrowserCatalogTest$'` (GREEN) | 0 | `test-6.log` |
 | — | (helper corrected to be burst-sign agnostic; case 3 then passed) | — | `test-8.log` |
-| 7 | `cmake --build build --target zene BrowserCatalog* BrowserTempoKey* ControlBrowserCommandsTest LibraryBrowserTest PeakJobsTest BrowserPreviewWindowTest BrowserFeaturesWindowTest BrowserProjectMediaTest BrowserTagMenuTest BrowserDragUrlTest BrowserCollectionStoreWriteTest BrowserIndexStoreWriteTest -j4` | 0 | `build-9.log` |
+| 7 | `cmake --build build --target zene BrowserCatalogTest BrowserCatalogQueryTest BrowserTempoKeyTest ControlBrowserCommandsTest LibraryBrowserTest PeakJobsTest BrowserPreviewWindowTest BrowserFeaturesWindowTest BrowserTempoKeyGuiTest BrowserProjectMediaTest BrowserTagMenuTest BrowserDragUrlTest BrowserCollectionStoreWriteTest BrowserIndexStoreWriteTest -j4` | 0 | `build-9.log` |
 | 8 | `ctest -R 'Browser\|PeakJobs' --output-on-failure` (family) | **8** | `test-10.log` |
 
 `test-10.log` is 13 of 14 passed: `BrowserCatalogQueryTest` fails on the tag
