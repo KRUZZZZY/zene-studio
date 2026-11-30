@@ -313,6 +313,7 @@ set(LMMS_TESTS
 	# non-Windows builders, while the runtime call exercises a Windows drive path
 	# on Windows before the empty-session refusal.
 	src/core/ControlRenderOutputPathTest.cpp
+	src/core/RenderChildConfigTest.cpp
 	src/core/ControlRegistryTest.cpp
 	# gui-1105: the 'display' requirement follows the platform, not the agent flag.
 	src/core/ControlRegistryDisplayTest.cpp
