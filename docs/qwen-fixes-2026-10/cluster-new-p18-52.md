@@ -131,25 +131,58 @@ RESULT: PASS   EXIT=0  (unpiped)
 
 ## Self-check
 
-- **Is the test real?** Both new tests fail with the product patch reversed and pass with it
-  (`test-6.log` EXIT=8, `test-7.log` EXIT=0). They assert values the bug produced (1 and 8), not
-  free-form conditions, and they drive the same `apply()` entry the surface's UI-thread timer uses.
+Answers, in the order `submit_check.py` asks them.
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Reverted: `git apply -R .../logs/fix.patch` EXIT=0, rebuild EXIT=0, `ctest -R '^McuSurfaceTest$'`
+   **EXIT=8** (`test-6.log`: `bankButtonsMoveFromTheBankTheStripsShow` actual bank 1, expected 0;
+   `bankPageButtonsMoveFromTheBankTheStripsShow` actual 8, expected 1). Restored:
+   `git apply .../logs/fix.patch` EXIT=0, rebuild EXIT=0, same command **EXIT=0** (`test-7.log`).
+   The same RED was seen before any product edit (`test-3.log` EXIT=8) and GREEN after the fix
+   (`test-4.log` EXIT=0). The assertions are on the values the bug produced, and the tests drive the
+   same `McuSurface::apply()` entry the surface's UI-thread feedback timer uses.
+2. **"Deterministic: no wall-clock timing, sleeps or races (name the seam or injected values)."**
+   The seam is the public `McuSurface::apply(const mcu::Input&)` (`include/McuSurface.h:85`), fed
+   with constructed `mcu::Input{kind, strip, value, pressed}` values
+   (`{mcu::Kind::ChannelLeft, -1, 0, true}`, `{mcu::Kind::BankLeft, -1, 0, true}`, …), plus an
+   injected track list built with `Track::create` and shrunk with `delete made.takeLast()`. There is
+   no `qWait`, `QTest::qWait`, timer, deadline, sleep or clock read in either test, no event-loop
+   spin, and no threading: the surface is created with `McuSurface::connect(QString(), QString())`
+   (no MIDI ports) and the feedback timer never runs because the test functions do not spin an event
+   loop. Every expectation is an exact integer comparison.
+3. **"The fix is at the cause and complete: every caller and sibling checked and consistent."**
+   Cause: the button's next bank was computed from the unclamped `m_bank`. `applyBank()` now resolves
+   `const int first = bank()` (`src/core/McuSurface.cpp:214`) and all four of its cases move from it:
+   Bank Left/Right (`:223`) and Channel Left/Right (`:225-226`) — the whole family, each covered by a
+   test. Callers/writers: `setBank()` (`:127-132`) is the only writer of `m_bank`, `bankedFirst()`
+   (`:139-145`) and `applyBank()` the only readers; `bank()`, `stripTrack()`, `state()` already read
+   through `bankedFirst()`. The other entry into the bank, the `surface.mcu_bank` command
+   (`src/core/ControlCommandsMcu.cpp:120-122`), already goes through the clamping `setBank()` and is
+   re-tested unchanged by `aSurfaceDrivesTheSongsTracks`. No header change, so no extra rebuild
+   targets; `zene` and `McuSurfaceTest` were both rebuilt (`build-4.log`, `build-6.log`).
+4. **"No collateral damage: old projects and saved data load as before; any limit or check you added
+   does not hit other callers that legitimately exceed it."**
+   No limit or check was added or tightened: `setBank()`'s clamp, the `lastPage` computation and every
+   range are untouched, so no other caller can be newly rejected. Nothing is serialised: the bank is
+   device state, not project state (`src/core/ControlReversibilityTableCustomisation.cpp:142`), and no
+   save/load, undo-journal or command-schema code is touched, so old projects load exactly as before.
+   For any `m_bank` inside the current track list `bank() == m_bank`, so the fix changes nothing
+   outside the stale case — the six pre-existing tests in the same binary pass before and after
+   (`test-2.log` vs `test-5.log`), including the 8-track page-boundary test, the undo test and the
+   rec-routing test.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code that shows it."** Not applicable:
+   the verdict is FIXED. For completeness, the residue that made it real is
+   `src/core/McuSurface.cpp:211-224` at base `34b5e30a2` (raw `m_bank` in the three `setBank` calls)
+   while the read path was already clamped at `:139-145`.
+
+Further checks:
+
 - **No skip and no weakened check:** no `QSKIP`, `QEXPECT_FAIL` or disabled case was added; no
   existing assertion was changed. `git diff -- tests/` is additions only (50 lines, 0 deletions).
-- **Deterministic:** the tests contain no `qWait`, sleep, timer or wall-clock read; the track list is
-  built and shrunk synchronously.
-- **Siblings and callers checked:** the only writer of `m_bank` is `setBank()`
-  (`src/core/McuSurface.cpp:127-132`); the only readers are `bankedFirst()` and the four cases of
-  `applyBank()` fixed here. `surface.mcu_bank` (`src/core/ControlCommandsMcu.cpp:120-122`) goes
-  through `setBank()`, so it was and is clamped, and `state()`/`stripTrack()` already used
-  `bankedFirst()`. The two other buttons of the same family (Bank Left/Right) are fixed and tested.
-- **No collateral damage:** no clamp or limit was added or tightened; `setBank()`'s range is
-  untouched. For any `m_bank` inside the current track list, `bank() == m_bank`, so the fix is a
-  no-op outside the stale case (proved by the six pre-existing tests in the same binary passing
-  before and after).
 - **Realtime / undo / commands:** no control command was added or changed; no undo step is created
-  (the bank is device state, `ControlReversibilityTableCustomisation.cpp:142`); the MIDI-thread path
-  (`processInEvent`) is untouched and `applyBank()` runs only on the UI thread.
+  (the bank is device state); the MIDI-thread path (`processInEvent`, `:155-165`) is untouched and
+  `applyBank()` runs only on the UI thread, so nothing new allocates, frees, locks, waits or logs on
+  a realtime thread.
 - **Registration:** `tests/fork-sources.txt:2168` already lists `src/core/McuSurface.cpp`; the gate
   reports `fork-sources PASS` and `no-upstream-regression PASS`. `tests/CMakeLists.txt:1018` already
   registers `McuSurfaceTest.cpp`.
