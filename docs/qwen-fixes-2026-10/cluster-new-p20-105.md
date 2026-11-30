@@ -114,8 +114,9 @@ never broken here.
 
 ### 3. Runtime: the wait is cancelled, and removing that block reproduces the reported hang
 
-A scratch program (kept outside the worktree, in the run's `tmp/`) binds a loopback UDP
-socket, starts `async_wait(wait_read)` through `asio::bind_cancellation_slot`, emits
+A scratch program (source kept at
+`logs/demo-asio-cancel.cpp`; the scratch build tree was deleted afterwards) binds a loopback
+UDP socket, starts `async_wait(wait_read)` through `asio::bind_cancellation_slot`, emits
 `cancellation_type::terminal` before `io_context::run()`, and prints what happened. Nothing
 is ever sent to the socket, so readiness can never mask the result, and there is no sleep
 or timer in the program.
