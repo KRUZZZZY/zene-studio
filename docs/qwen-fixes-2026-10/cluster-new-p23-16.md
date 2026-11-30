@@ -58,6 +58,21 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p23-16.r1/logs`
 | Family ctest | `ctest -R "UndoHonesty|ReversibilityUndo|ControlRegistry" --output-on-failure` (`test-6-green-family-built.log`) | 8 — 7/8 pass; `ReversibilityUndoDeviceTest` fails on `the LADSPA host plugin 'ladspaeffect' is not in this build` (see below) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (`gates-1-feature-check.log`) | **0** — every gate PASS (`complexity`/`file-length`: "no new item in your files") |
 
+The gate table, copied from `gates-1-feature-check.log` (the unpiped exit code is 0):
+
+```
+feature-check kads-new-p23-16 (base 34b5e30a2, 2 changed files; logs in .../kads-new-p23-16/build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
 ### 4b: the test fails without the product change and passes with it
 
 - `git diff -- src/core/ControlCommandsPluginState.cpp > <logs>/fix.patch` — exit 0 (the patch holds only the product hunk).
@@ -108,3 +123,17 @@ The command surface is unchanged: no command added, no schema, description or re
 - `plugin.bypass`, `plugin.load` and `plugin.unload` (`src/core/ControlCommandsPlugin.cpp`) change project content and never call `setModified` either (the file has no `setModified` at all). Same class again, wider than this finding; not touched here.
 - `chain.apply` (`src/core/ControlCommandsChainEdit.cpp:117-153`, through `controlApplyChainPreset` at `src/core/ControlChainPresetSupport.cpp:450-538`) replaces a chain and restores every device state without marking the project modified. Same class, a different command; not touched here.
 - `ReversibilityUndoDeviceTest` fails in this build tree for two cases that need the `ladspaeffect` module (`the LADSPA host plugin 'ladspaeffect' is not in this build`). It fails identically with and without this change (`test-8-revert-family.log` vs `test-10-final-family.log`), so it is an environment gap, not a regression.
+
+Completion check: `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-16` (`submit-1.log`) — **EXIT 0**, every mechanical item PASS, no FAIL:
+
+```
+PRE-SUBMIT CHECK for new-p23-16
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-16.md
+  PASS  tests added or changed - tests/src/core/UndoHonestyStateTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items of that run are answered above (1-5). Item 6 answers the sibling-command question the same check can print; this run printed no such list because the `plugin` group of the changed file has 57 commands (the check caps a sibling list at 30), so the audit is written out by hand instead.
