@@ -136,6 +136,36 @@ private slots:
 		QCOMPARE(PhaseLock::nextPhaseMatch(-1.0, 2.0, 4.0), 2.0);
 	}
 
+	/*! The interval include/LinkPhaseLock.h states is (-period/2, period/2], so an
+	 *  exact half-period distance belongs to the POSITIVE boundary: with a period
+	 *  of 4 both +2 and -2 wrap to +2. floor(x + 0.5) returned -2 for both, and
+	 *  the Ableton report built from it (AbletonLinkBridge.cpp:275, surfaced as
+	 *  the link status's phase_error_beats) then said "2 beats behind" where the
+	 *  session is 2 beats ahead. LinkSyncEngine::signedPhaseDifference
+	 *  (src/core/LinkSync.cpp:104), the zene-link-style report's helper, already
+	 *  returns the positive boundary for the same tie. */
+	void exactHalfPeriodDistancesUseThePositiveBoundary()
+	{
+		QCOMPARE(PhaseLock::signedDistance(2.0, 0.0, 4.0), 2.0);    // +period/2 is inside
+		QCOMPARE(PhaseLock::signedDistance(-2.0, 0.0, 4.0), 2.0);   // -period/2 is not
+		QCOMPARE(PhaseLock::signedDistance(6.0, 0.0, 4.0), 2.0);    // one period up
+		QCOMPARE(PhaseLock::signedDistance(1.0, -1.0, 4.0), 2.0);   // the tie inside the range
+		QCOMPARE(PhaseLock::signedDistance(1.0, 0.0, 2.0), 1.0);    // any period, not just 4
+		QCOMPARE(PhaseLock::signedDistance(-1.0, 0.0, 2.0), 1.0);
+	}
+
+	//! Either side of the tie keeps its own sign, and a period that cannot be a
+	//! period is passed through: the tie convention must not move the distances
+	//! the helpers already returned.
+	void distancesEitherSideOfTheTieAreUnchanged()
+	{
+		QCOMPARE(PhaseLock::signedDistance(1.5, 0.0, 4.0), 1.5);
+		QCOMPARE(PhaseLock::signedDistance(-1.5, 0.0, 4.0), -1.5);
+		QCOMPARE(PhaseLock::signedDistance(2.5, 0.0, 4.0), -1.5);
+		QCOMPARE(PhaseLock::signedDistance(3.0, 1.0, 0.0), 2.0);
+		QCOMPARE(PhaseLock::signedDistance(3.0, 1.0, -4.0), 2.0);
+	}
+
 	//! Started on its own at bar 1 while the session is 1.5 beats into its bar:
 	//! hold until the session reaches its next bar line, then play from there.
 	void aLocalStartCountsInToTheSessionsPhase()
