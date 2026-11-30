@@ -49,7 +49,7 @@ with `invalid_args`; `resolveDeviceChain` never sees it.
    |---|---|---|
    | `plugin.load` | `chain` | `src/core/ControlCommandsPlugin.cpp:288` — `integerProperty(0, 64)` |
    | `plugin.replace` | `chain` | `src/core/ControlCommandsTrackPresets.cpp:171` — `integerProperty(0, 64)` |
-   | `plugin.copy`, `plugin.ab`, `chain.copy` | `chain` | `src/core/ControlCommandsDeviceCopy.cpp:557` — `integerProperty(0, 64)` |
+   | `plugin.copy`, `plugin.ab`, `plugin.move`, `chain.copy` | `chain` | `src/core/ControlCommandsDeviceCopy.cpp:557` — `integerProperty(0, 64)` |
    | `plugin.copy`, `chain.copy` | `to_chain` | `src/core/ControlCommandsDeviceCopy.cpp:562,571` — `integerProperty(0, 64)` |
    | `chain.apply` | `chain` | `src/core/ControlCommandsChainEdit.cpp:174` — `integerProperty(0, 64)` |
    | `chain.save` | `chain` | `src/core/ControlCommandsChain.cpp:300` — `integerProperty(0, 64)` |
@@ -58,8 +58,10 @@ with `invalid_args`; `resolveDeviceChain` never sees it.
 
 5. The registry has 939 commands. Enumerating `chain`/`to_chain` properties in the
    live snapshot, `tools/mcp-zene-control/zene_control/commands_snapshot.json`
-   (`captured_at 2026-11-26T14:41:42Z`), gives 18 rows: the eight schemas above
-   (`minimum 0, maximum 64`), `rack.macro_target_add`/`rack.remove_chain`/
+   (`captured_at 2026-11-26T14:41:42Z`), gives 18 rows: 13 rows across 11
+   commands bound to `minimum 0, maximum 64` (the table above —
+   `chain.copy` and `plugin.copy` contribute two rows each, `chain` and
+   `to_chain`), `rack.macro_target_add`/`rack.remove_chain`/
    `rack.set_selected` (`-2147483648..2147483647`, which already refuses a value
    that does not fit in `int`), and exactly two genuinely unbounded ones:
    `modulator.target_set` and `rack.zone_add` (`{"type": "integer"}`). Neither calls
@@ -143,7 +145,7 @@ The five ASK items of `submit_check.py` (`submit-1.log`), in order:
 - **"The fix is at the cause and complete — every caller and sibling."**
   `resolveDeviceChain` has one direct caller besides `resolveChainTarget`
   (`ControlCommandsPlugin.cpp:163`); `resolveChainTarget`'s nine call sites are
-  enumerated in Evidence item 1, and all of them pass args from the eight bounded
+  enumerated in Evidence item 1, and all of them pass args from the bounded
   schemas in item 4 (or, for `ControlStructuralSupport.cpp:601`, args rebuilt from
   a live chain pointer). The sibling unbounded `chain` properties
   (`modulator.target_set`, `rack.zone_add`) do not reach this function (item 5).
@@ -155,7 +157,7 @@ The five ASK items of `submit_check.py` (`submit-1.log`), in order:
 - **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or
   the intended contract that shows it."** `src/core/ControlRegistry.cpp:255`
   (validate-before-handler), `src/core/ControlSchema.cpp:50-52,84-100` (integer
-  type and `maximum`/`minimum`), the eight schema sites in item 4, and the live
+  type and `maximum`/`minimum`), the schema sites in item 4, and the live
   replies in `probe-4.log`.
 - **Undo/realtime:** nothing was added; no audio-thread function was touched.
 - **Sibling commands:** no `ControlCommands*`/`ControlReversibilityTable*` file is
