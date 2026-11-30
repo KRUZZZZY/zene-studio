@@ -185,11 +185,18 @@ bool writableDepth(int bits, const QString& format)
 	return bits == 16 || bits == 24 || (bits == 32 && format == QLatin1String("wav"));
 }
 
-//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for a missing
-//! source, an output that is its own source, or two sources that would write one output.
+//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for an empty
+//! list (a conversion of nothing is not a conversion that succeeded), a missing source, an output that is its own
+//! source, or two sources that would write one output.
 bool convertTargets(const QJsonArray& files, const QString& dir, const QString& format, QVector<QPair<QString, QString>>* out,
 	ControlResult* error)
 {
+	if (files.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'files' is empty: a batch conversion needs at least one file to convert"));
+		return false;
+	}
 	QSet<QString> outputs;
 	for (const QJsonValue& value : files)
 	{

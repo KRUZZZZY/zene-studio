@@ -218,6 +218,40 @@ private slots:
 		QCOMPARE(file.readAll(), marker);
 	}
 
+	// An empty 'files' list used to walk through the pre-check without meeting a single file and come back
+	// as success with an empty 'jobs' array: a caller was told a batch conversion had been queued when nothing
+	// was queued at all. It is refused as invalid arguments, the queue list and its capacity refusals stay as
+	// they were - an empty list is never a queue-full answer.
+	void anEmptyConversionIsRefused()
+	{
+		const QJsonObject before = run(QStringLiteral("render.queue_list")).result;
+		const ControlResult refused = run(QStringLiteral("render.convert"), {{QStringLiteral("files"), QJsonArray{}},
+			{QStringLiteral("out_dir"), QDir(m_dir.path()).filePath(QStringLiteral("empty"))}});
+		QVERIFY2(!refused.ok, "an empty 'files' list was accepted as a batch conversion");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(!refused.errorMessage.isEmpty());
+		const QJsonObject after = run(QStringLiteral("render.queue_list")).result;
+		QCOMPARE(after.value(QStringLiteral("jobs")).toArray().size(), before.value(QStringLiteral("jobs")).toArray().size());
+		QCOMPARE(after.value(QStringLiteral("capacity_refusals")).toInt(), before.value(QStringLiteral("capacity_refusals")).toInt());
+	}
+
+	// The refusal is for an empty list only: a list with files in it is queued and reported as before.
+	void aConversionOfTwoFilesQueuesBoth()
+	{
+		const QString first = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("pair-a.wav")), 440.0);
+		const QString second = taketest::writeToneWav(QDir(m_dir.path()).filePath(QStringLiteral("pair-b.wav")), 550.0);
+		QVERIFY(!first.isEmpty() && !second.isEmpty());
+		const ControlResult queued = run(QStringLiteral("render.convert"), {{QStringLiteral("files"), QJsonArray{first, second}},
+			{QStringLiteral("out_dir"), QDir(m_dir.path()).filePath(QStringLiteral("pair"))}});
+		QVERIFY2(queued.ok, qPrintable(queued.errorMessage));
+		const QJsonArray jobs = queued.result.value(QStringLiteral("jobs")).toArray();
+		QCOMPARE(static_cast<int>(jobs.size()), 2);
+		for (const QJsonValue& job : jobs)
+		{
+			QTRY_COMPARE_WITH_TIMEOUT(stateOf(job.toObject().value(QStringLiteral("job")).toInt()), QStringLiteral("done"), 20000);
+		}
+	}
+
 	void aQueuedRenderIsCancelledAndListed()
 	{
 		const QString project = QDir(m_dir.path()).filePath(QStringLiteral("other.mmp"));
