@@ -123,7 +123,24 @@ Gate table (`gates-1.log`, unpiped exit 0, "0 changed files"):
 RESULT: PASS
 ```
 
-Base `050/m0-train-56`; this branch's single commit carries this report only.
+Base `050/m0-train-56`; the branch commits carry this report only (no product, test or registration file).
+
+## Completion check
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-30`
+(`logs/submit-1.log`, EXIT=0):
+
+```
+PRE-SUBMIT CHECK for new-p22-30
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p22-30.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+No FAIL remains; every ASK item is answered in the Self-check section below.
 
 ## Self-check
 
