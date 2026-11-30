@@ -56,6 +56,28 @@ ControlResult clockState()
 	return ControlRegistry::instance()->invoke(QStringLiteral("clock.get_state"), QJsonObject{});
 }
 
+//! The "Clock <sending>, <following state>" line for the follower @a slave.
+QString followingText(const QString& sending, const QJsonObject& slave)
+{
+	if (!slave.value(QStringLiteral("enabled")).toBool())
+	{
+		return QMenu::tr("Clock %1, not following").arg(sending);
+	}
+	if (!slave.value(QStringLiteral("locked")).toBool())
+	{
+		return QMenu::tr("Clock %1, following: no lock").arg(sending);
+	}
+	return QMenu::tr("Clock %1, following: locked at %2 BPM").arg(sending)
+		.arg(slave.value(QStringLiteral("tempo_bpm")).toDouble(), 0, 'f', 1);
+}
+
+//! " (source: <port>)" when the follower has a chosen source port; nothing for "Any Input".
+QString sourceSuffix(const QJsonObject& slave)
+{
+	const QString port = slave.value(QStringLiteral("source_port")).toString();
+	return port.isEmpty() ? QString() : QMenu::tr(" (source: %1)").arg(port);
+}
+
 //! The readable ports the running client has right now (midi.device_list), which
 //! is exactly the vocabulary clock.slave_set's source_port is spelled in - so the
 //! submenu cannot offer a source the engine would refuse.
@@ -73,12 +95,16 @@ QStringList readableClockPorts()
 	return ports;
 }
 
+void showState(const ClockItems& items, const QString& refusal = QString());
+QString refusalOf(const ControlResult& result);
+
 //! One entry of the source submenu: the engine port whose name is @a port (empty
 //! is "any input"), checkable, and choosing it changes the source WITHOUT
 //! touching the mode. The mode is READ BACK when the entry is chosen rather than
 //! captured when the entry is built, so a stale submenu cannot stop a follower
 //! the user has since switched on: picking a port is one recorded undo step and
-//! nothing else.
+//! nothing else. The status line is refreshed at once, so it names the new source
+//! (or the refusal) without waiting for the menu to be opened again.
 void addSourceItem(const ClockItems& items, const QString& port, const QString& label,
 	const QString& chosen)
 {
@@ -88,18 +114,19 @@ void addSourceItem(const ClockItems& items, const QString& port, const QString& 
 	// ONE choice: the sources are alternatives, not switches.
 	items.sources->addAction(item);
 	item->setChecked(port == chosen);
-	QObject::connect(item, &QAction::triggered, items.source, [port] {
+	QObject::connect(item, &QAction::triggered, items.source, [items, port] {
 		const ControlResult state = clockState();
 		if (!state.ok) { return; }
 		const bool following =
 			state.result.value(QStringLiteral("slave")).toObject().value(QStringLiteral("enabled")).toBool();
-		ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
+		const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
 			{{QStringLiteral("enabled"), following}, {QStringLiteral("source_port"), port}});
+		showState(items, refusalOf(result));
 	});
 }
 
 //! Sets every item from clock.get_state; @a refusal, when non-empty, replaces the indicator.
-void showState(const ClockItems& items, const QString& refusal = QString())
+void showState(const ClockItems& items, const QString& refusal)
 {
 	const ControlResult state = clockState();
 	const QJsonObject master = state.result.value(QStringLiteral("master")).toObject();
@@ -168,16 +195,7 @@ QString midiClockStatusText(const QJsonObject& state)
 	// to nobody, and saying "sending" there would be a claim the engine cannot back.
 	const QString sending = !enabled ? QMenu::tr("not sending")
 		: routed ? QMenu::tr("sending") : QMenu::tr("sending, no output port");
-	if (!slave.value(QStringLiteral("enabled")).toBool())
-	{
-		return QMenu::tr("Clock %1, not following").arg(sending);
-	}
-	if (!slave.value(QStringLiteral("locked")).toBool())
-	{
-		return QMenu::tr("Clock %1, following: no lock").arg(sending);
-	}
-	return QMenu::tr("Clock %1, following: locked at %2 BPM").arg(sending)
-		.arg(slave.value(QStringLiteral("tempo_bpm")).toDouble(), 0, 'f', 1);
+	return followingText(sending, slave) + sourceSuffix(slave);
 }
 
 QMenu* addMidiClockMenu(QMenu* menu)
