@@ -148,6 +148,25 @@ void applySettings(NeuralAmpEffect& effect, const QString& modelPath)
 	effect.loadSettings(root);
 }
 
+//! Sets LMMS_NAM_MODEL for its lifetime and restores the previous value, so an assertion that ends a
+//! case early cannot leave the default model active for the cases that follow.
+struct EnvModelPath
+{
+	explicit EnvModelPath(const QByteArray& value)
+	{
+		m_previous = qgetenv("LMMS_NAM_MODEL");
+		qputenv("LMMS_NAM_MODEL", value);
+	}
+	~EnvModelPath()
+	{
+		if (m_previous.isNull()) { qunsetenv("LMMS_NAM_MODEL"); }
+		else { qputenv("LMMS_NAM_MODEL", m_previous); }
+	}
+	EnvModelPath(const EnvModelPath&) = delete;
+	EnvModelPath& operator=(const EnvModelPath&) = delete;
+	QByteArray m_previous;
+};
+
 //! True when rendering a constant signal through the effect leaves every frame exactly as it was.
 bool rendersDry(NeuralAmpEffect& effect)
 {
@@ -295,6 +314,50 @@ private slots:
 		QVERIFY(effect.modelPath().isEmpty());
 		QVERIFY2(rendersDry(effect),
 			"a setting without a model must stop processing through the prior model");
+	}
+
+	// new-p12-156: a model named by LMMS_NAM_MODEL is the effect's default, and the controls are the
+	// record of what is loaded - the dialog seeds its path field from them and saveSettings writes that
+	// attribute. The constructor used to start the load without recording the path, so the field came
+	// up blank and a project saved no model.
+	void theEnvironmentModelIsRecordedInTheControlsAndSaved()
+	{
+		EnvModelPath env(path("B").toLocal8Bit());
+		NeuralAmpEffect effect(nullptr, nullptr);
+		const QString requested = QString::fromLocal8Bit(qgetenv("LMMS_NAM_MODEL"));
+
+		// The constructor records the default before any worker result is involved.
+		QCOMPARE(effect.modelPath(), requested);
+		auto* controls = static_cast<NeuralAmpControls*>(effect.controls());
+		QVERIFY(controls != nullptr);
+		QCOMPARE(controls->modelPath(), requested);
+		QDomDocument doc;
+		QDomElement element = doc.createElement("effect");
+		controls->saveSettings(doc, element);
+		QCOMPARE(element.attribute("model"), requested);
+
+		// Recording the path does not replace starting the load: the same request is loaded, and the
+		// record stays the request while the worker finishes.
+		QVERIFY2(waitFor([&] { return loaded(effect, "B"); }), qPrintable(effect.modelStatus()));
+		QCOMPARE(controls->modelPath(), requested);
+	}
+
+	// new-p12-156: the recorded path is the request, not the result. An environment model that fails
+	// to parse is still the path the dialog shows and the one the project keeps, as a typed path is.
+	void anEnvironmentModelThatFailsToLoadIsStillRecorded()
+	{
+		EnvModelPath env(path("no_such_model").toLocal8Bit());
+		NeuralAmpEffect effect(nullptr, nullptr);
+		const QString requested = QString::fromLocal8Bit(qgetenv("LMMS_NAM_MODEL"));
+		QCOMPARE(effect.modelPath(), requested);
+		QDomDocument doc;
+		QDomElement element = doc.createElement("effect");
+		static_cast<NeuralAmpControls*>(effect.controls())->saveSettings(doc, element);
+		QCOMPARE(element.attribute("model"), requested);
+
+		QVERIFY2(waitFor([&] { return effect.modelStatus().startsWith("load failed"); }),
+			qPrintable(effect.modelStatus()));
+		QCOMPARE(effect.modelPath(), requested);
 	}
 
 	// The audio thread allocates nothing, locks nothing and never sees a half-built model while models
