@@ -175,6 +175,110 @@ Registration: no new product file was added — `include/ControlRackSupport.h`,
 all already fork files, so `tests/fork-sources.txt` and
 `tests/upstream-modifications.txt` need no edit (`fork-sources` PASS above).
 
+## Self-check
+
+`submit_check.py … new-p9-54` — EXIT=0, `RESULT: PASS - submit`
+(`logs/submit-1.log`). Each ASK item, with the evidence:
+
+**1. The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+
+- Without the product change: `git apply -R logs/fix.patch` (EXIT=0) →
+  `cmake --build … > logs/build-4-reverted.log` (EXIT=0) →
+  `ctest -R '^RackZonesTest$' -V --output-on-failure > logs/test-4-red-4b.log` — **EXIT=8**,
+  `FAIL! : RackZonesTest::anOversizedChainIndexIsRefusedNotNarrowed() '!above.ok' returned FALSE. (chain 2147483648 was accepted instead of refused)`.
+- With it: `git apply logs/fix.patch` (EXIT=0) → `logs/build-5-reapplied.log` (EXIT=0) →
+  `logs/test-5-green-4b.log` — **EXIT=0**, `PASS : RackZonesTest::anOversizedChainIndexIsRefusedNotNarrowed()`, `Totals: 13 passed, 0 failed, 0 skipped`.
+- Same pair on the untouched order: `logs/test-1-red.log` EXIT=8 (first RED, before any
+  product edit) and `logs/test-3-green-family.log` EXIT=0 (5/5 after it).
+
+**2. The test is deterministic: no wall-clock timing, sleeps or races.**
+
+- No clock, no sleep, no thread is involved. The test drives `rack.zone_add` with literal
+  JSON values (`QJsonValue(2147483648.0)`, `-2147483649.0`, `2147483647.0`, `kDrivenChain`)
+  through `revtest::run()` → `ControlRegistry::invoke`, i.e. the schema-then-handler seam a
+  socket caller takes; the value under test is injected by the test, not produced by a timer.
+- The fixture (`RackTestSupport.h:215-245`, shared with `RackMacrosTest`) calls
+  `Engine::init(true)` and `audioDev()->stopProcessing()`, so nothing renders in the
+  background while the assertions run; `ControlRegistry::setReady(true)` is what makes
+  `invoke` answer.
+- The test reads no time and no id of its own: the channel comes from
+  `underTestChannel()` (the engine's `MixerChannel::id()`), and every count assertion is
+  relative to `zones.zoneCount()` captured at the start.
+
+**3. The fix is at the cause and complete: every caller and sibling of what I changed was checked.**
+
+- The cause was two things in one command: the conversion (`toInt(0)`, which cannot tell an
+  out-of-int number from a missing key) and the schema that declared the property
+  unbounded. Both are fixed (`ControlCommandsRackZones.cpp:126-127`, `:146-152`).
+- `chainArg` now has exactly one definition (`src/core/ControlRackSupport.cpp:101-113`) and
+  one declaration (`include/ControlRackSupport.h:60-68`); its two existing callers
+  (`ControlCommandsRack.cpp:262` and `:334`) and the new one
+  (`ControlCommandsRackZones.cpp:147`) all resolve to it. Its body is the code those two
+  callers were already running, moved — so their results cannot have changed, and `RackTest`
+  (which drives both) passes: `logs/test-3-green-family.log` EXIT=0.
+- `zoneFromArgs` had one caller and it was updated in the same commit; it no longer reads
+  `chain` at all, so no future caller can reintroduce the narrowing through it.
+- Every target that includes the changed header was rebuilt: `zene`, `RackZonesTest`,
+  `RackMacrosTest` (`logs/build-2-green.log` EXIT=0); `RackMacrosTest.cpp` is the only test
+  source outside the library that includes `ControlRackSupport.h`.
+
+**4. No collateral damage.**
+
+- Old projects and saved data: the load path was not touched. `RackZones::loadSettings`
+  reads `chain` with `QString::toInt(&converted)` and drops the zone when that fails
+  (`src/core/RackZones.cpp:54-59`, `:254`), so a saved zone loads exactly as before and a
+  malformed attribute was already discarded, never narrowed.
+- The only value the new schema bound rejects is one that is not an `int` at all; every
+  legal index (including negatives, which the rack check then refuses with the unchanged
+  message) still reaches the handler. `RackZonesTest::theZoneSurfaceAddsResolvesAndUndoes`
+  (chain 9 → `invalid_args` from the handler) passes unchanged in
+  `logs/test-5-green-4b.log` (`13 passed, 0 failed`).
+- No limit was added: the bound is the int range itself, the range the value has to fit to
+  be an index. The rack size is still unbounded (chains are a vector), so no legitimate add
+  is refused by count.
+- Undo stays one honest step: the refusal returns before `addUndoStep`
+  (`ControlCommandsRackZones.cpp:147-151` precedes `:164`), and the test undoes exactly the
+  one valid add it made (`REV_UNDO_OR_FAIL`).
+- Realtime: no render-path file was touched; `chainArg` reads a `QJsonValue` and returns a
+  `bool` — no allocation, no lock, no log, and it runs only on the control thread.
+- No command id, description or group changed, so `ControlCommandsSnapshot` does not move.
+
+**5. ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable — the verdict is FIXED. The
+code that shows it was real before the change is quoted above
+(`ControlCommandsRackZones.cpp:65` and `:119` pre-fix, with `integerProperty()` emitting
+only `{"type": "integer"}`), and the RED runs show the value being accepted and stored on
+chain 0.
+
+**6. Sibling commands in the files I changed.** `ControlCommandsRack.cpp` (local `chainArg`
+removed, no behaviour change), `ControlCommandsRackZones.cpp` (the fix) and
+`ControlRackSupport.cpp/.h` (the shared helper):
+
+- `rack.add_chain` — args are `channel` only (`src/core/ControlCommandsRack.cpp:145-147`);
+  its `chain` field is a RESULT (`:150`). No chain is read; not affected.
+- `rack.get_state` — args `channel` only (`:110-112`), read-only. Not affected.
+- `rack.remove_chain` — already `integerProperty(INT_MIN, INT_MAX)` (`:246-247`) plus
+  `chainArg` (`:262-266`); the fix gives it the same function from one shared definition.
+  Behaviour unchanged, `RackTest` passes.
+- `rack.set_selected` (same shape, not in the ASK list) — `:317-318` and `:334-338`, same
+  shared `chainArg`. Unchanged.
+- `rack.layer_add`, `rack.layer_remove`, `rack.layer_set`, `rack.layers` — address a layer
+  by its `layer-<n>` id, not by a numeric chain; no integer chain is read
+  (`src/core/ControlCommandsRackLayers.cpp`).
+- `rack.layer_zone_add` — the zone's chain comes from `idToIndex(layerText, "layer-")`
+  (`src/core/ControlCommandsRackLayers.cpp:295-296`), a string id, so there is no double to
+  narrow; `rack.layer_zone_remove` takes a `zone-<n>` id. Not affected.
+- `rack.macro_add`, `rack.macro_remove`, `rack.macro_set` — `macro` id plus a value
+  (`src/core/ControlCommandsRackMacros.cpp:112-116`, `:191-194`, `:449-453`); no chain.
+- `rack.macro_set_pair` — `x_macro`/`y_macro` ids plus values
+  (`src/core/ControlCommandsRackMacroPair.cpp:141-169`); no chain.
+- `rack.macro_target_add` — the one other command that takes a numeric `chain`: it already
+  bounds it to the int range (`src/core/ControlCommandsRackMacros.cpp:260-261`) and reads it
+  exactly through `intArg` (`:290-295`), refusing with the same wording. Consistent with
+  this fix; not changed.
+- `rack.macro_target_remove` — a `target` index, already int-bounded (`:362-363`); no chain.
+- `rack.zone_remove`, `rack.zone_resolve` — `zone` id / `key`+`velocity` (schema-bounded);
+  no chain is read. Not affected.
+
 ## Other findings
 
 - Same class, not fixed here (different command family, out of this finding's
@@ -182,7 +286,3 @@ all already fork files, so `tests/fork-sources.txt` and
   takes `layer` as a `layer-<n>` string (`src/core/ControlCommandsRackLayers.cpp:295`)
   and `plugin.load`'s chain is schema-bounded to `0..64`
   (`src/core/ControlCommandsPlugin.cpp:288`).
-
-## Self-check
-
-Filled in after `submit_check.py`; see the run log next to this file.
