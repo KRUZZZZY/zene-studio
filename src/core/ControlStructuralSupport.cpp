@@ -150,14 +150,14 @@ Effect* restoreFailed(ControlErrorKind kind, const QString& message)
 
 /*! The track's XML, or an empty string when it could not be captured.
  *
- * Bounded at StructuralSnapshotLimit: a track whose serialized state is larger
+ * Bounded at \a maxChars (the control surface passes StructuralSnapshotLimit): a track whose serialized state is larger
  * than the bound is REFUSED rather than captured truncated, because the restore
  * would then rebuild a corrupt track.
  */
-QString captureTrack(const Track* track)
+QString captureTrack(const Track* track, int maxChars)
 {
 	QString xml;
-	if (!captureTrackXml(track, &xml, StructuralSnapshotLimit)) { return QString(); }
+	if (!captureTrackXml(track, &xml, maxChars)) { return QString(); }
 	return xml;
 }
 
@@ -255,7 +255,7 @@ bool journalTrackMove(Track* track, int fromIndex, int toIndex)
 		0);
 }
 
-bool journalTrackRemoval(Track* track)
+bool journalTrackRemoval(Track* track, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || track == nullptr) { return false; }
@@ -263,7 +263,7 @@ bool journalTrackRemoval(Track* track)
 	const int index = trackIndexIn(song, track);
 	if (index < 0) { return false; }
 
-	const QString xml = captureTrack(track);
+	const QString xml = captureTrack(track, maxChars);
 	// No capture, no inverse: a step that claimed to restore the track but held
 	// no document would make control.undo take back an OLDER edit instead.
 	if (xml.isEmpty()) { return false; }
@@ -313,13 +313,13 @@ struct GroupCapture
 
 //! Captures every member of \a group, or nothing: a member that cannot be captured
 //! refuses the whole inverse rather than recording a step that restores only part.
-bool captureGroup(Song* song, const std::vector<Track*>& group, std::vector<GroupCapture>* captures)
+bool captureGroup(Song* song, const std::vector<Track*>& group, int maxChars, std::vector<GroupCapture>* captures)
 {
 	for (Track* each : group)
 	{
 		const int index = trackIndexIn(song, each);
 		if (index < 0) { return false; }
-		const QString xml = captureTrack(each);
+		const QString xml = captureTrack(each, maxChars);
 		if (xml.isEmpty()) { return false; }
 		captures->push_back({index, each->id(), xml, sessionCellsOfPatternTrack(each)});
 	}
@@ -350,22 +350,22 @@ void removeGroup(const std::vector<GroupCapture>& captures)
 
 } // namespace
 
-bool journalTrackRemovalWithLanes(Track* owner)
+bool journalTrackRemovalWithLanes(Track* owner, int maxChars)
 {
 	Song* song = Engine::getSong();
 	if (song == nullptr || owner == nullptr) { return false; }
 
 	std::vector<Track*> group{owner};
 	for (Track* lane : owner->automationLaneChildren()) { group.push_back(lane); }
-	if (group.size() == 1) { return journalTrackRemoval(owner); }
+	if (group.size() == 1) { return journalTrackRemoval(owner, maxChars); }
 
 	std::vector<GroupCapture> captures;
-	if (!captureGroup(song, group, &captures)) { return false; }
+	if (!captureGroup(song, group, maxChars, &captures)) { return false; }
 	// Ascending index: the undo recreates in list order, exactly as the loader rebuilds a song.
 	std::sort(captures.begin(), captures.end(),
 		[](const GroupCapture& a, const GroupCapture& b) { return a.index < b.index; });
 
-	int bytes = 0;
+	qint64 bytes = 0;
 	for (const GroupCapture& capture : captures) { bytes += capture.xml.size(); }
 	return addStructuralUndoStep(
 		[song, captures]() { restoreGroup(song, captures); },
