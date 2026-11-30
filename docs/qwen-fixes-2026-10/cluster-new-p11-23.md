@@ -88,7 +88,9 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p11-23.r1/logs`
 | 6 | `git checkout -- tests/src/core/ArrangingCatchUpTest.cpp` then `git status --porcelain` | 0, no output |
 | 7 | `cmake --build build --target ArrangingCatchUpTest -j4 > .../build-3-revert.log 2>&1; echo EXIT=$?` (pristine test file) | 0 |
 | 8 | `cd build/tests && ctest -R ArrangingCatchUpTest --output-on-failure > .../test-4-family-baseline.log 2>&1; echo EXIT=$?` | 8 - the same two environment failures as run 2, so they are not caused by the probe |
-| 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gates-1.log 2>&1; echo EXIT=$?` | 0 (`RESULT: PASS`, 8 PASS rows) |
+| 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gates-1.log 2>&1; echo EXIT=$?` (before the report existed, 0 changed files) | 0 (`RESULT: PASS`, 8 PASS rows) |
+| 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > .../gates-2.log 2>&1; echo EXIT=$?` (final tree: this report is the only changed file) | 0 (`RESULT: PASS`, 8 PASS rows, `complexity`/`file-length` = "no new item in your files") |
+| 11 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p11-23 > .../submit-1.log 2>&1; echo EXIT=$?` | 0 (`RESULT: PASS - submit`; the only entries are the five ASK items answered in this section) |
 
 Run 8's failures, identical with and without the probe, are the box, not the code:
 `newDocumentsCarryTheirTypesTemplate` cannot write `~/.cache/ArrangingCatchUpTest/document-templates/mastering.mpt`
