@@ -28,7 +28,7 @@ the example module: they are first-party GPL-2.0-or-later like the rest of the t
 | export | `memory` | linear memory | **required** whenever `process` is exported | `WasmAbi.h:44`, `WasmSandbox.cpp:393-401` |
 | export | `channels` | `i32` **global** | optional (default 1) | `WasmAbi.h:48`, `WasmSandbox.cpp:254-268`, `:403-414` |
 | export | `latency` | `i32` **global** | optional (default 0) | `WasmAbi.h:51`, `WasmSandbox.cpp:254-268`, `:404-418` |
-| export | `abi` | `i32` global | **declared only — the host never reads it** (§4.3) | `WasmAbi.h:54` |
+| export | `abi` | `i32` global | optional (default 1; any other declared value is refused, §4.3) | `WasmAbi.h:54`, `WasmSandboxInternals.h:289` |
 | import | `env.host_get_param` | `(i32) -> f32` | optional | `WasmAbi.h:57`, `WasmSandbox.cpp:148-154` |
 | import | `env.host_log` | `(i32 i32) -> ()` | optional | `WasmAbi.h:58`, `WasmSandbox.cpp:156-161` |
 | import | `env.host_get_transport_state` | `() -> i32` | optional | `WasmAbi.h:59`, `WasmSandbox.cpp:163-169` |
@@ -132,22 +132,32 @@ dry path by that amount plus **one engine period** (the pipeline is deliberately
 `moduleFrames + framesPerPeriod` (`WasmEffect.cpp:132-150`). A module that delays by N samples must
 declare N, or the effect will be out of alignment with the rest of the graph.
 
-### 4.3 `abi` — declared in the header, **never read by the host**
+### 4.3 `abi` — an **i32 global**, defaulted to 1 and **enforced**
 
-`WasmAbi.h:32-34` states the contract in a comment ("ABI version exported by every module as the `abi`
-global. The host refuses to load modules that export a different value.") and `WasmAbi.h:54` defines the
-name constant `abiVersionExport = "abi"` with `version = 1` (`WasmAbi.h:34`).
+`WasmAbi.h:32-34` states the contract (an absent `abi` global means version 1 and the host refuses a
+module that exports a different value) and `WasmAbi.h:54` defines the export name.
 
-**No host code reads it.** A `grep` for `abiVersionExport` / `abi::version` across `src/`, `include/`,
-`plugins/`, `tests/` and `tools/` finds the declaration in `WasmAbi.h` and nothing else — the symbol is
-not referenced by `WasmSandbox`, `WasmWorker`, `WasmEffect` or the plugin. So:
+The host reads it on every load, right after the exports and before the tuning globals
+(`Impl::checkAbiVersion`, `WasmSandboxInternals.h:285-298`, called from `WasmSandboxModules.cpp:84`),
+using the same `readGlobalI32` (`WasmSandboxInternals.h:229-243`) that reads `channels` and `latency`:
 
-- **an ABI-version mismatch is not detected, refused, or reported**; and
-- a module may export `abi` = 0, 999, or omit it entirely, with identical behaviour.
+| Declared value | Result |
+|---|---|
+| absent | loads; effective version `1` (`abi::version`, `WasmAbi.h:34`) |
+| a non-global or non-i32 export named `abi` | loads; the export is not a declaration, so the default `1` applies — the same rule as `channels` (§4.1) |
+| `1` | loads |
+| anything else (`0`, `2`, `999`, negative) | **refused**: the load returns false with `module declares ABI version N, this host implements 1`, and `hasProcess()` is false, so the module is never called |
 
-This is a documented-but-unimplemented part of the frozen contract. It is stated here rather than
-implied, because a module author who trusts the header comment will believe the host is checking
-something it is not. (Whether `abi` is *intended* to be enforced later is **UNKNOWN** — §12.)
+The refusal is part of the load, so every loader inherits it: `WasmSandbox::loadModuleFile` delegates to
+`loadModuleBytes` (`WasmSandboxModules.cpp:148`), and both the worker
+(`WasmWorker.cpp:311`) and the `wasm.*` host (`WasmSandboxHost.cpp:139`) load through those two
+functions. A refused module does not displace a running one: `WasmSandboxHost::load` instantiates into a
+separate candidate sandbox first (`WasmSandboxHost.cpp:130-145`), and a sandbox that refused a module can
+still load a supported one afterwards (`resetModule` drops the module and, when an instance existed, its
+store).
+
+This closes the gap this section used to record: the constant was declared and nothing read it, so a
+module could export `abi` = 0 or 999 with identical behaviour.
 
 ## 5. The memory model and how buffers are passed
 
@@ -343,8 +353,9 @@ what ships):
 
 Stated rather than guessed. Each is a thing a module author might reasonably expect to be defined:
 
-1. **Whether `abi` is meant to be enforced.** The constant exists and nothing reads it (§4.3). There is
-   no issue, comment or test in this tree stating the intent.
+1. ~~Whether `abi` is meant to be enforced.~~ Settled: the header's comment is the contract and the host
+   enforces it — a module declaring anything but version 1 is refused at load (§4.3), and the conformance
+   suite pins both directions.
 2. ~~Whether `wasmtime_memory_data` returns a valid fresh pointer after a module calls `memory.grow`
    inside `process()`.~~ Settled on the host side (§5, Q050-314): the host does not depend on the answer.
    It re-queries pointer and size after every call and refuses to read through a view that no longer holds

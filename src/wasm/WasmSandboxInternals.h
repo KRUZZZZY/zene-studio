@@ -282,6 +282,21 @@ struct WasmSandbox::Impl
 		if (latency < 0) { latency = 0; }
 	}
 
+	//! Enforce the frozen ABI version before the module can be used: an absent
+	//! `abi` export (or one that is not an i32 global) declares version 1, and
+	//! any other value is refused, so a module written against a different
+	//! process contract is never run under this one.
+	bool checkAbiVersion(std::string* error)
+	{
+		int declared = abi::version;
+		readGlobalI32(abi::abiVersionExport, declared);
+		if (declared == abi::version) { return true; }
+		hasProcess = false;
+		*error = "module declares ABI version " + std::to_string(declared) +
+			", this host implements " + std::to_string(abi::version);
+		return false;
+	}
+
 	//! Fuel consumption is enabled in the engine, so the store carries the
 	//! configured budget before any wasm code runs. callWithFuel() primes it per
 	//! call; instantiation runs the module's start function outside that path and

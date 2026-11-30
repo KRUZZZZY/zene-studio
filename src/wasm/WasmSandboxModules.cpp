@@ -81,6 +81,7 @@ bool WasmSandbox::loadModuleBytes(const std::uint8_t* bytes, std::size_t size,
 	m_impl->hasInstance = true;
 
 	if (!m_impl->readExports(&error)) { return false; }
+	if (!m_impl->checkAbiVersion(&error)) { return false; }
 	m_impl->clampTuning();
 	return true;
 }
