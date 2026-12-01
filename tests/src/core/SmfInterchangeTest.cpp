@@ -531,6 +531,66 @@ private slots:
 		QVERIFY(QFile::exists(file));
 	}
 
+	//! A global tempo the seed never carries is none of the export's business:
+	//! when an active map names its own tempo at tick 0, that event IS the seed,
+	//! so the argument is unused and cannot make the file unwritable. The metre
+	//! half of the same seed already worked that way (needsGlobalTimeSignature).
+	//! Where the seed does carry the argument - a map starting after tick 0, or a
+	//! map the timeline does not obey - the guard still refuses.
+	void anUnusedGlobalTempoIsNotValidated()
+	{
+		TempoMap ownAtZero;
+		ownAtZero.setActive(true);
+		TempoMapEvent atZero;
+		atZero.tick = 0;
+		atZero.hasTempo = true;
+		atZero.tempo = 140;
+		atZero.hasTimeSignature = true;
+		atZero.numerator = 4;
+		atZero.denominator = 4;
+		QVERIFY(ownAtZero.addEvent(atZero));
+
+		// Both arguments are outside what the engine holds, and both are unused:
+		// the map carries its own tempo and metre at tick 0.
+		const QString file = path(m_directory, QStringLiteral("unused-global-tempo.mid"));
+		for (const int tempo : {0, -120, TempoMapMaxTempo + 1})
+		{
+			QString error;
+			QVERIFY2(interchange::writeConductorTrack(file, ownAtZero, tempo,
+				TempoMapTimeSignature{3, 3}, nullptr, &error),
+				qPrintable(QStringLiteral("global tempo %1 was refused although the map "
+					"carries its own at tick 0: %2").arg(tempo).arg(error)));
+		}
+		const interchange::SmfReadReport read = interchange::readConductorTrack(file);
+		QVERIFY2(read.ok, qPrintable(read.error));
+		QCOMPARE(read.events.size(), static_cast<std::size_t>(1));
+		QCOMPARE(read.events.front().tempo, 140);
+		QCOMPARE(read.events.front().numerator, 4);
+		QCOMPARE(read.events.front().denominator, 4);
+
+		// A map that starts after tick 0 has no tempo half to seed from, so the
+		// argument is carried and an out-of-range one is still refused.
+		TempoMap later;
+		later.setActive(true);
+		atZero.tick = 200;
+		QVERIFY(later.addEvent(atZero));
+		const QString needed = path(m_directory, QStringLiteral("needed-global-tempo.mid"));
+		QString error;
+		QVERIFY2(!interchange::writeConductorTrack(needed, later, TempoMapMaxTempo + 1,
+			TempoMapTimeSignature{4, 4}, nullptr, &error),
+			"a global tempo the seed carries is still refused when the engine cannot hold it");
+		QVERIFY(!error.isEmpty());
+		QVERIFY(!QFile::exists(needed));
+
+		// Neither is a map the timeline does not obey: its own tick-0 event is
+		// not exported, so the global tempo is the seed.
+		ownAtZero.setActive(false);
+		QVERIFY2(!interchange::writeConductorTrack(needed, ownAtZero, 0,
+			TempoMapTimeSignature{4, 4}, nullptr, &error),
+			"an inactive map exports the global tempo, so it must still be validated");
+		QVERIFY(!QFile::exists(needed));
+	}
+
 	//! A global metre becomes the tick-0 seed when the map has no signature there.
 	//! Refuse values the engine cannot hold instead of silently changing them in
 	//! the SMF payload; ordinary signatures such as 3/4 remain valid.
