@@ -276,6 +276,42 @@ private slots:
 		run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("off")}});
 	}
 
+	//! A ripple shift whose sum runs past the top of tick_t lands on the last tick the clip's length fits in:
+	//! the sum is taken in 64 bits, so 3 + (top - 1) cannot wrap to a negative tick - which the clamp at 0
+	//! then turned into a jump back to the song's start.
+	void aRippleShiftPastTheTopOfTheTickRangeStopsThere()
+	{
+		const tick_t top = std::numeric_limits<tick_t>::max();
+		Clip* moved = clipAt(m_track, 1, 1);
+		Clip* oneTick = clipAt(m_track, 3, 1);
+		Clip* twoTicks = clipAt(m_track, Bar, 2);
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("track")}}).ok);
+		QCOMPARE(arrangement::rippleShift(m_track, 1, 0, moved), 0);  // no distance, nothing to shift
+		QCOMPARE(arrangement::rippleShift(m_track, 1, top - 1, moved), 2);
+		QCOMPARE(moved->startPosition().getTicks(), 1);              // the kept clip stays where it was
+		QCOMPARE(oneTick->startPosition().getTicks(), top - 1);      // its one tick ends exactly at the top
+		QCOMPARE(oneTick->endPosition().getTicks(), top);
+		QCOMPARE(twoTicks->startPosition().getTicks(), top - 2);     // two ticks long: two ticks lower
+		QCOMPARE(twoTicks->endPosition().getTicks(), top);
+		// With the mode off the shift does not run at all: the clamp is not what is holding the clips still.
+		QVERIFY(run(QStringLiteral("arrangement.modes"), {{QStringLiteral("ripple"), QStringLiteral("off")}}).ok);
+		QCOMPARE(arrangement::rippleShift(m_track, 0, top - 1), 0);
+		QCOMPARE(oneTick->startPosition().getTicks(), top - 1);
+	}
+
+	//! The track-wide shift a delete's ripple closes the gap with (shiftClipsFrom) takes the same sum, so it
+	//! stops inside the range too; a shift that stays inside it is unchanged.
+	void aTrackWideShiftPastTheTopOfTheTickRangeStopsThere()
+	{
+		const tick_t top = std::numeric_limits<tick_t>::max();
+		Clip* nearTop = clipAt(m_track, 3, 2);
+		QCOMPARE(arrangement::shiftClipsFrom(m_track, 0, top - 1), 1);
+		QCOMPARE(nearTop->startPosition().getTicks(), top - 2);
+		QCOMPARE(nearTop->endPosition().getTicks(), top);
+		QCOMPARE(arrangement::shiftClipsFrom(m_track, 0, -2), 1);   // in range: exactly start + delta
+		QCOMPARE(nearTop->startPosition().getTicks(), top - 4);
+	}
+
 	void aCommandMoveTrimsUnderTheOverlapModeAndUndoesAsOne()
 	{
 		clipAt(m_track, 0, 2 * Bar);
