@@ -70,6 +70,7 @@ built and run instead.
 | `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (0 changed files at that point) | 0 |
 | `feature-check-2.log` | the same gate command after this report was committed (`1 changed files`) -> eight rows PASS, `RESULT: PASS` | 0 |
 | `submit-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181` -> five rows PASS, five ASK items (answered below), `RESULT: PASS - submit` | 0 |
+| `submit-check-2.log` | the same completion check after this report was committed -> five rows PASS, five ASK items, `RESULT: PASS - submit` | 0 |
 
 ## Self-check
 
