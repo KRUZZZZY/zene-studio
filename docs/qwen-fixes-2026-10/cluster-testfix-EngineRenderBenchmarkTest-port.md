@@ -1,129 +1,108 @@
-ALREADY-FIXED
+FIXED
 
-# cluster testfix-EngineRenderBenchmarkTest-port — the benchmark's automated pass trusted Stop to rewind; the seek that repairs it is already on this branch
+# cluster testfix-EngineRenderBenchmarkTest-port — the automated-fader measurement now pins the transport behaviour and rewinds explicitly (port of `5e0057a06b`)
 
-The finding (`Port: train: test EngineRenderBenchmarkTest fails on the train branch`) describes a real
-failure, and it is fixed in this tree: commit `89c6287971` adds the explicit seek to tick zero before the
-automated measurement, and it is an ancestor of this branch's HEAD `697aa92bb9` (050/m0-train-58). The
-test builds and passes here (`test-5-restored-green.log`, EXIT 0, 3 passed). No product or test file is
-changed by this report, because the branch already contains both the repaired test and the transport
-default under which the test passes whatever the test does.
+The finding (`Port: train: test EngineRenderBenchmarkTest fails on the train branch`) is real. The
+automated measurement read the master fader wherever `Song::stop()` left the play head: since gui-1129
+a stopped transport keeps its position, so the pass resumed part way up the 0.2 → 1.0 automation ramp and
+`QVERIFY2(automatedPeak < 0.5f * plainPeak, ...)` failed. This branch still defaults to `BackToStart`
+(`include/Timeline.h:157`), so the old test passed here by luck of a default it did not state. The port
+of commit `5e0057a06b` (this branch: ported test hunk, product untouched) pins
+`Timeline::StopBehaviour::KeepPosition` — the behaviour train-57 made the default — and rewinds with
+`timeline.setTicks(0)`, so the assertion is decided by the test's own setup and can fail here.
 
-## The failure is real, and this is its mechanism
+## The code, and the ported change
 
-- The assertion that failed: `tests/src/core/EngineRenderBenchmarkTest.cpp:163-164`
-  `QVERIFY2(automatedPeak < 0.5f * plainPeak, ... "the automated fader did not act ...")`.
-- `tests/src/core/EngineRenderBenchmarkTest.cpp:157` stops the transport between the plain and the
-  automated measurement, and `:160` plays again. Before the repair the pass simply resumed where `stop()`
-  left the head.
-- On the train, `stop()` leaves the head where the pass halted: `include/Timeline.h:53` of
-  `product/ci/m0-train-57-c3ad2945a7c6` is
-  `static constexpr StopBehaviour DefaultStopBehaviour = StopBehaviour::KeepPosition;` (gui-1129), and
-  `src/core/Song.cpp:1303-1304` is `case Timeline::StopBehaviour::KeepPosition: break;`.
-- The automated pass therefore started near the loop end, where the Linear ramp has reached 1.0
-  (`:155` `curve->putValue(loopEnd, 1.0f, false)`), so `automatedPeak` was not half of `plainPeak`.
-- The repair (`tests/src/core/EngineRenderBenchmarkTest.cpp:158-159`) names the position: stop, then
-  `song->setPlayPos(0, Song::PlayMode::Song)`, then play — the ramp is measured from its 0.2 start.
+- `tests/src/core/EngineRenderBenchmarkTest.cpp:165-169` (after the port):
 
-## Proof that the repair is on this branch (the ALREADY-FIXED evidence)
+  ```cpp
+  Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+  timeline.setStopBehaviour(Timeline::StopBehaviour::KeepPosition);
+  song->stop();
+  timeline.setTicks(0);
+  song->playSong();
+  ```
 
-| Evidence | Command / log | Result |
-| --- | --- | --- |
-| the repair commit is in this branch's history | `git merge-base --is-ancestor 89c6287971 HEAD` | EXIT 0 (ancestor); the silence repair `d807ed7493` likewise EXIT 0 |
-| the repair hunk is present | `sed -n '157,160p' tests/src/core/EngineRenderBenchmarkTest.cpp` | `song->stop();` / `// Stop can keep the previous position...` / `song->setPlayPos(0, Song::PlayMode::Song);` / `song->playSong();` |
-| this branch's blob is the repaired one | `git rev-parse HEAD:tests/src/core/EngineRenderBenchmarkTest.cpp` | `fed9ef67e115cc7e72ef79041a6c31106e2ab890` — the post-repair blob of `89c6287971` (`index 513128b75e..fed9ef67e1`) |
-| the train tips carry the same repaired blob | `git rev-parse <branch>:tests/src/core/EngineRenderBenchmarkTest.cpp` | `product/ci/m0-train-57-c3ad2945a7c6` and `product/ci/m0-train-57-082602bfeb95` = `fed9ef67e1`; `product/ci/m0-train-56-34b5e30a245f` and `product/ci/m0-train-55-3f0657056de9` = `513128b75e`, the pre-repair blob |
-| the test passes on this tree | `ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` in `build/tests` | EXIT 0, `1/1 Passed` (`test-5-restored-green.log`); the binary run prints `ENGINE_BENCH 16 sample tracks, 256-frame periods: plain 36.8 us/period (x157.7 realtime), automated 39.0 us/period (x148.9 realtime)` and `Totals: 3 passed, 0 failed` (`test-2-direct.log`) |
+  with `#include "Timeline.h"` at `:63`. Ported from `5e0057a06b` ("Make EngineRenderBenchmarkTest rewind
+  the transport explicitly instead of relying on Stop, which keeps its position by default since
+  gui-1129, preserving the audible-automation assertion"), whose test hunk is the same eleven lines on the
+  pre-repair blob.
+- `Song::setPlayPos(tick_t, PlayMode)` is exactly `getTimeline(playMode).setTicks(ticks)`
+  (`include/Song.h:372-375`), so `timeline.setTicks(0)` replaces the earlier
+  `song->setPlayPos(0, Song::PlayMode::Song)` (commit `89c6287971`) with identical effect, and names the
+  timeline the pin is set on.
+- The cause on the train: `Song::stop()` switches on `timeline.stopBehaviour()`; `BackToStart` rewinds
+  (`src/core/Song.cpp:1293-1301`), `KeepPosition` is a `break` that leaves the head where the pass halted
+  (`src/core/Song.cpp:1303-1304`). Train-57's default is `KeepPosition` (`include/Timeline.h:53` of
+  `product/ci/m0-train-57-c3ad2945a7c6`, gui-1129); this branch's is `BackToStart`
+  (`include/Timeline.h:157` here). Pinning it makes the case fail the same way on either base.
 
-`src/core/Song.cpp:1293-1301` is the current branch's default, `BackToStart`: `stop()` sets the ticks back
-to `playStartPosition()` (saved by `Song::playSong()` at `src/core/Song.cpp:431-434`, called at `:1112`)
-and clears it. So on this base `stop()` rewinds by itself and the repair is redundant here — which is why
-no test can go RED at this base, and why the verdict is ALREADY-FIXED rather than a new fix (see "Why no
-product or test change is committed").
+No product file is changed: gui-1129, `Song::stop()`, `Timeline::setStopBehaviour` and the persisted
+`stopbehaviour` attribute (`src/core/Timeline.cpp:116`) stay exactly as they are.
 
-## Controlled experiment: the reported failure reproduced, and the seek shown to remove it
+## RED / GREEN, with the step-4b patch cycle (logs in `.../testfix-EngineRenderBenchmarkTest-port.r3/logs/`)
 
-All edits were to the test file only and are reverted; the tree is at HEAD (`git status --porcelain` empty).
-The injected default stands in for gui-1129, which is not in this tree (`include/Timeline.h:157` here is
-`BackToStart`, not the train's `KeepPosition`). Three edits per state: `#include "Timeline.h"`, one line in
-`initTestCase` (`Engine::getSong()->getTimeline(Song::PlayMode::Song).setStopBehaviour(Timeline::StopBehaviour::KeepPosition);`),
-and the presence or absence of the seek at `:159`.
+`fix.patch` is the one-line rewind — the hunk whose presence is the fix. It was produced against the
+pinned variant staged in the index (`git diff -- tests/src/core/EngineRenderBenchmarkTest.cpp`, exit 0):
 
-| State | Build log / EXIT | Run log / EXIT | Result |
-| --- | --- | --- | --- |
-| HEAD as committed (no edits) | `build-1.log` EXIT 0; `build-4-restored.log` built the three targets, then `No rule to make target 'StemQualityBench'` EXIT 2 | `test-5-restored-green.log` EXIT 0 | `1/1 Passed` |
-| KeepPosition injected, seek removed | `build-2-experiment-red.log` EXIT 0 | `test-3-experiment-red.log` `RUN_EXIT=1` | FAIL, `'automatedPeak < 0.5f * plainPeak' returned FALSE. (the automated fader did not act (peak 0.911604 against 1.48345))`, `Loc: [...EngineRenderBenchmarkTest.cpp(166)]` — the same numbers `89c6287971` records as its "before" run |
-| KeepPosition injected, seek restored | `build-3-experiment-green.log` EXIT 0 | `test-4-experiment-green.log` `RUN_EXIT=0` | `Totals: 3 passed, 0 failed`; `ENGINE_BENCH ... plain 37.3 us/period (x155.5 realtime), automated 39.5 us/period (x146.9 realtime)` |
-| experiment reverted, rebuilt from HEAD's source | see `build-4-restored.log` | `test-5-restored-green.log` EXIT 0 | green again |
-
-(`test-3-experiment-red.log` line 6 reads `RUN_EXIT=1`; the "EXPORTED" above is a typo for "recorded".)
-
-(`test-3-experiment-red.log` line 6 reads `RUN_EXIT=1`.)
-
-The reproduction matching `89c6287971`'s recorded failure to six significant figures (0.911604 against
-1.48345) is what identifies the finding as that exact defect rather than a different one.
-
-## Test matrix (procedure step 3)
-
-| Path | Case / seam | State on this base |
-| --- | --- | --- |
-| normal path (16 sample tracks audible, plain measurement) | `renderCostPlainAndAutomated` first half; the not-silent guard `tests/src/core/EngineRenderBenchmarkTest.cpp:147` `QVERIFY2(plainPeak > 0.05f, ...)` | PASS (`test-5-restored-green.log`) |
-| failure path (the report) | automated pass starts past the ramp when `stop()` keeps the head; assertion `:163-164` | reproduced in the experiment: FAIL (`test-3-experiment-red.log`, EXIT 1) |
-| exhaustion / hang | the measurement is bounded (`kPeriods` 2000, 4 periods per peak sample) and a period over 50 ms fails at `:172` ("a hang, not a slowdown"), so a stalled engine cannot pass | unchanged, PASS (36.8 us/period measured) |
-| reconfiguration (the two stop behaviours) | the seek at `:159` makes the pass position independent of `stop()`: `BackToStart` (this branch) and `KeepPosition` (train-57) both pass with it | PASS both ways (`test-5-restored-green.log`, `test-4-experiment-green.log`) |
-| audio-thread constraints | test-only area; the case drives `renderNextPeriod()` from the test thread with the device's processing thread stopped at `:110`; no product code changed, so no allocation, lock, wait or log is added to the audio path | unchanged |
-| supported platforms | no code changed; the experiment used `Timeline::setStopBehaviour`, public in Qt 5 and Qt 6 builds, and C++20 only | builds EXIT 0 |
-
-## Commands and EXIT codes (logs in `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-EngineRenderBenchmarkTest-port.r2/logs/`)
+```
+@@ -165,6 +165,7 @@ private slots:
+  		Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
+  		timeline.setStopBehaviour(Timeline::StopBehaviour::KeepPosition);
+  		song->stop();
+ +		timeline.setTicks(0);
+  		song->playSong();
+```
 
 | Step | Command | EXIT | Log |
 | --- | --- | --- | --- |
-| build (baseline) | `cmake --build build --target zene EngineRenderBenchmarkTest -j4` | 0 | `build-1.log` |
-| run (baseline, ctest) | `cd build/tests && ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` | 0 | `test-1.log` |
-| run (baseline, binary) | `cd build/tests && ./EngineRenderBenchmarkTest` | 0 | `test-2-direct.log` |
-| build (experiment RED) | `cmake --build build --target EngineRenderBenchmarkTest -j4` | 0 | `build-2-experiment-red.log` |
-| run (experiment RED) | `cd build/tests && ./EngineRenderBenchmarkTest` | 1 | `test-3-experiment-red.log` |
-| build (experiment GREEN) | `cmake --build build --target EngineRenderBenchmarkTest -j4` | 0 | `build-3-experiment-green.log` |
-| run (experiment GREEN) | `cd build/tests && ./EngineRenderBenchmarkTest` | 0 | `test-4-experiment-green.log` |
-| build (experiment reverted) | `cmake --build build --target EngineRenderBenchmarkTest DummyPacingTest PianoRollBenchmarkTest StemQualityBench -j4` | 2 (`No rule to make target 'StemQualityBench'), ctest name with no such target; the three real targets built | `build-4-restored.log` |
-| run (reverted, ctest) | `cd build/tests && ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` | 0 | `test-5-restored-green.log` |
-| ctest with the binary absent | `mv EngineRenderBenchmarkTest EngineRenderBenchmarkTest.hidden; ctest -R '^EngineRenderBenchmarkTest$'; mv ... back` | 8 (`316 - EngineRenderBenchmarkTest (Not Run)`) | `test-6-not-run.log`; restored binary in `test-6-binary-restored.log` |
-| family | `cd build/tests && ctest -R '^(EngineRenderBenchmarkTest\|DummyPacingTest\|PianoRollBenchmarkTest)$' --output-on-failure` | 0 (3/3) | `test-7-family.log` |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (report present, untracked) | 0 | `gates-2.log` |
+| build (ported) | `cmake --build build --target zene EngineRenderBenchmarkTest -j4` | 0 | `build-1-ported.log` |
+| run (ported) | `cd build/tests && ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` | 0 | `test-1-ported-green.log` (`1/1 ... Passed 0.81 sec`, `100% tests passed out of 1`) |
+| 4b patch | `git diff -- tests/src/core/EngineRenderBenchmarkTest.cpp > logs/fix.patch` | 0 | `fix.patch` (the hunk above) |
+| 4b reverse | `git apply -R logs/fix.patch` | 0 | `step4b-apply.log` (`REVERSE_APPLY_EXIT=0`) |
+| build (RED) | `cmake --build build --target EngineRenderBenchmarkTest -j4` | 0 | `build-2-4b-red.log` |
+| run (RED) | `cd build/tests && ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` | **8** | `test-2-4b-red.log` |
+| 4b forward | `git apply logs/fix.patch` | 0 | `step4b-apply.log` (`APPLY_EXIT=0`) |
+| build (GREEN) | `cmake --build build --target EngineRenderBenchmarkTest -j4` | 0 | `build-3-4b-green.log` |
+| run (GREEN) | `cd build/tests && ctest -R '^EngineRenderBenchmarkTest$' --output-on-failure` | 0 | `test-3-4b-green.log` (`Passed 0.83 sec`, `100% tests passed out of 1`) |
+| family build | `cmake --build build --target DummyPacingTest PianoRollBenchmarkTest -j4` | 0 | `build-4-family.log` |
+| family run | `cd build/tests && ctest -R '^(EngineRenderBenchmarkTest\|DummyPacingTest\|PianoRollBenchmarkTest)$' --output-on-failure` | 0 (3/3) | `test-4-family.log` |
+| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `gates-1.log` |
 
-## Why no product or test change is committed
+The RED run's failure is the reported one, from `test-2-4b-red.log`:
 
-- The repair is a test-only hunk and it is already applied; `89c6287971` is in this branch's history and
-  this branch's blob equals the train tips' repaired blob (table above). Re-adding it would be a no-op.
-- A regression test for it cannot be honest at this base: `stop()` rewinds here (`src/core/Song.cpp:1293-1301`),
-  so a test written around the seek passes with the seek reverted — a test that passes without the fix is
-  the wrong test. The only way to get a RED here is to change the product's default stop behaviour, which
-  is a behaviour change outside this bug (and a second implementation of gui-1129, which the train owns).
-- Nothing in the product is changed, so the audio path, undo, the command layer and the
-  `ControlCommandsSnapshot` canary cannot move, and no project or saved data changes behaviour.
+```
+1/1 Test #316: EngineRenderBenchmarkTest ........***Failed    0.65 sec
+FAIL!  : EngineRenderBenchmarkTest::renderCostPlainAndAutomated() 'automatedPeak < 0.5f * plainPeak'
+         returned FALSE. (the automated fader did not act (peak 0.911604 against 1.48345))
+   Loc: [../../tests/src/core/EngineRenderBenchmarkTest.cpp(171)]
+0% tests passed, 1 tests failed out of 1
+```
 
-### Procedure step 4b on this closure
+Line 171 is the first line of the `QVERIFY2` in the rewind-less variant (with the rewind it is `:172`);
+the peaks are the same numbers the source commit records, so this is the same defect, not a new one.
+After the forward apply the file's sha256 is `4a3bcda5bcc083deac18bc6c4df99ea2f47990b991af0464b3b12b4962d2d5d7`,
+identical to `logs/ported-EngineRenderBenchmarkTest.cpp` taken from the ported state.
 
-Step 4b reverts the product files a fix touched; this closure changes none, so its patch is empty and
-there is nothing to reverse. Run anyway, for the record (`step4b.log`):
+## Test matrix (procedure step 3)
 
-| Command | EXIT |
-| --- | --- |
-| `git diff -- tests/src/core/EngineRenderBenchmarkTest.cpp include/Timeline.h src/core/Song.cpp > .../logs/fix.patch` | 0, `fix.patch` is 0 bytes (`wc -c`) |
-| `git apply -R .../logs/fix.patch` | 128, `error: No valid patches in input (allow with "--allow-empty")` |
-| `git apply .../logs/fix.patch` | 128, the same message; `git status --porcelain` empty afterwards |
-
-The RED/GREEN equivalent for the one hunk that matters is the controlled experiment above (same seek,
-injected transport default): RED `RUN_EXIT=1`, GREEN `RUN_EXIT=0`.
+| Path | Case / seam | State on this tree |
+| --- | --- | --- |
+| normal path (16 sample tracks audible, plain measurement) | `renderCostPlainAndAutomated`, not-silent guard `tests/src/core/EngineRenderBenchmarkTest.cpp:147` | PASS (`test-3-4b-green.log`) |
+| failure path (the report) | the automated pass must start at the ramp's 0.2 end; assertion `:172-173` | FAIL without the rewind, EXIT 8 (`test-2-4b-red.log`); PASS with it (`test-3-4b-green.log`) |
+| exhaustion / hang | 2000 `renderNextPeriod()` periods per measurement, 4 periods per peak sample, and the 50 ms-per-period bound (`:181`) | PASS, no unbounded wait |
+| reconfiguration (both stop behaviours) | the pin forces `KeepPosition` (train-57's default) so `stop()` never decides the measurement; `BackToStart` (this branch's default) is replaced by the pin | PASS with the rewind under `KeepPosition`; the case no longer depends on the branch default |
+| audio-thread constraints | test-only change; the case drives `renderNextPeriod()` from the test thread after `initTestCase` stops the device's processing thread (`:110`); no allocation, lock, wait or log is added to the audio path | unchanged |
+| supported platforms | C++20, Qt 5 and Qt 6: `Timeline::setStopBehaviour`/`setTicks` and `Song::getTimeline(PlayMode)` are plain public API; no Qt-6-only call | builds EXIT 0 on this box (GCC 16.2.1, Qt 6.12.0) |
 
 ## Registration and gates
 
-No product, header, test or list file changed; only this report is added. `tests/fork-sources.txt` and
-`tests/upstream-modifications.txt` therefore need no new entry (this report is a doc, not a source file).
-`feature_check.py` with the report present prints (`gates-2.log`):
+`tests/src/core/EngineRenderBenchmarkTest.cpp` already exists and is listed in `tests/all-sources.txt`
+(line 3052); no list file changes, and no new file is added. `feature_check.py` with the change staged
+(`gates-1.log`, unpiped `GATE_EXIT=0`):
 
 ```
-feature-check kads-testfix-EngineRenderBenchmarkTest-port (base 697aa92bb, 1 changed files; ...)
+feature-check kads-testfix-EngineRenderBenchmarkTest-port (base 697aa92bb, 2 changed files; ...)
   PASS  fork-sources            exit 0
   PASS  all-sources-reproduce   exit 0
   PASS  no-upstream-regression  exit 0
@@ -135,55 +114,50 @@ feature-check kads-testfix-EngineRenderBenchmarkTest-port (base 697aa92bb, 1 cha
 RESULT: PASS
 ```
 
-with the unpiped `GATE_EXIT=0` in the same log. The earlier run of the same command with no changes at all
-(`gates-1.log`) printed the same table with `0 changed files`, `RESULT: PASS`, `GATE_EXIT=0`.
-
 ## Self-check
 
-1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** There
-   is no product change, so this item is answered by the controlled experiment: the fix hunk is the seek at
-   `tests/src/core/EngineRenderBenchmarkTest.cpp:159`. With the train's transport default injected and that
-   hunk removed the case FAILS, `RUN_EXIT=1` (`test-3-experiment-red.log`, the exact message and peaks the
-   repair commit recorded: 0.911604 against 1.48345); with the hunk restored under the same injected default
-   it PASSES, `RUN_EXIT=0` (`test-4-experiment-green.log`). At this branch's own default the seek is
-   redundant (`BackToStart`, `src/core/Song.cpp:1293-1301`), so a RED is impossible without changing product
-   behaviour, which is why nothing is committed as a fix.
-2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The case judges audio peaks from a
-   fixed number of `renderNextPeriod()` calls (`periodPeak()` renders 4 periods, the first two discarded
-   because the engine double-buffers its output) with the device's processing thread stopped in
-   `initTestCase` (`:110`), so there is no other renderer and no sleep. The injected state of the experiment
-   is the transport's stop behaviour, set through `Timeline::setStopBehaviour` — no clock, no thread. The
-   only clock in the case is `microsecondsPerPeriod()`, and the gates that could fail on it are opt-in
-   (`BenchmarkBaseline.h`: `ZENE_BENCH_BASELINE` / `ZENE_BENCH_WRITE`, unset in ctest) plus the 50 ms hang
-   bound at `:172`. Ten-run repeatability was not re-measured here; the case passed on every run this
-   session and the numbers are of the same order each time (36.8 / 39.0 / 37.3 / 39.5 us per period).
-3. **"The fix is at the cause and complete: every caller and sibling checked."** The cause is the test's
-   assumption that `stop()` rewinds; the repair names the position instead, so no caller is left trusting
-   the transport. Inside the file the only other `stop()` is the final one at `:167`, with no measurement
-   after it; `periodPeak()` and `microsecondsPerPeriod()` are local to this translation unit. Siblings of
-   the behaviour: `Song::stop()`'s three cases (`src/core/Song.cpp:1283-1305`), `Timeline::setStopBehaviour`
-   (`src/core/Timeline.cpp:73-79`) and the `<timeline stopbehaviour>` persistence (`src/core/Timeline.cpp:116`)
-   are untouched, so every project's stored behaviour keeps working.
-4. **"No collateral damage: old projects and saved data load as before."** No file in `src/`, `include/` or
-   `plugins/` is touched (this report is the only change), so project loading, the `stopbehaviour` attribute,
-   the command layer and undo are exactly as they were. No limit or check is added.
-5. **"ALREADY-FIXED: the code (file:line) or the intended contract that shows it."** The repair hunk is at
-   `tests/src/core/EngineRenderBenchmarkTest.cpp:158-159` and came in `89c6287971`, an ancestor of HEAD
-   (`git merge-base --is-ancestor`, EXIT 0), carrying the same blob `fed9ef67e1` as the train tips; the
-   failure it removes is `Song::stop()`'s `KeepPosition` case (`src/core/Song.cpp:1303-1304`, default
-   `include/Timeline.h:53` of `product/ci/m0-train-57-c3ad2945a7c6`). The test passes on this tree:
-   `ctest -R '^EngineRenderBenchmarkTest$'` EXIT 0.
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** The
+   fix is test-side, so the revert is `git apply -R logs/fix.patch`, which removes the one-line rewind
+   from the pinned variant: `ctest -R '^EngineRenderBenchmarkTest$'` then exits **8** with
+   `'automatedPeak < 0.5f * plainPeak' returned FALSE ... (peak 0.911604 against 1.48345)` at
+   `EngineRenderBenchmarkTest.cpp(171)` (`test-2-4b-red.log`); after `git apply logs/fix.patch` it exits
+   **0** (`test-3-4b-green.log`). Builds in both states exit 0 (`build-2-4b-red.log`,
+   `build-3-4b-green.log`), and `step4b-apply.log` holds `REVERSE_APPLY_EXIT=0` and `APPLY_EXIT=0`. The
+   ported state before the cycle also passed: `test-1-ported-green.log`, EXIT 0.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The case is a fixed number of
+   `renderNextPeriod()` calls (`periodPeak()` renders 4 periods and discards the first two because the
+   engine double-buffers; `microsecondsPerPeriod()` renders 50 warm-up periods and then 2000) driven from
+   the test thread with the device's processing thread stopped at `:110`, so no other renderer and no
+   sleep. The state that decides the outcome is injected by the test itself, not by a clock or a thread:
+   `timeline.setStopBehaviour(KeepPosition)` and `timeline.setTicks(0)`. The only clock is the reported
+   cost; the gates on it are opt-in (`BenchmarkBaseline.h`: `ZENE_BENCH_BASELINE` / `ZENE_BENCH_WRITE`,
+   unset under ctest) plus the 50 ms hang bound. Two runs of the binary this session gave the same
+   verdicts (PASS before and after the cycle, FAIL with the rewind removed).
+3. **"The fix is at the cause and complete: every caller and sibling checked."** The cause is that the
+   measurement inherited its start position from a transport default; the test now states the behaviour
+   (the pin) and the position (the rewind). The replacement is exact: `Song::setPlayPos(tick_t, PlayMode)`
+   is `getTimeline(playMode).setTicks(ticks)` (`include/Song.h:372-375`), so the earlier seek and
+   `timeline.setTicks(0)` do the same thing on the same timeline object. Inside the file the only other
+   `stop()` is the final one at `:176`, after the last measurement, and `periodPeak()` /
+   `microsecondsPerPeriod()` are local helpers. Siblings of the behaviour are untouched: `Song::stop()`'s
+   three cases (`src/core/Song.cpp:1283-1305`), `Timeline::setStopBehaviour` (`src/core/Timeline.cpp:73-79`)
+   and the saved `stopbehaviour` attribute (`src/core/Timeline.cpp:116`).
+4. **"No collateral damage: old projects and saved data load as before."** No file under `src/`,
+   `include/` or `plugins/` is touched, so project loading, the `stopbehaviour` attribute, the command
+   layer, undo and the audio path are byte-for-byte as they were; no limit or check is added. The test
+   file itself only gains the pin and the explicit rewind.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE ..."** Not claimed — the verdict is `FIXED`. The
+   previous round's verdict was ALREADY-FIXED because that repair (the bare seek) could not fail at this
+   base; the port removes that weakness by pinning `KeepPosition`, which is what this RED shows.
 
-## Other findings (not fixed here)
+## Other findings
 
-1. **`ctest` reports an unbuilt test as a failure.** With `build/tests/EngineRenderBenchmarkTest` absent,
-   `ctest -R '^EngineRenderBenchmarkTest$'` exits **8** with `316 - EngineRenderBenchmarkTest (Not Run)`
-   (`test-6-not-run.log`) — this lane's tree had only `zene` built before this session, so a sweep that runs
-   `ctest` there sees every test "fail" without running one. That is a second way the finding's sentence can
-   be true on a tree whose test is fine.
-2. **The train-56 and train-55 lines still carry the pre-repair test blob** (`513128b75e`), so a lane cut from
-   those bases will see this failure again; on the train-57 and train-58 lines it is repaired (`fed9ef67e1`).
-   Nothing to do here, recorded so the next patrol does not re-open it as a new defect.
-3. **This lane's `build/tests` had no test binaries at all** (only `zene` was built); the first `ctest` in this
-   session therefore had to be preceded by building the target (`build-1.log`). Worth knowing before reading a
-   "0 tests passed" line as a product failure.
+- The earlier repair on this branch (`89c6287971`, a bare `song->setPlayPos(0, Song::PlayMode::Song)`)
+  made the case pass here but could not make it fail here, because this base's `BackToStart` default
+  rewound on its own (`src/core/Song.cpp:1293-1301`). Pinning the behaviour is what turns the assertion
+  into a check that holds on both train lines — worth remembering for the other tests gui-1129 touched.
+- `ctest` reports a test whose binary was never built as a failure (`***Not Run`, exit 8), so a lane's
+  `build/tests` with only `zene` built reports every test as failing without running one. Observed in the
+  previous round, not re-run here.
+- The benchmark's only timing gates remain opt-in (`BenchmarkBaseline.h`); the 50 ms bound is a hang guard,
+  not a performance assertion.
