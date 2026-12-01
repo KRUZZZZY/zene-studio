@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Hold the missing-tool branch of tests/complexity-gate.sh, which CTest runs as NoteCanvasComplexityGate.
+"""Hold the no-skip rule on tests/complexity-gate.sh, which CTest runs as NoteCanvasComplexityGate.
 
-Cluster testfix-NoteCanvasComplexityGate (2026-12-01). The gate is a source-only ratchet that needs
-lizard; where lizard is not installed it cannot measure anything, and until this check it said so by
-exiting 2, which CTest reports as a FAILED test - a capability gap dressed up as a regression. The
-queue reads that failure as a product bug and files a repair for a test that has nothing to repair:
-the patrol saw exactly "complexity-gate: lizard is not installed" (reproduced here, 0.03 s, exit 8
-from ctest in a python without lizard). Its sibling, tests/complexity-regression-check.py, already
-answers the same question the project's way - it prints SKIP and returns 77, and its registration
-carries SKIP_RETURN_CODE 77 (tests/CMakeLists.txt). The gate's contract is the same one: a host that
-cannot measure reports a skip, and a host that CAN measure still fails on a regression.
+Cluster testfix-NoteCanvasComplexityGate (2026-12-01). This gate IS the CCN <= 10 ratchet for the
+fork scope, so it must never report a host green when that host cannot measure: where lizard is not
+installed the gate has to exit non-zero (tests/complexity-gate.sh:79-82, exit 2), and it must not
+return 77 - CTest's SKIP_RETURN_CODE - which would let `ctest` succeed with the ratchet untouched.
+A first repair of this cluster turned exactly that failure into a skip; this check is here so the
+skip cannot come back quietly. Its sibling tests/complexity-regression-check.py may skip a host
+without lizard because it re-measures nine named functions; this gate is the ratchet itself.
 
-The check drives the gate's own tool probe through PATH, so its answer never depends on whether the
-host happens to have lizard: a `python3` that cannot import lizard must yield 77, and a `python3`
-that answers the probe must never yield 77 (otherwise "always skip" would pass). No clock, no sleep,
-no network, no build - the shim and the two runs are the whole seam.
+The check drives the gate's own `python3 -c "import lizard"` probe through PATH, so it answers the
+same way on a host with lizard and on one without: a `python3` that cannot import lizard must make
+the gate exit non-zero (and not 77), and a `python3` that answers the probe must let the gate go on
+and measure. No clock, no sleep, no network, no build - the shim and the two runs are the whole seam.
 
-Exit 0 = both branches hold, 1 = a branch is wrong (or the gate is missing).
+Exit 0 = both rules hold, 1 = the gate skipped or went quiet without its tool, 2 = setup error.
 
 Usage: python3 tests/complexity-gate-missing-tool-check.py [source-root]
 """
@@ -28,7 +26,8 @@ import sys
 import tempfile
 
 GATE = os.path.join("tests", "complexity-gate.sh")
-SKIP_CODE = 77
+CTEST_SKIP_CODE = 77
+MEASURED = "functions in the fork scope"
 # A `python3` whose lizard import fails, and one that answers the probe then delegates everything
 # else to the real interpreter. Both are /bin/sh scripts, so the check runs where the gate runs.
 NO_LIZARD = "exit 1\n"
@@ -49,34 +48,40 @@ def run_gate(root, shim_dir):
 	"""(exit code, combined output) for the gate as CTest runs it, with the shim first on PATH."""
 	env = dict(os.environ)
 	env["PATH"] = shim_dir + os.pathsep + env.get("PATH", "")
-	# The guard below asserts an exit-code contract, not a measurement, so the delegated scan must
-	# not depend on whether this host also happens to have lizard in its user site.
+	# The rules below are about exit codes, not about this host's measurements, so the delegated
+	# scan must not depend on a lizard in the user site.
 	env["PYTHONNOUSERSITE"] = "1"
 	proc = subprocess.run(["bash", GATE, "--check"], cwd=root, env=env,
 		capture_output=True, text=True, errors="replace")
 	return proc.returncode, proc.stdout + proc.stderr
 
 
-def check_missing_tool(root):
-	"""Without lizard the gate must report the project's skip, and say which tool it lacks."""
+def check_it_refuses_to_pass_without_the_tool(root):
+	"""No lizard: a non-zero failure is required, and 77 (a CTest skip) is refused."""
 	with tempfile.TemporaryDirectory() as shim:
 		code, output = run_gate(root, python_shim(shim, NO_LIZARD))
-	if code != SKIP_CODE:
-		print(f"MISSING TOOL: gate exited {code}, expected {SKIP_CODE} (SKIP_RETURN_CODE)")
+	if code == 0:
+		print("NO TOOL: the gate reported the ratchet green without being able to measure it")
+		return False
+	if code == CTEST_SKIP_CODE:
+		print(f"NO TOOL: the gate exited {CTEST_SKIP_CODE} (CTest SKIP_RETURN_CODE), so a host "
+			"without lizard would report this ratchet skipped instead of failed")
 		return False
 	if "lizard" not in output:
-		print("MISSING TOOL: the skip does not name the missing tool: " + output.strip()[:200])
+		print("NO TOOL: the failure does not name the missing tool: " + output.strip()[:200])
 		return False
 	return True
 
 
-def check_present_tool_never_skips(root):
-	"""A gate whose probe answered must measure, never skip: return an assertion behind the guard."""
+def check_it_measures_when_the_tool_answers(root):
+	"""A gate whose probe answered must go on to measure, and must not return the skip code."""
 	with tempfile.TemporaryDirectory() as shim:
 		code, output = run_gate(root, python_shim(shim, HAS_LIZARD % sys.executable))
-	if code == SKIP_CODE:
-		print("PRESENT TOOL: the gate skipped although its lizard probe answered: "
-			+ output.strip()[:200])
+	if MEASURED not in output:
+		print("TOOL PRESENT: the gate stopped before measuring: " + output.strip()[-200:])
+		return False
+	if code == CTEST_SKIP_CODE:
+		print(f"TOOL PRESENT: the gate exited {CTEST_SKIP_CODE} although its probe answered")
 		return False
 	return True
 
@@ -87,10 +92,11 @@ def main():
 	if not os.path.isfile(os.path.join(root, GATE)):
 		print(f"SETUP: {GATE} is missing under {root}")
 		return 2
-	results = [check_missing_tool(root), check_present_tool_never_skips(root)]
+	results = [check_it_refuses_to_pass_without_the_tool(root),
+		check_it_measures_when_the_tool_answers(root)]
 	if not all(results):
 		return 1
-	print(f"complexity-gate missing-tool check: no lizard -> {SKIP_CODE}, present -> measured")
+	print("complexity-gate: refuses to pass or skip without lizard, and measures when it can")
 	return 0
 
 

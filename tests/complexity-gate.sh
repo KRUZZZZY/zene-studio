@@ -25,9 +25,6 @@
 #                                                          # ONE file's entries, everything else untouched
 #   bash tests/complexity-gate.sh --scope all              # whole tree (every source in tests/all-sources.txt)
 #   bash tests/complexity-gate.sh --scope tools            # the fork's own tooling under tools/ (own baseline)
-#
-# Exit codes: 0 = pass, 1 = a regression (or an over-target function under --strict), 2 = usage
-# error, 77 = lizard is not installed so nothing could be measured (CTest SKIP_RETURN_CODE 77).
 
 set -uo pipefail
 
@@ -79,12 +76,8 @@ if [[ "$MODE" == "reanchor-file" ]]; then
 fi
 
 if ! python3 -c "import lizard" 2>/dev/null; then
-	echo "SKIP: lizard is not installed (pip install lizard) - cannot measure complexity" >&2
-	# 77 is this repo's "the check could not run on this host" code, the answer the sibling check
-	# gives (tests/complexity-regression-check.py) and the code CTest maps to SKIP_RETURN_CODE.
-	# Exiting 2 here made a host without lizard report a FAILED NoteCanvasComplexityGate, which
-	# reads as a complexity regression when nothing was measured at all.
-	exit 77
+	echo "complexity-gate: lizard is not installed — run: pip install lizard" >&2
+	exit 2
 fi
 
 # fork sources (skip comments/blank)

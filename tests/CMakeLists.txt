@@ -7560,17 +7560,17 @@ set_tests_properties(FileLengthGate PROPERTIES
 	TIMEOUT 300)
 
 # Train 29 registered the unchanged Gate 4 executable with --check as NoteCanvasComplexityGate.
-# Cluster testfix-NoteCanvasComplexityGate (2026-12-01): a host without lizard cannot measure at
-# all, and the gate now says so with 77 instead of 2, so the test reports a skip rather than a
-# failure - the same answer its sibling complexity-regression-check gives on such a host. Exit 1
-# (a regression) and exit 2 (usage) still fail the test wherever lizard exists.
+# No SKIP_RETURN_CODE: this gate is the complexity ratchet, and a host that cannot measure must
+# report a failure rather than a skip (cluster testfix-NoteCanvasComplexityGate, 2026-12-01).
 add_test(NAME NoteCanvasComplexityGate
 	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/complexity-gate.sh --check)
 set_tests_properties(NoteCanvasComplexityGate PROPERTIES
-	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 300 SKIP_RETURN_CODE 77)
+	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 300)
 
-# Holds that missing-tool branch. It drives the gate's own python3 probe through PATH, so it answers
-# the same way on a host with lizard and on one without. POSIX only: the seam is a /bin/sh shim.
+# Holds that rule: with no lizard on PATH the gate must exit non-zero and never 77 (CTest's skip
+# code), so no host can report this ratchet green without measuring it, and with the probe answered
+# it must go on to measure. It drives the gate's own python3 probe through PATH, so it answers the
+# same way on a host with lizard and on one without. POSIX only: the seam is a /bin/sh shim.
 if(PYTHON3_EXECUTABLE AND UNIX)
 	add_test(NAME ComplexityGateMissingTool
 		COMMAND ${PYTHON3_EXECUTABLE}
