@@ -4270,3 +4270,5 @@ docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-3
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
 tests/control-accessible-shell.py
+tests/control_socket_path_logging.py
+docs/qwen-fixes-2026-10/cluster-testfix-ControlSocketPathSafety.md
