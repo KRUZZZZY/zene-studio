@@ -34,6 +34,7 @@
 #include <QStringList>
 
 #include "ControlRegistry.h"
+#include "MidiClock.h"
 
 namespace lmms::gui
 {
@@ -79,8 +80,12 @@ QString sourceSuffix(const QJsonObject& slave)
 }
 
 //! The readable ports the running client has right now (midi.device_list), which
-//! is exactly the vocabulary clock.slave_set's source_port is spelled in - so the
-//! submenu cannot offer a source the engine would refuse.
+//! is exactly the vocabulary clock.slave_set's source_port is spelled in - MINUS the
+//! names the follower cannot hold. midi.device_list reports what the client has, and
+//! the follower stores a source in a buffer of MidiClock::SourceNameCapacity and
+//! REFUSES a longer name rather than truncating it (MidiClock::sourcePortProblem is
+//! that one rule). Offering such a name would let the user pick an entry that changes
+//! nothing while the old source stays active, so the submenu cannot offer one.
 QStringList readableClockPorts()
 {
 	QStringList ports;
@@ -90,7 +95,7 @@ QStringList readableClockPorts()
 	for (const QJsonValue& value : readable)
 	{
 		const QString port = value.toString();
-		if (!port.isEmpty()) { ports.append(port); }
+		if (!port.isEmpty() && MidiClock::sourcePortProblem(port).isEmpty()) { ports.append(port); }
 	}
 	return ports;
 }
