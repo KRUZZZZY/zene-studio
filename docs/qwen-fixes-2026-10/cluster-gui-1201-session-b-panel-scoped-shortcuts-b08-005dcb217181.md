@@ -9,6 +9,97 @@ holds the keyboard. I measured exactly the sweep's observation on this box - wit
 the page, the Escape key left it open - and the page now carries a Close control in its own controls
 row, proved by a test that fails without the product change and by the running binary.
 
+## Round 2 (reviewer send-back): the customizable Keyboard Shortcuts list
+
+The reviewer was right that the sweep's window is not `ShortcutsPage`. The sweep's screenshots show
+Scope/ID/Keys/Default/Overridden/Command with "Set Keys...", "Unbind", "Reset All", "Refresh" - the
+**`CommandListDialog`** over `CommandLists::shortcuts()`, opened by Project tools > Customise >
+Keyboard Shortcuts (`src/gui/shell/ShellCommandMenusCustomise.cpp:44`). Round 1 left it untouched, so
+this round fixes it at its own cause.
+
+- Its constructor built the spec's row actions, the extras and Refresh
+  (`src/gui/CommandListDialog.cpp:143-166` as found) and nothing else: no Close control, and no
+  `keyPressEvent`, `reject`, `done` or `closeEvent` anywhere in the file, so Escape was `QDialog`'s
+  own - and Qt's Escape only fires in the dialog that owns the keyboard
+  (<https://doc.qt.io/qt-6/qdialog.html>: "Escape Key: If the user presses the Esc key in a dialog,
+  QDialog::reject() will be called"), while the automation screen has no window manager (`gui.py`'s
+  docblock: "There is no window manager on the private screen (Escape/Alt+F4 close nothing that the
+  app does not close itself)").
+- `showCommandList` presents it non-modally and deletes it on close
+  (`src/gui/CommandListDialog.cpp:430-437`), so the window had no way out inside itself at all: the
+  sweep's "no close button, Esc ignored".
+
+The fix is one Close control at the end of that dialog's own button row, beside Refresh
+(`src/gui/CommandListDialog.cpp:166-174`): `objectName closeCommandList`, accessible name
+`Close <the list's title>` (so the accessibility walk stays honest and two lists never show the same
+name), a tooltip, and `connect(closeButton, &QPushButton::clicked, this, &QDialog::close)` - the same
+close the frame's x performs, so the `WA_DeleteOnClose` instance is destroyed exactly as before.
+
+Callers and siblings: every list surface opens this one class through `showCommandList`, so all of
+them - revisions, clip list, sections, project files, plug-ins in project, plug-in manager, modules,
+groups, grooves, mastering release and report, safe start, workflows, MIDI mappings, mapping
+templates, markers, track manager - get the same control. No header change (the pointer stays a
+local), no new command id, no reversal class, no save format, no audio-path code.
+
+Driven through the real menu on the private screen (`gui-drive-own2.py`, log
+`gui-drive-own2.log`): the Project tools button at (1416, 54) > Customise > Keyboard Shortcuts...;
+the list opens 786 px wide with Scope/ID/Keys/Default/Overridden/Command/Conflict and the row "Set
+Keys... Unbind Reset Import... Export... Reset All Refresh **Close**"; clicking Close at (1144, 652)
+leaves the main window only - X no longer reports a "Keyboard Shortcuts" window
+(`r2-01-list-open.png`, `r2-02-dialog-with-close.png`, `r2-03-after-close.png`). Before the fix - the
+same path with `fix.patch` reversed and `zene` rebuilt (`build-6-before-gui.log`, EXIT=0) - the same
+list is 717 px wide and its button row ends at Refresh (`r2-00-before-no-close.png`).
+
+### Round-2 commands and exit codes (copied from the logs; folder `...-b08-005dcb217181.r2/logs`)
+
+| Step | Command | EXIT |
+| --- | --- | --- |
+| RED build | `cmake --build build --target CommandFormTest -j 4 > build-1-red.log 2>&1` | 0 |
+| RED run (test only, before the product change) | `cd build/tests && ctest -R '^CommandFormTest$' --output-on-failure > test-1-red.log 2>&1` | 8 (`'close != nullptr' returned FALSE`) |
+| Fix build | `cmake --build build --target CommandFormTest zene -j 4 > build-2-green.log 2>&1` | 0 |
+| GREEN run | `cd build/tests && ctest -R '^CommandFormTest$' --output-on-failure > test-2-green.log 2>&1` | 0 |
+| GREEN, the one case | `cd build/tests && ./CommandFormTest theCustomizableShortcutsListEndsFromItsOwnCloseControl > test-3-green-fn.log 2>&1` | 0 |
+| Family rebuild | `cmake --build build --target WorkspaceAccessTest -j 4 > build-3-workspace.log 2>&1` | 0 |
+| Family run | `cd build/tests && ctest -R 'CommandFormTest\|PanelShortcutsTest\|PluginShortcutsTest\|ShortcutsCommandsTest\|ShortcutsPageTest\|AccessibilityWalkTest\|WorkspaceAccessTest' --output-on-failure > test-5-family.log 2>&1` | 0 (7/7) |
+| 4b: save the product patch | `git diff -- src/gui/CommandListDialog.cpp > fix.patch` | 0 |
+| 4b: reverse it | `git apply -R fix.patch` | 0 |
+| 4b: rebuild reversed | `cmake --build build --target CommandFormTest -j 4 > build-4-reversed.log 2>&1` | 0 |
+| 4b: run reversed (must fail) | `cd build/tests && ./CommandFormTest theCustomizableShortcutsListEndsFromItsOwnCloseControl > test-6-reversed-red.log 2>&1` | 1 |
+| 4b: restore | `git apply fix.patch` | 0 (`restore.log`) |
+| 4b: rebuild restored | `cmake --build build --target CommandFormTest zene -j 4 > build-5-restored.log 2>&1` | 0 |
+| 4b: run restored (must pass) | `cd build/tests && ./CommandFormTest theCustomizableShortcutsListEndsFromItsOwnCloseControl > test-7-restored-green.log 2>&1` | 0 |
+| Before-fix window (reversed again) | `git apply -R fix.patch` + `cmake --build build --target zene -j 4 > build-6-before-gui.log 2>&1` | 0 + 0 |
+| Restored and rebuilt for good | `git apply fix.patch` + `cmake --build build --target zene CommandFormTest -j 4 > build-7-final.log 2>&1` | 0 + 0 |
+| Final family run | `cd build/tests && ctest -R 'CommandFormTest\|PanelShortcutsTest\|...' --output-on-failure > test-8-family-final.log 2>&1` | 0 (7/7) |
+| Gate | `python3 .../qwen/feature_check.py <worktree> > gates-1.log 2>&1` | 0 (`RESULT: PASS`, 8 PASS) |
+
+### Round-2 self-check
+
+**ASK: The report names the window the sweep showed.** Yes: `CommandListDialog` over
+`CommandLists::shortcuts()` (`src/gui/shell/ShellCommandMenusCustomise.cpp:44`,
+`src/gui/CommandLists.cpp:198-215`), not `ShortcutsPage`; the new test constructs that dialog
+(`tests/src/gui/CommandFormTest.cpp:1017-1029`) and asserts its window title is "Keyboard Shortcuts".
+
+**ASK: A deterministic regression that fails with the product fix reversed.** Yes:
+`theCustomizableShortcutsListEndsFromItsOwnCloseControl` - RED without the product change, exit 8
+(`test-1-red.log`); reversed after the fix, exit 1 (`test-6-reversed-red.log`); restored, exit 0
+(`test-7-restored-green.log`). No timing, no sleep, no race: it finds the control, shows the dialog,
+clicks the control with `QTest::mouseClick` and reads `isVisible()`.
+
+**ASK: The fix is complete and its siblings consistent.** One control in the shared dialog, so every
+list surface gets it; `spec.title` in the accessible name and tooltip keeps them distinct; Escape and
+the frame's x are unchanged (`close()` is what the button calls).
+
+**ASK: No collateral damage.** The diff is one button in the shared dialog's button row plus its
+test (`git diff --stat`: `src/gui/CommandListDialog.cpp | 9 +`,
+`tests/src/gui/CommandFormTest.cpp | 19 +`). No save format, shortcut map, binding, command, limit or
+check changed; the seven-test family passes on the final binary (`test-8-family-final.log`, EXIT=0).
+
+**ASK: Screenshots of the driven interaction.** `r2-01-list-open.png` (menu-driven open, the row with
+Close), `r2-02-dialog-with-close.png` (the dialog), `r2-03-after-close.png` (after clicking Close;
+the window is gone), and `r2-00-before-no-close.png` (same path with the product patch reversed - no
+Close). Driver: `gui-drive-own2.py`, command in `gui-drive-own2.log` / `gui-drive-own2-before.log`.
+
 ## The defect, in the code and in the running app
 
 - `src/gui/ShortcutsPage.cpp:87-155` builds the page: a filter line, a Presets button, the table, the
@@ -59,7 +150,8 @@ Callers and siblings checked:
 - `tests/src/gui/AccessibilityWalkTest.cpp:208` constructs the page too and walks its controls: the
   new button carries an accessible name (asserted by the new test), so that walk stays honest.
 - The other shortcuts surface, `CommandListDialog(CommandLists::shortcuts())` (Project tools >
-  Customise > Keyboard Shortcuts), is a different window and is untouched - see Other findings.
+  Customise > Keyboard Shortcuts), is a different window; round 1 left it untouched and round 2 fixed
+  it too - see "Round 2" above.
 - No header change, so no additional rebuild fan-out beyond the two targets built here; no new
   command id, no reversal class, no save format, no audio-path code.
 
@@ -155,8 +247,8 @@ focus. Completeness: the control is on the page itself, so all three ways into i
 `window.shortcuts` (`src/gui/ControlCommandsShell.cpp:235`), the Start Hub's Learn row
 (`include/StartHub.h:44-46`, which runs that command) and the accessibility walk's direct
 construction (`tests/src/gui/AccessibilityWalkTest.cpp:208`). Escape still works (`pageEnds...`
-`:165-169`), and the window's own close request still works (`close()` is what both use). The other
-shortcuts window (`CommandListDialog`) is untouched.
+`:165-169`), and the window's own close request still works (`close()` is what both use). Round 2
+gives the other shortcuts window (`CommandListDialog`) the same control, at its own cause.
 
 **ASK: No collateral damage.**
 No project file, save format, shortcut map, binding or command changed: the diff is one widget in a
@@ -172,12 +264,11 @@ Not applicable - the verdict is FIXED, with the failing-then-passing test above.
 
 ## Other findings
 
-- The sweep's screenshots for this failure (`.../m0-train-57/chunk-07/shot-44.png`, `shot-45.png`)
-  show a *different* window: columns Scope/ID/Keys/Default/Overridden/Command with "Set Keys...",
-  "Unbind", "Reset All", "Refresh" - that is `CommandListDialog(CommandLists::shortcuts())`, the
-  Project tools > Customise > Keyboard Shortcuts editor, not this page (Task/Shortcut/Action/Menu/
-  Command with "Presets..."). The same no-frame problem applies there; it is out of this unit's scope
-  and wants its own finding.
+- Round 1 read the sweep's screenshots (`.../m0-train-57/chunk-07/shot-44.png`, `shot-45.png`,
+  columns Scope/ID/Keys/Default/Overridden/Command with "Set Keys...", "Unbind", "Reset All",
+  "Refresh") as a different window and left it out of scope, which the reviewer rightly sent back:
+  that window is `CommandListDialog(CommandLists::shortcuts())` - Project tools > Customise >
+  Keyboard Shortcuts - and round 2 fixes it (see "Round 2" above).
 - `gui.py start` cannot bring up Xvnc on this box at the moment (GLX/DRI3 init aborts, `XVNC_EXIT=134`
   in `/tmp/xvnc-test.log`); the sweep itself would fail to run here. Not a product issue, but it
   blocks the sweep harness until `-extension GLX` (or an Xvfb) is used.
