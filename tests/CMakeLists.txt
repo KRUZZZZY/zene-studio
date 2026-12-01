@@ -7559,10 +7559,25 @@ set_tests_properties(FileLengthGate PROPERTIES
 	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 	TIMEOUT 300)
 
+# Train 29 registered the unchanged Gate 4 executable with --check as NoteCanvasComplexityGate.
+# Cluster testfix-NoteCanvasComplexityGate (2026-12-01): a host without lizard cannot measure at
+# all, and the gate now says so with 77 instead of 2, so the test reports a skip rather than a
+# failure - the same answer its sibling complexity-regression-check gives on such a host. Exit 1
+# (a regression) and exit 2 (usage) still fail the test wherever lizard exists.
 add_test(NAME NoteCanvasComplexityGate
 	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/complexity-gate.sh --check)
 set_tests_properties(NoteCanvasComplexityGate PROPERTIES
-	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 300)
+	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+# Holds that missing-tool branch. It drives the gate's own python3 probe through PATH, so it answers
+# the same way on a host with lizard and on one without. POSIX only: the seam is a /bin/sh shim.
+if(PYTHON3_EXECUTABLE AND UNIX)
+	add_test(NAME ComplexityGateMissingTool
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/complexity-gate-missing-tool-check.py
+			${CMAKE_SOURCE_DIR})
+	set_tests_properties(ComplexityGateMissingTool PROPERTIES TIMEOUT 300)
+endif()
 
 # Per-method complexity regression (cluster ci-6d61162ce0abfd39, 2026-11-10). Hosted CI failed
 # Gate 4 - the CCN <= 10 ratchet - at a1a98b67b2 with eight regressions, each a function that had
