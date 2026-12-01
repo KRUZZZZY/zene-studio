@@ -3254,6 +3254,9 @@ tests/src/tracks/SampleClipRubberBandTest.cpp
 # deterministic render per mode, and a project-file round trip across clips.
 tests/src/tracks/SampleClipWarpModesTest.cpp
 # Q050-036: the Warp mode context-menu items, driving the same warp.stretch.
+# gui-1201: the menu a person right-clicks on a sample clip in the arrangement offers
+# Sample Editor... and opens the editor on that clip - the entry the Inspector already had.
+tests/src/gui/SampleClipContextMenuTest.cpp
 tests/src/gui/SampleClipWarpModeMenuTest.cpp
 # 2026-10-12 (cluster new-p10-375): the SlicerT waveform endpoint regression test is fork-NEW.
 # It is named in both recipe copies above because tests/src/plugins is outside the core/tracks pathspec.
