@@ -81,6 +81,7 @@
 #include "SimpleTextFloat.h"
 #include "Song.h"
 #include "SongEditor.h"
+#include "TextFloat.h"
 #include "Track.h"
 #include "TrackView.h"
 
@@ -173,6 +174,49 @@ QJsonArray selection() { return run(QStringLiteral("window.mixer_view")).result.
 QJsonObject savedOptions()
 {
 	return QJsonDocument::fromJson(ConfigManager::inst()->value(QStringLiteral("ui"), QStringLiteral("mixerview")).toUtf8()).object();
+}
+
+//! gui-1201: the words a floating notice shows, or empty when no new one appeared.
+QString noticeText(const QList<TextFloat*>& before)
+{
+	for (TextFloat* shown : getGUI()->mainWindow()->findChildren<TextFloat*>())
+	{
+		if (before.contains(shown) || !shown->isVisible()) { continue; }
+		QStringList words;
+		for (QLabel* label : shown->findChildren<QLabel*>())
+		{
+			if (!label->isHidden() && !label->text().isEmpty()) { words << label->text(); }
+		}
+		return words.join(QLatin1Char(' '));
+	}
+	return QString();
+}
+
+//! gui-1201: press Speak Meter as a person does - Ctrl+Shift+M and a strip's menu entry both trigger this one
+//! action - and read the notice it leaves beside the mixer.
+QString speakMeterAndReadNotice()
+{
+	QAction* action = getGUI()->mixerView()->speakMeterAction();
+	if (action == nullptr) { return QString(); }
+	const QList<TextFloat*> before = getGUI()->mainWindow()->findChildren<TextFloat*>();
+	action->trigger();
+	return noticeText(before);
+}
+
+//! Three seconds of a 1 kHz tone through the master loudness tap, so its short-term window is ready.
+void feedTheShortTermWindow(MasterLoudnessTap* tap)
+{
+	const sample_rate_t rate = tap->sampleRate();
+	std::vector<SampleFrame> signal(static_cast<std::size_t>(rate * 3) + 4096);
+	for (std::size_t i = 0; i < signal.size(); ++i)
+	{
+		const auto value = static_cast<sample_t>(0.1 * std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / rate));
+		signal[i] = SampleFrame(value, value);
+	}
+	for (std::size_t at = 0; at < signal.size(); at += 512)
+	{
+		tap->feed(signal.data() + at, static_cast<f_cnt_t>(std::min<std::size_t>(512, signal.size() - at)));
+	}
 }
 
 } // namespace
@@ -833,6 +877,49 @@ private slots:
 		QTest::keySequence(focused, view->speakMeterAction()->shortcut());
 		const QString expected = QStringLiteral("Channel %1 peak").arg(Engine::mixer()->mixerChannel(m_other)->m_name);
 		QTRY_VERIFY2(a11y::lastAnnouncement().startsWith(expected), qPrintable(a11y::lastAnnouncement()));
+	}
+
+	//! gui-1201: the meter sentence is spoken only when an assistive technology is listening, so Speak Meter
+	//! shows the same words beside the mixer - the peak and the master's LUFS-S, or why it is unavailable -
+	//! and says them once, not twice (the notice repeats the command's own sentence).
+	void theMeterSentenceIsShownBesideTheMixer()
+	{
+		QVERIFY(run(QStringLiteral("view.announcements"), {{QStringLiteral("level"), QStringLiteral("all")}}).ok);
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("filter"), QStringLiteral("all")}}).ok);
+		syncMixer();
+		MixerView* view = getGUI()->mixerView();
+		getGUI()->mainWindow()->revealPanel(QStringLiteral("mixer"));
+		getGUI()->mainWindow()->show();
+		view->setCurrentMixerChannel(view->channelView(m_channel));
+		const MixerChannelView* strip = view->focusedChannelView();
+		QVERIFY(strip != nullptr);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(strip->channelIndex());
+		QVERIFY(channel != nullptr);
+		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
+		QVERIFY(tap != nullptr);
+		tap->setEnabled(true);
+		feedTheShortTermWindow(tap);
+		QVERIFY(std::isfinite(tap->snapshot().shortTermLufs));
+
+		// The tap's window is ready: the notice carries the peak and the LUFS value, as the speech does.
+		const int announcedBefore = a11y::announcementCount();
+		const QString shown = speakMeterAndReadNotice();
+		QVERIFY2(!shown.isEmpty(), "Speak Meter left nothing beside the mixer");
+		QVERIFY2(shown.startsWith(QStringLiteral("Channel %1 peak").arg(channel->m_name)), qPrintable(shown));
+		QVERIFY2(shown.contains(QStringLiteral("dBFS")), qPrintable(shown));
+		QVERIFY2(shown.contains(QStringLiteral("Master short-term loudness")), qPrintable(shown));
+		QVERIFY2(shown.contains(QStringLiteral("LUFS")), qPrintable(shown));
+		// One announcement per press: the notice's own repeat of the sentence is dropped.
+		QCOMPARE(a11y::announcementCount(), announcedBefore + 1);
+		QCOMPARE(a11y::lastAnnouncement(), shown);
+
+		// Disarmed: the notice reports the loudness unavailable instead of a plausible zero.
+		tap->setEnabled(false);
+		const QString unavailable = speakMeterAndReadNotice();
+		QVERIFY2(!unavailable.isEmpty(), "Speak Meter left nothing beside the mixer when the tap was disarmed");
+		QVERIFY2(unavailable.contains(QStringLiteral("unavailable")), qPrintable(unavailable));
+		QVERIFY2(!unavailable.contains(QStringLiteral("0.0 LUFS")), qPrintable(unavailable));
+		QCOMPARE(a11y::lastAnnouncement(), unavailable);
 	}
 
 	//! Q050-100: the live input handoff. Audio-thread measure() -> the poller's read of the watch pair ->
