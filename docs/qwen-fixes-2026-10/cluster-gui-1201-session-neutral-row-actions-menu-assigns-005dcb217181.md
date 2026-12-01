@@ -1,116 +1,137 @@
-FALSE-POSITIVE
+FIXED
 
-# gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181 - Instrument assignment preserves the neutral row name
+# gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181 - a fresh instrument assignment names the row after the instrument
 
-## Finding
+## Round 2: the owner's expectation is the criterion
 
-GUI sweep `050/m0-train-57`, control "Neutral row Actions menu assigns an instrument and makes it neutral again":
-after **Assign instrument** on a neutral row the observation is that "the row changed to an instrument icon but retained
-QA Row rather than showing the chosen instrument name", and that after **Make neutral (keep instrument)** the menu offers
-`Restore bitinvader`. The expectation text says the row should become "an instrument track with the chosen instrument
-name". The finding itself records Luna's root cause - "the switch restores the neutral row's existing name. The source
-documents this as the intended behavior".
+Round 1 closed this finding FALSE-POSITIVE on the contract documented in the manual and pinned by the shipped tests.
+That verdict was sent back: the owner's expected use for the control is that the row shows the chosen instrument's
+name after **Assign instrument**, and that expectation is the acceptance criterion. This round implements it: the row's
+own name no longer survives a *fresh* assignment, the *restore* path still carries the row's current name, and every
+expectation that pinned the old behaviour is reconciled instead of weakened.
 
-## Verdict: FALSE-POSITIVE - keeping the row's name is the contract of record
+## The fix, at the cause
 
-A role switch replaces the row's `Track` object, never the row. The row's name is part of the row, so it is deliberately
-re-applied after the plug-in is loaded, and that is what the user manual, the feature record and three shipped tests
-say. Nothing is broken; the sweep's expectation line is the part that contradicts the documented product contract.
+`src/core/ControlCommandsTrackRole.cpp:328-343` - `switchToInstrument` no longer re-applies the neutral row's name
+after loading the plug-in. `InstrumentTrack::loadInstrument` already names the track after the plug-in it loads
+(`src/tracks/InstrumentTrack.cpp:1500`, `setName(m_instrument->displayName())`), so a fresh assignment now ends with
+that name ("BitInvader", "TripleOscillator"). The `const QString rowName` capture and `setName(rowName)` are gone; the
+load is otherwise unchanged.
 
-| Evidence (re-read this session) | What it says |
+What deliberately does **not** change:
+
+| Path | Behaviour (unchanged unless named above) |
 |---|---|
-| `src/core/ControlCommandsTrackRole.cpp:328` | `//! neutral -> instrument. The row's own name is kept: loading a plug-in names the track after it.` |
-| `src/core/ControlCommandsTrackRole.cpp:334` | `const QString rowName = neutral->name();` - the row's name is captured before the switch. |
-| `src/core/ControlCommandsTrackRole.cpp:340-343` | `if (instrumentTrack != nullptr && kept.isEmpty()) { instrumentTrack->loadInstrument(...); instrumentTrack->setName(rowName); }` - the name is put back after the load. |
-| `src/tracks/InstrumentTrack.cpp:1500` | `setName(m_instrument->displayName());` inside `loadInstrument` - the reason the restore exists: loading a plug-in renames a track. |
-| `data/manual/index.html:273-275` | user-facing contract: "The row becomes an instrument track playing that instrument, and it stays the same row: the same `trk-<n>` id, the same place in the arrangement, **its name**, mute, solo, colour and folder - nothing else in the project changes." |
-| `docs/050-features/Q050-283.2.md:17-18` | the feature record of this command: "the row keeps its own name (loading a plug-in would otherwise rename it)". |
-| `src/gui/TrackRoleMenu.cpp:88-96` | the menu the sweep used: **Assign instrument** > one item per instrument, or `Restore %1` from `keptInstrumentPlugin()` - so `Restore bitinvader` is the specified label ("Restore <plug-in>"), not a defect. |
-| `tests/src/gui/HybridTrackRoleGuiTest.cpp:188` | shipped menu-driven test: after triggering **Assign instrument > TripleOscillator** on a row named `Idea`, `QCOMPARE(rowOf(row)->getTrack()->name(), QStringLiteral("Idea"))` - the sweep's observation, asserted. |
-| `tests/src/gui/HybridTrackRoleGuiTest.cpp:231` | the same assertion after **Restore** on a reloaded project. |
-| `tests/src/core/HybridTrackInstrumentRoleTest.cpp:244` | command path: after `track.set_role` role=instrument, `QCOMPARE(trackOf(row)->name(), QStringLiteral("Idea"))`. |
-| `tests/src/core/HybridTrackInstrumentRoleTest.cpp:307-309` | "Renamed while neutral: the row's name is the row's, and it carries into the instrument role" - a rename made while neutral also survives the restore. |
-| `tests/control-hybrid-track-role-transcript.py:79,84,86` | the agent surface over the socket: after `track.set_role`, `track.list` must return `(row, "instrument", "Idea", index)`, and the same tuple on neutral after undo, instrument after redo. |
+| restore a kept role (`keptInstrumentRow`, `:337`) | the kept instrument comes back with the row's **current** name carried over it (`carryRow`, `:103`), so a rename made while neutral still wins - the `HybridTrackInstrumentRoleTest` "Renamed while neutral" case keeps asserting `Hook`. |
+| instrument -> neutral (`switchToNeutral`, `:347-357`) | the neutral row keeps the whole instrument track, so it keeps the name the instrument gave the row. |
+| the row's other fields | id, position, mute/solo, colour, height and folder still cross the switch in the row's own XML (`isRowAttribute`, `:87`; `carryRow`, `:103`). |
+| one undo step | the before-document holds the old name, the after-document the instrument's, so undo gives the neutral row back as "QA Row" and redo the instrument row. |
 
-What the sweep saw, explained: the row was created with the name `QA Row` (`track.add` `type: neutral`, `name`), so
-keeping the row's name keeps the literal text `QA Row`. The instrument is loaded and is what plays - the track's icon
-changed, which the sweep also reports - and the plug-in name is kept for the `Restore <plug-in>` entry, which the
-manual documents. The sweep's own observation confirms every other part of the contract: the row becomes an instrument
-row, goes back to neutral, and offers `Restore bitinvader`.
+The command's own words were reconciled with the behaviour: the description (`:458-466`), the transaction payload
+text (`mechanismText`, `:362-369`), the file header (`:32-34`), the user manual (`data/manual/index.html:274,278`) and
+the feature record (`docs/050-features/Q050-283.2.md:18,46-48`).
 
-Why this is not "repaired" here: making the row take the plug-in's display name would mean deleting
-`setName(rowName)` (`:343`), flipping the three shipped assertions above plus the manual sentence, the feature record
-and the transcript's section A/B/D assertions. That is a product-decision change that contradicts the documented
-contract and would have to weaken tests that currently pin it - not a bug fix, and out of scope for this lane.
+`tools/mcp-zene-control/zene_control/commands_snapshot.json` was regenerated from this worktree's rebuilt `zene` with
+the bridge's own generator (`snapshot-1.log`): 940 ids before and after, none added or removed, so the
+ControlCommandsSnapshot surface is unchanged; only `track.set_role`'s description, `captured_at` and the recorded
+instance provenance are refreshed (see "Other findings" for five descriptions that were already stale at the base).
 
-## Test matrix (behaviour surface checked before any decision)
+## Test matrix
 
-No product file was changed, so there is no regression target to add; the existing tests that exercise every path were
-built and run instead.
+| Path | What could break | Test (ran this session) | Result |
+|---|---|---|---|
+| normal: neutral -> instrument, fresh | the row takes the plug-in's display name; id, index, mute, folder kept; every other row unchanged | `HybridTrackRoleGuiTest::assignInstrumentNamesTheRowAfterTheInstrument` (menu), `HybridTrackInstrumentRoleTest::assigningAnInstrumentKeepsIdPositionAndProject` (command), transcript section A (socket) | PASS (`test-3`, `test-4`, `test-6`) |
+| restore: instrument -> neutral -> instrument | the kept role keeps the row's current name, clips and plug-in; a rename while neutral wins | `HybridTrackRoleGuiTest::makeNeutralAndRestoreFromTheRowMenu`, `HybridTrackInstrumentRoleTest::switchingBackToNeutralKeepsTheInstrumentRole`, transcript C/D | PASS (`test-3`, `test-4`, `test-6`) |
+| undo / redo | one step per switch; undo of the assignment gives "QA Row" back, redo the instrument's name | new GUI case (three undos + redo), `HybridTrackInstrumentRoleTest::aSwitchIsOneUndoStepThatKeepsTheRow` (`:268` "Idea" after undo, `:276` the instrument name after redo) | PASS |
+| failure / refusals | no instrument named, unknown plug-in, already neutral, a sample track, a different plug-in than the kept one: typed refusals, nothing changes, no step | `HybridTrackInstrumentRoleTest::badRequestsAreRefusedWithoutAStep`, transcript section E | PASS |
+| reconfiguration (save/load) | the assignment persists as a plain instrument track; the kept role round-trips and restores under the row's current name | `HybridTrackInstrumentRoleTest::theKeptRoleRoundTripsThroughSaveAndLoad`, GUI save/load case, transcript D | PASS |
+| exhaustion | the kept-role and switch bounds (`MaxKeptRoleChars`, `MaxRoleSwitchChars`, `:71-75`) are untouched; no new limit | — unchanged, not exercised (no product edge in this finding reaches it) | n/a |
+| audio thread | nothing new: the switch is UI/control-thread work through `control::removeTrack` + `Track::create`, and the change only drops a rename after `loadInstrument` | static reading of the function; no per-period code touched | n/a |
+| platforms | no new API, no Qt-6-only call, no filesystem use | built and run on this box; no change to build files | PASS |
 
-| Path | What could break | Evidence this session |
-|---|---|---|
-| normal: neutral -> instrument | row becomes `InstrumentTrack`, same `trk-<n>`, same index, plug-in loaded, name kept | `HybridTrackRoleGuiTest::assignInstrumentFromTheRowMenu` (`test-1.log`, EXIT 0), `HybridTrackInstrumentRoleTest` (`test-2.log`, EXIT 0), transcript section A (`test-3.log`, EXIT 0) |
-| restore: instrument -> neutral -> instrument | kept role reported, clip kept, `Restore` gives it back at the same index | `HybridTrackRoleGuiTest::makeNeutralAndRestoreFromTheRowMenu`, `HybridTrackInstrumentRoleTest` cases 2/3, transcript C/D (`test-1.log`, `test-2.log`, `test-3.log`, EXIT 0) |
-| undo / redo | one step per switch, row id and place kept | the same three runs, EXIT 0 |
-| refusals (failure) | no instrument named, unknown plug-in, already neutral, other track types: typed refusal, no undo step | `HybridTrackInstrumentRoleTest::badRequestsAreRefusedWithoutAStep`, transcript section E (`test-2.log`, `test-3.log`, EXIT 0) |
-| exhaustion | kept-role document bound `StructuralSnapshotLimit` / `MaxRoleSwitchChars` (`src/core/ControlCommandsTrackRole.cpp:71-75`) | unchanged and untouched by this verdict; the cap was read, not exercised - no product edge in this finding touches it |
-| audio thread | the switch runs on the UI/control thread; the object swap goes through `control::removeTrack` + `Track::create`, which take the engine's model lock themselves; no per-period code is on this path | nothing added, so no new work on the audio thread (see Self-check 4) |
-| platforms | Qt 5.15 / MSVC / macOS | no code change, no new API |
+## RED -> GREEN, with the product change reversed (step 4b)
 
-## Commands run in this session (logs in the run's log folder)
+| Step | Log | Command | EXIT |
+|---|---|---|---|
+| write the patch | `fix.patch` | `git diff -- src/core/ControlCommandsTrackRole.cpp > <logs>/fix.patch` | 0 |
+| reverse it | `fix.patch` | `git apply -R <logs>/fix.patch` | 0 |
+| rebuild | `build-5-reversed.log` | `cmake --build <worktree>/build --target HybridTrackRoleGuiTest -- -j4` (`BUILD_EXIT=0`) | 0 |
+| run | `test-7-reversed-red.log` | `cd <worktree>/build/tests && ctest -R '^HybridTrackRoleGuiTest$' --output-on-failure` (`CTEST_EXIT=8`) - `assignInstrumentNamesTheRowAfterTheInstrument` FAILs: actual `"QA Row"`, expected `"TripleOscillator"`; the two reconciled cases FAIL the same way | 8 |
+| re-apply | `fix.patch` | `git apply <logs>/fix.patch` | 0 |
+| rebuild | `build-6-restored.log` | `cmake --build <worktree>/build --target HybridTrackRoleGuiTest zene -- -j4` (`BUILD_EXIT=0`) | 0 |
+| run | `test-8-restored-green.log` | `cd <worktree>/build/tests && ctest -R '^HybridTrackRoleGuiTest$' --output-on-failure` (`CTEST_EXIT=0`) | 0 |
+
+Before the fix, the same two test files were RED at their source (`test-1-red.log`, `test-2-red.log`): the menu case
+failed with `"QA Row"` vs `"TripleOscillator"`, the command case with `"Idea"` vs `SynthName` - the reported defect.
+
+## Expectations reconciled (no assertion removed or weakened)
+
+| File:line | Before | Now | Why |
+|---|---|---|---|
+| `tests/src/gui/HybridTrackRoleGuiTest.cpp:189` | name `Idea` after Assign instrument > TripleOscillator | `TripleOscillator` | the owner's criterion; the same row, id and index are still asserted |
+| `tests/src/gui/HybridTrackRoleGuiTest.cpp:232` | name `Idea` after Restore on a reloaded project | `TripleOscillator` | the neutral row kept the name the instrument gave it; Restore carries the row's current name |
+| `tests/src/gui/HybridTrackRoleGuiTest.cpp:236-283` | - | new menu-driven case: Assign instrument -> Make neutral -> Restore -> three undos -> redo, each with its name | the requested assignment/make-neutral sequence through the real Actions menu |
+| `tests/src/core/HybridTrackInstrumentRoleTest.cpp:246` | name `Idea` after `track.set_role` | `SynthName` (`TripleOscillator`, `:64`) | command path follows the same contract |
+| `tests/src/core/HybridTrackInstrumentRoleTest.cpp:276` | name `Idea` after redo | `SynthName` | redo replays the after-document, which carries the instrument's name |
+| `tests/src/core/HybridTrackInstrumentRoleTest.cpp:268` | `Idea` after undo | unchanged | undo restores the before-document, the row's own name - now pinned as such |
+| `tests/control-hybrid-track-role-transcript.py:79,86,107` | `Idea` after the switch / redo / restore | `TripleOscillator` | the agent surface; the docstring says so too (`:8-10`) |
+| `tests/control-hybrid-track-role-transcript.py:84` | `Idea` after undo | unchanged | undo keeps the row's own name |
+
+## Commands run this session (logs in `<logs>`, this run's log folder)
 
 | Log | Command | EXIT |
 |---|---|---|
 | `build-1.log` | `cmake --build <worktree>/build --target HybridTrackRoleGuiTest -- -j4` | 0 |
-| `test-1.log` | `cd <worktree>/build/tests && ctest -R HybridTrackRoleGuiTest --output-on-failure` -> `1/1 Test #541: HybridTrackRoleGuiTest ... Passed` | 0 |
 | `build-2.log` | `cmake --build <worktree>/build --target HybridTrackInstrumentRoleTest -- -j4` | 0 |
-| `test-2.log` | `cd <worktree>/build/tests && ctest -R HybridTrackInstrumentRoleTest --output-on-failure` -> `1/1 Test #338: HybridTrackInstrumentRoleTest ... Passed` | 0 |
-| `test-3.log` | `cd <worktree>/build/tests && ctest -R '^ControlHybridTrackRoleTranscript$' --output-on-failure` -> `1/1 Test #1023: ControlHybridTrackRoleTranscript ... Passed` | 0 |
-| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (0 changed files at that point) | 0 |
-| `feature-check-2.log` | the same gate command after this report was committed (`1 changed files`) -> eight rows PASS, `RESULT: PASS` | 0 |
-| `submit-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181` -> five rows PASS, five ASK items (answered below), `RESULT: PASS - submit` | 0 |
-| `submit-check-2.log` | the same completion check after this report was committed -> five rows PASS, five ASK items, `RESULT: PASS - submit` | 0 |
+| `test-1-red.log` | `cd <worktree>/build/tests && ctest -R HybridTrackRoleGuiTest --output-on-failure` -> 2 passed, 3 failed (name mismatches) | 8 |
+| `test-2-red.log` | `cd <worktree>/build/tests && ctest -R HybridTrackInstrumentRoleTest --output-on-failure` -> 2 name failures | 8 |
+| `build-3-green.log` | `cmake --build <worktree>/build --target HybridTrackRoleGuiTest HybridTrackInstrumentRoleTest zene -- -j4` | 0 |
+| `test-3-green.log` | `ctest -R HybridTrackRoleGuiTest` -> `1/1 Passed` | 0 |
+| `test-4-green.log` | `ctest -R HybridTrackInstrumentRoleTest` -> `1/1 Passed` | 0 |
+| `test-5-green.log` | `ctest -R '^ControlHybridTrackRoleTranscript$'` -> `1/1 Passed` (real binary, control socket) | 0 |
+| `build-4-family.log` | `cmake --build <worktree>/build --target HybridTrackGuiTest HybridTrackRoundTripTest ReversibilityContractTest StableTrackIdsTest -- -j4` | 0 |
+| `test-6-family.log` | `ctest -R '^(HybridTrackRoleGuiTest|HybridTrackInstrumentRoleTest|HybridTrackRoundTripTest|HybridTrackGuiTest|ReversibilityContractTest|StableTrackIdsTest|ControlCommandsSnapshot|ControlHybridTrackRoleTranscript)$'` -> `8/8 Passed` | 0 |
+| `snapshot-1.log` | `python3 <logs>/capture_snapshot.py` (starts `build/zene` through `tests/control_socket_harness.py`, then `python3 tools/mcp-zene-control/snapshot_commands.py --socket <sock> --lane <worktree>`) (`SNAPSHOT_EXIT=0`) | 0 |
+| `snapshot-diff.log` | `python3 <logs>/diff_snapshot.py` -> 940 ids, 0 added, 0 removed, 6 descriptions changed (one is this fix) | 0 |
+| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (8 changed files) | 0 |
 
 ## Self-check
 
-Answers to the pre-submit ASK items for a FALSE-POSITIVE verdict with no product change.
-
-1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
-   Not applicable: there is no product change (`git diff <base>..HEAD` holds this report only), so there is nothing to
-   revert and `logs/fix.patch` does not exist. The three shipped tests that pin the disputed behaviour were rebuilt and
-   run in this session instead: `test-1.log` (HybridTrackRoleGuiTest, EXIT 0), `test-2.log`
-   (HybridTrackInstrumentRoleTest, EXIT 0), `test-3.log` (ControlHybridTrackRoleTranscript, EXIT 0).
-2. **The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses).**
-   None of the runs uses timing. `HybridTrackRoleGuiTest` builds the row's Actions menu by emitting `aboutToShow`,
-   triggers the `QAction` by `objectName` and pumps the event loop for the queued command; the model is synchronised
-   through the command's own return value and `undo_depth`. `HybridTrackInstrumentRoleTest` calls `track.set_role`
-   directly. The transcript drives the real binary over the control socket and waits for each reply. No sleeps, no
-   `QTest::qWait`, no threads.
-3. **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
-   consistent.** No file was changed, so there is no caller or sibling to reconcile. For completeness both paths into
-   the disputed behaviour were read: the menu path (`src/gui/TrackRoleMenu.cpp:88-113`, which only invokes
-   `track.set_role` through the registry) and the command path (`src/core/ControlCommandsTrackRole.cpp:328-346`), and
-   both keep the row's name deliberately.
-4. **No collateral damage: old projects and saved data still load as before, and any limit or check you added does not
-   hit other callers that legitimately exceed it.** Nothing changed, so no format, save path, limit or command table is
-   touched; `feature_check-1.log` reports no new complexity or file-length item. The kept-role save format
-   (`<neutraltrack><keptrole ...>`) and the switch bounds are untouched.
-5. **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows it.**
-   Given in the table above: `src/core/ControlCommandsTrackRole.cpp:328`, `:334`, `:340-343`,
-   `src/tracks/InstrumentTrack.cpp:1500`, `data/manual/index.html:273-275`, `docs/050-features/Q050-283.2.md:17-18`,
-   and the shipped assertions at `tests/src/gui/HybridTrackRoleGuiTest.cpp:188`/`:231`,
-   `tests/src/core/HybridTrackInstrumentRoleTest.cpp:244`/`:307-309`,
-   `tests/control-hybrid-track-role-transcript.py:79`/`:84`/`:86`.
+1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Proven above:
+   `git apply -R <logs>/fix.patch` (EXIT 0), rebuild (`build-5-reversed.log` BUILD_EXIT=0), ctest
+   (`test-7-reversed-red.log` CTEST_EXIT=8: `assignInstrumentNamesTheRowAfterTheInstrument` actual `"QA Row"`,
+   expected `"TripleOscillator"`), `git apply <logs>/fix.patch` (EXIT 0), rebuild (`build-6-restored.log`
+   BUILD_EXIT=0), ctest (`test-8-restored-green.log` CTEST_EXIT=0).
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** The new case drives the real widget: the
+   Actions menu is built by emitting `aboutToShow`, the `QAction` is found by objectName and `trigger()`ed (the same
+   helper the shipped cases use), and the queued command is drained with two `QCoreApplication::processEvents()`
+   calls - the model is then read synchronously. No `QTest::qWait`, no sleeps, no threads, no timestamps. The core
+   case and the transcript are equally event-free: direct command calls / bounded socket replies.
+3. **The fix is at the cause and complete: every caller and sibling checked.** `switchToInstrument` has one caller
+   (`setRole`, `src/core/ControlCommandsTrackRole.cpp:400`); the GUI (`src/gui/TrackRoleMenu.cpp:88-124`) only invokes
+   `track.set_role`, so the menu needed no product change. The sibling path `switchToNeutral` and the kept-role
+   restore (`keptInstrumentRow`, `carryRow`) are untouched and still carry the row's current name - pinned by
+   `HybridTrackInstrumentRoleTest:307-312` (`Hook`). Undo/redo keep their single step (`recordSwitch` unchanged) and
+   both directions are pinned by the new GUI case's three undos plus redo. Other `track.*` commands
+   (`track.rename`, `track.add`, `track.get_state`, ...) are not on this path and their tests (`StableTrackIdsTest`,
+   `HybridTrackRoundTripTest`, `ControlCommandsSnapshot`) pass.
+4. **No collateral damage: old projects and saved data load as before; no limit or check added.** The save format is
+   untouched (the fresh path writes an ordinary instrument track; the kept-role element and `<keptlinks>` are
+   unchanged), `HybridTrackRoundTripTest`, `HybridTrackGuiTest`, `HybridTrackInstrumentRoleTest` and the transcript's
+   save/reopen section pass; `badRequestsAreRefusedWithoutAStep` still passes; the switch bounds are unchanged.
+5. **Realtime, undo and commands.** No audio-path code is touched (this is the UI/control-thread role switch), no
+   command was added, and the undo step count stays one per switch (asserted by
+   `HybridTrackInstrumentRoleTest::aSwitchIsOneUndoStepThatKeepsTheRow` and the new GUI case's undo walk).
 
 ## Other findings
 
-- This is the same patrol observation as cluster `gui-1129-session-neutral-row-actions-menu-assigns-34b5e30a245f`
-  (control `050/m0-train-56`, same title and text). That cluster closed FALSE-POSITIVE with the same contract; the
-  verdict here is re-derived from code and tests run in this session, not copied.
-- The sweep's expectation text for this control ("an instrument track with the chosen instrument name") contradicts
-  the manual and the feature record; the expectation, not the product, is what needs correcting.
-- The `Restore` item's label uses the kept plug-in id (`bitinvader`, `tripleoscillator`) rather than the plug-in's
-  display name (`BitInvader`): `src/gui/TrackRoleMenu.cpp:94` with `NeutralTrack::keptInstrumentPlugin()`. The feature
-  record says "Restore <plug-in>" and the manual says "Restore", so this is within the contract; noted only because the
-  sweep quoted the lower-case spelling as part of its observation.
+- Regenerating the snapshot with the bridge's own generator also refreshed five command descriptions that were
+  **already stale at the branch base** - `mastering.list_candidates`, `mastering.run`, `revisions.compare`,
+  `revisions.list`, `revisions.restore` (drift from other lanes, not from this fix). The generator rewrites the whole
+  surface, which is why they appear in the diff; ids and the surface hash are unchanged (940/940, 0 added, 0 removed,
+  `snapshot-diff.log`).
+- Round 1's report (same file, previous commit) recorded a FALSE-POSITIVE verdict with the then-current documented
+  behaviour; it is superseded by this round, which follows the owner's expectation.
+- The `Restore` menu label still uses the kept plug-in id (`Restore bitinvader`, `src/gui/TrackRoleMenu.cpp:94`)
+  rather than the display name; the feature record and manual say "Restore <plug-in>", and the finding's own expected
+  text quotes that spelling, so it is left as it is.

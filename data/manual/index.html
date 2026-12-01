@@ -271,11 +271,11 @@ back with <code>track.list</code> or <code>track.get_state</code> (<code>type</c
 A Zene Studio build older than this one does not know the row: it opens the project without it.</p>
 
 <p id="neutral-track-instrument"><b>Giving a neutral track an instrument.</b> Open the neutral row's track actions menu and choose an instrument under
-<b>Assign instrument</b>. The row becomes an instrument track playing that instrument, and it stays the same row: the same <code>trk-&lt;n&gt;</code> id, the
-same place in the arrangement, its name, mute, solo, colour and folder - nothing else in the project changes. On an instrument track the same menu has
+<b>Assign instrument</b>. The row becomes an instrument track playing that instrument, named after it, and it stays the same row: the same <code>trk-&lt;n&gt;</code> id, the
+same place in the arrangement, mute, solo, colour and folder - nothing else in the project changes. On an instrument track the same menu has
 <b>Make neutral (keep instrument)</b>: the row goes back to neutral and keeps the instrument role with it - the instrument and its settings, the track's
 volume and effects, and its clips and notes - saved with the project. A neutral row that keeps an instrument offers <b>Restore</b> under
-<b>Assign instrument</b>, which gives all of it back (to use a different instrument afterwards, change it in the instrument window as usual). Each switch is
+<b>Assign instrument</b>, which gives all of it back under the row's current name (rename the neutral row first to keep your own; to use a different instrument afterwards, change it in the instrument window as usual). Each switch is
 one undo step, and undo and redo keep the row's id and place. Agents use <code>track.set_role</code> with <code>role</code> <code>instrument</code> (and
 <code>instrument</code>, the plug-in name, unless the row keeps one) or <code>neutral</code>; <code>track.get_state</code> reports the row's
 <code>role</code> and, on a neutral row, its <code>kept_roles</code>. Automation clips that drive the instrument's knobs keep their points while the row is
