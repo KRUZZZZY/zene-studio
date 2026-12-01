@@ -196,6 +196,27 @@ private slots:
 		QCOMPARE(render(), before);
 	}
 
+	//! Pins the contract that answers cluster new-p9-10: a project file cannot supply a negative loop start - the loader
+	//! (Clip.cpp loadClipEdits) clamps `loopfrom` to 0 - so engaged()/fold() never see one and never return a negative frame.
+	void aProjectFileCannotSupplyANegativeLoopStart()
+	{
+		SampleClip* subject = buildSong(160);
+		QVERIFY(run(QStringLiteral("clip.set_loop"), {{QStringLiteral("clip"), control::clipIdOf(subject)}, {QStringLiteral("start"), 16}, {QStringLiteral("length"), 32}}).ok);
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		QDomElement element = subject->saveState(doc, parent);
+		element.setAttribute(QStringLiteral("loopfrom"), QStringLiteral("-100"));
+		element.setAttribute(QStringLiteral("loopframes"), QStringLiteral("200"));
+		subject->restoreState(element);
+		QCOMPARE(subject->clipEdits().audioLoopFrames, std::int64_t{200});
+		QCOMPARE(subject->clipEdits().audioLoopStart, std::int64_t{0});
+		QVERIFY(audioloop::engaged(*subject));
+		for (const std::int64_t position : {std::int64_t{-100}, std::int64_t{0}, std::int64_t{199}, std::int64_t{200}, std::int64_t{1000}})
+		{
+			QVERIFY(audioloop::fold(subject->clipEdits(), position) >= 0);
+		}
+	}
+
 	void refusalsAreTyped()
 	{
 		SampleClip* subject = buildSong(160);
