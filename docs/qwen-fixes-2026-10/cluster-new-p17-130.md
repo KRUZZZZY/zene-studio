@@ -133,6 +133,17 @@ The reversed build produced the same two failures (`test-5-reverse.log`: lines 3
 `12 passed, 2 failed`); `git diff --stat` after the reversal listed only the test file.
 `fix.patch` is the 3-line hunk in `src/core/PortMapping.cpp` shown above.
 
+The same pair of runs as one chain each, after the commit, in `$LOGS/red-green-chained.log`:
+
+```
+cd <worktree> && git apply -R $LOGS/fix.patch && cmake --build build --target PortMappingOrchestratorTest -j4 > $LOGS/build-7-red-chained.log 2>&1 && cd build/tests && ctest -R PortMappingOrchestratorTest --output-on-failure > $LOGS/test-7-red-chained.log 2>&1
+    # RED_CHAIN_EXIT=8   (build EXIT=0, ctest EXIT=8: 0% tests passed, 1 failed)
+cd <worktree> && git apply $LOGS/fix.patch && cmake --build build --target PortMappingOrchestratorTest zene -j4 > $LOGS/build-8-green-chained.log 2>&1 && cd build/tests && ctest -R PortMappingOrchestratorTest --output-on-failure > $LOGS/test-8-green-chained.log 2>&1
+    # GREEN_CHAIN_EXIT=0 (test: Passed 0.11 sec, 100% tests passed out of 1)
+```
+
+`git status` is clean at the committed fix afterwards.
+
 ### The ctest family
 
 ```
