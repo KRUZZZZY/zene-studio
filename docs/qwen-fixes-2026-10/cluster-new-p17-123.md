@@ -173,6 +173,12 @@ a screenshot of the wrong window (`test-green-6.log`, `build-green-6.log`).
   no-upstream-regression, complexity and file-length.
 - **ALREADY-FIXED / FALSE-POSITIVE:** not applicable, the verdict is FIXED.
 
+## Completion check
+
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-123
+-> every item PASS, RESULT: PASS - submit, SUBMIT_EXIT=0 (submit-check-1.log). The five ASK items are
+answered above.
+
 ## Other findings (not changed here)
 
 - The control socket cannot deliver a key press: `tools/mcp-zene-control/zene_control/commands_snapshot.json`
