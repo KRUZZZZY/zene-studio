@@ -11,7 +11,7 @@ regression test measured it on this branch, one click on the real `Edit > Collab
 `QRect(0,0 800x800)` and main window frame `QRect(-2,-2 851x804)`:
 
 ```
-panel QRect(2,2 528x307) frame QRect(0,0 532x311)          (logs/test-1-red-base.log, TEST_EXIT=8)
+panel QRect(2,2 528x307) frame QRect(0,0 532x311)          (logs/test-1-red-base.log, EXIT=8)
 ```
 
 The frame's top-left is exactly the screen origin: its title bar and left border are outside the usable area, which
@@ -46,7 +46,7 @@ the measured rectangles. No skip, no sleep, no timer.
 The first green attempt failed because the assertion demanded the whole frame inside the area: the theme's 2 px
 right frame border then sat at x=801 on the 800 px screen. The product's own placement rule (`fitted`, shared with
 the tool windows and the main window) bounds the *client* and keeps the title bar reachable; the assertion was
-narrowed to exactly that contract (`logs/test-2-green.log`, TEST_EXIT=8, superseded).
+narrowed to exactly that contract (`logs/test-2-green.log`, EXIT=8, superseded).
 
 ## Test matrix
 
@@ -64,8 +64,8 @@ narrowed to exactly that contract (`logs/test-2-green.log`, TEST_EXIT=8, superse
 
 | # | Command | Log | Exit |
 |---|---|---|---|
-| 1 | `cmake --build build --target CollabPanelTest -j4` | `build-5-green.log` | 0 |
-| 2 | `cd build/tests && ctest -R '^CollabPanelTest$' --output-on-failure -V` (test added, product at base) | `test-1-red-base.log` | 8 |
+| 1 | `cd build/tests && ctest -R '^CollabPanelTest$' --output-on-failure` (baseline, before any change) | `test-0-baseline.log` | 0 |
+| 2 | `cd build/tests && ctest -R '^CollabPanelTest$' --output-on-failure -V` (test added, product at base) | `test-1-red-base.log` `EXIT=8` | 8 |
 | 3 | `cmake --build build --target CollabPanelTest -j4` (with the fix) | `build-7-green-proof.log` `BUILD_EXIT=0` | 0 |
 | 4 | `cd build/tests && ctest -R '^CollabPanelTest$' --output-on-failure -V` | `test-6-green-proof.log` `TEST_EXIT=0` | 0 |
 | 5 | `git diff -- src/gui/CollabPanel.cpp include/CollabPanel.h > logs/fix.patch` | `step-4b-b.log` `DIFF_EXIT=0` (31 insertions, 2 deletions) | 0 |
