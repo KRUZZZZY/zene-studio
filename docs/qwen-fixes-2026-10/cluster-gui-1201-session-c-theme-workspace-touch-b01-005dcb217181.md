@@ -99,6 +99,8 @@ below were made). Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-se
 | Commit the report | `git add docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-theme-workspace-touch-b01-005dcb217181.md; git commit -F -` | 0 (commit `d642cd19d4`) |
 | Gates (with the report committed) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check-2.log 2>&1; echo "EXIT=$?" >> $L/feature-check-2.log` | 0 (`RESULT: PASS`, eight PASS rows, "1 changed files") |
 | Pre-submit completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-c-theme-workspace-touch-b01-005dcb217181 > $L/submit-check-1.log 2>&1; echo "EXIT=$?" >> $L/submit-check-1.log` | 0 (`RESULT: PASS - submit`, all five checks PASS) |
+| Sibling test, unchanged helper (run after the first report commit) | `cmake --build <worktree>/build --target CommandFormTest -j4 > $L/build-4.log 2>&1; echo "EXIT=$?" >> $L/build-4.log` | 0 |
+| Sibling run | `ctest -R '^CommandFormTest$' --output-on-failure > $L/test-5.log 2>&1` | 0 (1/1 passed) |
 
 The RED run (`$L/test-3.log`), the only failure seen in this session:
 
@@ -146,7 +148,7 @@ which is what this commit holds; no product file is modified by this job.
   opt-in reader (`include/CommandForm.h:171-178`) and only the Theme submenu's three `window.appearance`
   choices pass one (`src/gui/WorkspaceMenus.cpp:189-202`); the cross-hair and keep-on-top entries in the
   same file (`:155-156`) and the eleven other call sites pass nothing and build plain actions exactly as
-  before, which the unchanged `CommandFormTest` proves on the branch. For the layout claim, the "callers" of
+  before. The unchanged `CommandFormTest` was built and run on this branch to confirm it: `$L/test-5.log`, 1/1 passed, EXIT=0 (`$L/build-4.log`, EXIT=0). For the layout claim, the "callers" of
   the value are `touchWorkspace()`'s only consumer `tapTargetSize()` and its two launcher call sites - all
   consistent with the next-start contract.
 - **No collateral damage.** No limit or check was added or changed; no save or project path is touched. Old
