@@ -100,3 +100,5 @@ RESULT: PASS
 
 - `src/core/SessionClip.cpp:292` reads its own element's `color` with no reset-on-absence either (unrelated object, different finding; untouched here — not investigated further).
 - `Track::setColor` (`src/core/Track.cpp:1760-1764`) emits `colorChanged()` even when the value is unchanged, unlike `Clip::setColor` (`src/core/Clip.cpp:883-889`), which returns early. Left as is: changing it would alter the signal contract of every caller, which is outside this bug; the load site avoids the redundant emission locally instead.
+
+**Commit note.** In the commit body the two backticked attribute names were expanded by the shell before git saw them, so the first paragraph reads "applied  only when the attribute was present". The subject, the diff and this report carry the exact fields (`color`, `trackheight`); no code is affected. The message was left as committed rather than amended, because amending rewrites history.
