@@ -250,6 +250,37 @@ ControlResult setlist(const QJsonObject& args)
 	return ControlResult::success(state);
 }
 
+//! The index a step 'to' from @a current names: the entry beside the one open, or -1 when the name is no
+//! step and no index at all.
+int setlistTarget(const QString& to, int current)
+{
+	if (to == QLatin1String("previous")) { return current - 1; }
+	if (to == QLatin1String("next")) { return current + 1; }
+	bool numeric = false;
+	const int named = to.toInt(&numeric);
+	return numeric ? named : -1;
+}
+
+//! The refusal for a 'to' that names no entry. A step past either end of the set says so: it does not wrap,
+//! and it does not reopen the entry already open - the Perform view's buttons and the grid's Next/Previous
+//! Song refuse the same steps (PerformView::stepSong, SessionGridMenus::addSongStep). A name or index that is
+//! not in the set stays a bad argument.
+ControlResult noSetlistEntry(const QString& to, int current, int count)
+{
+	if (to == QLatin1String("next"))
+	{
+		return ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("the setlist ends at entry %1 of %1: 'next' has no entry after the last").arg(count));
+	}
+	if (to == QLatin1String("previous"))
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, current < 0
+			? QStringLiteral("the setlist has not started: entry 1 of %1 is its first ('next' opens it)").arg(count)
+			: QStringLiteral("the setlist starts at entry 1 of %1: 'previous' has no entry before the first").arg(count));
+	}
+	return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("no setlist entry %1").arg(to));
+}
+
 ControlResult setlistGo(const QJsonObject& args)
 {
 	QJsonObject state = setlistState();
@@ -257,11 +288,8 @@ ControlResult setlistGo(const QJsonObject& args)
 	if (items.isEmpty()) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("the setlist is empty (session.setlist)")); }
 	const QString to = args.value(QStringLiteral("to")).toString(QStringLiteral("next"));
 	const int current = state.value(QStringLiteral("index")).toInt(-1);
-	bool numeric = false;
-	const int named = to.toInt(&numeric);
-	const int index = to == QLatin1String("previous") ? std::max(0, current - 1)
-		: to == QLatin1String("next") ? std::min(static_cast<int>(items.size()) - 1, current + 1) : numeric ? named : -1;
-	if (index < 0 || index >= items.size()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("no setlist entry %1").arg(to)); }
+	const int index = setlistTarget(to, current);
+	if (index < 0 || index >= items.size()) { return noSetlistEntry(to, current, static_cast<int>(items.size())); }
 	// project.open's own handler: this call is the one irreversible step, not two records of it.
 	const ControlCommand* open = ControlRegistry::instance()->command(QStringLiteral("project.open"));
 	const ControlResult opened = open->handler({{QStringLiteral("path"), items.at(index).toString()}});

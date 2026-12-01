@@ -52,6 +52,9 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The setlist entry open now, -1 when the set has not started.
+int setlistIndex() { return run(QStringLiteral("session.setlist")).result.value(QStringLiteral("index")).toInt(-1); }
+
 SessionClockContext clockAt(tick_t ticks)
 {
 	SessionClockContext ctx;
@@ -299,6 +302,64 @@ private slots:
 		QCOMPARE(Engine::getSong()->projectFileName(), path);
 		QCOMPARE(run(QStringLiteral("session.setlist")).result.value(QStringLiteral("index")).toInt(), 0);
 		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("4")}}).errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}).ok);  // leave the preference empty
+	}
+
+	//! BUG 13 (cluster new-p11-51): a step past either end of the setlist is clamped onto the entry already
+	//! open, so it reports success for a project that did not change. Past an end there is no entry to open,
+	//! which is what Perform mode's two buttons and the grid's Next/Previous Song already assume
+	//! (PerformView::stepSong, SessionGridMenus::addSongStep): the step is refused, and the set, the index and
+	//! the open project stay as they were.
+	void aSetlistStepPastEitherEndIsRefused()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString first = dir.filePath(QStringLiteral("first.mmp"));
+		const QString second = dir.filePath(QStringLiteral("second.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(first));
+		QVERIFY(Engine::getSong()->saveProjectFile(second));
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first, second}}}).ok);
+		// 'next' walks the set: the first entry, then the second.
+		const ControlResult openedFirst = run(QStringLiteral("session.setlist_go"));  // the default is next
+		QVERIFY2(openedFirst.ok, qPrintable(openedFirst.errorMessage));
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		QVERIFY2(run(QStringLiteral("session.setlist_go")).ok, "next opens the second entry");
+		QCOMPARE(setlistIndex(), 1);
+		QCOMPARE(Engine::getSong()->projectFileName(), second);
+		// The reported bug: on the last entry 'next' reopened the second project and said it worked.
+		const ControlResult atTheLast = run(QStringLiteral("session.setlist_go"));
+		QVERIFY2(!atTheLast.ok, "'next' on the last entry must not report success");
+		QCOMPARE(atTheLast.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(atTheLast.errorMessage.contains(QStringLiteral("next")), qPrintable(atTheLast.errorMessage));
+		QCOMPARE(setlistIndex(), 1);
+		QCOMPARE(Engine::getSong()->projectFileName(), second);
+		// The same at the other end: 'previous' back to the first opens it, and one more 'previous' is refused.
+		QVERIFY2(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}}).ok,
+			"previous opens the first entry");
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		const ControlResult atTheFirst = run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}});
+		QVERIFY2(!atTheFirst.ok, "'previous' on the first entry must not reopen it");
+		QCOMPARE(atTheFirst.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(atTheFirst.errorMessage.contains(QStringLiteral("previous")), qPrintable(atTheFirst.errorMessage));
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		// A set that has not started has nothing before its first entry either: a new list resets the index.
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first, second}}}).ok);
+		QCOMPARE(setlistIndex(), -1);
+		const ControlResult beforeTheFirst = run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}});
+		QVERIFY2(!beforeTheFirst.ok, "a set that has not started has no previous entry to open");
+		QCOMPARE(beforeTheFirst.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(setlistIndex(), -1);
+		// A name or an index that is not there is still a bad argument, not the end of the set.
+		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("2")}}).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("sideways")}}).errorKind, ControlErrorKind::InvalidArgs);
+		// A one-entry set: 'next' opens it, and the step past it is refused rather than reopening it.
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first}}}).ok);
+		QVERIFY2(run(QStringLiteral("session.setlist_go")).ok, "next opens the only entry");
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		QCOMPARE(run(QStringLiteral("session.setlist_go")).errorKind, ControlErrorKind::Refused);
 		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}).ok);  // leave the preference empty
 	}
 
