@@ -220,8 +220,28 @@ RESULT: PASS
   file-length rows report "no new item in your files" (`gates-5.log`).
 - **Registration.** No new file was added; the gates' `fork-sources`, `all-sources-reproduce` and
   `no-upstream-regression` rows pass (`gates-5.log`).
+- **Not ALREADY-FIXED or FALSE-POSITIVE, so there is no code citation to give for that ASK.** The
+  verdict is FIXED: the pre-fix behaviour is reproduced in rows 2 and 30 (`Actual 0`, `Expected 3`),
+  and `readNoteEntryKeys` is new in this branch.
 - **Commands are logged, not piped.** Every row above names its log file, and each EXIT is the
   unpiped code of the command as written.
+
+### submit_check result
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p18-2`
+— log `submit-2.log`, EXIT 0:
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p18-2.md
+  PASS  tests added or changed - tests/src/core/NoteShapeValidationTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The earlier run (`submit-1.log`, EXIT 1) failed on the gates row for the file-length item described
+above; that is what the move in row 23 fixed.
 
 ## Other findings
 
