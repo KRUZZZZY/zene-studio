@@ -74,7 +74,9 @@ snapshot". I did not weaken that test.
 | `cd $LOGS && python3 -c '<extract the track.set_arm records from test-2.log>' > $LOGS/evidence-1.log 2>&1; echo EXIT=$?` | 0 | two `track.set_arm` records, both `"class": "irreversible"`, `"reversible": false` |
 | `cd $LOGS && QT_QPA_PLATFORM=offscreen python3 probe-disarm-transaction.py > $LOGS/evidence-2.log 2>&1; echo EXIT=$?` | 0 | the block quoted above; `PROBLEMS: []` |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $WT > $LOGS/gate-1.log 2>&1; echo EXIT=$?` | 0 | all eight gates PASS (`RESULT: PASS`), "0 changed files" |
-| `cd $WT && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p14-2 > $LOGS/submit-1.log 2>&1; echo EXIT=$?` | 1 | run **before** the report existed: "report ... missing", "nothing committed since the base"; re-run recorded below |
+| `cd $WT && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p14-2 > $LOGS/submit-1.log 2>&1; echo EXIT=$?` | 1 | run **before** the report existed: "report ... missing", "nothing committed since the base" |
+| `python3 -c 'import json;json.load(open("$LOGS/proof.json"))' > $LOGS/proof-validate.log 2>&1; echo JSON_EXIT=$?` | 0 | the proof manifest parses (`JSON_EXIT=0`) |
+| `cd $WT && python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $WT new-p14-2 > $LOGS/submit-2.log 2>&1; echo EXIT=$?` | 0 | `RESULT: PASS - submit`, "tests added or changed - claim-only closure" |
 
 No product files were changed, so there is no `fix.patch`, no RED/GREEN pair and no rebuild to
 prove: the finding is closed at step 2 of the procedure. The negative claim is proven by the code
