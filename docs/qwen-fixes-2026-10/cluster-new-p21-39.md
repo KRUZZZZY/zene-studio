@@ -151,6 +151,10 @@ The shell printed `EXIT=0` for that run (log `gates-1-feature-check.log`, unpipe
 | --- | --- |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-39 new-p21-39` | log `gates-2-submit-check.log`, shell `EXIT=0`; every item PASS, `RESULT: PASS - submit` |
 
+Re-run unchanged after the last report commit (log `gates-4-submit-check-final.log`,
+`SUBMIT_EXIT=0`, `RESULT: PASS - submit`), because the check is run again when the session
+ends.
+
 ```
 PRE-SUBMIT CHECK for new-p21-39
   PASS  commits on the branch
