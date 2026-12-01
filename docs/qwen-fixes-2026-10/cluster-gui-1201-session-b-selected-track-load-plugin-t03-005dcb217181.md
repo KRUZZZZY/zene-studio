@@ -182,12 +182,16 @@ the seam gui-1129 and the Second Tool fix used.
   caller and every other `CommandCall` producer is listed above and keeps the documented default; the shared
   footer and the flag's type are untouched, so the palette and the Command Lists dialog still print ids. The
   entry has exactly one route into this form.
-- **No collateral damage.** No saved data, project or config path changed: the diff is a menu entry and a
-  string table entry on the GUI thread. The registry description, its schema, its reversibility rows and
-  `commands_snapshot.json` are byte-identical (`git status` lists four files: the two product files, the test
-  and the registration list). No limit or check was added, so no other caller can be rejected by it. The forms
-  that keep their id still show it in the family run: `CommandFormTest` EXIT=0, `MasteringChoicesGuiTest`
-  EXIT=0, `DevicePanelTest` EXIT=0, `CommandPaletteTest` EXIT=0.
+- **No collateral damage; old projects and saved data load exactly as before.** The diff is a menu entry and a
+  displayed string on the GUI thread: no project file, config key, save/load path, schema or reversibility row
+  changed, so every project and every saved setting is read and written as it was. The command id, its args and its
+  result are untouched, so `commands_snapshot.json` is byte-identical and `ControlCommandsSnapshot` is unaffected.
+  Nothing added is a limit or a check, so no other caller can be rejected by it. `git status` after the commit lists
+  nothing; the commit holds exactly five files (the two product files, the test, the registration list, this report).
+  The forms that must keep their id still show it in this session's family run: `CommandFormTest` EXIT=0,
+  `MasteringChoicesGuiTest` EXIT=0, `DevicePanelTest` EXIT=0, `CommandPaletteTest` EXIT=0 (`test-5-family.log`).
+- **ALREADY-FIXED / FALSE-POSITIVE evidence:** not applicable - the verdict is FIXED, and the RED logs above
+  (`test-1-red.log`, `test-2-red.log`, `test-6-reverted.log`, each EXIT=8) are the reproduction on this branch.
 - **Realtime, undo, commands.** Nothing new on the audio thread (no render, process or play code touched).
   No undo step is added or changed by this fix; the wording describes the pre-existing `plugin.load` record.
   No control command was added or removed, and `ControlCommandsSnapshot` is unaffected (ids only; the file is
