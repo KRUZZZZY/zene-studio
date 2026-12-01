@@ -130,6 +130,9 @@ No skip, no weakened assertion, no existing test changed.
 | `./ScriptMemoryBudgetTest` (per-slot, fix restored) | 0 — `Totals: 8 passed, 0 failed` | `test-4-reapply-slots.log` |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — every row PASS | `gates-1-feature-check.log` |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --base 005dcb2171 --worktree <worktree>` | **0** — "weakening, registration and ratchet checks pass against base 005dcb2171" | `gates-2-submit-extra.log` |
+| `cmake --build build --target tripleoscillator -j4` (the family test needs the plugin in this tree) | 0 | `build-5-plugin.log` |
+| `cmake --build build --target ScriptEngineTest ScriptBudgetActionTest -j4` (split applied) | 0 | `build-6-family.log` |
+| `cd build/tests && ctest -R 'ScriptMemoryBudgetTest\|ScriptEngineTest\|ScriptBudgetActionTest' --output-on-failure` (split applied) | **0** — 3/3 passed | `test-6-family-final.log` |
 
 ## Self-check
 
@@ -168,7 +171,12 @@ No skip, no weakened assertion, no existing test changed.
   allocator requests are object-sized, and the already-refused 1 MiB + 1 case in the same test file
   still takes the budget branch: `test-8-reapply-slots.log`). The family run
   `ctest -R 'ScriptMemoryBudgetTest|ScriptEngineTest|ScriptBudgetActionTest'` is **0**, 3/3
-  (`test-12-family-final.log`; `ScriptEngineTest` alone, after the plugin build, is `test-11-family-plugin.log`).
+  (`test-6-family-final.log` this round; round 1's is `test-12-family-final.log`). The first round-2
+  attempt failed the same way round 1's did (`test-5-family.log`, exit 8: `ScriptEngineTest:
+  testInstrumentParameterReadWrite`, `displayName()` "dummy"): `build/plugins` had been reconfigured
+  after round 1 and the TripleOscillator binary was gone, so the case could not load its instrument.
+  Building `tripleoscillator` (`build-5-plugin.log`, exit 0) and rerunning gave 3/3 with the split in
+  place, no code change — the failure is the build tree, not this fix.
   `ScriptEngineTest` first failed
   (`testInstrumentParameterReadWrite`: `displayName()` "dummy" instead of "TripleOscillator");
   `build/plugins/TripleOscillator/` held only `moc_TripleOscillator.cpp_parameters`, no plugin
@@ -207,6 +215,8 @@ No skip, no weakened assertion, no existing test changed.
   size is "diagnosed at compile time rather than handed to realloc"; that is true of the warning but
   not of the outcome (GCC deleted the call, which is the bug). Left as written because the case it
   documents is the one the patrol reported.
-- `build/plugins/TripleOscillator` was not built in this worktree, which fails
-  `ScriptEngineTest::testInstrumentParameterReadWrite` for anyone running the `Script*` family
-  before `cmake --build build --target tripleoscillator` (evidence above).
+- `build/plugins/TripleOscillator` is not kept built in this worktree — it was missing again after the
+  reconfigure between rounds 1 and 2 — and `ScriptEngineTest::testInstrumentParameterReadWrite` fails
+  until `cmake --build build --target tripleoscillator` is run (`test-5-family.log` red,
+  `test-6-family-final.log` green, same code). Worth a `check-coverage`-style note so the `Script*`
+  family is not read as regressed by every lane that runs it before the plugins.
