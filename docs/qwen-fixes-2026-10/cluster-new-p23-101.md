@@ -124,7 +124,7 @@ So the reported "bug" is the standard behaviour, and the "fix" is the defect.
   `39f2979295 feat(instruments): the built-in SFZ Player on sfizz, plugin.open_file (Q050-484)`. The working
   tree is clean (`git status --porcelain` empty), so the file is byte-identical to that commit's blob
   (sha256 `522791c2a2f1959193fdff61f4668c5ba894459753170b2246971272ee8ddc47`).
-- The copy is upstream ghc::filesystem v1.5.14 (`README.md:157`, `external/filesystem/CMakeLists.txt:5`).
+- The copy is upstream ghc::filesystem v1.5.14 (`README.md:157`, `external/filesystem/CMakeLists.txt:4`).
 - Two independent public copies carry the same branch, the same `// was:` comment and the same guard: grep.app
   hit `cinder/Cinder` `include/ghc/filesystem.hpp:2129-2131` and `flightlessmango/MangoHud`
   `include/filesystem.h:2434` (query and decoded excerpt in `evidence-6-upstream-grep-app.txt`). No fork-only
@@ -134,7 +134,9 @@ So the reported "bug" is the standard behaviour, and the "fix" is the defect.
 ### 6. Callers and siblings (nothing changes, so nothing can be affected)
 
 - Inside the vendored library the empty append has exactly one caller, `lexically_normal` at :3273. The
-  non-empty path of `operator/=` (:2622-2660) was exercised by the probe and matches `std::filesystem`.
+  non-empty path of `operator/=` (:2631-2655) was exercised by the probe and matches `std::filesystem`, and the
+  library's other sibling append, `path::append_name` (:2657-2661), only reaches `operator/=` with an empty
+  left path (where the guard adds nothing) or appends by hand.
 - Inside sfizz, `fs::path` appends are offline: `plugins/SfzPlayer/sfizz/src/sfizz/FilePool.cpp:171,185,196`
   (sample resolution) and the `fs::canonical`/`rootDirectory / filename` uses at :302, :324, :396, :464, :480;
   none of them passes an empty component except a trailing element of `relative_path()`, where a trailing
@@ -171,7 +173,7 @@ So the reported "bug" is the standard behaviour, and the "fix" is the defect.
 | Probe run, mutated header | `./ghc-vs-std-proposed` | 1 | `evidence-5-proposed-compare.log` (PROPOSED_RUN_EXIT=1, `MISMATCH: 8`) |
 | Upstream-copy check | `https://grep.app/api/search?q=...has_filename())` | n/a | `evidence-6-upstream-grep-app.txt` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` (eight rows PASS, `RESULT: PASS`) |
-| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-101` | 0 | `submit-check-1.log` (`RESULT: PASS - submit`, no FAIL) |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-101` | 0 | `submit-check-1.log` (`RESULT: PASS - submit`, no FAIL); re-run on the final commit as `submit-check-3.log`, also exit 0 |
 | Working tree after the commit | `git status --porcelain` | 0 (empty) | — |
 
 The probe source is kept beside the logs as `ghc-vs-std-path.cpp`
