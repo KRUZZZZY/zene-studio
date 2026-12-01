@@ -20,10 +20,11 @@ null participants, and the next line dereferenced one.
 
 The skip itself is not the defect: it is the file's designed precondition (file header, and
 `include/LinkPeerTransport.h:52-66`). I measured the same platform property myself with an
-independent two-socket probe (`$TMPDIR/mcprobe`, built with `cc`): sending to 224.76.78.75:20808
-and joining on `INADDR_ANY` gave `sendto=5 poll=0` (nothing delivered); pinning both sockets to
-`127.0.0.1` gave `sendto=5 poll=1`, `recv=5 'PROBE'`. So this host cannot loop that multicast
-datagram on its default interface, and `delivered=false` is an honest measurement.
+independent two-socket probe (source and both runs saved as `mcprobe.c`,
+`mcprobe-default-iface.log`, `mcprobe-loopback-iface.log` in the run's log folder): sending to
+224.76.78.75:20808 and joining on `INADDR_ANY` gave `sendto=5 poll=0` (nothing delivered); pinning
+both sockets to `127.0.0.1` gave `sendto=5 poll=1`, `recv=5 'PROBE'`. So this host cannot loop that
+multicast datagram on its default interface, and `delivered=false` is an honest measurement.
 
 ## The fix (one file, 26 +/9 -)
 
