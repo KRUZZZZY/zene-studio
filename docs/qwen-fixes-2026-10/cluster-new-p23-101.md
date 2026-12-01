@@ -1,4 +1,7 @@
-FALSE-POSITIVE — cluster new-p23-101 (ghc::filesystem `path::operator/=` with an empty right-hand side)
+FALSE-POSITIVE
+
+cluster new-p23-101 — ghc::filesystem `path::operator/=` with an empty right-hand side, judged against
+`[fs.path.append]`, the vendored code and an executed probe.
 
 ## Verdict
 
