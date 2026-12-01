@@ -473,8 +473,15 @@ void TimeLineWidget::mousePressEvent(QMouseEvent* event)
 		m_action = getPunchAction(event);
 		// Owner 2026-10-29 (a Windows tester could not set a loop): the loop's drawn handles take a plain drag, as in
 		// other DAWs; Shift was the only way. A press on either edge of the loop (within its handle) moves that edge.
+		// gui-1201: BOTH edges are offered, so the brace has to be at least two handles wide for a press to aim at
+		// one. A narrower brace - a sliver at low zoom, a brace shorter than its own handles, or no range at all -
+		// has its handles reaching past each other and out over the ruler beside it, where the bar lines are, so a
+		// press there seeks instead: the ruler's first bars stayed unreachable while a handle took them, and Play
+		// then started from the position the press never moved. Shift still moves the loop markers at any zoom
+		// (getLoopAction, above).
 		const int grab = std::max(m_loopHandleWidth, 6);
-		if (m_action == Action::NoAction || m_action == Action::MovePositionMarker)
+		const int braceWidth = markerX(m_timeline->loopEnd()) - markerX(m_timeline->loopBegin());
+		if (braceWidth >= 2 * grab && (m_action == Action::NoAction || m_action == Action::MovePositionMarker))
 		{
 			if (std::abs(pos.x() - markerX(m_timeline->loopBegin())) <= grab) { m_action = Action::MoveLoopBegin; }
 			else if (std::abs(pos.x() - markerX(m_timeline->loopEnd())) <= grab) { m_action = Action::MoveLoopEnd; }
