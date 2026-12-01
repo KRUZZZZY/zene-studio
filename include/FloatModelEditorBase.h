@@ -100,6 +100,9 @@ signals:
 	void sliderMoved(float value);
 
 protected:
+	//! A control whose model died stays out of use; enabling it while it still has no model does not
+	//! bring it back (see disableForLostModel()).
+	bool event(QEvent* event) override;
 	void contextMenuEvent(QContextMenuEvent * me) override;
 	void dragEnterEvent(QDragEnterEvent * dee) override;
 	void dropEvent(QDropEvent * de) override;
@@ -235,10 +238,13 @@ private slots:
 
 private:
 	void watchModelLifetime(Model* model);
+	//! Takes the control out of use for a model that is gone, without recording it as an explicit
+	//! disable of the interface (see setModel() for why that record matters).
+	void disableForLostModel();
 
 	//! Set when the control disabled ITSELF because its bound model was destroyed, so that binding a
-	//! live model again can undo exactly that disable - never one the interface made (Qt's
-	//! Qt::WA_ForceDisabled, "explicitly disabled"). See setModel() and watchModelLifetime().
+	//! live model again can undo exactly that disable - never one the interface applied afterwards
+	//! (Qt::WA_ForceDisabled, "explicitly disabled"). See setModel() and watchModelLifetime().
 	bool m_disabledByModelLoss = false;
 
 	InteractionType m_interaction = InteractionType::None;

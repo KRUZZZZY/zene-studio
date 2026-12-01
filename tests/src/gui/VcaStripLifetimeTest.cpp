@@ -385,6 +385,40 @@ private slots:
 		QVERIFY(editor.isEnabled());
 	}
 
+	//! Round 2, the reviewer's case: the interface disables the control AFTER its model was destroyed,
+	//! before a replacement is bound. That disable is the interface's own, and rebinding must keep it.
+	void anOwnerDisableAfterModelLossIsKeptWhenAModelIsRebound()
+	{
+		FloatModelEditorBase editor;
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(doomed);
+		delete doomed;             // the control takes itself out of use
+		QVERIFY(!editor.isEnabled());
+		editor.setEnabled(false);  // and now the interface disables it on its own account
+		FloatModel replacement(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(&replacement);
+		QCOMPARE(editor.model(), &replacement);
+		QVERIFY(!editor.isEnabled());
+	}
+
+	//! The counterpart the mechanism needs: with no model there is nothing to drive, so an interface that
+	//! enables the control while its model is still missing must not put it back in use. Binding a model
+	//! afterwards still does.
+	void anOwnerEnableAfterModelLossLeavesTheControlOutOfUseUntilAModelIsBound()
+	{
+		FloatModelEditorBase editor;
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(doomed);
+		delete doomed;
+		QVERIFY(!editor.isEnabled());
+		editor.setEnabled(true);
+		QVERIFY2(!editor.isEnabled(), "a control with no model must stay out of use");
+		FloatModel replacement(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(&replacement);
+		QCOMPARE(editor.model(), &replacement);
+		QVERIFY(editor.isEnabled());
+	}
+
 	//! The GUI capture for this cluster: the product's own Knob (the class the volume, pan and plugin
 	//! controls use) driven through the reported sequence inside the real main window, so the product's
 	//! `window.screenshot` command renders what the interaction left behind. A Knob paints the same
