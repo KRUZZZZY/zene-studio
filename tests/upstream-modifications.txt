@@ -6327,3 +6327,4 @@ src/core/DrumSynth.cpp	cluster new-p16-61: parse integer .ds settings with strto
 src/core/DrumSynth.cpp	cluster 3742: GetDSFileSamples() takes an optional frame window and renders and allocates only the covering blocks, still returning the full length; covered by BrowserFeaturesWindowTest::longDrumSynthRendersOnlyTheWindow.
 include/DrumSynth.h	cluster 3742: declares the optional maxFrames window, renderedFrameCount() and the LMMS_TESTING render-size seam.
 src/core/SampleDecoder.cpp	cluster 3742: decodeLimited() renders a DrumSynth file only up to the analysis window (renderDrumSynth) instead of rendering it whole and cutting it.
+tests/src/gui/SampleEditorDialogTest.cpp	cluster new-p10-350-port: regression for a typed sample-editor time whose frames overflow qint64 (or whose parse runs past double range) being refused instead of reading as a frame the field clamps to 0; the largest representable time and the bounded bars|beats path stay accepted.
