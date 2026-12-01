@@ -100,7 +100,7 @@ non-void helper), `test-1` EXIT=8 (the probe's measurement was not settled - the
 one more event-loop turn is clean, `test-2`/`test-3`), `test-4` EXIT=8 (an earlier version of the committed
 test did not reset the scrollbar that the neighbouring pin case leaves scrolled; `trackViewAt` takes a
 viewport position and adds the scrollbar's value itself, so the committed test sets the bar to 0 and asserts
-it, `:502-504`). Each of these was fixed in the measurement, never in the product.
+it, `:501-503`). Each of these was fixed in the measurement, never in the product.
 
 No product file was changed. The only change in this commit is the regression case in
 `tests/src/gui/TrackFolderMenuTest.cpp` (an inherited test file already registered in
@@ -162,7 +162,7 @@ Rerun after the report was committed (`logs/submit-2.log`, unpiped `EXIT=0`): th
 
 ## Other findings
 
-- `TrackContainerView::totalHeightOfTracks()` (`src/gui/editors/TrackContainerView.cpp:676-685`) sums **every**
+- `TrackContainerView::totalHeightOfTracks()` (`src/gui/editors/TrackContainerView.cpp:676-684`) sums **every**
   row, including rows the list does not draw (hidden rows and a pinned row), and `SongEditor` uses it to size
   the position line (`src/gui/editors/SongEditor.cpp:767`). `docs/TRACK-FOLDER-DESIGN.md:177` says it must
   skip hidden rows. That is a different function from the one this finding names, so it is reported here, not
