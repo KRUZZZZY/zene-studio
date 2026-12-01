@@ -148,6 +148,7 @@ message, which the empty-state paint at `:150-155` then draws.
 - `src/gui/shell/WaveformPreview.cpp:150-155` has no fallback text of its own: if a future producer
   of `browser.peaks` ever answered success with an empty array, the preview would paint blank.
   Unreachable today (above); noted, not changed, to keep this job to the reported behaviour.
-- My probe reads the task state from a key path that `app.task` does not use, so its background leg
-  printed `state=None`. That field is not evidence for anything here; the background leg's evidence
-  is the `browser.peaks` answer taken after the job, shown above.
+- My probe's per-job poll read the task state from the wrong key, so it printed `state=None` every
+  time; that field proves nothing and is not used. The background leg's evidence is that
+  `browser.peaks` refuses the very file `browser.peaks_start` was asked to read, and the static
+  rule at `src/core/PeakJobs.cpp:143-146` is what rules out an adopted empty entry.
