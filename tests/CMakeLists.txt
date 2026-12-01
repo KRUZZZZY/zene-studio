@@ -1412,6 +1412,10 @@ set(LMMS_TESTS
 	# Q050-121: Project Media's usage/state columns, the Unused view, and the injected
 	# confirmation proving Cancel keeps and Confirm removes only the selected unused file.
 	src/gui/BrowserProjectMediaTest.cpp
+	# gui-1129: the Search view's rows in the Browser panel's own 280 px column (and at the
+	# shell's 220 px floor) - every search control whole inside the view, the metadata toggle
+	# on a row of its own, a click on it, and a wide view still one row.
+	src/gui/BrowserSearchRowsTest.cpp
 	# The shell window's own startup: a floating editor hides its whole frame, and an unattended
 	# first run does not record the skipped setup as done.
 	src/gui/MainWindowTest.cpp
@@ -4378,6 +4382,7 @@ set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

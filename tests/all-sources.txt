@@ -258,6 +258,7 @@ include/BrowserPanel.h
 include/BrowserPeakCache.h
 include/BrowserResults.h
 include/BrowserSearch.h
+include/BrowserSearchRow.h
 include/BrowserSearchView.h
 include/BrowserTagMenu.h
 include/BufferManager.h
@@ -2442,6 +2443,7 @@ src/gui/AudioDeviceSetupWidget.cpp
 src/gui/AutomatableModelView.cpp
 src/gui/AutomationModeMenu.cpp
 src/gui/BrowserResults.cpp
+src/gui/BrowserSearchRow.cpp
 src/gui/BrowserSearchView.cpp
 src/gui/BrowserSearchViewMedia.cpp
 src/gui/BrowserTagMenu.cpp
@@ -3447,6 +3449,7 @@ tests/src/gui/BackgroundTasksGuiTest.cpp
 tests/src/gui/BitInvaderViewLengthTest.cpp
 tests/src/gui/BrowserDragUrlTest.cpp
 tests/src/gui/BrowserProjectMediaTest.cpp
+tests/src/gui/BrowserSearchRowsTest.cpp
 tests/src/gui/BrowserTagMenuTest.cpp
 tests/src/gui/BrowserTempoKeyGuiTest.cpp
 tests/src/gui/CPULoadWidgetTest.cpp
