@@ -33,6 +33,7 @@
 #include <QDesktopServices>
 #include <QDomElement>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMdiArea>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -48,6 +49,7 @@
 #include "SessionAnnouncements.h"
 #include "AboutDialog.h"
 #include "ArrangerFileDrop.h"
+#include "AudioDummy.h"
 #include "AudioEngine.h"
 #include "AutomationEditor.h"
 #include "BrowserPanel.h"
@@ -678,6 +680,9 @@ void MainWindow::finalize()
 			fflush( stderr );
 		}
 	}
+	// gui-1201 / D-FRS4: a configured Dummy device is a VALID device, so the check above stays
+	// quiet for it and the workspace used to say nothing at all about an output nobody can hear.
+	showAudioOutputNotice();
 
 	// Every editor is a panel's content now (docs/UI-SHELL.md §3): the shell decides which
 	// region shows it, per view, and the footer and View menu switch it.
@@ -708,6 +713,40 @@ void MainWindow::finalize()
 		}
 	}
 	m_shell->restoreConfiguredLayout();
+}
+
+
+QString MainWindow::audioOutputNotice(const QString& runningDevice, bool startFailed)
+{
+	if (startFailed)
+	{
+		return tr("No sound output: the audio device did not start. "
+			"Nothing you play can be heard - Settings > Audio changes it.");
+	}
+	// The Dummy device is valid, so it never reaches the warning above; it is the other half of
+	// audio.test_tone's `audible` (ControlCommandsAudioTestTone.cpp). A device you can hear adds
+	// nothing to the window: this is a notice about silence, not an output meter.
+	if (runningDevice != AudioDummy::name()) { return QString(); }
+	return tr("No sound output: %1. Nothing you play can be heard - Settings > Audio changes it.")
+		.arg(runningDevice);
+}
+
+
+void MainWindow::showAudioOutputNotice()
+{
+	const QString text = audioOutputNotice(Engine::audioEngine()->audioDevName(),
+		Engine::audioEngine()->audioDevStartFailed());
+	if (text.isEmpty()) { return; }
+	// Persistent and part of this window: not the eight-second status message the rest of this
+	// file shows, and not the modal the interactive fallback opens, which an unattended run (and
+	// the GUI sweep) never sees. The running device is fixed for the whole session - audio.device_set
+	// stores the preference for the NEXT start (applied=next_start, live_switch=false), as the
+	// product's own settings dialog does - so one notice computed here cannot go stale.
+	m_audioOutputNotice = new QLabel(text, this);
+	m_audioOutputNotice->setObjectName(QStringLiteral("audioOutputNotice"));
+	m_audioOutputNotice->setToolTip(tr("Running audio output: %1. Choose a device in Settings > Audio "
+		"and restart Zene Studio to hear anything.").arg(Engine::audioEngine()->audioDevName()));
+	statusBar()->addPermanentWidget(m_audioOutputNotice);
 }
 
 

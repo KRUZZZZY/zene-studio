@@ -1961,6 +1961,9 @@ IF(ZENE_UPDATE_CHECK_ENABLED)
 ENDIF()
 # Q050-183.1: Settings > Audio's running output box and its test tone, over the real Settings dialog.
 LIST(APPEND LMMS_TESTS src/gui/AudioOutputStatusBoxTest.cpp)
+# gui-1201 (D-FRS4): the workspace itself says when its running audio output is one nobody can
+# hear (the Dummy device, a valid device), over the real main window.
+LIST(APPEND LMMS_TESTS src/gui/AudioOutputNoticeTest.cpp)
 
 # Peer-to-peer collaboration (0.5.0 F6): the invite, the TLS-PSK transport and the port-mapping
 # codecs exist only with Qt Network.
@@ -4551,6 +4554,7 @@ if(ZENE_UPDATE_CHECK_ENABLED)
 endif()
 set_tests_properties(ReferenceProjectPanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(AudioOutputStatusBoxTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(AudioOutputNoticeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TelemetryConsentDialogTest AafImportMenuTest TrackIconsLevelBarTest TrackGripContrastTest ArrangerKeysNavigatorTest ToolMenuAtPointerTest ArrangerClipboardKeysTest NoteBackgroundAudioTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(NoteTransformActionsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MpeInputActionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
