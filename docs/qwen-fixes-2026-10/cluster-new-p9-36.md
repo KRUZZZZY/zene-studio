@@ -80,7 +80,8 @@ An earlier cycle (`logs/fix2.patch`, `logs/build-2-reverted.log`, `logs/test-red
 | --- | --- | --- |
 | Gates, after the complexity refactor | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <wt> > logs/feature-check-2.log 2>&1; echo "EXIT=$?" >> logs/feature-check-2.log` | EXIT=0: fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity, file-length all PASS |
 | Gates, first pass (before the refactor) | the same command > `logs/feature-check-1.log` | EXIT=0 at the time; `submit_check.py` then re-ran the gates and reported `complexity FAIL - new function over target: lmms::registerExportSetDither (CCN 11)`, which is what the refactor above answers |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <wt> new-p9-36 > logs/submit-check-1.log 2>&1; echo "EXIT=$?" >> logs/submit-check-1.log` | EXIT=1 - the complexity row above; every other row PASS |
+| Completion check, first run | the same command > `logs/submit-check-1.log` | EXIT=1 - the complexity row above; every other row PASS |
+| Completion check, after the refactor and the report update | the same command > `logs/submit-check-2.log` | **EXIT=0**: commits on the branch, working tree clean, report, tests added or changed, and gates (feature_check.py) all PASS |
 
 Files changed: `src/core/ControlCommandsExport.cpp` (product) and `tests/control-export-settings.py` (regression). `src/core/ControlCommandsExport.cpp` is already listed in `tests/fork-sources.txt:1810` and `tests/upstream-modifications.txt:5240`, and the test is already registered at `tests/CMakeLists.txt:7841`, so no registration list changed - the fork-sources gate confirms it. No control command was added, so the `ControlCommandsSnapshot` canary is untouched.
 
