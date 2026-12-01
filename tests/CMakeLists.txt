@@ -841,6 +841,10 @@ set(LMMS_TESTS
 	# A JournallingObject restored with a file id while no project journal exists
 	# (before Engine::init): the restore must not dereference the null journal.
 	src/core/JournallingObjectRestoreTest.cpp
+	# The id a journalling object gives back (cluster new-p21-201): an object built
+	# with no journal carries id 0, and destroying it - or giving it an id - while
+	# an engine is live must not write that id into the journal's table.
+	src/core/JournallingObjectIdReleaseTest.cpp
 	src/core/UndoBoundsTest.cpp
 	# WF-033: the undo history saved with the project - a real save -> open -> undo
 	# round trip through the control surface, checking every undo against the
