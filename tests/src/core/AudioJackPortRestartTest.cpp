@@ -28,7 +28,10 @@
 #include <cstdint>
 #include <vector>
 
+#include "AudioEngine.h"
+#include "AudioInputPath.h"
 #include "AudioJack.h"
+#include "Engine.h"
 
 namespace lmms
 {
@@ -37,6 +40,22 @@ class AudioJackPortRestartTest : public QObject
 {
 	Q_OBJECT
 private slots:
+	void initTestCase()
+	{
+		// Cluster 4598: a server name nobody runs and no autostart, so every jack_client_open in
+		// this test fails at once whatever JACK setup the host has: no server, no timing.
+		qputenv("JACK_DEFAULT_SERVER",
+			QByteArray("zene-4598-no-server-") + QByteArray::number(QCoreApplication::applicationPid()));
+		qputenv("JACK_NO_START_SERVER", "1");
+		Engine::init(true);
+		QVERIFY(Engine::audioEngine() != nullptr);
+	}
+
+	void cleanupTestCase()
+	{
+		Engine::destroy();
+	}
+
 	void newClientStateDropsPortsFromTheDeadClient()
 	{
 		// These are the stale vectors left when JACK shuts a client down. The
@@ -69,6 +88,63 @@ private slots:
 			QVERIFY(widget->findChild<QLineEdit*>() != nullptr);
 			delete widget;
 		}
+	}
+
+	// Cluster 4598: JACK dropping the client (shutdownCallback, what jack_on_shutdown runs) closes
+	// the capture the client held, and the restart's reopen (initJackClient, which fails with no
+	// server) leaves it closed - not the dead device's four channels.
+	void shutdownClosesCaptureAndAFailedRestartKeepsItClosed()
+	{
+		bool opened = true;
+		AudioJack jack(opened, Engine::audioEngine());
+		QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");
+		publishFourChannelCapture();
+
+		AudioJack::shutdownCallback(&jack);
+
+		QVERIFY(jack.jackClient() == nullptr);
+		QVERIFY(!AudioInputPath::live().open);
+		QVERIFY(!AudioInputPath::live().reason.isEmpty());
+		QCOMPARE(AudioInputPath::recordableChannelCount(), AudioInputPath::DefaultChannels);
+
+		QVERIFY(!jack.initJackClient());
+		QVERIFY(!AudioInputPath::live().open);
+		QCOMPARE(AudioInputPath::recordableChannelCount(), AudioInputPath::DefaultChannels);
+	}
+
+	// Cluster 4598: capture already reads closed when the restart is requested (zombified, which
+	// queues restartAfterZombified), so the reopen never starts from a stale open state.
+	void captureReadsClosedWhenTheRestartIsRequested()
+	{
+		bool opened = true;
+		AudioJack jack(opened, Engine::audioEngine());
+		QVERIFY2(!opened, "a JACK server accepted the client despite the unreachable server name");
+		publishFourChannelCapture();
+
+		int requests = 0;
+		bool openWhenRequested = true;
+		connect(&jack, &AudioJack::zombified, this, [&] {
+			++requests;
+			openWhenRequested = AudioInputPath::live().open;
+		}, Qt::DirectConnection);
+
+		AudioJack::shutdownCallback(&jack);
+
+		QCOMPARE(requests, 1);
+		QVERIFY(!openWhenRequested);
+	}
+
+private:
+	//! What startProcessingImpl publishes for a running client: four capture channels open.
+	static void publishFourChannelCapture()
+	{
+		AudioInputPath::Plan plan;
+		plan.channels = 4;
+		plan.left = 0;
+		plan.right = 1;
+		AudioInputPath::publishOpen(plan, 4, 48000, QStringLiteral("float"));
+		QVERIFY(AudioInputPath::live().open);
+		QCOMPARE(AudioInputPath::recordableChannelCount(), 4);
 	}
 };
 
