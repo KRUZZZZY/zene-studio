@@ -141,32 +141,65 @@ changed files are fork-NEW sources already listed in `tests/fork-sources.txt` (`
 
 ## Self-check
 
-- **Decision is backed by evidence.** REAL, not by opinion: the old `leaves` expression at
-  `src/gui/CommandPalette.cpp:421` closes for an action and a form but not for a command entry, and the
-  sweep's `Undo: done` is `runNow`'s success string (`:229-232`) written to a palette that never closed.
-  The capture shows the command row that was selected.
-- **The regression test FAILS without the product change and PASSES with it.** RED `test-2-red.log` exit
-  **8** (product unfixed, final test file), RED again through the reverse patch `test-6-redproof.log` exit
-  **8**, GREEN `test-8-greenproof.log` exit **0**; the capture slot is red at `test-7-redproof-capture.log`
-  exit **1** and green at `test-9-greenproof-capture.log` exit **0**.
-- **The tests are deterministic.** No clock, timer, sleep or race: keystrokes are delivered synchronously
-  with `QTest::keyClick`/`keyClicks`, the filter text is set through the widget, the run is synchronous
-  (`ControlRegistry::invoke`), and every assertion reads a state that call left. No skip of any kind was
-  added.
-- **The fix is at the cause and complete.** The decision now asks "did anything run?" instead of "what
-  kind of entry is this?", which is the same question the button label and the confirmation already answer
-  from the entry; the boundary case (nothing ran) keeps the reason readable. Every caller of `runRow` goes
-  through it, `paletteActivate`/`paletteRunWithDefaults` are unchanged, and `ShortcutsPage::runRow` - the
-  other path into `paletteActivate` - is unchanged because it only ever runs menu actions and stays open
-  by its own design.
-- **No collateral damage.** No header, no file format, no save journal, no undo step, no command id, no
-  limit or check was added or changed; the family run (3 targets) and the 8 gates pass. The change is
-  GUI-thread only, so nothing new allocates, locks, waits or logs on the audio thread.
-- **Unverified:** the palette's own `m_status` line is no longer visible after a successful run (it never
-  was after a menu action). A command that FAILS from the palette therefore closes with its reason
-  unwritten - the product's channel for that is the main window status bar
-  (`dispatchShellCommand`, `src/gui/ControlCommandsShell.cpp:504-517`), which this change does not use.
-  Recorded under Other findings rather than fixed here, since it is a second entry point.
+Five pre-submit ASK items, each answered with the evidence; `submit_check.py` (`submit-1.log`, EXIT 0)
+printed them in this order.
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   RED with the product change reverted by the reverse patch: `red-1-apply.log` `git diff -- ...
+   src/gui/CommandPalette.cpp` DIFF_EXIT=0, `git apply -R .../fix.patch` REVERT_EXIT=0, rebuild
+   `build-8-redproof.log` EXIT=0 (its own log shows `Building CXX object
+   src/CMakeFiles/lmmsobjs.dir/gui/CommandPalette.cpp.o`), then `test-6-redproof.log` **EXIT=8** -
+   `'openPalette() == nullptr' returned FALSE` and `'!palette.isVisible()' returned FALSE`, `Totals: 16
+   passed, 2 failed`. GREEN with it re-applied: `green-1-apply.log` APPLY_EXIT=0, `build-9-greenproof.log`
+   EXIT=0, `test-8-greenproof.log` **EXIT=0**. The standalone capture run is red at
+   `test-7-redproof-capture.log` **EXIT=1** and green at `test-9-greenproof-capture.log` **EXIT=0**. The
+   first RED (`test-2-red.log`, **EXIT=8**) was taken before the fix was ever written, so the test was
+   never merely describing the code.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** No timer, sleep or clock is
+   used anywhere in the three slots. The seams are the widget itself and the public palette API:
+   `QTest::keyClick`/`QTest::keyClicks` deliver a key press to the filter field or the list synchronously
+   (`QApplication::notify` -> the palette's `eventFilter`), the run is a synchronous
+   `ControlRegistry::invoke`, and every assertion reads the state that call left (`QCOMPARE(g_noopRuns,
+   before + 1)`, `palette.isVisible()`, `openPalette() == nullptr`). The capture's two states come from
+   the product's own `window.screenshot` command, with no readiness polling; the only event-loop turns are
+   `QCoreApplication::processEvents()` after `show()`, which coalesces pending posted events rather than
+   waiting for a time, and `WA_DeleteOnClose`-deleted palette is asserted through
+   `QApplication::topLevelWidgets()`, so the check does not depend on when the delete lands. No skip
+   (`QSKIP`, `QEXPECT_FAIL` or any other) was added.
+3. **"The fix is at the cause and complete: every caller and sibling was checked."** The cause is the
+   decision rule in `runRow` (`src/gui/CommandPalette.cpp:421` as found, now `:438` through
+   `runsNow`, `:421-426`). Callers of `runRow`: the Run button (`:356`), `itemActivated` (`:353`), the
+   Return/Enter arm of `eventFilter` (`:462`), `activateRow` (`:404-407`) and `runRowWithDefaults`
+   (`:409-412`) - all of them go through the one rule, so the mouse and both keys behave alike. Siblings:
+   `paletteActivate` and `paletteRunWithDefaults` keep their documented contract (they still return the
+   outcome string, `include/CommandPalette.h:88-101`, the declarations at `:92` and `:101`), and `ShortcutsPage::runRow`
+   (`src/gui/ShortcutsPage.cpp:169-174`) - the other path into `paletteActivate` - is unchanged and stays
+   consistent, because it only ever runs menu actions (`action.isNull()` returns false first) and its own
+   page stays open by design. The wider type checked: `entry.irreversible`, `entry.form` and
+   `entry.command` are read, none is written; the capture's real-application run covers the
+   `window.command_palette` path (`src/gui/ControlCommandsShell.cpp:198-217`).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check you
+   added does not hit other callers that legitimately exceed it."** No limit or check was added at all -
+   the change replaces one boolean expression and adds a predicate over the same fields. Nothing in the
+   save or load path is touched: no header, no `Song`/record/undo/transport file, no file format, no
+   `z:provenance` journal, no command id, no registry entry, no undo step. Old projects therefore load
+   exactly as before, and the only behaviour that changes is whether the palette window hides after a run
+   that dispatched something. The family run
+   `^(CommandPaletteTest|ShortcutsPageTest|CommandFormTest)$` is **EXIT=0**, 3/3
+   (`test-10-family-final.log`), and the 8 gates pass (`gates-1.log`, EXIT 0). Audio thread: nothing was
+   added there - the change is GUI-thread dispatch and allocates, locks, waits and logs nothing.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code or the intended contract."** Not
+   claimed: the verdict is REAL and fixed, and the "Verdict" and "Fix" sections above give the
+   file:line cause and the change. (The one judgement call, recorded rather than hidden: the product's
+   comment at the old `:420` said a command "stays open to report its result", and no other document
+   repeats it - the owner's expected use and the palette's own behaviour for every other kind of entry
+   are the contract this fix follows.)
+
+**Unverified:** the palette's own `m_status` line is no longer visible after a successful run (it never
+was after a menu action). A command that FAILS from the palette therefore closes with its reason
+unwritten - the product's channel for that is the main window status bar (`dispatchShellCommand`,
+`src/gui/ControlCommandsShell.cpp:504-517`), which this change does not use. Recorded under Other
+findings rather than fixed here, since it is a second entry point.
 
 ## Other findings
 
