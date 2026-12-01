@@ -105,6 +105,18 @@ No product file was changed. The only change in this commit is the regression ca
 `tests/src/gui/TrackFolderMenuTest.cpp` (an inherited test file already registered in
 `tests/upstream-modifications.txt`).
 
+Completion check (`logs/submit-1.log`, unpiped `EXIT=0`):
+
+```
+PRE-SUBMIT CHECK for new-p12-288
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p12-288.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
 ## Self-check
 
 - **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** There is
