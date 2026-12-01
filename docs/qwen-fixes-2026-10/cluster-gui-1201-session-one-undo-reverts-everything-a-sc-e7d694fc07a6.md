@@ -125,6 +125,11 @@ cd $W/tests && PYTHONPATH=$W/tests timeout 600 python3 $L/negctl-1.py $W/build/z
   $S/fixtures/lua/add-two-tracks.lua > $L/negctl-1.log 2>&1; echo EXIT=$?           # EXIT=1 (expected)
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
   > $L/feature-check-1.log 2>&1; echo EXIT=$?                                       # EXIT=0
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
+  > $L/feature-check-2.log 2>&1; echo EXIT=$?                                       # EXIT=0
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
+  gui-1201-session-one-undo-reverts-everything-a-sc-e7d694fc07a6 \
+  > $L/submit-check-1.log 2>&1; echo EXIT=$?                                        # EXIT=0
 ```
 
 `repro-1.log` and `repro-2.log` are the same driver; `repro-2.log` is the second run, after I added the
@@ -132,9 +137,12 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
 changed, so no build was needed: the binary is this worktree's already-built `build/zene` at
 `e7d694fc07a6abbc63da09b1c10c325ed556f88d`.
 
-`feature-check-1.log` (EXIT=0): `0 changed files`, PASS on fork-sources, all-sources-reproduce,
-no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and file-length ("no new item
-in your files"); `RESULT: PASS`.
+`feature-check-1.log` (EXIT=0, before the report existed): `0 changed files`, PASS on fork-sources,
+all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and
+file-length ("no new item in your files"); `RESULT: PASS`. `feature-check-2.log` (EXIT=0) is the same table
+on the tree that holds this report: `1 changed files`, every row PASS. `submit-check-1.log` (EXIT=0) ran
+after the report was committed: `RESULT: PASS - submit`, with `commits on the branch`, `working tree clean`,
+`report`, `tests added or changed` (claim-only closure) and `gates` all PASS.
 
 ## What the sweep fixture should do (outside this repository)
 
