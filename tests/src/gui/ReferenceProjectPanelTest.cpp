@@ -37,6 +37,7 @@
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -100,6 +101,21 @@ int targetIndexForId(QComboBox* targets, const QString& id)
 {
 	return targets->findData(id);
 }
+
+/*! A file dialog whose accept() does not close it: the state QFileDialog::accept() leaves a dialog in while
+ *  its model has not listed the chosen file yet - it returns without closing when selectedFiles() is empty. */
+class FileDialogThatCannotAccept : public QFileDialog
+{
+public:
+	FileDialogThatCannotAccept() : QFileDialog(nullptr, QStringLiteral("Answer me"), QString(),
+		QStringLiteral("Projects (*.mmp)"))
+	{
+		setOption(QFileDialog::DontUseNativeDialog);
+		setFileMode(QFileDialog::ExistingFile);
+	}
+
+	void accept() override {}
+};
 
 } // namespace
 
@@ -312,6 +328,28 @@ private slots:
 		QVERIFY(!ReferenceProjectPanel::openWithDialog(panel));
 	}
 
+	/*! The answer to a file dialog does not go through QFileDialog::accept(), which closes the dialog only
+	 *  once its model has listed the chosen file and returns without closing until then (selectedFiles()
+	 *  empty). One answer that relied on it left the Open... dialog up and the test above hung until the
+	 *  QTest watchdog aborted it (5 minutes, cluster testfix-ReferenceProjectPanelTest). */
+	void aFileDialogThatCannotAcceptIsStillAnswered()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString chosen = home.filePath(QStringLiteral("chosen.mmp"));
+		QFile file(chosen);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("not xml");
+		file.close();
+
+		FileDialogThatCannotAccept dialog;
+		dialog.setDirectory(home.path());
+
+		answerFileDialog(chosen);
+		QCOMPARE(dialog.exec(), int(QDialog::Accepted));  // accept() alone never closes it
+		QCOMPARE(dialog.selectedFiles(), QStringList{chosen});
+	}
+
 	void openWithoutAnErrorSinkRefusesInsteadOfCrashing()
 	{
 		// The why out-parameter is optional: a caller that does not want the reason passes nullptr (BUG 9, cluster
@@ -435,14 +473,21 @@ private:
 	}
 
 	//! Answers the next file dialog with @a path (cancels it when empty).
+	//! The path is typed into the dialog's file name field and the dialog is closed with QDialog::done():
+	//! QFileDialog::accept() closes the dialog only once its model has listed the file, and until then it
+	//! returns without closing - which left the Open... dialog up and the test above hung until the QTest
+	//! watchdog aborted it (cluster testfix-ReferenceProjectPanelTest).
 	static void answerFileDialog(const QString& path, int triesLeft = 100)
 	{
 		QTimer::singleShot(10, [path, triesLeft] {
 			auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
 			if (dialog == nullptr) { if (triesLeft > 0) { answerFileDialog(path, triesLeft - 1); } return; }
 			if (path.isEmpty()) { dialog->reject(); return; }
-			dialog->selectFile(path);
-			static_cast<QDialog*>(dialog)->accept();
+			auto* field = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+			// No name field: cancel rather than leave the dialog up, so the test fails on its own assertion.
+			if (field == nullptr) { dialog->reject(); return; }
+			field->setText(path);
+			static_cast<QDialog*>(dialog)->done(QDialog::Accepted);
 		});
 	}
 
