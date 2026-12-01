@@ -194,28 +194,44 @@ write; `FEATURE_CHECK_LOG_DIR` is set here for the same reason and moves only th
 
 ## Self-check
 
-- **Fails reverted / passes applied:** step 4b above - reverted `test-5-red-without-fix.log` EXIT 8
-  (`a ruler click at tick 192 left the arrangement playhead at tick 0`); reapplied
-  `test-6-green-reapplied.log` EXIT 0. The first RED run before any fix is `test-1-red.log`, EXIT 8, same
-  assertion. The family runs green before and after (`test-4-family.log`, `test-10-family-final.log`, both
-  EXIT 0, 6/6).
-- **Deterministic:** no sleep, timer, `QTRY_*`, wall clock or random input in either new test. Both clicks are
-  `QTest::mouseClick` at a pixel computed by `markerX`, the mapping back to ticks is exact integer arithmetic
-  at 4 px per bar, and the test first asserts the ruler is at that zoom. The loop state is restored on every
-  exit path (`OneBarLoopAtExit`). Repeated runs gave identical results (RED twice: test-1, test-5; GREEN
-  four times: test-2, test-3, test-6, test-9, and inside test-4/test-10).
-- **At the cause, complete:** the gate is on the one place that gave the handles their hit area
-  (`TimeLineWidget.cpp:482-484`), it covers the narrow-brace and the no-brace cases, it keeps the owner's
-  feature (guard test, driven on a disabled brace), and the Shift path that always existed is untouched.
-- **No collateral:** no saved-data, project-format, control-command or undo change; no limit is added that
-  another caller could legitimately exceed (the threshold only decides whether a *press* starts a loop drag;
-  `Timeline::setLoopPoints` and the menu actions are unconstrained). Braces at or above two handles (12 px;
-  the default zoom is 128 px per bar) behave exactly as before. Audio thread: nothing new allocates, frees,
-  locks, waits or logs - this is `QWidget::mousePressEvent`.
+`submit_check.py` (`submit-check-1.log`, EXIT 0) asks five questions; each is answered here against a log in
+this run's folder:
+
+- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Step 4b:
+  reverted `test-5-red-without-fix.log` **EXIT 8** (`FAIL! ... 'arrangement.ticks() == tick' returned FALSE. (a
+  ruler click at tick 192 left the arrangement playhead at tick 0)`, `Totals: 51 passed, 1 failed`); reapplied
+  `test-6-green-reapplied.log` **EXIT 0** (`100% tests passed out of 1`). The first RED run before any fix is
+  `test-1-red.log`, EXIT 8, same assertion. The family runs green before and after (`test-4-family.log`,
+  `test-10-family-final.log`, both EXIT 0, 6/6).
+- **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
+  uses)."** No sleep, timer, `QTRY_*`, wall clock or random input in either new test. The seam is the widget
+  itself: `QTest::mouseClick` at a pixel computed by `TimeLineWidget::markerX`, whose inverse
+  (`getClickedTime`, `TimeLineWidget.cpp:369-374`) is exact integer arithmetic at 4 px per bar
+  (`4 * 192 / 4 = 192`); the test first asserts the ruler really is at 4 px per bar and the transport is
+  stopped. Injected state is the two loop points and the disabled flag, set directly on the `Timeline`. The
+  loop state is restored on every exit path (`OneBarLoopAtExit`). Repeated runs gave identical results (RED
+  twice: test-1, test-5; GREEN in test-2, test-3, test-6, test-9, and inside test-4/test-10).
+- **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+  consistent."** The gate sits on the one place that gave the handles their hit area
+  (`TimeLineWidget.cpp:482-484`, the only plain-press loop-edge grab in the class); it covers the narrow-brace
+  and the no-brace cases; the owner's feature is kept (guard test, driven on a disabled brace); the Shift path
+  `getLoopAction` (`:376-407`) and the punch band's first claim (`:473`) are untouched; the four editors that
+  share the widget are listed under "Siblings and callers checked" with what each does now.
+- **"No collateral damage: old projects and saved data still load as before, and any limit or check you added
+  does not hit other callers that legitimately exceed it."** No saved-data, project-format, control-command or
+  undo change: the patch touches one press branch and nothing that reads or writes the project (loop points
+  still save and load through the same `Timeline` code). The threshold is not a limit on loop ranges - it only
+  decides whether a *press* starts a loop drag; `Timeline::setLoopPoints`, the menu actions and loaded
+  projects may hold any range. Braces at or above two handles (12 px; the default zoom is 128 px per bar)
+  behave exactly as before, and a brace of any size still moves under Shift. Audio thread: nothing new
+  allocates, frees, locks, waits or logs - this is `QWidget::mousePressEvent`.
+- **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+  shows it."** Not applicable: the verdict is FIXED, and the RED runs above show the defect present on this
+  branch at the base commit before the fix.
+
 - **GUI harness and screenshots:** recorded above with commands, exit codes and sha256.
 - **Platforms:** the change uses `std::max`, `std::abs` and `markerX`, all already in the file, so Qt 5 and Qt 6
   builds and MSVC see the same code; nothing is Qt-6-only. The offscreen run here is Linux/Qt 6.12.
-- **Other findings:** none fixed here (see below).
 
 ## Other findings
 
