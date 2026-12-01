@@ -2,6 +2,9 @@ FIXED
 
 gui-1201-session-load-a-session-tuning-from-the-e-005dcb217181: FIXED
 
+(`LOGS` below is `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-load-a-session-tuning-from-the-e-005dcb217181.r1/logs`;
+every command was run from the worktree root unless it starts with `cd build/tests`.)
+
 ## What the finding claimed, and what the code did
 
 Luna's sweep (050/m0-train-57) loaded `19-edo.scl` through Edit > Session Tuning, then
@@ -47,7 +50,7 @@ FAIL!  : SessionTuningTest::aZeroEntryKeymapLoadsAsALinearMapping() 'loaded.ok' 
 - `:303` `keymapOf`: `!sizeOk || size <= 0` -> `!sizeOk || size < 0`, message
   `"the .kbm size field must be a non-negative whole number"`. A declared `0` is the format's "no
   mapping"; a field that is not a whole number or is negative stays refused, and the existing
-  `map.size() != size` check (:329) still refuses a file that declares 0 **and** carries mapping
+  `map.size() != size` check (:326) still refuses a file that declares 0 **and** carries mapping
   lines, or declares N and carries another number of lines.
 
 No header changed. No command added, no schema, no `ControlCommandsSnapshot` (the snapshot file is
@@ -57,7 +60,7 @@ existing `tableMutation` snapshot step - one undo step, unchanged, and this fix 
 Callers and siblings checked:
 
 - `keymapOf` has exactly one caller, `keymapFields`' result -> `loadKeymapFile`
-  (`src/core/SessionTuningScala.cpp:436-465`); `loadKeymapFile` has exactly one caller,
+  (`src/core/SessionTuningScala.cpp:425-473`); `loadKeymapFile` has exactly one caller,
   `src/core/ControlCommandsMts.cpp:227` (`mts.load_keymap`).
 - The sibling `.scl` reader in the same file is untouched (this finding is the `.kbm` half).
 - The dialog's duplicate loader (`MicrotunerConfig.cpp:566`) already accepted the same file; it is
@@ -209,7 +212,7 @@ file was added, so nothing is owed to `tests/upstream-modifications.txt`.
   dialog's own loader (`MicrotunerConfig.cpp:566-606`) - already accepted the file and is unchanged,
   so the two agree; the `.scl` half of the same file is untouched. The `map.size() != size` guard
   still refuses every other disagreement, including "declares 0 and carries mapping lines"
-  (`SessionTuningScala.cpp:329`, held by the existing mismatch test).
+  (`SessionTuningScala.cpp:326`, held by the existing mismatch test).
 - **No collateral damage.** Old projects: `Keymap::saveSettings()` writes no `<degree>` child for an
   empty map and `loadSettings()` reads it back as the same empty map, so nothing about the project
   format changes. The loosened checks accept ONLY a file whose size field is a non-negative whole
