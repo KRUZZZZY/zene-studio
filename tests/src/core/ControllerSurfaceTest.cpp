@@ -474,6 +474,50 @@ private slots:
 		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(4));
 	}
 
+	/*! A feedback write the port cannot carry is reported as a failure.
+	 *  MidiPort::processOutEvent() gates the write on the port's mode, so with
+	 *  the port input-only the event is dropped before the MIDI client sees
+	 *  it - the port's written counter stays put. sendFeedback() must not
+	 *  answer true for a write the port refused; the positive control below
+	 *  proves the false is that gate and not a sendFeedback() that always says
+	 *  no. */
+	void FeedbackWriteReportsFailureWhenThePortCannotSend()
+	{
+		FloatModel fader(0.5f, 0.0f, 1.0f, 0.01f, Engine::getSong(),
+			QStringLiteral("Surface Fader Knob"));
+
+		// The public method on a freshly bound control: feedback was never
+		// enabled, so the port is input-only and cannot send.
+		MidiController* controller = bindThroughMidiLearn(&fader, 6, 40);
+		QVERIFY(controller != nullptr);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), quint64(0));
+
+		// The positive control: feedback on moves the port to Duplex, and the
+		// same call now writes and says so.
+		controller->setFeedbackEnabled(true);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Duplex);
+		const quint64 written = controller->midiPort().outputEventsWritten();
+		QVERIFY(controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// Turning feedback off gives the port its Input mode back - the
+		// reconfiguration path - and the answer follows the port back.
+		controller->setFeedbackEnabled(false);
+		QVERIFY(controller->midiPort().mode() == MidiPort::Mode::Input);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+
+		// A port the user disabled is the same answer, and the port is left as
+		// the rest of the file expects it.
+		controller->midiPort().setMode(MidiPort::Mode::Disabled);
+		QVERIFY(!controller->sendFeedback());
+		QCOMPARE(controller->midiPort().outputEventsWritten(), written + 1);
+		controller->midiPort().setMode(MidiPort::Mode::Input);
+	}
+
 	/*! Mapping templates: save the project's current bindings under a name,
 	 *  list the name, read it back with the surface flags intact, and apply it.
 	 *  The template store is files outside the project, so this test writes a
