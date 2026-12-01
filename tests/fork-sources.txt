@@ -4270,3 +4270,7 @@ docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-3
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
 tests/control-accessible-shell.py
+# cluster gui-1201 (2026-12): the channel picker's empty state - the Mixer bar's Pick... on a project with
+# only the master channel now says why it has nothing to tick, and the capture is the product's own screenshot.
+tests/src/gui/ChannelPickDialogTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1201-tab-mixer-pick-the-channels-to-show-v17-005dcb217181.md
