@@ -110,7 +110,7 @@ Every code below was printed by the command shown; the raw output is in the name
 | `TERRA_GUI_STATE=<state> gui.py windows; echo WINDOWS_EXIT=$?` / `gui.py shot <name>; echo SHOT_EXIT=$?` | EXIT=0 each time |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates.log 2>&1; echo GATES_EXIT=$?` | EXIT=0, `RESULT: PASS` (before the report existed: `0 changed files`) |
 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-2-with-report.log 2>&1; echo GATES_EXIT=$?` | EXIT=0, `RESULT: PASS` with this report in the tree (`1 changed files`) |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-note-properties-dialog-sets-recu-005dcb217181 > <logs>/submit-check.log 2>&1; echo SUBMIT_EXIT=$?` | EXIT=0, `RESULT: PASS - submit`, five ASK items (answered in Self-check below) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-note-properties-dialog-sets-recu-005dcb217181 > <logs>/submit-check.log 2>&1; echo SUBMIT_EXIT=$?` | EXIT=0, `RESULT: PASS - submit`, five ASK items (all five rows PASS: commits, working tree clean, report, tests, gates) |
 
 `<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-note-properties-dialog-sets-recu-005dcb217181.r1/logs`.
 The failing build is not in this list because there is none: no product change was made. Scratch
@@ -167,7 +167,9 @@ The five ASK items from `submit_check.py`, answered in order:
 4. **"No collateral damage: old projects and saved data still load as before, and any limit or check
    you added does not hit other callers that legitimately exceed it."** The only change in this
    commit series is this report file; no loader, schema, model or command is touched, and no limit or
-   check was added. `git status --short` is empty at `9631b2e5b1`.
+   check was added. The branch's commits carry only this file on top of base `005dcb2171`
+   (`git diff --stat 005dcb2171..HEAD` names just the report), and `git status --short` prints
+   nothing.
 5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
    contract that shows it."** `src/gui/noteeditor/NoteCanvasInput.cpp:409-417` opens the dialog for a
    left double-click on a note (Draw or Select), and `docs/NOTE-EDITOR.md:86-88` states that contract;
