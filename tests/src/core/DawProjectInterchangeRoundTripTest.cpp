@@ -2293,6 +2293,81 @@ void unsupportedTimeSignatureNumeratorsAreRefusedByTheWriter()
 	}
 }
 
+//! Cluster new-p14-86: the reader's metre rule is the ENGINE's meter
+//! (isSupportedTempoMapDenominator: a power of two up to
+//! TempoMapLargestDenominator), and the writer checked only "a power of two".
+//! A power-of-two denominator past that limit was therefore written into a
+//! document this module then refused - the writer accepted a file its own
+//! reader rejects. Both halves are asserted: the values above the limit are
+//! refused for the global signature and for a metre point, and every value the
+//! engine's meter offers still writes AND reads back.
+void unsupportedTimeSignatureDenominatorsAreRefusedByTheWriter()
+{
+	const QList<int> unsupported = {TempoMapLargestDenominator * 2, TempoMapLargestDenominator * 4};
+	const QList<int> supported = {1, 2, 4, 8, 16, TempoMapLargestDenominator};
+	QByteArray xml;
+	QString error;
+
+	for (const int denominator : unsupported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(global, &xml, &error),
+			qPrintable(QStringLiteral("global time-signature denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid global denominator");
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(point, &xml, &error),
+			qPrintable(QStringLiteral("meter-point denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid meter-point denominator");
+	}
+
+	for (const int denominator : supported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(global, &xml, &error), qPrintable(error));
+		DawProjectModel globalBack;
+		DawProjectReadReport globalReport;
+		QString readError;
+		QVERIFY2(dawProjectModelFromXml(xml, &globalBack, &globalReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(globalBack.denominator, denominator);
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(point, &xml, &error), qPrintable(error));
+		DawProjectModel pointBack;
+		DawProjectReadReport pointReport;
+		readError.clear();
+		QVERIFY2(dawProjectModelFromXml(xml, &pointBack, &pointReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(pointBack.meterPoints.size(), 1);
+		QCOMPARE(pointBack.meterPoints[0].denominator, denominator);
+	}
+
+	// The reader's half of the same rule, on the same value: a document that
+	// carries a power-of-two denominator past the engine's meter is refused on
+	// the way back in, which is why the writer may not produce one.
+	const QByteArray oversized =
+		"<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"120\"/><TimeSignature numerator=\"4\" denominator=\"64\"/>"
+		"</Transport></Project>";
+	DawProjectModel readModel;
+	DawProjectReadReport readReport;
+	QString readError;
+	QVERIFY2(!dawProjectModelFromXml(oversized, &readModel, &readReport, &readError),
+		"the reader accepted a denominator past the engine's meter limit");
+	QVERIFY2(readError.contains(QStringLiteral("denominator")),
+		"the reader's refusal does not identify the oversized denominator");
+}
+
 //! Luna cluster new-p8-97: the writer must refuse beats whose serialized
 //! value rounds beyond the signed tick_t range when this reader imports it.
 void writerRefusesBeatTimesOutsideTheTickRange()
