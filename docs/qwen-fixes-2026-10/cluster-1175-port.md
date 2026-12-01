@@ -232,3 +232,19 @@ EXIT=0
 * `tests/all-sources.txt` was in sync with its recipe before this port (the
   `all-sources-reproduce` gate was green at `697aa92bb9`, gates-0-baseline.log), so only the
   four new paths were inserted in C-collation order rather than regenerating the file.
+
+## Completion check (submit_check.py, submit-1.log, EXIT=0)
+
+```
+python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> 1175-port > $L/submit-1.log 2>&1
+PRE-SUBMIT CHECK for 1175-port
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-1175-port.md
+  PASS  tests added or changed - tests/src/core/ProjectRestoreMissingTargetTest.cpp
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
+The five ASK items are the five bullets of the Self-check above.
