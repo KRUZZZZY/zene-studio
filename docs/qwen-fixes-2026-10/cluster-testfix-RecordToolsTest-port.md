@@ -33,8 +33,8 @@ ls: cannot access '/home/kruzzzzy/Documents/Zene Studio': No such file or direct
 
 ## Why the product is right and the fixtures were the defect
 
-- `src/core/ControlCommandsRecordTools.cpp:174` — `remaining()` measures the volume holding the
-  recovery file's directory, and `:188-193` refuses a place whose volume cannot be measured
+- `src/core/ControlCommandsRecordTools.cpp:178` — `remaining()` measures the volume holding the
+  recovery file's directory, and `:188-192` refuses a place whose volume cannot be measured
   (`cannot measure the volume holding '%1'`) instead of answering a made-up number. That refusal is
   the intended contract; the test, not the command, had to supply an existing directory.
 - `src/core/RecorderTaps.cpp:107-116` — `channelExists()` walks the mixer's channels;
@@ -63,7 +63,7 @@ HEAD (`git merge-base --is-ancestor 34b5e30a24 HEAD` → `EXIT=0`).
 | Path | Case | Coverage |
 | --- | --- | --- |
 | normal | `record.remaining` with an existing recovery directory answers `ok`, `seconds >= 0`, `armed_routes 0`, and `directory` naming it | `RecordToolsTest::theRemainingRecordTime` (Parts1.h:338-350) |
-| failure | a place whose volume cannot be measured is refused, not invented | exercised by the reversed run above (`test-4-reverted.log`); contract at `ControlCommandsRecordTools.cpp:188-193` |
+| failure | a place whose volume cannot be measured is refused, not invented | exercised by the reversed run above (`test-4-reverted.log`); contract at `ControlCommandsRecordTools.cpp:188-192` |
 | exhaustion | free bytes divided by the writing rate, one budget per filesystem identity, shared by routes on one volume | `armedRoutesOnOneVolumeShareItsFreeSpace`, `armedRoutesOnIndependentMountsDoNotShare`, `theBudgetKeyIsTheFilesystemIdentity` (Parts2.h) |
 | reconfiguration | arming/disarming routes moves the measured directory; the fixture's `ConfigManager` change is restored | `theRemainingTimeMeasuresWhereTheArmedRoutesWrite`; the `qScopeGuard` at Parts1.h:343 |
 | audio thread | the tap table is one always-lock-free word; no allocation, lock or log added | `theTapTableAtomicsAreAlwaysLockFree`, `static_assert` at `RecorderTaps.cpp:50-53` |
@@ -96,21 +96,54 @@ pass when they are put back.
 
 ## Self-check
 
-- **Real?** The failure is real and reproduced in this session (`test-4-reverted.log`: two `FAIL!`
-  lines, `Totals: 27 passed, 2 failed`, ctest `EXIT=8`). It is not reproducible on this branch because
-  `34b5e30a24` is already an ancestor of HEAD and both fixtures were repaired there.
-- **No new regression test?** None is added. The repair is already in the tree with its own passing
-  cases (`theRemainingRecordTime`, `theTapTableAtomicsAreAlwaysLockFree`); this job's product change is
-  empty, so there is nothing for a new test to guard. The reversal run above is the proof that those
-  two existing cases are the regression tests.
-- **Cause-level and complete?** Both failing cases of the cluster are repaired at their cause (an
-  existing recovery directory; a live mixer channel). No sibling of either fixture still uses the
-  default working directory or a magic channel id: the record fixtures create their own
-  `QTemporaryDir` throughout (`theRemainingTimeMeasuresWhereTheArmedRoutesWrite`,
-  `armedRoutesOnOneVolumeShareItsFreeSpace`, the mount cases), and the tap cases use
-  `mixerChannel(i)->id()`.
-- **Collateral damage?** No product file changed, so no saved project, wire reply or limit changes.
-  The suite's other 27 cases still pass, and `RecordToolsNoEngineTest` still passes.
+`submit_check.py` (run after the commit, `logs/submit-check-1.log`, `RESULT: PASS - submit`, `EXIT=0`)
+asked five questions. One answer each:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   This closure has no product change — the verdict is ALREADY-FIXED, so the revertable change is the
+   train repair. With `34b5e30a24`'s two fixture hunks reversed (`git apply -R .../already-fixed-revert.patch`,
+   `EXIT=0`) and rebuilt (`build-3-reverted.log`, `EXIT=0`), `ctest -R '^RecordToolsTest$'` is
+   `EXIT=8` with `Totals: 27 passed, 2 failed` (`test-4-reverted.log`). Re-applied (`git apply`,
+   `EXIT=0`), rebuilt (`build-4-restored.log`, `EXIT=0`), `ctest -R 'RecordTools'` is `EXIT=0` with
+   2/2 passed (`test-5-green.log`). The failing cases are the existing
+   `theRemainingRecordTime` and `theTapTableAtomicsAreAlwaysLockFree`; no new test was written because
+   the tree already carries both repairs and their assertions.
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The repaired cases inject
+   their inputs: `theRemainingRecordTime` supplies the directory it asks about
+   (`QTemporaryDir recovery` + `ConfigManager::setWorkingDir`, `RecordToolsTestParts1.h:339-344`) and
+   compares the reply against that same value (`:349`); `theTapTableAtomicsAreAlwaysLockFree` takes the
+   channel id from the mixer it just created (`RecordToolsTestParts2.h:117-122`) and compares against
+   that id (`:133-135`); `armedRoutesOnOneVolumeShareItsFreeSpace` computes its expected seconds from
+   the reply's own `free_bytes`, so no sampling of the disk needs to be stable. There is no sleep, no
+   wall-clock read and no thread in any of these paths — `recordertaps` is read and written on the
+   calling thread and published at a period boundary (`RecorderTaps.cpp:152`).
+3. **"The fix is at the cause and complete: every caller and sibling checked."** Two causes, two
+   repairs, both already in the tree. Siblings checked: every other record fixture supplies its own
+   `QTemporaryDir` (`theRemainingTimeMeasuresWhereTheArmedRoutesWrite`,
+   `armedRoutesOnOneVolumeShareItsFreeSpace`, `armedRoutesOnIndependentMountsDoNotShare`,
+   `armedRoutesOnSameFilesystemCoalesce`, `armedRoutesOnOneFilesystemUnderTwoMountPointsShareItsFreeSpace`),
+   so none of them depends on the configured working directory; and the tap table's other consumer,
+   `aRouteTakesTheMasterOrAChannel`, takes its id from `Engine::mixer()->mixerChannel(0)->id()`
+   (`RecordToolsTestParts1.h:330`), the same live-id rule. The product side was left alone in both
+   places, and the deliberate behaviour is quoted below.
+4. **"No collateral damage: old projects and saved data still load as before, and no limit hits other
+   callers."** No product file changed in this closure — the only diff against the base is this report
+   and its `tests/fork-sources.txt` line — so no saved project, wire reply, limit or check moved. The
+   full suite still reports `Totals: 29 passed, 0 failed, 0 skipped` (`test-2-direct.log`) and
+   `RecordToolsNoEngineTest` still passes (`test-3-baseline.log`, `test-5-green.log`).
+5. **"If your verdict is ALREADY-FIXED: the code (file:line) or the intended contract that shows it."**
+   `tests/src/core/RecordToolsTestParts1.h:339-349` and `tests/src/core/RecordToolsTestParts2.h:117-135`
+   hold the repairs; commit `34b5e30a24` that introduced them is an ancestor of HEAD
+   (`git merge-base --is-ancestor 34b5e30a24 HEAD` → `EXIT=0`). The contract the old assertions had
+   wrong is `src/core/ControlCommandsRecordTools.cpp:188-192` (an unmeasurable volume is refused, not
+   guessed) and `src/core/RecorderTaps.cpp:123` (a channel tap naming no live channel is stored as the
+   input).
+
+Remaining notes:
+
+- **Verdict evidence.** The failure is real and reproduced in this session (`test-4-reverted.log`: two
+  `FAIL!` lines, `Totals: 27 passed, 2 failed`, ctest `EXIT=8`). It does not reproduce on this branch
+  because `34b5e30a24` is already an ancestor of HEAD and both fixtures were repaired there.
 - **Realtime, undo, commands?** Nothing changed, so nothing new runs on the audio thread and no control
   command was added (the `ControlCommandsSnapshot` canary is untouched).
 - **Registration and gates?** This report is registered in `tests/fork-sources.txt`.
