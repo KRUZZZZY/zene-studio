@@ -11,9 +11,9 @@ holds … nothing was exported".
 ## Evidence that it is real (before the fix)
 
 - `src/core/SmfInterchange.cpp:371` `globalSeedRepresentable()` — the check was
-  `if (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo)` with no condition on whether
-  the seed would carry the value. One call site: `src/core/SmfInterchange.cpp:471` in
-  `writeConductorTrack`.
+  `if (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo)` at `:368` in this branch's base
+  (the finding's 367, drifted by one), with no condition on whether the seed would carry the value. One
+  call site: `src/core/SmfInterchange.cpp:471` in `writeConductorTrack`.
 - `src/core/SmfInterchange.cpp:181` — the ONLY read of `globalTempo` in the whole writer:
   `if (needTempo) { seed.tempo = map.tempoAtTick(0, globalTempo); }`.
   `needTempo` is `!hasTempoAtZero` (`:421-430`), and `hasTempoAtZero` is true exactly when the exported
@@ -23,7 +23,7 @@ holds … nothing was exported".
   seed already returns `true` when `!needsGlobalTimeSignature(map)` (i.e. when the map carries a metre
   at tick 0, the global metre is not validated). The tempo half had no such guard: one seed, two
   halves, two different rules.
-- `include/SmfInterchange.h:232-235` — the documented contract: `globalTempo` and `globalSignature`
+- `include/SmfInterchange.h:233-235` — the documented contract: `globalTempo` and `globalSignature`
   "are the values the timeline obeys OUTSIDE the map, **needed for the tick-0 seed**". A value the seed
   does not carry is not the file's business.
 - The single caller is `src/core/ControlCommandsInterchange.cpp:253` (`interchange.smf_export`,
@@ -134,7 +134,7 @@ RESULT: PASS
    limit was added, so no other caller can be newly rejected. The writer's output for in-range inputs
    is byte-identical (`SmfInterchangeRoundTripTest` passes).
 5. **Not ALREADY-FIXED / FALSE-POSITIVE.** The unconditional check was present in this worktree's
-   `HEAD` (`src/core/SmfInterchange.cpp:376` before the change) and the RED run above shows it firing
+   `HEAD` (`src/core/SmfInterchange.cpp:368` before the change) and the RED run above shows it firing
    on this branch; nothing in `AGENTS.md`'s verified-facts list covers this, and the metre half shows
    the intended contract.
 
