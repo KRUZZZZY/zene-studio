@@ -128,6 +128,13 @@ QJsonObject snapshotFrame(double sequence)
 		{QStringLiteral("bytes"), ProjectBytes.size()}, {QStringLiteral("seq"), sequence}};
 }
 
+//! The name a peer list carries for its first peer, empty when the list is empty.
+QString firstPeerName(const QJsonArray& peers)
+{
+	const QJsonObject first = peers.isEmpty() ? QJsonObject() : peers.first().toObject();
+	return first.value(QStringLiteral("name")).toString();
+}
+
 //! A TLS-PSK host that sends hand-made frames, so a test can put values on the wire that a real host never sends.
 class CraftedPeer : public QTcpServer
 {
@@ -268,6 +275,9 @@ private slots:
 
 	//! The host's broadcast reaches the peer in order, with its arguments, after the snapshot.
 	void hostBroadcastRoundTrip();
+
+	//! A repeated hello changes nothing and costs no peer-list frame: a connection introduces itself once.
+	void repeatedHelloDoesNotRebroadcastThePeerList();
 
 	//! The broadcast implementation must snapshot ids and re-look up each peer
 	//! after sendLine can synchronously erase it.

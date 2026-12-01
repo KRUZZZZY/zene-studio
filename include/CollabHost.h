@@ -140,6 +140,7 @@ private:
 		qint64 joinedMs = 0;
 		qint64 lastResyncMs = 0;  //!< a peer's own re-sync requests are served at most every ResyncIntervalMs
 		bool resyncPending = false;  //!< one request received during the throttle window is served when it expires
+		bool helloSeen = false;  //!< the connection has introduced itself; its hello is honoured once
 	};
 
 	void acceptDescriptor(qintptr descriptor);
