@@ -4250,3 +4250,6 @@ docs/qwen-fixes-2026-10/cluster-new-p14-51.md
 tests/src/gui/ExportProjectDialogReportTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-loudness-report-b09-34b5e30a245f.md
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-device-controls-d-val3-34b5e30a245f.md
+
+# gui-1129 (2026-11): the arrangement clip muted from its own context menu repaints muted and the undo paints it back (fork-NEW regression).
+tests/src/gui/ClipMuteRepaintTest.cpp
