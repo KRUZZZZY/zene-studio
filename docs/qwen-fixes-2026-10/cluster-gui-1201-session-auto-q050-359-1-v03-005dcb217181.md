@@ -84,9 +84,17 @@ FAIL!  : DevicePanelTest::aKnobCaptionKeepsItsDistanceFromTheNext() 'gap >= toke
          them as two names)
 ```
 
-Gate table (`gates-1.log`): fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS,
-check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no new item), file-length PASS
-(no new item), `RESULT: PASS`, exit 0.
+Gate table (`gates-1.log`, `gates-2-with-report.log`): fork-sources PASS, all-sources-reproduce PASS,
+no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no
+new item), file-length PASS (no new item), `RESULT: PASS`, exit 0.
+
+One command is **not** evidence of a regression, and is listed so nobody reads its log as one:
+`ctest -R 'DevicePanelTest|MainWindowTest|PanelShortcutsTest|InspectorChannelRoutingTest|MixerPinnedStripsTest|AccessibleShellSizingTest|DesignTokensTest'`
+(`test-7-neighbours.log`, EXIT 8) reports six of those binaries "Not Run" — they are not built in this tree,
+which is pre-configured with `zene` and the test targets that were asked for. The one that is built,
+`DevicePanelTest`, passed. No other built test constructs a `DeviceCard` with parameters: the only other
+references are `tests/src/gui/CarlaVst2HostingTest.cpp:333` (finds the card, asserts no geometry) and the
+helper in `tests/src/gui/CarlaVst2TestSupport.h`.
 
 ## Screenshots
 
