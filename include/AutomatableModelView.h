@@ -80,6 +80,16 @@ public:
 protected:
 	virtual void mousePressEvent( QMouseEvent* event );
 
+	/** The number a right-click menu writes for @a value, the text "&Reset (%1%2)", "&Copy value (%1%2)"
+	 *  and "&Paste value (%1%2)" put before the unit.
+	 *
+	 *  @a value is on the menu's own scale: the model's value with the conversion factor applied, which
+	 *  is the number Copy writes to the clipboard and the one Paste divides by that factor. A control
+	 *  whose value is shown in another form overrides this, so that its menu and its tooltip cannot
+	 *  disagree - the fader answers in dB (Fader::menuValueNumber).
+	 */
+	virtual QString menuValueNumber( float value ) const;
+
 	QString m_description;
 	QString m_unit;
 	float m_conversionFactor; // Factor to be applied when the m_model->value is displayed

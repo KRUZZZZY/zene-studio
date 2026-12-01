@@ -165,6 +165,9 @@ private:
 	void modelValueChanged();
 	QString getModelValueAsDbString() const;
 	QString dbValueText() const;  //!< the level's number in dB, or "-inf"
+	QString dbTextFor(float value) const;  //!< @a value as the level's number in dB, or "-inf"
+	//! The level in dB in the right-click menu, the unit its tooltip and its drag readout use.
+	QString menuValueNumber(float value) const override;
 
 	bool modelIsLinear() const { return m_modelIsLinear; }
 
