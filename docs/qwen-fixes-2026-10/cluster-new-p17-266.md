@@ -78,6 +78,7 @@ head: this branch adds only this report.
 | 16 | from `build/tests`: `./SlicerTWaveformTest deletingASlicePointKeepsTheControlsWithTheirSlices > logs/test-13-slicert-threepoints-verify.log 2>&1; echo EXIT=$?` | 0 | `test-13-slicert-threepoints-verify.log` — `PASS`, `Totals: 3 passed, 0 failed, 0 skipped` |
 | 17 | from `build/tests`: `./SlicerTSliceControlsTest panelEditsShapeTheRenderedSliceSequence > logs/test-14-slice-selector-max-verify.log 2>&1; echo EXIT=$?` | 0 | `test-14-slice-selector-max-verify.log` — `PASS`, `Totals: 3 passed, 0 failed, 0 skipped` |
 | 18 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1; echo EXIT=$?` | 0 | `gates-2.log` — `RESULT: PASS` (8/8 gates, complexity and file-length "no new item in your files") |
+| 19 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-266 > logs/submit-5.log 2>&1; echo EXIT=$?` | 0 | `submit-5.log` — `RESULT: PASS - submit`, five rows PASS, five ASK items answered in `## Self-check` |
 
 No product file changed, so: no new test was added (nothing to regress), no registration entry in
 `tests/fork-sources.txt` / `tests/upstream-modifications.txt`, no control command, no undo change, no
@@ -137,7 +138,9 @@ contract that shows it.* `plugins/SlicerT/SlicerT.cpp:744-752` (reader: `totalSl
 same convention).
 
 Completion check: `submit_check.py` returned `RESULT: PASS - submit` with EXIT 0
-(`logs/submit-1.log`), every mechanical row PASS; the five ASK items are answered above. Its
+(`logs/submit-1.log`), every mechanical row PASS; the five ASK items are answered above. It was run
+again from a fresh build in the closing session at commit `69e51c9a05` with the same result
+(`logs/submit-5.log`, EXIT 0, five rows PASS, no FAIL). Its
 "tests added or changed" row answered `claim-only closure: independent QA must verify its cited
 code/contract`: no product file and no test changed, because a false positive has nothing to
 regress, so the verdict rests on the code references above and on the existing tests run this
