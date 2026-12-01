@@ -53,18 +53,18 @@ Evidence in this tree (base `005dcb2171`, line numbers as they are now; the repo
   not keep showing a raw identifier one section down.
 - Nothing else moves: the id an agent or a script needs is still in `window.select`'s reply
   (`InspectorPanel::describe`, `src/gui/shell/InspectorSections.cpp:234-252`, untouched), and every
-  command argument still carries `trk-<n>` / `ch-<n>` (`:212`, `:260`'s `placeholder` — see Other
-  findings —, `:340`, `:457`'s populating lambda).
+  command argument still carries `trk-<n>` / `ch-<n>` (`:235`, `:260`'s `placeholder` — see Other
+  findings —, `:351`, `:457`'s populating lambda).
 
 ## Completeness: callers and siblings checked
 
 - The two changed expressions are the only captions the Inspector builds from an id: the other
-  `caption()` calls are column headings (`:304`, the clip rows) and whole sentences.
+  `caption()` calls are column headings (`:327`, the clip rows) and whole sentences.
 - `trackTypeNameOf()`'s remaining uses are command refusals and agent prose (`src/core/ControlCommandsTrackFolder.cpp:74`,
   `ControlCommandsWarp.cpp:179`, `ControlCommandsReference.cpp:140`, ...). They answer an agent, not a
   person looking at the Inspector, and the fix does not touch them.
-- `trackIdOf()`'s remaining GUI uses are command arguments, not text (`InspectorPanel.cpp:212`,
-  `:340`; `ArrangerOverlays.cpp:199`, `CommandFormFields.cpp:131`, ...). Unchanged.
+- `trackIdOf()`'s remaining GUI uses are command arguments, not text (`InspectorPanel.cpp:235`,
+  `:351`; `ArrangerOverlays.cpp:199`, `CommandFormFields.cpp:131`, ...). Unchanged.
 - No header changed (`include/InspectorPanel.h` untouched), so no dependent target needs a rebuild
   beyond the ones rebuilt below; `zene`, `DevicePanelTest`, `MainWindowTest` and the two other
   Inspector tests were rebuilt and re-run.
