@@ -75,6 +75,33 @@ list is 717 px wide and its button row ends at Refresh (`r2-00-before-no-close.p
 
 ### Round-2 self-check
 
+The five items `submit_check.py` asks (log `submit-1.log`, RESULT: PASS - submit, EXIT=0):
+
+1. **The regression FAILS with the product change reverted and PASSES with it (exit codes).**
+   Reverted: `git apply -R fix.patch` (EXIT=0), rebuild (EXIT=0), run exit **1** with
+   `FAIL! ... 'close != nullptr' returned FALSE` (`test-6-reversed-red.log`); restored:
+   `git apply fix.patch` (EXIT=0), rebuild (EXIT=0), run exit **0**, `PASS` (`test-7-restored-green.log`).
+   Before any product change at all: `ctest -R '^CommandFormTest$'` exit **8**
+   (`test-1-red.log`).
+2. **The test is deterministic - no wall-clock timing, sleeps or races.** It uses no clock and no
+   seam: `findChild` by object name, `show()`, `isVisible()`, `QTest::mouseClick` on the button and
+   `isVisible()` again - all synchronous Qt widget state (`tests/src/gui/CommandFormTest.cpp:1017-1029`).
+3. **The fix is at the cause and complete; every caller and sibling checked.**
+   The cause is in the shared `CommandListDialog` constructor, not in one spec, so every list surface
+   that `showCommandList` opens gets the same control (`src/gui/CommandListDialog.cpp:430-437` lists
+   that one entry point; `CommandLists::shortcuts/macros/controllerMappings/mappingTemplates/...` all
+   return plain `ListSpec`s into it). `spec.title` keeps accessible names distinct. No header change,
+   no new function, no call site left with a different behaviour.
+4. **No collateral damage.** No project, save, shortcut-map or command data touched: the diff is one
+   button in that row plus its test (`git diff --stat`: 9 + 19 lines). No limit or check was added, so
+   no caller can be newly rejected; Refresh, the row actions, extras, Enter/Menu keys, sorting,
+   filtering and Escape behave exactly as before. The seven-test family passes on the final binary
+   (`test-8-family-final.log`, EXIT=0), which includes the accessibility walk that enumerates buttons.
+5. **ALREADY-FIXED or FALSE-POSITIVE evidence.** Not applicable - the verdict is FIXED; the code
+   reference for the new control is `src/gui/CommandListDialog.cpp:169-174`.
+
+Round-2 detail:
+
 **ASK: The report names the window the sweep showed.** Yes: `CommandListDialog` over
 `CommandLists::shortcuts()` (`src/gui/shell/ShellCommandMenusCustomise.cpp:44`,
 `src/gui/CommandLists.cpp:198-215`), not `ShortcutsPage`; the new test constructs that dialog
