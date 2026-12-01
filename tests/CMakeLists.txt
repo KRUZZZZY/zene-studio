@@ -5578,6 +5578,38 @@ target_compile_definitions(DelayControlsTest PRIVATE
 	PLUGIN_NAME=delay
 )
 
+# Cluster new-p17-177: the Stereo Matrix effect owns four control models but its
+# controlCount() said 1. The plugin sources are compiled into this test binary
+# (the DelayControlsTest pattern) so the public count and the generic
+# controlEffectParameters listing can both be read without loading a module.
+add_executable(StereoMatrixControlsTest
+	src/plugins/StereoMatrixControlsTest.cpp
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrix.cpp
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrixControls.cpp
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrixControlDialog.cpp
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrix.h
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrixControls.h
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix/StereoMatrixControlDialog.h
+)
+add_test(NAME StereoMatrixControlsTest COMMAND StereoMatrixControlsTest)
+set_tests_properties(StereoMatrixControlsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(StereoMatrixControlsTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>
+	${CMAKE_SOURCE_DIR}/plugins/StereoMatrix
+	${CMAKE_BINARY_DIR}/plugins/StereoMatrix
+)
+target_static_libraries(StereoMatrixControlsTest PRIVATE lmmsobjs)
+target_link_libraries(StereoMatrixControlsTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(StereoMatrixControlsTest PRIVATE cxx_std_20)
+target_compile_definitions(StereoMatrixControlsTest PRIVATE
+	PLUGIN_STATIC_DEFINE
+	LMMS_TESTING
+	PLUGIN_NAME=stereomatrix
+)
+
 # Cluster new-p10-318: the Peak Controller effect divided its RMS sum by the
 # block's frame count, so a zero-frame block produced NaN instead of holding the
 # last measured output. The plugin sources are compiled into this test so the

@@ -50,7 +50,7 @@ public:
 
 	int controlCount() override
 	{
-		return( 1 );
+		return( 4 );
 	}
 	
 	gui::EffectControlDialog* createView() override
