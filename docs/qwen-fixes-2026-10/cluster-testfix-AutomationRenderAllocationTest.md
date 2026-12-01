@@ -38,8 +38,9 @@ $ git log --oneline 050/m0-train-57..HEAD | wc -l
    `test-2-direct.log` (the binary itself, 15 passed / 0 failed, 45.9 s, EXIT=0), `out.log` (EXIT=0, 45 s, peak RSS
    246,988 kB). A failure would need a non-zero exit; there is none.
 
-5. Not a timeout and not a resource problem: the ctest limit for this binary is 300 s
-   (`tests/CMakeLists.txt:3520`), observed runtime 45-50 s at load average 14-17; peak RSS 247 MB.
+5. Not a timeout and not a resource problem: the test carries no `TIMEOUT` property
+   (`ctest -R '^AutomationRenderAllocationTest$' --show-only=json-v1` lists none, `test-6-props.json`), so CTest's
+   default 1500 s applies; observed runtime 45-50 s at load average 14-17. Peak RSS 247 MB, so no OOM risk.
 
 ## What I ran (verbatim, with exit codes)
 
@@ -50,7 +51,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-AutomationR
 | `CCACHE_DIR="$PWD/build/ccache" CCACHE_TEMPDIR="$PWD/build/ccache" cmake --build build --target zene AutomationRenderAllocationTest -j4` | 0 | `build-1.log` |
 | from `build/tests`: `ctest -R '^AutomationRenderAllocationTest$' --output-on-failure` | 0 | `test-1.log` |
 | from `build/tests`: `./AutomationRenderAllocationTest` (direct, prints every slot) | 0 | `test-2-direct.log` |
-| `$R1/tmp/rss.sh build/tests $R1/logs` (runs the binary, samples `VmHWM` every second) | 0 | `out.log` (`PEAK_VmHWM_KB=246988`) |
+| `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-AutomationRenderAllocationTest.r1/tmp/rss.sh <worktree>/build/tests /home/kruzzzzy/.config/kads/zene/state/runs/testfix-AutomationRenderAllocationTest.r1/logs` (runs the binary, samples `VmHWM` every second) | 0 | `out.log` (`PEAK_VmHWM_KB=246988`) |
 | `git diff 6e6db606b3^..6e6db606b3 -- tests/src/core/AutomationRenderAllocationTest.cpp > repair-test-hunk.patch` | 0 | `repair-test-hunk.patch` |
 | `git apply -R repair-test-hunk.patch` (put the test back in its pre-repair shape) | 0 | `git status --short` showed ` M tests/src/core/AutomationRenderAllocationTest.cpp` |
 | `cmake --build build --target AutomationRenderAllocationTest -j4` (pre-repair test) | 0 | `build-2-red.log` |
@@ -58,7 +59,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-AutomationR
 | `git apply repair-test-hunk.patch` (restore) | 0 | `git status --short` empty |
 | `cmake --build build --target AutomationRenderAllocationTest -j4` | 0 | `build-3-green.log` |
 | from `build/tests`: `ctest -R '^AutomationRenderAllocationTest$' --output-on-failure --no-tests=error` | 0 | `test-5-green.log` |
-| `FEATURE_CHECK_LOG_DIR=$R1/logs/gates python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before this report existed) | 0 | `gates-1.log` |
+| `FEATURE_CHECK_LOG_DIR=/home/kruzzzzy/.config/kads/zene/state/runs/testfix-AutomationRenderAllocationTest.r1/logs/gates python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before this report existed) | 0 | `gates-1.log` |
 | the same command again, with this report in the tree (`.../logs/gates-2`) | 0 | `gates-2.log` |
 
 `gates-2.log` (unpiped exit code 0, taken with the report present):
@@ -81,9 +82,10 @@ EXIT=0
 
 I reverted the train repair hunk in the working tree (`git apply -R`, EXIT=0), rebuilt (`build-2-red.log`, EXIT=0) and
 ran the test three times: EXIT=0 each (`test-4-red.log`, `test-4-red-2.log`, `test-4-red-3.log`). So on
-`050/m0-train-57` the pre-repair warm-up no longer misses the tick, which the product changes merged into train-57
-(the transport keeps its position after `stop()`) explain: the phase the old code tripped over is no longer produced.
-The repair stays as it is (it is correct and strictly safer); it is simply backed up by the product behaviour now.
+`050/m0-train-57` the pre-repair warm-up no longer misses the tick. The train-57 merges changed the transport's
+stop/play phase (commit `89c6287971` in the base records that the transport now retains its position after `stop()`),
+which is the most likely reason the old precondition no longer occurs; I did not bisect it. The repair stays as it is
+(it is correct and strictly safer); it is simply backed up by the product behaviour now.
 
 This also means there is no configuration of this branch in which I could show a red run: the failing precondition is
 not reachable any more, on either shape of the test. That is why the artifact is a `code-reference`, not a
@@ -130,10 +132,14 @@ and the binary runs (15 passed).
   it; measured margins in `test-2-direct.log`: 30.8 ns and 1.490 ms, i.e. 160x and 134x. Allocation counts are
   thread-local (`tests/AllocationProbe.h`), so they are not shared with other threads.
 - **ASK: the fix is at the cause and complete - every caller and sibling checked.** I changed nothing, so no caller
-  or sibling can drift from a change of mine. I read the whole test file and all 15 slots; the repaired warm-up is
-  the only place that depended on the sub-tick phase, and every other slot either drives an explicit position
-  (`fillAutomatedValues(TimePos(50))`, `automatedValuesAt(TimePos(10))`) or only counts allocations, which does not
-  depend on the phase.
+  or sibling can drift from a change of mine. I read the whole test file and all 15 slots. The tick-crossing warm-up
+  (`AutomationRenderAllocationTest.cpp:356-360`) is the only place that depended on the sub-tick phase: `framesPerTick`
+  is `sampleRate * 60 * 4 / DefaultTicksPerBar / tempo` (`src/core/Engine.cpp:143-147`, `DefaultTempo = 140` in
+  `include/Song.h:79`), i.e. ~394 frames at 44.1 kHz, so one buffer can miss a tick. The other value-verifying slots
+  (`targetsAddedToAnExistingClipPastTheCapacityAreAllApplied`, `aClipRestoredFromItsSavedStateIsAppliedInFull`,
+  `aCopiedClipDoublesItsTargetsAndStillFits`, `afterAutomationRecordingThePeriodsStillFit`) run 10 periods (4 warm +
+  6 counted), which spans several ticks; `theScratchAndTheMapAreTheSameRead` and `aRelativeClipOffsetsItsModel`
+  pass an explicit `TimePos`. All of them passed in every run above.
 - **ASK: no collateral damage - old projects load, limits do not reject legitimate callers.** No product file, no
   save format, no limit and no test assertion was changed by me. The product paths the test reads were not edited.
 - **ASK (ALREADY-FIXED / FALSE-POSITIVE): the code (file:line) that shows it.** The repair is
