@@ -395,6 +395,42 @@ bool countsAsChangedResult(const ControlResult& result, const QString& commandId
 		&& result.result.contains(QStringLiteral("__transaction")));
 }
 
+/*! The serial of the step this call leaves on the journal. Cluster 4039: a mutating call that FAILED
+ *  after its handler wrote takes the write back - the project returns to how it was, and no step is
+ *  left that no transaction describes - before coalescing could fold it into the previous step. */
+quint64 settledStepSerial(ProjectJournal* journal, quint64 serialBefore, bool mutating, const QString& commandId,
+	const ControlResult& result)
+{
+	const quint64 produced = journal->topStepSerial();
+	if (!mutating || produced <= serialBefore || countsAsChangedResult(result, commandId, produced)) { return produced; }
+	journal->rollBackTopStep();
+	return serialBefore;  // no step of this call's, even when a bound evicted the one below meanwhile
+}
+
+/*! Cluster 4039: holds the journal's bounds off a mutating call's steps until the call is settled, so a
+ *  rollback or a merge sees every checkpoint the handler pushed, not only those a cap left. */
+class EvictionHold
+{
+public:
+	EvictionHold(ProjectJournal* journal, bool mutating, quint64 serialBefore) :
+		m_journal(mutating ? journal : nullptr)
+	{
+		if (m_journal != nullptr) { m_previousFloor = m_journal->holdEvictionAfter(serialBefore); }
+	}
+	~EvictionHold() { release(); }
+	EvictionHold(const EvictionHold&) = delete;
+	EvictionHold& operator=(const EvictionHold&) = delete;
+	void release()
+	{
+		if (m_journal != nullptr) { m_journal->releaseEvictionHold(m_previousFloor); }
+		m_journal = nullptr;
+	}
+
+private:
+	ProjectJournal* m_journal;
+	quint64 m_previousFloor = 0;
+};
+
 /*! The record an outer mutating call writes for a step that also holds nested
  *  changes whose own inverse was not kept (the nested record was folded into this
  *  step): when the outer handler supplied no descriptor, it must not claim the
@@ -449,6 +485,7 @@ ControlResult ControlRegistry::runHandler(
 
 	ProjectJournal* journal = Engine::projectJournal();
 	const quint64 serialBefore = journal != nullptr ? journal->topStepSerial() : 0;
+	EvictionHold evictionHold(journal, mutating, serialBefore);
 
 	// Who else is running: a nested mutating call is part of its outermost mutating
 	// ancestor's step, and the count of folded nested records tells that ancestor
@@ -506,7 +543,7 @@ ControlResult ControlRegistry::runHandler(
 		// can evict steps while the handler runs, so the depth can be exactly
 		// what it was before the call even though a step was pushed. (Found by
 		// measurement - docs/UNDO-BOUNDS.md, "the step serial".)
-		const quint64 produced = journal->topStepSerial();
+		const quint64 produced = settledStepSerial(journal, serialBefore, mutating, commandId, result);
 		if (produced != serialBefore)
 		{
 			step = produced;
@@ -516,6 +553,7 @@ ControlResult ControlRegistry::runHandler(
 			coalesced = mayCoalesce(commandId, enclosedByWrapper, enclosedByMutating) && coalesceStepOf(*journal, commandId, args, true);
 		}
 	}
+	evictionHold.release();  // settled: the bounds apply to the one step this call left
 	// A dry run changes NOTHING and so must leave the journal exactly as it found
 	// it: recording one put a non-reversible record on top of the last real step,
 	// and the next control.undo refused 'irreversible' while the edit the caller

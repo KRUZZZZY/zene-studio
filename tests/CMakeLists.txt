@@ -327,6 +327,8 @@ set(LMMS_TESTS
 	src/core/ControlSampleArrayTest.cpp
 	# The undo-record bookkeeping for nested and wrapped commands (one record per journal step).
 	src/core/ControlRegistryNestingTest.cpp
+	# cluster 4039: a mutating command that fails leaves no edit, no undo step and no redo entry behind.
+	src/core/ControlRegistryFailedEditTest.cpp
 	src/core/ControlRegistryObserverTest.cpp
 	src/core/ControlEventHubTest.cpp
 	# Replies held to their declared resultSchema (ZENE_CONTROL_CHECK_RESULTS), and

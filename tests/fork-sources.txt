@@ -4287,3 +4287,5 @@ tests/src/gui/AudioOutputNoticeTest.cpp
 # only the master channel now says why it has nothing to tick, and the capture is the product's own screenshot.
 tests/src/gui/ChannelPickDialogTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1201-tab-mixer-pick-the-channels-to-show-v17-005dcb217181.md
+tests/src/core/ControlRegistryFailedEditTest.cpp
+docs/qwen-fixes-2026-10/cluster-4039.md

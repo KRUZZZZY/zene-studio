@@ -6328,3 +6328,6 @@ src/core/DrumSynth.cpp	cluster 3742: GetDSFileSamples() takes an optional frame 
 include/DrumSynth.h	cluster 3742: declares the optional maxFrames window, renderedFrameCount() and the LMMS_TESTING render-size seam.
 src/core/SampleDecoder.cpp	cluster 3742: decodeLimited() renders a DrumSynth file only up to the analysis window (renderDrumSynth) instead of rendering it whole and cutting it.
 tests/src/gui/SampleEditorDialogTest.cpp	cluster new-p10-350-port: regression for a typed sample-editor time whose frames overflow qint64 (or whose parse runs past double range) being refused instead of reading as a frame the field clamps to 0; the largest representable time and the bounded bars|beats path stay accepted.
+tests/CMakeLists.txt	cluster 4039: register ControlRegistryFailedEditTest, the failed-mutating-command rollback regression.
+include/ProjectJournal.h	cluster 4039: additive - rollBackTopStep() takes back and drops the newest step with no redo entry, for a control command that failed after it wrote (ControlRegistry::runHandler).
+include/ProjectJournal.h	cluster 4039 round 2: additive - holdEvictionAfter()/releaseEvictionHold() keep a control command's in-flight steps from the count and byte bounds until it is settled, so a failed command's rollback restores every write.
