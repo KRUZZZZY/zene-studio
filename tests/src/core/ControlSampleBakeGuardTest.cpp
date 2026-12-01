@@ -177,6 +177,59 @@ private slots:
 		ControlResult error;
 		QVERIFY(!control::resolveClip(clip, &ref, &error));
 	}
+
+	//! Reversing mirrors which audio sits at each source frame, so a warp marker
+	//! inside the reversed span would pin the mirrored audio. cluster new-p14-52:
+	//! sample.edit_range reverse and sample.reverse refuse it (writing nothing); a
+	//! reverse of a span holding no marker is unaffected.
+	void reverseRefusedWhereItWouldMirrorAWarpMarker()
+	{
+		const QString clip = makeGeneratedClip();
+		QVERIFY(!clip.isEmpty());
+		const Capture before = captureOf(clip);
+		QVERIFY(before.frames.size() > 4000);
+		const int last = static_cast<int>(before.frames.size()) - 100;
+		// The engine wants both source frames and timeline offsets strictly increasing.
+		for (const int frame : {100, last})
+		{
+			QVERIFY(run(QStringLiteral("warp.add"), QJsonObject{{QStringLiteral("clip"), clip},
+				{QStringLiteral("source_frame"), frame}, {QStringLiteral("offset_ticks"), frame == 100 ? 10 : 90}}).ok);
+		}
+		const auto markerCount = [&clip] {
+			return run(QStringLiteral("warp.list"), QJsonObject{{QStringLiteral("clip"), clip}})
+				.result.value(QStringLiteral("marker_count")).toInt();
+		};
+		QCOMPARE(markerCount(), 2);
+
+		const auto rangeReverse = [&clip](int from, int to) {
+			return run(QStringLiteral("sample.edit_range"), QJsonObject{{QStringLiteral("clip"), clip},
+				{QStringLiteral("from"), from}, {QStringLiteral("to"), to},
+				{QStringLiteral("op"), QStringLiteral("reverse")}});
+		};
+		// A marker inside the span: refused, source untouched.
+		const ControlResult inside = rangeReverse(0, 1000);
+		QCOMPARE(inside.ok, false);
+		QCOMPARE(inside.errorKind, ControlErrorKind::Refused);
+		QVERIFY(sameFrames(captureOf(clip), before));
+		// The whole source (the full-source command): refused too.
+		const ControlResult whole = run(QStringLiteral("sample.reverse"), QJsonObject{{QStringLiteral("clip"), clip}});
+		QCOMPARE(whole.ok, false);
+		QCOMPARE(whole.errorKind, ControlErrorKind::Refused);
+		QVERIFY(sameFrames(captureOf(clip), before));
+		// A span between the markers holds none: the reverse still applies, and the markers stay.
+		QVERIFY(rangeReverse(1000, 2000).ok);
+		QVERIFY(!sameFrames(captureOf(clip), before));
+		QCOMPARE(markerCount(), 2);
+		// The end of a span is exclusive: a marker exactly at 'to' is not inside it.
+		QVERIFY(rangeReverse(2000, last).ok);
+		// With the markers gone the full-source reverse applies.
+		for (const int frame : {100, last})
+		{
+			QVERIFY(run(QStringLiteral("warp.remove"), QJsonObject{{QStringLiteral("clip"), clip},
+				{QStringLiteral("source_frame"), frame}}).ok);
+		}
+		QVERIFY(run(QStringLiteral("sample.reverse"), QJsonObject{{QStringLiteral("clip"), clip}}).ok);
+	}
 };
 
 QTEST_GUILESS_MAIN(ControlSampleBakeGuardTest)
