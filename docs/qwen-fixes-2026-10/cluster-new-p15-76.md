@@ -99,7 +99,13 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p15-76.r1/logs`
 | Probe slot alone (`build/tests`) | `./AutomationTrackTest testProbeCopyInlineAutomationTrackClipCount > L/test-2-probe-direct.log 2>&1; echo EXIT=$? >> L/test-2-probe-direct.log` | 0 |
 | Restore the test file (worktree root) | `cp $TMPDIR/p15-76-probe/AutomationTrackTest.cpp.orig tests/src/tracks/AutomationTrackTest.cpp; git status --short` (empty output) | 0 |
 | Rebuild after restore (worktree root) | `cmake --build build --target AutomationTrackTest -j4 > L/build-2-restore.log 2>&1; echo EXIT=$? >> L/build-2-restore.log` | 0 |
-| Gates (worktree root) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-1.log 2>&1; echo EXIT=$? >> L/gates-1.log` | 0 |
+| Gates, clean tree (worktree root) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-1.log 2>&1; echo EXIT=$? >> L/gates-1.log` | 0 |
+| Commit the report (worktree root) | `git add docs/qwen-fixes-2026-10/cluster-new-p15-76.md && git commit -m "docs(cluster-new-p15-76): ..." > L/commit-1.log 2>&1; echo EXIT=$? >> L/commit-1.log` | 0 |
+| Gates, committed tree (worktree root) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > L/gates-2-final.log 2>&1; echo EXIT=$? >> L/gates-2-final.log` | 0 |
+| Pre-submit check (worktree root) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p15-76 > L/submit-1.log 2>&1; echo EXIT=$? >> L/submit-1.log` | 0 |
+
+`submit-1.log` was produced at commit `6b73dbe332` (the report commit); the only later change is
+this table's addendum, which touches no product or test file.
 
 The probe run reported `PASS : AutomationTrackTest::testProbeCopyInlineAutomationTrackClipCount()`
 and `Totals: 3 passed, 0 failed` (`test-2-probe-direct.log`); the family run reported
