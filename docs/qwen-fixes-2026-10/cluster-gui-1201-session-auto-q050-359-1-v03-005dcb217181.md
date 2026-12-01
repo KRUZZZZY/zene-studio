@@ -44,8 +44,8 @@ already covers this panel (so it builds with `DevicePanelTest`, which already de
 card in a real `DevicePanel`, takes each knob's caption rectangle the way `Knob::drawLabel` paints it
 (`captionRect`), and asserts the tightest gap between two captions painted side by side on one row is at
 least `tokens::space::md` (8 px) — the floor below which two names read as one run of words.
-Helpers `captionRect`, `sideBySide` and `tightestCaptionGap` are at `tests/src/gui/DevicePanelTest.cpp:186`,
-`:199` and `:206`.
+Helpers `captionRect`, `sideBySide` and `tightestCaptionGap` are at `tests/src/gui/DevicePanelTest.cpp:188`,
+`:198` and `:205`.
 
 It has no skip, no `QEXPECT_FAIL`, no sleep, no timer and no clock: it reads the laid-out geometry of the
 widgets it just built, so it is deterministic and platform-independent (the gap is the layout's spacing
