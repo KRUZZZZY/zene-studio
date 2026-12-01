@@ -2065,6 +2065,7 @@ src/core/CrashReporter.cpp
 src/core/CrashReporterFormat.cpp
 src/core/CrashReporterWindows.cpp
 src/core/DataFile.cpp
+src/core/DawProjectApplyShared.h
 src/core/DawProjectModel.cpp
 src/core/DawProjectRead.cpp
 src/core/DawProjectReadShared.h
