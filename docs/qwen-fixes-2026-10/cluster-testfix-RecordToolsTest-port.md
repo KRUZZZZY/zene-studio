@@ -97,7 +97,8 @@ pass when they are put back.
 
 ## Self-check
 
-`submit_check.py` (run after the commit, `logs/submit-check-1.log`, `RESULT: PASS - submit`, `EXIT=0`)
+`submit_check.py` (run after every commit of this report — `logs/submit-check-1.log`, `-2.log` and
+`-3.log`, the last one after the final commit — `RESULT: PASS - submit`, `EXIT=0` each time)
 asked five questions. One answer each:
 
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
