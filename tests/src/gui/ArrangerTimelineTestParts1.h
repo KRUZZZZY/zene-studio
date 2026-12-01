@@ -369,6 +369,47 @@ void ArrangerTimelineTest::aLoopBraceWideEnoughKeepsItsPlainDrag() {
 	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{5 * Bar});
 	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{8 * Bar});
 }
+void ArrangerTimelineTest::aNarrowLoopBraceStillMovesUnderAPlainDrag() {
+	TimeLineWidget* ruler = m_editor->timeLine();
+	Timeline& arrangement = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+	OneBarLoopAtExit loopPutBack{arrangement};
+	QVERIFY(run(QStringLiteral("arrangement.zoom"),
+		{{QStringLiteral("pixels_per_bar"), 4}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+	QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+	QCoreApplication::processEvents();
+	const int dragDistance = QGuiApplication::styleHints()->startDragDistance();
+	const int y = ruler->height() / 2;
+
+	// Disabled, as a fresh project's brace is: at 4 px per bar a one-bar brace is 4 px wide, narrower than
+	// its two 6 px handles. A drag of the begin three bars to the left still moves the loop's begin.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	arrangement.setLoopEnabled(false);
+	const QPoint beginDragTo(ruler->markerX(TimePos(5 * Bar)), y);
+	QVERIFY2(ruler->markerX(TimePos(8 * Bar)) - beginDragTo.x() > dragDistance,
+		"the drag does not reach past the drag distance");
+	dragOnRuler(ruler, QPoint(ruler->markerX(TimePos(8 * Bar)), y), beginDragTo);
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{5 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{9 * Bar});
+
+	// Enabled this time, and the end's edge: its handle starts 6 px left of the brace's end (2 px inside the
+	// 4 px brace), so a press 4 px past the end picks the end, and three bars to the right drags the end.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	arrangement.setLoopEnabled(true);
+	const QPoint endPress(ruler->markerX(TimePos(9 * Bar)) + 4, y);
+	const QPoint endDragTo(ruler->markerX(TimePos(13 * Bar)), y);
+	QVERIFY2(endDragTo.x() - endPress.x() > dragDistance, "the drag does not reach past the drag distance");
+	dragOnRuler(ruler, endPress, endDragTo);
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{8 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{13 * Bar});
+
+	// The proof picture the report names, off by default like BITINVADER_PROOF_PNG
+	// (tests/src/gui/BitInvaderViewLengthTest.cpp:103-107): the brace as the two drags left it.
+	if (qEnvironmentVariableIsSet("GUI_1201_PROOF_PNG"))
+	{
+		const QString path = qEnvironmentVariable("GUI_1201_PROOF_PNG") + QStringLiteral("-narrow-drag.png");
+		QVERIFY2(ruler->grab().save(path, "PNG"), qPrintable(path));
+	}
+}
 void ArrangerTimelineTest::theRulerHasAUsableLayoutHeight() {
 	TimeLineWidget* ruler = m_editor->timeLine();
 	QCoreApplication::processEvents();

@@ -53,6 +53,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QScrollBar>
+#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -145,6 +146,16 @@ ClipView* viewOf(const Clip* clip)
 		if (view->getClip() == clip) { return view; }
 	}
 	return nullptr;
+}
+
+//! gui-1201: a plain left drag on the ruler from @a from to @a to, as one press, one move and one release.
+void dragOnRuler(QWidget* ruler, const QPoint& from, const QPoint& to)
+{
+	QTest::mousePress(ruler, Qt::LeftButton, Qt::NoModifier, from);
+	QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(ruler->mapToGlobal(to)), Qt::NoButton,
+		Qt::LeftButton, Qt::NoModifier);
+	QCoreApplication::sendEvent(ruler, &move);
+	QTest::mouseRelease(ruler, Qt::LeftButton, Qt::NoModifier, to);
 }
 
 //! gui-1201: a case that moves the loop brace puts the one-bar default back on the way out, whatever it
@@ -251,6 +262,11 @@ private slots:
 	//! The other side of gui-1201: a brace with room for its two handles still takes that plain drag, disabled or
 	//! not, so the fix is only about a brace too narrow to aim an edge at.
 	void aLoopBraceWideEnoughKeepsItsPlainDrag();
+
+	//! gui-1201, the round-1 review: a brace NARROWER than its two handles keeps that plain edge drag too - a
+	//! drag still moves the loop, and it does so with the loop enabled as well - while a click there (a press
+	//! with no drag) seeks. Both edges are driven, because at that width the begin's handle reaches over the end.
+	void aNarrowLoopBraceStillMovesUnderAPlainDrag();
 
 	//! 0.5.0 E23: the chord track has a lane under Tempo - it takes room only while the chord track holds a
 	//! chord, follows a chord set and an undo without a signal, and a click on a chord seeks there.

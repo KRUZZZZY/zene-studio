@@ -4,174 +4,178 @@ FIXED
 
 ## Finding
 
-Luna's patrol (GUI SWEEP FAILURE, 050/m0-train-57): with the transport stopped, a click on the arrangement
+Luna's patrol (GUI SWEEP FAILURE, 050/m0-train-57): with the transport stopped, two clicks on the arrangement
 bar ruler near bar 2 left the stopped position at `1.1.1`, and Play then started from the beginning. The
-finding places the cause in `src/gui/editors/TimeLineWidget.cpp:479` (historical line): the ruler gives the
-loop handles a fixed 6-pixel hit area "even when the loop is disabled and both endpoints are at tick 0", so
-at the minimum zoom, where a bar is 4 pixels, the press edits the loop instead of seeking.
+finding places the cause at `src/gui/editors/TimeLineWidget.cpp:479` (historical line): the ruler gives the
+loop handles a fixed 6-pixel hit area, so at the minimum zoom, where one bar is 4 pixels, the click edited
+the loop instead of seeking.
 
-## Verdict: FIXED — the cause is real on this branch
+## Verdict: FIXED (round 2 - round 1's gate replaced after review)
 
-The mechanism is real, with one detail corrected against the code: a fresh project's loop is **not**
-`0..0`. `Timeline` starts with `m_loopBegin = 0`, `m_loopEnd = DefaultTicksPerBar` (one bar) and
-`m_loopEnabled = false` (`include/Timeline.h:143-145`). That one-bar brace makes the finding *easier* to hit,
-not harder: at the minimum zoom of 4 px per bar (`src/gui/editors/SongEditor.cpp:86`) the brace is 4 px wide,
-and the plain left press gives each end a handle of `max(m_loopHandleWidth, 6)` = 6 px
-(`include/TimeLineWidget.h:242`, `TimeLineWidget.cpp:482`). Both handles therefore reach past each other and
-over the bar lines beside the brace:
+The mechanism is real. A project's loop is `0..DefaultTicksPerBar` and disabled (`include/Timeline.h:143-145`),
+so at the minimum `MIN_PIXELS_PER_BAR = 4` (`src/gui/editors/SongEditor.cpp:86`) the brace is 4 px wide while
+its two handles are `max(m_loopHandleWidth, 6)` = 6 px each (`include/TimeLineWidget.h:242`). Both handles reach
+past each other and over the bar lines beside the brace: bar 2's line is the brace's own end pixel, bar 3's is
+4 px beyond it. A press there used to become `Action::MoveLoopBegin`/`MoveLoopEnd`, whose `mouseMoveEvent`
+case edits the loop (`TimeLineWidget.cpp:556-580` below) and never reaches `Action::MovePositionMarker`, the
+case that seeks the arrangement timeline and, with the transport stopped, the transport timeline
+(`TimeLineWidget.cpp:546-554`). No playhead moved, so Play started from the old position.
 
-- bar 2's line is 4 px from the brace's begin,
-- bar 3's line is 8 px out, 4 px from the brace's end.
+**Review point on round 1:** the round-1 fix refused the edge drag for every brace narrower than two handles.
+That fixed the click but removed ordinary edge dragging for narrow braces (the reviewer's point). It is
+replaced, not layered on: **a narrow brace's press is still an edge drag, taken up on the first real move,
+and only a press that never moves is a click that seeks.**
 
-A press there ran `Action::MoveLoopBegin`/`MoveLoopEnd`, whose `mouseMoveEvent` case edits the loop points
-(`TimeLineWidget.cpp:540-563`) and never reaches `Action::MovePositionMarker`, the case that seeks the
-arrangement timeline and, with the transport stopped, the transport timeline too
-(`TimeLineWidget.cpp:530-538`). So no playhead moved and Play started from the old position — exactly what
-the sweep saw. The RED run below reproduces it: `a ruler click at tick 192 left the arrangement playhead at
-tick 0`.
+## Why the press alone cannot decide
+
+At 4 px per bar, bar 2's line *is* the brace's end pixel. Any press-time rule that keeps that edge grabbable
+therefore also swallows the click on bar 2 (this is what made round 1 over-reach): the two gestures start on
+exactly the same pixel. The distinction has to be made by the movement, which is Qt's own click-versus-drag
+rule: `QStyleHints::startDragDistance()`, documented as "the distance, in pixels, that the mouse must be moved
+with a button held down before a drag ... will begin" (Qt 6 docs, `qstylehints.html`, property
+`startDragDistance`). It is Qt 5 and Qt 6 API, not Qt-6-only.
 
 ## The fix
 
-`src/gui/editors/TimeLineWidget.cpp:482-488` (the press branch is at `:471-502`): the plain left press takes a
-loop edge only when the two handles can stand apart, i.e. when the brace is at least two handles wide:
+- `include/TimeLineWidget.h:278-284`: the ruler remembers a pending edge drag - `bool m_loopEdgeCandidate`
+  and the `int m_loopCandidateX` the press landed on.
+- `src/gui/editors/TimeLineWidget.cpp:453`: every press starts from no pending drag.
+- `:484-495`: the plain left press selects the edge exactly as before (same order: begin, then end, same
+  `max(m_loopHandleWidth, 6)` slack); **also as before** the edge is only a *candidate* when the brace is
+  narrower than two handles, which is where the two handles overlap.
+- `:538-542`: `mouseMoveEvent` takes the candidate up as the real edge drag once the pointer is past
+  `startDragDistance()` - from then on the drag is the existing `MoveLoopBegin`/`MoveLoopEnd` code, unchanged.
+  Before that it returns, so the press itself moves nothing.
+- `:658-665`: `mouseReleaseEvent` - a candidate that was never taken up is a click on the ruler: it becomes
+  `Action::MovePositionMarker` and runs the existing seek case, so the arrangement playhead and the transport
+  move exactly as a press away from any handle does.
 
-```cpp
-const int grab = std::max(m_loopHandleWidth, 6);
-const int braceWidth = markerX(m_timeline->loopEnd()) - markerX(m_timeline->loopBegin());
-if (braceWidth >= 2 * grab && (m_action == Action::NoAction || m_action == Action::MovePositionMarker))
-```
+Everything else is untouched: the cursor and the "magnetic loop points" hint set at press, the context-menu
+policy, the Shift path `getLoopAction` (`:376-407`), the punch band's first claim (`:473`), the loop-edit code
+in `mouseMoveEvent`, and the whole seek case. A brace of two handles or wider (12 px; the default zoom is
+128 px per bar) behaves byte-for-byte as before, including a plain click on its edge moving that edge.
 
-Why this is the cause and not a symptom patch:
+## Tests
 
-- The owner's feature ("a plain left drag on the loop's begin/end handle now moves it", commit `693073c624`)
-  is kept for every brace a press can aim at. A brace that is narrower than the two handles it offers has no
-  edge of its own: the handles cover each other, so the press could not pick the edge the user aimed at, and
-  the area they take runs past the brace onto the ruler. The degenerate `0..0` loop the finding describes has
-  no brace at all and is covered by the same rule (width 0 < 12).
-- The same file already clamps the *drawn* handles to half the brace (`TimeLineWidget.cpp:297`:
-  `std::min(m_loopHandleWidth, loopRectWidth / 2 - 1)`); the hit area was the only part that ignored the
-  brace's size. The press now agrees with what is drawn.
-- Gating on `loopEnabled()` instead was rejected: a fresh project's loop is disabled, and that is the case the
-  owner's plain drag was added for (a Windows tester could not set a loop). The regression guard below drives
-  a disabled brace and requires its plain drag to still work.
-- Nothing else in the press changed: the punch band still claims its own handles first
-  (`TimeLineWidget.cpp:473`), the Shift path (`getLoopAction`, `:376-407`) is untouched and still moves the
-  loop markers at any zoom, and a brace of 12 px or more (the default zoom is 128 px per bar) behaves exactly
-  as before.
+`tests/src/gui/ArrangerTimelineTest.cpp:260` / `:264` / `:269` declare, `ArrangerTimelineTestParts1.h:307` /
+`:354` / `:372` define, one helper (`ArrangerTimelineTest.cpp:152`, `dragOnRuler`) drives press-move-release:
 
-Not on the audio thread, no allocation, no lock, no log; no control command is added or changed; undo is not
-touched (the ruler gesture writes loop points directly, as before); the saved project format and its loop
-attributes are unchanged, so old projects load exactly as before.
+1. `aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace` (the finding; red/green below): at 4 px per bar, with the
+   project's one-bar disabled brace, clicks at tick 192 (bar 2) and tick 384 (bar 3) must leave **both** the
+   arrangement and the transport timelines at the clicked tick, with the brace unchanged (0..192, disabled).
+2. `aNarrowLoopBraceStillMovesUnderAPlainDrag` (**new in round 2**, the review's requirement): at 4 px per bar
+   a one-bar brace is 4 px, narrower than its two handles. A plain drag of the **begin** (brace disabled, as a
+   fresh project's is) three bars left moves the begin to bar 5 and leaves the end at bar 9; a plain drag of
+   the **end** (brace **enabled**) three bars right moves the end to bar 13 and leaves the begin at bar 8.
+   The drag distance is asserted to be past `startDragDistance()`, so the case cannot silently degenerate into
+   a click.
+3. `aLoopBraceWideEnoughKeepsItsPlainDrag` (round 1's guard): a four-bar disabled brace at 40 px per bar still
+   moves its begin under a plain drag - the wide case is untouched.
 
-## Regression tests
+No sleeps, timers, `QTRY_*`, wall clock or random input in any of them: the threshold is read from the platform
+(`startDragDistance()`), the pointer positions are computed by `markerX`, and the inverse mapping
+(`getClickedTime`, `:369-374`) is exact integer arithmetic at 4 px per bar (`4 * 192 / 4 = 192`). The loop is
+restored on every exit path (`OneBarLoopAtExit`, `ArrangerTimelineTest.cpp:163`). The proof pictures are
+written only when `GUI_1201_PROOF_PNG` is set, the convention `BITINVADER_PROOF_PNG` uses
+(`tests/src/gui/BitInvaderViewLengthTest.cpp:103-107`).
 
-`tests/src/gui/ArrangerTimelineTest.cpp:249` / `:253` declare, and
-`tests/src/gui/ArrangerTimelineTestParts1.h:307` / `:354` define:
+## Commands and results (this run; every log in the r2 log folder)
 
-- `aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace` (the regression): sets `arrangement.zoom` to
-  `pixels_per_bar: 4` and `arrangement.scroll` to 0, asserts the ruler really is at 4 px per bar, then clicks
-  the ruler at tick 192 (bar 2) and tick 384 (bar 3) with the transport stopped and the project's one-bar,
-  disabled loop brace in place. Each click must leave **both** the arrangement timeline and the transport
-  timeline (`Song::PlayMode::None`) at the clicked tick, and the brace must be untouched (begin 0, end 192,
-  still disabled) - the press was a seek, not a loop edit. It fails before the fix (see step 4b) and passes
-  after it.
-- `aLoopBraceWideEnoughKeepsItsPlainDrag` (the guard, passes before and after): a disabled four-bar brace at
-  40 px per bar still moves its begin to bar 5 when a plain left press is dragged there - the owner's feature,
-  on the same disabled state, is not lost.
-
-Both restore the loop on the way out through `OneBarLoopAtExit` (`ArrangerTimelineTest.cpp:152`), so the
-suite's shared `Song` is not left with another case's loop points. There is no sleep, timer, `QTRY_*` or
-random input: each click is a `QTest::mouseClick` at a computed pixel, and the tick arithmetic
-(`getClickedTime`, `TimeLineWidget.cpp:369-374`) is exact at 4 px per bar (`4 * 192 / 4 = 192`).
-
-The proof pictures are rendered only when `GUI_1201_PROOF_PNG` is set - the convention
-`BITINVADER_PROOF_PNG` already uses (`tests/src/gui/BitInvaderViewLengthTest.cpp:103-107`) - so a normal run
-writes no file.
-
-## Commands and results (every log in this run's `logs/` folder)
-
-Log folder: `~/.config/kads/zene/state/runs/gui-1201-session-seeking-with-transport-stopped-m-005dcb217181.r1/logs/`.
-All builds were run from the worktree, all tests from `build/tests`.
+Log folder: `~/.config/kads/zene/state/runs/gui-1201-session-seeking-with-transport-stopped-m-005dcb217181.r2/logs/`.
+Builds ran from the worktree, tests from `build/tests`.
 
 | Step | Command | Log | EXIT |
 | --- | --- | --- | --- |
-| build the test target (new tests, product code unmodified) | `cmake --build build --target ArrangerTimelineTest -j4` | build-1-red.log | 0 |
-| **RED** | `ctest -R '^ArrangerTimelineTest$' --output-on-failure` | test-1-red.log | **8** |
-| build the fix | `cmake --build build --target zene ArrangerTimelineTest -j4` | build-2-green.log | 0 |
-| **GREEN** | `ctest -R '^ArrangerTimelineTest$' --output-on-failure` | test-2-green.log | **0** |
-| the two new tests alone | `./ArrangerTimelineTest aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace aLoopBraceWideEnoughKeepsItsPlainDrag` | test-3-green-direct.log | 0 (`Totals: 4 passed, 0 failed`) |
-| build the family | `cmake --build build --target ArrangerTakePunchTest ArrangerKeysNavigatorTest ArrangerOverlaysVideoLaneTest ArrangerFileDropTest VideoClipsGuiTest -j4` | build-3-family.log | 0 |
-| family run | `ctest -R '^(ArrangerTimelineTest\|ArrangerTakePunchTest\|ArrangerKeysNavigatorTest\|ArrangerOverlaysVideoLaneTest\|ArrangerFileDropTest\|VideoClipsGuiTest)$' --output-on-failure` | test-4-family.log | 0 (100% out of 6) |
-| gates | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | **0** |
+| build the fixed tree (header changed, so every target that includes it) | `cmake --build build --target zene ArrangerTimelineTest ArrangerTakePunchTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest NStateButtonActivationTest -j4` | build-1-r2.log | 0 |
+| the three tests, fixed tree | `./ArrangerTimelineTest aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace aLoopBraceWideEnoughKeepsItsPlainDrag aNarrowLoopBraceStillMovesUnderAPlainDrag` | test-1-r2-focused.log | 0 (`Totals: 5 passed, 0 failed`) |
+| save round-2 delta | `git diff -- src/gui/editors/TimeLineWidget.cpp include/TimeLineWidget.h > logs/fix-r2.patch` | fix-r2.patch | 0 |
+| **round 1 behaviour restored** (round-2 delta reversed) | `git apply -R logs/fix-r2.patch` | - | 0 |
+| rebuild | `cmake --build build --target zene ArrangerTimelineTest -j4` | build-2-r2-revert-round2.log | 0 |
+| the three tests on round-1 code | same binary command | test-2-r2-revert-round2.log | **1** - `FAIL! aNarrowLoopBraceStillMovesUnderAPlainDrag() Compared values are not the same` (Parts1.h:391), seek and wide-brace tests PASS |
+| restore round 2 | `git apply logs/fix-r2.patch` | - | 0 |
+| save the whole cluster change from the base | `git diff 005dcb2171 -- src/gui/editors/TimeLineWidget.cpp include/TimeLineWidget.h > logs/fix-all.patch` | fix-all.patch | 0 |
+| **base behaviour restored** (whole fix reversed) | `git apply -R logs/fix-all.patch` | - | 0 |
+| rebuild | `cmake --build build --target zene ArrangerTimelineTest -j4` | build-3-base-reverted.log | 0 |
+| the three tests on base code | same binary command | test-3-base-reverted.log | **1** - `FAIL! aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace() 'arrangement.ticks() == tick' returned FALSE. (a ruler click at tick 192 left the arrangement playhead at tick 0)` (Parts1.h:329); both drag tests PASS at base |
+| restore the fix | `git apply logs/fix-all.patch` | - | 0 |
+| rebuild | `cmake --build build --target zene ArrangerTimelineTest ArrangerTakePunchTest ArrangerOverlaysVideoLaneTest VideoClipsGuiTest NStateButtonActivationTest -j4` | build-4-restored.log | 0 |
+| suite | `ctest -R '^ArrangerTimelineTest$' --output-on-failure` | test-4-green-suite.log | 0 |
+| family | `ctest -R '^(ArrangerTimelineTest\|ArrangerTakePunchTest\|ArrangerOverlaysVideoLaneTest\|VideoClipsGuiTest\|NStateButtonActivationTest\|ArrangerKeysNavigatorTest\|ArrangerFileDropTest)$' --output-on-failure` | test-5-family.log | 0 (100% out of 7) |
+| proof pictures (seek) | `GUI_1201_PROOF_PNG=<logs>/gui/seek ./ArrangerTimelineTest aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace` (after `cmake --build build --target ArrangerTimelineTest -j4`, build-5-proof.log EXIT 0) | test-6-proof-seek.log | 0 |
+| proof picture (narrow drag) | `GUI_1201_PROOF_PNG=<logs>/gui/loop ./ArrangerTimelineTest aNarrowLoopBraceStillMovesUnderAPlainDrag` (build-6-proof.log EXIT 0) | test-8-proof-drag.log | 0 |
 | GUI harness (real `build/zene`, offscreen, control socket) | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene <logs>/gui` | gui-harness-1.log | **0** (`PASS: shell control-surface driver (every check held)`) |
-| build + family, final tree | `cmake --build build --target zene ArrangerTimelineTest -j4`; `ctest -R '<the same six>' --output-on-failure` | build-9-final.log, test-10-family-final.log | 0, 0 (100% out of 6) |
+| final suite (whole binary) | `cd build/tests && ./ArrangerTimelineTest` | test-9-final-suite.log | 0 (`Totals: 53 passed, 0 failed, 0 skipped, 0 blacklisted`) |
+| final family | ctest as above | test-10-final-family.log | 0 (100% out of 7) |
+| gates | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | gates-1.log | **0** |
 
-RED output (`test-1-red.log`): `FAIL!  : ArrangerTimelineTest::aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace()
-'arrangement.ticks() == tick' returned FALSE. (a ruler click at tick 192 left the arrangement playhead at
-tick 0)`, `Totals: 51 passed, 1 failed, 0 skipped, 0 blacklisted`.
+The review's log-directory point is settled: this run's folder is writable and every command above logged into
+it. The worktree has no untracked `Testing/` directory (`git status --porcelain` prints nothing before the
+commit below).
 
-### Step 4b: the test catches the bug (product patch reverted, then reapplied)
+## Step 4b in this round
 
-| # | Command (worktree unless noted) | Log | EXIT |
-| --- | --- | --- | --- |
-| 1 | `git diff -- src/gui/editors/TimeLineWidget.cpp > <logs>/fix.patch` | fix.patch | 0 |
-| 2 | `git apply -R <logs>/fix.patch` | - | 0 |
-| 3 | `cmake --build build --target zene ArrangerTimelineTest -j4` | build-4-red-without-fix.log | 0 |
-| 4 | `cd build/tests && ctest -R '^ArrangerTimelineTest$' --output-on-failure` | test-5-red-without-fix.log | **8** |
-| 5 | `git apply <logs>/fix.patch` | - | 0 |
-| 6 | `cmake --build build --target zene ArrangerTimelineTest -j4` | build-5-green-reapplied.log | 0 |
-| 7 | `cd build/tests && ctest -R '^ArrangerTimelineTest$' --output-on-failure` | test-6-green-reapplied.log | **0** |
+Both directions were run and the exit codes are copied from the logs:
 
-Run 4's failure is the same assertion as the first RED run: `a ruler click at tick 192 left the arrangement
-playhead at tick 0`, `Totals: 51 passed, 1 failed`. Run 7: `100% tests passed out of 1`.
+1. **Round-1 code (the reviewer's case):** `fix-r2.patch` reversed, rebuilt (build-2-r2-revert-round2.log EXIT
+   0), the three tests run (test-2-r2-revert-round2.log): **EXIT 1**, the failing case is
+   `aNarrowLoopBraceStillMovesUnderAPlainDrag` (`Compared values are not the same`, Parts1.h:391) - so the new
+   test does catch the regression that sent round 1 back. The seek regression passes there, as it should.
+2. **Base code (the finding):** `fix-all.patch` (the whole product change, base `005dcb2171` to the working
+   tree) reversed, rebuilt (build-3-base-reverted.log EXIT 0), the three tests run
+   (test-3-base-reverted.log): **EXIT 1**, the failing case is the seek regression -
+   `'arrangement.ticks() == tick' returned FALSE. (a ruler click at tick 192 left the arrangement playhead at
+   tick 0)` - so the test catches the original bug, and the two drag tests pass at base, which is exactly the
+   behaviour round 1 lost.
+3. Reapplied (`git apply logs/fix-all.patch` EXIT 0), rebuilt (build-4-restored.log EXIT 0), suite and family
+   green (test-4 EXIT 0, test-5 EXIT 0, test-9 EXIT 0, test-10 EXIT 0).
 
 ## GUI evidence
 
-The changed entry point is a mouse press on the arrangement ruler, and no control command injects mouse
-events, so the press is driven where the real widget lives: the offscreen GUI harness of this suite
-(`guitest::startGui`, the real `MainWindow` and `SongEditor`, `QTest::mouseClick` on
-`SongEditor::timeLine()`), and the picture is taken by the product's own screenshot command in that same
-process.
+The changed entry point is a mouse press on the arrangement ruler and no control command injects mouse events,
+so the press is driven in the offscreen GUI harness of this suite (`guitest::startGui`, the real `MainWindow`
+and `SongEditor`, `QTest::mouseClick`/`mousePress` on `SongEditor::timeLine()`), and the picture is taken by
+the product's own `window.screenshot` in that same process.
 
-| file (in the log folder) | sha256 | what it shows |
+| file (r2 log folder) | sha256 | what it shows |
 | --- | --- | --- |
-| `gui/seek-window.png` (1600x1000) | `0699674604ca67bd4968745c1e1c31e5b3849b76973c202d1eed8a218013d27c` | the real main window right after the two driven ruler clicks at 4 px per bar: POSITION `3.1.1`, TIME `0:03.42` (bar 3, the second click), arrange view at the minimum zoom where the bug kept the playhead at `1.1.1` |
-| `gui/seek-ruler.png` (1600x32) | `fe8b8b5b2fc43645d6aa6510dce865155695e02ce496d3236212779b1b1e1827` | the ruler widget itself as the clicks left it: the 4 px-per-bar brace at the left, seam-free bar numbers 1/17/33/..., the position marker just right of it |
+| `gui/seek-window.png` (1600x1000) | `0699674604ca67bd4968745c1e1c31e5b3849b76973c202d1eed8a218013d27c` | the real main window after the two driven ruler clicks at 4 px per bar: POSITION `3.1.1`, TIME `0:03.42` (bar 3, the second click) - the readout that used to stay `1.1.1` |
+| `gui/seek-ruler.png` (1600x32) | `fe8b8b5b2fc43645d6aa6510dce865155695e02ce496d3236212779b1b1e1827` | the ruler widget as those clicks left it: bar numbers at 4 px per bar, the 4 px inactive brace at the left, the position marker at tick 384 |
+| `gui/loop-narrow-drag.png` (1600x32) | `f26f0079577b9bfd049d90bde834b249b8d488b9e2f0a48f266480cc56925ec6` | the same ruler after the new narrow-brace drags: the enabled brace now spans bars 8..13, the loop the two plain drags moved it to |
 | `gui/shell-arrange.png` | `1ba92cc5b4975ec4e573ecb57e91828e80f9add4840f622af893e1f92bfce8f5` | `window.screenshot` of the running `build/zene` from the repo's GUI harness run (exit 0), Arrange view |
 
-Driver command for the first two (log `test-9-proof-png.log`, EXIT 0):
+Driver command for the first two (`test-6-proof-seek.log`, EXIT 0):
 
 ```
 cd build/tests && GUI_1201_PROOF_PNG=<logs>/gui/seek ./ArrangerTimelineTest aRulerSeekAtMinimumZoomIsNotTakenByTheLoopBrace
 ```
 
-`window.screenshot` refreshes nothing itself, so the test calls the header's `TransportReadouts::tick()` once
-in the proof block - the same refresh the main window's periodic update runs (`src/gui/MainWindow.cpp:180`) -
-otherwise the POSITION field would still read the pre-click value and the picture would contradict the
-assertion next to it.
+`window.screenshot` does not refresh anything itself, so the test calls `TransportReadouts::tick()` once in the
+proof block - the refresh the main window's periodic update runs (`src/gui/MainWindow.cpp:180`) - otherwise the
+POSITION field would still read the pre-click value and the picture would contradict the assertion beside it.
 
 ## Siblings and callers checked
 
-- `getLoopAction` (Shift + press, `TimeLineWidget.cpp:376-407`) is unchanged: Shift still moves the loop
-  markers at any zoom, narrow brace or not.
-- The punch band still takes its own handles first (`TimeLineWidget.cpp:473`, `getPunchAction`), and a press
-  on the band's row is unaffected.
-- The same widget class serves the piano roll (`src/gui/editors/PianoRoll.cpp:291`), the automation editor
+- `getLoopAction` (Shift + press, `TimeLineWidget.cpp:376-407`) - unchanged; Shift still moves the loop markers
+  at any zoom, narrow brace or not.
+- The punch band's first claim (`:473`) - unchanged; a press on the band's row is a punch action and never a
+  loop candidate.
+- The seek case (`:530-538`) is reused by the release path rather than copied, so the "playing vs stopped"
+  split cannot drift.
+- The same widget serves the piano roll (`src/gui/editors/PianoRoll.cpp:291`), the automation editor
   (`AutomationEditor.cpp:133`) and the pattern editor (`PatternEditor.cpp:65`). Their timelines
-  (`Song::PlayMode::MidiClip` / `AutomationClip` / `Pattern`) start with a `0..0` loop, whose brace has no
-  width: before this change a press within 6 px of tick 0 there "moved" a loop that is not drawn; it now
-  seeks, which is the intended behaviour and the same rule. No test presses those rulers (checked: no
-  `QTest::mouse*` on `pianoRoll()->timeLine()` or its siblings).
-- Family run: `ArrangerTakePunchTest`, `ArrangerKeysNavigatorTest`, `ArrangerOverlaysVideoLaneTest`,
-  `ArrangerFileDropTest`, `VideoClipsGuiTest` all pass with the fix (test-4-family.log, test-10-family-final.log).
-- No header changed; `markerX` is already an inline accessor (`include/TimeLineWidget.h:160-164`).
+  (`Song::PlayMode::MidiClip` / `AutomationClip` / `Pattern`) start with a `0..0` loop: a press near tick 0 is
+  now a candidate drag, a drag still moves that edge, and a click seeks - the same rule everywhere, and no test
+  presses those rulers (checked: no `QTest::mouse*` on them).
+- Wide braces (`>= 2 * grab`) keep the round-0 code path exactly: press takes the edge immediately, click or
+  drag alike (`aLoopBraceWideEnoughKeepsItsPlainDrag`, green before and after).
+- Family binaries green (test-5, test-10): punch, ruler lanes, video lane, clip GUI, NStateButton.
 
 ## Registration
 
-`src/gui/editors/TimeLineWidget.cpp` is inherited code: a new reason line for this change is appended to
-`tests/upstream-modifications.txt` (the file ends with a newline). The two test files already have their
-`tests/fork-sources.txt` entries (`ArrangerTimelineTest.cpp`, `ArrangerTimelineTestParts1.h`); no new file is
-added, so no new registration is needed.
+`src/gui/editors/TimeLineWidget.cpp` and `include/TimeLineWidget.h` are inherited code: the round-1 reason line
+for the cpp is rewritten to describe the final behaviour and a line for the header is appended (the file ends
+with a newline, both lines name this cluster). The test files already have their `tests/fork-sources.txt`
+entries; no new file is added.
 
 ## Gates
 
@@ -189,55 +193,54 @@ added, so no new registration is needed.
 RESULT: PASS
 ```
 
-(The installed script creates `<worktree>-feature-check` next to the worktree, which earlier lanes could not
-write; `FEATURE_CHECK_LOG_DIR` is set here for the same reason and moves only the log directory.)
+(`FEATURE_CHECK_LOG_DIR` moves only the gate log directory; the installed script otherwise creates
+`<worktree>-feature-check` next to the worktree.)
 
 ## Self-check
 
-`submit_check.py` (`submit-check-1.log`, EXIT 0) asks five questions; each is answered here against a log in
-this run's folder:
+Answers to `submit_check.py`'s questions and to the round-1 review points, each from a log in the r2 folder:
 
-- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Step 4b:
-  reverted `test-5-red-without-fix.log` **EXIT 8** (`FAIL! ... 'arrangement.ticks() == tick' returned FALSE. (a
-  ruler click at tick 192 left the arrangement playhead at tick 0)`, `Totals: 51 passed, 1 failed`); reapplied
-  `test-6-green-reapplied.log` **EXIT 0** (`100% tests passed out of 1`). The first RED run before any fix is
-  `test-1-red.log`, EXIT 8, same assertion. The family runs green before and after (`test-4-family.log`,
-  `test-10-family-final.log`, both EXIT 0, 6/6).
+- **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Both
+  directions: base code reverted -> `test-3-base-reverted.log` **EXIT 1** (`a ruler click at tick 192 left the
+  arrangement playhead at tick 0`), fixed tree -> `test-1-r2-focused.log` **EXIT 0** and the suite
+  `test-9-final-suite.log` **EXIT 0** (53 passed, 0 failed). Round-1 code reverted -> `test-2-r2-revert-round2.log`
+  **EXIT 1** for the new drag test, which is the review's point proven by a test.
 - **"The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it
-  uses)."** No sleep, timer, `QTRY_*`, wall clock or random input in either new test. The seam is the widget
-  itself: `QTest::mouseClick` at a pixel computed by `TimeLineWidget::markerX`, whose inverse
-  (`getClickedTime`, `TimeLineWidget.cpp:369-374`) is exact integer arithmetic at 4 px per bar
-  (`4 * 192 / 4 = 192`); the test first asserts the ruler really is at 4 px per bar and the transport is
-  stopped. Injected state is the two loop points and the disabled flag, set directly on the `Timeline`. The
-  loop state is restored on every exit path (`OneBarLoopAtExit`). Repeated runs gave identical results (RED
-  twice: test-1, test-5; GREEN in test-2, test-3, test-6, test-9, and inside test-4/test-10).
+  uses)."** No sleep, timer, `QTRY_*` or random input. The seam is the widget: `QTest::mouseClick`/
+  `mousePress`/`mouseRelease` at pixels from `markerX`, whose inverse is exact integer arithmetic at 4 px per
+  bar; the click-versus-drag threshold is the platform's own `QStyleHints::startDragDistance()` (read in the
+  test as well and asserted to be crossed), injected loop points and the enabled flag are set directly on the
+  `Timeline`, and the loop is restored on every exit path (`OneBarLoopAtExit`).
 - **"The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
-  consistent."** The gate sits on the one place that gave the handles their hit area
-  (`TimeLineWidget.cpp:482-484`, the only plain-press loop-edge grab in the class); it covers the narrow-brace
-  and the no-brace cases; the owner's feature is kept (guard test, driven on a disabled brace); the Shift path
-  `getLoopAction` (`:376-407`) and the punch band's first claim (`:473`) are untouched; the four editors that
-  share the widget are listed under "Siblings and callers checked" with what each does now.
+  consistent."** The two gestures are separated at the only place that can separate them (the pointer's
+  movement between press and release); the drag path, the seek path and the Shift path are the existing code,
+  not copies; the four editors that share the widget are listed above, and the punch band cannot enter the new
+  state. Round 1's over-broad gate is gone, with a test that fails if it comes back.
 - **"No collateral damage: old projects and saved data still load as before, and any limit or check you added
-  does not hit other callers that legitimately exceed it."** No saved-data, project-format, control-command or
-  undo change: the patch touches one press branch and nothing that reads or writes the project (loop points
-  still save and load through the same `Timeline` code). The threshold is not a limit on loop ranges - it only
-  decides whether a *press* starts a loop drag; `Timeline::setLoopPoints`, the menu actions and loaded
-  projects may hold any range. Braces at or above two handles (12 px; the default zoom is 128 px per bar)
-  behave exactly as before, and a brace of any size still moves under Shift. Audio thread: nothing new
-  allocates, frees, locks, waits or logs - this is `QWidget::mousePressEvent`.
+  does not hit other callers that legitimately exceed it."** No saved-data, project-format, command or undo
+  change: loop points are written by the same code as before and no range is refused or clamped. The only new
+  limit is the platform's drag distance, and it decides solely whether a *press* begins immediately or waits
+  for movement - a drag or a click of any brace still reaches the same loop code. Audio thread: untouched
+  (`QWidget::mousePressEvent`/`mouseMoveEvent`/`mouseReleaseEvent`).
 - **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
-  shows it."** Not applicable: the verdict is FIXED, and the RED runs above show the defect present on this
-  branch at the base commit before the fix.
-
-- **GUI harness and screenshots:** recorded above with commands, exit codes and sha256.
-- **Platforms:** the change uses `std::max`, `std::abs` and `markerX`, all already in the file, so Qt 5 and Qt 6
-  builds and MSVC see the same code; nothing is Qt-6-only. The offscreen run here is Linux/Qt 6.12.
+  shows it."** Not applicable: FIXED, with the base-code failure above showing the defect on this branch.
+- **Review point "Preserve ordinary loop-edge dragging for narrow braces while allowing the reported stopped
+  ruler click to seek."** Done: `aNarrowLoopBraceStillMovesUnderAPlainDrag` drives both edges (begin on a
+  disabled brace, end on an enabled one) and fails on round-1 code (`test-2-r2-revert-round2.log`, EXIT 1); the
+  seek regression stays red at base and green with the fix; both run in the same suite
+  (`test-9-final-suite.log`, 53 passed).
+- **Review point "Add focused coverage for narrow-brace dragging and retain the red/green seek regression, then
+  rebuild and rerun the focused tests."** The focused run is `test-1-r2-focused.log` (EXIT 0, five tests
+  including init/cleanup), rebuilt with `build-1-r2.log` (EXIT 0) after the header change.
+- **Platforms:** `QStyleHints::startDragDistance()` is Qt 5 and Qt 6 API; the rest of the change is plain C++
+  and existing Qt calls, so the Qt 5 and MSVC jobs compile the same code. The offscreen run here is Linux/Qt
+  6.12.
 
 ## Other findings
 
 - `TimeLineWidget::mousePressEvent` still contains a no-op line, `if (m_action == Action::MoveLoopBegin ||
-  Action::MoveLoopEnd) {}` (`src/gui/editors/TimeLineWidget.cpp:490`), left over from an earlier edit. It is
-  harmless and outside this finding; not changed.
+  Action::MoveLoopEnd) {}` (`src/gui/editors/TimeLineWidget.cpp:497`), left over from an earlier edit. Harmless,
+  outside this finding, not changed.
 - Shift + press on a `0..0` loop in "handles" mode still resolves to `MoveLoopBegin` (`getLoopAction`,
-  `TimeLineWidget.cpp:385-397`) even though there is no brace to move. Shift is an explicit loop-marker
-  gesture, so this reads as intended; not changed here.
+  `TimeLineWidget.cpp:385-397`) though there is no brace to move. Shift is an explicit loop-marker gesture, so
+  this reads as intended; not changed here.

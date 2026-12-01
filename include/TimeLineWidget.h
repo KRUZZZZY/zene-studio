@@ -275,6 +275,14 @@ private:
 	TextFloat* m_hint = nullptr;
 	int m_initalXSelect;
 
+	//! gui-1201: a press on the edge of a loop brace narrower than its two handles is only a CANDIDATE
+	//! drag until the pointer moves: mouseMoveEvent takes it up once it is past the drag distance, and a
+	//! release that never gets there was a click on the ruler, which seeks. A brace that narrow covers
+	//! the bar lines beside it at low zoom, so a click there has to reach the playhead while a drag of
+	//! the same edge still moves the loop.
+	bool m_loopEdgeCandidate = false;
+	int m_loopCandidateX = 0;
+
 	Action m_action = Action::NoAction;
 };
 
