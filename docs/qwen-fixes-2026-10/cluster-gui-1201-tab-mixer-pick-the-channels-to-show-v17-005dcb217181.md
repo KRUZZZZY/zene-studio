@@ -110,7 +110,8 @@ diff, so none of its cases changed.
 ## Gates (step 5)
 
 `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — `feature-check-5.log`, the tree this
-report describes (the same gates run again inside `submit_check.py` on the committed tree, `submit-check-1.log`):
+report describes. The same gates run again inside `submit_check.py` on the committed trees: `submit-check-1.log`
+(at the first commit) and `submit-check-2.log` (at this one), both `RESULT: PASS - submit`:
 
 ```
   PASS  fork-sources            exit 0
