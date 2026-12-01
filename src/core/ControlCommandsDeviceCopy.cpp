@@ -446,16 +446,29 @@ bool reslot(const QJsonObject& args, int from, int to)
 	return true;
 }
 
-//! plugin.move: one device to another slot of its own chain, one undo step (recorded by chain and slot, not by pointer).
+//! plugin.move: one device to another slot of the chain the call names ('chain' selects a rack chain),
+//! one undo step (recorded by chain and slot, not by pointer); a device on another chain of the same
+//! channel is refused, because that chain's slots are not the ones the call names.
 ControlResult pluginMove(const QJsonObject& args)
 {
 	ControlTarget target;
 	ControlResult error;
 	if (!resolveChainTarget(args, &target, &error)) { return error; }
-	Effect* effect = resolveControlEffect(target, args.value(QStringLiteral("plugin")).toString(), &error);
+	const QString pluginId = args.value(QStringLiteral("plugin")).toString();
+	Effect* effect = resolveControlEffect(target, pluginId, &error);
 	if (effect == nullptr) { return error; }
 	const std::vector<Effect*>& effects = target.chain->effects();
-	const int from = static_cast<int>(std::find(effects.begin(), effects.end(), effect) - effects.begin());
+	const auto at = std::find(effects.begin(), effects.end(), effect);
+	// A device on another chain of the same channel is found by its id too (MX-102), but the move
+	// happens in the chain the call names ('chain' selects it): one that is not in that chain has no
+	// slot here, and the last slot of an empty chain (-1) is not a range to clamp a position into.
+	if (at == effects.end())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("%1 is on another chain of %2: name that chain with 'chain' (this chain carries %3)")
+				.arg(pluginId, target.id).arg(effects.size()));
+	}
+	const int from = static_cast<int>(at - effects.begin());
 	const int to = std::clamp(args.value(QStringLiteral("position")).toInt(), 0, static_cast<int>(effects.size()) - 1);
 	const QJsonObject result{{QStringLiteral("plugin"), effectIdOf(effect)}, {QStringLiteral("from"), from}, {QStringLiteral("position"), to}};
 	if (from == to) { return ControlResult::success(result); }  // already there: nothing changed, no step

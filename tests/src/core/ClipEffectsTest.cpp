@@ -51,14 +51,19 @@
 #include "AllocationProbe.h"
 
 #include "AudioEngine.h"
+#include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Effect.h"
 #include "EffectChain.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
+#include "Mixer.h"
 #include "OutputSettings.h"
+#include "Plugin.h"
 #include "ProjectRenderer.h"
+#include "Rack.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleFrame.h"
@@ -153,6 +158,32 @@ double parameterValue(const QJsonObject& device, const QString& name)
 	return -1.0;
 }
 
+//! How many undo steps the engine holds right now (control.undo_depth's 'depth'); -1 when it cannot be read.
+int undoDepth()
+{
+	const ControlResult read = run(QStringLiteral("control.undo_depth"));
+	return read.ok ? read.result.value(QStringLiteral("depth")).toInt() : -1;
+}
+
+//! A device a chain can hold without a module being built: a pass-through effect with a private
+//! descriptor, so plugin.move's chain bookkeeping is the whole subject.
+class MoveTestEffect final : public Effect
+{
+public:
+	explicit MoveTestEffect(Model* parent) : Effect{&s_descriptor, parent, nullptr} {}
+
+	EffectControls* controls() override { return nullptr; }
+
+protected:
+	ProcessStatus processImpl(SampleFrame*, const f_cnt_t) override { return ProcessStatus::Continue; }
+
+private:
+	static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor MoveTestEffect::s_descriptor{
+	"zene-move-test-effect", "Move test effect", "", "Zene", 0x0100, Plugin::Type::Effect, nullptr, nullptr, nullptr};
+
 } // namespace
 
 class ClipEffectsTest : public QObject
@@ -231,6 +262,56 @@ private slots:
 		QVERIFY2(render() != dry, "the effect switched back on did not process");
 		QVERIFY(run(QStringLiteral("plugin.unload"), {{QStringLiteral("target"), first}, {QStringLiteral("plugin"), fx}}).ok);
 		QVERIFY2(render() == dry, "a removed clip effect still changed the render");
+	}
+
+	//! plugin.move happens in the chain the call names ('chain' selects a parallel chain of the rack). A
+	//! device the call reaches by its id on ANOTHER chain of the same channel is refused: that chain's
+	//! slots are not the ones the call names, and an empty chain's last slot (-1) is not a range to clamp
+	//! a position into. The refusal records no undo step, and the same call with the chain that holds the
+	//! device moves it there, one undo step that puts it back.
+	void aMoveRefusesADeviceOnAnotherChain()
+	{
+		const int index = Engine::mixer()->createChannel();
+		const QString target = control::channelIdOf(Engine::mixer()->mixerChannel(index));
+		Rack& rack = Engine::mixer()->mixerChannel(index)->m_rack;
+		const int chainsBefore = rack.chainCount();
+		const int chain = rack.addChain();  // the mixer's own call: the test records no step of its own
+		QVERIFY(chain >= 1);
+		QVERIFY(Engine::mixer()->mixerChannel(index)->m_fxChain.effects().empty());  // nothing in the named chain
+		auto* first = new MoveTestEffect{rack.chain(chain)};
+		auto* second = new MoveTestEffect{rack.chain(chain)};
+		rack.chain(chain)->appendEffect(first);
+		rack.chain(chain)->appendEffect(second);
+		const QJsonObject unnamed{{QStringLiteral("target"), target},
+			{QStringLiteral("plugin"), control::effectIdOf(first)}, {QStringLiteral("position"), 1}};
+		const int depth = undoDepth();
+		QVERIFY(depth >= 0);
+		const ControlResult refused = run(QStringLiteral("plugin.move"), unnamed);
+		const int afterDepth = undoDepth();
+		QVERIFY2(!refused.ok, qPrintable(QStringLiteral("a device on another chain was moved by a call that named "
+			"the channel's own chain: it answered position %1 and left %2 undo step(s) behind")
+			.arg(refused.result.value(QStringLiteral("position")).toInt()).arg(afterDepth - depth)));
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(afterDepth, depth);  // no undo step for a move that did not happen
+		QCOMPARE(rack.chain(chain)->effects().size(), std::size_t{2});
+		QVERIFY(rack.chain(chain)->effects().front() == first);  // and no slot of it changed
+		// The same call, with the chain that holds the device named, moves it: one undo step puts it back.
+		QJsonObject named = unnamed;
+		named.insert(QStringLiteral("chain"), chain);
+		const ControlResult moved = run(QStringLiteral("plugin.move"), named);
+		QVERIFY2(moved.ok, qPrintable(moved.errorMessage));
+		QCOMPARE(moved.result.value(QStringLiteral("from")).toInt(), 0);
+		QCOMPARE(moved.result.value(QStringLiteral("position")).toInt(), 1);
+		QVERIFY(rack.chain(chain)->effects().front() == second);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(rack.chain(chain)->effects().front() == first);
+		// Hand the channel back as it was found: the devices go, then the empty chain.
+		rack.chain(chain)->removeEffect(first);
+		rack.chain(chain)->removeEffect(second);
+		delete first;
+		delete second;
+		QVERIFY(rack.removeChain(chain));
+		QCOMPARE(rack.chainCount(), chainsBefore);
 	}
 
 	//! Claim 3: the chain survives save and reopen - identity, settings, order, bypass - and still processes.
