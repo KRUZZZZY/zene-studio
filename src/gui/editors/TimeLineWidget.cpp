@@ -33,7 +33,6 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QStyleHints>
 #include <QTimer>
 #include <QToolBar>
 
@@ -478,7 +477,7 @@ void TimeLineWidget::mousePressEvent(QMouseEvent* event)
 		// other DAWs; Shift was the only way. A press on either edge of the loop (within its handle) moves that edge.
 		// gui-1201: BOTH edges are offered, so a brace narrower than its two handles has them reaching past each
 		// other and out over the bar lines beside it. Such a press is only a CANDIDATE edge drag: mouseMoveEvent
-		// takes it up once the pointer really moves (the drag is unchanged), and a release that never gets there was
+		// takes it up once the pointer moves horizontally, and a release without movement was
 		// a click on the ruler, which seeks (mouseReleaseEvent). Without that, a click on bar 2 at the minimum
 		// 4 px per bar edited the loop and both playheads stayed at the old position.
 		const int grab = std::max(m_loopHandleWidth, 6);
@@ -533,11 +532,11 @@ void TimeLineWidget::mouseMoveEvent( QMouseEvent* event )
 	const auto control = event->modifiers() & Qt::ControlModifier;
 
 	// gui-1201: a press on the edge of a brace too narrow for its two handles becomes that edge's drag
-	// only once the pointer has moved past the drag distance - which is how a drag is told from a click.
+	// only once the pointer has moved horizontally, which distinguishes a drag from a click.
 	// Until then nothing moves, so the release can still seek (mouseReleaseEvent).
 	if (m_loopEdgeCandidate)
 	{
-		if (std::abs(pos.x() - m_loopCandidateX) <= QGuiApplication::styleHints()->startDragDistance()) { return; }
+		if (pos.x() == m_loopCandidateX) { return; }
 		m_loopEdgeCandidate = false;
 	}
 

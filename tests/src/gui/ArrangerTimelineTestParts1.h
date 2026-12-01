@@ -391,6 +391,13 @@ void ArrangerTimelineTest::aNarrowLoopBraceStillMovesUnderAPlainDrag() {
 	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{5 * Bar});
 	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{9 * Bar});
 
+	// A one-bar drag is only four pixels at this zoom and must still move the edge.
+	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));
+	dragOnRuler(ruler, QPoint(ruler->markerX(TimePos(8 * Bar)), y),
+		QPoint(ruler->markerX(TimePos(7 * Bar)), y));
+	QCOMPARE(arrangement.loopBegin().getTicks(), tick_t{7 * Bar});
+	QCOMPARE(arrangement.loopEnd().getTicks(), tick_t{9 * Bar});
+
 	// Enabled this time, and the end's edge: its handle starts 6 px left of the brace's end (2 px inside the
 	// 4 px brace), so a press 4 px past the end picks the end, and three bars to the right drags the end.
 	arrangement.setLoopPoints(TimePos(8 * Bar), TimePos(9 * Bar));

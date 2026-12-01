@@ -276,7 +276,7 @@ private:
 	int m_initalXSelect;
 
 	//! gui-1201: a press on the edge of a loop brace narrower than its two handles is only a CANDIDATE
-	//! drag until the pointer moves: mouseMoveEvent takes it up once it is past the drag distance, and a
+	//! drag until the pointer moves horizontally: mouseMoveEvent takes it up then, and a
 	//! release that never gets there was a click on the ruler, which seeks. A brace that narrow covers
 	//! the bar lines beside it at low zoom, so a click there has to reach the playhead while a drag of
 	//! the same edge still moves the loop.
