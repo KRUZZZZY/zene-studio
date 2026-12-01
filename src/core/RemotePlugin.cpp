@@ -934,6 +934,13 @@ void RemotePlugin::pumpBeforeBuffer()
 	// A client's handshake messages are read here, on the main thread, while no shared block exists: the audio thread
 	// reads nothing then, and without this nothing would complete the handshake until a main-thread wait ran.
 	lock();
+	// A main-thread wait is running (this tick came from the event loop it spins): it reads every message itself
+	// and may be waiting on exactly the one this pump would take.
+	if (m_explicitWaitDepth > 0)
+	{
+		unlock();
+		return;
+	}
 	const auto now = std::chrono::steady_clock::now();
 	// A client that floods messages is read a bounded number per tick, so the main thread never stays in here.
 	constexpr int MaxMessagesPerTick = 64;
