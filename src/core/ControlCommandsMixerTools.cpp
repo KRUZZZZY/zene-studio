@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -227,6 +228,17 @@ bool channelsOf(const QJsonArray& ids, std::vector<MixerChannel*>* out, ControlR
 	return !out->empty();
 }
 
+//! 10^(db/20), the gain a 'volume_db' move applies, held to the largest finite float. A dB so large
+//! that pow() overflows would otherwise reach the multiply as an infinity, where a fader at zero
+//! times infinity is NaN - and std::clamp passes NaN straight through into the model, and into the
+//! project saved after it (BUG 12). Saturated, a zero fader stays silent and every other fader goes
+//! to its own top, which is what a gain that large means; a gain inside the float range is unchanged.
+float gainFromDb(double db)
+{
+	const double gain = std::pow(10.0, db / 20.0);
+	return gain < static_cast<double>(std::numeric_limits<float>::max()) ? static_cast<float>(gain) : std::numeric_limits<float>::max();
+}
+
 //! Whether the write would move any channel: a no-op adjust is reported as 0 and records no undo step.
 bool adjustWouldChange(const std::vector<MixerChannel*>& channels, float factor, float panDelta)
 {
@@ -252,7 +264,7 @@ ControlResult adjust(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'volume_db' and 'pan' must be finite"));
 	}
 	if (db == 0.0 && pan == 0.0) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }  // nothing to move (review W3-batchA #11)
-	const float factor = static_cast<float>(std::pow(10.0, db / 20.0));
+	const float factor = gainFromDb(db);
 	const float panDelta = static_cast<float>(pan);
 	if (!adjustWouldChange(channels, factor, panDelta)) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }
 	QVector<JournallingObject*> models;
