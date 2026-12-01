@@ -238,6 +238,39 @@ int captionsWiderThanACell(const QStringList& captions)
 	return wider;
 }
 
+//! Where @a knob paints its caption, in @a card's coordinates: Knob::drawLabel centres the whole name on
+//! the knob's bottom edge, in the knob's own font.
+QRect captionRect(Knob* knob, const QWidget* card)
+{
+	const QFontMetrics metrics(knob->font());
+	const int advance = metrics.horizontalAdvance(knob->getLabel());
+	const QPoint origin = knob->mapTo(card, QPoint(0, 0));
+	const int baseline = origin.y() + knob->height() - metrics.descent();
+	return QRect(origin.x() + (knob->width() - advance) / 2, baseline - metrics.ascent(), advance, metrics.height());
+}
+
+//! Whether @a b is painted on @a a's row, starting at or right of it - so the two names can run together.
+bool sideBySide(const QRect& a, const QRect& b)
+{
+	return b.left() >= a.left() && a.top() < b.bottom() && b.top() < a.bottom();
+}
+
+//! The smallest gap between two of @a captions painted side by side on one row: what a reader gets between
+//! the end of one parameter's name and the start of the next one's. Negative: the two overlap (gui-1201).
+int tightestCaptionGap(const QList<QRect>& captions)
+{
+	int tightest = std::numeric_limits<int>::max();
+	for (int left = 0; left < captions.size(); ++left)
+	{
+		for (int right = 0; right < captions.size(); ++right)
+		{
+			if (left == right || !sideBySide(captions.at(left), captions.at(right))) { continue; }
+			tightest = std::min(tightest, captions.at(right).left() - captions.at(left).right());
+		}
+	}
+	return tightest;
+}
+
 //! Every leaf entry of @a menu names a registered command (a renamed command fails here).
 bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 {
@@ -1270,6 +1303,37 @@ private slots:
 		}
 		QVERIFY2(captionsWiderThanACell(captions) >= 2,
 			"no caption needs more room than a cell: this is not the card the finding describes");
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
+	}
+
+	/*! gui-1201: the captions of one card's knobs do not run together. gui-1129 made every knob as wide as its
+	 *  whole name, so two neighbouring columns' names meet in the grid's horizontal gap: at 4 px - one word
+	 *  space of the 10 px caption font - "Osc 1 coarse detuning" and "Osc 1 fine detuning right" read as one
+	 *  run of words in the TripleOscillator card the finding describes. */
+	void aKnobCaptionKeepsItsDistanceFromTheNext()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		QVERIFY2(captionsWiderThanACell(parameterCaptions(shown.first())) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		QList<QRect> captions;
+		for (Knob* knob : shown.first()->findChildren<Knob*>()) { captions << captionRect(knob, shown.first()); }
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		const int gap = tightestCaptionGap(captions);
+		QVERIFY2(gap >= tokens::space::md, qPrintable(QStringLiteral(
+			"the closest two captions on one row leave %1 px between them, under the %2 px a reader needs to see "
+			"them as two names").arg(gap).arg(tokens::space::md)));
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
 	}
