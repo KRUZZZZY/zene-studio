@@ -43,7 +43,7 @@ Evidence, all from this session:
   written directly, and why.
 
 Completeness: `reportTypedError` is the single reporter for both transports — POSIX `listen()` and the
-Windows named pipe, which reaches it through the same `fail()` lambda (`:374-379`, `:400`) — so the Windows
+Windows named pipe, which reaches it through the same `fail()` lambda (`:386-387`) — so the Windows
 refusal path gets the same guarantee. The only other `qWarning` in the file was the stale notice; `main.cpp`'s
 own human line (plain `fprintf`) is untouched.
 
