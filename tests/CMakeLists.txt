@@ -1676,6 +1676,8 @@ set(LMMS_TESTS
 	src/gui/BackgroundTasksGuiTest.cpp
 	# Edit > Plugin Quarantine (plugin.scan_cache_* / plugin.scan_start), over a throwaway scan-cache file.
 	src/gui/PluginQuarantineMenuTest.cpp
+	# cluster gui-1129: the safe-start prompt after a crash - offered once, and what each answer does.
+	src/gui/SafeStartPromptTest.cpp
 	# Help > Crash Reports (crash.enable / disable / list / acknowledge / discard), over throwaway directories.
 	src/gui/CrashReportMenuTest.cpp
 	# Edit > MIDI Clock (clock.master_set / slave_set / get_state), over a throwaway config.
@@ -4586,6 +4588,7 @@ set_tests_properties(ExportProjectDialogPresetTest PROPERTIES
 set_tests_properties(ExportProjectDialogReportTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900)
 set_tests_properties(PluginQuarantineMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(SafeStartPromptTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CrashReportMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClockMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiReconnectActionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -7928,6 +7931,19 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 	set_tests_properties(ControlShell PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 300
+	)
+	# cluster gui-1129: the safe-start notice at the REAL startup - main()'s offer is put on screen
+	# (offer.shown, captured as the ACTIVE window by window.screenshot), it never blocks the
+	# instance, the third-party skip holds for the project load that follows, and a launch with
+	# no crash marker shows nothing. It starts the real binary with a crash marker, a
+	# third-party module and the project that references it.
+	add_test(NAME ControlSafeStartPrompt
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-safe-start-prompt.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlSafeStartPrompt PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
 	)
 	# The note editor over the socket: window.note_editor_set opens a clip and sets the view,
 	# note.edit's batch and its single undo, its whole-batch refusal, the lanes' commands, and
