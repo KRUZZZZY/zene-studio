@@ -53,7 +53,7 @@ The missing-tool failure, reproduced (this is the defect fixed here):
 The same repo already answers this question the other way for the sibling check: tool-dependent
 checks report 77 and are registered with `SKIP_RETURN_CODE 77` - `tests/complexity-regression-check.py:84-85`
 prints `SKIP: lizard is not installed …` and returns 77, registered at tests/CMakeLists.txt:7593;
-`SKIP_RETURN_CODE 77` is used by 46 registrations before this change (tests/CMakeLists.txt:3563,
+`SKIP_RETURN_CODE 77` is used by 41 other registrations before this change (tests/CMakeLists.txt:3563,
 3578, 6930, …). `NoteCanvasComplexityGate` (registered at tests/CMakeLists.txt:7567-7570) was the
 one source-only complexity check that failed instead of skipping.
 
@@ -149,6 +149,11 @@ RESULT: PASS
   above shows a new over-target function is still a hard failure. Hosts that have lizard see exactly
   the previous behaviour: `test-6-green.log` (Passed 19.33 s) is the same test that passed at HEAD
   before the change (`test-1-red.log`, Passed 18.21 s).
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+  contract that shows it.** Not claimed - the verdict is FIXED, and the defect is the exit code at
+  tests/complexity-gate.sh:81-87 against the contract its sibling states at
+  tests/complexity-regression-check.py:84-85 (a host that cannot measure reports 77/SKIP), with the
+  red run above as the proof that the old exit 2 surfaced as a failed test.
 - **If your verdict is FIXED: what the patrol saw and why it is not a ratchet regression.** The
   train's own run passes the test (train log line above) and the tree has zero regressions at the
   base commit (`gate-1-check.log`, `gate-2-ci-lizard.log`, and the independent cached base listing).
