@@ -126,13 +126,23 @@ Screenshots (both in `logs/gui/`):
   are computed per call; no `addUndoStep`, no extra command, no journal entry. Nothing was added to
   any per-period path: `groupState` is called from command handlers on the control thread, and it
   allocates `QJsonObject`/`QJsonArray` exactly as it already did.
-- **Sibling commands in the files I changed** - `vca.create`, `vca.remove`, `vca.list`,
-  `vca.get_state`, `vca.rename`, `vca.set_gain`, `vca.set_mute`, `vca.set_solo`, `vca.assign`,
-  `vca.unassign`, `vca.set_phase_lock`, `vca.track_add`, `vca.track_remove`, `vca.set_parent`:
-  every one that replies with a group state now carries `name`/`member_names` and declares them in
-  its schema; `vca.remove` (its own snapshot-style reply, no member list) and `vca.list` (whose
-  schema only names `groups`/`count`, the rows being unconstrained arrays) are unaffected by the
-  additive field. No command id, argument or reversibility class changed.
+- **Sibling commands in the command files I changed, one by one.** `vca.assign`, `vca.unassign`,
+  `vca.create`, `vca.get_state`, `vca.list`, `vca.rename`, `vca.set_gain`, `vca.set_mute`,
+  `vca.set_solo`, `vca.set_phase_lock`, `vca.track_add`, `vca.track_remove`, `vca.set_parent` and
+  `vca.set_links` all reply through `groupState()` (`ControlCommandsVca.cpp:163/:249/:265/:307`,
+  `ControlCommandsVcaMix.cpp:260/:293/:437/:502`, `ControlCommandsVcaEditSet.cpp:95/:153/:215`,
+  `ControlCommandsVcaNest.cpp:110` for both nesting verbs), so each now carries `name` and
+  `member_names`; every one whose schema is built by hand declares them
+  (`groupStateSchema`, `ControlCommandsVcaShared.h:420`, plus the two inline schemas), and the two
+  nesting verbs register `control::objectProperty()` as their result schema
+  (`ControlCommandDef.cpp:43`), which admits any field. `vca.list`'s schema names only
+  `groups`/`count` (the rows are unconstrained arrays), so it needs nothing. The commands that do
+  NOT reply with a group state are unaffected and were checked as such: `vca.remove` (its own
+  name/count snapshot, `ControlCommandsVca.cpp:211-216`), `vca.color_members` (`{colored, color}`,
+  `ControlCommandsMixerTools.cpp:431`) and the phase-locked edits `vca.edit_move` / `_split` /
+  `_trim` / `_slip` / `_fade`, which answer through `editReply()` (`ControlCommandsVcaEditMore.cpp:194`,
+  `:344`) - `VcaStripViewTest` asserts `vca.edit_move`'s `moved_count`/`delta` reply unchanged. No
+  command id, argument list or reversibility class changed.
 - **Agent path checked, not assumed.** The offline MCP snapshot
   (`tools/mcp-zene-control/zene_control/commands_snapshot.json`) is derived data whose ratchet
   compares *ids* both ways (`tests/control-commands-snapshot.py`); no id changed, and
