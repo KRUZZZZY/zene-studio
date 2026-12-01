@@ -422,12 +422,14 @@ enum class DecodeStatus { Ok, Damaged, Truncated, Overrun, Short };
 //! The bytes one inflate() call may produce; the bound is checked per chunk.
 constexpr int InflateChunkBytes = 64 * 1024;
 
-//! Feeds \a count bytes into \a sink. False when they pass \a expected.
+//! Feeds \a count bytes into \a sink and counts every one of them, whether or not they fit \a expected;
+//! false when they pass it. The caller adds \a sink->produced to the total, so the bytes an entry makes past
+//! its own declaration still cost the container its budget: a rejected chunk is not free.
 bool absorb(Sink* sink, const char* data, qint64 count, qint64 expected)
 {
-	if (sink->produced + count > expected) { return false; }
 	sink->crc = crc32Update(sink->crc, data, count);
 	sink->produced += count;
+	if (sink->produced > expected) { return false; }
 	if (sink->out != nullptr) { sink->out->append(data, static_cast<qsizetype>(count)); }
 	return true;
 }
@@ -445,10 +447,13 @@ DecodeStatus drain(z_stream* stream, qint64 expected, Sink* sink)
 		stream->next_out = reinterpret_cast<Bytef*>(chunk.data());
 		stream->avail_out = static_cast<uInt>(want);
 		status = inflate(stream, Z_NO_FLUSH);
+		// One call can produce a whole chunk before it reports the stream's end, its damage or its overrun, so
+		// the bytes count whatever the status: the total bound is on bytes made, not on bytes that proved good.
+		const bool withinBound = absorb(sink, chunk.constData(),
+			want - static_cast<qint64>(stream->avail_out), expected);
 		if (status == Z_BUF_ERROR) { return DecodeStatus::Truncated; }  // input exhausted, no progress
 		if (status != Z_OK && status != Z_STREAM_END) { return DecodeStatus::Damaged; }
-		const qint64 made = want - static_cast<qint64>(stream->avail_out);
-		if (!absorb(sink, chunk.constData(), made, expected)) { return DecodeStatus::Overrun; }
+		if (!withinBound) { return DecodeStatus::Overrun; }
 	}
 	return sink->produced == expected ? DecodeStatus::Ok : DecodeStatus::Short;
 }
