@@ -54,6 +54,15 @@ void apply(int trackId, const TrackSpacers::Spacer& spacer)
 	TrackSpacers::instance().setSpacer(trackId, spacer);
 }
 
+//! The PRIOR spacer state a track.set_spacer record carries (SPEC A16), keyed as
+//! the reply keys the state it leaves: the edit's own target is the pair the
+//! recorded undo step puts back, so the record names exactly that pair.
+QJsonObject priorSpacerJson(const Track* track, const TrackSpacers::Spacer& prior)
+{
+	return {{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("height"), prior.height},
+		{QStringLiteral("label"), prior.label}};
+}
+
 ControlResult setSpacer(const QJsonObject& args)
 {
 	ControlResult error;
@@ -65,12 +74,19 @@ ControlResult setSpacer(const QJsonObject& args)
 		args.value(QStringLiteral("label")).toString(before.label).trimmed()};
 	apply(id, after);
 	const TrackSpacers::Spacer now = TrackSpacers::instance().spacer(id);
+	QJsonObject reply = spacerJson(track);
 	if (!(now == before))
 	{
 		addUndoStep([id, before]() { apply(id, before); }, [id, now]() { apply(id, now); });
 		Engine::getSong()->setModified();
+		// The record describes the edit instead of leaving the registry its
+		// "recorded no inverse" fallback: the state the step puts back and the
+		// inverse that puts it back. A call that changed nothing records neither.
+		reply.insert(QStringLiteral("__transaction"), transactionPayload(priorSpacerJson(track, before),
+			QStringLiteral("control.undo"), QJsonObject(), true,
+			QStringLiteral("action checkpoint: the recorded undo step puts the previous spacer back")));
 	}
-	return ControlResult::success(spacerJson(track));
+	return ControlResult::success(reply);
 }
 
 ControlResult listSpacers(const QJsonObject&)

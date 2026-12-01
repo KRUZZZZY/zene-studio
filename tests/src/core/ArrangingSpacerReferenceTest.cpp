@@ -131,6 +131,48 @@ private slots:
 			ControlErrorKind::NotFound);
 	}
 
+	//! BUG 10 (new-p20-22): a spacer edit must leave a transaction record that names the spacer's PRIOR state and
+	//! the inverse, not the empty fallback row the registry writes for a handler that describes nothing.
+	void aSpacerEditRecordsItsPriorStateForUndo()
+	{
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		Track* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		const QString id = control::trackIdOf(track);
+		// The first edit puts a spacer there; the SECOND one is the edit under test, so its record has to describe
+		// the state the first one left, not "no spacer".
+		QVERIFY(run(QStringLiteral("track.set_spacer"), {{QStringLiteral("track"), id},
+			{QStringLiteral("height"), 24}, {QStringLiteral("label"), QStringLiteral("A")}}).ok);
+		const ControlResult edited = run(QStringLiteral("track.set_spacer"), {{QStringLiteral("track"), id},
+			{QStringLiteral("height"), 40}, {QStringLiteral("label"), QStringLiteral("B")}});
+		QVERIFY2(edited.ok, qPrintable(edited.errorMessage));
+		// The payload is private to the registry (ControlSchema::finishResult strips it), so the record is read
+		// where an agent reads it: control.transactions.
+		QVERIFY(!edited.result.contains(QStringLiteral("__transaction")));
+		const QJsonArray transactions = run(QStringLiteral("control.transactions")).result
+			.value(QStringLiteral("transactions")).toArray();
+		QVERIFY(!transactions.isEmpty());
+		const QJsonObject record = transactions.last().toObject();
+		QCOMPARE(record.value(QStringLiteral("command")).toString(), QStringLiteral("track.set_spacer"));
+		QCOMPARE(record.value(QStringLiteral("class")).toString(), QStringLiteral("true_inverse"));
+		QCOMPARE(record.value(QStringLiteral("reversible")).toBool(), true);
+		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
+		QCOMPARE(before.value(QStringLiteral("track")).toString(), id);
+		QCOMPARE(before.value(QStringLiteral("height")).toInt(), 24);
+		QCOMPARE(before.value(QStringLiteral("label")).toString(), QStringLiteral("A"));
+		QCOMPARE(record.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString(),
+			QStringLiteral("control.undo"));
+		QVERIFY(!record.value(QStringLiteral("mechanism")).toString().isEmpty());
+		// One honest step: the undo puts the PRIOR spacer back.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(TrackSpacers::instance().spacer(track->id()).height, 24);
+		QCOMPARE(TrackSpacers::instance().spacer(track->id()).label, QStringLiteral("A"));
+		// The failure path records nothing: a call that finds no track leaves the history as it was.
+		const int recorded = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("count")).toInt();
+		QCOMPARE(run(QStringLiteral("track.set_spacer"), {{QStringLiteral("track"), QStringLiteral("trk-999999")},
+			{QStringLiteral("height"), 40}}).errorKind, ControlErrorKind::NotFound);
+		QCOMPARE(run(QStringLiteral("control.transactions")).result.value(QStringLiteral("count")).toInt(), recorded);
+	}
+
 	void aSpacerWithoutItsTrackIdAttachesToNothing()
 	{
 		QDomDocument doc;
