@@ -78,8 +78,8 @@ The queue kept the `real:true` copies, which is why it arrived here.
    screenshot shows no device banner — by design, not by defect.
 
 5. **The probe is one global condition scored per control** (`ux-heuristics.md:108`, F15: "one finding per root
-   cause with a count"). Counted in the run: five controls carry the same D-FRS4 probe failure, and the same
-   condition is the root cause of a sibling cluster.
+   cause with a count"). Counted in the run: six controls carry the same D-FRS4 probe failure (`verdicts.jsonl`
+   holds six `flip|…|D-FRS4` records, all FAIL), and the same condition is the root cause of a sibling cluster.
 
 ## Commands run for this verdict (nothing in the product changed)
 
@@ -118,9 +118,11 @@ below, which is the evidence a reviewer needs for this verdict.
 - **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."** Not
   applicable and not claimed: the verdict is FALSE-POSITIVE, the branch changes no product file, so there is no
   product hunk to revert. `submit_check.py` accepts this as the claim-only closure ("tests added or changed —
-  claim-only closure: independent QA must verify its cited code/contract", `logs/submit-0.log`). The check that
-  stands in for it is step 1 above: with the product untouched, `arrangement.zoom {fit:"loop"}` changed the zoom
-  151 -> 200 and left the audio state byte-identical (`probe-fit-loop.log`, EXIT=0).
+  claim-only closure: independent QA must verify its cited code/contract", `logs/submit-1.log` and
+  `logs/submit-2.log`; the pre-report `logs/submit-0.log` still failed it because there was no report at all). The
+  check that stands in for it is step 1 above: with the product untouched, `arrangement.zoom {fit:"loop"}` changed
+  the zoom 151 -> 200 and left every audio field it reports identical — `device`, `start_failed`, `sound_output`,
+  `state` (`probe-fit-loop.log`, EXIT=0).
 - **"The test is deterministic: no wall-clock timing, sleeps or races."** No test is committed. The probe is not a
   test and asserts nothing on a timer: it waits for the control socket and then polls `control.ping` until the
   engine reports `engine_ready`, and its claims are read from the two command replies it quotes
@@ -134,8 +136,8 @@ below, which is the evidence a reviewer needs for this verdict.
   same `fitSpan` (`:183-189`), also zoom-only.
 - **"No collateral damage: old projects and saved data still load as before, and any limit or check you added does
   not hit other callers that legitimately exceed it."** Nothing in `src/`, `include/`, `plugins/` or `tests/`
-  changed: this commit adds this report only. No limit or check was added, so no caller can be affected; loading
-  and saving are byte-for-byte the code at `005dcb2171`.
+  changed: these commits add only this report. No limit or check was added, so no caller can be affected; loading
+  and saving are identical to the code at `005dcb2171`.
 - **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
   it."** `src/gui/MenuBarExtras.cpp:80` + `src/gui/ControlCommandsArrangerView.cpp:190-200, 88-113` (the item only
   zooms); `src/gui/modals/SetupDialog.cpp:617-619` + `src/gui/modals/AudioOutputStatusBox.cpp:79-101` and
@@ -149,7 +151,7 @@ below, which is the evidence a reviewer needs for this verdict.
 
 - **The probe's scope, not this branch.** `flip|…|D-FRS4` scores one whole-screen first-impression condition
   against every control it flipped; the same condition is queued twice in this run (this cluster and
-  `gui-1201-menu-file-run-script-d-frs4-005dcb217181`) and failed for five controls. Whichever cluster is meant to
+  `gui-1201-menu-file-run-script-d-frs4-005dcb217181`) and failed for six controls. Whichever cluster is meant to
   own it, the product question is a design one: whether the header should carry a persistent output label. That
   list is specified in `docs/UI-SHELL.md:16`, so adding one is a UI-spec change (a feature job), and the sibling
   cluster is the place for it; this cluster's control does not touch it.
@@ -162,4 +164,5 @@ below, which is the evidence a reviewer needs for this verdict.
 - **Environment note (not a defect, not fixed here).** In this sandbox `/var/tmp` does not exist and the fontconfig
   cache is read-only, so the app prints `GuiApplication: working-directory-error` and Fontconfig errors to stderr
   when started from a scratch directory (`probe-fit-loop-stderr.log`). Neither affects the audio state or the
-  control; the app still reaches `engine_ready` and answers commands (step 1, EXIT=0).
+  control; the app still answers a command that requires the ready engine (`arrangement.zoom` returned `ok`, step 1,
+  EXIT=0).
