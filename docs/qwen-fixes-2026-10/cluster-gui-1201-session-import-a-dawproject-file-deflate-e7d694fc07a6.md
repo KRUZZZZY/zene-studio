@@ -39,8 +39,9 @@ end to end on this branch in the real binary this session:
 
 So the sweep observed a no-op-looking import and no dialog, which is what the design
 produces for this fixture in this harness; it is not evidence of an import defect. The
-`zene` log the sweep kept carries no `dawproject.import` line because the chunk never
-looked at the app's stderr, and a clean container has nothing to report anyway.
+log excerpt the sweep kept (`m0-train-58/results.jsonl:86`, `log_tail`) has no
+`dawproject.import` line: the clean container produces none (nothing to report), and
+the chunk recorded only that excerpt, not the app's stderr.
 
 ## What the control asks, and what the product does
 
@@ -94,6 +95,7 @@ fixture are DEFLATE); the `deviation_count: 1` case is the report the dialog wou
 | failure (refusal) | a damaged `project.xml` is refused, typed, listing everything | `DawProjectDeflateImportTest::anUnusableProjectEntryRefusesAndListsEverything`; probe | passed; probe refused with the parse sentence |
 | exhaustion | per-entry and total decompression bounds (an entry that inflates past its claim) | `DawProjectDeflateImportTest::everyDeviationIsListedAndTheReadableContentStillImports` (`oversized_entry`) | passed |
 | reconfiguration | the notice text: empty for a clean container, one line per deviation otherwise | `TrackRenderMenuTest::theMenusOfferTheRightItems` | passed (`test-1.log`) |
+| lifecycle | export → read → import → a query → undo → quit all answer and the session survives the replace | `ControlImportLifetime` | passed (`test-2.log`) |
 | audio thread | none of this runs there: the reader and the dialog live on the caller's (GUI/command) thread; no code changed at all | n/a: no product change | n/a |
 | platforms | no change, so no new platform surface | n/a | n/a |
 
@@ -114,9 +116,38 @@ Every path below is
 | build `zene` and the DAWproject tests from this tree | `cmake --build $W/build --target zene DawProjectDeflateImportTest DawProjectInterchangeRoundTripTest -j4 > $L/build-1.log 2>&1` | 0 |
 | build the three test binaries | `cmake --build $W/build --target DawProjectDeflateImportTest DawProjectInterchangeRoundTripTest TrackRenderMenuTest -j4 > $L/build-2.log 2>&1` | 0 |
 | the covered tests | `cd $W/build/tests && ctest -R '^(DawProjectDeflateImportTest\|DawProjectInterchangeRoundTripTest\|TrackRenderMenuTest)$' --output-on-failure > $L/test-1.log 2>&1` | 0 (3/3 passed) |
+| the import lifetime (export → read → import → undo → quit) | `cd $W/build/tests && ctest -R '^ControlImportLifetime$' --output-on-failure > $L/test-2.log 2>&1` | 0 (1/1 passed) |
 | the sweep's fixtures through the real binary | `cd $L && QT_QPA_PLATFORM=offscreen python3 probe-dawproject.py $W/build/zene $L/probe-fixtures > $L/probe-dawproject-4.log 2>&1` | 0 |
-| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W > $L/gates-1.log 2>&1` | 0 (`RESULT: PASS`, all eight gates) |
+| gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W > $L/gates-1.log 2>&1` | 0 |
 | completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a6 > $L/submit-check-1.log 2>&1` | 0 |
+
+`gates-1.log` (`RESULT: PASS`, exit 0):
+
+```
+feature-check kads-gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a6 (base e7d694fc0, 1 changed files)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+```
+
+`submit-check-1.log` (`RESULT: PASS - submit`, exit 0):
+
+```
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a6.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
+
+The five ASK items it prints are answered one by one below.
 
 The three earlier probe runs (`probe-dawproject-1.log` … `-3.log`) are kept: their
 "no `dawproject` line in the app log" check was wrong (the probe sends the command the
@@ -128,9 +159,10 @@ them.
 
 **ASK 1 — "The regression test FAILS with your product change reverted and PASSES with
 it (exit codes)."** Not applicable: the verdict is FALSE-POSITIVE and no product file
-changed (`git diff` between the fix base and this branch touches only this report), so
-there is no product change to revert. The tests that already cover the behaviour were
-run on this branch: `ctest` EXIT=0, 3/3 passed (`test-1.log`).
+changed (`git diff e7d694fc0..HEAD --name-only` is this report alone), so there is no
+product change to revert. The tests that already cover the behaviour were run on this
+branch: `ctest -R '^(DawProject…|TrackRenderMenuTest)$'` EXIT=0, 3/3 passed
+(`test-1.log`), and `ControlImportLifetime` EXIT=0, 1/1 passed (`test-2.log`).
 
 **ASK 2 — "The test is deterministic: no wall-clock timing, sleeps or races."** No test
 was added. The evidence I added is a probe over the control socket: every wait in
