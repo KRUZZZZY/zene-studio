@@ -123,7 +123,8 @@ the job's own completion before asking again, and its result is the same refusal
 checked and stays consistent.**
 No change. For completeness I checked every reader of the command: `WaveformPreview` is its only
 GUI consumer (`src/gui/shell/BrowserPanel.cpp:121` owns the one instance, `:289-297` sets its path;
-no other file includes `WaveformPreview.h`), both routes into `readPeaks()` end at the same command
+no other product file includes `WaveformPreview.h` - only
+`src/gui/shell/BrowserPanel.cpp:51`; `tests/src/gui/BackgroundTasksGuiTest.cpp:50` is a test), both routes into `readPeaks()` end at the same command
 (`src/gui/shell/WaveformPreview.cpp:66-71`, `:96` and `:103`), and both producers of the peak cache go through
 `computeFor()` (`src/core/BrowserPeakCache.cpp:236`, `src/core/PeakJobs.cpp:145`). Nothing to keep
 consistent.
