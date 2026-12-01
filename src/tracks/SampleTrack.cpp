@@ -124,11 +124,28 @@ bool namedByComposite( const Track& track, const SampleClip& clip )
 	return false;
 }
 
+//! True when the clip contributes a play handle: unmuted, or muted but named by the composite. The one
+//! admission rule for the flush and for the playing latch, so a clip that gets no handle is never latched
+//! (a latch set for a muted clip kept it silent after an unmute inside its span).
+bool contributesHandle( const Track& track, const SampleClip& clip )
+{
+	return !clip.isMuted() || namedByComposite( track, clip );
+}
+
 //! The active-pass predicate used by the audio-thread clip scheduler.
 bool activeTakeForPlayback(const SampleClip& clip, bool comped, bool playAllTakes)
 {
 	return !clip.hasTakeGroup() || comped || playAllTakes
 		|| clip.activeTakeLane() == clip.laneIndex();
+}
+
+//! True when a clip inside its span may be scheduled and latched this pass: a record-armed clip only while
+//! the song records, only the take the comp makes active, and only a clip that will get a handle (not
+//! muted). A clip refused here is not latched, so it can start on a later pass of the same span.
+bool startableThisPass(const Track& track, const SampleClip& clip, bool comped, bool playAllTakes)
+{
+	const bool recordOk = !clip.isRecord() || Engine::getSong()->isRecording();
+	return recordOk && activeTakeForPlayback(clip, comped, playAllTakes) && contributesHandle(track, clip);
 }
 } // namespace
 
@@ -196,7 +213,7 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 			auto st = scheduled.clip;
 			// A muted take still plays where the composite names its lane: the comp, not the mute,
 			// decides what a comped take contributes (BUGS P6, round 4).
-			if( !st->isMuted() || namedByComposite( *this, *st ) )
+			if( contributesHandle( *this, *st ) )
 			{
 				PlayHandle* handle;
 				if( st->isRecord() )
@@ -262,6 +279,8 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 			// handle and latch nothing, exactly as the arrangement branch refuses an empty window
 			// (a record-armed clip excepted: its take does not render the window).
 			if (window.empty() && !sClip->isRecord()) { return false; }
+			// A muted clip gets no handle from the flush below, so it must not be latched either.
+			if (!contributesHandle(*this, *sClip)) { return false; }
 			pattern_track = PatternTrack::findPatternTrack(_clip_num);
 			sClip->setIsPlaying(true);
 			setPlaying(true);
@@ -302,9 +321,9 @@ bool SampleTrack::play( const TimePos & _start, const f_cnt_t _frames,
 					// A record-armed clip starts only while the song records: otherwise it is not
 					// scheduled and its playing latch stays clear, so it starts on the pass that
 					// records (BUGS P3: a latch set here blocked the take until the span was re-entered).
-					const bool startable = !sClip->isRecord() || Engine::getSong()->isRecording();
-					const bool activeTake = activeTakeForPlayback(*sClip, comped, playAllTakes);
-					if( startable && activeTake && ( windowStart < windowEnd || sClip->isRecord() ) )
+					// A muted clip gets no handle from the flush, so it is not latched either: unmuted
+					// inside its span it starts on the next pass.
+					if( startableThisPass( *this, *sClip, comped, playAllTakes ) && ( windowStart < windowEnd || sClip->isRecord() ) )
 					{
 						if( clipCount == clips.size() )
 						{
