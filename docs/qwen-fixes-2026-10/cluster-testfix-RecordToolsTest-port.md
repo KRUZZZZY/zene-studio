@@ -72,8 +72,9 @@ HEAD (`git merge-base --is-ancestor 34b5e30a24 HEAD` → `EXIT=0`).
 ## Commands and exit codes
 
 All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-RecordToolsTest-port.r2/logs`.
-Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-testfix-RecordToolsTest-port`,
-HEAD `697aa92bb98ff55d0cd035b017d194a5d645b235`.
+Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-testfix-RecordToolsTest-port`.
+Every run below was made on base commit `697aa92bb98ff55d0cd035b017d194a5d645b235`; this report and its
+`tests/fork-sources.txt` line are committed on top of it and change no source.
 
 | # | Command | Exit | Log |
 | --- | --- | --- | --- |
