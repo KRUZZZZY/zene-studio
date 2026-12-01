@@ -183,6 +183,28 @@ private slots:
 			"registered, so the journal's id table now holds an entry for id 0" );
 	}
 
+	void registeredZeroIdIsReleasedOnDestruction()
+	{
+		auto * journal = lmms::Engine::projectJournal();
+		auto object = std::make_unique<ProbeObject>();
+		object->claimId( 0 );
+		QCOMPARE( journal->journallingObject( 0 ), static_cast<lmms::JournallingObject *>( object.get() ) );
+		object.reset();
+		QVERIFY( journal->journallingObject( 0 ) == nullptr );
+	}
+
+	void registeredZeroIdIsReleasedOnReassignment()
+	{
+		auto * journal = lmms::Engine::projectJournal();
+		ProbeObject object;
+		const auto originalId = object.id();
+		object.claimId( 0 );
+		QCOMPARE( journal->journallingObject( 0 ), static_cast<lmms::JournallingObject *>( &object ) );
+		object.claimId( originalId );
+		QCOMPARE( object.id(), originalId );
+		QVERIFY( journal->journallingObject( 0 ) == nullptr );
+	}
+
 private:
 	std::unique_ptr<ProbeObject> m_destroyed;
 	std::unique_ptr<ProbeObject> m_reassigned;

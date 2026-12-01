@@ -59,14 +59,9 @@ JournallingObject::JournallingObject() :
 
 JournallingObject::~JournallingObject()
 {
-	// Only an id the journal handed out can be given back. id() 0 means "no
-	// journal saw this object" (see the constructor), and freeID( 0 ) is not a
-	// no-op: it is reallocID( 0, nullptr ), a plain `m_joIDs[0] = nullptr`, so
-	// it writes an entry for an id the journal never allocated into its own
-	// table - which is also where a live object that took id 0 through
-	// changeID() keeps its registration. An object built before Engine::init()
-	// is destroyed after it in exactly this state.
-	if( Engine::projectJournal() && id() != 0 )
+	// Zero can mean unregistered, but changeID(0) can also register this object.
+	if( Engine::projectJournal() &&
+		( id() != 0 || Engine::projectJournal()->journallingObject( 0 ) == this ) )
 	{
 		Engine::projectJournal()->freeID( id() );
 	}
@@ -180,10 +175,8 @@ void JournallingObject::changeID( jo_id_t _id )
 			return;
 		}
 
-		// The same rule as the destructor: an object that was never registered
-		// (id 0) has no id to give back, and freeing 0 would only write the
-		// phantom entry into the journal's table for it.
-		if( m_id != 0 )
+		// Release zero only when this object actually owns its registration.
+		if( m_id != 0 || Engine::projectJournal()->journallingObject( 0 ) == this )
 		{
 			Engine::projectJournal()->freeID( m_id );
 		}
