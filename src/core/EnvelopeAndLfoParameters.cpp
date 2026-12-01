@@ -125,7 +125,10 @@ EnvelopeAndLfoParameters::EnvelopeAndLfoParameters(
 				SECS_PER_LFO_OSCILLATION * 1000.f, this,
 							tr("LFO frequency")),
 	m_lfoAmountModel(0.f, -1.f, 1.f, 0.005f, this, tr("LFO mod amount")),
-	m_lfoWaveModel( static_cast<int>(LfoShape::SineWave), 0, NumLfoShapes, this, tr( "LFO wave shape" ) ),
+	// The shapes are numbered from zero, so the last waveform is Count - 1.
+	// Count itself is a sentinel, not a waveform: the model must not accept it.
+	m_lfoWaveModel( static_cast<int>(LfoShape::SineWave), 0,
+			static_cast<int>(NumLfoShapes) - 1, this, tr( "LFO wave shape" ) ),
 	m_x100Model( false, this, tr( "LFO frequency x 100" ) ),
 	m_controlEnvAmountModel( false, this, tr( "Modulate env amount" ) ),
 	m_frameCounterOrigin( s_frameCounter.load( std::memory_order_relaxed ) ),
