@@ -205,6 +205,9 @@ public:
 private:
 	//! Rebuilds the node set from the chain list and the selection
 	void rebuildRoutingGraph();
+	//! Builds the graph and the zone inputs for the current chains and selection; leaves the rack off the path on
+	//! any early exit
+	void wireRoutingGraph();
 	//! True when the graph's chain nodes still stand for this rack's chains
 	auto graphMirrorsChains() const -> bool;
 

@@ -31,6 +31,7 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <vector>
 
 #include <QDomDocument>
@@ -44,6 +45,7 @@
 #include "Rack.h"
 #include "RackTestSupport.h"
 #include "RackZoneFeed.h"
+#include "RackZoneInputs.h"
 #include "RackZones.h"
 #include "SampleBuffer.h"
 #include "Song.h"
@@ -137,6 +139,49 @@ private slots:
 		nph->mute();
 		QVERIFY2(!RackZoneFeed::noteOf(nph, fpp).sounding, "a muted note sounds nothing");
 		m_track->silenceAllNotes();
+	}
+
+	//! Luna new-p14-236: a re-wire of the rack (here a parallel chain added, then removed) keeps a sounding zone
+	//! voice: the note's next period continues its sample where it left off instead of restarting it.
+	void aRewireKeepsASoundingZoneVoice()
+	{
+		Rack& rack = rackUnderTest();
+		QVERIFY(rack.zones().addZone(zoneOver(100, RackZoneMaxKey, kDrivenChain)) >= 0);
+		QVERIFY(rack.zoneInputs().active());
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		// A ramp at the output rate (step 1 at pitch 1): source frame i holds the value i, exactly.
+		std::vector<SampleFrame> ramp(static_cast<std::size_t>(3 * fpp));
+		for (std::size_t i = 0; i < ramp.size(); ++i) { ramp[i] = SampleFrame{static_cast<float>(i), static_cast<float>(i)}; }
+		const SampleBuffer sample(std::move(ramp), Engine::audioEngine()->outputSampleRate());
+		const int marker = 0;
+		RackZoneNote note;
+		note.id = &marker;
+		note.key = 110;
+		note.velocity = 100;
+		note.generation = 7;
+		note.framesPlayed = fpp;
+		std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+		QVERIFY(rack.zoneInputs().playVoice(note, sample, out.data()));
+		QCOMPARE(out[0][0], 0.0f);
+		rack.zoneInputs().endPeriod();  // its note played this period: kept
+
+		const int added = rack.addChain();  // re-wires the graph
+		const int busyAfterRewire = rack.zoneInputs().busyVoices();
+		std::fill(out.begin(), out.end(), SampleFrame{});
+		note.framesPlayed = 2 * fpp;
+		const bool played = rack.zoneInputs().playVoice(note, sample, out.data());
+		const float resumedAt = out[0][0];
+		const bool removed = rack.removeChain(added);
+		rack.zoneInputs().endPeriod();
+		rack.zoneInputs().endPeriod();  // a period without its note: freed
+		rack.zones().removeZone(rack.zones().zoneCount() - 1);
+
+		QVERIFY(removed);
+		QVERIFY(played);
+		QCOMPARE(busyAfterRewire, 1);
+		QVERIFY2(resumedAt == static_cast<float>(fpp),
+			qPrintable(QStringLiteral("after the re-wire the voice played source frame %1, expected %2 (a restart plays 0)")
+				.arg(resumedAt).arg(fpp)));
 	}
 
 	void claimedNotesAreSummedPerChainDeliveredToItAndTheirBuffersReleased()
