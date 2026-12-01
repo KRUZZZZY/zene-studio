@@ -168,8 +168,14 @@ So the reported "bug" is the standard behaviour, and the "fix" is the defect.
 | Probe run, mutated header | `./ghc-vs-std-proposed` | 1 | `evidence-5-proposed-compare.log` (PROPOSED_RUN_EXIT=1, `MISMATCH: 8`) |
 | Upstream-copy check | `https://grep.app/api/search?q=...has_filename())` | n/a | `evidence-6-upstream-grep-app.txt` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log` (eight rows PASS, `RESULT: PASS`) |
-| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-101` | see `## Self-check` | `submit-check-1.log` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-101` | 0 | `submit-check-1.log` (`RESULT: PASS - submit`, no FAIL) |
 | Working tree after the commit | `git status --porcelain` | 0 (empty) | — |
+
+The probe source is kept beside the logs as `ghc-vs-std-path.cpp`
+(sha256 `9e243d1449f74aeab9f26c85d38788a86a58a11f583d392ec00624566978b3af`) and the mutated header the failing
+run used as `patched-header-copy/filesystem.hpp.mutated`
+(sha256 `4e8b50046534f94c3d05dd05afa997e1efac5466736539e1ba97d19db3a8b962`), so both runs can be repeated:
+`g++ -std=c++20 -I <include-dir> ghc-vs-std-path.cpp -o probe` then `./probe`.
 
 `feature-check-1.log` (all eight rows PASS):
 
