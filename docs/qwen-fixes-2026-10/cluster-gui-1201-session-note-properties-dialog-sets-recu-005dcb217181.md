@@ -108,8 +108,9 @@ Every code below was printed by the command shown; the raw output is in the name
 | `DISPLAY=:79 xte 'mousemove 300 200' 'mouseclick 1' 'usleep 60000' 'mouseclick 1'; echo EXIT=$?` | EXIT=0, probe printed one `DOUBLE-CLICK` |
 | `DISPLAY=:78 xte 'mousemove 773 365' 'usleep 200000' 'mouseclick 1' 'usleep 120000' 'mouseclick 1'; echo DCLICK_EXIT=$?` | EXIT=0, `Note Properties: A#4` window appeared |
 | `TERRA_GUI_STATE=<state> gui.py windows; echo WINDOWS_EXIT=$?` / `gui.py shot <name>; echo SHOT_EXIT=$?` | EXIT=0 each time |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates.log 2>&1; echo GATES_EXIT=$?` | EXIT=0, `RESULT: PASS` |
-| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-note-properties-dialog-sets-recu-005dcb217181 > <logs>/submit-check.log 2>&1; echo SUBMIT_EXIT=$?` | see the `submit-check.log` row in Self-check; ran after this report's first commit |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates.log 2>&1; echo GATES_EXIT=$?` | EXIT=0, `RESULT: PASS` (before the report existed: `0 changed files`) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > <logs>/gates-2-with-report.log 2>&1; echo GATES_EXIT=$?` | EXIT=0, `RESULT: PASS` with this report in the tree (`1 changed files`) |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-note-properties-dialog-sets-recu-005dcb217181 > <logs>/submit-check.log 2>&1; echo SUBMIT_EXIT=$?` | EXIT=0, `RESULT: PASS - submit`, five ASK items (answered in Self-check below) |
 
 `<logs>` = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-note-properties-dialog-sets-recu-005dcb217181.r1/logs`.
 The failing build is not in this list because there is none: no product change was made. Scratch
@@ -118,7 +119,8 @@ deleted or stopped at the end.
 
 ## Gates
 
-`feature_check.py` on this worktree (`logs/gates.log`):
+`feature_check.py` on this worktree (`logs/gates.log` before the report, `logs/gates-2-with-report.log`
+with it — identical table):
 
 ```
 feature-check kads-gui-1201-session-note-properties-dialog-sets-recu-005dcb217181 (base 005dcb217, 0 changed files; ...)
@@ -133,25 +135,57 @@ feature-check kads-gui-1201-session-note-properties-dialog-sets-recu-005dcb21718
 RESULT: PASS
 ```
 
+With the report in the tree the same run reports `1 changed files` and the same eight PASS rows,
+`RESULT: PASS` (`logs/gates-2-with-report.log`, `GATES_EXIT=0`).
+
 ## Self-check
 
+The five ASK items from `submit_check.py`, answered in order:
+
+1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
+   Not applicable: the verdict is FALSE-POSITIVE, so there is no product change and no patch to
+   reverse (step 4b needs a `fix.patch`, and `git diff` of product files is empty —
+   `git status --short` prints nothing). The behaviour this finding reports is already guarded by
+   `NoteEditorFlTest::aDoubleClickOpensTheNotesPropertiesAndOkIsOneEdit`
+   (`tests/src/gui/NoteEditorFlTest.cpp:347`) and
+   `NoteEditorFlTest::thePropertiesBoxExposesThePassPatternAndReadsItBack` (`:382`), green on the
+   committed tree: `ctest -R NoteEditorFl --output-on-failure` → EXIT=0, `1/1 Test #487 ... Passed`
+   (`logs/test-1-cleancode.log`), plus the raw QtTest run `4 passed, 0 failed, 0 skipped`
+   (`logs/test-0-baseline.log`).
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The existing guards use
+   `QTest::mouseDClick`/`mousePress`/`mouseRelease` and widget signals only; no sleeps, no wall-clock
+   reads. `aDoubleClickOpensTheNotesPropertiesAndOkIsOneEdit` even documents the `QTest` clock rule it
+   relies on (`NoteEditorFlTest.cpp:371-373`) so that the press/double-click/release sequence stays
+   inside one double-click window. My new evidence is the GUI run, which is not a test and is not
+   claimed as one.
+3. **"The fix is at the cause and complete: every caller and sibling of what you changed was checked."**
+   Nothing was changed. The two entry points into `showNoteProperties` were both read:
+   `NoteCanvasInput.cpp:409-417` (double-click) and `NoteCanvasAccess.cpp:134` (Enter). The
+   documented rules they must follow are `docs/NOTE-EDITOR.md:84` (right-click erases) and `:86-88`
+   (double-click opens; a double-click that draws does not). All four agree with the code, and the
+   dialog writes the recurrence pair in one `note.edit` (`NoteProperties.cpp:194-208`).
+4. **"No collateral damage: old projects and saved data still load as before, and any limit or check
+   you added does not hit other callers that legitimately exceed it."** The only change in this
+   commit series is this report file; no loader, schema, model or command is touched, and no limit or
+   check was added. `git status --short` is empty at `9631b2e5b1`.
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended
+   contract that shows it."** `src/gui/noteeditor/NoteCanvasInput.cpp:409-417` opens the dialog for a
+   left double-click on a note (Draw or Select), and `docs/NOTE-EDITOR.md:86-88` states that contract;
+   `src/gui/noteeditor/NoteCanvasAccess.cpp:134` is the second entry point. The observation the
+   finding rests on comes from the harness, not the product: `logs/plain-probe.log` shows 12
+   `vncdotool` press/release pairs and no `DOUBLE-CLICK`, while an `xte` pair is delivered as a
+   double-click. The GUI run on `build/zene` confirms the product side
+   (`logs/gui-shots/clean-dclick-opens-dialog.png`,
+   `logs/gui-shots/clean-dialog-reopened-pair.png`).
+
+Other checks:
+
 - **Decision with evidence:** FALSE-POSITIVE, evidence in "Evidence (file:line)" and the
-  clean-binary screenshots under `logs/gui-shots/`. The dialog opens from the reported gesture and
-  the recurrence pair reads back; the sweep's `dclick` produces no Qt double-click (probe log).
-- **Regression test fails without the fix and passes with it:** not applicable — no product change,
-  so there is no patch to reverse. The behaviour is already guarded by
-  `NoteEditorFlTest::aDoubleClickOpensTheNotesPropertiesAndOkIsOneEdit` and
-  `NoteEditorFlTest::thePropertiesBoxExposesThePassPatternAndReadsItBack`, green in
-  `logs/test-1-cleancode.log` (EXIT=0) on the same tree this report is committed on.
-- **The fix is at the cause and complete:** there is no fix. I checked the siblings instead: the
-  other path into `showNoteProperties` (Enter, `NoteCanvasAccess.cpp:134`) and the documented erase
-  and draw-not-open rules (`docs/NOTE-EDITOR.md:84-88`); all consistent with the code, none broken.
-- **No collateral damage:** the only change is this report. `git status` is clean; no schema,
-  loader or command behaviour changed, so old projects load as before.
+  clean-binary screenshots under `logs/gui-shots/`.
 - **Realtime, undo and commands:** untouched. No control command was added, so the
   `ControlCommandsSnapshot` canary does not move.
 - **Registration and gates:** no new product file, no inherited file changed, so neither list file
-  changes; `feature_check.py` is PASS on all eight rows.
+  changes; `feature_check.py` is PASS on all eight rows, twice.
 
 ## Other findings
 
