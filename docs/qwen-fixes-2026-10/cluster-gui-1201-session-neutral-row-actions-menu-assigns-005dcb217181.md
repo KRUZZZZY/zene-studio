@@ -93,7 +93,10 @@ failed with `"QA Row"` vs `"TripleOscillator"`, the command case with `"Idea"` v
 | `test-6-family.log` | `ctest -R '^(HybridTrackRoleGuiTest|HybridTrackInstrumentRoleTest|HybridTrackRoundTripTest|HybridTrackGuiTest|ReversibilityContractTest|StableTrackIdsTest|ControlCommandsSnapshot|ControlHybridTrackRoleTranscript)$'` -> `8/8 Passed` | 0 |
 | `snapshot-1.log` | `python3 <logs>/capture_snapshot.py` (starts `build/zene` through `tests/control_socket_harness.py`, then `python3 tools/mcp-zene-control/snapshot_commands.py --socket <sock> --lane <worktree>`) (`SNAPSHOT_EXIT=0`) | 0 |
 | `snapshot-diff.log` | `python3 <logs>/diff_snapshot.py` -> 940 ids, 0 added, 0 removed, 6 descriptions changed (one is this fix) | 0 |
-| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (8 changed files) | 0 |
+| `feature-check-1.log` | `FEATURE_CHECK_LOG_DIR=<logs>/feature-check python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` -> eight rows PASS, `RESULT: PASS` (8 changed files, before the commit) | 0 |
+| `feature-check-2.log` | the same gate after the fix and report were committed -> eight rows PASS, `RESULT: PASS` | 0 |
+| `submit-check-1.log` | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-neutral-row-actions-menu-assigns-005dcb217181` -> five rows PASS, five ASK items (answered in Self-check), `RESULT: PASS - submit` | 0 |
+| `submit-check-2.log` | the same completion check on the committed tree -> `RESULT: PASS - submit` | 0 |
 
 ## Self-check
 
