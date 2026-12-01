@@ -365,6 +365,31 @@ private slots:
 		QCOMPARE(positionNow(), stays);
 	}
 
+	//! End stops on the navigator's own last position - the span its frame is drawn against - not a bar short of it.
+	void endStopsAtTheNavigatorsEnd()
+	{
+		prepareSong();
+		QAbstractSlider* nav = navigator();
+		QVERIFY(nav != nullptr);
+		nav->setFocus();
+		scrollTo(0);
+		QVERIFY2(nav->maximum() > 2 * Bar, qPrintable(QStringLiteral("range %1 ticks").arg(nav->maximum())));
+		const int end = nav->maximum();
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		// Pressed again it stays there: the end is derived from where the view is now.
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		// The song grows: the strip's end moves out with it, and End still reaches it.
+		clipAt(track(), 60 * Bar, Bar);
+		QCoreApplication::processEvents();
+		scrollTo(0);
+		const int grown = nav->maximum();
+		QVERIFY2(grown > end, qPrintable(QStringLiteral("range %1 ticks, was %2").arg(grown).arg(end)));
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), grown);
+	}
+
 	void theWheelZoomsAroundThePointerAndASidewaysTurnGoesOn()
 	{
 		prepareSong();
