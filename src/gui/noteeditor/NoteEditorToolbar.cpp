@@ -45,6 +45,7 @@
 #include "NoteEditor.h"
 #include "ShellChrome.h"
 #include "ShellIcons.h"
+#include "ShellOverflow.h"
 
 namespace lmms::gui
 {
@@ -149,17 +150,23 @@ QWidget* NoteEditor::buildToolbar()
 	m_clipLabel->setMaximumWidth(240);  // a long name is elided (showClipTitle), not let push the tools off
 	row->addWidget(m_clipLabel);
 	row->addSpacing(tokens::space::md);
-	addToolButtons(bar, row);
-	addGridControls(bar, row);
-	addFoldControls(bar, row);
-	addScaleButton(bar, row);
-	addNotesMenu(bar, row);
-	addViewButtons(bar, row);
+	// The controls fit themselves to the width the editor has: what does not fit goes into a More menu instead of
+	// pushing the window wider than the screen (accessible mode's 44 px targets made this row 1281 px at least).
+	auto* tools = new ShellOverflowRow(tr("More note tools"), bar);
+	tools->setLabels(false);
+	tools->setSpacing(tokens::targetSpacing(tokens::space::xxs));
+	row->addWidget(tools, 1);
+	addToolButtons(bar, tools);
+	addGridControls(bar, tools);
+	addFoldControls(bar, tools);
+	addScaleButton(bar, tools);
+	addNotesMenu(bar, tools);
+	addViewButtons(bar, tools);
 	buildLaneChooser();
 	return bar;
 }
 
-void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addToolButtons(QWidget* bar, ShellOverflowRow* row)
 {
 	// The tools, FL's letters (1..7 too).
 	m_tools = new QActionGroup(this);
@@ -174,7 +181,7 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		m_tools->addAction(action);
 		const NoteTool tool = choice.tool;
 		connect(action, &QAction::triggered, this, [this, tool]() { setTool(tool); });
-		row->addWidget(toolButton(bar, action));
+		row->addButton(toolButton(bar, action), 2);  // the tools hide last
 	}
 	setTool(m_state.tool);
 	// Q050-211: Step input - one key, one note (docs/NOTE-EDITOR.md §3a). It arms through the same
@@ -192,7 +199,7 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(step);
 		step->setChecked(m_state.stepInput);
 	});
-	row->addWidget(toolButton(bar, step));
+	row->addButton(toolButton(bar, step), 1);
 	// Q050-211: Record - what the MIDI keyboard plays is written as it is played (docs/NOTE-EDITOR.md §3b).
 	// Armed and disarmed through the same registered command an agent calls, and the button follows a
 	// command that changes the mode from elsewhere. Step input and Record are exclusive: arming one
@@ -210,11 +217,11 @@ void NoteEditor::addToolButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(record);
 		record->setChecked(m_state.record);
 	});
-	row->addWidget(toolButton(bar, record));
+	row->addButton(toolButton(bar, record), 1);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addGridControls(QWidget* bar, ShellOverflowRow* row)
 {
 	// Grid and quantise.
 	m_gridBox = new QComboBox(bar);
@@ -232,7 +239,7 @@ void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
 	});
 	connect(m_gridBox, qOverload<int>(&QComboBox::currentIndexChanged), this,
 		[this](int index) { setGridTicks(m_gridBox->itemData(index).toInt()); });
-	row->addWidget(m_gridBox);
+	row->addFixed(m_gridBox);
 	auto* quantise = new QAction(shellicons::icon(QStringLiteral("quantize")), tr("Quantise"), this);
 	quantise->setToolTip(tr("Quantise the selected notes, or every note when none is selected, to the grid (groove.quantize)"));
 	quantise->setProperty("controlCommand", QStringLiteral("groove.quantize"));
@@ -242,11 +249,11 @@ void NoteEditor::addGridControls(QWidget* bar, QHBoxLayout* row)
 		run(QStringLiteral("groove.quantize"), {{QStringLiteral("clip"), clipId()}, {QStringLiteral("grid"), std::max(1, m_state.gridTicks)},
 			{QStringLiteral("scope"), noteScope()}});
 	});
-	row->addWidget(toolButton(bar, quantise));
+	row->addButton(toolButton(bar, quantise), 1);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addFoldControls(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addFoldControls(QWidget* bar, ShellOverflowRow* row)
 {
 	// Fold: to the scale, or to the keys in use (both off = every key).
 	m_folds = new QActionGroup(this);
@@ -269,11 +276,11 @@ void NoteEditor::addFoldControls(QWidget* bar, QHBoxLayout* row)
 			m_state.grid.setFold(on != nullptr ? static_cast<NoteFold>(on->data().toInt()) : NoteFold::None);
 			emit stateChanged();
 		});
-		row->addWidget(toolButton(bar, action));
+		row->addButton(toolButton(bar, action));
 	}
 }
 
-void NoteEditor::addScaleButton(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addScaleButton(QWidget* bar, ShellOverflowRow* row)
 {
 	// The scale: its name, a menu of scales and roots (scale.set / scale.root_set).
 	auto* scaleButton = new ShellButton(bar);
@@ -285,18 +292,19 @@ void NoteEditor::addScaleButton(QWidget* bar, QHBoxLayout* row)
 	connect(scaleMenu, &QMenu::aboutToShow, this, [this, scaleMenu]() { fillScaleMenu(scaleMenu); });
 	m_scaleLabel = new QLabel(bar);  // kept for describe(); the button shows the same text
 	m_scaleLabel->hide();
-	connect(this, &NoteEditor::stateChanged, scaleButton, [this, scaleButton]() {
+	connect(this, &NoteEditor::stateChanged, scaleButton, [this, scaleButton, row]() {
 		const QString text = m_state.scaleName.isEmpty() ? tr("No scale") : m_state.scaleName;
 		if (text == scaleButton->text()) { return; }  // stateChanged also fires on every scroll and zoom
 		scaleButton->setText(text);
 		a11y::announce(scaleButton, tr("Scale: %1").arg(text), tr("Choose the scale and its root."));
 		scaleButton->updateGeometry();
+		row->refit();  // a longer name may need the room the last tools had
 	});
-	row->addWidget(scaleButton);
+	row->addFixed(scaleButton);
 	row->addSpacing(tokens::space::md);
 }
 
-void NoteEditor::addViewButtons(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addViewButtons(QWidget* bar, ShellOverflowRow* row)
 {
 	QAction* ghosts = checkable(this, QStringLiteral("ghost"), tr("Ghost notes"), tr("Show the track's other clips"));
 	ghosts->setChecked(m_state.ghosts);
@@ -307,15 +315,14 @@ void NoteEditor::addViewButtons(QWidget* bar, QHBoxLayout* row)
 		const QSignalBlocker quiet(ghosts);
 		ghosts->setChecked(m_state.ghosts);
 	});
-	row->addWidget(toolButton(bar, ghosts));
+	row->addButton(toolButton(bar, ghosts));
 	auto* fit = new QAction(shellicons::icon(QStringLiteral("follow")), tr("Zoom to selection"), this);
 	fit->setToolTip(tr("Fit the selected notes in view, or the whole clip when none is selected (Z)"));
 	fit->setProperty("controlCommand", QStringLiteral("window.note_editor_set"));
 	connect(fit, &QAction::triggered, this, &NoteEditor::zoomToSelection);
-	row->addWidget(toolButton(bar, fit));
+	row->addButton(toolButton(bar, fit));
 	// Theme 10: the clip's notes as an editable list (window.item_list, as Ctrl+Shift+L on the notes).
-	row->addWidget(itemlists::listButton(QStringLiteral("notes"), this, bar));
-	row->addStretch(1);
+	row->addButton(itemlists::listButton(QStringLiteral("notes"), this, bar));
 }
 
 void NoteEditor::buildLaneChooser()
