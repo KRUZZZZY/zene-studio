@@ -328,7 +328,11 @@ QWidget* DeviceCard::buildParameters(const QList<AutomatableModel*>& parameters)
 	column->setContentsMargins(tokens::space::md, 0, tokens::space::md, 0);
 	column->setSpacing(tokens::space::md);
 	auto* grid = new QGridLayout;
-	grid->setHorizontalSpacing(tokens::space::xs);
+	// gui-1201: each knob is as wide as its whole caption (gui-1129), so two neighbouring columns' names meet
+	// in exactly this gap. At 4 px - one word space of the 10 px caption font - "Osc 1 coarse detuning" and
+	// "Osc 1 fine detuning right" read as one run of words; the same 12 px the Inspector's caption grid keeps
+	// leaves each name its own.
+	grid->setHorizontalSpacing(tokens::space::lg);
 	grid->setVerticalSpacing(tokens::space::md);
 	auto* switches = new QHBoxLayout;
 	switches->setSpacing(tokens::space::md);
