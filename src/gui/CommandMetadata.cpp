@@ -163,6 +163,12 @@ const QHash<QString, const char*>& descriptionWordings()
 			"Resize the Session View grid: a column per song track and a row per scene. Cells keep their "
 			"content and their place, new cells are empty, and a cell that is playing when the grid no longer "
 			"holds it stops. Undo reverses the resize in one step.")},
+		{QStringLiteral("plugin.selected_load"), QT_TRANSLATE_NOOP("CommandMetadata",
+			"Load a plug-in onto what is selected: an instrument onto the selected track, or an effect onto the "
+			"selected track or mixer channel. The list beside the field is this build's own catalogue, by name, "
+			"so nothing has to be recalled from elsewhere. A load that does not fit is refused with its reason. "
+			"Adding an effect is one undo step; replacing an instrument may not be undone, and its parameter "
+			"values go with it.")},
 	};
 	return wordings;
 }
