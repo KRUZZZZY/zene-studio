@@ -37,6 +37,8 @@
  *
  *  The commands themselves (scale, ratchet, list, the actions) are NoteEditingCommandsTest. */
 
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonArray>
@@ -285,6 +287,52 @@ private slots:
 		QCOMPARE(transform({{QStringLiteral("key_min"), 61}, {QStringLiteral("key_max"), 61},
 			{QStringLiteral("invert"), true}}, "remove"), ControlErrorKind::None);
 		QCOMPARE(noteIds(), QStringList{before.at(1)});
+	}
+
+	//! Luna finding new-p19-9 (BUG 13): readBound held a bound to being a whole number with
+	//! v != std::floor(v), and std::floor of +/-infinity is +/-infinity - so an infinite bound passed
+	//! that test, std::clamp then turned it into the range's endpoint, and the filter was accepted as
+	//! an extreme bound the caller never asked for: 'action: remove' deleted every note. A non-finite
+	//! bound is refused, as the non-finite 'amount' of a device randomise already is.
+	void aNonFiniteFilterBoundIsRefusedNotClamped()
+	{
+		const double infinity = std::numeric_limits<double>::infinity();
+		// The OUTWARD side of each range: before the fix each one was clamped to the endpoint it
+		// names, so the filter matched every note of the clip.
+		const QVector<QPair<QString, QJsonValue>> outward{
+			{QStringLiteral("key_min"), -infinity}, {QStringLiteral("key_max"), infinity},
+			{QStringLiteral("velocity_min"), -infinity}, {QStringLiteral("velocity_max"), infinity},
+			{QStringLiteral("position_min"), -infinity}, {QStringLiteral("position_max"), infinity},
+			{QStringLiteral("length_min"), -infinity}, {QStringLiteral("length_max"), infinity}};
+
+		// (a) transform_where refuses every one of them, and removes no note.
+		for (const auto& bound : outward)
+		{
+			freshClip();
+			const QStringList before = noteIds();
+			const QJsonObject filter{{bound.first, bound.second}};
+			QVERIFY2(transform(filter, "remove") == ControlErrorKind::InvalidArgs,
+				qPrintable(QStringLiteral("%1: a non-finite bound is refused, not clamped").arg(bound.first)));
+			QCOMPARE(noteIds(), before);
+		}
+
+		// (b) select_where reads the same filter through filterFrom, so it refuses them too.
+		freshClip();
+		const ControlResult selected = run(QStringLiteral("note.select_where"), {{QStringLiteral("clip"), clip()},
+			{QStringLiteral("filter"), QJsonObject{{QStringLiteral("key_max"), infinity}}}});
+		QVERIFY(!selected.ok);
+		QCOMPARE(selected.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(std::none_of(m_clip->notes().cbegin(), m_clip->notes().cend(), [](const Note* note) { return note->selected(); }));
+
+		// (c) a FINITE bound beyond the type's range is still held to the endpoint, as before: key_max
+		//     1e300 matches every note and 'remove' takes all three. Only non-finite values are refused.
+		freshClip();
+		QCOMPARE(transform({{QStringLiteral("key_max"), 1.0e300}}, "remove"), ControlErrorKind::None);
+		QVERIFY(m_clip->notes().empty());
+
+		// (d) NaN was refused by the old test as well (no comparison with NaN holds) and stays refused.
+		QCOMPARE(transform({{QStringLiteral("key_max"), std::numeric_limits<double>::quiet_NaN()}}, "remove"),
+			ControlErrorKind::InvalidArgs);
 	}
 
 	//! Luna cluster 2877: 'amount' carried no bound, so a value outside int was narrowed to 0

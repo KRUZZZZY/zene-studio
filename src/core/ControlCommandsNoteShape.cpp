@@ -269,13 +269,15 @@ ControlResult restoreTiming(const QJsonObject& args)
 //! (QJsonValue::toInt would read 60.5 as 0, an open bound where a tight one was meant) - a string "60" too.
 //! An explicit null is refused like any other wrong value: only an OMITTED bound (undefined) is open, since a
 //! null read as open made {key_min: null} match every note and 'action: remove' then removed them all.
+//! A NON-FINITE bound is refused, not clamped: std::floor of +/-infinity is +/-infinity, so it passed the
+//! whole-number test and std::clamp then made it the type's endpoint - a bound the caller never asked for.
 template <typename T>
 bool readBound(const QJsonValue& value, T* out)
 {
 	if (value.isUndefined()) { return true; }  // omitted: the bound is open
 	if (!value.isDouble()) { return false; }
 	const double v = value.toDouble();
-	if (v != std::floor(v)) { return false; }
+	if (!std::isfinite(v) || v != std::floor(v)) { return false; }
 	*out = static_cast<T>(std::clamp(v, static_cast<double>(std::numeric_limits<T>::lowest()), static_cast<double>(std::numeric_limits<T>::max())));
 	return true;
 }
