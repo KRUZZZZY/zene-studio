@@ -101,6 +101,18 @@ STDERR_DUMP_LIMIT = 4000
 # (.github/workflows/build.yml:1223-1229).
 STDERR_LOGGING_ENV = {"QT_FORCE_STDERR_LOGGING": "1", "QT_ASSUME_STDERR_HAS_CONSOLE": "1"}
 
+# The teardown race this test also guards is a USE-AFTER-FREE, so by nature it only
+# sometimes lands: the product's GUI exit path left AudioDummy::run() rendering while
+# exit()'s static destructors freed AudioEngineWorkerThread::workerThreads, and the
+# render thread's next `for (... : workerThreads)` crashed only when the freed chunk
+# had been reused (measured: 2 of 8 runs here, and never when the chunk stayed
+# intact). glibc fills freshly freed memory with this byte, which turns "reads freed
+# memory" into the crash every time: 5 of 5 runs on the unfixed binary, 0 of 5 with
+# the device thread joined before teardown (Engine::stopAudioEngine, src/core/main.cpp).
+# A host whose allocator ignores the variable keeps the racy behaviour and loses
+# nothing else - this adds no timing and changes no assertion.
+DETERMINISM_ENV = {"MALLOC_PERTURB_": "165"}
+
 
 class NoSocketInstance(Instance):
     """An instance started WITHOUT `--control-socket`.
@@ -111,11 +123,13 @@ class NoSocketInstance(Instance):
     STDERR_LOGGING_ENV, which is about READING this instance's diagnostics, not
     about how it runs: without it the SIGINT notice below is unobservable on a host
     where Qt does not route messages to a redirected stderr, and the assertion that
-    the shutdown was asked for would fail on a product that is behaving.
+    the shutdown was asked for would fail on a product that is behaving. It adds
+    DETERMINISM_ENV for the same reason - the failure it guards against is a race,
+    and the test must fail every time on the code that has it.
     """
 
     def __init__(self, binary):
-        super().__init__(binary, extra_env=STDERR_LOGGING_ENV)
+        super().__init__(binary, extra_env=dict(STDERR_LOGGING_ENV, **DETERMINISM_ENV))
 
     def spawn(self):
         self._stderr = open(self.stderr_path, "wb")
