@@ -2401,6 +2401,57 @@ void readerRefusesATimelineEndpointPastTheTickRange()
 	QCOMPARE(uncarriedReport.loss.automationClipsSkipped, 1);
 }
 
+/*! Cluster new-p16-51: the reader holds a clip's or note's start and duration to tick_t one value
+ *  at a time, so a piece that STARTS at the last representable tick and lasts one tick further ends
+ *  past the signed range - the sum the writer already refuses (DawProjectWrite.cpp endFitsTickRange).
+ *  The boundary that fits must still be read: a zero-length piece starting at the last tick ends ON
+ *  the limit, so a check that rejects the top of the range instead of the past-it would refuse a
+ *  document the engine can hold. */
+void readerRefusesAnEndpointStartingAtTheLastTick()
+{
+	const double lastTickBeats = static_cast<double>(std::numeric_limits<tick_t>::max())
+		/ DawProjectTicksPerQuarterNote;
+	const QString lastTick = QString::number(lastTickBeats, 'g', 17);
+	const QString oneTick = QString::number(1.0 / DawProjectTicksPerQuarterNote, 'g', 17);
+	const auto documentWith = [](const QByteArray& clipAttributes, const QByteArray& clipBody) {
+		return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+			"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip ") + clipAttributes + ">" + clipBody + "</Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+	};
+	const QByteArray unitNote = "<Notes><Note time=\"0\" duration=\"" + oneTick.toLatin1()
+		+ "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray lastTickNote = "<Notes><Note time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray silentNote = "<Notes><Note time=\"0\" duration=\"0\" channel=\"0\" key=\"60\" "
+		"vel=\"0.8\"/></Notes>";
+
+	DawProjectModel rejectedModel;
+	DawProjectReadReport rejectedReport;
+	QString error;
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\"", unitNote), &rejectedModel, &rejectedReport, &error),
+		"a clip starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"0\" duration=\"4\"", lastTickNote),
+		&rejectedModel, &rejectedReport, &error),
+		"a note starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+
+	DawProjectModel model;
+	DawProjectReadReport report;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\"0\"",
+		silentNote), &model, &report, &error), qPrintable(error));
+	QCOMPARE(model.tracks.size(), 1);
+	QCOMPARE(model.tracks[0].clips.size(), 1);
+	const DawProjectClip& clip = model.tracks[0].clips[0];
+	const qint64 startTicks = qRound64(clip.time * DawProjectTicksPerQuarterNote);
+	const qint64 durationTicks = qRound64(clip.duration * DawProjectTicksPerQuarterNote);
+	QCOMPARE(startTicks + durationTicks, static_cast<qint64>(std::numeric_limits<tick_t>::max()));
+}
+
 //! Cluster new-p14-89, rework: applying an imported boundary clip or note must not overflow tick_t
 //! inside the engine's own sums. Song::lengthChanged runs after every engine length update, so each
 //! clip is checked while the import runs, and a transient overflow is caught even when the final
