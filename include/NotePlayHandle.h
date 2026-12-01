@@ -431,9 +431,12 @@ private:
 	//! Q050-016: the tick, from the note's own start, a frame within it sits at.
 	tick_t mpeStreamTick( f_cnt_t frameWithinNote ) const;
 
-	//! Q050-016: schedule the points of one axis that fall in this period.
+	//! Q050-016: schedule the points of one axis that fall in this period: a
+	//! point belongs to the period whose frame bounds [startFrame, startFrame +
+	//! framesThisPeriod) contain the frame its tick rounds to.
+	//! \a startTick is that start frame's own tick, the binary search's bound.
 	void scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint>* points, int axis, int base,
-		bool firstPeriod, f_cnt_t startFrame, tick_t startTick, tick_t endTick,
+		bool firstPeriod, f_cnt_t startFrame, tick_t startTick,
 		f_cnt_t framesThisPeriod, f_cnt_t periodStart, float framesPerTick );
 	class BaseDetuning
 	{
