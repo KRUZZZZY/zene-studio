@@ -288,6 +288,8 @@ set(LMMS_TESTS
 	# file-length ratchet, so it is its own binary now - same registry read,
 	# same picker comparison, same built-in amplifier naming Zene Studio.
 	src/core/ControlDeviceVendorTest.cpp
+# Cluster 2896: the absolute-path rule control commands share (Windows drive/UNC vs POSIX).
+src/core/ControlPathRulesTest.cpp
 	# Cluster stress-3: plug-ins whose bus layout is not one stereo in + one stereo out (an odd channel
 	# count: mono x4 mixers, a mono side-chain) are hosted; one with no audio port is refused with why.
 	src/core/ControlHostedBusLayoutTest.cpp
