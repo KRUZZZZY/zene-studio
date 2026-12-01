@@ -109,6 +109,20 @@ RESULT: PASS
 EXIT=0
 ```
 
+log 03 - `logs/03-submit-check.log`, the completion check over the commit that carries this report:
+
+```
+$ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-42
+PRE-SUBMIT CHECK for new-p23-42
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-42.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
+
 ## Self-check
 
 1. **The regression test fails with the product change reverted and passes with it.** No test and no product change:
