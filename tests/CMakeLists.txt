@@ -1501,6 +1501,9 @@ set(LMMS_TESTS
 	src/gui/LoopDropWarpTest.cpp
 	# 4218c1e30 rework: the arranger's trim of a linked MIDI clip keeps the notes of the clip and its peers.
 	src/gui/MidiClipLinkedEditTest.cpp
+	# cluster new-p14-174: the arranger Transpose of a linked clip is one undo step over the
+	# whole group; split from MidiClipLinkedEditTest, which Gate 7 keeps at its length limit.
+	src/gui/MidiClipLinkedTransposeTest.cpp
 	# new-p14-176: the beat step menu names and edits the step under the cursor on a clip with millions of steps.
 	src/gui/MidiClipStepMenuTest.cpp
 	# catch-up W1: an XY pad drag is one undo step.
@@ -4541,6 +4544,7 @@ set_tests_properties(ArrangerFileDropTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 set_tests_properties(SampleClipWarpEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SampleClipWarpRefusalTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipLinkedEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(MidiClipLinkedTransposeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipStepMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(XyPadPairTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackFolderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
