@@ -137,7 +137,16 @@ cd $W/tests && PYTHONPATH=$W/tests timeout 280 python3 $L/repro-trackadd-undo.py
   > $L/repro-3.log 2>&1; echo EXIT=$?                                        # EXIT=0
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
   > $L/feature-check-1.log 2>&1; echo EXIT=$?                                # EXIT=0
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
+  gui-1201-session-one-undo-reverts-everything-a-sc-005dcb217181 > $L/submit-check-1.log 2>&1; echo EXIT=$?
+                                                                              # EXIT=1: two FAILs, nothing committed yet
+python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
+  gui-1201-session-one-undo-reverts-everything-a-sc-005dcb217181 > $L/submit-check-3.log 2>&1; echo EXIT=$?
+                                                                              # EXIT=0: every item PASS, "RESULT: PASS - submit"
 ```
+
+`feature-check-2.log` is the same gate re-run on the committed tree (EXIT=0, `RESULT: PASS`); the
+`feature-check-1.log` numbers below are from the run before the report existed.
 
 `feature-check-1.log` (EXIT=0): `0 changed files`, and PASS on fork-sources, all-sources-reproduce,
 no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity ("no new item in your
