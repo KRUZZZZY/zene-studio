@@ -92,18 +92,6 @@ double phaseDistance(double a, double b, double period)
 
 } // namespace
 
-/*! Every discovery test below starts with this. Qt's QSKIP ends in a plain
- *  `return` (qtestcase.h: QTEST_SKIP_ACTION), which leaves only the function the
- *  macro is written in - so a shared join helper cannot skip on its caller's
- *  behalf: written there, it left the TEST running with no participants yet, and
- *  the next line dereferenced one (SIGSEGV in lmms::AbletonLinkSession::numPeers()
- *  at base 050). Expanded in the test body, that `return` ends the test. */
-#define JOIN_BOTH_OR_SKIP()                                                          \
-	do {                                                                             \
-		if (!m_multicastReason.isEmpty()) { QSKIP(qPrintable(m_multicastReason)); }   \
-		joinBoth();                                                                  \
-	} while (false)
-
 class AbletonLinkSessionTest : public QObject
 {
 	Q_OBJECT
@@ -136,7 +124,7 @@ private slots:
 	//! Two participants discover each other and form ONE session.
 	void twoParticipantsFormOneSession()
 	{
-		JOIN_BOTH_OR_SKIP();
+		if (!joinBoth()) { return; }
 		// At least one: a Link application elsewhere on the network is a legitimate
 		// member of the same session, so the count is a lower bound, never exact.
 		QVERIFY(m_a->numPeers() >= 1);
@@ -147,7 +135,7 @@ private slots:
 	//! one way, the audio-thread commit the other.
 	void tempoTravelsBothWays()
 	{
-		JOIN_BOTH_OR_SKIP();
+		if (!joinBoth()) { return; }
 		m_a->appSetTempo(133.5);
 		QVERIFY2(waitFor([this] { return sameTempo(m_b->appCapture(Quantum).tempo, 133.5); }, PropagationTimeoutMs),
 			qPrintable(QStringLiteral("B still reads %1 BPM").arg(m_b->appCapture(Quantum).tempo)));
@@ -162,7 +150,7 @@ private slots:
 	//! Both sides read the same phase at the same host time: the shared beat grid.
 	void phaseIsSharedAtTheSameHostTime()
 	{
-		JOIN_BOTH_OR_SKIP();
+		if (!joinBoth()) { return; }
 		// Let the clock offset estimate settle after the tempo changes above.
 		QTest::qWait(300);
 		const std::int64_t at = m_a->clockMicros() + 50000;
@@ -178,7 +166,7 @@ private slots:
 	//! of one reaches the other, and so does the stop.
 	void startStopTravelsWhenShared()
 	{
-		JOIN_BOTH_OR_SKIP();
+		if (!joinBoth()) { return; }
 		m_a->enableStartStopSync(true);
 		m_b->enableStartStopSync(true);
 		LinkAudioChange start;
@@ -198,7 +186,7 @@ private slots:
 	 *  eighth period, allocate nothing on this thread. */
 	void audioPeriodDoesNotAllocate()
 	{
-		JOIN_BOTH_OR_SKIP();
+		if (!joinBoth()) { return; }
 		m_b->resetHostTimeFilter();
 		const std::int64_t base = m_b->clockMicros();
 		double beats = 0.0;
@@ -223,13 +211,22 @@ private slots:
 	}
 
 private:
-	//! Both participants enabled and in ONE session. Reached only through
-	//! JOIN_BOTH_OR_SKIP(), which has already ended the test when this host
-	//! measured that discovery cannot run here.
-	void joinBoth()
+	/*! Both participants enabled and in ONE session. False means the test must
+	 *  stop, with the reason already in the log: a skip naming the measurement
+	 *  that says discovery cannot run on this host (file header), or a failed
+	 *  QVERIFY. The skip cannot be spelled QSKIP here: Qt documents that macro
+	 *  for a test function only, and it ends in a plain `return` (qtestcase.h:45),
+	 *  so in this helper it returned from the HELPER and left the TEST running
+	 *  with two participants that were never created - the SIGSEGV in numPeers()
+	 *  at base 050. QTest::qSkip is the function QSKIP expands to
+	 *  (qtestcase.h:291-295); the false return ends the test at its call site. */
+	bool joinBoth()
 	{
-		QVERIFY2(m_multicastReason.isEmpty(),
-			"joinBoth() called directly: the skip that ends the test lives in JOIN_BOTH_OR_SKIP()");
+		if (!m_multicastReason.isEmpty())
+		{
+			QTest::qSkip(qPrintable(m_multicastReason), __FILE__, __LINE__);
+			return false;
+		}
 		if (!m_a)
 		{
 			m_a = std::make_unique<AbletonLinkSession>(120.0);
@@ -237,10 +234,13 @@ private:
 			m_a->enable(true);
 			m_b->enable(true);
 		}
-		QVERIFY2(waitFor([this] { return m_a->numPeers() >= 1 && m_b->numPeers() >= 1; }, DiscoveryTimeoutMs),
+		return QTest::qVerify(waitFor([this] { return m_a->numPeers() >= 1 && m_b->numPeers() >= 1; },
+				DiscoveryTimeoutMs),
+			"the two participants found each other",
 			qPrintable(QStringLiteral("the multicast probe was delivered, yet the two Link participants "
 				"did not find each other in %1 ms (A sees %2, B sees %3)")
-				.arg(DiscoveryTimeoutMs).arg(m_a->numPeers()).arg(m_b->numPeers())));
+				.arg(DiscoveryTimeoutMs).arg(m_a->numPeers()).arg(m_b->numPeers())),
+			__FILE__, __LINE__);
 	}
 
 	QString m_multicastReason;
