@@ -165,6 +165,11 @@ repeated afterwards (`test-12` RED 8 / `test-13` GREEN 0) is the one the manifes
   test's empty capture (`test-6.log`, `test-12-pinned-red.log`) is that loss. No earlier commit on
   this branch fixed it (HEAD was the base).
 
+- **Completion check.** `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py
+  <worktree> testfix-ControlRenderSurround` -> `RESULT: PASS - submit`, **EXIT=0**
+  (`logs/submit-check-2.log`): every mechanical item PASS, the five ASK items above answered here.
+  The gates run inside it as well as on their own (`logs/feature-check-1.log`, **EXIT=0**).
+
 ## Other findings (not fixed here)
 
 - The ambient dependence itself is a product-wide hazard: with Qt 6.12 and no console on stderr,
