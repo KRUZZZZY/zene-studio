@@ -41,6 +41,7 @@
 #include <QtTest>
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -57,6 +58,65 @@
 
 using namespace lmms;
 using namespace groovetest;
+
+namespace
+{
+
+/*! Re-issues the inverse the registry recorded for the LAST command and checks
+ *  that a client can really drive it.
+ *
+ *  `control.undo` is registered with an EMPTY argument schema
+ *  (ControlCommandsControl.cpp), so the record has to carry an empty argument
+ *  object: the operation's own fields ('clip', 'name' / 'grid', 'seed') belong
+ *  to the command that ran, and passed as the inverse's arguments they make the
+ *  recorded command one the registry REFUSES ('unexpected property ...') - a
+ *  record a client reads back from control.transactions and cannot replay. True
+ *  when the record replayed and took its step back; \a why names what did not
+ *  hold. */
+bool replayRecordedInverse(const QString& command, QString* why)
+{
+	const ControlRegistry::Transaction* tx = ControlRegistry::instance()->lastTransaction();
+	if (tx == nullptr)
+	{
+		*why = QStringLiteral("no transaction was recorded for '%1'").arg(command);
+		return false;
+	}
+	const QString op = tx->inverse.value(QStringLiteral("op")).toString();
+	const QJsonObject args = tx->inverse.value(QStringLiteral("args")).toObject();
+	if (tx->command != command || op != QStringLiteral("control.undo"))
+	{
+		*why = QStringLiteral("the last record is '%1' with inverse '%2', not '%3' -> control.undo")
+			.arg(tx->command, op, command);
+		return false;
+	}
+	const QString recorded = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+	// Replayed FIRST: the registry validates the arguments before any handler
+	// runs, so this is where operation fields recorded as the inverse's
+	// arguments show up as a record a client cannot drive.
+	const ControlResult undone = run(op, args);
+	if (!undone.ok)
+	{
+		*why = QStringLiteral("the recorded inverse '%1' could not be replayed with the record's own "
+			"arguments %2: %3").arg(op, recorded, undone.errorMessage);
+		return false;
+	}
+	if (!args.isEmpty())
+	{
+		*why = QStringLiteral("the recorded 'control.undo' for '%1' carries the operation's own fields "
+			"as its arguments (%2); control.undo takes no arguments, so a record read back from "
+			"control.transactions is not a command a client can re-issue").arg(command, recorded);
+		return false;
+	}
+	if (undone.result.value(QStringLiteral("undone_command")).toString() != command)
+	{
+		*why = QStringLiteral("the replay undid '%1', not '%2'")
+			.arg(undone.result.value(QStringLiteral("undone_command")).toString(), command);
+		return false;
+	}
+	return true;
+}
+
+} // namespace
 
 class ControlGrooveCommandsTest : public QObject
 {
@@ -410,6 +470,51 @@ private slots:
 		QCOMPARE(takeOf(clip)[1].position, 12);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(takeOf(clip)[1].position, 13);
+	}
+
+	/*! THE OPERATION'S FIELDS ARE NOT THE INVERSE'S ARGUMENTS. Both clip-editing
+	 *  verbs record `control.undo`, a command with an EMPTY argument schema, and
+	 *  both handed it the object they build for their own reply ('clip', 'name'
+	 *  / 'grid', 'seed'). The record in control.transactions is what a client
+	 *  reads back and re-issues - that is what a recorded inverse IS - and
+	 *  re-issued with those fields the registry refuses it before any handler
+	 *  runs ('unexpected property'). So the record is replayed here, once for
+	 *  each of the two paths into the recorded inverse, and the take it must put
+	 *  back is read through roll.get_state rather than taken on trust. */
+	void clipEditInversesAreReplayableUndo()
+	{
+		QVERIFY2(run(QStringLiteral("groove.set"),
+			{{QStringLiteral("name"), QStringLiteral("pin")},
+				{QStringLiteral("length_ticks"), 48}, {QStringLiteral("step_ticks"), 12},
+				{QStringLiteral("steps"), QJsonArray{QJsonObject{
+					{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), -4},
+					{QStringLiteral("velocity"), 25}}}}}).ok,
+			"groove.set refused the fixture groove");
+
+		const QString clip = makeClip();
+		QVERIFY2(!clip.isEmpty(), "the fixture clip was not created");
+		QVERIFY(addNote(clip, 60, 12, 100));
+		const QVector<NoteAt> untouched = takeOf(clip);
+		QVERIFY2(run(QStringLiteral("groove.apply"),
+			{{QStringLiteral("clip"), clip}, {QStringLiteral("name"), QStringLiteral("pin")}}).ok,
+			"groove.apply refused the fixture groove");
+		QVERIFY2((takeOf(clip) == QVector<NoteAt>{{8, 25}}), qPrintable(describe(takeOf(clip))));
+		QString why;
+		QVERIFY2(replayRecordedInverse(QStringLiteral("groove.apply"), &why), qPrintable(why));
+		QVERIFY2(takeOf(clip) == untouched, qPrintable(describe(takeOf(clip))));
+
+		// The SECOND path into the same recorded inverse: an off-grid note a
+		// quantise really moves, so the replay has something to put back.
+		const QString offGrid = makeClip();
+		QVERIFY2(!offGrid.isEmpty(), "the second fixture clip was not created");
+		QVERIFY(addNote(offGrid, 62, 13, 100));
+		const QVector<NoteAt> beforeQuantise = takeOf(offGrid);
+		QVERIFY2(run(QStringLiteral("groove.quantize"),
+			{{QStringLiteral("clip"), offGrid}, {QStringLiteral("grid"), 12},
+				{QStringLiteral("strength"), 1.0}}).ok, "groove.quantize refused the fixture clip");
+		QCOMPARE(takeOf(offGrid)[0].position, 12);
+		QVERIFY2(replayRecordedInverse(QStringLiteral("groove.quantize"), &why), qPrintable(why));
+		QVERIFY2(takeOf(offGrid) == beforeQuantise, qPrintable(describe(takeOf(offGrid))));
 	}
 
 	/*! THE RENAME REPORTS THE GROOVE AS IT NOW IS: the touched groove's own

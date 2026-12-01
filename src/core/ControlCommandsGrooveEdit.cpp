@@ -86,16 +86,21 @@ QJsonObject grooveClipBefore(const ClipRef& ref, const MidiClip& clip)
 
 /*! The recorded inverse of a clip edit.
  *
- *  The mechanism is the checkpoint, so the recorded op is `control.undo` with
- *  the target as its argument - a command the surface really implements and a
- *  reader can re-issue. It is deliberately NOT "groove.apply with the same
- *  arguments": that would be a descriptor that does not undo anything (an
- *  apply at strength 1 is idempotent, and a quantise has already moved the
- *  notes it would move again).
+ *  The mechanism is the checkpoint, so the recorded op is `control.undo` - a
+ *  command the surface really implements and a reader can RE-ISSUE. It takes no
+ *  arguments at all (ControlCommandsControl.cpp registers it with an empty
+ *  schema), so the record carries an EMPTY argument object: the operation's own
+ *  fields ('clip', 'name', 'grid', the jitter) describe the call that ran, and
+ *  they travel in the record as its `command`, not as the inverse's arguments -
+ *  passed as those arguments they would make a record the registry refuses
+ *  before any handler runs ("args: unexpected property 'clip'"). It is
+ *  deliberately NOT "groove.apply with the same arguments": that would be a
+ *  descriptor that does not undo anything (an apply at strength 1 is
+ *  idempotent, and a quantise has already moved the notes it would move again).
  */
-QJsonObject grooveClipInverse(const QJsonObject& before, const QJsonObject& target)
+QJsonObject grooveClipInverse(const QJsonObject& before)
 {
-	return transactionPayload(before, QStringLiteral("control.undo"), target, true,
+	return transactionPayload(before, QStringLiteral("control.undo"), {}, true,
 		grooveClipMechanism());
 }
 
@@ -254,13 +259,6 @@ ControlResult grooveApply(const QJsonObject& args)
 	clip->rearrangeAllNotes();
 	clip->dataChanged();
 
-	QJsonObject target;
-	target.insert(QStringLiteral("clip"), clipId(ref.id));
-	target.insert(QStringLiteral("name"), name);
-	target.insert(QStringLiteral("random_ticks"), static_cast<int>(randomTicks));
-	target.insert(QStringLiteral("random_velocity"), randomVelocity);
-	target.insert(QStringLiteral("seed"), static_cast<int>(seed));
-
 	QJsonObject result;
 	result.insert(QStringLiteral("clip"), clipId(ref.id));
 	result.insert(QStringLiteral("track"), trackIdOf(ref.track));
@@ -268,7 +266,7 @@ ControlResult grooveApply(const QJsonObject& args)
 	result.insert(QStringLiteral("strength"), static_cast<double>(strength));
 	result.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	addMoveCounts(before, *clip, &result);
-	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState, target));
+	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState));
 	return ControlResult::success(result);
 }
 
@@ -360,10 +358,6 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	clip->rearrangeAllNotes();
 	clip->dataChanged();
 
-	QJsonObject target;
-	target.insert(QStringLiteral("clip"), clipId(ref.id));
-	target.insert(QStringLiteral("grid"), static_cast<qint64>(options.grid));
-
 	QJsonObject result;
 	result.insert(QStringLiteral("clip"), clipId(ref.id));
 	result.insert(QStringLiteral("track"), trackIdOf(ref.track));
@@ -374,7 +368,7 @@ ControlResult grooveQuantize(const QJsonObject& args)
 	result.insert(QStringLiteral("seed"), static_cast<qint64>(options.seed));
 	result.insert(QStringLiteral("note_count"), static_cast<int>(clip->notes().size()));
 	addMoveCounts(before, *clip, &result);
-	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState, target));
+	result.insert(QStringLiteral("__transaction"), grooveClipInverse(beforeState));
 	return ControlResult::success(result);
 }
 
