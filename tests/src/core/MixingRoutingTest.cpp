@@ -269,6 +269,39 @@ private slots:
 		QVERIFY(mechanism.contains(QStringLiteral("pan automation clips")));
 	}
 
+	/*! Cluster 5714: the inverse a regular send's removal reports brings the removed
+	 *  AMOUNT back. It used to be `mixer.route_to` - a routing, which this surface writes
+	 *  at unity and whose schema has no amount at all - so replaying the reported inverse
+	 *  could not restore the 0.5 the send had: the removal captured the number and then
+	 *  advertised an inverse that throws it away. */
+	void removingThenUndoingSendRestoresItsAmount()
+	{
+		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
+		run(QStringLiteral("mixer.route_remove"), ends);  // whatever an earlier case left behind
+		QVERIFY2(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)},
+			{QStringLiteral("amount"), 0.5}, {QStringLiteral("pre_fader"), true}}).ok, "mixer.send_to must be accepted");
+
+		const ControlResult removed = run(QStringLiteral("mixer.route_remove"), ends);
+		const bool gone = control::findMixerRoute(1, 3) == nullptr;
+		const QJsonObject record = transactionFor(QStringLiteral("mixer.route_remove"));
+		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		const QString inverseOp = inverse.value(QStringLiteral("op")).toString();
+		const ControlResult undone = run(inverseOp, inverse.value(QStringLiteral("args")).toObject());
+		MixerRoute* restored = control::findMixerRoute(1, 3);
+		const float restoredAmount = restored != nullptr ? restored->amount()->value() : 0.f;
+		const bool restoredPreFader = restored != nullptr && restored->preFader();
+		if (restored != nullptr) { run(QStringLiteral("mixer.route_remove"), ends); }
+
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QVERIFY(gone);
+		QCOMPARE(static_cast<float>(before.value(QStringLiteral("amount")).toDouble()), 0.5f);
+		QVERIFY2(restored != nullptr, qPrintable(QStringLiteral("the reported inverse %1 brought no send back: %2")
+			.arg(inverseOp, undone.errorMessage)));
+		QCOMPARE(restoredAmount, 0.5f);  // the removed send's amount, not a routing's unity
+		QVERIFY(restoredPreFader);
+	}
+
 	void removingThenUndoingSendReattachesPanAutomation()
 	{
 		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
