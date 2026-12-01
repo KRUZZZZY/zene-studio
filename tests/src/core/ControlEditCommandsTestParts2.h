@@ -215,3 +215,64 @@ void ControlEditCommandsTest::clipAddOnAFolderTrackIsRefusedWithoutAnUndoStep() 
 	QCOMPARE(depthAfter.result.value(QStringLiteral("depth")).toInt(),
 		depthBefore.result.value(QStringLiteral("depth")).toInt());
 }
+void ControlEditCommandsTest::clipDeleteDeclaresItsNoteCountNullable() {
+	ControlRegistry* registry = ControlRegistry::instance();
+
+	// An audio clip, made by the product's own generator on a fresh sample track.
+	const QString track = revtest::addTrack(QStringLiteral("sample"));
+	QVERIFY2(!track.isEmpty(), "the sample track was not created");
+	const ControlResult generated = registry->invoke(QStringLiteral("sample.generate"),
+		QJsonObject{{QStringLiteral("track"), track}, {QStringLiteral("position"), 0},
+			{QStringLiteral("length"), 192}, {QStringLiteral("kind"), QStringLiteral("white")}});
+	QVERIFY2(generated.ok, qPrintable(generated.errorMessage));
+	const QString clip = generated.result.value(QStringLiteral("clip")).toString();
+	QVERIFY(!clip.isEmpty());
+
+	// dry_run is the reply that carries the whole clip state back - so it carries
+	// note_count too, and control::clipState() reports null for a clip with no note
+	// list. Every LMMS_TESTS entry runs with ZENE_CONTROL_CHECK_RESULTS (tests/
+	// CMakeLists.txt), so a reply that breaks its own resultSchema comes back as a
+	// typed refusal: this success assertion is the bug's own symptom.
+	const ControlResult preview = registry->invoke(QStringLiteral("clip.delete"),
+		QJsonObject{{QStringLiteral("clip"), clip}, {QStringLiteral("dry_run"), true}});
+	QVERIFY2(preview.ok, qPrintable(preview.errorMessage));
+	QVERIFY2(preview.result.value(QStringLiteral("note_count")).isNull(),
+		"a clip with no note list reports note_count null, not 0");
+
+	// The declaration has to admit that state: number|null, the pair clip.add
+	// publishes (src/core/ControlCommandsClip.cpp:117), or the surface advertises a
+	// reply its own command cannot produce for an audio clip.
+	const ControlCommand* command = registry->command(QStringLiteral("clip.delete"));
+	QVERIFY(command != nullptr);
+	const QString previewViolation = control::resultSchemaViolation(command->resultSchema,
+		preview.result);
+	QVERIFY2(previewViolation.isEmpty(), qPrintable(QStringLiteral(
+		"clip.delete's dry-run reply breaks its own resultSchema: %1").arg(previewViolation)));
+	const QJsonValue declaredType = command->resultSchema.value(QStringLiteral("properties"))
+		.toObject().value(QStringLiteral("note_count")).toObject().value(QStringLiteral("type"));
+	QVERIFY2(declaredType.isArray()
+			&& declaredType.toArray().contains(QJsonValue(QStringLiteral("number")))
+			&& declaredType.toArray().contains(QJsonValue(QStringLiteral("null"))),
+		"clip.delete's note_count must declare number|null, the pair clip.add publishes");
+
+	// The real delete answers without the clip state and stays ONE undo step back.
+	const ControlResult deleted = registry->invoke(QStringLiteral("clip.delete"),
+		QJsonObject{{QStringLiteral("clip"), clip}});
+	QVERIFY2(deleted.ok, qPrintable(deleted.errorMessage));
+	const QString deletedViolation = control::resultSchemaViolation(command->resultSchema,
+		deleted.result);
+	QVERIFY2(deletedViolation.isEmpty(), qPrintable(QStringLiteral(
+		"clip.delete's reply breaks its own resultSchema: %1").arg(deletedViolation)));
+	const ControlResult undone = registry->invoke(QStringLiteral("control.undo"));
+	QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+	QVERIFY2(undone.result.value(QStringLiteral("undone")).toBool(),
+		"the delete left no undo step");
+	const ControlResult state = registry->invoke(QStringLiteral("arrangement.get_state"));
+	QVERIFY2(state.ok, qPrintable(state.errorMessage));
+	bool restored = false;
+	for (const QJsonValue& value : state.result.value(QStringLiteral("clips")).toArray())
+	{
+		if (value.toObject().value(QStringLiteral("id")).toString() == clip) { restored = true; }
+	}
+	QVERIFY2(restored, "one control.undo did not bring the audio clip back");
+}

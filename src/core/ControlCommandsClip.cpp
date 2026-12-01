@@ -405,7 +405,10 @@ void registerClipDelete(ControlRegistry& registry)
 		{QStringLiteral("length"), control::numberProperty()},
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
-		{QStringLiteral("note_count"), control::numberProperty()},
+		// null for an audio clip, which has no note list: control::clipState()
+		// reports that fact as null rather than 0, and the dry-run reply carries
+		// the whole clip state back. The same pair clip.add declares.
+		{QStringLiteral("note_count"), control::nullable(control::numberProperty())},
 		{QStringLiteral("channels"), control::nullable(control::numberProperty())},
 		{QStringLiteral("layout"), control::nullable(control::stringProperty())},
 		{QStringLiteral("position"), control::numberProperty()},
