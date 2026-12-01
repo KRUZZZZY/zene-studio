@@ -100,6 +100,37 @@ QJsonObject sceneState(int scene)
 	return run(QStringLiteral("session.get_state")).result.value(QStringLiteral("scenes")).toArray().at(scene).toObject();
 }
 
+//! Column @a track's published phase ("launching", "playing", "stopping"), or empty when it is idle.
+QString columnPhase(int track)
+{
+	for (const QJsonValue& value : run(QStringLiteral("session.get_state")).result
+			.value(QStringLiteral("columns")).toArray())
+	{
+		const QJsonObject column = value.toObject();
+		if (column.value(QStringLiteral("track")).toInt() == track)
+		{
+			return column.value(QStringLiteral("phase")).toString();
+		}
+	}
+	return QString();
+}
+
+//! Drops every launched slot when a test ends - even after an early QVERIFY - and waits for the audio thread to
+//! publish no column, so a stop still pending is not the next test's state. The wait only orders the cleanup; no
+//! assertion depends on how long it takes.
+struct LaunchRestorer
+{
+	~LaunchRestorer()
+	{
+		run(QStringLiteral("session.stop_all"));
+		for (int attempt = 0; attempt < 200; ++attempt)
+		{
+			if (run(QStringLiteral("session.get_state")).result.value(QStringLiteral("columns")).toArray().isEmpty()) { return; }
+			QTest::qWait(10);
+		}
+	}
+};
+
 //! Puts the 2 x 2 grid back and empties @a slots even when a QVERIFY leaves the test early, so a failure in
 //! one test is not a failure in the next.
 struct GridRestorer
@@ -415,6 +446,58 @@ private slots:
 		QVERIFY(sessiongrid::cellMark(QStringLiteral("launching"), true) != sessiongrid::cellMark(QStringLiteral("playing"), true));
 		const int songTracks = static_cast<int>(Engine::getSong()->tracks().size());
 		QCOMPARE(sessiongrid::columnTitle(songTracks), QStringLiteral("Track %1").arg(songTracks + 1));  // no such track
+	}
+
+	//! Cluster new-p14-298: a scene whose cell is stopping is not stopped - the slot is still active until its
+	//! quantised stop fires, so the row says "stopping" and shows the same stop square its cell does.
+	void aSceneWhoseCellIsStoppingIsNotStopped()
+	{
+		using sessiongrid::SceneState;
+		const std::vector<QString> names{QStringLiteral("kick"), QString(), QStringLiteral("bass"), QString()};  // 2 x 2
+		const std::vector<QString> idle{QString(), QString()};
+		const QString stopping = QStringLiteral("stopping");
+		const QString stoppingCell = sessiongrid::cellMark(stopping, true);
+		const SceneState row = sessiongrid::sceneState(0, 2, names, {0, -1}, {stopping, QString()});
+		QVERIFY2(sessiongrid::stateText(row) == QStringLiteral("stopping"), qPrintable(sessiongrid::stateText(row)));
+		QVERIFY2(row != SceneState::Stopped, "a row whose cell is stopping is not stopped");
+		QCOMPARE(sessiongrid::sceneMark(row), stoppingCell);  // one stopping shape for the row and its cell
+		QVERIFY2(sessiongrid::sceneMark(SceneState::Stopped) != stoppingCell, "the stopped mark must not be the stopping one");
+		// The row's precedence is queued over playing over stopping over stopped.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("playing")})),
+			QStringLiteral("playing"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0, 0}, {stopping, QStringLiteral("launching")})),
+			QStringLiteral("queued"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {-1, -1}, idle)), QStringLiteral("stopped"));
+		// Off the grid, and a phase list shorter than the columns, read as they did.
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(2, 2, names, {0, 0}, {stopping, stopping})),
+			QStringLiteral("empty"));
+		QCOMPARE(sessiongrid::stateText(sessiongrid::sceneState(0, 2, names, {0}, {})), QStringLiteral("empty"));
+	}
+
+	//! Cluster new-p14-298: the engine's own pending stop drives the scene button. A toggle cell launched at
+	//! once and pressed again with an eight-bar quantisation waits for that grid line with its slot still
+	//! active: the row says stopping and keeps the stop square. Only the fired stop is stopped.
+	void aSceneButtonSaysStoppingWhileItsCellWaitsToStop()
+	{
+		LaunchRestorer launched;
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("none")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("playing"), 5000);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("mode"), QStringLiteral("toggle")}, {QStringLiteral("quantisation"), QStringLiteral("8_bars")}}).ok);
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QStringLiteral("stopping"), 5000);
+		SessionGridView view;
+		view.refresh();
+		const QString stoppingCell = sessiongrid::cellMark(QStringLiteral("stopping"), true);
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopping")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
+		QVERIFY2(view.sceneButton(0)->text().startsWith(stoppingCell), qPrintable(view.sceneButton(0)->text()));
+		QVERIFY2(view.cellButton(0, 0)->text().startsWith(stoppingCell), qPrintable(view.cellButton(0, 0)->text()));
+		run(QStringLiteral("session.stop_all"));
+		QTRY_COMPARE_WITH_TIMEOUT(columnPhase(0), QString(), 5000);
+		view.refresh();
+		QVERIFY2(view.sceneButton(0)->accessibleName().endsWith(QStringLiteral("stopped")),
+			qPrintable(view.sceneButton(0)->accessibleName()));
 	}
 
 	//! 0.5.0 theme 14: the columns are headed by their tracks' names; the scene buttons and the filled cells carry a

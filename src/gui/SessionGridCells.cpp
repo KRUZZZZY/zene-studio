@@ -24,6 +24,7 @@
 
 #include "SessionGridCells.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <QObject>
@@ -57,6 +58,12 @@ const QString& playingMark()
 	return mark;
 }
 
+const QString& stoppingMark()
+{
+	static const QString mark = QStringLiteral("■ ");  // ■
+	return mark;
+}
+
 bool sceneIsInGrid(int scene, int scenes)
 {
 	return scenes > 0 && scene >= 0 && scene < scenes;
@@ -66,7 +73,20 @@ SceneState trackSceneState(int scene, int playingScene, const QString& phase)
 {
 	if (playingScene != scene) { return SceneState::Empty; }
 	if (phase == QLatin1String("launching")) { return SceneState::Queued; }
-	return phase == QLatin1String("playing") ? SceneState::Playing : SceneState::Empty;
+	if (phase == QLatin1String("playing")) { return SceneState::Playing; }
+	// A cell waiting for its quantised stop is still active, so its row is stopping, never stopped.
+	return phase == QLatin1String("stopping") ? SceneState::Stopping : SceneState::Empty;
+}
+
+//! True when any of the first @a columns cells of row @a scene in @a names holds a clip.
+bool rowHoldsClip(int scene, int scenes, std::size_t columns, const std::vector<QString>& names)
+{
+	for (std::size_t track = 0; track < columns; ++track)
+	{
+		const std::size_t cell = track * static_cast<std::size_t>(scenes) + static_cast<std::size_t>(scene);
+		if (cell < names.size() && !names[cell].isEmpty()) { return true; }
+	}
+	return false;
 }
 
 //! @a value with its sign ("+12", "-6.0"); @a decimals after the point.
@@ -110,17 +130,19 @@ SceneState sceneState(int scene, int scenes, const std::vector<QString>& names,
 	const std::vector<int>& playingScene, const std::vector<QString>& phases)
 {
 	if (!sceneIsInGrid(scene, scenes)) { return SceneState::Empty; }
-	bool filled = false;
+	const std::size_t columns = std::min(playingScene.size(), phases.size());
+	const bool filled = rowHoldsClip(scene, scenes, columns, names);
 	bool playing = false;
-	for (std::size_t track = 0; track < playingScene.size() && track < phases.size(); ++track)
+	bool stopping = false;
+	for (std::size_t track = 0; track < columns; ++track)
 	{
-		const std::size_t cell = track * static_cast<std::size_t>(scenes) + static_cast<std::size_t>(scene);
-		filled = filled || (cell < names.size() && !names[cell].isEmpty());
 		const SceneState trackState = trackSceneState(scene, playingScene[track], phases[track]);
 		if (trackState == SceneState::Queued) { return SceneState::Queued; }
 		playing = playing || trackState == SceneState::Playing;
+		stopping = stopping || trackState == SceneState::Stopping;
 	}
 	if (playing) { return SceneState::Playing; }
+	if (stopping) { return SceneState::Stopping; }
 	return filled ? SceneState::Stopped : SceneState::Empty;
 }
 
@@ -131,6 +153,7 @@ QString stateText(SceneState state)
 	case SceneState::Empty: return QObject::tr("empty");
 	case SceneState::Queued: return QObject::tr("queued");
 	case SceneState::Playing: return QObject::tr("playing");
+	case SceneState::Stopping: return QObject::tr("stopping");
 	case SceneState::Stopped: break;
 	}
 	return QObject::tr("stopped");
@@ -139,7 +162,8 @@ QString stateText(SceneState state)
 QString sceneMark(SceneState state)
 {
 	if (state == SceneState::Queued) { return queuedMark(); }
-	return state == SceneState::Playing ? playingMark() : stoppedMark();
+	if (state == SceneState::Playing) { return playingMark(); }
+	return state == SceneState::Stopping ? stoppingMark() : stoppedMark();
 }
 
 QString cellMark(const QString& phase, bool filled)
@@ -147,7 +171,7 @@ QString cellMark(const QString& phase, bool filled)
 	if (!filled) { return QString(); }
 	if (phase == QLatin1String("playing")) { return playingMark(); }
 	if (phase == QLatin1String("launching")) { return queuedMark(); }
-	return phase == QLatin1String("stopping") ? QStringLiteral("■ ") : stoppedMark();  // ■ stopping
+	return phase == QLatin1String("stopping") ? stoppingMark() : stoppedMark();  // ■ stopping
 }
 
 QString recordingMark(const QString& state)

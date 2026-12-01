@@ -62,9 +62,9 @@ namespace lmms::gui
  *
  *  0.5.0 THEME 14 (DESIGN-DECISIONS.md; Bitwig's launcher is the model). Each column is headed by its track's name
  *  (numbered when it has none); each filled cell and each scene button carries a play mark whose shape says its state
- *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopped or empty (empty also in
- *  italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio file
- *  dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
+ *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopping, stopped or empty (empty
+ *  also in italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio
+ *  file dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
  *  status line says what the drop will replace; the drop is one session.set_slot - one undo step - and afterwards the
  *  status line says what it replaced, beside an Undo Replace button (control.undo, refused when something else was
  *  edited since). Direct replace with Undo, no confirmation: the research's industry default (theme14.md).
