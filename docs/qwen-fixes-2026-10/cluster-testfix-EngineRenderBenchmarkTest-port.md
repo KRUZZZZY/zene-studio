@@ -102,6 +102,20 @@ The reproduction matching `89c6287971`'s recorded failure to six significant fig
 - Nothing in the product is changed, so the audio path, undo, the command layer and the
   `ControlCommandsSnapshot` canary cannot move, and no project or saved data changes behaviour.
 
+### Procedure step 4b on this closure
+
+Step 4b reverts the product files a fix touched; this closure changes none, so its patch is empty and
+there is nothing to reverse. Run anyway, for the record (`step4b.log`):
+
+| Command | EXIT |
+| --- | --- |
+| `git diff -- tests/src/core/EngineRenderBenchmarkTest.cpp include/Timeline.h src/core/Song.cpp > .../logs/fix.patch` | 0, `fix.patch` is 0 bytes (`wc -c`) |
+| `git apply -R .../logs/fix.patch` | 128, `error: No valid patches in input (allow with "--allow-empty")` |
+| `git apply .../logs/fix.patch` | 128, the same message; `git status --porcelain` empty afterwards |
+
+The RED/GREEN equivalent for the one hunk that matters is the controlled experiment above (same seek,
+injected transport default): RED `RUN_EXIT=1`, GREEN `RUN_EXIT=0`.
+
 ## Registration and gates
 
 No product, header, test or list file changed; only this report is added. `tests/fork-sources.txt` and
