@@ -141,6 +141,45 @@ only duplicate `c80db1ee18`. The work done in this session was verification: rep
 HEAD, revert the hunk to show the test fails without it (ctest EXIT 8), restore (ctest
 EXIT 0), and run the gates.
 
+## Self-check
+
+* **The regression test FAILS with the product change reverted and PASSES with it (exit
+  codes).** Reverted: `git diff -- src/core/main.cpp > logs/revert-compress.patch` (EXIT 0),
+  `cmake --build build --target zene -j4` (EXIT 0, `logs/build-1-red.log`), then
+  `cd build/tests && ctest -R MmpzV2CliRefusal --output-on-failure` → **EXIT 8**
+  (`logs/test-2-red.log`: `--compress refuses a missing file FAIL (exit 0)`,
+  `--compress writes nothing for a missing file FAIL (stdout is 4 bytes: b'\x00\x00\x00\x00')`).
+  Restored: `git apply -R logs/revert-compress.patch` (EXIT 0), rebuild (EXIT 0,
+  `logs/build-2-green.log`), same ctest → **EXIT 0** (`logs/test-3-green.log`, 1/1 passed).
+  The binary without the guard also printed that 4-byte frame with EXIT 0 when run by hand,
+  which is the finding's exact symptom.
+* **The test is deterministic: no wall-clock timing, sleeps or races.** The cases drive the
+  built binary through `subprocess.run(..., timeout=VERB_TIMEOUT)` with fixed paths and
+  synthetic fixtures the test writes itself: a STORE ZIP built by `zipfile`
+  (`write_v2`), a qCompress frame built by `qcompress()`, an absent path, a garbage file and
+  an empty file. Every assertion is on an exit code or on exact bytes of stdout/stderr; no
+  timestamp, sleep or ordering between threads is asserted. `VERB_TIMEOUT = 60` is a
+  hang backstop for a binary that never exits, not a timing assertion.
+* **The fix is at the cause and complete.** The guard sits immediately after the `QFile` is
+  constructed (`src/core/main.cpp:903`) and before `readAll()` (`:909`) and `qCompress()`
+  (`:921`), so no empty `stored` can reach the writer. The sibling verb `--dump` carries the
+  same guard at `src/core/main.cpp:848`. `QFile`/`readAll` exist only in those two branches of
+  `main.cpp`, and `qCompress()` appears once in the whole `src/` tree (`src/core/main.cpp:921`),
+  so there is no third caller to keep consistent. Both spellings of the verb (`compress`,
+  `--compress`) share the one branch at `src/core/main.cpp:890`.
+* **No collateral damage.** No product, test, CMake or registration byte was changed by this
+  job (`git status --short` empty; `feature_check.py` reports `0 changed files`), so old
+  projects, saved data and every other caller behave exactly as at `005dcb2171`. No limit or
+  check was added, so nothing can reject an input that legitimately exceeds one; the normal
+  path is still covered by the `CONTROL: --compress still frames an .mmp` case, which passes in
+  both the red and the green run. The one measured behaviour difference is the intended one:
+  an input that cannot be opened is refused instead of framed.
+* **If your verdict is ALREADY-FIXED: the code (file:line) that shows it.** `src/core/main.cpp:903`
+  (`if( !f.open( QIODevice::ReadOnly ) )` → stderr + `EXIT_FAILURE`), from commit
+  `c80db1ee18adcc032e3841ebf2b51dade0de5ffc`, an ancestor of `HEAD` (`git merge-base
+  --is-ancestor c80db1ee18 HEAD` → `YES-ANCESTOR`), pinned by
+  `tests/mmpz-v2-container-refusal.py:177-180` and registered at `tests/CMakeLists.txt:9730`.
+
 ## Other findings
 
 * `MmpzGitMergeTest` and `MmpzGitDepthTest` are red on this branch for reasons outside this
