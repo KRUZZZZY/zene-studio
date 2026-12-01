@@ -143,6 +143,11 @@ timeout 60 $TMPDIR/.../streambuf-probe > probe-run-2.log 2>&1              PROBE
 
 python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-3.log
    -> every row PASS, "RESULT: PASS"                                      EXIT=0
+
+python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p9-585 \
+   > submit-check-3.log 2>&1
+   -> every row PASS, "RESULT: PASS - submit"; the five ASK items are answered in
+      the "## Self-check" section below                                 SUBMIT_EXIT=0
 ```
 
 The probe's second run reproduces the first run exactly:
