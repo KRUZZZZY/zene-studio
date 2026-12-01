@@ -12,7 +12,7 @@ answered. Evidence seen this session:
 
 - Reproduced: `./ReferenceProjectPanelTest theButtonsOpenAndCloseTheReference` stayed in the test function for minutes
   (`test-1-repro.log`, killed after 68 s with no result line).
-- Main thread stack at the hang (`stack-hang-2-gdb.log:281-291`, `stack-hang-3-gdb.log`):
+- Main thread stack at the hang (`stack-hang-2-gdb.log:283-287`, `stack-hang-3-gdb.log`):
   `QEventLoop::exec <- QDialog::exec <- QFileDialog::getOpenFileUrl <- QFileDialog::getOpenFileName <-
   lmms::gui::ReferenceProjectPanel::openWithDialog <-
   ReferenceProjectPanelTest::theButtonsOpenAndCloseTheReference`. The dialog is up and unanswered.
