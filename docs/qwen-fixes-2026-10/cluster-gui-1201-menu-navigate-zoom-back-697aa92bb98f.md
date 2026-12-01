@@ -152,25 +152,43 @@ both images: the notice is there, at the lower left, in an agent run with a visi
 
 ## Self-check
 
-- **RED/GREEN with exit codes.** Without the product change the regression fails: `test-14-red2.log`,
-  `CTEST_EXIT=8`, `FAIL! … zoomBackWithoutHistoryFloatsItsRefusalInAVisibleAgentRun() 'shown.contains("no
-  earlier zoom")' returned FALSE. (a visible agent run floated '')`; and again in the 4b reversal
-  (`test-19-reverted-red.log`, `REVERTED_CTEST_EXIT=8`). With it: `test-16-green-family.log`
-  `CTEST_EXIT=0` (6/6), `test-21-restored-green.log` `RESTORED_CTEST_EXIT=0`, the three cases individually
-  in `test-17-green-cases.log` (`EXIT=0`, `Totals: 5 passed, 0 failed`).
-- **Deterministic, no sleeps or races in the test.** The QTest triggers `QAction::trigger()` and reads the
-  `TextFloat`s synchronously (`announce` creates the widget before returning); `QCoreApplication::processEvents()`
-  is called to let the menu close, no `QTest::qWait`, no wall clock. The zoom walk is asserted empty
-  (`requireFreshZoomWalk`) instead of timed. The only sleeps are in the external GUI driver, not in a test.
-- **At the cause and complete.** `announce` has one caller (`runCommand`, `CommandRun.cpp:136`) and there is
-  one `TextFloat::displayMessage` in product code; every menu entry goes through it (`addCommandAction`,
-  `addCommandChoices`, `installNavigateMenu`). The siblings Zoom Forward/Toggle, Nudge, Next/Previous Clip and
-  Marker share the one rule; Zoom Back and Zoom Forward are both exercised. The flag accessors are unchanged.
-- **No collateral damage.** Old projects and saved data: nothing in the save format, the registry, the
-  command list or the zoom model changed. A displayless run (offscreen, a tool embedding the registry) still
-  floats nothing and still logs the refusal — asserted by `aRefusalWithoutADisplayFloatsNothing` and by
-  `HelpAccessTest::aRefusedHelpMenuItemSaysSoInTheLog`, which still passes. Success notices keep their
-  `showResult` rule. No limit or check was added, so no caller can be newly rejected.
+`submit_check.py` for this unit: commits on the branch PASS, working tree clean PASS, report PASS, tests
+added or changed PASS, gates PASS, `RESULT: PASS - submit` (`submit-28-check.log`, `SUBMIT_EXIT=0`). Its
+five items, answered:
+
+- **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** Without
+  the product change: `test-14-red2.log`, `CTEST_EXIT=8`, `FAIL! …
+  zoomBackWithoutHistoryFloatsItsRefusalInAVisibleAgentRun() 'shown.contains("no earlier zoom")' returned
+  FALSE. (a visible agent run floated '')`, and again in the 4b reversal (`test-19-reverted-red.log`,
+  `REVERTED_CTEST_EXIT=8`). With it: `test-16-green-family.log` `CTEST_EXIT=0` (6/6),
+  `test-21-restored-green.log` `RESTORED_CTEST_EXIT=0`, and the three cases individually in
+  `test-17-green-cases.log` (`EXIT=0`, `Totals: 5 passed, 0 failed`).
+- **The test is deterministic: no wall-clock timing, sleeps or races.** The seam is the real entry point: it
+  calls `QAction::trigger()` on the `Navigate > Zoom Back` action `installNavigateMenu` built, and
+  `announce()` creates the `TextFloat` before returning, so the case reads the floats synchronously after
+  `QCoreApplication::processEvents()` — no `QTest::qWait`, no `QTRY_*`, no timers, no threads. The state is
+  injected, not waited for: `ControlRegistry::setHeadless(true)` / `setDisplayAvailable(true)` set the
+  session (`AgentOnADisplay`), and `requireFreshZoomWalk` asserts `historySize()==0` and `forwardSize()==0`
+  rather than assuming the test order. The order of the slots is fixed (declared first) and no case depends
+  on a clock. (The only sleeps are in the external Python GUI driver, which is not a test.)
+- **The fix is at the cause and complete: every caller and sibling checked and stays consistent.** `announce`
+  has one caller (`runCommand`, `CommandRun.cpp:136`) and product code has one `TextFloat::displayMessage`
+  (`:120-121`); every menu entry reaches it through `addCommandAction`/`addCommandChoices`
+  (`:147-190`) and `installNavigateMenu` (`MenuBarExtras.cpp:73-100`). The siblings are the same walk — Zoom
+  Forward is a second regression case, Zoom Toggle/Nudge/Next-Clip/Next-Marker share the one rule, and
+  `zoomBack`/`zoomForward` (`ControlCommandsArrangerView.cpp:220-245`) are unchanged. The two flags and
+  their setters are unchanged (`include/ControlRegistry.h:176-183`), so no caller of them shifts meaning.
+- **No collateral damage: old projects and saved data still load as before, and any limit or check you added
+  does not hit other callers that legitimately exceed it.** No save format, project file, undo record,
+  command, schema or limit was touched; the only new condition is a UI predicate ("can a window show a
+  notice"). A displayless run still floats nothing and still logs the refusal — asserted by
+  `aRefusalWithoutADisplayFloatsNothing` and by `HelpAccessTest::aRefusedHelpMenuItemSaysSoInTheLog`, which
+  still passes. There is no new limit, so no caller can be newly rejected.
+- **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that
+  shows it.** Not applicable — the verdict is FIXED. The code that shows the defect before the change is
+  `src/gui/CommandRun.cpp:112` (`isHeadless()` in the guard) against
+  `src/core/ControlRegistry.cpp:124-125` (`m_headless = isUnattendedRun()`, `m_displayAvailable =
+  hasDisplay()`), with the refusal at `src/gui/ControlCommandsArrangerView.cpp:225-228`.
 - **Realtime, undo, commands.** `announce` is GUI-thread menu code; it allocates only the `TextFloat` it
   already allocated, and nothing here runs per audio period. A refused zoom writes nothing, so undo is
   untouched. No control command, schema or description was added or edited, so
