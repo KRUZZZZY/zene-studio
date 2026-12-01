@@ -88,6 +88,17 @@ private slots:
 		QVERIFY(fromTable.isNull() == (guessed || gateway.isNull()));   // a table answer is used whenever there is one
 	}
 
+	//! A default route on a link that is down keeps the gateway flag but loses up (RTF_UP): it cannot carry the
+	//! requests, so its lower metric must not beat a default route that is up, and with none up there is no answer.
+	void aDownDefaultRouteIsNotADiscoveredGateway()
+	{
+		const QByteArray table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+			"eth0\t00000000\t0100000A\t0002\t0\t0\t100\t00000000\t0\t0\t0\n"
+			"wlp2s0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n";
+		QCOMPARE(gatewayFromProcRoute(table), QHostAddress(QStringLiteral("192.168.1.1")));
+		QVERIFY(gatewayFromProcRoute("eth0\t00000000\t0100000A\t0002\t0\t0\t100\t00000000\t0\t0\t0\n").isNull());
+	}
+
 	//! A UDP "connect" sends nothing; toward the loopback the address the kernel would use is the loopback, and
 	//! with no gateway the answer is an up, non-loopback IPv4 interface address or nothing.
 	void theLanAddressIsTheOneTheKernelRoutesTowardTheGateway()
