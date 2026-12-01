@@ -84,6 +84,8 @@ No product file, header, command, undo step or audio-path function is touched.
 | `g++ -O2 -o logs/mcprobe2 logs/mcprobe2.c` then `logs/mcprobe2` × 3 | 0, then 1, 1, 1 | `mcprobe2-exits.txt`, `mcprobe2-runs.log` — own payload never delivered to the second socket |
 | `./AbletonLinkInteropTest` (sibling, other findings) | 0 | `test-6-interop-direct.log`, `test-6-interop-direct.exit` — 5 `FAIL!` lines, still exit 0 |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-1.log`, `feature-check-1.exit` — all 8 gates PASS, `RESULT: PASS` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --worktree <worktree>` (the round-1 send-back check, on this commit) | 0 | `kads-submit-extra-1.log`, `kads-submit-extra-1.exit` — "weakening, registration and ratchet checks pass against base 005dcb2171" |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> testfix-AbletonLinkSessionTest` | 0 | `submit-check-1.log`, `submit-check-1.exit` — every row PASS, `RESULT: PASS - submit` |
 
 The RED/GREEN proof reverts the whole test-file change, not just this round's part, because the
 fix lives in that file: the patch is taken against the fix base `005dcb2171`, so `git apply -R`
@@ -101,7 +103,9 @@ between the runs (exit 0 each time).
   `git diff 005dcb2171 -- tests/src/core/AbletonLinkSessionTest.cpp` (printed this session), so
   the weakening check has nothing to count as lost; the only added lines are the five guards and
   the new helper, and none of them matches the check's skip pattern (the skip call is
-  `QTest::qSkip`, not `QSKIP`).
+  `QTest::qSkip`, not `QSKIP`). The check itself now passes on this commit:
+  `kads_submit_extra.py` exit 0, "weakening, registration and ratchet checks pass against base
+  005dcb2171" (`kads-submit-extra-1.log`), where round 1 failed with 1 problem.
 - **Deterministic: no wall-clock timing, sleeps or races added.** The fix adds no timing at all:
   the skip decision is the single `LoopbackProbe` measurement taken once in `initTestCase` and
   carried in `m_multicastReason` (the injected value); on a host that fails it, the guard returns
