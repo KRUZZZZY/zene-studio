@@ -66,6 +66,15 @@ enum class Axis
 class MPE_CONSUMER_PROBE_EXPORT ConsumerProbe
 {
 public:
+	//! Runs inside the fixture's event log, between one delivery taking its log
+	//! slot and storing the event in it - the window in which a second delivery
+	//! of the same instrument is in flight (the engine plays a chord's voices on
+	//! two worker threads at once). A test installs one to put that second
+	//! delivery in the window on purpose; nullptr - the default - leaves the
+	//! audio path with one atomic load per event.
+	using LogSeam = void (*)();
+	virtual void setLogSeam( LogSeam seam ) = 0;
+
 	virtual ~ConsumerProbe() = default;
 
 	//! The last value of \a axis that reached channel \a channel.
