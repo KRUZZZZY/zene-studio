@@ -37,8 +37,6 @@
 #include <cmath>
 #include <vector>
 
-#include <QDomDocument>
-#include <QDomElement>
 #include <QJsonObject>
 #include <QString>
 
@@ -657,79 +655,6 @@ private slots:
 		QCOMPARE(ref.clip->endPosition().getTicks(), static_cast<int>(MaxSongLength));
 		REV_UNDO_OR_FAIL();
 		QVERIFY(!control::resolveClip(clip, &ref, &error));
-	}
-
-	//! cluster new-p22-71: `sample.crop` answers `discarded` as `size - (sourceOut - sourceIn)`,
-	//! which underflows (f_cnt_t is an unsigned 64-bit frame count, include/LmmsTypes.h:43) for a
-	//! window that runs past the source. A project cannot carry such a window into the model:
-	//! SampleClip::loadSettings reads `srcin`/`srcout` through setSampleWindow(), which clamps
-	//! through SampleWindow::clamped and rejects an empty result (src/core/SampleClip.cpp:876-889).
-	//! The clip element below is written by the product's own saveSettings(), so this is the file a
-	//! malformed project holds, loaded through the product's own load path.
-	void cropCannotReportMoreFramesThanTheSourceHolds()
-	{
-		const QString clip = makeGeneratedClip();
-		QVERIFY(!clip.isEmpty());
-		control::ClipRef ref;
-		ControlResult error;
-		QVERIFY(control::resolveClip(clip, &ref, &error));
-		auto* sampleClip = dynamic_cast<SampleClip*>(ref.clip);
-		QVERIFY(sampleClip != nullptr);
-		const auto size = static_cast<f_cnt_t>(sampleClip->sample().sampleSize());
-		QVERIFY(size > 32);
-
-		// `srcout` four sources long: without the writer's clamp the window would be
-		// {size / 2, 4 * size} and crop would report a discarded count of ~2^64.
-		QDomDocument doc;
-		QDomElement element = doc.createElement(SampleClip::classNodeName());
-		sampleClip->saveSettings(doc, element);
-		element.setAttribute(QStringLiteral("srcin"), QString::number(size / 2));
-		element.setAttribute(QStringLiteral("srcout"), QString::number(size * 4));
-		sampleClip->loadSettings(element);
-		QCOMPARE(sampleClip->sampleWindow(), SampleWindow(size / 2, size));
-
-		const ControlResult cropped = run(QStringLiteral("sample.crop"),
-			QJsonObject{{QStringLiteral("clip"), clip}});
-		QVERIFY2(cropped.ok, qPrintable(cropped.errorMessage));
-		const auto frames = static_cast<f_cnt_t>(cropped.result.value(QStringLiteral("frames")).toDouble());
-		const double discarded = cropped.result.value(QStringLiteral("discarded")).toDouble();
-		QCOMPARE(frames, size / 2);
-		QCOMPARE(discarded, static_cast<double>(size - frames));
-		QVERIFY2(discarded >= 0.0, "crop's discarded count wrapped past the source it counted");
-		QCOMPARE(static_cast<f_cnt_t>(sampleClip->sample().sampleSize()), frames);
-	}
-
-	//! The other malformed shape a project can carry (cluster new-p22-71): `srcin` PAST the end of
-	//! the source. SampleWindow::clamped() makes that an empty window and setSampleWindow() rejects
-	//! an empty one (invariant I4), so the clip still plays its whole source and sample.crop refuses
-	//! with the typed "nothing to crop" rather than answering a count it cannot derive.
-	void aWindowStartingPastTheSourceLeavesTheWholeSourcePlayed()
-	{
-		const QString clip = makeGeneratedClip();
-		QVERIFY(!clip.isEmpty());
-		control::ClipRef ref;
-		ControlResult error;
-		QVERIFY(control::resolveClip(clip, &ref, &error));
-		auto* sampleClip = dynamic_cast<SampleClip*>(ref.clip);
-		QVERIFY(sampleClip != nullptr);
-		const auto size = static_cast<f_cnt_t>(sampleClip->sample().sampleSize());
-		QVERIFY(size > 32);
-
-		QDomDocument doc;
-		QDomElement element = doc.createElement(SampleClip::classNodeName());
-		sampleClip->saveSettings(doc, element);
-		element.setAttribute(QStringLiteral("srcin"), QString::number(size * 3));
-		element.setAttribute(QStringLiteral("srcout"), QString::number(size * 4));
-		sampleClip->loadSettings(element);
-		QCOMPARE(sampleClip->sampleWindow(), SampleWindow::full(size));
-
-		const ControlResult cropped = run(QStringLiteral("sample.crop"),
-			QJsonObject{{QStringLiteral("clip"), clip}});
-		QCOMPARE(cropped.ok, false);
-		QCOMPARE(cropped.errorKind, ControlErrorKind::Refused);
-		QVERIFY2(cropped.errorMessage.contains(QStringLiteral("nothing to crop")),
-			qPrintable(cropped.errorMessage));
-		QCOMPARE(static_cast<f_cnt_t>(sampleClip->sample().sampleSize()), size);
 	}
 };
 

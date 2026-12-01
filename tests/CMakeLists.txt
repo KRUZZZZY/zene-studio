@@ -397,6 +397,11 @@ set(LMMS_TESTS
 	# target_db, a subnormal peak whose scale overflows float, and an infinite
 	# source sample - each refused before any checkpoint, with no undo step.
 	src/core/ControlSampleBakeGuardTest.cpp
+	# The window `sample.crop` counts is the source's (cluster new-p22-71): a project
+	# whose stored `srcin`/`srcout` run past the source loads clamped, so the reply's
+	# `frames` + `discarded` always add up to the source and can never wrap; a window
+	# that starts past the source is rejected and the whole source keeps playing.
+	src/core/ControlSampleCropWindowTest.cpp
 	# 0.5.0 L05 (Q050-106): the stereo pair - sample.split_stereo's two mono files read
 	# back against the source, and sample.edit_range op 'mono' with the documented
 	# (L + R) / 2 mean, mono/stereo agent read-back and one-step undo through a project
@@ -9311,6 +9316,11 @@ set_tests_properties(ControlRecordingRoutesTest PROPERTIES
 set_tests_properties(ControlSampleOperatorTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlSampleBakeGuardTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Cluster new-p22-71: the crop window invariant is driven through the registry
+# (sample.generate, sample.crop) on a real Engine and a real Song, so it wants a
+# real Qt platform plugin even though nothing opens a window.
+set_tests_properties(ControlSampleCropWindowTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # Cluster new-p12-63-port: the default retrospective take path is driven through
 # the registry on a real Engine (the record.* group is engine-gated) and writes

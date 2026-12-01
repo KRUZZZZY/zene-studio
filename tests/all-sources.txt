@@ -2990,6 +2990,7 @@ tests/src/core/ControlResultSchemaTest.cpp
 tests/src/core/ControlRoomTest.cpp
 tests/src/core/ControlSampleArrayTest.cpp
 tests/src/core/ControlSampleBakeGuardTest.cpp
+tests/src/core/ControlSampleCropWindowTest.cpp
 tests/src/core/ControlSampleOperatorTest.cpp
 tests/src/core/ControlSampleStereoTest.cpp
 tests/src/core/ControlServerDrainTest.cpp
