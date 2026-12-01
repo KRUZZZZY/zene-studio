@@ -2,8 +2,9 @@ FIXED
 
 # cluster new-p17-196 - BUG 9: the video window does not retry a failed frame at a stationary position
 
-Branch `bugs/qwen-new-p17-196`, base `34b5e30a24` (`050/m0-train-56`). One commit on the branch: the fix, the
-regression test and this report.
+Branch `bugs/qwen-new-p17-196`, base `34b5e30a24` (`050/m0-train-56`). Two commits: `5174412158` (the fix, the
+regression test and this report) and the report update that adds the gate and completion-check rows. No product file
+changed after `5174412158`.
 
 ## Verdict and evidence
 
@@ -67,7 +68,7 @@ interface's rate while the transport stands still.
 ## Regression test
 
 `tests/src/core/VideoClipsTest.cpp:527-575`, `aFailedFrameIsAskedForAgainAtTheSamePosition` (registered already -
-the file is an existing test target). It needs no FFmpeg, no clock, no sleep and no other thread of its own: an
+the file is an existing test target). It needs no FFmpeg, no real clock, no sleep and no other thread of its own: an
 attachment is built by hand (`VideoReference::setClips`, public since Q050-180.1) on a path that is never created,
 so every answer is "no picture" in an FFmpeg and a non-FFmpeg build alike, and the window's clock is injected.
 
@@ -80,11 +81,12 @@ so every answer is "no picture" in an FFmpeg and a non-FFmpeg build alike, and t
 
 ## Commands run (EXIT codes as seen in the logs)
 
-Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-196.r1/logs`. cwd = worktree unless noted.
+Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-196.r1/logs` (written as `$L` below). cwd = worktree
+unless noted.
 
 | step | command | log | EXIT |
 | --- | --- | --- | --- |
-| reproduce (before) | `QT_QPA_PLATFORM=offscreen python3 -u logs/probe-repro.py build/zene logs/scratch-video before` | `probe-2-repro-before-fix.log` | 0 |
+| reproduce (before) | `QT_QPA_PLATFORM=offscreen timeout 600 python3 -u $L/probe-repro.py $PWD/build/zene $L/scratch-video before` | `probe-2-repro-before-fix.log` | 0 |
 | RED build | `cmake --build build --target zene VideoClipsTest -j4` | `build-1-red.log` | 0 |
 | **RED run** | `cd build/tests && ./VideoClipsTest aFailedFrameIsAskedForAgainAtTheSamePosition` | `test-1-red-single.log` | **1** |
 | GREEN build | `cmake --build build --target zene VideoClipsTest -j4` | `build-2-green.log` | 0 |
@@ -99,8 +101,10 @@ Log folder: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p17-196.r1/logs`. c
 | 4b restore | `git apply logs/fix.patch` | - | 0 |
 | 4b rebuild | `cmake --build build --target zene VideoClipsTest -j4` | `build-5-proof-restored.log` | 0 |
 | **4b green run** | `cd build/tests && ./VideoClipsTest aFailedFrameIsAskedForAgainAtTheSamePosition` | `test-5-proof-restored.log` | **0** |
-| GUI harness (after) | `QT_QPA_PLATFORM=offscreen python3 -u logs/probe-repro.py build/zene logs/scratch-video after` | `probe-3-repro-after-fix.log` | 0 |
-| gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1-feature-check.log` | **0** |
+| GUI harness (after) | `QT_QPA_PLATFORM=offscreen timeout 600 python3 -u $L/probe-repro.py $PWD/build/zene $L/scratch-video after` | `probe-3-repro-after-fix.log` | 0 |
+| gates (before the commit) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-1-feature-check.log` | **0** |
+| gates (committed tree) | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gates-2-post-commit.log` | **0** |
+| completion check | `python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-196` | `submit-1.log` | **0** |
 
 `fix.patch` is the whole behavioural diff: `src/gui/VideoWindow.cpp`. The header's additions are test seams and the
 window's documentation; they change no behaviour (see above), and they are deliberately NOT in the reverted patch so
@@ -115,7 +119,8 @@ Family (`test-3-family.log`): `VideoTrackTest`, `VideoClipsTest`, `VideoFfmpegTe
 that include `include/VideoWindow.h` (`VideoClipsTest`, `VideoTrackTest`, `VideoClipsGuiTest`) were rebuilt after the
 header change; the two no-FFmpeg checks pass with the new test in place.
 
-Gate table (`gates-1-feature-check.log`):
+Gate table (`gates-2-post-commit.log`, the committed tree - `gates-1-feature-check.log` is the same table with the
+report file not yet in the tree):
 
 ```
   PASS  fork-sources            exit 0
@@ -128,6 +133,9 @@ Gate table (`gates-1-feature-check.log`):
   PASS  file-length             no new item in your files
 RESULT: PASS
 ```
+
+Completion check (`submit-1.log`, EXIT=0): `PASS` on commits on the branch, working tree clean, report, tests added
+or changed, and gates; `RESULT: PASS - submit`.
 
 ## Self-check
 
@@ -151,7 +159,7 @@ RESULT: PASS
    was checked and left alone: it stores a null thumbnail and re-asks only on `reload()` (one request per thumbnail,
    no per-tick ask), so it has neither this defect nor this fix's state. The pump's own reopen-after-failure
    (`src/core/VideoFramePump.cpp:71-79`) is unchanged and is what makes the retry succeed.
-4. **No collateral damage.** No project file, save format, field or command changed (`git status` shows
+4. **No collateral damage.** No project file, save format, field or command changed (the branch changes
    `include/VideoWindow.h`, `src/gui/VideoWindow.cpp`, `tests/src/core/VideoClipsTest.cpp` and this report only), so
    old projects load and save exactly as before; the whole `VideoClipsTest` file passes 13/13 with 0 skipped,
    including the save/reopen and legacy-project cases. The added wait is scoped to one identity - the same clip, the
