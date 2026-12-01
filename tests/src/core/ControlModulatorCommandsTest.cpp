@@ -62,7 +62,7 @@ using namespace modtest;
 namespace
 {
 
-ModulationLayer& layer() { return Engine::getSong()->modulationLayer().layer(); }
+const ModulationLayer& layer() { return Engine::getSong()->modulationLayer().layer(); }
 const ModulationRuntime& runtime() { return Engine::getSong()->modulationLayer().runtime(); }
 
 QJsonObject targetArgs(const QString& modulator, const char* parameter, double depth)

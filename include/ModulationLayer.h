@@ -394,11 +394,11 @@ public:
 		return changed;
 	}
 
-	//! The authored layer. Control thread only (it is the value being written);
-	//! the audio thread uses snapshot().
-	ModulationLayer& layer() noexcept { return m_layer; }
+	//! The authored layer, read-only. Control thread only; the audio thread uses
+	//! snapshot(). There is deliberately no mutable overload: a write through one
+	//! would skip the republish edit() performs and leave hasLayer() and the
+	//! audio view stale. Mutate through edit().
 	const ModulationLayer& layer() const noexcept { return m_layer; }
-	ModulationRuntime& runtime() noexcept { return m_runtime; }
 	const ModulationRuntime& runtime() const noexcept { return m_runtime; }
 
 	//! Whether the layer holds any modulator, as of the last edit. The audio
