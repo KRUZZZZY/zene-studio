@@ -2337,6 +2337,10 @@ list(APPEND LMMS_TESTS src/gui/InspectorChannelRoutingTest.cpp)
 # The same cluster's GUI capture harness: the real interface, one click on the Inspector's own "Add
 # Insert...", the picker rendered by the product's window.screenshot command, then the chain it filled.
 list(APPEND LMMS_TESTS src/gui/InspectorAddInsertCaptureTest.cpp)
+# cluster gui-1201-menu-window-track-manager-t16-005dcb217181: the Track Manager's GUI capture harness - the
+# real Window menu's own "Track Manager..." entry, the shared list it opens, and its CPU (%) column rendered by
+# the product's window.screenshot command (the dialogs the sweep's screenshots show, driven from the product).
+list(APPEND LMMS_TESTS src/gui/TrackManagerCpuColumnCaptureTest.cpp)
 
 foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# TODO CMake 3.20: Use cmake_path
@@ -4388,6 +4392,7 @@ set_tests_properties(MixerPinnedStripsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFO
 set_tests_properties(DevicePanelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorChannelRoutingTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(InspectorAddInsertCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(TrackManagerCpuColumnCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(EffectRackAddTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PatcherCanvasTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(PluginCompatEditorProbe PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
