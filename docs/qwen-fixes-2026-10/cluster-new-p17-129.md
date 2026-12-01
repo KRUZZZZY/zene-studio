@@ -69,6 +69,7 @@ non-null pointer is the shape the rest of the product requires.
 | 5 | `./PluginScanCacheTest` from `build/tests` (per-slot output) | `006-PluginScanCacheTest-verbose.log` | 0 (`Totals: 21 passed, 0 failed, 0 skipped`) |
 | 6 | `python3 .../qwen/feature_check.py <worktree>` | `004-feature-check.log` | 0 (8/8 rows PASS) |
 | 7 | fff searches behind the "no consumer distinguishes" claim | `001-search-evidence.txt` | - |
+| 8 | `python3 .../qwen/submit_check.py <worktree> new-p17-129` | `007-submit-check.log` | 0 (`RESULT: PASS - submit`, no FAIL row) |
 
 Slot 5 includes the two fidelity cases that compare a cached scan with a cold one:
 `PluginScanCacheTest::testRealPluginIsScannedThenServedFromCache` and
