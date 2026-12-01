@@ -3,6 +3,8 @@ FIXED
 # Cluster new-p16-283 — Navigator End stops one bar short
 
 Finding: `src/gui/ArrangerNavigator.cpp` (Luna's patrol, "BUG 6", historical lines 341, 350).
+Round 2 answers the review that sent round 1 back: the GUI proof now captures the End key being pressed
+on the navigator itself, with the strip on screen.
 
 ## Verdict and evidence
 
@@ -23,15 +25,12 @@ against a span with a bar to spare:
   `length * ticksPerBar`), which the navigator's end is inside whenever the view is at least one bar
   wide, so nothing else moved the target.
 
-The regression run reproduced it numerically: with the product fix reverted, the arranger stopped at
-`4522` ticks while the navigator's maximum was `4714` — a difference of `192` ticks, `TimePos::ticksPerBar()`,
-one bar (`test-4-4b-unfixed.log`, `tests/src/gui/ArrangerKeysNavigatorTest.cpp:379`).
-
-### The change
-
-- `src/gui/ArrangerNavigator.cpp:341-342` — `const tick_t end = spanTicks() - view;` with a comment naming
-  `follow()`. `spanTicks() >= start + view` for every input, so this is exactly the maximum `follow()` sets.
-- `src/gui/ArrangerNavigator.cpp:351` — `case Qt::Key_End: to = end; break;`.
+The fix, unchanged since round 1: `src/gui/ArrangerNavigator.cpp:341-342` computes
+`const tick_t end = spanTicks() - view;` with a comment naming `follow()`, and `:351` uses it for
+`Qt::Key_End`. `spanTicks() >= start + view` for every input, so this is exactly the maximum `follow()`
+sets. The product file is byte-identical to `8258a64328`; the train merge `d1cbeb45f7` did not touch it
+(`git diff --stat 8258a64328 d1cbeb45f7 -- src/gui/ArrangerNavigator.cpp tests/src/gui/ArrangerKeysNavigatorTest.cpp`
+printed nothing).
 
 Siblings and callers checked:
 
@@ -53,6 +52,49 @@ and when the view already extends past the song's end (so the navigator's maximu
 start) End leaves the position alone instead of scrolling backwards. Nothing else moves: no saved data,
 no serialisation, no control command, no undo step.
 
+## Round 2: the GUI proof the review asked for
+
+Round 1's capture was rejected: `logs/gui-end-driver.py:59` reached the end position with
+`arrangement.scroll`, so the picture showed neither the key nor the strip. That driver is superseded and
+is not part of this proof.
+
+Why a socket-only driver could never show the strip: nothing in the product calls
+`installArrangerNavigator` (`src/gui/ArrangerNavigator.cpp:429`); `git log -S installArrangerNavigator`
+shows it only ever arrives with its definition and the GUI tests, and `navigatorBar()` returns null in
+the running shell. The strip exists in the GUI process that installs it, as
+`ArrangerKeysNavigatorTest::initTestCase` does (`tests/src/gui/ArrangerKeysNavigatorTest.cpp:117`).
+
+So the capture is now taken inside the regression test, around the real key press:
+
+- `tests/src/gui/ArrangerKeysNavigatorTest.cpp:378` — `proofShot("ZENE_NAVIGATOR_SHOT_BEFORE")`, the
+  strip and the arranger before the key;
+- `:379` — `QTest::keyClick(nav, Qt::Key_End)`, a real `QKeyEvent` delivered by Qt's event system to the
+  `Navigator` widget, which runs `Navigator::keyPressEvent` → `keyScrolls`;
+- `:380` — `QCOMPARE(positionNow(), end)`: the arranger must stand on the slider's maximum;
+- `:381` — `proofShot("ZENE_NAVIGATOR_SHOT_AFTER")`, the state the key leaves.
+
+`proofShot` (`:578-585`) runs the control surface's own `window.screenshot` command — the same handler
+the socket invokes through `ControlRegistry::invoke` — with the absolute path from the environment
+variable, and `QVERIFY2`s that it succeeded. When the variables are unset (every ordinary CI run) no file
+is written and the test is unchanged.
+
+The captures, from `test-4-capture-green.log` (EXIT 0):
+
+- `navigator-end-before.png` — sha256 `190fbb706a060da84122a6cae6958f0985f1694fb027b9e48573296d7163558d`,
+  122597 bytes. The arranger shows bars 1 to 18; the navigator strip under it (the 600 px strip starting
+  at the panel's left edge) has its viewport frame at its far left, with the Chorus band, the Drop marker
+  flag and the loop bracket drawn.
+- `navigator-end-after.png` — sha256 `ce7bd3418c04dd706e9956d804754598765d9dbc01399c631a19ee0662d24cb3`,
+  120535 bytes. The same run, one line later: the arranger shows bars 26 to 43 (the 42-bar song's end)
+  and the strip's viewport frame stands at the strip's far right — the navigator's maximum, which is what
+  End did not reach before the fix.
+
+Both images are written into
+`/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-283.r2/logs/ui/` by the test binary; the run is
+`build/tests` with the two variables set (exact command in the table below). The GUI harness itself,
+`tests/control-shell.py`, was also run against the rebuilt `zene`: EXIT 0,
+`PASS: shell control-surface driver (every check held)`.
+
 ## Regression test
 
 `tests/src/gui/ArrangerKeysNavigatorTest.cpp:369` — slot `endStopsAtTheNavigatorsEnd`, in the existing
@@ -71,71 +113,57 @@ the maximum:
 
 Determinism: no wall-clock reads, sleeps or threads. The play position, zoom and song length are set
 through the test's own helpers; `arrangerzoom::visibleTicks` and `nav->maximum()` are read from the live
-widget; `QTest::keyClick` delivers the key synchronously.
+widget; `QTest::keyClick` delivers the key synchronously. The capture writes only when
+`ZENE_NAVIGATOR_SHOT_BEFORE` / `ZENE_NAVIGATOR_SHOT_AFTER` name an absolute path.
 
 ## Commands and exit codes
 
 `WT` = `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-283`,
-`L` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-283.r1/logs`.
+`L` = `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-283.r2/logs`.
+
+Round 2 (all of it run in this session):
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| Baseline test build | `CCACHE_DISABLE=1 cmake --build build --target ArrangerKeysNavigatorTest -j4 > L/build-0-baseline.log 2>&1` | 0 |
-| RED build (test, unfixed) | `CCACHE_DISABLE=1 cmake --build build --target ArrangerKeysNavigatorTest -j4 > L/build-1-red.log 2>&1` | 0 |
-| RED run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-1-red.log 2>&1` | **8** |
-| GREEN build (zene + test) | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-2-green.log 2>&1` | 0 |
-| GREEN run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-2-green.log 2>&1` | 0 |
-| Family build | `CCACHE_DISABLE=1 cmake --build build --target ArrangerTimelineTest ArrangerClipboardKeysTest ArrangerOverlaysVideoLaneTest CanvasKeyboardTest PanelShortcutsTest -j4 > L/build-3-family.log 2>&1` | 0 |
-| Family run | `cd build/tests && ctest -R '^(ArrangerKeysNavigatorTest\|ArrangerTimelineTest\|ArrangerClipboardKeysTest\|ArrangerOverlaysVideoLaneTest\|CanvasKeyboardTest\|PanelShortcutsTest)$' --output-on-failure > L/test-3-family.log 2>&1` | 0 (6/6) |
-| 4b: save product patch | `git diff -- src/gui/ArrangerNavigator.cpp > L/fix.patch` | 0 |
+| Capture build | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-1-capture.log 2>&1` | 0 |
+| First capture run | `cd build/tests && ZENE_NAVIGATOR_SHOT_BEFORE=L/ui/navigator-before-end.png ZENE_NAVIGATOR_SHOT_AFTER=L/ui/navigator-after-end.png ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-1-capture.log 2>&1` | 0 |
+| 4b: save product patch | `git diff 8258a64328^ 8258a64328 -- src/gui/ArrangerNavigator.cpp > L/fix.patch` | 0 |
 | 4b: reverse it | `git apply -R L/fix.patch` | 0 |
-| 4b: unfixed rebuild | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-4-4b-unfixed.log 2>&1` | 0 |
-| 4b: unfixed run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-4-4b-unfixed.log 2>&1` | **8** |
+| 4b: unfixed rebuild | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-2-red.log 2>&1` | 0 |
+| 4b: unfixed run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-2-red.log 2>&1` | **8** |
 | 4b: restore | `git apply L/fix.patch` | 0 |
-| 4b: fixed rebuild | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-5-4b-fixed.log 2>&1` | 0 |
-| 4b: fixed run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-5-4b-fixed.log 2>&1` | 0 |
-| GUI harness | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene L/ui > L/gui-1-control-shell.log 2>&1` | 0 (`PASS: shell control-surface driver (every check held)`) |
-| GUI driver | `QT_QPA_PLATFORM=offscreen python3 L/gui-end-driver.py build/zene tests L/ui > L/gui-2-end-driver.log 2>&1` | 0 |
-| GUI screenshot hashes | `cd L/ui && sha256sum navigator-end-at-span.png navigator-end-one-bar-short.png shell-arrange.png > L/gui-3-sha256.log` | 0 |
+| 4b: fixed rebuild | `CCACHE_DISABLE=1 cmake --build build --target zene ArrangerKeysNavigatorTest -j4 > L/build-3-green.log 2>&1` | 0 |
+| 4b: fixed run | `cd build/tests && ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-3-green.log 2>&1` | 0 |
+| Proof capture (final images) | `cd build/tests && ZENE_NAVIGATOR_SHOT_BEFORE=L/ui/navigator-end-before.png ZENE_NAVIGATOR_SHOT_AFTER=L/ui/navigator-end-after.png ctest -R '^ArrangerKeysNavigatorTest$' --output-on-failure > L/test-4-capture-green.log 2>&1` | 0 |
+| Capture hashes | `cd L/ui && sha256sum navigator-end-before.png navigator-end-after.png > L/gui-1-sha256.log` | 0 |
+| Family build | `CCACHE_DISABLE=1 cmake --build build --target ArrangerTimelineTest ArrangerClipboardKeysTest ArrangerOverlaysVideoLaneTest CanvasKeyboardTest PanelShortcutsTest -j4 > L/build-4-family.log 2>&1` | 0 |
+| Family run | `cd build/tests && ctest -R '^(ArrangerKeysNavigatorTest\|ArrangerTimelineTest\|ArrangerClipboardKeysTest\|ArrangerOverlaysVideoLaneTest\|CanvasKeyboardTest\|PanelShortcutsTest)$' --output-on-failure > L/test-5-family.log 2>&1` | 0 (6/6) |
+| GUI harness | `cd tests && QT_QPA_PLATFORM=offscreen python3 control-shell.py ../build/zene L/ui > L/gui-2-control-shell.log 2>&1` | 0 (`PASS: shell control-surface driver (every check held)`) |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py WT > L/gates-1.log 2>&1` | 0, `RESULT: PASS` (8/8) |
 
-Results read from the logs:
+Results read from those logs:
 
-- RED: `FAIL!  : ArrangerKeysNavigatorTest::endStopsAtTheNavigatorsEnd() Compared values are not the same
-  Actual (positionNow()): 4522  Expected (end): 4714`, `Totals: 19 passed, 1 failed`, ctest `0% tests passed`.
-- GREEN: `1/1 Test #566: ArrangerKeysNavigatorTest ... Passed`, `100% tests passed out of 1`.
-- Family: `100% tests passed out of 6` (ArrangerTimelineTest, ArrangerKeysNavigatorTest,
-  ArrangerClipboardKeysTest, ArrangerOverlaysVideoLaneTest, CanvasKeyboardTest, PanelShortcutsTest).
-- 4b unfixed: ctest EXIT 8, `Totals: 19 passed, 1 failed`. 4b fixed: ctest EXIT 0.
+- 4b RED: `FAIL!  : ArrangerKeysNavigatorTest::endStopsAtTheNavigatorsEnd() Compared values are not the
+  same / Actual (positionNow()): 4522 / Expected (end): 4714 / Loc:
+  tests/src/gui/ArrangerKeysNavigatorTest.cpp(380)`, `Totals: 19 passed, 1 failed`, ctest
+  `0% tests passed`.
+- 4b GREEN: `1/1 Test #571: ArrangerKeysNavigatorTest ... Passed`, `100% tests passed out of 1`.
+- Family: `100% tests passed out of 6`.
 - Gates: every row PASS, complexity and file-length `no new item in your files`.
 
-Builds were run with `CCACHE_DISABLE=1` because this lane cannot write ccache's temporary directory;
-the compiler and flags are unchanged.
+Builds use `CCACHE_DISABLE=1` because this lane cannot write ccache's temporary directory; compiler and
+flags are unchanged. The 4b patch is taken from the fix commit (`8258a64328^..8258a64328`) instead of
+`git diff -- src/gui/ArrangerNavigator.cpp`, which is empty now that the fix is committed; the reversed
+tree printed the old line (`song = length * ticksPerBar`) before the RED build.
 
-### GUI proof
-
-`window.screenshot` of the real `build/zene` (1600 x 1000 PNG):
-
-- `L/ui/navigator-end-at-span.png` — sha256 `804c70bd4a514693c6cb97afe53060535243beaf0450b000b560950d2a28c07c`:
-  the 40-bar song scrolled to `5550` ticks, the navigator's end (`41 * 192 - 2322`), where the fixed End
-  stops. The ruler shows bars 30 to 41 with the last clip ending at bar 40.
-- `L/ui/navigator-end-one-bar-short.png` — sha256
-  `e557e371010f8378fe3bd09933bdaf06c2d803b0c5c0c0de35e733fd11a86cab`: the same song at `5358` ticks,
-  where End stopped before the fix.
-- `L/ui/shell-arrange.png` — sha256 `87cca134adabfe2421b604fe7a6dd0a7f5f9cec44acec4f089361dcfc2f5b831`,
-  written by the GUI harness.
-
-The control socket has no key-injection command, so the driver (`L/gui-end-driver.py`, scratch, not
-committed) reaches the two positions with `arrangement.scroll`; the End key itself is driven on the real
-`Navigator` widget by `QTest::keyClick` in `ArrangerKeysNavigatorTest`, which is where the red/green
-proof is. The strip itself is installed on the classic `SongEditorWindow`
-(`installArrangerNavigator`, `src/gui/ArrangerNavigator.cpp:429-441`) and the 0.5.0 single-window shell
-does not show that window, so the screenshot shows the arranger's state, not the strip.
+Round 1 (previous session, still on the branch) had the same RED/GREEN outcome and produced the rejected
+GUI capture; it is not used as proof here.
 
 ## Files committed
 
-- `src/gui/ArrangerNavigator.cpp`
-- `tests/src/gui/ArrangerKeysNavigatorTest.cpp`
+- `src/gui/ArrangerNavigator.cpp` (the fix, committed in `8258a64328`, unchanged since)
+- `tests/src/gui/ArrangerKeysNavigatorTest.cpp` (the regression test; this round adds the two
+  `proofShot` calls and the `proofShot` helper)
 - `docs/qwen-fixes-2026-10/cluster-new-p16-283.md`
 
 No new file, so `tests/fork-sources.txt` / `tests/upstream-modifications.txt` are unchanged (the product
@@ -144,35 +172,45 @@ command added, so `ControlCommandsSnapshot` is untouched. No audio-path file, no
 
 ## Self-check
 
-- **The regression test FAILS with the product change reverted and PASSES with it.** Idea 4b, exactly as
-  the brief prescribes: `git diff -- src/gui/ArrangerNavigator.cpp > L/fix.patch` (EXIT 0),
-  `git apply -R L/fix.patch` (EXIT 0), rebuild (EXIT 0), `ctest -R '^ArrangerKeysNavigatorTest$'` **EXIT 8**
-  with `FAIL!` at `tests/src/gui/ArrangerKeysNavigatorTest.cpp:379` (`4522` vs `4714`); then
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).** Step 4b:
+  `git diff 8258a64328^ 8258a64328 -- src/gui/ArrangerNavigator.cpp > L/fix.patch` (EXIT 0),
+  `git apply -R L/fix.patch` (EXIT 0), rebuild (EXIT 0), `ctest -R '^ArrangerKeysNavigatorTest$'`
+  **EXIT 8** with `FAIL!` at `tests/src/gui/ArrangerKeysNavigatorTest.cpp:380` (`4522` vs `4714`); then
   `git apply L/fix.patch` (EXIT 0), rebuild (EXIT 0), the same ctest **EXIT 0** (`100% tests passed out of
-  1`). The earlier RED/GREEN pair (`test-1-red.log`, `test-2-green.log`) agrees.
+  1`). Logs: `L/test-2-red.log`, `L/test-3-green.log`.
 - **The test is deterministic.** No wall-clock, sleeps, timers or races. Inputs: a fresh project, clips at
   fixed ticks, `arrangement.zoom` to 40 px per bar through the real command, the play position set by
   `Song::setPlayPos`. The oracle is the live `QAbstractSlider::maximum()` and
   `SongEditor::currentPosition()`, both read synchronously; the key is delivered synchronously by
-  `QTest::keyClick`.
+  `QTest::keyClick`. The two proof captures are written only when the environment names their paths and do
+  not affect any assertion.
 - **The fix is at the cause and complete.** The cause is the End target, so that is the only product line
   changed, and it now reads the same `spanTicks()` that `follow()` uses for the range maximum
   (`src/gui/ArrangerNavigator.cpp:222`, `:342`, `:351`). Every key in the same switch, both entry points
   (`keyPressEvent` and the slider's `sliderChange`) and the other `Key_End` handlers in the tree were
   checked (listed above) and are consistent.
 - **No collateral damage.** No saved data, loader or serialiser changes; old projects load exactly as
-  before. No limit or check is added. The only behaviour outside the bug: End with a view already past
-  the song's end now stays put instead of scrolling backwards — the same maximum the slider itself
-  reports, which is the reported behaviour, not a new one. A view narrower than one bar still ends at the
-  arranger's scroll maximum (the song's last bar).
+  before. No limit or check is added. Outside the bug, End with a view already past the song's end now
+  stays put instead of scrolling backwards — the same maximum the slider reports, which is the reported
+  behaviour. A view narrower than one bar still ends at the arranger's scroll maximum (the song's last
+  bar). The capture writes nothing unless the proof environment variables are set.
 - **Verdict is FIXED**, so the ALREADY-FIXED/FALSE-POSITIVE contract item does not apply; the pre-fix code
-  is quoted above at its historical lines (`keyScrolls`'s `song` and `case Qt::Key_End`), and the RED run
-  shows it failing.
+  is quoted above at its historical lines and the RED run shows it failing.
+- **GUI proof (the round-1 send-back).** The captured state is produced by pressing End on the navigator
+  widget, not by a command: `QTest::keyClick(nav, Qt::Key_End)` at
+  `tests/src/gui/ArrangerKeysNavigatorTest.cpp:379`, with `proofShot` (the control surface's
+  `window.screenshot` handler) on either side, `:378` and `:381`. The strip is on screen in both images
+  because this GUI process installs it (`:117`); the product never calls `installArrangerNavigator`, so
+  no socket-only driver can show it. Hashes: `190fbb706a060da84122a6cae6958f0985f1694fb027b9e48573296d7163558d`
+  (before) and `ce7bd3418c04dd706e9956d804754598765d9dbc01399c631a19ee0662d24cb3` (after).
 
 ## Other findings
 
-- The navigator strip is only installed on the classic `SongEditorWindow`
-  (`installArrangerNavigator`, `src/gui/ArrangerNavigator.cpp:429`), so the 0.5.0 single-window shell never
-  shows it. Not part of this finding; not changed here.
+- Nothing in the product installs the navigator strip: `installArrangerNavigator`
+  (`src/gui/ArrangerNavigator.cpp:429`, declared in `include/ArrangerNavigator.h:47`) is called only from
+  `tests/src/gui/ArrangerKeysNavigatorTest.cpp:117,469`. `Navigate > Show Navigator` /
+  `arrangement.navigator` therefore has no strip to show in the running application. This is why the
+  round-1 socket capture could not contain the strip and why the proof is taken in the GUI test. Out of
+  this finding's scope; not changed here.
 - `tests/fork-sources.txt` lists `src/gui/ArrangerNavigator.cpp` twice (lines 2339 and 2351). Harmless for
   the gate (it passes), but the duplicate entry is a registration smell for whoever owns that file.
