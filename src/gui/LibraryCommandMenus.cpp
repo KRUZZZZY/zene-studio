@@ -232,7 +232,12 @@ void populateProject(QMenu* menu)
 	QMenu* selected = menu->addMenu(tr("Selected Track"));
 	entry(selected, "Open Editor", "plugin.selected_editor_open", {}, false);
 	entry(selected, "Open First Effect", "plugin.selected_editor_open", {{QStringLiteral("device"), QStringLiteral("effect")}}, false);
-	entry(selected, "Load a Plug-in...", "plugin.selected_load", {}, true);
+	// gui-1201: the entry names the command in words, so its form leaves the raw id off its foot (gui-1129).
+	addCommandAction(selected, tr("Load a Plug-in..."), QStringLiteral("plugin.selected_load"), [] {
+		CommandCall call{QStringLiteral("plugin.selected_load"), {}, {}, tr("Load a Plug-in")};
+		call.showCommandId = false;
+		return call;
+	});
 	menu->addSeparator();
 	entry(menu, "Project Settings...", "project.settings", {}, true, current("project.settings", QStringLiteral("file")));  // WF-043
 	entry(menu, "Project Info...", "project.metadata", {}, true, [] {  // WF-047

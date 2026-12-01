@@ -57,6 +57,7 @@
 #include "CommandLists.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "LibraryCommandMenus.h"
 #include "ListTable.h"
 #include "MenuBarExtras.h"
 #include "MenuTestSupport.h"
@@ -240,6 +241,27 @@ bool hasSnakeWord(const QString& text)
 	static const QRegularExpression snake(
 		QStringLiteral("(?<![\\w./])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\\w/])"));
 	return snake.match(text).hasMatch();
+}
+
+//! The control-API terms a person's form still shows (cluster gui-1201, UX T03): the command id at its
+//! foot or in a label, and in its instructions the id of the command it runs, the wire word for a flag,
+//! a catalogue position, a C++ scope, an empty call or a code span. Empty for a form that reads as prose.
+QStringList wireTermsOf(const CommandForm* form)
+{
+	QStringList found;
+	if (!footnoteOf(form).isEmpty()) { found.append(QStringLiteral("the foot shows '%1'").arg(footnoteOf(form))); }
+	for (const QLabel* label : form->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("plugin.selected_load"))) { found.append(label->text()); }
+	}
+	const QString about = aboutOf(form);
+	for (const char* term : {"plugin.load", "plugin.selected_load", "reversible", "dev-", "::", "()"})
+	{
+		if (about.contains(QLatin1String(term))) { found.append(QStringLiteral("'%1' in the instructions").arg(QLatin1String(term))); }
+	}
+	if (about.contains(QLatin1Char('`'))) { found.append(QStringLiteral("a code span in the instructions")); }
+	if (hasSnakeWord(about)) { found.append(QStringLiteral("a snake_case word in the instructions")); }
+	return found;
 }
 
 } // namespace
@@ -978,6 +1000,45 @@ private slots:
 		QString error;
 		QVERIFY2(form->collect(&args, &error), qPrintable(error));
 		QCOMPARE(args.value(QStringLiteral("alt")).toString(), QStringLiteral("knife"));
+		form->close();
+	}
+
+	//! cluster gui-1201 (UX T03): Selected Track > Load a Plug-in... is a person's dialog. The entry names
+	//! the command in words, so its form leaves the raw id off its foot (gui-1129's contract, as the Second
+	//! Tool form above), and its instructions say the load in words a musician reads - no command id it
+	//! would call, no wire flag, no catalogue position. The registry keeps its own text for
+	//! control.commands_list and MCP, where those terms are the point.
+	void theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms()
+	{
+		QMenu menu;
+		LibraryCommandMenus::populateProject(&menu);
+		QAction* load = menuAction(&menu, {QStringLiteral("Selected Track"), QStringLiteral("Load a Plug-in...")});
+		QVERIFY2(load != nullptr, "the Selected Track menu offered no Load a Plug-in...");
+		QCOMPARE(load->property("controlCommand").toString(), QStringLiteral("plugin.selected_load"));
+		QVERIFY2(load->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(load);
+		QVERIFY2(form != nullptr, "Load a Plug-in... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Load a Plug-in"));
+		// The command's own documentation still names the route it runs and the flag it reports.
+		const ControlCommand* command = ControlRegistry::instance()->command(QStringLiteral("plugin.selected_load"));
+		QVERIFY(command != nullptr);
+		QVERIFY2(command->description.contains(QStringLiteral("plugin.load")), qPrintable(command->description));
+		QVERIFY2(command->description.contains(QStringLiteral("reversible:false")), qPrintable(command->description));
+		// The dialog does not: no id at the foot, and no id, wire flag or catalogue position in its text.
+		const QStringList problems = wireTermsOf(form);
+		QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral(" | "))));
+		// And it still says what the load does, and what it costs: the plug-in to choose and the undo.
+		const QString about = aboutOf(form);
+		QVERIFY2(about.contains(QStringLiteral("plug-in")), qPrintable(about));
+		QVERIFY2(about.contains(QStringLiteral("undo")), qPrintable(about));
+		QCOMPARE(form->fields(), QStringList{QStringLiteral("device")});
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SELECTED_LOAD_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
 		form->close();
 	}
 
