@@ -23,6 +23,8 @@
  */
 
 #include "Plugin.h"
+#include "CrashReporter.h"
+#include "CrashReporterModules.h"
 #include "PluginLoadPolicy.h"
 
 // qWarning() << ... below needs the complete QDebug; <QtGlobal> only forward-declares
@@ -310,6 +312,10 @@ Plugin * Plugin::instantiate(const QString& pluginName, Model * parent,
 	// destructor live in the plugin module. Keep its QLibrary alive through the
 	// derived destructor, even if a later rescan drops the PluginInfo.
 	inst->m_library = pi.library;
+	// The plug-in's code is mapped now; a crash report names the modules that were
+	// loaded when it was written, so refresh the table the handler reads. Not an
+	// audio-thread call: instantiation happens on the GUI/control side.
+	if( crashreporter::isInstalled() ) { crashreporter::recordLoadedModules(); }
 	return inst;
 }
 

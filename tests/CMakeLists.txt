@@ -2316,6 +2316,11 @@ list(APPEND LMMS_TESTS src/core/WorkerAltStackTest.cpp)
 # starting at the crash site, capped exactly at kMaxCrashFrames on a 200-deep
 # stack, and still written when the fault lands while the loader's lock is held.
 list(APPEND LMMS_TESTS src/core/CrashReporterFramesTest.cpp)
+# Q050-224.3: the same report's frames attributed to modules - rows from a table
+# recorded outside the signal, names and offsets resolved by the next process. A
+# real fault names its own binary and a shared library, an uncovered address is
+# written "unresolved", and a report without frame data reads back unchanged.
+list(APPEND LMMS_TESTS src/core/CrashReporterModulesTest.cpp)
 
 # Q050-054.1: MIDI takes recorded on armed instrument tracks by transport.record - the capture queue,
 # plain and loop passes, undo/redo, the active-take model and save/load (core); the Record menu entry
@@ -6043,6 +6048,7 @@ if(WANT_WASM)
 		# test deliberately does not link lmmsobjs.
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporter.cpp
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporterFormat.cpp
+		${CMAKE_SOURCE_DIR}/src/core/CrashReporterModules.cpp
 		${CMAKE_SOURCE_DIR}/src/core/CrashReporterWindows.cpp
 	)
 	add_test(NAME WasmWorkerPoolTest COMMAND WasmWorkerPoolTest)
@@ -8481,6 +8487,17 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 			${CMAKE_CURRENT_SOURCE_DIR}/control-crash-reporter.py
 			$<TARGET_FILE:zene>)
 	set_tests_properties(ControlCrashReporter PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
+	# Q050-224.3: a REAL crash (SIGSEGV sent to the running application) leaves a report with
+	# raw frames and module rows and no names; a second real instance on the same working
+	# directory attributes each frame to its module before the report is offered.
+	add_test(NAME ControlCrashReportResolution
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-crash-report-resolution.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlCrashReportResolution PROPERTIES
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 600
 	)

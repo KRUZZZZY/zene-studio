@@ -387,6 +387,7 @@ include/CpuDiagnosticsDialog.h
 include/CrashReportMenu.h
 include/CrashReporter.h
 include/CrashReporterFormat.h
+include/CrashReporterModules.h
 include/CrossfadeEditorDialog.h
 include/DataFile.h
 include/DawProjectInterchange.h
@@ -2064,6 +2065,7 @@ src/core/ControllerScript.cpp
 src/core/ControllerSurface.cpp
 src/core/CrashReporter.cpp
 src/core/CrashReporterFormat.cpp
+src/core/CrashReporterModules.cpp
 src/core/CrashReporterWindows.cpp
 src/core/DataFile.cpp
 src/core/DawProjectApplyShared.h
@@ -3022,6 +3024,7 @@ tests/src/core/ControllerScriptTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
 tests/src/core/CrashReporterFramesTest.cpp
+tests/src/core/CrashReporterModulesTest.cpp
 tests/src/core/CrashReporterTest.cpp
 tests/src/core/CustomAccessTest.cpp
 tests/src/core/CustomAccessTestParts1.h

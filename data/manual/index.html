@@ -992,9 +992,14 @@ instead. The file is <code>crash-reports/zene-crash-report.txt</code> in your wo
 which signal killed the process, the address the fault touched when the signal carries one, the
 instruction pointer, the thread and process ids, the time, this build's version, platform and compiler,
 the project that was open, and a short list of raw stack addresses - the faulting instruction first, then
-its callers, at most 24 of them. Those addresses are not translated into function names: they are the raw
-context a maintainer resolves against this build's debug symbols, and nothing about them is looked up
-while the process is dying. Nothing is sent anywhere, the report is never uploaded, and no report is
+its callers, at most 24 of them. While the process is dying nothing is looked up: the report only lists
+the loaded program and libraries whose code those addresses fall in (<code>module[0]=</code> and so on: the
+address range, the load offset and the file path, at most 12 of them). The next start does the naming, before
+it offers the report: each frame line then reads <code>frame[1]=0x7f3a1c2e4d10 libfoo.so.1+0x1d10</code>, the
+library's file name and the offset inside it, and an address that no listed module covers reads
+<code>unresolved</code> - it is never dropped and never guessed. The name is a file name, not a function: the
+offset is what a maintainer resolves against this build's debug symbols. A report from an older version, or one
+without raw stack addresses, is left exactly as it was. Nothing is sent anywhere, the report is never uploaded, and no report is
 written by a run that exits normally.
 
 <h2 id="agents">Scripts, agents and controllers</h2>

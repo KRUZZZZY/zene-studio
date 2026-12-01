@@ -38,6 +38,7 @@
 
 #include "CrashReporter.h"
 #include "CrashReporterFormat.h"
+#include "CrashReporterModules.h"
 
 #include "lmmsconfig.h"
 #include "lmmsversion.h"
@@ -297,6 +298,9 @@ bool install(const std::string& workingDirectory)
 	// pthread_getattr_np is outside the real-time path. The render/JACK paths
 	// only ever call the marker half above.
 	recordThreadStackBounds();
+	// The loaded-module table the handler compares its frames against. Taking the
+	// loader lock and allocating are fine here for the same reason.
+	recordLoadedModules();
 	// Repeated installs may come from a different thread; each caller needs its
 	// own alternate stack even when the process-wide handlers are already armed.
 	installAlternateStackForCurrentThread();
@@ -535,6 +539,9 @@ bool writeReportIfIdle(const CrashInfo& info)
 			kMaxProjectPathBytes);
 		pos = appendStr(buf, cap, pos, "\n");
 		pos = appendFrames(buf, cap, pos, info.frames, info.frameCount);
+		// The recorded modules the frames fall in: integer compares against a table
+		// captured outside the signal. Naming them is the next process's job.
+		pos = appendModules(buf, cap, pos, info.frames, info.frameCount);
 
 		wrote = writeReportFile(fd, subFd, buf, pos);
 	}
