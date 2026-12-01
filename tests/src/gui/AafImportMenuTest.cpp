@@ -30,6 +30,7 @@
 
 #include <QApplication>
 #include <QFileDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -48,16 +49,30 @@ using namespace lmms::gui;
 namespace
 {
 
-//! Answers the next file dialog with @a path (cancels it when empty); counts the dialogs it answered.
+//! Names @a path in @a dialog the way a person does, by typing it into the dialog's file-name field.
+//! QFileDialog::selectFile() does not name a file in every dialog a process opens: Qt 6.12 leaves the field empty and
+//! the selection resolving to the directory when its model has not listed the file's directory yet, and
+//! QFileDialog::accept() then returns without closing the dialog, so the caller waits in its event loop for ever.
+void nameTheFile(QFileDialog* dialog, const QString& path)
+{
+	QLineEdit* field = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+	if (field == nullptr) { dialog->selectFile(path); return; }  // a platform dialog has no field to type into
+	field->setText(path);
+}
+
+//! Answers the next file dialog with @a path (cancels it when empty); counts the dialogs it closed.
 void answerFileDialog(const QString& path, int* answered, int triesLeft = 100)
 {
 	QTimer::singleShot(10, [path, answered, triesLeft] {
 		auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
 		if (dialog == nullptr) { if (triesLeft > 0) { answerFileDialog(path, answered, triesLeft - 1); } return; }
-		++*answered;
-		if (path.isEmpty()) { dialog->reject(); return; }
-		dialog->selectFile(path);
+		if (path.isEmpty()) { dialog->reject(); ++*answered; return; }
+		nameTheFile(dialog, path);
 		static_cast<QDialog*>(dialog)->accept();
+		// accept() leaves a dialog whose selection names no file open: close it and leave the count alone, so the
+		// caller's QCOMPARE fails with a message instead of the test waiting inside the dialog for ever.
+		if (dialog->isVisible()) { static_cast<QDialog*>(dialog)->done(QDialog::Rejected); return; }
+		++*answered;
 	});
 }
 
@@ -130,6 +145,42 @@ private slots:
 		action->trigger();
 		QCOMPARE(answered, 2);
 		QCOMPARE(Engine::getSong()->tracks().size(), tracks);
+	}
+
+	//! The train's failure: the process opens the Import AAF dialog several times - once cancelled, then with a file
+	//! named - and every dialog must close. Answering a dialog with selectFile() alone closes the first one only: the
+	//! opening after a cancelled dialog stayed up for ever and the test waited inside it until ctest killed the run.
+	void theDialogClosesEveryTimeItIsOpened()
+	{
+		QMenu file;
+		QAction* action = addAafImportAction(&file);
+		QVERIFY(action != nullptr);
+		if (!action->isEnabled())
+		{
+			// A build without LibAAF opens no dialog to answer, and the entry says why.
+			QVERIFY(!interchange::aafImportAvailable());
+			QVERIFY(!action->statusTip().isEmpty());
+			return;
+		}
+		const QString named = m_home.filePath(QStringLiteral("not-an-aaf.aaf"));
+		QFile notAaf(named);
+		QVERIFY(notAaf.open(QIODevice::WriteOnly));
+		notAaf.write("this is not an AAF file");
+		notAaf.close();
+		const std::size_t tracks = Engine::getSong()->tracks().size();
+		int cancelled = 0;
+		answerFileDialog(QString(), &cancelled);
+		action->trigger();
+		QCOMPARE(cancelled, 1);  // the cancelled dialog closed and imported nothing
+		QCOMPARE(Engine::getSong()->tracks().size(), tracks);
+		for (int opening = 1; opening <= 2; ++opening)
+		{
+			int answered = 0;
+			answerFileDialog(named, &answered);
+			action->trigger();
+			QCOMPARE(answered, 1);  // the dialog took the named file and closed, on this opening too
+			QCOMPARE(Engine::getSong()->tracks().size(), tracks);  // not an AAF: the command refuses it
+		}
 	}
 
 private:
