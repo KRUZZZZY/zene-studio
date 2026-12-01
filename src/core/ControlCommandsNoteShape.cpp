@@ -200,31 +200,11 @@ bool checkNewEndPosition(int position, int length, int index, ControlResult* err
 	return false;
 }
 
-//! Whether @a entry carries only the four fields readNewNote reads: {key, position, length, velocity}.
-//! A field an entry does not take is a caller's mistake, not a value to drop: {velocitiy: 20} was
-//! ignored and the note added at the default velocity. note.add refuses a field it does not take
-//! through its objectSchema's additionalProperties false; an array has no items schema here, so the
-//! entry's keys are checked beside the entry's values.
-bool readEntryKeys(const QJsonObject& entry, int index, ControlResult* error)
-{
-	static const QStringList recognized{QStringLiteral("key"), QStringLiteral("position"),
-		QStringLiteral("length"), QStringLiteral("velocity")};
-	for (auto it = entry.constBegin(); it != entry.constEnd(); ++it)
-	{
-		if (recognized.contains(it.key())) { continue; }
-		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-			QStringLiteral("notes[%1] has an unknown field '%2' (key, position, length, velocity)")
-				.arg(index).arg(it.key()));
-		return false;
-	}
-	return true;
-}
-
-//! One entry of note.add_many checked: no unknown field, then key 0..127, position >= 0, length >= 1,
-//! velocity 0..200.
+//! One entry of note.add_many checked: no field an entry does not read (control::readNoteEntryKeys),
+//! then key 0..127, position >= 0, length >= 1, velocity 0..200.
 bool readNewNote(const QJsonObject& entry, int index, Note* out, ControlResult* error)
 {
-	if (!readEntryKeys(entry, index, error)) { return false; }
+	if (!readNoteEntryKeys(entry, index, error)) { return false; }
 	const int key = entry.value(QStringLiteral("key")).toInt(-1);
 	const int position = entry.value(QStringLiteral("position")).toInt(-1);
 	const int length = entry.value(QStringLiteral("length")).toInt(0);
