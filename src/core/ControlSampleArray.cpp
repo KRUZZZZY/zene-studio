@@ -90,7 +90,17 @@ ControlResult readInputArgument(const QJsonObject& args, std::uint32_t frames,
 	// present argument with no samples in it - silence - and it is read like
 	// any other.
 	if (!args.contains(QStringLiteral("input"))) { return ControlResult::success(); }
-	return readSampleArray(args.value(QStringLiteral("input")).toArray(), frames, out);
+	// A PRESENT value has to BE an array. QJsonValue::toArray() turns null, a
+	// string, a number, a bool and an object alike into an EMPTY array, so a
+	// caller whose schema leaves 'input' untyped would have its malformed value
+	// read as silence instead of being refused.
+	const QJsonValue input = args.value(QStringLiteral("input"));
+	if (!input.isArray())
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'input' must be an array of samples"));
+	}
+	return readSampleArray(input.toArray(), frames, out);
 }
 
 ControlResult readSampleRateArgument(const QJsonObject& args, float fallback, float* out)
