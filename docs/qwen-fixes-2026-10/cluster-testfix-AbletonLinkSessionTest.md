@@ -68,7 +68,8 @@ No product file, header, command, undo step or audio-path function is touched.
 | `ctest -R AbletonLink --output-on-failure` (family, 6 tests) | 0 | `test-11-family.log`, `test-11-family.exit` — `100% tests passed out of 6` |
 | `g++ -O2 -o logs/mcprobe2 logs/mcprobe2.c` | 0 | `mcprobe2-exits.txt` (`MC2_CC_EXIT=0`) |
 | `logs/mcprobe2` (3 runs) | 1, 1, 1 | `mcprobe2-runs.log`, `mcprobe2-exits.txt` — own payload never delivered to the second socket |
-| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | `feature-check-2.log`, `feature-check-2.exit` — all 8 gates PASS, `RESULT: PASS` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (before the commit) | 0 | `feature-check-2.log`, `feature-check-2.exit` — all 8 gates PASS, `RESULT: PASS` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` (on the committed tree) | 0 | `feature-check-3.log`, `feature-check-3.exit` — all 8 gates PASS, `RESULT: PASS`, 2 changed files |
 
 The RED/GREEN proof for this cluster reverts the whole test-file change, not just the last
 commit's part, because the fix lives in that file: the patch is taken against the fix base
