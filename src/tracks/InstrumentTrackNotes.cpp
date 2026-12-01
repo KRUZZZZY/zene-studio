@@ -335,6 +335,10 @@ void InstrumentTrack::sendNoteOn(const MidiEvent& event, int key, int fallbackCh
 		if (m_runningMidiNotes[key].fetch_add(1, std::memory_order_relaxed) > 0)
 		{
 			m_instrument->handleMidiEvent(MidiEvent(MidiNoteOff, previousChannel, key, 0), time, offset);
+			// cluster new-p15-82: the note the old channel carried is over there, so a per-voice modulator's
+			// voice on that channel ends with it. A retrigger on the same channel needs nothing - the note-on
+			// below restarts that one voice.
+			if (previousChannel != channel) { noteVoiceChanged(false, previousChannel, key, offset); }
 		}
 		m_instrument->handleMidiEvent(MidiEvent(MidiNoteOn, channel, key, event.velocity()), time, offset);
 		noteVoiceChanged(true, channel, key, offset);  // MX-120: a per-voice modulator's voice
