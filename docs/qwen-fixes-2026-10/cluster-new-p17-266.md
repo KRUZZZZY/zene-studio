@@ -12,7 +12,8 @@ a slice count", it declares one slice more than the intervals between those boun
 computed, not stored. The premise ("if SlicerT interprets this field as a slice count") is false, so
 there is no empty end slice: the last point is the end of the last slice, not a slice of its own.
 
-All line numbers are at HEAD `e7d694fc07` (base of this branch, `050/m0-train-59`).
+All product line numbers are at the base `e7d694fc07` (`050/m0-train-59`) and unchanged at the branch
+head: this branch adds only this report.
 
 ## Evidence
 
@@ -32,9 +33,14 @@ All line numbers are at HEAD `e7d694fc07` (base of this branch, `050/m0-train-59
    `i + 1` to the interval `slicePoints[i] .. slicePoints[i + 1]` (`:229-234`). Three points are two
    slices — which is what the code already does, and what the finding describes as the correct count.
 5. The command's own count is the interval count, reported separately —
-   `src/core/ControlCommandsAudioSlice.cpp:224`: `"slices" = frames.size() + 1`, the number of
-   intervals between the written boundaries; pinned by
-   `tests/src/core/AudioEditingTest.cpp:341-342` (3 transients + lead-in ⇒ `slices` 5).
+   `src/core/ControlCommandsAudioSlice.cpp:273`: `"slices" = frames.size() + 1`. The writer builds
+   `points` as `1 + frames.size() + 1`, so this is exactly `points.size() - 1` = `sliceCount()`: the
+   command already reports the slice count under its own name and keeps `totalSlices` for the
+   boundaries. Pinned by `tests/src/core/AudioEditingTest.cpp:341` —
+   `QCOMPARE(sliced.result.value("slices").toInt(), transients + 2)` with three transients, so
+   `slices` is 5 against a state of 6 boundaries (3 bursts + lead-in = 4 frames, `points` = 6). The
+   case runs once per path into the command (`:313-315`: implicit and explicit `at: "transients"`),
+   and the same test asserts `bounds[1]` is the clip's in-point (`:331-333`).
 6. Existing tests pin the contract, so the proposed change would turn them red:
    - `tests/src/plugins/SlicerTWaveformTest.cpp:47-51` sets `totalSlices` 3 with `slice_0..slice_2`
      and `:186` asserts `sliceCount() == 2` — three points, two slices. PASS this session.
@@ -64,6 +70,14 @@ All line numbers are at HEAD `e7d694fc07` (base of this branch, `050/m0-train-59
 | 8 | from `build/tests`: `ctest -R '^SlicerTSliceControlsTest$' -V > logs/test-8-SlicerTSliceControlsTest-verbose.log 2>&1; echo EXIT=$?` | 0 | `test-8-SlicerTSliceControlsTest-verbose.log` — 7 passed, 0 skipped |
 | 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` | 0 | `gates-1.log` — `RESULT: PASS` |
 | 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-266 > logs/submit-1.log 2>&1; echo EXIT=$?` | 0 | `submit-1.log` — `RESULT: PASS - submit`, no FAIL row |
+| 11 | `cmake --build build --target zene slicert AudioEditingTest SlicerTWaveformTest SlicerTSliceControlsTest -j4 > logs/build-4-verify.log 2>&1; echo EXIT=$?` | 0 | `build-4-verify.log` — re-verified on a fresh build in the closing session; `Built target zene`, `Built target slicert` |
+| 12 | from `build/tests`: `ctest -R '^(AudioEditingTest\|SlicerTPlayheadTest\|SlicerTSliceControlsTest\|SlicerTSampleSwapGuiTest\|SlicerTSliceDetectionTest\|SlicerTWaveformTest\|SlicerTZoomTest)$' --output-on-failure > logs/test-9-slicer-family-verify.log 2>&1; echo EXIT=$?` | 0 | `test-9-slicer-family-verify.log` — `100% tests passed out of 7` |
+| 13 | from `build/tests`: `ctest -R '^AudioEditingTest$' -V > logs/test-10-AudioEditingTest-verify.log 2>&1; echo EXIT=$?` | 0 | `test-10-AudioEditingTest-verify.log` |
+| 14 | from `build/tests`: `ctest -R '^(SlicerTWaveformTest\|SlicerTSliceControlsTest)$' -V > logs/test-11-slicert-contract-verify.log 2>&1; echo EXIT=$?` | 0 | `test-11-slicert-contract-verify.log` — `100% tests passed out of 2` |
+| 15 | from `build/tests`: `./AudioEditingTest slicingStopsAtTheTrimmedSourceEnd > logs/test-12-trimmed-end-verify.log 2>&1; echo EXIT=$?` | 0 | `test-12-trimmed-end-verify.log` — `PASS`, `Totals: 3 passed, 0 failed, 0 skipped`; the plugin scan line reports `1 plugin(s)`, so the slicing case ran rather than skipping |
+| 16 | from `build/tests`: `./SlicerTWaveformTest deletingASlicePointKeepsTheControlsWithTheirSlices > logs/test-13-slicert-threepoints-verify.log 2>&1; echo EXIT=$?` | 0 | `test-13-slicert-threepoints-verify.log` — `PASS`, `Totals: 3 passed, 0 failed, 0 skipped` |
+| 17 | from `build/tests`: `./SlicerTSliceControlsTest panelEditsShapeTheRenderedSliceSequence > logs/test-14-slice-selector-max-verify.log 2>&1; echo EXIT=$?` | 0 | `test-14-slice-selector-max-verify.log` — `PASS`, `Totals: 3 passed, 0 failed, 0 skipped` |
+| 18 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-2.log 2>&1; echo EXIT=$?` | 0 | `gates-2.log` — `RESULT: PASS` (8/8 gates, complexity and file-length "no new item in your files") |
 
 No product file changed, so: no new test was added (nothing to regress), no registration entry in
 `tests/fork-sources.txt` / `tests/upstream-modifications.txt`, no control command, no undo change, no
@@ -73,11 +87,19 @@ audio-thread code, no `src/gui` change (no GUI harness or screenshot applies).
 
 ASK: *The regression test FAILS with your product change reverted and PASSES with it (exit codes).*
 There is no product change, so a red/green pair cannot exist and would be fabricated. The verdict is
-not-real; the evidence is the code above plus the existing tests that pin the contract, run this
-session with their exit codes: `test-7-slicer-family-green.log` (EXIT 0, 7/7) and
-`test-5-AudioEditingTest-verbose.log` (EXIT 0, 15 passed, 0 skipped). The `AudioEditingTest` cases
-that would fail under the proposed change are `slicingStopsAtTheTrimmedSourceEnd`
-(`tests/src/core/AudioEditingTest.cpp:409-418`) and `slicingTransientsKeepsTheLeadIn` (`:342`).
+not-real; the evidence is the code above plus the existing tests that pin the contract, run with
+their exit codes: `test-7-slicer-family-green.log` (EXIT 0, 7/7) and
+`test-9-slicer-family-verify.log` (EXIT 0, `100% tests passed out of 7`, re-run after a fresh build in
+`build-4-verify.log`, EXIT 0). The three cases that pin the convention were also run one by one, so
+that each shows its own `Totals` line with `0 skipped`: `test-12-trimmed-end-verify.log` (EXIT 0,
+`AudioEditingTest::slicingStopsAtTheTrimmedSourceEnd`),
+`test-13-slicert-threepoints-verify.log` (EXIT 0,
+`SlicerTWaveformTest::deletingASlicePointKeepsTheControlsWithTheirSlices`) and
+`test-14-slice-selector-max-verify.log` (EXIT 0,
+`SlicerTSliceControlsTest::panelEditsShapeTheRenderedSliceSequence`). Under the proposed change
+(`totalSlices = points.size() - 1`) the first one fails: it reads `slice_(totalSlices - 1)` and
+expects the trimmed source end, which would then be the last cut instead
+(`tests/src/core/AudioEditingTest.cpp:409-418`).
 
 ASK: *The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
 values it uses).* No new test. The two tests cited use injected fixtures only:
@@ -91,7 +113,15 @@ and stays consistent.* Nothing changed. Consistency was checked anyway: the only
 (`:433-436`), playback (`:229-234`), the save/load invariant (`:601-607`), the sibling command family
 `src/core/ControlCommandsSlicerSlices.cpp:83-140`, and every test that reads the field
 (`AudioEditingTest.cpp:96-105,409-418,482-524`, `SlicerTWaveformTest.cpp:47-61,124,140,230`,
-`SlicerTSliceControlsTest.cpp:103-107,241`, `SamplerTakeTest.cpp:227-232,253`).
+`SlicerTSliceControlsTest.cpp:103-107,241`, `SamplerTakeTest.cpp:227-232,253`). A grep of
+`totalSlices` over the whole worktree returns only `plugins/SlicerT/SlicerT.cpp` (save `:697`, load
+`:744-752`), `src/core/ControlCommandsAudioSlice.cpp:190` and tests — no third reader, so no consumer
+treats the field as a slice count. The MIDI clip's note loop
+(`ControlCommandsAudioSlice.cpp:243-250`) deliberately starts at SlicerT slice 1 ("slice 0 is the head
+before the first cut", `:248`), and the writer's `points[1]` is the clip's in-point
+(`withLeadIn`, `:199-205`, prepends it when it precedes the first transient; the beats path starts at
+`sourceFrameAt(startPosition())`, `:215`), so slice 0 is the pre-in-point head and no audible slice is
+left without a note.
 
 ASK: *No collateral damage: old projects and saved data still load as before, and any limit or check
 you added does not hit other callers that legitimately exceed it.* No limit or check was added and no
