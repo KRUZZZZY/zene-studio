@@ -111,8 +111,16 @@ RESULT: PASS
 
 ## Self-check
 
-Answers to `submit_check.py`'s ASK items are added below with their evidence after the check is run on this
-tree; each states the command whose output proves it.
+`python3 ~/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-... > logs/submit-check-1.log 2>&1`.
+Each ASK item and its evidence:
+
+| ASK | Answer and evidence |
+| --- | --- |
+| The regression test FAILS with the product change reverted and PASSES with it (exit codes). | Reverted (`git apply -R logs/fix.patch`, EXIT=0), rebuilt (`logs/build-15-red-refusal.log`, EXIT=0), `ctest -R '^SampleClipWarpRefusalTest$'` → **EXIT=8**, `FAIL! : ... 'said.contains("maximum") && status.contains("maximum")' returned FALSE. (a refused warp.add was silent: on screen '', on the status bar '')`, `Totals: 2 passed, 1 failed` (`logs/test-19-red-refusal.log`). Reapplied (`git apply logs/fix.patch`, EXIT=0), rebuilt (`logs/build-16-green-refusal.log`, EXIT=0), same ctest → **EXIT=0**, `PASS : aRefusedDoubleClickExplainsItselfAndChangesNothing`, `Totals: 3 passed, 0 failed` (`logs/test-20-green-refusal.log`). |
+| The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected values it uses). | No `sleep`, no `QTest::qWait`, no `QThread` in the test. The refusal is produced by an **injected value**: the map is filled to `WarpMarkers::MaxMarkers` (128) through the registered `warp.set`, so `warp.add` refuses for a reason that does not depend on time. The gesture is `QTest::mouseDClick` on the real widget and every assertion reads state back synchronously (`warp.list`, `control.undo_depth`, the `QWidget` texts); `QCoreApplication::processEvents()` only drains posted events. The one timer, `QTimer::singleShot(1500, …)` in the context-menu helper, only **closes** a popup that is still open — no assertion waits on it (the same harness the sibling `SampleClipWarpEditTest` already uses). |
+| The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays consistent. | The cause is the dropped `ControlResult`. All three warp gestures in `src/gui/clips/SampleClipView.cpp` are fixed together — `:903` (`warp.move`), `:918` (`warp.add`), `:928` (`warp.remove`) — through one helper at `:770-777`, so a refusal of any of the three says so. The only other `invoke` calls in the file are `clip.set_gain` (`:340`), `clip.gain_envelope_set` (`:359`) and `clip.set_fade` (`:513`), a different gesture family that this unit does not report on; they are untouched (listed under Other findings). The one caller of the helper's siblings, `mouseDoubleClickEvent` (`:540-547`) and `startWarpDrag` (`:842-844`), keep their guards ahead of the command, so a locked clip or editing off still writes nothing and now says nothing. |
+| No collateral damage: old projects and saved data still load as before, and any limit or check you added does not hit other callers that legitimately exceed it. | No persistence, wire or limit code changed: the `<warp>` element, `WarpMarkers`, `MaxMarkers = 128` and every command schema are untouched (`git diff` touches only `src/gui/clips/SampleClipView.cpp`). `ClipWarpPersistenceTest` and `WarpMarkersTest` stay green in the family run (`logs/test-22-family-final2.log`, 22/22), so old projects load as before. The helper returns on `result.ok`, so every accepted gesture is exactly what it was — `SampleClipWarpEditTest` (add, drag, snap, render, undo) is green in the same run. No check was added anywhere. |
+| If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract. | The verdict is FIXED, not ALREADY-FIXED: `reportWarpRefusal` did not exist before this commit. The finding's *observed* zero-marker symptom is answered by code and by a test that was already green at base — `src/gui/clips/SampleClipView.cpp:540-547` (double-click → `addWarpMarkerAt`) with `tests/src/gui/Warp/SampleClipWarpEditTest.cpp::aDoubleClickAddsAMarkerAndOneOnAMarkerRemovesIt` (`logs/test-baseline-1.log`, EXIT=0, at base `005dcb217`) — so a plain double-click does add its marker on this branch; what was missing is the refusal's explanation. |
 
 ## Other findings
 
@@ -123,4 +131,8 @@ tree; each states the command whose output proves it.
   (`logs/test-11-pair-with-fix-1.log`, `-2.log`, `logs/test-15-red-final.log`). It is a teardown flake, not this
   fix: the crash happens after the test's own cases, and it appears with and without the product change. Not
   touched here.
+- The same silent-refusal pattern exists for the gain and fade gestures in the same file — `clip.set_gain`
+  (`src/gui/clips/SampleClipView.cpp:340`), `clip.gain_envelope_set` (`:359`) and `clip.set_fade` (`:513`) also
+  drop their `ControlResult`. That is a different gesture family and outside this unit's reported behaviour, so it
+  is left exactly as it is; it is a candidate for its own unit.
 - Nothing else was changed: no unrelated refactor, no new control command, no gate or baseline edit.
