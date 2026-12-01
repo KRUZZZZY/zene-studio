@@ -197,6 +197,13 @@ private slots:
 	//! sources to show the one-word table round-trips every field, then proves the guard is present.
 	void theTapTableAtomicsAreAlwaysLockFree();
 
+	//! The other half of the tap table's contract (RecorderTaps.cpp:123): a Source::Channel tap naming a
+	//! channel the mixer no longer has is stored as the input, so a route is never left skipped by the
+	//! input path on a source that can never push into it again. The train repair 34b5e30a24 gave the
+	//! tap-table case a live channel - the fixture it replaced pinned a channel id that no mixer channel
+	//! ever had and asserted that tap survived - which left this fallback with no test of its own.
+	void theTapTablePutsAGoneChannelBackOnTheInput();
+
 	void theRemainingRecordTime();
 
 	//! Luna 4900: the remaining time is the free space WHERE TAKES ARE WRITTEN, but

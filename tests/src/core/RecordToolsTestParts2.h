@@ -156,3 +156,32 @@ void RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() {
 		QVERIFY2(text.str().find(guard) != std::string::npos, guard);
 	}
 }
+
+void RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput() {
+	using recordertaps::Source;
+	Mixer* const mixer = Engine::mixer();
+	QVERIFY(mixer != nullptr);
+	const auto restore = qScopeGuard([] { recordertaps::set(0, {}); });
+	// RecorderTaps.cpp:123: a Source::Channel tap naming a channel the mixer no longer has is stored as
+	// the input. The channel here is a real one, created and then deleted through the mixer, so the id is
+	// one the mixer handed out and took back - not an id no channel ever had.
+	const int doomed = mixer->createChannel();
+	const int gone = mixer->mixerChannel(doomed)->id();
+	mixer->deleteChannel(doomed);
+	recordertaps::set(0, {Source::Channel, gone, 2, 0});
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QCOMPARE(recordertaps::get(0).channelId, -1);
+	QCOMPARE(recordertaps::get(0).point, 0);
+	QVERIFY(!recordertaps::tapped(0));
+	// Selective, not a blanket refusal: a channel that is still there is still a channel tap, and when
+	// that channel goes the mixer puts the route back on the input itself (Mixer.cpp:1457 ->
+	// recordertaps::channelDeleted), the other path into the same contract.
+	const int live = mixer->createChannel();
+	const int liveId = mixer->mixerChannel(live)->id();
+	recordertaps::set(0, {Source::Channel, liveId, 2, 0});
+	QCOMPARE(recordertaps::get(0).source, Source::Channel);
+	QCOMPARE(recordertaps::get(0).channelId, liveId);
+	mixer->deleteChannel(live);
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QVERIFY(!recordertaps::tapped(0));
+}

@@ -1,178 +1,199 @@
-ALREADY-FIXED
+FIXED
 
 # cluster testfix-RecordToolsTest-port — `RecordToolsTest` fails on the train branch
 
-The finding is one line: "Port: train: test RecordToolsTest fails on the train branch". This branch
-already carries the repair, from the train's own repair commit 34b5e30a24, and the failure it fixes
-still reproduces here today when that repair is reversed. No product code is changed by this report:
-the defect was in two test fixtures, and the product behaviour they asserted against is the intended
-contract.
+Port source: train repair `34b5e30a24` ("Make RecordToolsTest use a real mixer channel and an existing
+recovery directory…", cherry-pick of `64a23775b8`, note `docs/qwen-fixes-2026-10/train-56-record-tools.md`).
 
-## The two cases that failed, and what they failed on
+## What the finding is, and what this port lands
 
-Reverse-applying only the two test hunks of 34b5e30a24 and rebuilding gives the historical failure
-verbatim (`logs/test-4-reverted.log`, ctest `EXIT=8`):
+The train repair repaired two failing fixtures of `RecordToolsTest`. Its tap-table half replaced the old
+fixture — which pinned mixer channel id `7` and asserted the tap *survived* as `Source::Channel` — with a
+live channel created on the spot. That was the right fixture repair, but it deleted the only test of the
+contract the old assertion had been (wrongly) aimed at, quoted by the header itself
+(`include/RecorderTaps.h:60`): "A Source::Channel tap whose channel no longer exists puts the route on the
+input instead." The product implements it in `src/core/RecorderTaps.cpp:107-126`:
+
+```cpp
+bool channelExists(int channelId)              // RecorderTaps.cpp:107
+{
+	Mixer* mixer = Engine::mixer();
+	if (mixer == nullptr) { return true; }
+	for (int i = 0; i < static_cast<int>(mixer->numChannels()); ++i)
+	{
+		if (mixer->mixerChannel(i)->id() == channelId) { return true; }
+	}
+	return false;
+}
+
+void set(int route, const Tap& tap)            // RecorderTaps.cpp:120
+{
+	if (route < 0 || route >= MultiTrackRecorder::MaxRoutes) { return; }
+	const Tap stored = tap.source == Source::Channel && !channelExists(tap.channelId) ? Tap{} : tap;   // :123
+	pendingTable()[static_cast<std::size_t>(route)].store(pack(stored), std::memory_order_release);
+}
+```
+
+After the repair, nothing in the suite exercised `:123` or its sibling `channelDeleted()` (`:139`, called
+from `Mixer.cpp:1457` when a channel is deleted while routes tap it). This port lands that half: one new
+case, `RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput`, declared beside the tap-table case
+(`tests/src/core/RecordToolsTest.cpp:200-205`) and defined in `tests/src/core/RecordToolsTestParts2.h:160-187`
+(Parts1.h stays at 484 lines, under the 500-line gate).
+
+## The new case
+
+```cpp
+void RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput() {
+	using recordertaps::Source;
+	Mixer* const mixer = Engine::mixer();
+	QVERIFY(mixer != nullptr);
+	const auto restore = qScopeGuard([] { recordertaps::set(0, {}); });
+	const int doomed = mixer->createChannel();
+	const int gone = mixer->mixerChannel(doomed)->id();
+	mixer->deleteChannel(doomed);
+	recordertaps::set(0, {Source::Channel, gone, 2, 0});     // a channel the mixer handed out and took back
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QCOMPARE(recordertaps::get(0).channelId, -1);
+	QCOMPARE(recordertaps::get(0).point, 0);
+	QVERIFY(!recordertaps::tapped(0));
+	const int live = mixer->createChannel();                 // selective, not a blanket refusal
+	const int liveId = mixer->mixerChannel(live)->id();
+	recordertaps::set(0, {Source::Channel, liveId, 2, 0});
+	QCOMPARE(recordertaps::get(0).source, Source::Channel);
+	QCOMPARE(recordertaps::get(0).channelId, liveId);
+	mixer->deleteChannel(live);                              // the other path into the contract: Mixer.cpp:1457
+	QCOMPARE(recordertaps::get(0).source, Source::Input);
+	QVERIFY(!recordertaps::tapped(0));
+}
+```
+
+No skip, no sleep, no clock: the case creates and deletes its own mixer channel and reads the table it
+just wrote, so it drives `channelExists()` and `channelDeleted()` from one test.
+
+## Red proof against the product guard
+
+This branch already carries the guard, so the red run is the product *without* it: `fix.patch` holds the
+`git diff` of `src/core/RecorderTaps.cpp` with `channelExists()` neutralised (`return true`, the
+pre-repair "trust the id" behaviour). With `fix.patch` applied the new case fails; `git apply -R`
+restores the guard and it passes. The checkpoint's two commands are run in that order and both exits are
+recorded below.
 
 ```
-FAIL!  : RecordToolsTest::theTapTableAtomicsAreAlwaysLockFree() Compared values are not the same
-   Actual   (channel.source) : 0
-   Expected (Source::Channel): 2
-   Loc: [../../tests/src/core/RecordToolsTestParts2.h(129)]
-FAIL!  : RecordToolsTest::theRemainingRecordTime() 'left.ok' returned FALSE. (cannot measure the volume holding '/home/kruzzzzy/Documents/Zene Studio')
-   Loc: [../../tests/src/core/RecordToolsTestParts1.h(340)]
-Totals: 27 passed, 2 failed, 0 skipped, 0 blacklisted, 217ms
+$ git diff -- src/core/RecorderTaps.cpp > .../r3/logs/fix.patch        # EXIT=0, 22 lines
+$ cmake --build build --target RecordToolsTest -j4                     # EXIT=0   build-2-red.log
+$ ./RecordToolsTest theTapTablePutsAGoneChannelBackOnTheInput          # EXIT=1   test-2-red.log
+FAIL!  : RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput() Compared values are not the same
+   Actual   (recordertaps::get(0).source): 2
+   Expected (Source::Input)              : 0
+   Loc: [../../tests/src/core/RecordToolsTestParts2.h(172)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 132ms
+$ git apply -R .../r3/logs/fix.patch                                   # EXIT=0
+$ cmake --build build --target zene RecordToolsTest RecordToolsNoEngineTest -j4   # EXIT=0  build-3-green.log
+$ ./RecordToolsTest theTapTablePutsAGoneChannelBackOnTheInput          # EXIT=0   test-3-green.log
+PASS   : RecordToolsTest::theTapTablePutsAGoneChannelBackOnTheInput()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 150ms
 ```
 
-The trigger is still live on this host in this session — the directory the old fixture asked about does
-not exist:
-
-```
-$ ls -ld "/home/kruzzzzy/Documents/Zene Studio"
-ls: cannot access '/home/kruzzzzy/Documents/Zene Studio': No such file or directory
-```
-
-## Why the product is right and the fixtures were the defect
-
-- `src/core/ControlCommandsRecordTools.cpp:178` — `remaining()` measures the volume holding the
-  recovery file's directory, and `:188-192` refuses a place whose volume cannot be measured
-  (`cannot measure the volume holding '%1'`) instead of answering a made-up number. That refusal is
-  the intended contract; the test, not the command, had to supply an existing directory.
-- `src/core/RecorderTaps.cpp:107-116` — `channelExists()` walks the mixer's channels;
-  `:123` stores `Tap{}` (the input) for a `Source::Channel` tap naming an id that no mixer channel has.
-  A tap on channel `7` with no channel `7` must therefore read back as the input, which is exactly what
-  the old fixture asserted against.
-
-## Where the repair lives on this branch
-
-Commit `34b5e30a24` (2026-11-28 21:49:01 +0000, "fix(train-repair): Make RecordToolsTest use a real
-mixer channel and an existing recovery directory, preserving tap and recording-time assertions.",
-cherry-pick of `64a23775b8`, note `docs/qwen-fixes-2026-10/train-56-record-tools.md`) is an ancestor of
-HEAD (`git merge-base --is-ancestor 34b5e30a24 HEAD` → `EXIT=0`).
-
-- `tests/src/core/RecordToolsTestParts1.h:339-344` — `theRemainingRecordTime` now makes a
-  `QTemporaryDir recovery`, points `ConfigManager::inst()` at it and restores the previous working
-  directory with a `qScopeGuard`; `:349` asserts the answer names that directory. The command is asked
-  about a place that exists on any host.
-- `tests/src/core/RecordToolsTestParts2.h:117-122` — `theTapTableAtomicsAreAlwaysLockFree` creates a
-  real mixer channel (`createChannel()`, then its `id()`) and deletes it in the guard; `:133`/`:135` set
-  and compare that id instead of the nonexistent `7`.
-- `tests/fork-sources.txt` registered both fixtures with the reason in that same commit.
+The green run also prints the sibling path working: `QWARN : Mixer: deleting channel 1 put 1 record
+route(s) tapping it back on the input` (the `Mixer.cpp:1457` warning).
 
 ## Test matrix
 
 | Path | Case | Coverage |
 | --- | --- | --- |
-| normal | `record.remaining` with an existing recovery directory answers `ok`, `seconds >= 0`, `armed_routes 0`, and `directory` naming it | `RecordToolsTest::theRemainingRecordTime` (Parts1.h:338-350) |
-| failure | a place whose volume cannot be measured is refused, not invented | exercised by the reversed run above (`test-4-reverted.log`); contract at `ControlCommandsRecordTools.cpp:188-192` |
-| exhaustion | free bytes divided by the writing rate, one budget per filesystem identity, shared by routes on one volume | `armedRoutesOnOneVolumeShareItsFreeSpace`, `armedRoutesOnIndependentMountsDoNotShare`, `theBudgetKeyIsTheFilesystemIdentity` (Parts2.h) |
-| reconfiguration | arming/disarming routes moves the measured directory; the fixture's `ConfigManager` change is restored | `theRemainingTimeMeasuresWhereTheArmedRoutesWrite`; the `qScopeGuard` at Parts1.h:343 |
-| audio thread | the tap table is one always-lock-free word; no allocation, lock or log added | `theTapTableAtomicsAreAlwaysLockFree`, `static_assert` at `RecorderTaps.cpp:50-53` |
-| supported platforms | fixture uses `QTemporaryDir` + `ConfigManager` only; the two-mount-point case keeps its inherited `QSKIP` guards for hosts without a user mount namespace | `logs/test-5-green.log` (Qt 6.12.0, GCC 16.2.1) |
+| normal | a tap on a live channel stays `Source::Channel` with its id | new case, second half |
+| failure (fallback) | a tap naming a channel the mixer has taken back is stored as the input, whole word reset (`channelId -1`, `point 0`, `tapped()` false) | new case, first half; `RecorderTaps.cpp:123` |
+| sibling path | the channel goes *after* the tap was set: the mixer puts the route back on the input | new case, second half; `Mixer.cpp:1457` → `RecorderTaps.cpp:139` |
+| reconfiguration | undo replays a route change through the same `set()` (`ControlCommandsRecordTools.cpp:254`), so a replayed tap on a gone channel is the input too | `aRouteTakesTheMasterOrAChannel` (unchanged) |
+| exhaustion | the table is `MultiTrackRecorder::MaxRoutes` words; `set()` ignores out-of-range routes (`RecorderTaps.cpp:122`) | unchanged, exercised by the existing cases |
+| audio thread | nothing new on the audio path: the guard runs in `set()` (UI thread) and reads the mixer's channel vector; `beginPeriod()`, `channelAt()`, `master()`, `audioTapped()` are untouched | `RecorderTaps.cpp` diff is the guard only |
+| platforms | no platform-specific code in the case; it uses the mixer the test already builds | `test-4-family.log` (Qt 6.12.0, GCC 16.2.1) |
 
 ## Commands and exit codes
 
-All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-RecordToolsTest-port.r2/logs`.
+Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/testfix-RecordToolsTest-port.r3/logs`.
 Worktree: `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-testfix-RecordToolsTest-port`.
-Every run below was made on base commit `697aa92bb98ff55d0cd035b017d194a5d645b235`; this report and its
-`tests/fork-sources.txt` line are committed on top of it and change no source.
 
 | # | Command | Exit | Log |
 | --- | --- | --- | --- |
-| 1 | `cmake --build build --target zene RecordToolsTest RecordToolsNoEngineTest -j4` | 0 | `build-2.log` |
-| 2 | `ctest -R '^RecordToolsTest$' --output-on-failure` (from `build/tests`) | 0 | `test-1.log` |
-| 3 | `./RecordToolsTest` (from `build/tests`) — `Totals: 29 passed, 0 failed` | 0 | `test-2-direct.log` |
-| 4 | `ctest -R 'RecordTools' --output-on-failure` (from `build/tests`) — 2/2 passed | 0 | `test-3-baseline.log` |
-| 5 | `git diff 34b5e30a24^ 34b5e30a24 -- tests/src/core/RecordToolsTestParts1.h tests/src/core/RecordToolsTestParts2.h > .../already-fixed-revert.patch` | 0 | — |
-| 6 | `git apply -R .../already-fixed-revert.patch` | 0 | — |
-| 7 | `cmake --build build --target RecordToolsTest -j4` | 0 | `build-3-reverted.log` |
-| 8 | `ctest -R '^RecordToolsTest$' --output-on-failure` (from `build/tests`) — `27 passed, 2 failed` | 8 | `test-4-reverted.log` |
-| 9 | `git apply .../already-fixed-revert.patch` (restore the repair) | 0 | — |
-| 10 | `cmake --build build --target zene RecordToolsTest RecordToolsNoEngineTest -j4` | 0 | `build-4-restored.log` |
-| 11 | `ctest -R 'RecordTools' --output-on-failure` (from `build/tests`) — 2/2 passed | 0 | `test-5-green.log` |
-| 12 | `git status --short` — no output | 0 | — |
+| 1 | `cmake --build build --target RecordToolsTest -j4` | 0 | `build-1.log` |
+| 2 | `./RecordToolsTest theTapTablePutsAGoneChannelBackOnTheInput` (from `build/tests`) — PASS | 0 | `test-1-newcase.log` |
+| 3 | `git diff -- src/core/RecorderTaps.cpp > .../fix.patch` | 0 | `fix.patch` |
+| 4 | `cmake --build build --target RecordToolsTest -j4` (guard removed) | 0 | `build-2-red.log` |
+| 5 | `./RecordToolsTest theTapTablePutsAGoneChannelBackOnTheInput` — FAIL, `2 passed, 1 failed` | 1 | `test-2-red.log` |
+| 6 | `git apply -R .../fix.patch` | 0 | — |
+| 7 | `cmake --build build --target zene RecordToolsTest RecordToolsNoEngineTest -j4` | 0 | `build-3-green.log` |
+| 8 | `./RecordToolsTest theTapTablePutsAGoneChannelBackOnTheInput` — PASS | 0 | `test-3-green.log` |
+| 9 | `ctest -R 'RecordTools' --output-on-failure` (from `build/tests`) — 2/2 passed | 0 | `test-4-family.log` |
+| 10 | `./RecordToolsTest` (whole binary, from `build/tests`) — `Totals: 30 passed, 0 failed, 0 skipped` | 0 | `test-5-full.log` |
+| 11 | `git status --short` — only the two test files | 0 | — |
+| 12 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` — `RESULT: PASS` | 0 | `gates-1.log` |
 
-Steps 5-9 are the red/green demonstration for an already-fixed report: the same test file, the same
-binary tree and the same host fail on the two cases when the repair's fixture hunks are reversed and
-pass when they are put back.
+## What changed
+
+- `tests/src/core/RecordToolsTest.cpp` — the declaration and its comment (10 lines added).
+- `tests/src/core/RecordToolsTestParts2.h` — the case (28 lines added; 187 lines total).
+- No product file, no header the product includes, no command, no undo path, no GUI.
+
+## Previous round
+
+Round 2's report (kept in the commit trail) diagnosed the *other* half of `34b5e30a24`: the recovery
+directory case. It recorded the historical failure by reversing the repair's fixture hunks
+(`test-4-reverted.log` of run r2: `cannot measure the volume holding '/home/kruzzzzy/Documents/Zene
+Studio'` and `channel.source 0 vs Source::Channel 2`, `27 passed, 2 failed`, `EXIT=8`) and passed the
+family with the repair present. This round adds the coverage that repair deleted, and the verdict is
+`FIXED` with `34b5e30a24` as the port source.
+
+## Gates
+
+`feature_check.py` on this tree: every row PASS, `RESULT: PASS`, unpiped `EXIT=0`
+(`gates-1.log`; base `697aa92bb`, 4 changed files):
+
+```
+PASS  fork-sources            exit 0
+PASS  all-sources-reproduce   exit 0
+PASS  no-upstream-regression  exit 0
+PASS  check-namespace         exit 0
+PASS  no-tautology            exit 0
+PASS  doc-figures             exit 0
+PASS  complexity              no new item in your files
+PASS  file-length             no new item in your files
+RESULT: PASS
+```
 
 ## Self-check
 
-`submit_check.py` (run after every commit of this report — `logs/submit-check-1.log`, `-2.log` and
-`-3.log`, the last one after the final commit — `RESULT: PASS - submit`, `EXIT=0` each time)
-asked five questions. One answer each:
-
 1. **"The regression test FAILS with your product change reverted and PASSES with it (exit codes)."**
-   This closure has no product change — the verdict is ALREADY-FIXED, so the revertable change is the
-   train repair. With `34b5e30a24`'s two fixture hunks reversed (`git apply -R .../already-fixed-revert.patch`,
-   `EXIT=0`) and rebuilt (`build-3-reverted.log`, `EXIT=0`), `ctest -R '^RecordToolsTest$'` is
-   `EXIT=8` with `Totals: 27 passed, 2 failed` (`test-4-reverted.log`). Re-applied (`git apply`,
-   `EXIT=0`), rebuilt (`build-4-restored.log`, `EXIT=0`), `ctest -R 'RecordTools'` is `EXIT=0` with
-   2/2 passed (`test-5-green.log`). The failing cases are the existing
-   `theRemainingRecordTime` and `theTapTableAtomicsAreAlwaysLockFree`; no new test was written because
-   the tree already carries both repairs and their assertions.
-2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The repaired cases inject
-   their inputs: `theRemainingRecordTime` supplies the directory it asks about
-   (`QTemporaryDir recovery` + `ConfigManager::setWorkingDir`, `RecordToolsTestParts1.h:339-344`) and
-   compares the reply against that same value (`:349`); `theTapTableAtomicsAreAlwaysLockFree` takes the
-   channel id from the mixer it just created (`RecordToolsTestParts2.h:117-122`) and compares against
-   that id (`:133-135`); `armedRoutesOnOneVolumeShareItsFreeSpace` computes its expected seconds from
-   the reply's own `free_bytes`, so no sampling of the disk needs to be stable. There is no sleep, no
-   wall-clock read and no thread in any of these paths — `recordertaps` is read and written on the
-   calling thread and published at a period boundary (`RecorderTaps.cpp:152`).
-3. **"The fix is at the cause and complete: every caller and sibling checked."** Two causes, two
-   repairs, both already in the tree. Siblings checked: every other record fixture supplies its own
-   `QTemporaryDir` (`theRemainingTimeMeasuresWhereTheArmedRoutesWrite`,
-   `armedRoutesOnOneVolumeShareItsFreeSpace`, `armedRoutesOnIndependentMountsDoNotShare`,
-   `armedRoutesOnSameFilesystemCoalesce`, `armedRoutesOnOneFilesystemUnderTwoMountPointsShareItsFreeSpace`),
-   so none of them depends on the configured working directory; and the tap table's other consumer,
-   `aRouteTakesTheMasterOrAChannel`, takes its id from `Engine::mixer()->mixerChannel(0)->id()`
-   (`RecordToolsTestParts1.h:330`), the same live-id rule. The product side was left alone in both
-   places, and the deliberate behaviour is quoted below.
-4. **"No collateral damage: old projects and saved data still load as before, and no limit hits other
-   callers."** No product file changed in this closure — the only diff against the base is this report
-   and its `tests/fork-sources.txt` line — so no saved project, wire reply, limit or check moved. The
-   full suite still reports `Totals: 29 passed, 0 failed, 0 skipped` (`test-2-direct.log`) and
-   `RecordToolsNoEngineTest` still passes (`test-3-baseline.log`, `test-5-green.log`).
-5. **"If your verdict is ALREADY-FIXED: the code (file:line) or the intended contract that shows it."**
-   `tests/src/core/RecordToolsTestParts1.h:339-349` and `tests/src/core/RecordToolsTestParts2.h:117-135`
-   hold the repairs; commit `34b5e30a24` that introduced them is an ancestor of HEAD
-   (`git merge-base --is-ancestor 34b5e30a24 HEAD` → `EXIT=0`). The contract the old assertions had
-   wrong is `src/core/ControlCommandsRecordTools.cpp:188-192` (an unmeasurable volume is refused, not
-   guessed) and `src/core/RecorderTaps.cpp:123` (a channel tap naming no live channel is stored as the
-   input).
-
-Remaining notes:
-
-- **Verdict evidence.** The failure is real and reproduced in this session (`test-4-reverted.log`: two
-  `FAIL!` lines, `Totals: 27 passed, 2 failed`, ctest `EXIT=8`). It does not reproduce on this branch
-  because `34b5e30a24` is already an ancestor of HEAD and both fixtures were repaired there.
-- **Realtime, undo, commands?** Nothing changed, so nothing new runs on the audio thread and no control
-  command was added (the `ControlCommandsSnapshot` canary is untouched).
-- **Registration and gates?** This report is registered in `tests/fork-sources.txt`.
-  `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` printed every row PASS and
-  `RESULT: PASS`, unpiped `EXIT=0` (`logs/gates-1.log`):
-
-  ```
-  PASS  fork-sources            exit 0
-  PASS  all-sources-reproduce   exit 0
-  PASS  no-upstream-regression  exit 0
-  PASS  check-namespace         exit 0
-  PASS  no-tautology            exit 0
-  PASS  doc-figures             exit 0
-  PASS  complexity              no new item in your files
-  PASS  file-length             no new item in your files
-  RESULT: PASS
-  ```
-- **Environment note.** `QT_QPA_PLATFORM=offscreen` was already set; `LMMS_PLUGIN_DIR` was not set.
+   The product change this test pins is the guard at `RecorderTaps.cpp:107-123`, which this branch
+   already carries; the red run therefore removes it (`fix.patch`, `EXIT=0` for the `git diff`) and the
+   green run restores it (`git apply -R`, `EXIT=0`). Red: `./RecordToolsTest
+   theTapTablePutsAGoneChannelBackOnTheInput` → `EXIT=1`, `FAIL!` at `RecordToolsTestParts2.h(172)`
+   (`test-2-red.log`). Green: same command → `EXIT=0`, `PASS` (`test-3-green.log`), family 2/2
+   (`test-4-family.log`).
+2. **"The test is deterministic: no wall-clock timing, sleeps or races."** The case injects its own
+   state: it creates the mixer channel, reads the id the mixer assigned, deletes that channel and then
+   writes the tap — no clock, no sleep, no thread. The tap table's own contract is per-call on the
+   caller's thread (`get()` reads the pending word, `RecorderTaps.cpp:128-132`); the audio-side
+   `beginPeriod()` publication is not involved, so no race window is sampled.
+3. **"The fix is at the cause and complete: every caller and sibling checked."** `set()`'s guard is the
+   single choke point for writing a tap: `record.route_source` (`ControlCommandsRecordTools.cpp:253`) and
+   its undo lambdas (`:254`) both go through it, and the deletion sibling `channelDeleted()`
+   (`RecorderTaps.cpp:139`) is now asserted from the other side in the same case. The case also proves
+   the guard is selective — a live channel still stores `Source::Channel` and its id — so it cannot pass
+   by refusing every channel tap.
+4. **"No collateral damage: old projects and saved data still load as before, and any limit hits no
+   other caller."** No product file, no persistence and no limit changed; the only edits are in the test
+   file and its parts header. The family run is 2/2 (`test-4-family.log`) and the whole binary
+   reports `Totals: 30 passed, 0 failed, 0 skipped` (`test-5-full.log`, `EXIT=0`).
+5. **"If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line)…"** This closure is
+   `FIXED`, not those verdicts. The contract the new case pins is stated at `include/RecorderTaps.h:60`
+   and implemented at `src/core/RecorderTaps.cpp:107-126`, with its deletion sibling reached from
+   `src/core/Mixer.cpp:1457`; `34b5e30a24` is the port source whose fixture edit deleted that coverage.
 
 ## Other findings
 
-- `tests/src/core/RecordToolsTestParts2.h` (`armedRoutesOnIndependentMountsDoNotShare`,
-  `armedRoutesOnSameFilesystemCoalesce`) carries inherited `QSKIP` guards for hosts without two
-  independent mounts. They are pre-existing and not mine; the case skips nothing on this host (the run
-  reports `0 skipped`).
-- The suite prints `QWARN : QObject::connect: No such slot lmms::SampleClip::updateLength()` on several
-  comp cases. Cosmetic and pre-existing; it does not fail anything.
-- Earlier lanes recorded the same environmental `theRemainingRecordTime` failure
-  (`docs/qwen-fixes-2026-10/cluster-5246.md`, `cluster-4736.md`); with `34b5e30a24` on the train those
-  notes are stale.
+- The suite still prints `QWARN : Mixer: deleting channel N put 1 record route(s) tapping it back on the
+  input` in the new case's second half. That is the product's honest line (cluster new-p17-140), not a
+  failure.
+- `armedRoutesOnIndependentMountsDoNotShare` keeps its inherited `QSKIP` guards for hosts without two
+  independent mounts; nothing was added or removed there.
