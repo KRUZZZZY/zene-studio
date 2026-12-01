@@ -113,14 +113,14 @@ product or test file was changed.
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| Qt 6 probe | `g++ -std=gnu++20 -fPIC <logs>/toint-probe.cpp -o probe-qt6 $(pkg-config --cflags --libs Qt6Core)` | COMPILE_EXIT=0 |
+| Qt 6 probe | `g++ -std=gnu++20 -fPIC /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-39.r1/logs/toint-probe.cpp -o probe-qt6 $(pkg-config --cflags --libs Qt6Core)` | COMPILE_EXIT=0 |
 | | `./probe-qt6` | RUN_EXIT=0 |
-| Qt 5 probe | `g++ -std=gnu++20 -fPIC <logs>/toint-probe.cpp -o probe-qt5 $(pkg-config --cflags --libs Qt5Core)` | COMPILE_EXIT=0 |
+| Qt 5 probe | `g++ -std=gnu++20 -fPIC /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-39.r1/logs/toint-probe.cpp -o probe-qt5 $(pkg-config --cflags --libs Qt5Core)` | COMPILE_EXIT=0 |
 | | `./probe-qt5` | RUN_EXIT=0 |
-| End-to-end 1 | `QT_QPA_PLATFORM=offscreen python3 <logs>/probe-scale-define.py build/zene` | EXIT=0 |
-| End-to-end 2 | `QT_QPA_PLATFORM=offscreen python3 <logs>/probe-scale-define-types.py build/zene` | EXIT=0 |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | EXIT=0 (see below) |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-39` | EXIT=0, `RESULT: PASS - submit` (see below) |
+| End-to-end 1 | `QT_QPA_PLATFORM=offscreen python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-39.r1/logs/probe-scale-define.py build/zene` | EXIT=0 |
+| End-to-end 2 | `QT_QPA_PLATFORM=offscreen python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p21-39.r1/logs/probe-scale-define-types.py build/zene` | EXIT=0 |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-39` | EXIT=0 (see below) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-39 new-p21-39` | EXIT=0, `RESULT: PASS - submit` (see below) |
 
 No build was run: no product source changed, so `build/zene` is the tree as checked out
 (`005dcb2171`). Step 4b (revert the product patch, rebuild, RED) does not apply to a not-real
