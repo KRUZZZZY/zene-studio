@@ -221,6 +221,23 @@ private slots:
 		QCOMPARE(run(QStringLiteral("window.mixer_view")).result.value(QStringLiteral("selected_channels")).toArray(), selectedBefore);
 	}
 
+	//! The other way to have nothing to offer: one channel besides the master, and the caller leaves that one out.
+	void theOnlyOtherChannelLeftOutIsExplainedToo()
+	{
+		Engine::mixer()->clear();
+		MixerRestore restoreFixture{3};
+		getGUI()->mixerView()->syncWithMixer();
+		const QString only = control::channelIdOf(Engine::mixer()->mixerChannel(Engine::mixer()->createChannel()));
+		QCOMPARE(int(Engine::mixer()->numChannels()), 2);  // the master and the one left out
+
+		PickerFacts facts;
+		onceModal([&facts](QWidget* modal) { readAndClosePicker(modal, facts); });
+		QVERIFY(pickChannels(nullptr, QStringLiteral("Pick"), only).isEmpty());
+		QCOMPARE(int(facts.rows.size()), 0);
+		QVERIFY2(facts.explained, "the picker is blank again when every other channel is left out");
+		QVERIFY2(!facts.listShown, "the empty checklist is still the dialog's main box");
+	}
+
 	void aPickerWithChannelsToTickShowsNoEmptyState()
 	{
 		const QString excluded = control::channelIdOf(Engine::mixer()->mixerChannel(1));
