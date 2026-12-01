@@ -1514,6 +1514,45 @@ private slots:
 		removeAll(name);
 	}
 
+	//! Redo runs TrackContainer::applyVisibilitySet(), which emits the signal
+	//! itself, so a redo refreshes the rows exactly once like the initial apply
+	//! and the undo (which emits by hand because it writes the flags itself).
+	void applyRedoEmitsVisibilityChanged()
+	{
+		const QString name = QStringLiteral("m-apply-redo-signal");
+		Track* member = addTrack(Track::Type::Instrument, name);
+		Track* other = addTrack(Track::Type::Instrument, name);
+		Song* song = Engine::getSong();
+		QSignalSpy visibilitySpy(song, &TrackContainer::visibilityChanged);
+		const QString setName = QStringLiteral("ApplyRedoSignal");
+		const QString priorActive = song->activeVisibilitySet();
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_save"),
+			QJsonObject{{QStringLiteral("name"), setName},
+				{QStringLiteral("tracks"), QJsonArray{control::trackIdOf(member)}}}),
+			qPrintable(QStringLiteral("track.visibility_set_save failed")));
+		QVERIFY2(invokeCommand(QStringLiteral("track.visibility_set_apply"),
+			QJsonObject{{QStringLiteral("name"), setName}}),
+			qPrintable(QStringLiteral("track.visibility_set_apply failed")));
+		QVERIFY2(member->isVisible() && !other->isVisible(),
+			"the apply shows the set's member and hides the track outside it");
+		QVERIFY2(invokeCommand(QStringLiteral("control.undo")),
+			qPrintable(QStringLiteral("undo failed")));
+		QVERIFY2(member->isVisible() && other->isVisible()
+			&& song->activeVisibilitySet() == priorActive,
+			"the undo restores every captured flag and the previous active name");
+
+		visibilitySpy.clear();
+		QVERIFY2(invokeCommand(QStringLiteral("control.redo")),
+			qPrintable(QStringLiteral("redo failed")));
+		// exactly one signal: the view re-lays out once, not twice and not never
+		QCOMPARE(visibilitySpy.count(), 1);
+		QVERIFY2(member->isVisible() && !other->isVisible()
+			&& song->activeVisibilitySet() == setName,
+			"the redo leaves the applied visibility in force");
+		song->removeVisibilitySet(setName);
+		removeAll(name);
+	}
+
 	//! Redo runs TrackContainer::showAllTracks(), whose signal must refresh the
 	//! view just as the initial call and undo do.
 	void showAllRedoEmitsVisibilityChanged()
@@ -1572,6 +1611,13 @@ private:
 				+ (tracks[static_cast<size_t>(i)]->isVisible() ? QStringLiteral("=1") : QStringLiteral("=0"));
 		}
 		return state;
+	}
+
+	//! Whether the registry accepted \a op with \a args, and nothing else: the
+	//! verdict a command check reads.
+	bool invokeCommand(const QString& op, const QJsonObject& args = QJsonObject())
+	{
+		return ControlRegistry::instance()->invoke(op, args).ok;
 	}
 
 	//! The inverse the newest A16 record reports - the op and args a client reads.
