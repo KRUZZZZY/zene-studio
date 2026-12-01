@@ -153,7 +153,13 @@ python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W \
   > $L/feature-check-2.log 2>&1; echo EXIT=$?    # EXIT=0, on the tree that holds this report
 python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W \
   gui-1201-session-a-lua-script-can-require-a-sibli-e7d694fc07a6 > $L/submit-check-1.log 2>&1; echo EXIT=$?
+                                                 # EXIT=0: five PASS, five ASK items, "RESULT: PASS - submit"
 ```
+
+`feature-check-2.log` (EXIT=0) is the same gate on the tree that holds this report: `1 changed files`, every
+row PASS, `RESULT: PASS`. `submit-check-1.log` (EXIT=0) prints `PASS commits on the branch`, `PASS working
+tree clean`, `PASS report ...`, `PASS tests added or changed - claim-only closure`, `PASS gates`, and
+`RESULT: PASS - submit`; its five ASK items are answered in `## Self-check` below.
 
 `feature-check-1.log` (EXIT=0) on the unchanged tree: `0 changed files`, PASS on fork-sources,
 all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity
