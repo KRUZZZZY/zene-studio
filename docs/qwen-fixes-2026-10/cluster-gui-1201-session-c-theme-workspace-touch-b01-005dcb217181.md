@@ -95,7 +95,10 @@ below were made). Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-se
 | Restore (the fix's own content, HEAD state) | `git checkout HEAD -- include/CommandForm.h src/gui/CommandRun.cpp src/gui/WorkspaceMenus.cpp`; `git status --short` printed nothing | 0 |
 | Rebuild restored | `cmake --build <worktree>/build --target TouchWorkspaceTest WorkspaceAccessTest -j4 > $L/build-3.log 2>&1; echo "EXIT=$?" >> $L/build-3.log` | 0 |
 | GREEN run (must pass) | `ctest -R '^(TouchWorkspaceTest\|WorkspaceAccessTest)$' --output-on-failure > $L/test-4.log 2>&1` | 0 (2/2 passed) |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check-1.log 2>&1; echo "EXIT=$?" >> $L/feature-check-1.log` | 0 (`RESULT: PASS`, eight PASS rows) |
+| Gates (before the report existed) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check-1.log 2>&1; echo "EXIT=$?" >> $L/feature-check-1.log` | 0 (`RESULT: PASS`, "0 changed files") |
+| Commit the report | `git add docs/qwen-fixes-2026-10/cluster-gui-1201-session-c-theme-workspace-touch-b01-005dcb217181.md; git commit -F -` | 0 (commit `d642cd19d4`) |
+| Gates (with the report committed) | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $L/feature-check-2.log 2>&1; echo "EXIT=$?" >> $L/feature-check-2.log` | 0 (`RESULT: PASS`, eight PASS rows, "1 changed files") |
+| Pre-submit completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-session-c-theme-workspace-touch-b01-005dcb217181 > $L/submit-check-1.log 2>&1; echo "EXIT=$?" >> $L/submit-check-1.log` | 0 (`RESULT: PASS - submit`, all five checks PASS) |
 
 The RED run (`$L/test-3.log`), the only failure seen in this session:
 
@@ -152,10 +155,16 @@ which is what this commit holds; no product file is modified by this job.
   reply contract) passes in every run, including the RED one.
 - **ALREADY-FIXED / FALSE-POSITIVE evidence.** FALSE-POSITIVE: `include/Appearance.h:51-55` plus
   `src/core/Appearance.cpp:154-159` (the preference and its reply both say next start), `src/gui/WorkspaceMenus.cpp:188`
-  (the submenu's heading), `src/gui/shell/DesignTokens.cpp:264` and `:204-208,245-249` (deliberate read-once)
+  (the submenu's heading), `src/gui/shell/DesignTokens.cpp:264` and `:202-208,245-249` (deliberate read-once)
   and `src/gui/SessionGridView.cpp:88,126` (the workspace's only consumers - the launcher, not the mixer).
   ALREADY-FIXED: `git merge-base --is-ancestor 74105cbd47 HEAD` EXIT=0, the code in
   `src/gui/CommandRun.cpp:70-73,158-187` and `src/gui/WorkspaceMenus.cpp:192-194`, and the RED/GREEN run above.
+- **Pre-submit check and gates.** `submit_check.py` prints `RESULT: PASS - submit`, EXIT=0
+  (`$L/submit-check-1.log`), with all five checks PASS (commits on the branch, working tree clean,
+  this report, tests added or changed - the claim-only closure, gates). `feature_check.py` prints
+  `RESULT: PASS`, EXIT=0 (`$L/feature-check-2.log`, run with this report committed: 1 changed file,
+  eight PASS rows); the earlier `$L/feature-check-1.log` (0 changed files, before the report existed)
+  printed the same table.
 
 ## Other findings (not fixed here)
 
