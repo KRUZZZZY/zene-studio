@@ -4306,3 +4306,8 @@ tests/src/gui/ChannelPickDialogTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1201-tab-mixer-pick-the-channels-to-show-v17-005dcb217181.md
 tests/src/core/ControlRegistryFailedEditTest.cpp
 docs/qwen-fixes-2026-10/cluster-4039.md
+# cluster new-p10-378 (2026-10): slice detection normalizes by the peak magnitude instead of the
+# greatest raw sample value, which is 0 for an all-silent sample and for a negative-only one with a
+# silent frame (division by zero -> NaN flux). Regression test + verification report.
+tests/src/plugins/SlicerTSliceDetectionTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p10-378.md
