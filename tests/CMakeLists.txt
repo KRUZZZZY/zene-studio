@@ -1415,6 +1415,11 @@ set(LMMS_TESTS
 	# Q050-121: Project Media's usage/state columns, the Unused view, and the injected
 	# confirmation proving Cancel keeps and Confirm removes only the selected unused file.
 	src/gui/BrowserProjectMediaTest.cpp
+	# cluster new-p12-334: the same list in a translated interface - Enter on a missing row and its row
+	# menu's Load entry are refused by the wire kind "missing", not by the translated word, and the GUI
+	# capture harness for that entry point (the Search view's own Project Media button, then Enter),
+	# rendered by the product's window.screenshot command.
+	src/gui/BrowserMissingMediaCaptureTest.cpp
 	# gui-1129: the Search view's rows in the Browser panel's own 280 px column (and at the
 	# shell's 220 px floor) - every search control whole inside the view, the metadata toggle
 	# on a row of its own, a click on it, and a wide view still one row.
@@ -4397,6 +4402,7 @@ set_tests_properties(BrowserTempoKeyGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATF
 set_tests_properties(MasteringReleaseGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(BrowserMissingMediaCaptureTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserSearchRowsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

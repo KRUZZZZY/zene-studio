@@ -30,8 +30,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMenu>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTranslator>
 #include <QTreeWidget>
 
 #include "BrowserResults.h"
@@ -77,6 +79,36 @@ QTreeWidgetItem* rowNamed(QTreeWidget* results, const QString& name)
 	}
 	return nullptr;
 }
+
+/*! A translated interface, as far as one word goes: it knows the word the Search view would SHOW for
+ *  the wire kind "missing", which is not the wire value the Project Media list carries. Installing it
+ *  reproduces what any translated build does to a string the code passes through tr(). The context is
+ *  moc's fully qualified class name, which this test does not need to pin: the word is the key. */
+class TranslatedMissing : public QTranslator
+{
+public:
+	QString translate(const char*, const char* sourceText, const char*, int) const override
+	{
+		return QLatin1String(sourceText) == QLatin1String("missing") ? QStringLiteral("fehlt") : QString();
+	}
+	bool isEmpty() const override { return false; }
+};
+
+//! Installs @a translator while the test runs, and takes it out again however the test ends.
+class InstalledTranslator
+{
+public:
+	explicit InstalledTranslator(QTranslator* translator) : m_translator(translator)
+	{
+		QCoreApplication::installTranslator(m_translator);
+	}
+	~InstalledTranslator() { QCoreApplication::removeTranslator(m_translator); }
+	InstalledTranslator(const InstalledTranslator&) = delete;
+	InstalledTranslator& operator=(const InstalledTranslator&) = delete;
+
+private:
+	QTranslator* m_translator;
+};
 
 } // namespace
 
@@ -151,6 +183,45 @@ private slots:
 		QVERIFY(rowWithState(results, QStringLiteral("missing")) != nullptr);
 		QVERIFY(rowWithState(results, QStringLiteral("external")) != nullptr);
 		QVERIFY(rowWithState(results, QStringLiteral("used")) == nullptr);
+
+		song->noteProjectSaved(previous);
+	}
+
+	/*! cluster new-p12-334: a missing row is refused by the STABLE wire kind "missing", never by the
+	 *  displayed (translated) word. A translated interface answers tr("missing") with another word; the
+	 *  guard must keep working, and a present audio row must keep its Load entry. */
+	void aTranslatedInterfaceStillRefusesAMissingRow()
+	{
+		Song* song = Engine::getSong();
+		const QString previous = song->projectFileName();
+		song->noteProjectSaved(m_project);
+		TranslatedMissing german;
+		InstalledTranslator installed(&german);
+		QCOMPARE(BrowserSearchView::tr("missing"), QStringLiteral("fehlt"));  // the interface IS translated
+
+		BrowserSearchView view(nullptr);
+		view.showProjectMedia();
+		QTreeWidgetItem* missingRow = rowWithState(view.results(), QStringLiteral("missing"));
+		QVERIFY2(missingRow != nullptr, "the missing reference is not listed");
+		const QString path = missingRow->data(browserresults::Name, browserresults::PathRole).toString();
+		QCOMPARE(missingRow->data(browserresults::Name, browserresults::KindRole).toString(), QStringLiteral("missing"));
+
+		// What Enter does on it: nothing at all, so no "is not a file" load failure reaches the status line.
+		view.results()->setCurrentItem(missingRow);
+		QSignalSpy failures(view.actions(), &BrowserResultActions::failed);
+		const std::size_t tracks = song->tracks().size();
+		QTest::keyClick(view.results(), Qt::Key_Return);
+		QCOMPARE(failures.count(), 0);
+		QCOMPARE(song->tracks().size(), tracks);
+
+		// What its row menu offers: no Load entry for a file that is not on disk,
+		QMenu missingMenu;
+		view.actions()->addLoadEntry(&missingMenu, path, QStringLiteral("missing"));
+		QVERIFY2(missingMenu.actions().isEmpty(), "a missing file was offered for loading");
+		// and a present audio row keeps the Load entry the same menu builder adds.
+		QMenu audioMenu;
+		view.actions()->addLoadEntry(&audioMenu, m_used, QStringLiteral("audio"));
+		QVERIFY2(!audioMenu.actions().isEmpty(), "a present audio row lost its Load entry");
 
 		song->noteProjectSaved(previous);
 	}
