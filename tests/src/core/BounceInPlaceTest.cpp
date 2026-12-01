@@ -517,6 +517,108 @@ private slots:
 
 		QCOMPARE(BounceInPlace::framesBetweenTicks(24, 120, framesPerTick, inactive, 120, 44100), 96.0 * framesPerTick);
 	}
+
+	/*! Ordinary audio is unchanged: a 2048-frame whole-track render at the engine's default rate and
+	 *  tempo still ends where the same rounded division puts it (2048 / 393.75 = 5.2 ticks).
+	 */
+	void finishedRenderRangeIsUnchangedForOrdinaryAudio()
+	{
+		constexpr int sampleRate = 44100;
+		const float framesPerTick = Engine::framesPerTick(sampleRate);
+		const QString render = out(QStringLiteral("ordinary.wav"));
+		WaveSpec spec;
+		spec.sampleRate = sampleRate;
+		QVERIFY(writeWave(render, spec));
+
+		BounceInPlace::PreparedRender prepared;
+		prepared.renderPath = render;  // untrimmed: the child's output IS the staged file
+		prepared.stagedPath = render;
+		prepared.outputPath = out(QStringLiteral("ordinary-out.wav"));
+		prepared.sampleRate = sampleRate;
+		prepared.framesPerTick = framesPerTick;
+
+		QString error;
+		const BounceInPlace::Result rendered = BounceInPlace::finishPreparedRender(prepared, &error);
+		QVERIFY2(rendered.ok, qPrintable(error));
+		QCOMPARE(rendered.frames, kFixtureFrames);
+		QCOMPARE(rendered.sampleRate, sampleRate);
+		QCOMPARE(rendered.range.start, tick_t(0));
+		QCOMPARE(rendered.range.end, tick_t(5));
+	}
+
+	/*! A render whose audio outlasts the tick range used to narrow its duration to `tick_t` and add it
+	 *  to the range start, so `Result::range.end` came back NEGATIVE - a range that ends before the tick
+	 *  it was measured from. It must saturate at the last tick instead.
+	 *
+	 *  Every input is the one prepareRenderTracks() builds for the configuration below: `framesPerTick`
+	 *  is Engine::framesPerTick() itself, the frame window of the trimmed case is framesBetweenTicks()'
+	 *  own answer, and the frame count is MEASURED from the written file. Only the child render is
+	 *  replaced by a file of that length, which is the seam the header documents for a test:
+	 *  finishPreparedRender() contains no Engine or Track access.
+	 */
+	void finishedRenderKeepsItsRangeInsideTheTickRange()
+	{
+		Engine::getSong()->setTempo(MaxTempo);  // clearProject() resets it before the next slot
+		// prepareRenderTracks() accepts any sample rate above zero: at the slowest one the engine
+		// allows, a frame is worth many ticks.
+		constexpr int sampleRate = 1;
+		const float framesPerTick = Engine::framesPerTick(sampleRate);
+		QVERIFY2(framesPerTick > 0.0f, "the engine reported no frames per tick");
+		constexpr tick_t lastTick = std::numeric_limits<tick_t>::max();
+
+		// A little more audio than the whole tick range holds.
+		const qint64 renderedFrames =
+			static_cast<qint64>(std::ceil(static_cast<double>(lastTick) * framesPerTick)) + 1024;
+		QVERIFY(renderedFrames > 0 && renderedFrames < std::numeric_limits<int>::max());
+		WaveSpec spec;
+		spec.sampleRate = sampleRate;
+		spec.channels = 1;
+		spec.frames = static_cast<int>(renderedFrames);
+		spec.burstFrames = 0;
+		const QString render = out(QStringLiteral("over-long.wav"));
+		QVERIFY2(writeWave(render, spec), "could not write the long render fixture");
+		QCOMPARE(BounceInPlace::wavFrameCount(render), renderedFrames);
+
+		BounceInPlace::PreparedRender prepared;
+		prepared.renderPath = render;
+		prepared.stagedPath = render;
+		prepared.outputPath = out(QStringLiteral("over-long-out.wav"));
+		prepared.sampleRate = sampleRate;
+		prepared.framesPerTick = framesPerTick;
+		prepared.globalTempo = MaxTempo;
+
+		// The whole-track bounce starts at tick 0, so the narrowing alone is what used to wrap.
+		QString error;
+		const BounceInPlace::Result whole = BounceInPlace::finishPreparedRender(prepared, &error);
+		QVERIFY2(whole.ok, qPrintable(error));
+		QCOMPARE(whole.frames, renderedFrames);
+		QCOMPARE(whole.range.start, tick_t(0));
+		QVERIFY2(whole.range.end >= whole.range.start, qPrintable(QString::number(whole.range.end)));
+		QCOMPARE(whole.range.end, lastTick);
+
+		// The same conversion with a start of its own: a trimmed range at the tick limit whose rounded
+		// duration pushes its end past the last tick.
+		const TempoMap inactive;
+		BounceInPlace::PreparedRender trimmed = prepared;
+		trimmed.range.start = lastTick - 500;
+		trimmed.range.end = lastTick;
+		trimmed.trimmed = true;
+		trimmed.stagedPath = out(QStringLiteral("over-long-trimmed.wav"));
+		trimmed.startFrame = static_cast<qint64>(std::llround(BounceInPlace::framesBetweenTicks(
+			0, trimmed.range.start, framesPerTick, inactive, MaxTempo, sampleRate)));
+		trimmed.wantedFrames = static_cast<qint64>(std::llround(BounceInPlace::framesBetweenTicks(
+			trimmed.range.start, trimmed.range.end, framesPerTick, inactive, MaxTempo, sampleRate)));
+		QVERIFY2(trimmed.wantedFrames >= 1, qPrintable(QString::number(trimmed.wantedFrames)));
+		QVERIFY2(trimmed.startFrame + trimmed.wantedFrames <= renderedFrames,
+			qPrintable(QStringLiteral("%1 + %2 > %3")
+				.arg(trimmed.startFrame).arg(trimmed.wantedFrames).arg(renderedFrames)));
+		error.clear();
+		const BounceInPlace::Result cut = BounceInPlace::finishPreparedRender(trimmed, &error);
+		QVERIFY2(cut.ok, qPrintable(error));
+		QCOMPARE(cut.range.start, trimmed.range.start);
+		QVERIFY2(cut.range.end >= cut.range.start, qPrintable(QString::number(cut.range.end)));
+		QCOMPARE(cut.range.end, lastTick);
+	}
 };
 
 int main(int argc, char** argv)

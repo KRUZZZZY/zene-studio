@@ -201,6 +201,13 @@ public:
 	static double framesBetweenTicks(tick_t from, tick_t to, float framesPerTick, const TempoMap& map,
 			int globalTempo, int sampleRate);
 
+	/*! The tick @a frames of audio after tick @a start at @a framesPerTick frames per tick: the inverse of
+	 *  framesBetweenTicks() at one rate, for a render that follows no tempo map. The duration is rounded
+	 *  and added in a wider type, and the result SATURATES at the end of the tick range: a render longer
+	 *  than the timeline can express reports the last tick instead of narrowing to an
+	 *  implementation-defined - often negative - one. A rate that is not positive adds no ticks. */
+	static tick_t ticksAfterFrames(tick_t start, qint64 frames, float framesPerTick);
+
 	//! sha256 of a file, empty when it cannot be read.
 	static QString sha256OfFile(const QString& path);
 };
