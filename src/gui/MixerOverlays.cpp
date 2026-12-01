@@ -130,7 +130,10 @@ int sendsOnFaders()
 
 void setSendsOnFaders(int returnIndex)
 {
-	const bool valid = returnIndex >= 0 && returnIndex < Engine::mixer()->numChannels();
+	// The master is not a return: it is index 0, neither the mode bar's menu nor the banner's picker
+	// offers it, and roleOf() keeps its own strip on its level, so naming it would report a sends mode no
+	// picker shows and no menu leaves. Like an index no channel has, it means the channel faders.
+	const bool valid = returnIndex > 0 && returnIndex < Engine::mixer()->numChannels();
 	s_sendsOnFadersId = valid ? Engine::mixer()->mixerChannel(returnIndex)->id() : -1;
 }
 

@@ -282,6 +282,43 @@ private slots:
 		QVERIFY(faders == expected);
 	}
 
+	// The master is not a return: MixerModeBar::fillFaders and MixerSendsBanner::fillPicker both start
+	// past index 0, so neither offers it, and roleOf() keeps the master's own strip on its level. An agent
+	// naming it through window.mixer_view used to put the mixer in a sends mode whose target no menu entry
+	// was checked for and whose picker showed nothing; it now means the channel faders, as an index no
+	// channel has does.
+	void theMasterIsNotASendsTarget()
+	{
+		// The mode is reachable first, so the check below is about the master and not a mode already off.
+		mixeroverlays::setSendsOnFaders(m_return);
+		QCOMPARE(mixeroverlays::sendsOnFaders(), m_return);
+
+		mixeroverlays::setSendsOnFaders(0);
+		QCOMPARE(mixeroverlays::sendsOnFaders(), -1);
+		mixeroverlays::setSendsOnFaders(static_cast<int>(Engine::mixer()->numChannels()));
+		QCOMPARE(mixeroverlays::sendsOnFaders(), -1);  // the out-of-range case stays the channel faders
+
+		// The same through the command the banner, its picker and the mode bar run.
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(m_return)}}).ok);
+		const ControlResult back = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(0)}});
+		QVERIFY(back.ok);
+		QCOMPARE(back.result.value(QStringLiteral("sends_on_faders")).toString(), QString());
+		QCOMPARE(back.result.value(QStringLiteral("sends_on_faders_name")).toString(), QString());
+		const QStringList drives = drivesOf(back);
+		QCOMPARE(drives.size(), static_cast<qsizetype>(Engine::mixer()->numChannels()));
+		for (const QString& drive : drives) { QCOMPARE(drive, QStringLiteral("volume")); }
+
+		sync();
+		MixerView* mixer = getGUI()->mixerView();
+		QVERIFY(!mixer->sendsBanner()->isVisibleTo(mixer));
+		for (int i = 0; i < static_cast<int>(Engine::mixer()->numChannels()); ++i)
+		{
+			QCOMPARE(mixeroverlays::faderRole(i), mixeroverlays::FaderRole::Volume);
+		}
+		QCOMPARE(mixer->channelView(m_return)->fader()->model(), &Engine::mixer()->mixerChannel(m_return)->m_volumeModel);
+		QCOMPARE(mixer->channelView(0)->fader()->model(), &Engine::mixer()->mixerChannel(0)->m_volumeModel);
+	}
+
 private:
 	//! The view's half-second sync, now: a count change rebuilds the strips, the next pass applies the modes.
 	static void sync()
