@@ -41,6 +41,7 @@
 #include <initializer_list>
 #include <utility>
 
+#include "../plugins/MpeConsumerProbe.h"
 #include "AllocationProbe.h"
 #include "ArticulationMap.h"
 #include "AudioDevice.h"
@@ -79,6 +80,22 @@ QJsonObject entry(const QString& name, int keyswitch = -1, int program = -1, int
 	if (program >= 0) { out.insert(QStringLiteral("program"), program); }
 	if (controller >= 0) { out.insert(QStringLiteral("controller"), controller); out.insert(QStringLiteral("value"), value); }
 	return out;
+}
+
+//! The second delivery the fixture's log seam makes while the first one is between taking its slot and
+//! storing its event: what a chord's two stacked voices do on the engine's worker pool (sendNoteOn runs on
+//! two of them at once, proven by the two thread ids the same offset arrives with).
+Instrument* s_overlappingDelivery = nullptr;
+
+void deliverOverlappingNote()
+{
+	// One-shot: the delivery this makes runs the seam again, and must not deliver a third.
+	Instrument* const instrument = s_overlappingDelivery;
+	s_overlappingDelivery = nullptr;
+	if (instrument != nullptr)
+	{
+		instrument->handleMidiEvent(MidiEvent(MidiNoteOn, 0, 64, 100), TimePos(), 0);
+	}
 }
 
 constexpr auto testHostCanLoadPluginModules() -> bool
@@ -588,6 +605,45 @@ private slots:
 		QCOMPARE(groups.size(), 1);  // one articulation for the whole chord, before any of its keys
 		QVERIFY2(isArticulatedMajorChord(groups.front()), qPrintable(sounded.events));
 		QCOMPARE(sounded.held, 0);
+	}
+
+	//! A chord's stacked voices reach the track's instrument from two of the engine's worker threads at the same
+	//! frame offset, so two deliveries are in flight in the fixture's log at once. Each must get its own slot: the
+	//! log took its slot with a plain read-then-write of its index, so the second delivery took the same slot as
+	//! the first and one of the two vanished - the half a chord everyStackedArpeggioStepFollowsItsArticulation
+	//! sometimes heard. The seam puts the second delivery inside the first one's window, deterministically.
+	void anOverlappingDeliveryIsNotLost()
+	{
+		freshTrack({60}, {0});
+		auto* probe = dynamic_cast<testmpe::ConsumerProbe*>(m_consumer);
+		QVERIFY2(probe != nullptr, "the logging instrument does not expose its probe");
+		clearLog();
+		s_overlappingDelivery = m_consumer;
+		probe->setLogSeam(&deliverOverlappingNote);
+		m_consumer->handleMidiEvent(MidiEvent(MidiNoteOn, 0, 60, 100), TimePos(), 0);
+		probe->setLogSeam(nullptr);
+		s_overlappingDelivery = nullptr;
+		const Heard listened = heard(m_consumer);
+		QCOMPARE(listened.events, QStringLiteral("k60 k64"));
+		QCOMPARE(listened.offsets.size(), 2);
+		QCOMPARE(listened.held, 2);
+	}
+
+	//! Past its capacity the log keeps the events it has room for and nothing more, and a delivery past that
+	//! neither adds a slot nor disturbs the ones it kept: a slot is taken before the event is stored in it, so
+	//! the count runs on past the array and every readback has to stop at the array's end.
+	void theEventLogStopsAtItsCapacity()
+	{
+		freshTrack({60}, {0});
+		clearLog();
+		for (int i = 0; i < 200; ++i) { m_consumer->handleMidiEvent(MidiEvent(MidiNoteOn, 0, 60, 100), TimePos(), 0); }
+		const Heard full = heard(m_consumer);
+		QVERIFY2(full.offsets.size() > 0 && full.offsets.size() < 200,
+			qPrintable(QStringLiteral("the log holds %1 of 200 deliveries").arg(full.offsets.size())));
+		m_consumer->handleMidiEvent(MidiEvent(MidiNoteOn, 0, 60, 100), TimePos(), 0);
+		const Heard after = heard(m_consumer);
+		QCOMPARE(after.events, full.events);
+		QCOMPARE(after.offsets, full.offsets);
 	}
 
 	//! Through the real project file: author the map and a note's choice on the surface, project.save, clear the
