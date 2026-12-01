@@ -477,6 +477,7 @@ void Mixer::applyAdditiveSolo()
 	}
 	activateSolo();
 	for (MixerChannel* channel : soloed) { channel->unmuteForSolo(); }
+	keepSidechainSourcesForSolo();
 	m_lastSoloed = soloed.front()->index();
 }
 
