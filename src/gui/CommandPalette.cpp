@@ -411,14 +411,31 @@ bool CommandPalette::runRowWithDefaults(int row)
 	return runRow(row, true);
 }
 
+namespace
+{
+
+//! Whether running @a entry from the palette runs something now: a menu action is triggered, an
+//! argument-free command is dispatched, and a form entry only when "Run with defaults" is asked for and
+//! the selection fills its required arguments. A form left to configure, and a run refused for a missing
+//! argument, dispatch nothing - the palette stays open to say so.
+bool runsNow(const PaletteEntry& entry, bool withDefaults)
+{
+	if (!entry.action.isNull()) { return true; }
+	if (entry.command.isEmpty()) { return false; }
+	return !entry.form || (withDefaults && paletteCanRunWithDefaults(entry));
+}
+
+} // namespace
+
 bool CommandPalette::runRow(int row, bool withDefaults)
 {
 	if (row < 0 || row >= m_shown.size()) { return false; }
 	const PaletteEntry entry = m_shown.at(row);
-	// A menu action closes the palette first, so a dialog it opens is not stacked under it;
-	// a form closes it too - the form, not the palette, is where the work is. A command run
-	// here stays open to report its result.
-	const bool leaves = !entry.action.isNull() || (entry.form && !withDefaults);
+	// A menu action closes the palette first, so a dialog it opens is not stacked under it; a form closes
+	// it too - the form, not the palette, is where the work is. A command that runs closes it as well: the
+	// palette is a way to launch one, not a window to read its result in. Only a run that dispatches
+	// nothing keeps it open, so the reason it did not run can be read.
+	const bool leaves = runsNow(entry, withDefaults);
 	if (leaves) { hide(); }
 	const QString outcome = withDefaults ? paletteRunWithDefaults(entry, parentWidget()) : paletteActivate(entry, parentWidget());
 	m_status->setText(outcome);

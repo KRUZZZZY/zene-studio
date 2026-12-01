@@ -37,10 +37,16 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMetaObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -55,6 +61,7 @@
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "MainWindow.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -128,6 +135,45 @@ PaletteEntry entryFor(const QList<PaletteEntry>& entries, const QString& id)
 	return found != entries.end() ? *found : PaletteEntry();
 }
 
+//! The product's own View > Command Palette... entry, found by the command it declares. The View menu
+//! rebuilds itself on show (MainWindow::updateViewMenu), so it is asked to rebuild first - the way the
+//! palette's own walk does - and the live action is returned.
+QAction* paletteEntry(QMenuBar* bar)
+{
+	for (QAction* top : bar->actions())
+	{
+		QMenu* menu = top->menu();
+		if (menu == nullptr) { continue; }
+		QMetaObject::invokeMethod(menu, "aboutToShow");
+		for (QAction* entry : menu->actions())
+		{
+			if (entry->property("controlCommand").toString() == QStringLiteral("window.command_palette")) { return entry; }
+		}
+	}
+	return nullptr;
+}
+
+//! The palette on screen, or nullptr when none is visible (a closed one is deleted).
+CommandPalette* openPalette()
+{
+	for (QWidget* widget : QApplication::topLevelWidgets())
+	{
+		auto* palette = qobject_cast<CommandPalette*>(widget);
+		if (palette != nullptr && palette->isVisible()) { return palette; }
+	}
+	return nullptr;
+}
+
+//! The list row whose ID column is @a id, or -1.
+int rowOfId(const QTreeWidget* list, const QString& id)
+{
+	for (int row = 0; row < list->topLevelItemCount(); ++row)
+	{
+		if (list->topLevelItem(row)->text(3) == id) { return row; }
+	}
+	return -1;
+}
+
 } // namespace
 
 
@@ -143,6 +189,9 @@ private slots:
 		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
 		registerFakes();
+		m_dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (m_dir.isEmpty()) { m_dir = m_home.filePath(QStringLiteral("capture")); }
+		QVERIFY2(QDir().mkpath(m_dir), qPrintable(m_dir));
 		QMenu* file = m_bar.addMenu(QStringLiteral("&File"));
 		m_newProject = file->addAction(QStringLiteral("New Project"));
 		m_newProject->setProperty("controlCommand", QStringLiteral("project.new"));
@@ -431,8 +480,100 @@ private slots:
 		QCOMPARE(g_noopRuns, before + 1);
 	}
 
+	//! The reported bug: Enter on an argument-free COMMAND entry ran it and left the palette open to
+	//! show its result, while the same key on a menu action closes the palette. Enter runs the
+	//! highlighted entry and the palette closes - the result line is not a reason to stay.
+	void enterOnACommandEntryRunsItAndClosesThePalette()
+	{
+		const int before = g_noopRuns;
+		CommandPalette palette(&m_bar);
+		palette.setQuery(QStringLiteral("palettetest.noop"));
+		QVERIFY(!palette.shown().isEmpty());
+		QVERIFY2(palette.shown().first().action.isNull(), "the noop was listed as a menu action, not a command");
+		QLineEdit* filter = palette.findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		palette.show();
+		QVERIFY2(palette.isVisible(), "the palette did not open");
+		QTest::keyClick(filter, Qt::Key_Return);
+		QCOMPARE(g_noopRuns, before + 1);
+		QVERIFY2(!palette.isVisible(), "the palette stayed open after the command it ran reported its result");
+	}
+
+	//! The other half of that contract: a "Run with defaults" that runs NOTHING (a required argument
+	//! the selection does not fill) leaves the palette open, so the reason it did not run can be read.
+	void aRefusedRunWithDefaultsLeavesThePaletteOpen()
+	{
+		CommandPalette palette(&m_bar);
+		palette.setQuery(QStringLiteral("palettetest.needs_arg"));
+		QVERIFY(!palette.shown().isEmpty());
+		QVERIFY(palette.shown().first().form);
+		QVERIFY(!paletteCanRunWithDefaults(palette.shown().first()));
+		QLineEdit* filter = palette.findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		palette.show();
+		QTest::keyClick(filter, Qt::Key_Return, Qt::ShiftModifier);
+		QVERIFY2(palette.isVisible(), "the palette closed without running anything, hiding why it did not");
+	}
+
+	//! The reported interaction in the REAL interface, and this suite's GUI artifact: View > Command
+	//! Palette..., "undo" typed into the filter, the `control.undo` row selected (the sweep's row - the
+	//! Edit > Undo action and the command both read "Undo", and the command entry is the one that stayed
+	//! open), then Enter. Both states are rendered with the product's own window.screenshot command.
+	void thePaletteClosesAfterTheCommandItRan()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		QVERIFY(window != nullptr);
+		window->show();
+		QCoreApplication::processEvents();
+		QAction* entry = paletteEntry(window->menuBar());
+		QVERIFY2(entry != nullptr, "the View menu has no Command Palette... entry");
+		entry->trigger();
+		CommandPalette* palette = openPalette();
+		QVERIFY2(palette != nullptr, "Command Palette... opened no palette");
+		palette->raise();
+		palette->activateWindow();
+		QCoreApplication::processEvents();
+		QLineEdit* filter = palette->findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		QTest::keyClicks(filter, QStringLiteral("undo"));
+		auto* list = palette->findChild<QTreeWidget*>();
+		QVERIFY(list != nullptr);
+		const int row = rowOfId(list, QStringLiteral("control.undo"));
+		QVERIFY2(row >= 0, "the palette lists no control.undo entry");
+		list->setCurrentItem(list->topLevelItem(row));
+		QVERIFY2(capture(*palette, QStringLiteral("palette-open-typed-undo.png"), true), qPrintable(m_mechanism));
+		QTest::keyClick(list, Qt::Key_Return);
+		QCoreApplication::processEvents();
+		QVERIFY2(openPalette() == nullptr, "the palette stayed open after control.undo ran");
+		QVERIFY2(capture(*window, QStringLiteral("palette-closed-after-undo.png"), false), qPrintable(m_mechanism));
+	}
+
 private:
+	//! Render @a widget with the product's own window.screenshot command: the main window, or, with
+	//! @a active, the window the platform reports as active (the palette). The offscreen platform keeps
+	//! no active-window bookkeeping of its own, so when it names another window the harness falls back to
+	//! @a widget's own grab() and records which mechanism produced the PNG.
+	bool capture(QWidget& widget, const QString& name, bool active)
+	{
+		const QString path = m_dir + QLatin1Char('/') + name;
+		QJsonObject args{{QStringLiteral("path"), path}};
+		if (active) { args.insert(QStringLiteral("window"), QStringLiteral("active")); }
+		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), args);
+		const bool named = !active || QApplication::activeWindow() == &widget;
+		if (taken.ok && named)
+		{
+			m_mechanism = QStringLiteral("window.screenshot -> ") + path;
+			qInfo().noquote() << "captured with" << m_mechanism;
+			return true;
+		}
+		m_mechanism = QStringLiteral("QWidget::grab() -> ") + path;
+		qInfo().noquote() << "captured with" << m_mechanism;
+		return widget.grab().save(path, "PNG") && QFileInfo(path).size() > 0;
+	}
+
 	QTemporaryDir m_home;
+	QString m_dir;
+	QString m_mechanism;
 	QMenuBar m_bar;
 	QAction* m_newProject = nullptr;
 	QAction* m_save = nullptr;
