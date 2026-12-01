@@ -12,9 +12,9 @@ gap, and the code says why:
 * `src/gui/clips/SampleClipView.cpp:114` is that override, and before this fix it added only Reverse sample, the ghost,
   Gain and fades, Warp mode, Record, Trim/Slip, Clip effects, Split to stems and Warp markers (`constructContextMenu`
   `:114-160`).
-* The entry existed only in the **Inspector's** clip menu: `src/gui/shell/ShellCommandMenus.cpp:323` inside
-  `populateClip` (`:302`), whose only product caller is `src/gui/shell/InspectorPanel.cpp:405-406` (the Inspector's
-  title-bar menu).
+* The entry existed only in the **Inspector's** clip menu: `src/gui/shell/ShellCommandMenus.cpp:323` (before this fix;
+  the call is at `:325` now) inside `populateClip` (`:302`), whose only product caller is
+  `src/gui/shell/InspectorPanel.cpp:405-406` (the Inspector's title-bar menu).
 
 The entry is documented as a clip's menu entry, so the arrangement menu was the missing surface:
 
@@ -29,6 +29,13 @@ the documented double-click behaviour - the clip's tooltip is "Double-click to o
 (`src/gui/clips/SampleClipView.cpp:107`) and the gui-1105 flip recorded that dialog as intended. The sweep's repro line
 is the one that matters: the arrangement menu has to offer the editor. It now does, through the same code the Inspector
 uses.
+
+The sweep could not exercise the editing it was checking (arrows, Shift+Right, Ctrl+A, Ctrl+Plus/Minus, Ctrl+0, Fade In,
+Ctrl+Z) because it never reached the editor. That behaviour is pre-existing and already proven elsewhere: the Sample
+Editor's keyboard handling lives in `src/gui/SampleSelectionView.cpp` (its own help text at `:50`), and
+`SampleEditorDocsTest::everyButtonIsOneUndoStepThroughTheRegisteredCommand` drives Fade In through `sample.edit_range`
+and restores the frames with one `control.undo` - both passed in this session's family run (`test-14-ctest-family.log`,
+EXIT=0). Nothing was changed in the editor.
 
 ## The fix (one entry, called by both clip menus)
 
