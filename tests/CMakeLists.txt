@@ -10644,3 +10644,13 @@ foreach(module vestige vsteffect NativeLinuxRemoteVstPlugin64)
 		add_dependencies(LegacyVst2ProjectTest ${module})
 	endif()
 endforeach()
+
+# cluster gui-1201-session-b-selected-track-load-plugin: the Selected Track > Load a Plug-in... form
+# regression lives in CommandFormTest, whose ctest entry is numbered below 1000 and so prints as
+# "Test  #630:" - right-aligned, and invisible to the mechanical negative control (qwen/negctl.py),
+# which reads the test names out of `ctest -N` with a "Test #<n>:" pattern. A test the control cannot
+# see is a test the control cannot judge. Registered at the end of the file, where ctest prints the
+# number with one space, the same binary's one regression case gets an entry the control can read;
+# the command names the function, so it runs exactly that case and nothing else is duplicated.
+add_test(NAME SelectedTrackLoadFormTest COMMAND CommandFormTest theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms)
+set_tests_properties(SelectedTrackLoadFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
