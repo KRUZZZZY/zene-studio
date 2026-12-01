@@ -24,6 +24,9 @@
 
 #include "SessionScheduler.h"
 
+#include <cstdint>
+#include <limits>
+
 namespace lmms
 {
 
@@ -164,6 +167,34 @@ void stopSlot( SlotLaunchState& state, LaunchQuantisation quantisation,
 	scheduleAt( state, SlotPhase::StopPending, launchTickAt( quantisation, ctx ) );
 }
 
+
+//! Repeat, still held: moves `state` onto its next grid line once the clock has
+//! reached it, and says whether it did.
+//!
+//! The line is computed one width wider than `tick_t` (32-bit,
+//! include/LmmsTypes.h:35): the sum needs 33 bits near the end of the range, and
+//! the wrapped line is negative - which the `positionTicks >= line` test reads as
+//! "already reached", so the clip would restart on every period from there on. A
+//! line past the last representable tick is unreachable (the clock it is compared
+//! with is a `tick_t` too), so nothing follows the last line that fits: the slot
+//! keeps playing where it is.
+bool retriggerOnNextGridLine( SlotLaunchState& state, tick_t positionTicks ) noexcept
+{
+	const std::int64_t next = static_cast<std::int64_t>( state.startedTick )
+		+ static_cast<std::int64_t>( state.retriggerTicks );
+	if( next > std::numeric_limits<tick_t>::max() )
+	{
+		return false;
+	}
+	if( positionTicks < static_cast<tick_t>( next ) )
+	{
+		return false;
+	}
+	state.startedTick = static_cast<tick_t>( next );
+	++state.startCount;
+	return true;
+}
+
 } // namespace
 
 
@@ -216,11 +247,10 @@ LaunchEvent advanceLaunchState( SlotLaunchState& state, LaunchMode mode,
 	if( mode == LaunchMode::Repeat && state.phase == SlotPhase::Playing && state.held
 		&& state.retriggerTicks > 0 )
 	{
-		const tick_t next = state.startedTick + state.retriggerTicks;
-		if( ctx.positionTicks >= next )
+		// The line, and what happens at the end of the tick range, live in
+		// retriggerOnNextGridLine(): no representable line means no retrigger.
+		if( retriggerOnNextGridLine( state, ctx.positionTicks ) )
 		{
-			state.startedTick = next;
-			++state.startCount;
 			return LaunchEvent::Retriggered;
 		}
 	}
