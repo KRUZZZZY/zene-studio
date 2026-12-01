@@ -208,20 +208,24 @@ QList<PaletteEntry> paletteMatches(const QList<PaletteEntry>& entries, const QSt
 namespace
 {
 
-QString outcomeOf(const QString& name, const ControlResult& result)
+//! @a result as the palette's one line, and in @a ran whether the run it answers did its work: a refusal,
+//! a declined confirmation and a failure all have a line the person has to be able to read.
+QString outcomeOf(const QString& name, const ControlResult& result, bool& ran)
 {
+	ran = result.ok;
 	return result.ok ? QObject::tr("%1: done").arg(name) : QObject::tr("%1: %2").arg(name, result.errorMessage);
 }
 
 //! @a entry dispatched with @a args, after asking when it cannot be undone (theme 4: confirm the verified
 //! non-undoable; Undo covers the rest).
-QString runNow(const PaletteEntry& entry, const QJsonObject& args, QWidget* parent)
+QString runNow(const PaletteEntry& entry, const QJsonObject& args, QWidget* parent, bool& ran)
 {
 	if (entry.irreversible && !confirmAction(parent, entry.label, QString(), commandUndoWarning(entry.command)))
 	{
+		ran = false;
 		return QObject::tr("%1: cancelled").arg(entry.label);
 	}
-	return outcomeOf(entry.label, ControlRegistry::instance()->invoke(entry.command, args));
+	return outcomeOf(entry.label, ControlRegistry::instance()->invoke(entry.command, args), ran);
 }
 
 //! The required arguments of @a id the selection fills, and in @a missing the labels of those it does not.
@@ -238,26 +242,55 @@ QJsonObject requiredFromSelection(const QString& id, QStringList* missing)
 	return args;
 }
 
+//! A menu action, triggered unless the person declines it. It shows its own result, so @a ran only says
+//! whether it was triggered.
+QString activateAction(const PaletteEntry& entry, QWidget* parent, bool& ran)
+{
+	if (entry.irreversible && !confirmAction(parent, entry.label, QString(), commandUndoWarning(entry.command)))
+	{
+		ran = false;
+		return QObject::tr("%1: cancelled").arg(entry.label);
+	}
+	entry.action->trigger();
+	ran = true;
+	return QString();
+}
+
+//! @a entry's form, opened for the person to fill in: the form, not the palette, is where the work is.
+QString openForm(const PaletteEntry& entry, QWidget* parent, bool& ran)
+{
+	const CommandCall call{entry.command, {}, selectionContext(entry.command), entry.label, true};
+	const ControlResult opened = runCommand(parent, call);
+	if (opened.errorKind != ControlErrorKind::Busy) { return outcomeOf(entry.label, opened, ran); }
+	ran = false;
+	return QObject::tr("%1: fill in its form").arg(entry.label);
+}
+
+//! The one implementation of paletteActivate (@a withDefaults false) and paletteRunWithDefaults (true): the
+//! entry's primary or defaults action. @a ran answers whether something was dispatched and reported success -
+//! what the palette needs in order to close on a run and stay on a refusal.
+QString activate(const PaletteEntry& entry, bool withDefaults, QWidget* parent, bool& ran)
+{
+	ran = false;
+	if (!entry.action.isNull()) { return activateAction(entry, parent, ran); }
+	if (entry.command.isEmpty()) { return QString(); }
+	if (!entry.form) { return runNow(entry, {}, parent, ran); }
+	if (!withDefaults) { return openForm(entry, parent, ran); }
+	QStringList missing;
+	const QJsonObject args = requiredFromSelection(entry.command, &missing);
+	if (!missing.isEmpty())
+	{
+		return QObject::tr("%1 needs %2: use Configure").arg(entry.label, missing.join(QStringLiteral(", ")));
+	}
+	return runNow(entry, args, parent, ran);
+}
+
 } // namespace
 
 QString paletteActivate(const PaletteEntry& entry, QWidget* formParent)
 {
-	if (!entry.action.isNull())
-	{
-		if (entry.irreversible && !confirmAction(formParent, entry.label, QString(), commandUndoWarning(entry.command)))
-		{
-			return QObject::tr("%1: cancelled").arg(entry.label);
-		}
-		entry.action->trigger();
-		return QString();
-	}
-	if (entry.command.isEmpty()) { return QString(); }
-	if (!entry.form) { return runNow(entry, {}, formParent); }
-	// Configure is the primary action whenever arguments remain to be given (theme 4).
-	const CommandCall call{entry.command, {}, selectionContext(entry.command), entry.label, true};
-	const ControlResult opened = runCommand(formParent, call);
-	if (opened.errorKind == ControlErrorKind::Busy) { return QObject::tr("%1: fill in its form").arg(entry.label); }
-	return outcomeOf(entry.label, opened);
+	bool ran = false;  // the caller reads the line; only the palette's own window acts on the state
+	return activate(entry, false, formParent, ran);
 }
 
 bool paletteCanRunWithDefaults(const PaletteEntry& entry)
@@ -270,14 +303,8 @@ bool paletteCanRunWithDefaults(const PaletteEntry& entry)
 
 QString paletteRunWithDefaults(const PaletteEntry& entry, QWidget* parent)
 {
-	if (!entry.form || !entry.action.isNull()) { return paletteActivate(entry, parent); }
-	QStringList missing;
-	const QJsonObject args = requiredFromSelection(entry.command, &missing);
-	if (!missing.isEmpty())
-	{
-		return QObject::tr("%1 needs %2: use Configure").arg(entry.label, missing.join(QStringLiteral(", ")));
-	}
-	return runNow(entry, args, parent);
+	bool ran = false;
+	return activate(entry, true, parent, ran);
 }
 
 namespace
@@ -414,15 +441,12 @@ bool CommandPalette::runRowWithDefaults(int row)
 namespace
 {
 
-//! Whether running @a entry from the palette runs something now: a menu action is triggered, an
-//! argument-free command is dispatched, and a form entry only when "Run with defaults" is asked for and
-//! the selection fills its required arguments. A form left to configure, and a run refused for a missing
-//! argument, dispatch nothing - the palette stays open to say so.
-bool runsNow(const PaletteEntry& entry, bool withDefaults)
+//! Whether opening @a entry takes the palette off the screen BEFORE the run, so the two do not stack: a menu
+//! action triggers its own dialog, and a form entry is opened for the person to fill in. Everything else
+//! runs in place and is closed afterwards only when it did its work.
+bool opensItsOwnWindow(const PaletteEntry& entry, bool withDefaults)
 {
-	if (!entry.action.isNull()) { return true; }
-	if (entry.command.isEmpty()) { return false; }
-	return !entry.form || (withDefaults && paletteCanRunWithDefaults(entry));
+	return !entry.action.isNull() || (entry.form && !withDefaults);
 }
 
 } // namespace
@@ -431,15 +455,16 @@ bool CommandPalette::runRow(int row, bool withDefaults)
 {
 	if (row < 0 || row >= m_shown.size()) { return false; }
 	const PaletteEntry entry = m_shown.at(row);
-	// A menu action closes the palette first, so a dialog it opens is not stacked under it; a form closes
-	// it too - the form, not the palette, is where the work is. A command that runs closes it as well: the
-	// palette is a way to launch one, not a window to read its result in. Only a run that dispatches
-	// nothing keeps it open, so the reason it did not run can be read.
-	const bool leaves = runsNow(entry, withDefaults);
-	if (leaves) { hide(); }
-	const QString outcome = withDefaults ? paletteRunWithDefaults(entry, parentWidget()) : paletteActivate(entry, parentWidget());
+	const bool hides = opensItsOwnWindow(entry, withDefaults);
+	if (hides) { hide(); }
+	bool ran = false;
+	const QString outcome = activate(entry, withDefaults, parentWidget(), ran);
 	m_status->setText(outcome);
-	if (leaves) { close(); }
+	// A command that ran closes the palette: the palette is a way to launch one, not a window to read its
+	// result in, and the same key already closes it for a menu action and a form. A run that dispatched
+	// nothing - a form to fill in, an argument still to give, a declined confirmation - or that failed keeps
+	// it open, because this line is the only place that reason is written.
+	if (hides || ran) { close(); }
 	return true;
 }
 

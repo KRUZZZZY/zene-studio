@@ -42,6 +42,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -52,6 +53,8 @@
 #include <QTreeWidget>
 #include <QTimer>
 #include <QTranslator>
+
+#include <functional>
 
 #include "DeprecationHelper.h"
 #include "CommandForm.h"
@@ -174,6 +177,60 @@ int rowOfId(const QTreeWidget* list, const QString& id)
 	return -1;
 }
 
+//! The palette's own result line - the one place a refused, declined or failed run says why.
+QString statusText(const CommandPalette& palette)
+{
+	for (QLabel* label : palette.findChildren<QLabel*>())
+	{
+		if (label->accessibleName() == QStringLiteral("Last result")) { return label->text(); }
+	}
+	return QString();
+}
+
+//! Runs @a action and answers the modal confirmation it asks with @a answer, from inside the question's own
+//! event loop (a zero-delay timer, so nothing waits on wall-clock time). Answers whether anything was asked.
+bool answerWhileRunning(QObject* owner, const std::function<void()>& action, QMessageBox::StandardButton answer)
+{
+	bool asked = false;
+	QTimer timer;
+	timer.setSingleShot(true);
+	QObject::connect(&timer, &QTimer::timeout, owner, [&asked, answer] {
+		auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+		if (box == nullptr) { return; }
+		if (QAbstractButton* button = box->button(answer)) { asked = true; button->click(); }
+	});
+	timer.start(0);
+	action();
+	timer.stop();
+	return asked;
+}
+
+//! How many steps the project's journal can undo right now (`control.undo_depth`'s `depth`).
+int undoDepth()
+{
+	return ControlRegistry::instance()->invoke(QStringLiteral("control.undo_depth"))
+		.result.value(QStringLiteral("depth")).toInt(-1);
+}
+
+//! A fake that runs and refuses, so the palette's failure line can be driven.
+void registerFailingFake()
+{
+	ControlRegistry* registry = ControlRegistry::instance();
+	if (registry->hasCommand(QStringLiteral("palettetest.fails"))) { return; }
+	ControlCommand fails;
+	fails.id = QStringLiteral("palettetest.fails");
+	fails.group = QStringLiteral("palettetest");
+	fails.verb = QStringLiteral("fails");
+	fails.description = QStringLiteral("A fake that refuses on purpose, so the palette test can see its line.");
+	fails.argsSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
+	fails.resultSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
+	fails.requiresEngine = false;
+	fails.handler = [](const QJsonObject&) {
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the fake refuses on purpose"));
+	};
+	registry->registerCommand(fails);
+}
+
 } // namespace
 
 
@@ -189,6 +246,7 @@ private slots:
 		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
 		registerFakes();
+		registerFailingFake();
 		m_dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
 		if (m_dir.isEmpty()) { m_dir = m_home.filePath(QStringLiteral("capture")); }
 		QVERIFY2(QDir().mkpath(m_dir), qPrintable(m_dir));
@@ -515,16 +573,75 @@ private slots:
 		QVERIFY2(palette.isVisible(), "the palette closed without running anything, hiding why it did not");
 	}
 
+	//! A form entry (Configure) takes the palette off the screen BEFORE the form opens: the form, not the
+	//! palette, is where the work is, and the two must never stack.
+	void openingAFormHidesThePaletteFirst()
+	{
+		QWidget host;
+		CommandPalette palette(&m_bar, &host);
+		palette.setQuery(QStringLiteral("palettetest.needs_arg"));
+		QVERIFY(!palette.shown().isEmpty());
+		QVERIFY(palette.shown().first().form);
+		QLineEdit* filter = palette.findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		palette.show();
+		QTest::keyClick(filter, Qt::Key_Return);
+		QVERIFY2(!palette.isVisible(), "the palette stayed on screen while it opened a form");
+		auto* form = host.findChild<CommandForm*>();
+		QVERIFY2(form != nullptr, "Enter on a form entry opened no form");
+		QCOMPARE(form->fields(), QStringList{QStringLiteral("x")});
+	}
+
+	//! A command that ran and was refused keeps its reason on screen: the palette does not close over it.
+	void aFailedCommandLeavesItsReasonOnScreen()
+	{
+		CommandPalette palette(&m_bar);
+		palette.setQuery(QStringLiteral("palettetest.fails"));
+		QVERIFY(!palette.shown().isEmpty());
+		QLineEdit* filter = palette.findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		palette.show();
+		QTest::keyClick(filter, Qt::Key_Return);
+		QVERIFY2(palette.isVisible(), "the palette closed over a command that failed");
+		QVERIFY2(statusText(palette).contains(QStringLiteral("the fake refuses on purpose")), qPrintable(statusText(palette)));
+	}
+
+	//! A confirmation the person declines runs nothing, so the palette stays with its "cancelled" line.
+	void aDeclinedConfirmationLeavesItsCancellationOnScreen()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool wasHeadless = registry->isHeadless();
+		registry->setHeadless(false);
+		CommandPalette palette(&m_bar);
+		palette.setQuery(QStringLiteral("safestart.clear"));
+		QVERIFY(!palette.shown().isEmpty());
+		QVERIFY2(palette.shown().first().irreversible, "the entry to confirm is not irreversible");
+		QLineEdit* filter = palette.findChild<QLineEdit*>();
+		QVERIFY(filter != nullptr);
+		palette.show();
+		const bool asked = answerWhileRunning(this, [&] { QTest::keyClick(filter, Qt::Key_Return); }, QMessageBox::No);
+		registry->setHeadless(wasHeadless);
+		QVERIFY2(asked, "no confirmation was asked");
+		QVERIFY2(palette.isVisible(), "the palette closed on a declined confirmation");
+		QVERIFY2(statusText(palette).contains(QStringLiteral("cancelled")), qPrintable(statusText(palette)));
+	}
+
 	//! The reported interaction in the REAL interface, and this suite's GUI artifact: View > Command
 	//! Palette..., "undo" typed into the filter, the `control.undo` row selected (the sweep's row - the
 	//! Edit > Undo action and the command both read "Undo", and the command entry is the one that stayed
 	//! open), then Enter. Both states are rendered with the product's own window.screenshot command.
 	void thePaletteClosesAfterTheCommandItRan()
 	{
+		// Something for the command to undo, so the run changes the project and the captures can show it.
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}, {QStringLiteral("name"), QStringLiteral("Bass")}}).ok);
 		MainWindow* window = getGUI()->mainWindow();
 		QVERIFY(window != nullptr);
 		window->show();
 		QCoreApplication::processEvents();
+		const int depthBefore = undoDepth();
+		QVERIFY2(depthBefore > 0, "the track left no undo step for control.undo to take");
+		QVERIFY2(capture(*window, QStringLiteral("arranger-before-undo.png"), false), qPrintable(m_mechanism));
 		QAction* entry = paletteEntry(window->menuBar());
 		QVERIFY2(entry != nullptr, "the View menu has no Command Palette... entry");
 		entry->trigger();
@@ -545,6 +662,7 @@ private slots:
 		QTest::keyClick(list, Qt::Key_Return);
 		QCoreApplication::processEvents();
 		QVERIFY2(openPalette() == nullptr, "the palette stayed open after control.undo ran");
+		QVERIFY2(undoDepth() < depthBefore, "control.undo closed the palette without undoing the track");
 		QVERIFY2(capture(*window, QStringLiteral("palette-closed-after-undo.png"), false), qPrintable(m_mechanism));
 	}
 
