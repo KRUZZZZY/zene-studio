@@ -85,7 +85,7 @@ No skip, no weakened assertion, no existing test changed.
 | `ctest -R ScriptMemoryBudgetTest --output-on-failure` (fix restored) | **0** | `test-7-reapply.log` |
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — every row PASS | `gates-2.log` |
 | `cmake --build build --target tripleoscillator -j4` (see Self-check: the family test needs it) | 0 | `build-8-plugin.log` |
-| `ctest -R 'ScriptMemoryBudgetTest\|ScriptEngineTest\|ScriptBudgetActionTest'` | **0** — 3/3 passed | `test-11-family-plugin.log` |
+| `ctest -R 'ScriptMemoryBudgetTest\|ScriptEngineTest\|ScriptBudgetActionTest'` | **0** — 3/3 passed (ScriptEngineTest, ScriptMemoryBudgetTest, ScriptBudgetActionTest) | `test-12-family-final.log` |
 
 ## Self-check
 
@@ -113,7 +113,8 @@ No skip, no weakened assertion, no existing test changed.
   allocator requests are object-sized, and the already-refused 1 MiB + 1 case in the same test file
   still takes the budget branch: `test-8-reapply-slots.log`). The family run
   `ctest -R 'ScriptMemoryBudgetTest|ScriptEngineTest|ScriptBudgetActionTest'` is **0**, 3/3
-  (`test-11-family-plugin.log`). `ScriptEngineTest` first failed
+  (`test-12-family-final.log`; `ScriptEngineTest` alone, after the plugin build, is `test-11-family-plugin.log`).
+  `ScriptEngineTest` first failed
   (`testInstrumentParameterReadWrite`: `displayName()` "dummy" instead of "TripleOscillator");
   `build/plugins/TripleOscillator/` held only `moc_TripleOscillator.cpp_parameters`, no plugin
   binary, so the case could not load its instrument. Building `tripleoscillator`
