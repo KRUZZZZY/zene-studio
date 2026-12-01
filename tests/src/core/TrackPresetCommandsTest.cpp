@@ -93,6 +93,51 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(target->isMuted(), true);  // the one track checkpoint restores the previous track state
 	}
+
+	//! cluster new-p23-38: a load changes the track's device and settings, so the project has to be
+	//! dirty afterwards - the same contract InstrumentTrack::replaceInstrument keeps on the window's
+	//! own path into Track::loadPreset. The two tracks carry the SAME name, because a load writes the
+	//! preset's name and then puts the track's own back: with equal names both Track::setName() calls
+	//! are no-ops, so nothing but the load's own edit can leave the project modified.
+	void loadMarksTheProjectModified()
+	{
+		Song* const song = Engine::getSong();
+		Track* source = Track::create(Track::Type::Sample, song);
+		Track* target = Track::create(Track::Type::Sample, song);
+		source->setName(QStringLiteral("Shared preset name"));
+		target->setName(QStringLiteral("Shared preset name"));
+		const QString path = m_dir.filePath(QStringLiteral("modified.xpf"));
+		QVERIFY(run(QStringLiteral("track.preset_save"), {{QStringLiteral("track"), control::trackIdOf(source)},
+			{QStringLiteral("path"), path}}).ok);
+		song->noteProjectSaved(song->projectFileName());  // the clean baseline a save leaves
+		QVERIFY(!song->isModified());
+
+		const ControlResult loaded = run(QStringLiteral("track.preset_load"),
+			{{QStringLiteral("track"), control::trackIdOf(target)}, {QStringLiteral("path"), path}});
+		QVERIFY2(loaded.ok, qPrintable(loaded.errorMessage));
+		QVERIFY2(song->isModified(), "a loaded preset changed the track but left the project clean");
+		QCOMPARE(target->name(), QStringLiteral("Shared preset name"));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+	}
+
+	//! A load that is refused changed nothing at all, so it must leave the project exactly as clean
+	//! as it found it: the refusal returns before the checkpoint and before the track is touched.
+	void refusedLoadLeavesTheProjectClean()
+	{
+		Song* const song = Engine::getSong();
+		Track* source = Track::create(Track::Type::Sample, song);
+		Track* other = Track::create(Track::Type::Instrument, song);
+		const QString path = m_dir.filePath(QStringLiteral("refused.xpf"));
+		QVERIFY(run(QStringLiteral("track.preset_save"), {{QStringLiteral("track"), control::trackIdOf(source)},
+			{QStringLiteral("path"), path}}).ok);
+		song->noteProjectSaved(song->projectFileName());  // the clean baseline a save leaves
+		QVERIFY(!song->isModified());
+
+		const ControlResult refused = run(QStringLiteral("track.preset_load"),
+			{{QStringLiteral("track"), control::trackIdOf(other)}, {QStringLiteral("path"), path}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY(!song->isModified());
+	}
 };
 
 QTEST_MAIN(TrackPresetCommandsTest)
