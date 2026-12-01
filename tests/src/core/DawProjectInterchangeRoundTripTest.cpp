@@ -1726,6 +1726,45 @@ private slots:
 		QCOMPARE(loss.folderChildrenLost, 3);
 	}
 
+	//! Luna cluster new-p8-115: the reader keeps a Channel's audioChannels but the
+	//! engine's mixer strips are stereo only, so a non-stereo count cannot be
+	//! applied. It must be counted in the loss report rather than dropped
+	//! silently, for a mixer strip and for a track's own channel alike.
+	void nonStereoChannelCountsAreReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\" audioChannels=\"1\"/></Track>"
+			"<Track id=\"t2\" name=\"U\" contentType=\"notes\">"
+			"<Channel id=\"c2\" audioChannels=\"2\"/></Track>"
+			"<Channel id=\"m0\" role=\"master\" audioChannels=\"6\"/>"
+			"<Channel id=\"m1\" role=\"regular\" audioChannels=\"2\"/>"
+			"</Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(report.loss.audioChannelsNotApplied, 2);
+		QVERIFY2(!report.loss.clean(), "a dropped channel count left the loss report clean");
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("audio_channels_not_applied")).toInt(), 2);
+
+		// A stereo-only file loses nothing on this axis.
+		const QByteArray stereo =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Channel id=\"m0\" role=\"master\" audioChannels=\"2\"/></Structure></Project>";
+		DawProjectModel stereoModel;
+		DawProjectReadReport stereoReport;
+		QVERIFY2(dawProjectModelFromXml(stereo, &stereoModel, &stereoReport, &error), qPrintable(error));
+		QCOMPARE(stereoReport.loss.audioChannelsNotApplied, 0);
+	}
+
 	//! Luna cluster new-p11-88: a folder has no mixer channel by design, so it
 	//! must not be reported as sharing the instrument track's mixer strip.
 	void aFolderDoesNotCountAsMixerSharing()
