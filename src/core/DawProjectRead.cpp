@@ -193,6 +193,64 @@ bool parseAutomationPoints(QXmlStreamReader& reader, ReadState& state, bool isMe
 	return true;
 }
 
+//! True for the element names whose content this reader CARRIES: a <Track>, and the <Channel> a track
+//! or a mixer strip is written as. A skipped subtree that holds one of them is content this module
+//! would have imported, so the skip is reported; a subtree that holds none is what the module's own
+//! header lists as "does not read" (<Resources>, <Markers>, <Video>, <Devices>, ...) and stays silent.
+template <typename Name>
+bool structureElementName(Name name)
+{
+	return name == QLatin1String("Track") || name == QLatin1String("Channel");
+}
+
+//! Walk the subtree of the element the reader stands on WITHOUT keeping it, counting the <Track> and
+//! <Channel> elements inside it and collecting the distinct names met (at most those two). Iterative,
+//! not recursive: a hostile document must not choose the stack depth (skipCurrentElement() is a loop for
+//! the same reason). Leaves the reader on the element's end tag, as skipElement() does.
+int countStructureChildren(QXmlStreamReader& reader, QStringList* names)
+{
+	int held = 0;
+	int depth = 0;
+	while (!reader.atEnd())
+	{
+		reader.readNext();
+		if (reader.isEndElement())
+		{
+			if (depth == 0) { break; }  // the element this walk started on
+			--depth;
+			continue;
+		}
+		if (!reader.isStartElement()) { continue; }
+		++depth;
+		if (!structureElementName(reader.name())) { continue; }
+		++held;
+		const QString name = reader.name().toString();
+		if (!names->contains(name)) { names->append(name); }
+	}
+	return held;
+}
+
+/*! Consume an element this walk does not know, and REPORT it when a <Track> or a <Channel> sits inside
+ *  it: the document's structure is damaged (an element renamed or misspelt), and without this the tracks
+ *  it carries vanish with no refusal and no deviation at all - the import would replace the session with
+ *  what is left and say nothing about the loss. An element carrying none of them is what the module
+ *  does not carry, and stays silent as it always has. @a where names the parent it was found in, for the
+ *  report; the number kept is bounded by DawProjectMaxStructureDeviations. */
+void skipUnrecognisedStructure(QXmlStreamReader& reader, ReadState& state, const QString& where)
+{
+	if (!reader.isStartElement()) { skipElement(reader); return; }
+	const QString skipped = reader.name().toString();
+	QStringList names;
+	const int held = countStructureChildren(reader, &names);
+	if (held == 0) { return; }
+	if (static_cast<int>(state.report->deviations.size()) >= DawProjectMaxStructureDeviations) { return; }
+	state.report->deviations.push_back({QString::fromLatin1(DawProjectProjectEntry),
+		QString::fromLatin1(DeviationDamagedStructure),
+		QStringLiteral("the element <%1> inside %2 is not one this reader knows, and it holds %3 "
+			"element(s) this reader carries (<%4>); what they hold was not imported")
+			.arg(skipped, where).arg(held).arg(names.join(QLatin1String(">, <")))});
+}
+
 bool parseDocument(QXmlStreamReader& reader, ReadState& state)
 {
 	bool sawProject = false;
@@ -271,7 +329,8 @@ bool parseDocument(QXmlStreamReader& reader, ReadState& state)
 				{
 					parseMixerChannel(reader, state);
 				}
-				else { skipElement(reader); }
+				else { skipUnrecognisedStructure(reader, state,
+					QStringLiteral("the document's <Structure> element")); }
 			}
 		}
 		else if (element == QLatin1String("Arrangement"))
@@ -303,7 +362,9 @@ bool parseDocument(QXmlStreamReader& reader, ReadState& state)
 		{
 			skipElement(reader);
 		}
-		else { skipElement(reader); }
+		// An element <Project> should not carry, or carries under another name: when a <Track> or a
+		// <Channel> sits inside it, that content is lost and the skip is reported (see above).
+		else { skipUnrecognisedStructure(reader, state, QStringLiteral("the document's <Project> element")); }
 	}
 	if (!sawProject)
 	{
@@ -527,7 +588,11 @@ bool readDawProject(const QString& path, DawProjectModel* model, DawProjectReadR
 			parsed.entryCount = local.entryCount;
 			parsed.deflatedEntryCount = local.deflatedEntryCount;
 			parsed.referencedFileCount = local.referencedFileCount;
-			parsed.deviations = local.deviations;
+			// The document's OWN deviations (a structure under a name this reader does not know) are the
+			// reply's too: the container's list is appended to them, never substituted for them, so a
+			// loss the reader reported inside project.xml still reaches `dawproject.read` and `-import`
+			// and the dialog the import shows afterwards.
+			parsed.deviations.insert(parsed.deviations.end(), local.deviations.begin(), local.deviations.end());
 			if (report != nullptr) { *report = parsed; }
 			return true;
 		}

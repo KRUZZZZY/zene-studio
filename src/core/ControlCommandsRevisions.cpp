@@ -32,9 +32,12 @@
  *                                      the one a user already has, and the
  *                                      revision is still listed and readable).
  *
- * The session in memory is NOT reloaded by a restore - the file on disk is what
- * is restored, exactly as project.restore_revision states for its own restore -
- * so `project.open` is how a caller works on the restored bytes.
+ * By default the session in memory is NOT reloaded by a restore - the file on disk
+ * is what is restored, exactly as project.restore_revision states for its own
+ * restore - so `project.open` is how a caller works on the restored bytes. With
+ * `reload` (what the Revisions list's Restore button asks for) the open session IS
+ * reloaded from the restored file, and the one undo step puts back the file AND
+ * the displaced session.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -55,7 +58,10 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
+#include <memory>
+
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -68,6 +74,7 @@
 #include "Engine.h"
 #include "ProjectRevisions.h"
 #include "RevisionTimeline.h"
+#include "SessionCheckpoint.h"
 #include "Song.h"
 
 namespace lmms
@@ -268,10 +275,13 @@ void registerRevisionsList(ControlRegistry& registry)
 		"size and its sha256. Read-only: nothing is written and no new store is created. The `id` "
 		"each entry carries is what revisions.compare and revisions.restore take. The `git` half is "
 		"bounded and optional: 'include_git' false, no git on the machine, or no repository, and the "
-		"`git` object says which - without failing the list.");
+		"`git` object says which - without failing the list. With 'include_current' true the project "
+		"file as it is on disk now is listed too, as the entry 'live' (source 'project'): the entry "
+		"the older revisions are compared against, which revisions.restore refuses.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("project"), stringProperty()},
 		{QStringLiteral("include_git"), booleanProperty()},
+		{QStringLiteral("include_current"), booleanProperty()},
 	});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("file"), stringProperty()},
@@ -291,8 +301,8 @@ void registerRevisionsList(ControlRegistry& registry)
 		const bool includeGit = args.contains(QStringLiteral("include_git"))
 			? args.value(QStringLiteral("include_git")).toBool()
 			: true;
-		return ControlResult::success(
-			revisionTimelineState(target, autosaveFile(), includeGit));
+		return ControlResult::success(revisionTimelineState(target, autosaveFile(), includeGit,
+			args.value(QStringLiteral("include_current")).toBool(false)));
 	};
 	registry.registerCommand(cmd);
 }
@@ -309,7 +319,7 @@ void registerRevisionsCompare(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("compare");
 	cmd.description = QStringLiteral("Compare two revisions of a project, or one revision "
 		"against the file as it is on disk now (the id 'live', which only this command accepts - "
-		"revisions.list does not report the working file as a revision). The result reports each "
+		"revisions.list reports the working file only when asked, with include_current). The result reports each "
 		"side's id, source, timestamp, size and sha256, whether the two are byte-identical, and a "
 		"STRUCTURAL comparison of the two documents: how many elements of each tag each side holds, "
 		"the element totals and the tags that differ. That is a summary, not a semantic diff - the "
@@ -369,6 +379,154 @@ void registerRevisionsCompare(ControlRegistry& registry)
 // revisions.restore
 // ---------------------------------------------------------------------------
 
+//! The path two spellings of one file share: its canonical path, or - for a file that is not there
+//! yet - its cleaned absolute path.
+QString comparablePath(const QString& path)
+{
+	const QFileInfo info(path);
+	const QString canonical = info.canonicalFilePath();
+	return canonical.isEmpty() ? QDir::cleanPath(info.absoluteFilePath()) : canonical;
+}
+
+//! Whether \a target is the project file the open session was loaded from or saved to - the only
+//! file a restore may reload the session from.
+bool isOpenSessionFile(const QString& target)
+{
+	const QString open = Engine::getSong()->projectFileName();
+	return !open.isEmpty() && comparablePath(open) == comparablePath(target);
+}
+
+//! What a restore did beyond replacing the file.
+struct RestoreReport
+{
+	QString sha;                //!< sha256 of the file after the restore
+	bool reloadAsked = false;   //!< the caller asked for the session to be reloaded
+	bool reloaded = false;      //!< it was, and the one undo step carries both halves
+	QString note;               //!< why a reload that was asked for did not happen
+	QJsonObject checkpoint;     //!< the session checkpoint's own report, when a reload was tried
+};
+
+//! The restore that also reloads the open session from the restored file, in ONE undo step.
+//! False, typed and with nothing changed, when the file cannot be restored or the session
+//! checkpoint does not fit the undo budget. True once the file was replaced; \a report says
+//! whether the session was reloaded, and when it was not, the file's own undo step is recorded.
+bool restoreIntoSession(const QString& target, const QString& recoveryFile, const QString& id,
+	bool liveExisted, RestoreReport* report, QString* error)
+{
+	const auto sha = std::make_shared<QString>();
+	control::SessionFileStep step;
+	step.prepare = [target, recoveryFile, id, sha](QString* why) {
+		if (!control::restoreTimelineRevision(target, recoveryFile, id, why)) { return false; }
+		*sha = sha256OfFile(target);
+		return true;
+	};
+	step.undo = [target, liveExisted, sha]() { undoRestoreStep(target, liveExisted, *sha); };
+	step.redo = [target, recoveryFile, id, sha]() { redoRestoreStep(target, recoveryFile, id, *sha); };
+	control::SessionCheckpoint checkpoint;
+	QString note;
+	if (!control::reloadProjectWithFileStep(target, step, &checkpoint, &note))
+	{
+		*error = note;
+		return false;
+	}
+	report->sha = *sha;
+	report->reloaded = checkpoint.pushed;
+	report->note = checkpoint.pushed ? QString() : note;
+	report->checkpoint = checkpoint.toJson();
+	if (!checkpoint.pushed) { recordRestoreUndoStep(target, recoveryFile, id, liveExisted, report->sha); }
+	return true;
+}
+
+//! The restore itself. The restore comes BEFORE the checkpoint is recorded (Luna cluster 4877):
+//! restoreTimelineRevision() is the call that can refuse, and it can refuse AFTER the revision's own
+//! bytes were read - a live file over the policy's per-revision cap cannot be rotated, and that
+//! rotation is what makes the restore recoverable. A step registered first left a typed REFUSED
+//! failure still pushing one, so the caller's next control.undo spent itself on a checkpoint for a
+//! file this command never touched.
+//!
+//! The recorded undo step is identified by CONTENT (Luna cluster 4878): a 'rev0'..'rev2' id is a
+//! POSITION in the keep-3 set and every rotation shifts it, so the redo re-resolves the sha256 of the
+//! bytes this restore brought in. An id naming a stable artefact ('backup', 'autosave',
+//! 'git:<sha>') is re-resolved as itself.
+bool applyRestore(const QJsonObject& args, const QString& target, const QString& recoveryFile,
+	const QString& id, bool liveExisted, RestoreReport* report, QString* error)
+{
+	report->reloadAsked = args.value(QStringLiteral("reload")).toBool(false);
+	if (report->reloadAsked && isOpenSessionFile(target))
+	{
+		return restoreIntoSession(target, recoveryFile, id, liveExisted, report, error);
+	}
+	if (!control::restoreTimelineRevision(target, recoveryFile, id, error)) { return false; }
+	report->sha = sha256OfFile(target);
+	recordRestoreUndoStep(target, recoveryFile, id, liveExisted, report->sha);
+	if (report->reloadAsked)
+	{
+		report->note = QStringLiteral("the file restored is not the project open in this session, so "
+			"there was no session to reload");
+	}
+	return true;
+}
+
+//! How the caller recovers what the restore replaced.
+QString recoveredBy(bool liveExisted, bool reloaded)
+{
+	if (!liveExisted)
+	{
+		return QStringLiteral("nothing: the restore created the file, so control.undo "
+			"removes it again while it still holds the bytes the restore wrote");
+	}
+	if (reloaded)
+	{
+		return QStringLiteral("control.undo, in ONE step: it puts the replaced file back (revision 0 of "
+			"the keep-3 set) and the session you had before the restore, with any unsaved changes");
+	}
+	return QStringLiteral("revision 0 of the keep-3 set (the file this restore replaced), through "
+		"control.undo or project.restore_revision");
+}
+
+QString restoreMechanism(bool liveExisted, bool reloaded)
+{
+	if (!liveExisted)
+	{
+		return QStringLiteral("action checkpoint: the project file did not exist before this "
+			"call, so the recorded undo step REMOVES the file the restore created while "
+			"it still holds the bytes it wrote - a "
+			"file that never existed cannot be restored. The redo re-restores the "
+			"revision from its own artefact");
+	}
+	QString text = QStringLiteral("action checkpoint: the live file was rotated into the 'keep-3' "
+		"revision set before the staged revision replaced it, and the recorded undo "
+		"step restores revision 0 (the file this call replaced). The redo re-restores "
+		"the revision this call chose, from its own artefact - which is why a "
+		"file-level inverse is a COMMAND here and not a journal step (see "
+		"docs/A16-REVERSIBILITY.md)");
+	if (reloaded)
+	{
+		text += QStringLiteral(". The session was reloaded from the restored file, and the SAME step puts "
+			"the displaced session back (a snapshot of it, unsaved changes included) together with the file");
+	}
+	return text;
+}
+
+QJsonObject restoreResult(const QString& target, const QString& id, const RevisionEntry& entry,
+	qint64 bytes, bool liveExisted, const RestoreReport& report)
+{
+	QJsonObject result;
+	result.insert(QStringLiteral("file"), target);
+	result.insert(QStringLiteral("id"), id);
+	result.insert(QStringLiteral("source"), entry.source.isEmpty()
+			? QStringLiteral("rotation") : entry.source);
+	result.insert(QStringLiteral("restored"), true);
+	result.insert(QStringLiteral("reloaded"), report.reloaded);
+	if (!report.note.isEmpty()) { result.insert(QStringLiteral("reload_note"), report.note); }
+	if (!report.checkpoint.isEmpty()) { result.insert(QStringLiteral("checkpoint"), report.checkpoint); }
+	result.insert(QStringLiteral("bytes"), bytes);
+	result.insert(QStringLiteral("sha256"), report.sha);
+	result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
+	result.insert(QStringLiteral("recovered_by"), recoveredBy(liveExisted, report.reloaded));
+	return result;
+}
+
 void registerRevisionsRestore(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -380,19 +538,27 @@ void registerRevisionsRestore(ControlRegistry& registry)
 		"'git:<sha>'). The live file is rotated into the keep-3 revision set BEFORE it is replaced, "
 		"so the restore is itself recoverable - control.undo puts the replaced file back, or, when "
 		"there was no file on disk yet, removes the one this call created. Refused, typed and "
-		"without writing anything, when the id names no revision, when the source exceeds the "
-		"policy's 8 MiB per-revision cap, or when the live file does (its rotation would have to be "
-		"bounded by the same cap, and a truncated project is a corrupt revision). The session in "
-		"memory is NOT reloaded: call project.open afterwards to work on the restored bytes.");
+		"without writing anything, when the id names no revision (or 'live', the project as it is "
+		"now), when the source exceeds the policy's 8 MiB per-revision cap, or when the live file "
+		"does (its rotation would have to be bounded by the same cap, and a truncated project is a "
+		"corrupt revision). By default the session in memory is NOT reloaded: call project.open "
+		"afterwards to work on the restored bytes. With `reload` true, and the file being the "
+		"project open in this session, the session IS reloaded from the restored file - what the "
+		"Revisions list's Restore button asks for - and ONE control.undo puts back both the file "
+		"and the session that was replaced, unsaved changes included.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("project"), stringProperty()},
 		{QStringLiteral("id"), stringProperty()},
+		{QStringLiteral("reload"), booleanProperty()},
 	}, {QStringLiteral("id")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("file"), stringProperty()},
 		{QStringLiteral("id"), stringProperty()},
 		{QStringLiteral("source"), stringProperty()},
 		{QStringLiteral("restored"), booleanProperty()},
+		{QStringLiteral("reloaded"), booleanProperty()},
+		{QStringLiteral("reload_note"), stringProperty()},
+		{QStringLiteral("checkpoint"), objectProperty()},
 		{QStringLiteral("bytes"), integerProperty()},
 		{QStringLiteral("sha256"), stringProperty()},
 		{QStringLiteral("revisions"), objectProperty()},
@@ -412,6 +578,12 @@ void registerRevisionsRestore(ControlRegistry& registry)
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("no 'id' given: revisions.list reports the ids this project has"));
 		}
+		if (id == revisionLiveId())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("revisions.restore: 'live' is the project file as it is now, so there is "
+					"nothing to restore - choose an older revision"));
+		}
 		const QString recoveryFile = autosaveFile();
 
 		// Read the revision FIRST: an unknown id, a vanished artefact or one over
@@ -427,44 +599,15 @@ void registerRevisionsRestore(ControlRegistry& registry)
 
 		const bool liveExisted = QFileInfo::exists(target);
 		const qint64 replacedBytes = liveExisted ? QFileInfo(target).size() : 0;
-		// The restore BEFORE the checkpoint is recorded (Luna cluster 4877):
-		// restoreTimelineRevision() is the call that can refuse, and it can refuse
-		// AFTER the revision's own bytes were read - a live file over the policy's
-		// per-revision cap cannot be rotated, and that rotation is what would have
-		// made the restore recoverable. A step registered first left a typed
-		// REFUSED failure still pushing one, so the caller's next control.undo spent
-		// itself on a checkpoint for a file this command never touched, and moved
-		// the real step behind it one further from the keyboard.
-		if (!control::restoreTimelineRevision(target, recoveryFile, id, &error))
+		RestoreReport report;
+		if (!applyRestore(args, target, recoveryFile, id, liveExisted, &report, &error))
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("revisions.restore: %1").arg(error));
 		}
 
-		// What this restore brought in, identified by its CONTENT (Luna cluster
-		// 4878). A 'rev0'..'rev2' id is a POSITION in the keep-3 set: this restore
-		// rotated the live file in, the recorded undo rotates it in again, and every
-		// rotation shifts rev0 -> rev1 -> rev2 and drops the oldest - so by the time
-		// the redo ran, the id named a different file and the redo wrote THAT over
-		// the live one, under a success it had not earned. An id naming a stable
-		// artefact ('backup', 'autosave', 'git:<sha>') is re-resolved as itself.
-		const QString restoredSha = sha256OfFile(target);
-		recordRestoreUndoStep(target, recoveryFile, id, liveExisted, restoredSha);
-
-		QJsonObject result;
-		result.insert(QStringLiteral("file"), target);
-		result.insert(QStringLiteral("id"), id);
-		result.insert(QStringLiteral("source"), entry.source.isEmpty()
-				? QStringLiteral("rotation") : entry.source);
-		result.insert(QStringLiteral("restored"), true);
-		result.insert(QStringLiteral("bytes"), static_cast<qint64>(bytes.size()));
-		result.insert(QStringLiteral("sha256"), sha256OfFile(target));
-		result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
-		result.insert(QStringLiteral("recovered_by"),
-			liveExisted ? QStringLiteral("revision 0 of the keep-3 set (the file this restore "
-				"replaced), through control.undo or project.restore_revision")
-						: QStringLiteral("nothing: the restore created the file, so control.undo "
-				"removes it again while it still holds the bytes the restore wrote"));
+		QJsonObject result = restoreResult(target, id, entry, static_cast<qint64>(bytes.size()),
+			liveExisted, report);
 		result.insert(QStringLiteral("__transaction"), transactionPayload(
 			QJsonObject{{QStringLiteral("file"), target}, {QStringLiteral("id"), id},
 				{QStringLiteral("live_file_existed"), liveExisted},
@@ -481,18 +624,7 @@ void registerRevisionsRestore(ControlRegistry& registry)
 			QStringLiteral("control.undo"),
 			QJsonObject(),
 			true,
-			liveExisted
-				? QStringLiteral("action checkpoint: the live file was rotated into the 'keep-3' "
-					"revision set before the staged revision replaced it, and the recorded undo "
-					"step restores revision 0 (the file this call replaced). The redo re-restores "
-					"the revision this call chose, from its own artefact - which is why a "
-					"file-level inverse is a COMMAND here and not a journal step (see "
-					"docs/A16-REVERSIBILITY.md)")
-				: QStringLiteral("action checkpoint: the project file did not exist before this "
-					"call, so the recorded undo step REMOVES the file the restore created while "
-					"it still holds the bytes it wrote - a "
-					"file that never existed cannot be restored. The redo re-restores the "
-					"revision from its own artefact")));
+			restoreMechanism(liveExisted, report.reloaded)));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);

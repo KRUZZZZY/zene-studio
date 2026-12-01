@@ -32,10 +32,13 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTableView>
 #include <QToolButton>
 
@@ -121,6 +124,36 @@ bool commitTouchSequence(QTest::QTouchEventSequence& sequence)
 	sequence.commit();
 	return true;
 #endif
+}
+
+//! What a musician never reads in the panel: a raw object id ("clip-12", "trk-3"), a command key
+//! ("clip.split"), snake_case, or a UUID (the T04 shapes of the GUI sweep).
+QStringList internalIdentifiersIn(const QString& text)
+{
+	const std::vector<QRegularExpression> patterns{
+		QRegularExpression(QStringLiteral("\\b(?:clip|trk|fx|ch)-\\d+\\b")),
+		QRegularExpression(QStringLiteral("\\b[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.]*\\b")),
+		QRegularExpression(QStringLiteral("\\b[a-z][a-z0-9]*_[a-z][a-z0-9]*\\b")),
+		QRegularExpression(QStringLiteral("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}\\b")),
+	};
+	QStringList found;
+	for (const QRegularExpression& pattern : patterns)
+	{
+		for (auto it = pattern.globalMatch(text); it.hasNext();) { found << it.next().captured(); }
+	}
+	return found;
+}
+
+//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the panel exactly as
+//! the driven click left it. Unset (every ordinary run) it does nothing.
+void keepPanelShot(TakeLanesPanel& panel, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	panel.resize(640, 460);
+	panel.show();
+	QCoreApplication::processEvents();
+	panel.grab().save(QDir(dir).filePath(name + QStringLiteral(".png")));
 }
 
 
@@ -227,6 +260,52 @@ private slots:
 			QVERIFY2(!button->property("controlCommand").toString().isEmpty(),
 				qPrintable(QStringLiteral("an undeclared button: ") + button->text()));
 		}
+	}
+
+	//! gui-1129 (GUI sweep T04): the status line speaks to the musician. A refused consolidation
+	//! names the clip by its place in the bar and says what to do - not the engine's clip id
+	//! ("clip-12") and not the command behind the button ("clip.split"); the line a consolidation
+	//! that worked leaves names the action, not the command key ("clip.consolidate: done").
+	void theConsolidateStatusShowsNoClipIdOrCommandKey()
+	{
+		const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+		ControlResult error;
+		Track* track = control::resolveTrack(id, &error);
+		QVERIFY(track != nullptr);
+		SampleClip* take = addTake(track, 0.5f);
+		const int length = take->length().getTicks();
+		QVERIFY(length > 1);
+		TakeLanesPanel panel(id);
+		QTest::mouseClick(panel.addLaneButton(), Qt::LeftButton);
+		QVERIFY(run(QStringLiteral("comp.assign"), {{QStringLiteral("clip"), control::clipIdOf(take)},
+			{QStringLiteral("lane"), 0}}).ok);
+		// The comp covers the first half only, so the take crosses its edge and the button refuses.
+		QVERIFY(run(QStringLiteral("comp.select"), {{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length / 2}, {QStringLiteral("lane"), 0}}).ok);
+		panel.refresh();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		const QString refused = panel.statusText();
+		const QStringList leaked = internalIdentifiersIn(refused);
+		QVERIFY2(leaked.isEmpty(), qPrintable(QStringLiteral("the refusal shows %1: \"%2\"")
+			.arg(leaked.join(QStringLiteral(", ")), refused)));
+		QVERIFY2(!refused.contains(control::clipIdOf(take)), qPrintable(refused));
+		QVERIFY2(refused.contains(QStringLiteral("split")),  // and it still says the way forward
+			qPrintable(QStringLiteral("the refusal gives no way forward: \"") + refused + QStringLiteral("\"")));
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-refused"));
+
+		// The whole take comped: the same button does the work and says so in words.
+		QVERIFY(run(QStringLiteral("comp.select"), {{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length}, {QStringLiteral("lane"), 0}}).ok);
+		panel.refresh();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		const QString done = panel.statusText();
+		const QStringList doneLeak = internalIdentifiersIn(done);
+		QVERIFY2(doneLeak.isEmpty(), qPrintable(QStringLiteral("the done line shows %1: \"%2\"")
+			.arg(doneLeak.join(QStringLiteral(", ")), done)));
+		QVERIFY2(done.contains(QStringLiteral("done")), qPrintable(done));
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-done"));
+		QCOMPARE(static_cast<int>(track->getClips().size()), 1);
 	}
 
 	void deletingSeveralCompRowsKeepsTheirOriginalRanges()

@@ -309,6 +309,8 @@ void populateGrid(QMenu* menu, int tracks, int scenes)
 	addCommandAction(menu, QObject::tr("Grid Size..."), QStringLiteral("session.set_grid"), [tracks, scenes] {
 		CommandCall size = call(QStringLiteral("session.set_grid"), {}, QObject::tr("Grid Size"));
 		size.defaults = {{QStringLiteral("tracks"), std::max(tracks, 1)}, {QStringLiteral("scenes"), std::max(scenes, 1)}};
+		// gui-1129: a person's dialog, titled Grid Size - its id is a wire detail, not a name to read.
+		size.showCommandId = false;
 		return size;
 	});
 	addCommandChoices(menu, QObject::tr("Launch Quantisation"), QStringLiteral("session.set_quantisation"),

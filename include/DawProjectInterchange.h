@@ -409,6 +409,14 @@ constexpr const char* DeviationTruncatedDirectory = "truncated_directory"; //!< 
 constexpr const char* DeviationMissingProject = "missing_project_entry"; //!< no project.xml to import
 constexpr const char* DeviationMissingReferenced = "missing_referenced_file"; //!< a <File path> the container lacks
 constexpr const char* DeviationDuplicateEntry = "duplicate_entry";      //!< one name twice; the last one is used
+//! An element the document's structure should have carried under a name this reader knows, found
+//! under a name it does not (a damaged `project.xml`), with the tracks or channels inside it
+//! reported rather than dropped in silence. `entry` is `project.xml`, the entry the damage is in.
+constexpr const char* DeviationDamagedStructure = "damaged_structure";
+
+//! The most `damaged_structure` deviations one document may report: a mangled or hostile document
+//! must not choose how large the reply grows, and the ones recorded already say the file is damaged.
+constexpr int DawProjectMaxStructureDeviations = 16;
 
 //! One deviation. `entry` is the ZIP entry (or the referenced path) it concerns,
 //! empty when it concerns the container as a whole.

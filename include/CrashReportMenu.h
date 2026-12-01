@@ -31,8 +31,10 @@
 
 #include "lmms_export.h"
 
+class QDialog;
 class QJsonObject;
 class QMenu;
+class QWidget;
 
 namespace lmms::gui
 {
@@ -40,11 +42,20 @@ namespace lmms::gui
 /*! KNOWN-LIMITATIONS "The crash reporter is drivable, and there is no way to see or send a report
  *  from the interface": a "Crash Reports" submenu of @a menu. Report Crashes arms and disarms the
  *  reporter (crash.enable / crash.disable - disarming deletes nothing); a disabled line re-reads
- *  crash.list_reports each time the submenu opens; Show Report Folder opens its directory; Stop
- *  Offering the Report acknowledges a pending one (crash.acknowledge_report, the file stays) and
- *  Delete the Report... discards it (crash.discard_report) after a confirmation, because the
- *  report's content cannot be recovered. There is no Send: this build has no upload. */
+ *  crash.list_reports each time the submenu opens; Show Reports... opens the list itself (every
+ *  report the reporter holds, or a line saying there is none - createCrashReportList below); Show
+ *  Report Folder opens its directory; Stop Offering the Report acknowledges a pending one
+ *  (crash.acknowledge_report, the file stays) and Delete the Report... discards it
+ *  (crash.discard_report) after a confirmation, because the report's content cannot be recovered.
+ *  There is no Send: this build has no upload. */
 LMMS_EXPORT QMenu* addCrashReportMenu(QMenu* menu);
+
+/*! The report list Show Reports... opens: one row per report crash.list_reports names, with its
+ *  size and last-written time, or the empty-state line when there is none - an empty list is an
+ *  answer, not an error. Read-only: nothing is uploaded, acknowledged or deleted here. @a parent
+ *  is the window the dialog belongs to (the menu's own window, so the list outlives the menu);
+ *  the caller owns the returned dialog. */
+LMMS_EXPORT QDialog* createCrashReportList(QWidget* parent);
 
 //! The status line for a crash.list_reports reply.
 LMMS_EXPORT QString crashReportStatusText(const QJsonObject& state);

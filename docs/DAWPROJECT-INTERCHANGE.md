@@ -157,6 +157,7 @@ first problem. Each of these is one entry in the reply's `deviations` array (`en
 | `missing_project_entry` | the container has no `project.xml` |
 | `missing_referenced_file` | `project.xml` has a `<File path="...">` (not `external="true"`) the container does not hold |
 | `duplicate_entry` | an entry name appears twice; the last one is used |
+| `damaged_structure` | `project.xml` holds an element this reader does not know (a renamed or misspelt `<Structure>`, say) around `<Track>` or `<Channel>` elements: what sits inside it was not imported, and this names the element and what it held. At most 16 per document |
 
 A deviation in an entry the importer does not use (an audio file, a damaged `metadata.xml`) does
 not stop the import: the readable content still imports and the reply lists what was not taken as
@@ -165,6 +166,15 @@ refusal (`InvalidArgs`) that writes nothing and whose message still lists *every
 that is not a ZIP, is spanned, or declares a directory past its own end has no usable directory and
 is refused with that one reason. The File menu item **Import DAWproject...** shows the same list
 in a dialog after an import that proceeded.
+
+**A structure this reader does not recognise is reported, not skipped in silence.** The reader walks
+`<Project>`, `<Transport>`, `<Structure>` and `<Arrangement>` by name, so a document whose structure
+element was renamed or damaged (a well-formed `<Structur>`, say) still parses: the tracks inside it
+simply cannot be reached. That loss is one `damaged_structure` deviation naming the element and the
+`<Track>`/`<Channel>` elements it held, so the import's reply - and the dialog after it - says what
+was dropped instead of replacing the session with what is left and saying nothing. Elements this
+module never carries (`<Resources>`, `<Markers>`, `<Video>`, `<Devices>`) hold none of those names
+and stay silent, exactly as before; the count is bounded at 16 per document.
 
 The `.mmpz` v2 project container shares the ZIP code but not this contract: it calls the strict
 `dawProjectZipRead`, which stays STORE-only and refuses on the first deviation.

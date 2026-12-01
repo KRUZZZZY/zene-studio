@@ -25,17 +25,22 @@ surface: `include/RevisionTimeline.h` and its three translation units
 Group `revisions`, three ids, registered from `src/core/ControlRegistryRegistrations.cpp` (declared in
 `include/ControlRegistryGroups.h` because `include/ControlRegistry.h` sits at the file-length ratchet):
 
-* **`revisions.list`** `{project?, include_git?}` → `{file, count, sources{}, revisions[],
+* **`revisions.list`** `{project?, include_git?, include_current?}` → `{file, count, sources{}, revisions[],
   git{in_repository, listed, reason, sizes_measured}}`. One entry per artefact, newest first, each with
   `id`, `source` (`rotation` | `backup` | `autosave` | `git`), UTC `timestamp`, `bytes`, `path`
   and `sha256`. An autosave is listed for a project only when its sidecar names that project (the rule
   `ProjectRecovery::decideRecovery` already applies to the startup prompt). The git half is bounded
-  (2500 ms) and optional in every direction, and says which.
+  (2500 ms) and optional in every direction, and says which. With `include_current` (the interface's
+  list) the project file as it is on disk is one more entry, id `live`, source `project`: the entry the
+  older revisions are compared with, so two saves list two entries.
 * **`revisions.compare`** `{project?, a, b?}` → each side's metadata + `comparison`: `identical`
   (bytes), `readable`, element counts per tag for both sides, and the differing tags. **Structural, not
   semantic**: `mmpz-git diff` owns the musical diff and is not re-implemented here. `b` defaults to the
   working file, the id `live`.
-* **`revisions.restore`** `{project?, id}` → the file on disk is replaced *after* the live file is
+* **`revisions.restore`** `{project?, id, reload?}` → with `reload` true and the file being the open
+  session's project, the session is reloaded from the restored file and ONE `control.undo` puts back the
+  file and the displaced session (unsaved changes included); without it the session is not touched. `live`
+  is refused. The file on disk is replaced *after* the live file is
   rotated into the keep-3 set, so `control.undo` restores revision 0 (or removes the file the restore
   created when there was none). Refused typed, before any write, when the id is unknown, the artefact
   is gone, or the live file is over the policy's 8 MiB per-revision cap.

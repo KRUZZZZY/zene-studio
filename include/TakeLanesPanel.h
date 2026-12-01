@@ -80,7 +80,9 @@ public:
 
 private:
 	QToolButton* makeButton(const QString& command, const QString& text);
-	void run(const QString& command, const QJsonObject& args);
+	//! Runs @a command and puts its outcome in the status line under @a label, the control's own
+	//! words: a musician reads "Consolidate the comp: done", never the command's key.
+	void run(const QString& label, const QString& command, const QJsonObject& args);
 	void audition(int lane);
 	void showLanes(const QJsonArray& lanes);
 	void showTakeGroups(const QJsonArray& groups);

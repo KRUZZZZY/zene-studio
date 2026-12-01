@@ -229,7 +229,7 @@ void SampleClip::armRecordTake()
 	// Journalling: the arm is one undo step (the track's checkpoint below). The clip's own changes
 	// while it records - the disarm that ends the recording - are not journalled, so one undo takes
 	// the whole recording back. Journalling resumes when the clip disarms.
-	if (!isRecord()) { setJournalling(true); }
+	if (!isRecord()) { setJournalling(true); m_recordInputChannel = -1; }
 	// The arm transition (the model signals changes only): a new arming, and a clip armed inside
 	// its span must not stay latched as playing from the pass before (BUGS P3).
 	if (isRecord())
@@ -1029,6 +1029,14 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	{
 		_this.setAttribute( "pos", startPosition() );
 	}
+	// The clip's name (gui-1129): authored state the Inspector's Name row
+	// (src/gui/shell/InspectorPanel.cpp), the arranger's description and
+	// clip.list's filter all read, and the one clip.import_file gives a dropped
+	// sample ("kick" from kick.wav). Additive like the window and the lead below:
+	// a clip nobody named writes nothing, so every project saved before this line
+	// serialises byte for byte as it did. MidiClip and PatternClip write theirs
+	// the same way, under the same attribute name.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "len", length() );
 	_this.setAttribute( "muted", isMuted() );
 	_this.setAttribute( "src", sampleFile() );
@@ -1086,6 +1094,13 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 
 void SampleClip::loadSettings( const QDomElement & _this )
 {
+	// The clip's name (gui-1129), reset on absence: the writer emits it only for a
+	// named clip, so an element without one (an older project, or a journal
+	// checkpoint taken before a rename) loads the clip unnamed and the rename's
+	// checkpoint stays a true inverse. MidiClip::loadSettings and
+	// PatternClip::loadSettings read their own the same way.
+	setName( _this.attribute( "name" ) );
+
 	if( _this.attribute( "pos" ).toInt() >= 0 )
 	{
 		movePosition( _this.attribute( "pos" ).toInt() );

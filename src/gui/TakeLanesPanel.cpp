@@ -102,7 +102,9 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_lanes = new QVBoxLayout;
 	outer->addLayout(m_lanes);
 	m_addLane = makeButton(QStringLiteral("comp.lane_add"), tr("Add lane"));
-	connect(m_addLane, &QToolButton::clicked, this, [this] { run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), m_trackId}}); });
+	connect(m_addLane, &QToolButton::clicked, this, [this] {
+		run(tr("Add lane"), QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), m_trackId}});
+	});
 	auto* head = new QHBoxLayout;
 	head->addWidget(m_addLane);
 	outer->addLayout(head);
@@ -126,7 +128,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 		const int lane = m_takeChoice->currentData(Qt::UserRole + 1).toInt();
 		if (!clip.isEmpty())
 		{
-			run(QStringLiteral("comp.take_select"), {{QStringLiteral("clip"), clip},
+			run(tr("Use take"), QStringLiteral("comp.take_select"), {{QStringLiteral("clip"), clip},
 				{QStringLiteral("lane"), lane}});
 		}
 	});
@@ -135,7 +137,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_playAllTakes->setAccessibleName(tr("Play all takes"));
 	m_playAllTakes->setProperty("controlCommand", QStringLiteral("comp.play_all_takes"));
 	connect(m_playAllTakes, &QCheckBox::toggled, this, [this](bool enabled) {
-		run(QStringLiteral("comp.play_all_takes"), {{QStringLiteral("track"), m_trackId},
+		run(tr("Play all takes"), QStringLiteral("comp.play_all_takes"), {{QStringLiteral("track"), m_trackId},
 			{QStringLiteral("enabled"), enabled}});
 	});
 	takes->addWidget(m_playAllTakes);
@@ -188,7 +190,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_lane->setAccessibleName(tr("Lane to comp in"));
 	m_comp = makeButton(QStringLiteral("comp.select"), tr("Comp"));
 	connect(m_comp, &QToolButton::clicked, this, [this] {
-		run(QStringLiteral("comp.select"), {{QStringLiteral("track"), m_trackId},
+		run(tr("Comp"), QStringLiteral("comp.select"), {{QStringLiteral("track"), m_trackId},
 			{QStringLiteral("begin"), m_begin->value()}, {QStringLiteral("end"), m_end->value()},
 			{QStringLiteral("lane"), m_lane->currentData().toInt()}});
 	});
@@ -208,7 +210,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 			args.insert(QStringLiteral("start"), m_spanBegin);
 			args.insert(QStringLiteral("end"), m_spanEnd);
 		}
-		run(QStringLiteral("clip.consolidate"), args);
+		run(tr("Consolidate the comp"), QStringLiteral("clip.consolidate"), args);
 	});
 	outer->addWidget(m_consolidate);
 	m_status = new QLabel(this);
@@ -233,10 +235,10 @@ QToolButton* TakeLanesPanel::makeButton(const QString& command, const QString& t
 }
 
 
-void TakeLanesPanel::run(const QString& command, const QJsonObject& args)
+void TakeLanesPanel::run(const QString& label, const QString& command, const QJsonObject& args)
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
-	m_status->setText(result.ok ? tr("%1: done").arg(command) : result.errorMessage);
+	m_status->setText(result.ok ? tr("%1: done").arg(label) : result.errorMessage);
 	refresh();
 }
 

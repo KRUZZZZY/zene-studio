@@ -80,11 +80,6 @@ ControlResult dispatch(QWidget* parent, const QString& id, const QJsonObject& ar
 	return runCommand(parent, CommandCall{id, args, {}, QString(), false});
 }
 
-QString shortLabel(const QString& name)
-{
-	return QFontMetrics(tokens::font(tokens::TextRole::Small)).elidedText(name, Qt::ElideRight, kCellWidth - 4);
-}
-
 QToolButton* headerButton(const QString& icon, const QString& tip, QWidget* parent)
 {
 	auto* button = new QToolButton(parent);
@@ -103,7 +98,7 @@ QWidget* comboCell(ComboBoxModel* model, const QString& name, QWidget* parent)
 	auto* column = new QVBoxLayout(cell);
 	column->setContentsMargins(0, 0, 0, 0);
 	column->setSpacing(tokens::space::xxs);
-	auto* caption = new QLabel(shortLabel(name), cell);
+	auto* caption = new QLabel(name, cell);
 	caption->setObjectName(QStringLiteral("deviceCaption"));
 	auto* box = new ComboBox(cell);
 	box->setModel(model);
@@ -116,20 +111,22 @@ QWidget* comboCell(ComboBoxModel* model, const QString& name, QWidget* parent)
 }
 
 //! The flat control for one parameter model, captioned @a name (its alias when it has one, MX-097);
-//! nullptr for a kind the card does not draw.
+//! nullptr for a kind the card does not draw. The caption is the whole name, never a cut of it: every
+//! control here sizes itself to its caption, so the card is as wide as its widest caption needs - a
+//! parameter the user cannot read at a glance was the gui-1129 defect.
 QWidget* parameterWidget(AutomatableModel* model, const QString& name, QWidget* parent)
 {
 	QWidget* widget = nullptr;
 	if (auto* boolean = qobject_cast<BoolModel*>(model))
 	{
-		auto* box = new LedCheckBox(shortLabel(name), parent);
+		auto* box = new LedCheckBox(name, parent);
 		box->setModel(boolean);
 		widget = box;
 	}
 	else if (auto* choice = qobject_cast<ComboBoxModel*>(model)) { widget = comboCell(choice, name, parent); }
 	else if (auto* number = qobject_cast<FloatModel*>(model))
 	{
-		auto* knob = new Knob(KnobType::Bright26, shortLabel(name), parent);
+		auto* knob = new Knob(KnobType::Bright26, name, parent);
 		knob->setFont(tokens::font(tokens::TextRole::Small));
 		knob->setModel(number);
 		knob->setHintText(name + QLatin1Char(':'), QString());
@@ -137,7 +134,7 @@ QWidget* parameterWidget(AutomatableModel* model, const QString& name, QWidget* 
 	}
 	else if (auto* integer = qobject_cast<IntModel*>(model))
 	{
-		auto* field = new ReadoutField(shortLabel(name), parent);
+		auto* field = new ReadoutField(name, parent);
 		field->bind(integer, [](int v) { return QString::number(v); });
 		widget = field;
 	}

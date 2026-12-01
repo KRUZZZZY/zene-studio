@@ -166,6 +166,8 @@ set(LMMS_SRCS
 	core/AudioEngine.cpp
 	# 0.5.0 L10 (Q050-156): the bounded input take recorded into a sampler (include/SamplerTakeRecorder.h).
 	core/SamplerTakeRecorder.cpp
+	# A record-armed sample track records into a clip when the transport records (include/ArmedTrackRecordClips.h).
+	core/ArmedTrackRecordClips.cpp
 	core/AudioEngineProfiler.cpp
 	core/AudioEngineWorkerThread.cpp
 	# The worker wake's platform half (Q050-167): compare-and-wait on the generation word,

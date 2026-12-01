@@ -74,9 +74,7 @@ QStringList shape(const MidiClip* clip)
 {
 	QStringList out;
 	for (const Note* note : clip->notes())
-	{
 		out << QStringLiteral("%1@%2+%3").arg(note->key()).arg(note->pos().getTicks()).arg(note->length().getTicks());
-	}
 	return out;
 }
 

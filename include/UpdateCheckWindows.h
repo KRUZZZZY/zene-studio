@@ -34,9 +34,10 @@ namespace lmms::gui
 {
 
 /*! Q050-501. No Q_OBJECT here, as with TelemetryConsentDialog.h: -DZENE_UPDATE_CHECK=OFF removes the .cpp.
- *  The windows are found by object name: "updateConsentDialog" (buttons "updateConsentYes", "updateConsentNo", check
- *  box "updateConsentPrereleases") and "updateNoticeDialog" (label "updateNoticeHeading", notes "updateNoticeNotes",
- *  button "updateNoticeDownload"). Neither is modal: nothing about them can hold up the program. */
+ *  The windows are found by object name: "updateConsentDialog" (heading label "updateConsentHeading" repeating the
+ *  window title in the content, buttons "updateConsentYes", "updateConsentNo", check box "updateConsentPrereleases")
+ *  and "updateNoticeDialog" (label "updateNoticeHeading", notes "updateNoticeNotes", button
+ *  "updateNoticeDownload"). Neither is modal: nothing about them can hold up the program. */
 
 //! Help > Check for Updates, running window.update_check.
 LMMS_EXPORT void addUpdateCheckMenuEntry(QMenu* help);

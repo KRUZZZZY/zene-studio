@@ -160,7 +160,8 @@ QList<PaletteEntry> registryEntries(const QList<PaletteEntry>& menuEntries,
 		entry.command = id;
 		entry.form = !command->argsSchema.value(QStringLiteral("properties")).toObject().isEmpty();
 		entry.irreversible = commandIsIrreversible(id);
-		entry.detail = command->description;
+		// The same reading the command form's about line gives (gui-1129): the registry keeps its own text.
+		entry.detail = commandDescriptionInWords(id);
 		out.append(entry);
 	}
 	return out;

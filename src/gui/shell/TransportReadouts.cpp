@@ -145,11 +145,13 @@ void ReadoutField::paintEvent(QPaintEvent*)
 	p.setFont(tokens::font(tokens::TextRole::Caption));
 	p.setPen(pal.textMuted);
 	p.drawText(QRect(inner.left(), inner.top(), inner.width(), kCaptionHeight), Qt::AlignLeft | Qt::AlignVCenter,
-		m_caption.toUpper());
+		p.fontMetrics().elidedText(m_caption.toUpper(), Qt::ElideRight, inner.width()));
 	p.setFont(tokens::font(tokens::TextRole::Display));
 	p.setPen(pal.text);
+	// A caption or value too long for a field the layout gave less than its sizeHint ends in an ellipsis, never
+	// a silent cut (ComboBox's rule for a value); the whole value stays readable in the accessible description.
 	p.drawText(QRect(inner.left(), inner.top() + kCaptionHeight, inner.width(), inner.height() - kCaptionHeight),
-		Qt::AlignLeft | Qt::AlignVCenter, m_value);
+		Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(m_value, Qt::ElideRight, inner.width()));
 }
 
 void ReadoutField::mousePressEvent(QMouseEvent* event)

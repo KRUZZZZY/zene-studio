@@ -104,7 +104,7 @@ InstrumentTrackWindow::InstrumentTrackWindow( InstrumentTrackView * _itv ) :
 	// setup line edit for changing instrument track name
 	m_nameLineEdit = new QLineEdit;
 	m_nameLineEdit->setAccessibleName(tr("Track name")); // R8.5
-	connect( m_nameLineEdit, SIGNAL( textChanged( const QString& ) ),
+	connect( m_nameLineEdit, SIGNAL( textEdited( const QString& ) ),
 				this, SLOT( textChanged( const QString& ) ) );
 
 	m_nameLineEdit->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed));

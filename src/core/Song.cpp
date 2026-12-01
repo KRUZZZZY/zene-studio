@@ -23,6 +23,7 @@
  */
 
 #include "Song.h"
+#include "ArmedTrackRecordClips.h"
 #include <QTextStream>
 #include <QCoreApplication>
 #include <QDebug>
@@ -1096,6 +1097,8 @@ void Song::startSongPlayback( bool recording )
 	// and playAndRecord's flag was set after this returned, so a period in THAT gap marked
 	// a record clip as playing without starting its handle and the take stayed empty. The
 	// model lock is recursive, so the slots' own requestChangeInModel() nests.
+	// A record pass gives every armed sample track a clip to record into, before the transport runs.
+	if( recording || latched ) { armedtrack::prepareRecordClips( this, TimePos( getPlayPos( PlayMode::Song ).getTicks() ) ); }
 	Engine::audioEngine()->requestChangeInModel();
 	if( recording || latched ) { m_recording = true; }
 
@@ -2002,6 +2005,16 @@ void Song::createNewProjectFromTemplate( const QString & templ )
 	setProjectFileName("");
 	// update window title
 	m_loadOnLaunch = false;
+
+	// gui-1129 (B17): loadProject() left the document clean, but work it
+	// deferred (queued slots from the load and from the file-name change above)
+	// would still run later and mark the NEW, untouched project modified, so
+	// Ctrl+N then Ctrl+O prompted to save it. Drain it now and reset the flag,
+	// as the fallback path in createNewProject() does. A refused load leaves the
+	// PREVIOUS project loaded, whose unsaved edits must keep their marker.
+	if( !m_loadRefusal.isEmpty() ) { return; }
+	QCoreApplication::sendPostedEvents();
+	setModified(false);
 }
 
 

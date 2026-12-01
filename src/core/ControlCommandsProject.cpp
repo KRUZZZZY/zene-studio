@@ -34,6 +34,7 @@
 #include <QTemporaryFile>
 #include <QtEndian>
 
+#include "ConfigManager.h"
 #include "ControlExportPresetSupport.h"
 #include "ControlHardwareIoSupport.h"
 #include "ControlRenderStaging.h"
@@ -566,6 +567,13 @@ void registerRenderRender(ControlRegistry& registry)
 
 } // namespace
 
+QStringList controlRenderChildConfigArgs()
+{
+	const QString& file = ConfigManager::inst()->configFile();
+	if (file.isEmpty()) { return {}; }
+	return {QStringLiteral("-c"), file};
+}
+
 QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd)
 {
@@ -580,6 +588,7 @@ QStringList controlRenderCliArguments(const QString& project, const QString& out
 	{
 		arguments << QStringLiteral("--loudness-report");
 	}
+	arguments += controlRenderChildConfigArgs();
 	return arguments;
 }
 

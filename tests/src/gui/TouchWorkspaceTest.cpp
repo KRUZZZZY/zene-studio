@@ -193,8 +193,8 @@ private slots:
 		QMenu menu;
 		populateCustomiseExtras(&menu);
 		QAction* standard = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"),
-			QStringLiteral("standard")});
-		QAction* touch = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("touch")});
+			QStringLiteral("Standard")});
+		QAction* touch = menuAction(&menu, {QStringLiteral("Theme"), QStringLiteral("Workspace"), QStringLiteral("Touch")});
 		QVERIFY2(standard != nullptr && touch != nullptr, "Customise > Theme > Workspace should offer both choices");
 		QCOMPARE(standard->property("controlCommand").toString(), QStringLiteral("window.appearance"));
 		QCOMPARE(touch->property("controlCommand").toString(), QStringLiteral("window.appearance"));

@@ -595,7 +595,11 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 	QLinearGradient lingrad(0, 0, 0, height());
 	QColor c = painter.background().color();
 	if (muted) { c = c.darker(150); }
-	if (selected) { c = c.darker(150); }
+	// The selected body is darkened less than a muted one (120, not 150): the waveform is the clip's
+	// content and has to stay legible ON that body, and at 150 the theme's clip ink reaches only 2.2:1
+	// there, 3.0:1 at 130 (GUI SWEEP 050/m0-train-56). Still darker than an unselected clip, so
+	// selection reads, and muted clips keep their own, deader shade.
+	if (selected) { c = c.darker(120); }
 
 	lingrad.setColorAt( 1, c.darker( 300 ) );
 	lingrad.setColorAt( 0, c );
@@ -622,10 +626,9 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 		penColor.setHsv(penColor.hsvHue(), penColor.hsvSaturation() / 4, penColor.value());
 		p.setPen(penColor.darker(250));
 	}
-	if (selected)
-	{
-		p.setPen(p.pen().brush().color().darker(150));
-	}
+	// A selected clip's body above is already darker than an unselected one. Darkening the waveform's
+	// ink WITH it (the inherited behaviour) moves the content towards its own background and was the
+	// second half of the sweep failure, so the ink keeps the colour it has on an unselected clip.
 
 	const int spacing = BORDER_WIDTH + 1;
 	const float ppb = fixedClips() ?

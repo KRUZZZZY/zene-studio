@@ -156,8 +156,9 @@ QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, c
 	sub->setEnabled(!values.isEmpty());
 	for (const QJsonValue& value : values)
 	{
-		const QString text = flag ? (value.toBool() ? QObject::tr("On") : QObject::tr("Off")) : valueText(value);
-		QAction* action = sub->addAction(text);
+		// The words a person reads - On/Off, "Pre fader" - the same ones the form's choice box shows
+		// (CommandFormFields.cpp:189), never the raw wire value a schema names (gui-1129).
+		QAction* action = sub->addAction(choiceLabel(value));
 		action->setProperty("controlCommand", id);
 		QObject::connect(action, &QAction::triggered, sub, [sub, key, value, make] {
 			CommandCall call = make();

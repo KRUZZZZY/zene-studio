@@ -26,16 +26,26 @@
  *  socket, a report file written where a crash would write it, then from the menu - the line
  *  names the report as not yet offered, Stop Offering acknowledges it (the file stays), Delete
  *  asks first (a No keeps it) and then discards it, Show Report Folder opens the report
- *  directory, and Report Crashes disarms. POSIX only: on Windows the module is a documented no-op
- *  and every writer refuses (include/CrashReporter.h). */
+ *  directory, and Report Crashes disarms. Show Reports... opens the list itself: every report
+ *  the reporter holds with its size and last-written time, or a line saying there is none.
+ *  POSIX only: on Windows the module is a documented no-op and every writer refuses
+ *  (include/CrashReporter.h). */
 
 #include <QtTest>
 
 #include <QAction>
+#include <QDateTime>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLocale>
 #include <QMenu>
+#include <QPixmap>
+#include <QTableWidget>
 #include <QTemporaryDir>
 
 #include "ConfigManager.h"
@@ -48,6 +58,10 @@ using namespace lmms::gui;
 
 namespace
 {
+
+//! An INJECTED last-written time (2021-03-03T21:06:07Z), never the clock: a list that shows "now"
+//! instead of the report's own time cannot pass the row check below.
+constexpr qint64 kReportWrittenAt = 1614805567;
 
 QJsonObject reports()
 {
@@ -64,6 +78,72 @@ QAction* item(QMenu* menu, const QString& text)
 }
 
 QString line(QMenu* menu) { return menu->actions().at(1)->text(); }
+
+//! The submenu entry that lets a user READ the reports; nullptr when the submenu offers no list.
+QAction* reportListEntry(QMenu* menu) { return item(menu, QStringLiteral("Show Reports...")); }
+
+//! Opens the list the way a user does - the Help menu's own entry - and returns the dialog.
+QDialog* openReportList(QWidget* host)
+{
+	QMenu* help = new QMenu(host);
+	QAction* entry = reportListEntry(addCrashReportMenu(help));
+	if (entry == nullptr) { return nullptr; }
+	entry->trigger();
+	return host->findChild<QDialog*>(QStringLiteral("crashReportList"));
+}
+
+QTableWidget* reportTable(QDialog* dialog)
+{
+	return dialog != nullptr ? dialog->findChild<QTableWidget*>(QStringLiteral("crashReportListTable")) : nullptr;
+}
+
+QLabel* reportEmptyLine(QDialog* dialog)
+{
+	return dialog != nullptr ? dialog->findChild<QLabel*>(QStringLiteral("crashReportListEmpty")) : nullptr;
+}
+
+//! One row names the report, its size and when it was written - all three from the reply.
+void checkReportRow(QTableWidget* table, int row, const QJsonObject& report)
+{
+	QVERIFY2(table->item(row, 0) && table->item(row, 1) && table->item(row, 2),
+		qPrintable(QStringLiteral("row %1 is incomplete").arg(row)));
+	const QString path = report.value(QStringLiteral("path")).toString();
+	QCOMPARE(table->item(row, 0)->text(), QFileInfo(path).fileName());
+	QCOMPARE(table->item(row, 0)->toolTip(), path);
+	QCOMPARE(table->item(row, 1)->text(),
+		QLocale().formattedDataSize(static_cast<qint64>(report.value(QStringLiteral("bytes")).toDouble())));
+	QCOMPARE(table->item(row, 2)->text(), QLocale().toString(
+		QDateTime::fromSecsSinceEpoch(static_cast<qint64>(report.value(QStringLiteral("modified_unix")).toDouble())),
+		QLocale::ShortFormat));
+}
+
+//! Writes a report where the reporter would write one, at the injected time above.
+void writeReportFile(const QString& reportPath)
+{
+	QVERIFY(QDir().mkpath(QFileInfo(reportPath).path()));
+	QFile report(reportPath);
+	QVERIFY(report.open(QIODevice::WriteOnly));
+	QVERIFY(report.write("zene crash report (test)\n") > 0);
+	// The write reaches the file FIRST: a flush after setFileTime() re-stamps the mtime to now.
+	QVERIFY(report.flush());
+	QVERIFY(report.setFileTime(QDateTime::fromSecsSinceEpoch(kReportWrittenAt), QFileDevice::FileModificationTime));
+	QCOMPARE(QFileInfo(reportPath).lastModified().toSecsSinceEpoch(), kReportWrittenAt);
+}
+
+/*! A PNG of @a widget in the directory ZENE_UITEST_SHOTS names, and a no-op when it names none.
+ *  The GUI evidence for this fix: the images show the submenu the user opens and the list it
+ *  leads to, rendered from the very widgets the assertions above are about. The verdicts stay the
+ *  assertions' - a missing image only fails a run that asked for images.
+ */
+void saveShot(QWidget* widget, const QString& name)
+{
+	const QString directory = qEnvironmentVariable("ZENE_UITEST_SHOTS");
+	if (directory.isEmpty()) { return; }
+	QVERIFY(QDir().mkpath(directory));
+	const QPixmap shot = widget->grab();
+	QVERIFY2(!shot.isNull(), qPrintable(name));
+	QVERIFY2(shot.save(QDir(directory).filePath(name)), qPrintable(name));
+}
 
 } // namespace
 
@@ -159,6 +239,75 @@ private slots:
 		QVERIFY(!reports().value(QStringLiteral("armed")).toBool());
 		QVERIFY(!arm->isChecked());
 		QCOMPARE(line(crash), QStringLiteral("Not armed, no report"));
+	}
+
+	//! The finding: the submenu showed a status line and offered no way to READ the reports.
+	void theSubmenuOpensTheReportList()
+	{
+		QWidget host;
+		QMenu* help = new QMenu(&host);
+		QMenu* crash = addCrashReportMenu(help);
+		QAction* entry = reportListEntry(crash);
+		QVERIFY2(entry != nullptr, "Help > Crash Reports has no entry that opens the report list");
+		QVERIFY(entry->isEnabled());
+		// Declaring the read keeps the item a registry action (A15).
+		QCOMPARE(entry->data().toString(), QStringLiteral("crash.list_reports"));
+		// The submenu as the user sees it, with the entry that opens the list on it.
+		crash->popup(QPoint(0, 0));
+		saveShot(crash, QStringLiteral("1-crash-reports-submenu.png"));
+		crash->hide();
+		entry->trigger();
+		QDialog* dialog = host.findChild<QDialog*>(QStringLiteral("crashReportList"));
+		QVERIFY2(dialog != nullptr, "the entry did not open a report-list dialog");
+		QVERIFY(dialog->windowTitle().contains(QStringLiteral("Crash Report")));
+		QVERIFY(reportTable(dialog) != nullptr);
+		QVERIFY(reportEmptyLine(dialog) != nullptr);
+		dialog->close();
+	}
+
+	//! "read the list (may be empty)": the dialog shows the reports the reporter holds, or says none.
+	void theReportListShowsTheReportItHolds()
+	{
+		const QString reportPath = reports().value(QStringLiteral("report_path")).toString();
+		// A build with no reporter (Windows is a documented no-op, include/CrashReporter.h) names no
+		// path, so the list can only ever be empty there - which is the first half of the contract.
+		if (!reportPath.isEmpty()) { QFile::remove(reportPath); }
+		{
+			QWidget host;
+			QDialog* dialog = openReportList(&host);
+			QVERIFY(dialog != nullptr);
+			QTableWidget* table = reportTable(dialog);
+			QLabel* empty = reportEmptyLine(dialog);
+			QVERIFY(table != nullptr && empty != nullptr);
+			QCOMPARE(table->rowCount(), 0);
+			QVERIFY(!table->isVisibleTo(dialog));
+			QVERIFY2(empty->isVisibleTo(dialog), "an empty list shows no line saying there is no report");
+			QVERIFY2(empty->text().contains(QStringLiteral("No crash report")), qPrintable(empty->text()));
+			saveShot(dialog, QStringLiteral("2-crash-report-list-empty.png"));
+			dialog->close();
+		}
+		if (reportPath.isEmpty()) { return; }
+		writeReportFile(reportPath);
+		{
+			QWidget host;
+			QDialog* dialog = openReportList(&host);
+			QVERIFY(dialog != nullptr);
+			QTableWidget* table = reportTable(dialog);
+			QLabel* empty = reportEmptyLine(dialog);
+			QVERIFY(table != nullptr && empty != nullptr);
+			const QJsonArray listed = reports().value(QStringLiteral("reports")).toArray();
+			QCOMPARE(listed.size(), 1);
+			QCOMPARE(table->rowCount(), 1);
+			QVERIFY(table->isVisibleTo(dialog));
+			QVERIFY(!empty->isVisibleTo(dialog));
+			checkReportRow(table, 0, listed.at(0).toObject());
+			// The report's own last-written time, not the clock.
+			QCOMPARE(table->item(0, 2)->text(),
+				QLocale().toString(QDateTime::fromSecsSinceEpoch(kReportWrittenAt), QLocale::ShortFormat));
+			saveShot(dialog, QStringLiteral("3-crash-report-list-one-report.png"));
+			dialog->close();
+		}
+		QFile::remove(reportPath);
 	}
 
 private:

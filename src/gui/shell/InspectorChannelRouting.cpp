@@ -43,6 +43,7 @@
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "DesignTokens.h"
+#include "DevicePicker.h"
 #include "Engine.h"
 #include "Effect.h"
 #include "EffectChain.h"
@@ -98,6 +99,27 @@ QPushButton* commandButton(const QString& text, const CommandCall& call, QWidget
 	return button;
 }
 
+//! gui-1129: a chain's add button - the searchable device picker the Device panel and the rack use
+//! (DevicePicker.h), then plugin.load with the chosen dev-<n> on @a target: the call the socket takes, one
+//! undo step, and no command form (whose help named 'fx-<n>', plugin.param_get / plugin.param_set and
+//! "Command ID: plugin.load" instead of an effect).
+QPushButton* addInsertButton(const QString& text, const QString& target, const QString& title, QWidget* parent,
+	const std::function<void()>& rebuild)
+{
+	auto* button = new QPushButton(text, parent);
+	button->setProperty("controlCommand", QStringLiteral("plugin.load"));
+	QObject::connect(button, &QPushButton::clicked, parent, [self = QPointer<QPushButton>(button), target, title, rebuild] {
+		const QString device = DevicePicker::pick(self, DevicePicker::Kind::Effect, title);
+		// The picker is modal: the section may have gone (another selection) while it was open.
+		if (self.isNull() || device.isEmpty()) { return; }
+		// runCommand: a refused load is shown, not swallowed. A device whose files went away since the
+		// picker listed them says why.
+		if (runCommand(self->window(), CommandCall{QStringLiteral("plugin.load"),
+			{{QStringLiteral("target"), target}, {QStringLiteral("device"), device}}, {}, title, false}).ok) { rebuild(); }
+	});
+	return button;
+}
+
 using DeviceSwitch = std::pair<QPointer<QCheckBox>, QPointer<Effect>>;
 
 //! plugin.bypass from elsewhere (an undo, the rack's switch, a script) emits no chain signal, so each switch
@@ -143,8 +165,7 @@ void addChain(QVBoxLayout* column, const QString& title, const EffectChain& chai
 		column->addWidget(on);
 	}
 	followDevices(parent, switches);
-	column->addWidget(commandButton(QObject::tr("Add Insert..."), CommandCall{QStringLiteral("plugin.load"),
-		{{QStringLiteral("target"), id}}, {}, QObject::tr("Add an insert"), true}, parent, rebuild));
+	column->addWidget(addInsertButton(QObject::tr("Add Insert..."), id, QObject::tr("Add an insert"), parent, rebuild));
 }
 
 //! The inserts before the fader, then (0.5.0 MX-082) those after it, addressed as "ch-<n>/post".

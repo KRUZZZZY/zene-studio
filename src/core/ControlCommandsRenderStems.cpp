@@ -179,6 +179,7 @@ bool runCliStemExport(const QString& projectPath, const StemRequest& request,
 		QStringLiteral("-f"), request.formatName};
 	arguments += controlExportPresetRenderArgs(request.settings);
 	arguments << QStringLiteral("--tail-bars") << QString::number(request.tailBars);
+	arguments += controlRenderChildConfigArgs();
 
 	// The child's error text goes to a FILE, not to a pipe (see tailOfFile): the
 	// child must never block on a full pipe, and the file is read back, bounded.

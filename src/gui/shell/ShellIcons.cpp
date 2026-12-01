@@ -96,6 +96,13 @@ const std::map<QString, QString>& shellTable()
 
 //! The inherited interface's icon names (embed::getIconPixmap) -> Lucide icon names: every
 //! bitmap icon the old interface drew is drawn from the one modern set instead.
+//!
+//! A card BACKGROUND is artwork, not an icon, so it is deliberately absent here: effect_plugin is
+//! EffectView's 214 x 57 card, drawn behind its W/D and DECAY knobs and its Controls button, and
+//! envelope_graph, lfo_graph and output_graph are stretched behind a whole graph. Rendered as a
+//! glyph one covered the controls it sits behind (a 57 px wand across the effect card,
+//! 050/m0-train-56). Absent, embed::getIconPixmap falls through to the artwork itself, which is
+//! the size each of those widgets sizes itself by.
 const std::map<QString, QString>& legacyTable()
 {
 	static const std::map<QString, QString> table{
@@ -155,8 +162,6 @@ const std::map<QString, QString>& legacyTable()
 		{"edit_tangent", "spline"},
 		{"edit_undo", "undo-2"},
 		{"edit_unlink", "unlink"},
-		{"effect_plugin", "wand-sparkles"},
-		{"envelope_graph", "activity"},
 		{"error", "circle-alert"},
 		{"exit", "log-out"},
 		{"file", "file"},
@@ -178,7 +183,6 @@ const std::map<QString, QString>& legacyTable()
 		{"insert_bar", "square-plus"},
 		{"instrument_track", "piano"},
 		{"keep_stop_position", "map-pin"},
-		{"lfo_graph", "activity"},
 		{"loop_points_off", "repeat"},
 		{"loop_points_on", "repeat"},
 		{"master_pitch", "arrow-up-down"},
@@ -205,7 +209,6 @@ const std::map<QString, QString>& legacyTable()
 		{"note_thirtysecond", "music-2"},
 		{"note_triplet", "music-2"},
 		{"note_whole", "music-2"},
-		{"output_graph", "activity"},
 		{"pattern_track", "grid-3x3"},
 		{"pattern_track_btn", "grid-3x3"},
 		{"pause", "pause"},

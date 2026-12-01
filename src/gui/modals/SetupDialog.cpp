@@ -54,21 +54,15 @@
 #include "AudioAlsaSetupWidget.h"
 #include "AudioDummy.h"
 #include "AudioJack.h"
-#include "AudioOss.h"
 #include "AudioPortAudio.h"
 #include "AudioPulseAudio.h"
 #include "AudioSdl.h"
-#include "AudioSndio.h"
-#include "AudioSoundIo.h"
 
 // Platform-specific midi-interface classes.
-#include "MidiAlsaRaw.h"
 #include "MidiAlsaSeq.h"
 #include "MidiApple.h"
 #include "MidiDummy.h"
 #include "MidiJack.h"
-#include "MidiOss.h"
-#include "MidiSndio.h"
 #include "MidiWinMM.h"
 
 
@@ -90,6 +84,28 @@ inline void labelWidget(QWidget * w, const QString & txt)
 
 	boxLayout->addWidget(title);
 }
+
+
+namespace
+{
+
+//! Cluster gui-1129: a backend this build retired has no setup widget here, so the selector cannot open on it and
+//! nothing may dereference its widget. 'name' is replaced by a choice the selector offers - the first one, since a
+//! saved or running backend that is not in the list cannot be shown - and the replacement is saved, so the config
+//! and the dialog agree on a backend this build has.
+template<typename SetupWidget>
+void openOnOfferedBackend(QComboBox* interfaces, const QMap<QString, QString>& names,
+	const QMap<QString, SetupWidget*>& setupWidgets, const QString& key, QString& name)
+{
+	if (setupWidgets.contains(name)) { return; }
+	const QString offered = interfaces->count() > 0 ? names.value(interfaces->itemText(0)) : QString();
+	if (offered.isEmpty()) { return; }
+	name = offered;
+	interfaces->setCurrentIndex(0);
+	ConfigManager::inst()->setValue(QStringLiteral("audioengine"), key, offered);
+}
+
+} // namespace
 
 
 
@@ -560,24 +576,9 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 			new AudioPortAudioSetupWidget(as_w);
 #endif
 
-#ifdef LMMS_HAVE_SOUNDIO
-	m_audioIfaceSetupWidgets[AudioSoundIo::name()] =
-			new AudioSoundIo::setupWidget(as_w);
-#endif
-
 #ifdef LMMS_HAVE_SDL
 	m_audioIfaceSetupWidgets[AudioSdl::name()] =
 			new AudioSdl::setupWidget(as_w);
-#endif
-
-#ifdef LMMS_HAVE_OSS
-	m_audioIfaceSetupWidgets[AudioOss::name()] =
-			new AudioOss::setupWidget(as_w);
-#endif
-
-#ifdef LMMS_HAVE_SNDIO
-	m_audioIfaceSetupWidgets[AudioSndio::name()] =
-			new AudioSndio::setupWidget(as_w);
 #endif
 
 	m_audioIfaceSetupWidgets[AudioDummy::name()] =
@@ -611,6 +612,8 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 	}
 	m_audioInterfaces->
 		setCurrentIndex(m_audioInterfaces->findText(audioDevName));
+	openOnOfferedBackend(m_audioInterfaces, m_audioIfaceNames, m_audioIfaceSetupWidgets,
+		QStringLiteral("audiodev"), audioDevName);
 	m_audioIfaceSetupWidgets[audioDevName]->show();
 	audioInterfaceLayout->addWidget(new AudioOutputStatusBox(audioInterfaceBox,
 		m_audioInterfaces->findText(configuredDev) < 0 ? configuredDev : QString()));
@@ -734,23 +737,11 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 #ifdef LMMS_HAVE_ALSA
 	m_midiIfaceSetupWidgets[MidiAlsaSeq::name()] =
 			MidiSetupWidget::create<MidiAlsaSeq>(ms_w);
-	m_midiIfaceSetupWidgets[MidiAlsaRaw::name()] =
-			MidiSetupWidget::create<MidiAlsaRaw>(ms_w);
 #endif
 
 #ifdef LMMS_HAVE_JACK
 	m_midiIfaceSetupWidgets[MidiJack::name()] =
 			MidiSetupWidget::create<MidiJack>(ms_w);
-#endif
-
-#ifdef LMMS_HAVE_OSS
-	m_midiIfaceSetupWidgets[MidiOss::name()] =
-			MidiSetupWidget::create<MidiOss>(ms_w);
-#endif
-
-#ifdef LMMS_HAVE_SNDIO
-	m_midiIfaceSetupWidgets[MidiSndio::name()] =
-			MidiSetupWidget::create<MidiSndio>(ms_w);
 #endif
 
 #ifdef LMMS_HAVE_WINMM
@@ -789,6 +780,8 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 		ConfigManager::inst()->setValue("audioengine", "mididev", midiDevName);
 	}
 	m_midiInterfaces->setCurrentIndex(m_midiInterfaces->findText(midiDevName));
+	openOnOfferedBackend(m_midiInterfaces, m_midiIfaceNames, m_midiIfaceSetupWidgets,
+		QStringLiteral("mididev"), midiDevName);
 	m_midiIfaceSetupWidgets[midiDevName]->show();
 
 	connect(m_midiInterfaces, &QComboBox::textActivated, this, &SetupDialog::midiInterfaceChanged);

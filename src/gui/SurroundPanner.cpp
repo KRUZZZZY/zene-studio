@@ -31,6 +31,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -226,12 +227,38 @@ private:
 	QPointF m_point;
 };
 
-QSlider* percentSlider(double value, QWidget* parent)
+//! A percentage slider and the number beside it: the one row the form shows for a 0..1 value.
+struct PercentControl
+{
+	QSlider* slider = nullptr;
+	QLabel* readout = nullptr;
+};
+
+//! A 0..1 @a value as its slider and its visible readout, the readout kept in step with the handle.
+PercentControl percentControl(const QString& name, double value, QWidget* parent)
 {
 	auto* slider = new QSlider(Qt::Horizontal, parent);
 	slider->setRange(0, 100);
 	slider->setValue(static_cast<int>(value * 100.0 + 0.5));
-	return slider;
+	auto* readout = new QLabel(parent);
+	readout->setObjectName(name);
+	readout->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	readout->setMinimumWidth(readout->fontMetrics().horizontalAdvance(QStringLiteral("100 %")));
+	const auto describe = [slider, readout] { readout->setText(QObject::tr("%1 %").arg(slider->value())); };
+	QObject::connect(slider, &QSlider::valueChanged, readout, describe);
+	describe();
+	return {slider, readout};
+}
+
+//! The form row of a percent control: the slider, then its number.
+QWidget* percentRow(const PercentControl& control, QWidget* parent)
+{
+	auto* row = new QWidget(parent);
+	auto* layout = new QHBoxLayout(row);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->addWidget(control.slider, 1);
+	layout->addWidget(control.readout);
+	return row;
 }
 
 //! The window's controls, and the one call they make when a change ends.
@@ -239,8 +266,8 @@ struct Controls
 {
 	QString channelId;
 	PannerPad* pad = nullptr;
-	QSlider* lfe = nullptr;
-	QSlider* spread = nullptr;
+	PercentControl lfe;
+	PercentControl spread;
 	QCheckBox* enabled = nullptr;
 	QLabel* destination = nullptr;
 
@@ -310,8 +337,8 @@ void connectControls(QDialog* dialog, const Controls& controls)
 		const QPointF point = controls.pad->point();
 		controls.commit(dialog, {{QStringLiteral("x"), point.x()}, {QStringLiteral("y"), point.y()}, {QStringLiteral("enabled"), true}});
 	};
-	commitOnChange(controls.lfe, dialog, controls, QStringLiteral("lfe"));
-	commitOnChange(controls.spread, dialog, controls, QStringLiteral("spread"));
+	commitOnChange(controls.lfe.slider, dialog, controls, QStringLiteral("lfe"));
+	commitOnChange(controls.spread.slider, dialog, controls, QStringLiteral("spread"));
 	QObject::connect(controls.enabled, &QCheckBox::toggled, dialog, [dialog, controls](bool checked) {
 		controls.commit(dialog, {{QStringLiteral("enabled"), checked}});
 	});
@@ -333,18 +360,19 @@ void showSurroundPanner(const QString& channelId, QWidget* parent)
 	dialog->setWindowTitle(QObject::tr("Surround Panner - %1").arg(state.value(QStringLiteral("name")).toString()));
 	dialog->setProperty("controlCommand", QStringLiteral("mixer.surround_pan"));
 	Controls controls{channelId, new PannerPad(format, {pan.value(QStringLiteral("x")).toDouble(0.0), pan.value(QStringLiteral("y")).toDouble(1.0)}, dialog),
-		percentSlider(pan.value(QStringLiteral("lfe")).toDouble(), dialog), percentSlider(pan.value(QStringLiteral("spread")).toDouble(), dialog),
+		percentControl(QStringLiteral("surroundLfeValue"), pan.value(QStringLiteral("lfe")).toDouble(), dialog),
+		percentControl(QStringLiteral("surroundSpreadValue"), pan.value(QStringLiteral("spread")).toDouble(), dialog),
 		new QCheckBox(QObject::tr("Panner on"), dialog), new QLabel(destinationText(into), dialog)};
 	controls.enabled->setChecked(pan.value(QStringLiteral("enabled")).toBool());
-	controls.lfe->setAccessibleName(QObject::tr("LFE send"));
-	controls.spread->setAccessibleName(QObject::tr("Spread"));
+	controls.lfe.slider->setAccessibleName(QObject::tr("LFE send"));
+	controls.spread.slider->setAccessibleName(QObject::tr("Spread"));
 
 	auto* layout = new QVBoxLayout(dialog);
 	layout->addWidget(controls.destination);
 	layout->addWidget(controls.pad, 1);
 	auto* form = new QFormLayout;
-	form->addRow(QObject::tr("LFE"), controls.lfe);
-	form->addRow(QObject::tr("Spread"), controls.spread);
+	form->addRow(QObject::tr("LFE"), percentRow(controls.lfe, dialog));
+	form->addRow(QObject::tr("Spread"), percentRow(controls.spread, dialog));
 	form->addRow(QString(), controls.enabled);
 	layout->addLayout(form);
 	auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);

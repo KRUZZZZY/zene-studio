@@ -30,6 +30,7 @@
 
 #include <QCheckBox>
 #include <QChildEvent>
+#include <QCoreApplication>
 #include <QFont>
 #include <QGraphicsOpacityEffect>
 #include <QKeyEvent>
@@ -239,6 +240,25 @@ MixerChannelView::MixerChannelView(QWidget* parent, MixerView* mixerView, int ch
 }
 
 
+namespace
+{
+
+//! gui-1129: the keys MixerView::keyPressEvent gives the selected strip's fader (Up/Down and +/-).
+bool isSelectedFaderKey(const QKeyEvent* key)
+{
+	switch (key->key())
+	{
+		case Qt::Key_Up:
+		case Qt::Key_Down:
+		case Qt::Key_Plus:
+		case Qt::Key_Minus: return true;
+		default: return false;
+	}
+}
+
+} // namespace
+
+
 bool MixerChannelView::eventFilter(QObject* watched, QEvent* event)
 {
 	if (event->type() == QEvent::ChildAdded)
@@ -261,10 +281,22 @@ bool MixerChannelView::eventFilter(QObject* watched, QEvent* event)
 	else if (event->type() == QEvent::KeyPress)
 	{
 		auto* widget = qobject_cast<QWidget*>(watched);
-		if (widget != nullptr && widget != this && focusRank(widget) >= 0
-			&& handleTraversalKey(static_cast<QKeyEvent*>(event), widget))
+		auto* key = static_cast<QKeyEvent*>(event);
+		if (widget != nullptr && widget != this && focusRank(widget) >= 0)
 		{
-			return true;
+			if (handleTraversalKey(key, widget)) { return true; }
+			// gui-1129: the next Up/Down (or +/-) is the mixer's own selected-fader shortcut, but a knob in
+			// the strip nudges its own model and swallows the key (FloatModelEditorBase::keyPressEvent), so
+			// the fader never moved while the pointer was over the mixer. Hand the key on to the view that
+			// owns the shortcut. A send knob keeps its keys: its model is the selected source's send to this
+			// strip, and selecting the destination would hide the control being adjusted.
+			if (widget != m_sendKnob && isSelectedFaderKey(key))
+			{
+				if (m_mixerView->currentMixerChannel() != this) { m_mixerView->setCurrentMixerChannel(this); }
+				QCoreApplication::sendEvent(m_mixerView, key);
+				key->accept();
+				return true;
+			}
 		}
 	}
 	return QWidget::eventFilter(watched, event);

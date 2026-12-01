@@ -28,6 +28,7 @@
 #include <thread>
 
 #include <QAction>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -185,16 +186,14 @@ private slots:
 	void rescanPluginsRunsInTheBackgroundAndTheTasksListStopsIt()
 	{
 		QMenu parent;
-		QMenu* menu = addPluginQuarantineMenu(&parent);
-		emit menu->aboutToShow();
-		QAction* rescan = nullptr;
-		for (QAction* action : menu->actions())
-		{
-			if (action->text() == QLatin1String("Rescan Plugins")) { rescan = action; }
-		}
+		addPluginQuarantineMenu(&parent);
+		parent.actions().first()->trigger();
+		QDialog* dialog = parent.findChild<QDialog*>(QStringLiteral("PluginQuarantineDialog"));
+		QVERIFY2(dialog != nullptr, "Edit > Plugin Quarantine opens the quarantine dialog");
+		QPushButton* rescan = dialog->findChild<QPushButton*>(QStringLiteral("quarantineRescan"));
 		QVERIFY(rescan != nullptr);
 		const int before = PluginFactory::instance()->backgroundScanStatus().taskId;
-		rescan->trigger();
+		rescan->click();
 		QVERIFY(PluginFactory::instance()->backgroundScanActive());  // the action came back with the run open
 		QVERIFY(PluginFactory::instance()->backgroundScanStatus().taskId != before);
 

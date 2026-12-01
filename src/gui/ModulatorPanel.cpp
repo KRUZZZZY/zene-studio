@@ -257,6 +257,17 @@ ModulatorPanel::ModulatorPanel(QWidget* parent) :
 	layout->addWidget(m_targets, 1);
 	layout->addLayout(bindRow);
 	layout->addWidget(m_status);
+	// The panel is a window of its own and a session's windows need not be decorated, so it ends
+	// itself: with no frame there was no close control at all (gui-1129).
+	auto* closeButton = new QPushButton(tr("Close"), this);
+	closeButton->setObjectName(QStringLiteral("closeModulatorPanel"));
+	closeButton->setAccessibleName(tr("Close the Modulators panel"));
+	closeButton->setToolTip(tr("Close the Modulators panel (Escape does the same)"));
+	connect(closeButton, &QPushButton::clicked, this, &QDialog::close);
+	auto* closeRow = new QHBoxLayout;
+	closeRow->addStretch();
+	closeRow->addWidget(closeButton);
+	layout->addLayout(closeRow);
 	resize(620, 480);
 	fillChannels();
 	refresh();

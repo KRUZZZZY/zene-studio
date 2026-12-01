@@ -30,17 +30,23 @@
  *    the VU or loudness reading;
  *  - Q050-339: the track and channel menus' delay entries show the stored offset and set it through their form;
  *  - Q050-340: the Input Meters window (the mixer view's menu) draws a meter per capture channel and per armed
- *    track, and window.input_meters answers what it shows.
+ *    track, and window.input_meters answers what it shows;
+ *  - D-VAL1 (gui-1129 session-a-mixer-fader-and-meter): the hovered fader's readout - its level and unit - survives
+ *    the strip's meter feed, which only adds its own numbers under it.
  *  Needs the real application; loads the build's console module for the Console's own controls. */
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QJsonArray>
+#include <QApplication>
+#include <QHelpEvent>
 #include <QLabel>
 #include <QJsonDocument>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QToolTip>
 
 #include <array>
 #include <cmath>
@@ -97,8 +103,8 @@ MixerChannelView* strip(int index) { return getGUI()->mixerView()->channelView(i
 
 int undoDepth() { return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(); }
 
-//! The action whose text is @a text under the submenus @a path of @a menu (each matched by its title), or nullptr.
-QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
+//! The submenu under @a menu at @a path (each element a menu title), or nullptr.
+QMenu* submenu(QMenu* menu, const QStringList& path)
 {
 	QMenu* at = menu;
 	for (const QString& title : path)
@@ -111,11 +117,38 @@ QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
 		if (next == nullptr) { return nullptr; }
 		at = next;
 	}
+	return at;
+}
+
+//! The text of every action of @a menu, mnemonics left out.
+QStringList labelsOf(const QMenu* menu)
+{
+	QStringList out;
+	for (const QAction* action : menu->actions()) { out.append(action->text().remove(QLatin1Char('&'))); }
+	return out;
+}
+
+//! The action whose text is @a text under the submenus @a path of @a menu (each matched by its title), or nullptr.
+QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
+{
+	QMenu* at = submenu(menu, path);
+	if (at == nullptr) { return nullptr; }
 	for (QAction* action : at->actions())
 	{
 		if (action->text().remove(QLatin1Char('&')).startsWith(text)) { return action; }
 	}
 	return nullptr;
+}
+
+//! Evidence for the menu's labels: with MIXER_MENU_PROOF_PNG set, the shown submenu is grabbed to that path.
+void saveMenuProof(QMenu* menu)
+{
+	const QString path = qEnvironmentVariable("MIXER_MENU_PROOF_PNG");
+	if (path.isEmpty()) { return; }
+	menu->popup(QPoint(0, 0));
+	QApplication::processEvents();
+	menu->grab().save(path, "PNG");
+	menu->close();
 }
 
 QString consoleOn(int index)
@@ -261,7 +294,7 @@ private slots:
 	{
 		QMenu menu(strip(1));
 		ShellCommandMenus::populateChannel(&menu, ch(1));
-		QAction* vu = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("vu"));
+		QAction* vu = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("Vu"));
 		QVERIFY(vu != nullptr);
 		vu->trigger();
 		QCOMPARE(stripmeters::mode(*Engine::mixer()->mixerChannel(1)), static_cast<int>(stripmeters::Mode::Vu));
@@ -288,13 +321,40 @@ private slots:
 		syncMixer();
 		QVERIFY2(strip(1)->meterInfo()->text().contains(QStringLiteral("VU 0.0")) || strip(1)->meterInfo()->text().contains(QStringLiteral("VU -0.0")),
 			qPrintable(strip(1)->meterInfo()->text()));
-		QAction* lufs = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("lufs"));
+		QAction* lufs = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("LUFS"));
 		QVERIFY(lufs != nullptr);
 		lufs->trigger();
 		QCOMPARE(run(QStringLiteral("mixer.strip_get"), {{QStringLiteral("channel"), ch(1)}}).result.value(QStringLiteral("meter_mode")).toString(),
 			QStringLiteral("lufs"));
 		syncMixer();
 		QVERIFY(strip(1)->meterInfo()->text().contains(QStringLiteral("LUFS")));
+	}
+
+	//! gui-1129: the strip menu's "Meter Mode" choices read in words, as the command form's own choice
+	//! box shows them (CommandFormFields.cpp:189 through choiceLabel), not as the raw enum key: "Pre fader",
+	//! never "pre_fader". The words still run the value they name.
+	void theStripMeterModeChoicesReadInWords()
+	{
+		const QString before = mixerviewoptions::meterModeOf(Engine::mixer()->mixerChannel(2));
+		QMenu menu(strip(2));
+		ShellCommandMenus::populateChannel(&menu, ch(2));
+		QMenu* modes = submenu(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")});
+		QVERIFY2(modes != nullptr, "the strip menu offers no Meter Mode submenu");
+		saveMenuProof(modes);
+		QCOMPARE(labelsOf(modes), (QStringList{QStringLiteral("Default"), QStringLiteral("Peak"), QStringLiteral("RMS"),
+			QStringLiteral("Pre fader"), QStringLiteral("Vu"), QStringLiteral("LUFS")}));
+		for (const QString& label : labelsOf(modes))
+		{
+			QVERIFY2(!label.contains(QLatin1Char('_')), qPrintable(QStringLiteral("a raw enum key is shown: ") + label));
+		}
+		QAction* preFader = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")},
+			QStringLiteral("Pre fader"));
+		QVERIFY2(preFader != nullptr, "the pre-fader choice is not offered in words");
+		preFader->trigger();
+		QCOMPARE(stripmeters::mode(*Engine::mixer()->mixerChannel(2)), static_cast<int>(stripmeters::Mode::PreFader));
+		QCOMPARE(mixerviewoptions::meterModeOf(Engine::mixer()->mixerChannel(2)), QStringLiteral("pre_fader"));
+		QVERIFY(run(QStringLiteral("mixer.set_strip"),
+			{{QStringLiteral("channel"), ch(2)}, {QStringLiteral("meter_mode"), before}}).ok);
 	}
 
 	//! Q050-339: the track and channel menus show the stored delay in their entry and set it through their form.
@@ -388,6 +448,35 @@ private slots:
 		QCOMPARE(window->armed()[0].level, 0.f);
 		recorder.track(0).disarm();
 		window->close();
+	}
+
+	//! D-VAL1 (gui-1129 session-a-mixer-fader-and-meter): the strip's live meter line must not swallow the fader's
+	//! own readout. With the pointer resting on the master fader, one tick of the mixer's meter feed leaves the
+	//! fader's level and its unit as the tooltip's first line, the meter numbers under it, and the application's
+	//! tooltip path (the cue filter) shows exactly that.
+	void theHoveredFaderKeepsItsValueAboveTheMeterLine()
+	{
+		MixerChannelView* master = strip(0);
+		QVERIFY(master != nullptr);
+		Fader* fader = master->fader();
+		QVERIFY(fader != nullptr);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(0);
+		QVERIFY(channel != nullptr && channel->isMaster());
+		channel->m_volumeModel.setValue(std::pow(10.f, -6.f / 20.f));  // -6.00 dB, told apart from the meter numbers
+		QCOMPARE(fader->accessibleValueText(), QStringLiteral("-6.00 dB"));
+		fader->setAttribute(Qt::WA_UnderMouse, true);  // what Qt marks when the pointer enters the fader
+		// One tick of the feed MixerView::updateFaders makes on MainWindow's 60 fps periodicUpdate. Its answer says
+		// whether it fed the bars (peak mode feeds them in the view instead); what this test needs is its tooltip write.
+		mixerviewoptions::feedMeter(fader, channel);
+		QVERIFY2(fader->toolTip().startsWith(QStringLiteral("-6.00 dB")), qPrintable(fader->toolTip()));
+		QVERIFY2(fader->toolTip().contains(QStringLiteral("Pre-fader peak")), qPrintable(fader->toolTip()));
+		QToolTip::hideText();
+		QHelpEvent help(QEvent::ToolTip, QPoint(2, 2), fader->mapToGlobal(QPoint(2, 2)));
+		QApplication::sendEvent(fader, &help);
+		const QString shown = QToolTip::text();
+		QToolTip::hideText();
+		QVERIFY2(shown.startsWith(QStringLiteral("-6.00 dB")), qPrintable(shown));
+		QVERIFY2(shown.contains(QStringLiteral("Pre-fader peak")), qPrintable(shown));
 	}
 
 private:

@@ -67,13 +67,35 @@ void run(const QString& command, const QJsonObject& args)
 	else { QMessageBox::warning(QApplication::activeWindow(), QMenu::tr("Hosting"), result.errorMessage); }
 }
 
+/*! The sentence for one `hosting.state` token. The token is the wire's enum name ('refused-no-client'
+ *  is what an in-tree effect such as the Amplifier gets), and a line printing it asks the person to
+ *  decode an internal name; this says what the state means for the device instead. A state a newer
+ *  build introduces reads as unknown rather than leaking a token this one cannot explain. */
+QString hostingStateText(const QString& state)
+{
+	if (state == QStringLiteral("in-process")) { return QMenu::tr("Hosting: runs inside Zene"); }
+	if (state == QStringLiteral("separate-process")) { return QMenu::tr("Hosting: runs in its own process"); }
+	if (state == QStringLiteral("client-exited"))
+	{
+		return QMenu::tr("Hosting: its process exited, so it runs inside Zene");
+	}
+	if (state == QStringLiteral("refused-no-client"))
+	{
+		return QMenu::tr("Hosting: stays inside Zene, as this build ships no client for it");
+	}
+	if (state == QStringLiteral("refused-crash-loop"))
+	{
+		return QMenu::tr("Hosting: stays inside Zene after repeated crashes");
+	}
+	return QMenu::tr("Hosting: unknown");
+}
+
 } // namespace
 
 QString hostingStatusText(const QJsonObject& device)
 {
 	const QJsonObject hosting = device.value(QStringLiteral("hosting")).toObject();
-	const QString state = hosting.value(QStringLiteral("state")).toString();
-	return state.isEmpty() ? QMenu::tr("Hosting: unknown") : QMenu::tr("Hosting: %1").arg(state);
+	return hostingStateText(hosting.value(QStringLiteral("state")).toString());
 }
 
 void addEffectHostingMenu(QMenu* menu, Effect* effect)

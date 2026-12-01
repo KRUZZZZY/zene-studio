@@ -105,7 +105,8 @@ With the Draw (and Select) tool:
 - **Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+B** copy, cut, paste and duplicate the selection (the whole clip
   when nothing is selected); a paste lands where the notes were copied from, and a duplicate
   just after them; both leave the new notes selected. **Delete** removes the selection; the
-  arrow keys move it by a grid cell or a semitone (Shift: an octave). The Notes menu's Edit
+  arrow keys move it by a grid cell or a semitone (Shift+Up / Shift+Down: an octave;
+  Shift+Left / Shift+Right walk the notes and extend the selection). The Notes menu's Edit
   submenu has the same verbs. On macOS Ctrl reads as Command and Alt as Option.
 - **New Note Length** (the Notes menu, or a right-click on the grid box) fixes the length a new
   note takes instead of the last note's.
@@ -173,7 +174,8 @@ project.
 ## 4. Rows, scale and folding
 
 - **Scale highlight:** rows in the scale context's scale (`scale.get_state`) are tinted, and the
-  key column marks them with an accent bar.
+  key column marks them with an accent bar. The tonic's rows read stronger than the other in-scale
+  rows - a deeper tint in the grid, a wider bar on the key - so the root is findable at a glance.
 - **Fold to scale:** shows only those keys. **Fold to used keys:** shows only the keys the clip
   plays. Folding hides rows, never notes. A fold with nothing to show, such as no scale set or an
   empty clip, shows every key instead. A drag in a folded view moves by visible rows, so a move

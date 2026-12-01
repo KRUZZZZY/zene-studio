@@ -294,7 +294,9 @@ private slots:
 			{{QStringLiteral("start"), length / 2}, {QStringLiteral("end"), length * 2},
 				{QStringLiteral("out"), out}}));
 		QCOMPARE(crossing.errorKind, ControlErrorKind::InvalidArgs);
-		QVERIFY(crossing.errorMessage.contains(QStringLiteral("clip.split")));
+		// The refusal names the split step in the musician's words: the command key and the raw
+		// clip id stay out of the text the GUI shows (TakeLanesPanelTest holds that line).
+		QVERIFY(crossing.errorMessage.contains(QStringLiteral("split")));
 		const ControlResult empty = run(QStringLiteral("clip.consolidate"), args(track,
 			{{QStringLiteral("start"), length * 4}, {QStringLiteral("end"), length * 5},
 				{QStringLiteral("out"), out}}));

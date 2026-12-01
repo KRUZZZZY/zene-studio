@@ -29,6 +29,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
@@ -162,6 +163,15 @@ void showConsent(QWidget* parent, bool checkAfterwards)
 		return;
 	}
 	QDialog* window = openWindow(held, parent, "updateConsentDialog", QObject::tr("Check for Updates"));
+	// The title is in the content as well: where no window manager draws a title bar (the sweep's Xvnc, the offscreen
+	// harness) setWindowTitle() is invisible, and the question would be a box of body text with no name of its own.
+	auto* heading = new QLabel(QObject::tr("Check for Updates"), window);
+	heading->setObjectName(QStringLiteral("updateConsentHeading"));
+	heading->setTextFormat(Qt::PlainText);
+	heading->setWordWrap(true);
+	QFont bold = heading->font();
+	bold.setBold(true);
+	heading->setFont(bold);
 	auto* text = new QLabel(QObject::tr("May Zene Studio check once a day whether a newer version exists?\n\n"
 		"It asks the release feed (%1) with one request that names only this program's version and platform: %2. "
 		"The feed's server also sees your IP address, as with any web request. Nothing is downloaded or installed; "
@@ -190,6 +200,7 @@ void showConsent(QWidget* parent, bool checkAfterwards)
 		ControlRegistry::instance()->invoke(QStringLiteral("app.update_check_set"), {{QStringLiteral("enabled"), false}});
 	});
 	auto* layout = new QVBoxLayout(window);
+	layout->addWidget(heading);
 	layout->addWidget(text);
 	layout->addWidget(prereleases);
 	layout->addWidget(buttons);

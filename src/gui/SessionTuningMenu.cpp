@@ -31,9 +31,12 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QStatusBar>
 
 #include "ControlRegistry.h"
+#include "GuiApplication.h"
 #include "Keymap.h"
+#include "MainWindow.h"
 #include "UnattendedRun.h"
 
 namespace lmms::gui
@@ -50,11 +53,21 @@ QString pick(const QString& filter)
 	return QFileDialog::getOpenFileName(QApplication::activeWindow(), QMenu::tr("Session Tuning"), QString(), filter);
 }
 
+//! A refusal nobody can be told about in a box: an unattended run has no one to click one, and the
+//! menu closes over the entry it came from, so the window says why where it can be read - as
+//! ControlCommandsShell says the refusals of its own menu actions (gui-1129).
+void sayUnattendedRefusal(const QString& command, const QString& reason)
+{
+	qWarning("%s refused: %s", qPrintable(command), qPrintable(reason));
+	if (getGUI() == nullptr || getGUI()->mainWindow() == nullptr) { return; }
+	getGUI()->mainWindow()->statusBar()->showMessage(QMenu::tr("Could not run %1: %2").arg(command, reason), 8000);
+}
+
 void run(const QString& command, const QJsonObject& args = QJsonObject{})
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
 	if (result.ok) { return; }
-	if (isUnattendedRun()) { qWarning("%s refused: %s", qPrintable(command), qPrintable(result.errorMessage)); }
+	if (isUnattendedRun()) { sayUnattendedRefusal(command, result.errorMessage); }
 	else { QMessageBox::warning(QApplication::activeWindow(), QMenu::tr("Session Tuning"), result.errorMessage); }
 }
 

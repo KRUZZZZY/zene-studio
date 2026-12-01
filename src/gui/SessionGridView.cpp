@@ -283,7 +283,7 @@ QString SessionGridView::statusText(int tracks, int scenes) const
 		return tr("%1 tracks, %2 scenes (showing the first %3 x %4: the launcher draws at most %5 cells)")
 			.arg(tracks).arg(scenes).arg(m_tracks).arg(m_scenes).arg(MaxVisibleTracks * MaxVisibleScenes);
 	}
-	return tracks == 0 || scenes == 0 ? tr("The session grid is empty: Grid... (session.set_grid) sizes it.")
+	return tracks == 0 || scenes == 0 ? tr("The session grid is empty: Grid... > Grid Size... sizes it.")
 		: tr("%1 tracks, %2 scenes").arg(tracks).arg(scenes);
 }
 

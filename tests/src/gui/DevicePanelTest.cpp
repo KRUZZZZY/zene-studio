@@ -53,6 +53,7 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
+#include <QFontMetrics>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -67,9 +68,12 @@
 #include <sndfile.h>
 
 #include "AudioBusHandle.h"
+#include "AutomatableModel.h"
 #include "CommandForm.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "DesignTokens.h"
 #include "DevicePanel.h"
 #include "DevicePicker.h"
 #include "Effect.h"
@@ -79,6 +83,8 @@
 #include "InspectorPanel.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
+#include "Knob.h"
+#include "LedCheckBox.h"
 #include "MidiClip.h"
 #include "MusicalTime.h"
 #include "MenuTestSupport.h"
@@ -141,6 +147,42 @@ T* childNamed(QWidget* parent, const QString& accessibleName)
 	return nullptr;
 }
 
+//! Every parameter caption a card draws: a knob's label, a switch's text, a readout's caption and a
+//! menu cell's caption (the label whose buddy is its menu). The card's own captions - its subtitle,
+//! its "+N more in the editor" note - are not a parameter's name and are left out.
+QStringList parameterCaptions(QWidget* card)
+{
+	QStringList captions;
+	for (Knob* knob : card->findChildren<Knob*>()) { captions << knob->getLabel(); }
+	for (LedCheckBox* led : card->findChildren<LedCheckBox*>()) { captions << led->text(); }
+	for (ReadoutField* field : card->findChildren<ReadoutField*>()) { captions << field->caption(); }
+	for (QLabel* label : card->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->buddy() != nullptr) { captions << label->text(); }
+	}
+	return captions;
+}
+
+//! The name of every parameter of @a instrument, as the panel lists them (dsp.get_state's order).
+QStringList parameterNames(Instrument* instrument)
+{
+	QStringList names;
+	for (const AutomatableModel* model : controlInstrumentParameters(instrument)) { names << model->displayName(); }
+	return names;
+}
+
+//! How many of @a captions are wider than the width one card cell leaves for a caption.
+int captionsWiderThanACell(const QStringList& captions)
+{
+	const QFontMetrics metrics(tokens::font(tokens::TextRole::Small));
+	int wider = 0;
+	for (const QString& caption : captions)
+	{
+		if (metrics.horizontalAdvance(caption) > DeviceCard::CellWidth - 4) { ++wider; }
+	}
+	return wider;
+}
+
 //! Every leaf entry of @a menu names a registered command (a renamed command fails here).
 bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 {
@@ -152,15 +194,36 @@ bool allDeclareRegisteredCommands(QMenu* menu, QString* stray)
 	return true;
 }
 
-ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+//! The notes section's field captioned @a caption (its Key, Start, Length or Velocity), the one shown now.
+ReadoutField* notesField(InspectorPanel& inspector, const QString& caption)
 {
 	for (ReadoutField* candidate : inspector.findChildren<ReadoutField*>())
 	{
-		if (candidate->caption() == QStringLiteral("Length")
-			&& candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
+		if (candidate->caption() == caption && candidate->parentWidget()->objectName() == QStringLiteral("inspectorNotes")
 			&& candidate->isVisibleTo(&inspector)) { return candidate; }
 	}
 	return nullptr;
+}
+
+ReadoutField* selectedNoteLength(InspectorPanel& inspector)
+{
+	return notesField(inspector, QStringLiteral("Length"));
+}
+
+//! Empty when @a field paints its value elided to the room it has - the same field bound to the elided text
+//! renders the same pixels; before the fix it painted the whole value, cut off at the field's edge. Otherwise
+//! what the field does wrong (gui-1129).
+QString whyNotElided(ReadoutField* field)
+{
+	const int room = field->rect().adjusted(tokens::space::md, tokens::space::xs, -tokens::space::md,
+		-tokens::space::xs).width();
+	const QString full = field->valueText();
+	const QString elided = QFontMetrics(tokens::font(tokens::TextRole::Display)).elidedText(full, Qt::ElideRight, room);
+	if (elided == full) { return QStringLiteral("\"%1\" fits in %2 px; the panel is not narrow enough").arg(full).arg(room); }
+	const QImage cut = field->grab().toImage();
+	field->bindText([elided] { return elided; });
+	if (cut == field->grab().toImage()) { return QString(); }
+	return QStringLiteral("\"%1\" is cut off instead of elided to \"%2\" in %3 px").arg(full, elided).arg(room);
 }
 
 bool typeReadout(ReadoutField* field, const QString& text)
@@ -431,7 +494,7 @@ private slots:
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Reverse")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Convert to Mono")}) != nullptr);
 		QVERIFY(menuAction(&audio, {QStringLiteral("Process"), QStringLiteral("Split Stereo to Two Mono Files...")}) != nullptr);
-		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("preserve_pitch")}) != nullptr);
+		QVERIFY(menuAction(&audio, {QStringLiteral("Tempo and Warp"), QStringLiteral("Stretch Algorithm"), QStringLiteral("Preserve pitch")}) != nullptr);
 		QVERIFY2(!menuAction(&audio, {QStringLiteral("Crossfade Into Next Clip...")})->isEnabled(), "the last clip offered a crossfade");
 
 		QMenu strip;
@@ -442,11 +505,11 @@ private slots:
 		menuAction(&strip, {QStringLiteral("Loudness Meter"), QStringLiteral("Off")})->trigger();
 		QVERIFY(!run(QStringLiteral("meter.get_state")).result.value(QStringLiteral("armed")).toBool());
 		// L08: the mixer view's options and the solo mode are a click away on every channel.
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("wide")})->trigger();
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Wide")})->trigger();
 		QCOMPARE(run(QStringLiteral("window.mixer_view")).result.value(QStringLiteral("strip_width")).toString(), QStringLiteral("wide"));
-		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("normal")})->trigger();
-		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("additive")}) != nullptr);
-		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("dual")}) != nullptr);
+		menuAction(&strip, {QStringLiteral("Mixer View"), QStringLiteral("Strip Width"), QStringLiteral("Normal")})->trigger();
+		QVERIFY(menuAction(&strip, {QStringLiteral("Solo Mode"), QStringLiteral("Additive")}) != nullptr);
+		QVERIFY(menuAction(&strip, {QStringLiteral("Strip"), QStringLiteral("Pan Mode"), QStringLiteral("Dual")}) != nullptr);
 
 		// Review W1-1 #1/#2: Take Lanes maps the rows' `lane`, and Plug-ins in Project lists an
 		// instrument (a chain's `instrument`) as well as its effects.
@@ -886,6 +949,32 @@ private slots:
 		}
 	}
 
+	//! gui-1129: a value too long for its readout ends in an ellipsis, never a silent cut - the notes
+	//! fields' "no notes selected" in a panel dragged narrow enough that it does not fit.
+	void theInspectorElidesAValueTooLongForItsField()
+	{
+		auto* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		ClearInspectorTrack cleanup{track};
+		auto* clip = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		QVERIFY(clip->addNote(Note(TimePos(48), TimePos(0), 60, 100), false) != nullptr);
+		clip->rearrangeAllNotes();  // one note, none of it selected: every field says "no notes selected"
+		InspectorPanel inspector;
+		inspector.resize(tokens::size::inspectorWidth - 60, 900);
+		inspector.show();
+		ShellSelection::instance()->setClip(clip);
+		inspector.rebuild();
+		QCoreApplication::processEvents();
+		for (const QString& caption : {QStringLiteral("Key"), QStringLiteral("Start"), QStringLiteral("Length"),
+			QStringLiteral("Velocity")})
+		{
+			ReadoutField* field = notesField(inspector, caption);
+			QVERIFY2(field != nullptr, qPrintable(caption + QStringLiteral(": no notes field")));
+			const QString wrong = whyNotElided(field);
+			QVERIFY2(wrong.isEmpty(), qPrintable(caption + QStringLiteral(": ") + wrong));
+		}
+	}
+
 	void theInspectorShowsAChannelsSendsAndStrip()
 	{
 		// MX-012 (0.5.0 L08): the channel's sends, with their removal, and its strip settings.
@@ -1060,6 +1149,38 @@ private slots:
 		const bool hasInstrument = dynamic_cast<InstrumentTrack*>(resolved)->instrument() != nullptr;
 		QCOMPARE(drawn.size(), hasInstrument ? 2 : 1);
 		ShellSelection::instance()->setTrack(nullptr);
+	}
+
+	/*! gui-1129: a parameter's caption is its whole name. The card is as wide as its captions need, so
+	 *  none is cut with an ellipsis while the panel has room to the right of the card - the finding's
+	 *  case is a TripleOscillator card, whose "Osc 1 coarse detuning" read "Osc 1 coars..." in the
+	 *  fixed 76 px cell although the panel was far from full. */
+	void aParameterCaptionIsTheWholeName()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY2(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr,
+			"DevicePanelTest must load the triple oscillator module built for this test");
+		DevicePanel panel;
+		panel.resize(1600, 300);  // room to the right of the card, as the finding saw it
+		panel.show();
+		ShellSelection::instance()->setTrack(track);
+		panel.rebuild();
+		QCoreApplication::processEvents();
+		const QList<DeviceCard*> shown = shownChildren<DeviceCard>(&panel);
+		QVERIFY2(!shown.isEmpty(), "the instrument's card was not drawn");
+		const QStringList names = parameterNames(track->instrument());
+		const QStringList captions = parameterCaptions(shown.first());
+		QVERIFY2(captions.size() >= 4, qPrintable(QString::number(captions.size())));
+		for (const QString& caption : captions)
+		{
+			QVERIFY2(!caption.contains(QChar(0x2026)), qPrintable(caption));  // elidedText's mark of a cut
+			QVERIFY2(names.contains(caption), qPrintable(caption));           // and it is the whole name
+		}
+		QVERIFY2(captionsWiderThanACell(captions) >= 2,
+			"no caption needs more room than a cell: this is not the card the finding describes");
+		ShellSelection::instance()->setTrack(nullptr);
+		delete track;
 	}
 
 	//! Theme 12: a device added redraws the panel in place - the cards already there are the same widgets - and a card

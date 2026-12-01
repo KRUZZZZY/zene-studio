@@ -47,6 +47,7 @@
 
 #include <sndfile.h>
 
+#include "ControlExportPresetSupport.h"
 #include "Engine.h"
 #include "Song.h"
 #include "Track.h"
@@ -156,10 +157,11 @@ bool runCliRender(const QString& projectPath, const QString& out, int sampleRate
 	QProcess renderer;
 	renderer.setStandardOutputFile(QProcess::nullDevice());
 	renderer.setStandardErrorFile(QProcess::nullDevice());
-	renderer.start(QCoreApplication::applicationFilePath(),
-		{QStringLiteral("render"), projectPath, QStringLiteral("-o"), out,
-			QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"),
-			QString::number(sampleRate)});
+	QStringList arguments{QStringLiteral("render"), projectPath, QStringLiteral("-o"), out,
+		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"),
+		QString::number(sampleRate)};
+	arguments += controlRenderChildConfigArgs();
+	renderer.start(QCoreApplication::applicationFilePath(), arguments);
 	// Keep this plain blocking wait for the legacy result contract. Do not add
 	// processEvents() or a nested event loop: ControlRegistry::invoke() has no
 	// deferred reply path, and re-entering the project while its render is in
@@ -387,8 +389,10 @@ bool BounceInPlace::prepareRenderTracks(const std::vector<Track*>& tracks, const
 
 QStringList BounceInPlace::renderArguments(const PreparedRender& prepared)
 {
-	return {QStringLiteral("render"), prepared.mutedProjectPath, QStringLiteral("-o"), prepared.renderPath,
+	QStringList arguments{QStringLiteral("render"), prepared.mutedProjectPath, QStringLiteral("-o"), prepared.renderPath,
 		QStringLiteral("-f"), QStringLiteral("wav"), QStringLiteral("-s"), QString::number(prepared.sampleRate)};
+	arguments += controlRenderChildConfigArgs();
+	return arguments;
 }
 
 BounceInPlace::Result BounceInPlace::finishPreparedRender(const PreparedRender& prepared, QString* error)

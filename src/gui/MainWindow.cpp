@@ -443,9 +443,17 @@ void MainWindow::finalize()
 	connect(templatesMenu, &QMenu::aboutToShow, templatesMenu, [templatesMenu] { populateControllerTemplateMenu(templatesMenu); });
 
 	// Global MIDI learn: arm this, touch a control, move a hardware knob.
-	m_midiLearnAction = edit_menu->addAction(embed::getIconPixmap("setup_midi"), tr("MIDI Learn"),
-		this, SLOT(toggleMidiLearn()));
+	//
+	// gui-1129: deliberately no icon. This theme paints a checkable item's
+	// QMenu::indicator in the column the action's icon would take, so an icon
+	// here hides the only evidence of the armed state - the sweep armed learn
+	// from this item and saw identical pixels before and after (0 differing
+	// pixels, tests/src/gui/MidiLearnMenuTest.cpp). The iconless checkable
+	// items beside it ("MPE Input", "Auto-Warp Dropped Loops") do show their
+	// box, and the tick MidiLearnGui keeps honest is what the user reads.
+	m_midiLearnAction = edit_menu->addAction(tr("MIDI Learn"));
 	m_midiLearnAction->setCheckable(true);
+	connect(m_midiLearnAction, &QAction::triggered, this, &MainWindow::toggleMidiLearn);
 	m_midiLearnAction->setToolTip(tr("Arm MIDI learn, then touch a control and move a hardware knob"));
 	// A11/A15: the action declares the registry command it implements, and
 	// toggleMidiLearn() below invokes that same command - one implementation for
