@@ -44,6 +44,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
@@ -56,6 +57,7 @@
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ListTable.h"
+#include "MenuBarExtras.h"
 #include "MenuTestSupport.h"
 #include "RenameDialog.h"
 #include "SessionGridMenus.h"
@@ -876,6 +878,49 @@ private slots:
 		CommandForm unchanged(CommandCall{QStringLiteral("sample.generate"), {}, {}, QString(), true});
 		QCOMPARE(aboutOf(&unchanged), sample->description);
 	}
+
+	//! cluster gui-1201 (UX T04): Navigate > Second Tool on a Modifier Key... is a person's dialog - the menu
+	//! entry names the command in words, so its form is titled with them and leaves the raw id off its foot
+	//! (gui-1129's contract for an entry that speaks the name; every other form keeps its id, above).
+	void theSecondToolFormNamesItselfWithoutTheRawCommandId()
+	{
+		QMenuBar bar;
+		QMenu* navigate = installNavigateMenu(&bar);
+		QVERIFY2(navigate != nullptr, "the Navigate menu was not installed");
+		QAction* item = menuAction(navigate, {QStringLiteral("Second Tool on a Modifier Key...")});
+		QVERIFY2(item != nullptr, "the Navigate menu offered no Second Tool on a Modifier Key...");
+		QCOMPARE(item->property("controlCommand").toString(), QStringLiteral("arrangement.modifier_tools"));
+		QVERIFY2(item->isEnabled(), "the command the entry runs is not registered");
+		CommandForm* form = formOpenedBy(item);
+		QVERIFY2(form != nullptr, "Second Tool on a Modifier Key... opened no command form");
+		QCOMPARE(form->windowTitle(), QStringLiteral("Second Tool on a Modifier Key"));
+		QVERIFY2(form->findChild<QLabel*>(QStringLiteral("commandFormId")) == nullptr,
+			"the form exposes the raw command id 'arrangement.modifier_tools'");
+		for (QLabel* label : form->findChildren<QLabel*>())
+		{
+			QVERIFY2(!label->text().contains(QStringLiteral("arrangement.modifier_tools")), qPrintable(label->text()));
+		}
+		QCOMPARE(form->fields().size(), 3);
+		for (const QString& key : {QStringLiteral("alt"), QStringLiteral("ctrl"), QStringLiteral("shift")})
+		{
+			QVERIFY2(form->fields().contains(key), qPrintable(key));
+		}
+		// The dialog as the entry leaves it, for the evidence run that asks for it: not an assertion, a picture.
+		const QString shot = qEnvironmentVariable("ZENE_SECOND_TOOL_FORM_SHOT");
+		if (!shot.isEmpty())
+		{
+			form->resize(560, 420);  // the whole form in one picture, as the entry opens it wide enough to read
+			QVERIFY2(form->grab().save(shot), qPrintable(shot));
+		}
+		// And it still does its job: the key a person picks is the argument the command takes.
+		QVERIFY(form->setField(QStringLiteral("alt"), QStringLiteral("knife")));
+		QJsonObject args;
+		QString error;
+		QVERIFY2(form->collect(&args, &error), qPrintable(error));
+		QCOMPARE(args.value(QStringLiteral("alt")).toString(), QStringLiteral("knife"));
+		form->close();
+	}
+
 	//! cluster gui-1129 (UX T04), the class rather than the three strings: every command the launcher's
 	//! scene, cell and grid menus can open says its description without Markdown backticks and without a
 	//! snake_case word. The registry's own text (control.commands_list, MCP) is not touched.
