@@ -92,7 +92,7 @@ int g_noopRuns = 0;
 void registerFakes()
 {
 	ControlRegistry* registry = ControlRegistry::instance();
-	auto add = [registry](const char* id, QJsonObject args, QStringList needs, bool counts) {
+	auto add = [registry](const char* id, QJsonObject args, QStringList needs, bool counts, bool refuses = false) {
 		ControlCommand cmd;
 		cmd.id = QLatin1String(id);
 		cmd.group = cmd.id.section(QLatin1Char('.'), 0, 0);
@@ -102,7 +102,8 @@ void registerFakes()
 		cmd.resultSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
 		cmd.requiresDecl = needs;
 		cmd.requiresEngine = false;
-		cmd.handler = [counts](const QJsonObject&) {
+		cmd.handler = [counts, refuses](const QJsonObject&) {
+			if (refuses) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the fake refuses on purpose")); }
 			if (counts) { ++g_noopRuns; }
 			return ControlResult::success(QJsonObject());
 		};
@@ -118,6 +119,8 @@ void registerFakes()
 	add("palettetest.optional", QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
 		{QStringLiteral("properties"), QJsonObject{{QStringLiteral("level"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}}}}},
 		{}, true);
+	// A command that runs and refuses: the palette has to keep its reason on screen.
+	add("palettetest.fails", none, {}, false, true);
 	// A real id the reversibility table classes irreversible (the registry already has it): the flag comes from the table.
 	add("safestart.clear", none, {}, false);
 }
@@ -180,10 +183,7 @@ int rowOfId(const QTreeWidget* list, const QString& id)
 //! The palette's own result line - the one place a refused, declined or failed run says why.
 QString statusText(const CommandPalette& palette)
 {
-	for (QLabel* label : palette.findChildren<QLabel*>())
-	{
-		if (label->accessibleName() == QStringLiteral("Last result")) { return label->text(); }
-	}
+	for (QLabel* label : palette.findChildren<QLabel*>()) { if (label->accessibleName() == QStringLiteral("Last result")) { return label->text(); } }
 	return QString();
 }
 
@@ -205,30 +205,25 @@ bool answerWhileRunning(QObject* owner, const std::function<void()>& action, QMe
 	return asked;
 }
 
+//! A palette over @a bar (parented to @a host) filtered by @a query, shown, with Return pressed on its top
+//! row with @a mods - what the person's key does. Answers whether it is STILL on screen, and in @a line the
+//! result line it leaves; false also when the query matched nothing.
+bool enterOnTopRow(QMenuBar* bar, QWidget* host, const QString& query, Qt::KeyboardModifiers mods, QString* line)
+{
+	CommandPalette palette(bar, host);
+	palette.setQuery(query);
+	QLineEdit* filter = palette.findChild<QLineEdit*>();
+	if (palette.shown().isEmpty() || filter == nullptr) { return false; }
+	palette.show();
+	QTest::keyClick(filter, Qt::Key_Return, mods);
+	if (line != nullptr) { *line = statusText(palette); }
+	return palette.isVisible();
+}
+
 //! How many steps the project's journal can undo right now (`control.undo_depth`'s `depth`).
 int undoDepth()
 {
-	return ControlRegistry::instance()->invoke(QStringLiteral("control.undo_depth"))
-		.result.value(QStringLiteral("depth")).toInt(-1);
-}
-
-//! A fake that runs and refuses, so the palette's failure line can be driven.
-void registerFailingFake()
-{
-	ControlRegistry* registry = ControlRegistry::instance();
-	if (registry->hasCommand(QStringLiteral("palettetest.fails"))) { return; }
-	ControlCommand fails;
-	fails.id = QStringLiteral("palettetest.fails");
-	fails.group = QStringLiteral("palettetest");
-	fails.verb = QStringLiteral("fails");
-	fails.description = QStringLiteral("A fake that refuses on purpose, so the palette test can see its line.");
-	fails.argsSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
-	fails.resultSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
-	fails.requiresEngine = false;
-	fails.handler = [](const QJsonObject&) {
-		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the fake refuses on purpose"));
-	};
-	registry->registerCommand(fails);
+	return ControlRegistry::instance()->invoke(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(-1);
 }
 
 } // namespace
@@ -246,7 +241,6 @@ private slots:
 		QVERIFY(getGUI() != nullptr && getGUI()->mainWindow() != nullptr);
 		ControlRegistry::setReady(true);
 		registerFakes();
-		registerFailingFake();
 		m_dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
 		if (m_dir.isEmpty()) { m_dir = m_home.filePath(QStringLiteral("capture")); }
 		QVERIFY2(QDir().mkpath(m_dir), qPrintable(m_dir));
@@ -376,35 +370,14 @@ private slots:
 		const bool wasHeadless = registry->isHeadless();
 		registry->setHeadless(false);
 		QWidget host;
-		auto activateAfterAnswer = [&](QMessageBox::StandardButton answer, bool* asked) {
-			QTimer answerTimer;
-			answerTimer.setSingleShot(true);
-			connect(&answerTimer, &QTimer::timeout, this, [answer, asked] {
-				auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-				if (box != nullptr)
-				{
-					if (QAbstractButton* button = box->button(answer))
-					{
-						*asked = true;
-						button->click();
-					}
-				}
-			});
-			answerTimer.start(0);
-			const QString outcome = paletteActivate(entry, &host);
-			answerTimer.stop();
-			return outcome;
-		};
-
-		bool asked = false;
-		const QString cancelled = activateAfterAnswer(QMessageBox::No, &asked);
+		QString answered;
+		bool asked = answerWhileRunning(this, [&] { answered = paletteActivate(entry, &host); }, QMessageBox::No);
 		const bool askedBeforeAccept = asked;
-		const bool wasCancelled = cancelled.contains(QStringLiteral("cancelled"));
+		const bool wasCancelled = answered.contains(QStringLiteral("cancelled"));
 		const int afterCancel = triggered.count();
-		asked = false;
-		const QString accepted = activateAfterAnswer(QMessageBox::Yes, &asked);
+		asked = answerWhileRunning(this, [&] { answered = paletteActivate(entry, &host); }, QMessageBox::Yes);
 		const bool askedBeforeAccepting = asked;
-		const bool acceptedWithNoOutcome = accepted.isEmpty();
+		const bool acceptedWithNoOutcome = answered.isEmpty();
 		const int afterAccept = triggered.count();
 		registry->setHeadless(wasHeadless);
 
@@ -412,7 +385,7 @@ private slots:
 		QVERIFY(wasCancelled);
 		QCOMPARE(afterCancel, 0);
 		QVERIFY(askedBeforeAccepting);
-		QVERIFY2(acceptedWithNoOutcome, qPrintable(accepted));
+		QVERIFY2(acceptedWithNoOutcome, qPrintable(answered));
 		QCOMPARE(afterAccept, 1);
 	}
 
@@ -486,11 +459,7 @@ private slots:
 		palette.setQuery(QStringLiteral("plugin.load"));
 		QTreeWidget* list = palette.findChild<QTreeWidget*>();
 		QVERIFY(list != nullptr);
-		int row = -1;
-		for (int i = 0; i < list->topLevelItemCount(); ++i)
-		{
-			if (list->topLevelItem(i)->text(3) == QStringLiteral("plugin.load")) { row = i; break; }
-		}
+		const int row = rowOfId(list, QStringLiteral("plugin.load"));
 		QVERIFY(row >= 0);
 		const QString label = list->topLevelItem(row)->text(0);
 		QVERIFY2(!label.contains(QStringLiteral("cannot be undone")), qPrintable(label));
@@ -504,18 +473,8 @@ private slots:
 		CommandPalette palette(&m_bar);
 		palette.setQuery(QStringLiteral("project.new"));
 		QTreeWidget* list = palette.findChild<QTreeWidget*>();
-		QString label;
-		if (list != nullptr)
-		{
-			for (int i = 0; i < list->topLevelItemCount(); ++i)
-			{
-				if (list->topLevelItem(i)->text(3) == QStringLiteral("project.new"))
-				{
-					label = list->topLevelItem(i)->text(0);
-					break;
-				}
-			}
-		}
+		const int row = list != nullptr ? rowOfId(list, QStringLiteral("project.new")) : -1;
+		const QString label = row >= 0 ? list->topLevelItem(row)->text(0) : QString();
 		QCoreApplication::removeTranslator(&translator);
 		QVERIFY(installed);
 		QVERIFY(!label.isEmpty());
@@ -538,39 +497,24 @@ private slots:
 		QCOMPARE(g_noopRuns, before + 1);
 	}
 
-	//! The reported bug: Enter on an argument-free COMMAND entry ran it and left the palette open to
-	//! show its result, while the same key on a menu action closes the palette. Enter runs the
-	//! highlighted entry and the palette closes - the result line is not a reason to stay.
+	//! The reported bug: Enter on an argument-free COMMAND entry ran it and left the palette open to show
+	//! its result, while the same key on a menu action closes the palette. It closes on a run now.
 	void enterOnACommandEntryRunsItAndClosesThePalette()
 	{
 		const int before = g_noopRuns;
-		CommandPalette palette(&m_bar);
-		palette.setQuery(QStringLiteral("palettetest.noop"));
-		QVERIFY(!palette.shown().isEmpty());
-		QVERIFY2(palette.shown().first().action.isNull(), "the noop was listed as a menu action, not a command");
-		QLineEdit* filter = palette.findChild<QLineEdit*>();
-		QVERIFY(filter != nullptr);
-		palette.show();
-		QVERIFY2(palette.isVisible(), "the palette did not open");
-		QTest::keyClick(filter, Qt::Key_Return);
+		QVERIFY2(!enterOnTopRow(&m_bar, nullptr, QStringLiteral("palettetest.noop"), Qt::NoModifier, nullptr),
+			"the palette stayed open after a command entry ran");
 		QCOMPARE(g_noopRuns, before + 1);
-		QVERIFY2(!palette.isVisible(), "the palette stayed open after the command it ran reported its result");
 	}
 
-	//! The other half of that contract: a "Run with defaults" that runs NOTHING (a required argument
-	//! the selection does not fill) leaves the palette open, so the reason it did not run can be read.
+	//! The other half of that contract: a "Run with defaults" that runs NOTHING (a required argument the
+	//! selection does not fill) leaves the palette open, with the line that says what is missing.
 	void aRefusedRunWithDefaultsLeavesThePaletteOpen()
 	{
-		CommandPalette palette(&m_bar);
-		palette.setQuery(QStringLiteral("palettetest.needs_arg"));
-		QVERIFY(!palette.shown().isEmpty());
-		QVERIFY(palette.shown().first().form);
-		QVERIFY(!paletteCanRunWithDefaults(palette.shown().first()));
-		QLineEdit* filter = palette.findChild<QLineEdit*>();
-		QVERIFY(filter != nullptr);
-		palette.show();
-		QTest::keyClick(filter, Qt::Key_Return, Qt::ShiftModifier);
-		QVERIFY2(palette.isVisible(), "the palette closed without running anything, hiding why it did not");
+		QString line;
+		QVERIFY2(enterOnTopRow(&m_bar, nullptr, QStringLiteral("palettetest.needs_arg"), Qt::ShiftModifier, &line),
+			"the palette closed without running anything, hiding why it did not");
+		QVERIFY2(line.contains(QStringLiteral("use Configure")), qPrintable(line));
 	}
 
 	//! A form entry (Configure) takes the palette off the screen BEFORE the form opens: the form, not the
@@ -578,15 +522,8 @@ private slots:
 	void openingAFormHidesThePaletteFirst()
 	{
 		QWidget host;
-		CommandPalette palette(&m_bar, &host);
-		palette.setQuery(QStringLiteral("palettetest.needs_arg"));
-		QVERIFY(!palette.shown().isEmpty());
-		QVERIFY(palette.shown().first().form);
-		QLineEdit* filter = palette.findChild<QLineEdit*>();
-		QVERIFY(filter != nullptr);
-		palette.show();
-		QTest::keyClick(filter, Qt::Key_Return);
-		QVERIFY2(!palette.isVisible(), "the palette stayed on screen while it opened a form");
+		QVERIFY2(!enterOnTopRow(&m_bar, &host, QStringLiteral("palettetest.needs_arg"), Qt::NoModifier, nullptr),
+			"the palette stayed on screen while it opened a form");
 		auto* form = host.findChild<CommandForm*>();
 		QVERIFY2(form != nullptr, "Enter on a form entry opened no form");
 		QCOMPARE(form->fields(), QStringList{QStringLiteral("x")});
@@ -595,15 +532,10 @@ private slots:
 	//! A command that ran and was refused keeps its reason on screen: the palette does not close over it.
 	void aFailedCommandLeavesItsReasonOnScreen()
 	{
-		CommandPalette palette(&m_bar);
-		palette.setQuery(QStringLiteral("palettetest.fails"));
-		QVERIFY(!palette.shown().isEmpty());
-		QLineEdit* filter = palette.findChild<QLineEdit*>();
-		QVERIFY(filter != nullptr);
-		palette.show();
-		QTest::keyClick(filter, Qt::Key_Return);
-		QVERIFY2(palette.isVisible(), "the palette closed over a command that failed");
-		QVERIFY2(statusText(palette).contains(QStringLiteral("the fake refuses on purpose")), qPrintable(statusText(palette)));
+		QString line;
+		QVERIFY2(enterOnTopRow(&m_bar, nullptr, QStringLiteral("palettetest.fails"), Qt::NoModifier, &line),
+			"the palette closed over a command that failed");
+		QVERIFY2(line.contains(QStringLiteral("the fake refuses on purpose")), qPrintable(line));
 	}
 
 	//! A confirmation the person declines runs nothing, so the palette stays with its "cancelled" line.
@@ -612,18 +544,15 @@ private slots:
 		ControlRegistry* registry = ControlRegistry::instance();
 		const bool wasHeadless = registry->isHeadless();
 		registry->setHeadless(false);
-		CommandPalette palette(&m_bar);
-		palette.setQuery(QStringLiteral("safestart.clear"));
-		QVERIFY(!palette.shown().isEmpty());
-		QVERIFY2(palette.shown().first().irreversible, "the entry to confirm is not irreversible");
-		QLineEdit* filter = palette.findChild<QLineEdit*>();
-		QVERIFY(filter != nullptr);
-		palette.show();
-		const bool asked = answerWhileRunning(this, [&] { QTest::keyClick(filter, Qt::Key_Return); }, QMessageBox::No);
+		bool still = false;
+		QString line;
+		const bool asked = answerWhileRunning(this, [&] {
+			still = enterOnTopRow(&m_bar, nullptr, QStringLiteral("safestart.clear"), Qt::NoModifier, &line);
+		}, QMessageBox::No);
 		registry->setHeadless(wasHeadless);
 		QVERIFY2(asked, "no confirmation was asked");
-		QVERIFY2(palette.isVisible(), "the palette closed on a declined confirmation");
-		QVERIFY2(statusText(palette).contains(QStringLiteral("cancelled")), qPrintable(statusText(palette)));
+		QVERIFY2(still, "the palette closed on a declined confirmation");
+		QVERIFY2(line.contains(QStringLiteral("cancelled")), qPrintable(line));
 	}
 
 	//! The reported interaction in the REAL interface, and this suite's GUI artifact: View > Command
@@ -678,14 +607,10 @@ private:
 		if (active) { args.insert(QStringLiteral("window"), QStringLiteral("active")); }
 		const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"), args);
 		const bool named = !active || QApplication::activeWindow() == &widget;
-		if (taken.ok && named)
-		{
-			m_mechanism = QStringLiteral("window.screenshot -> ") + path;
-			qInfo().noquote() << "captured with" << m_mechanism;
-			return true;
-		}
-		m_mechanism = QStringLiteral("QWidget::grab() -> ") + path;
+		m_mechanism = (taken.ok && named) ? QStringLiteral("window.screenshot -> ") : QStringLiteral("QWidget::grab() -> ");
+		m_mechanism += path;
 		qInfo().noquote() << "captured with" << m_mechanism;
+		if (taken.ok && named) { return true; }
 		return widget.grab().save(path, "PNG") && QFileInfo(path).size() > 0;
 	}
 
