@@ -119,7 +119,7 @@ Every path below is
 | the import lifetime (export → read → import → undo → quit) | `cd $W/build/tests && ctest -R '^ControlImportLifetime$' --output-on-failure > $L/test-2.log 2>&1` | 0 (1/1 passed) |
 | the sweep's fixtures through the real binary | `cd $L && QT_QPA_PLATFORM=offscreen python3 probe-dawproject.py $W/build/zene $L/probe-fixtures > $L/probe-dawproject-4.log 2>&1` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $W > $L/gates-1.log 2>&1` | 0 |
-| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a6 > $L/submit-check-1.log 2>&1` | 0 |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py $W gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a6 > $L/submit-check-2.log 2>&1` | 0 |
 
 `gates-1.log` (`RESULT: PASS`, exit 0):
 
@@ -136,7 +136,7 @@ feature-check kads-gui-1201-session-import-a-dawproject-file-deflate-e7d694fc07a
 RESULT: PASS
 ```
 
-`submit-check-1.log` (`RESULT: PASS - submit`, exit 0):
+`submit-check-2.log` (`RESULT: PASS - submit`, exit 0) — the check run on the final tree; `submit-check-1.log` is the earlier run with the same five PASS rows:
 
 ```
   PASS  commits on the branch
