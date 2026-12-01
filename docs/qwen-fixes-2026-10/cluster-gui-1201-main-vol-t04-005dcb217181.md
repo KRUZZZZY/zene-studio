@@ -114,7 +114,7 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-main-vol-t
 | 4b-7 rebuild with it | `cmake --build build --target zene DevicePanelTest -j4 > logs/build-5-green-restored.log 2>&1` | 0 |
 | 4b-8 GREEN again | `./DevicePanelTest theTrackCaptionNamesTheKindInWords > logs/test-9-green-restored-track.log 2>&1` and `… theChannelCaptionSaysWhatTheChannelIs > logs/test-10-green-restored-channel.log 2>&1` | 0 and 0 (`Totals: 3 passed, 0 failed` each) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1-feature-check.log 2>&1` | 0 — `RESULT: PASS`, 8/8 (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity `no new item in your files`, file-length `no new item in your files`) |
-| pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-main-vol-t04-005dcb217181` | see `logs/submit-1.log` |
+| pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> gui-1201-main-vol-t04-005dcb217181 > logs/submit-1.log 2>&1` | 0 — `RESULT: PASS - submit` (commits on the branch, clean tree, report, tests, gates); re-run after this row's commit: `logs/submit-2.log` |
 
 ## Self-check
 
