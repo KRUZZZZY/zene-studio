@@ -108,8 +108,13 @@ QJsonObject selectionContext(const QString& id)
 void announce(QWidget* parent, const CommandCall& call, const ControlResult& result)
 {
 	logHeadlessRefusal(call, result);
-	// No interface to float a message over (a tool embedding the registry): nothing to show.
-	if (ControlRegistry::instance()->isHeadless() || getGUI() == nullptr || (result.ok && !call.showResult)) { return; }
+	// A notice is read, never answered, so it asks for a display - not for the person isHeadless() also asks
+	// about: an agent instance with a visible window (--control-socket) floats its refusals too (gui-1201).
+	// No display to float it on (a tool embedding the registry, an offscreen run): nothing to show.
+	if (!ControlRegistry::instance()->isDisplayAvailable() || getGUI() == nullptr || (result.ok && !call.showResult))
+	{
+		return;
+	}
 	constexpr int MaxChars = 400;
 	constexpr int MaxLines = 8;
 	QString text = result.ok ? resultSummary(result.result, MaxLines) : result.errorMessage;

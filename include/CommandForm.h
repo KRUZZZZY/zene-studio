@@ -179,7 +179,8 @@ LMMS_EXPORT QMenu* addCommandChoices(QMenu* menu, const QString& label, const QS
 
 //! The floating message a call's outcome warrants: a failure (one the form shows itself is not
 //! announced again), and a success when the call asks for its result - as "Label: value" lines
-//! (resultSummary), not raw JSON. Nothing when headless or without an interface.
+//! (resultSummary), not raw JSON. Nothing when no display can show it, or without an interface; a
+//! notice is read, not answered, so an agent instance on a display floats it too (gui-1201).
 LMMS_EXPORT void announce(QWidget* parent, const CommandCall& call, const ControlResult& result);
 
 //! The JSON type a property spec names (its first non-null type for a nullable one).
