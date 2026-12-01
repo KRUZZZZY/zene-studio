@@ -139,6 +139,21 @@ ControlResult parameterResult(const QString& target, const QString& pluginId,
 	return ControlResult::success(result);
 }
 
+//! The reply of a successful parameter write: the parameter as the model holds it now, and the value it held.
+ControlResult parameterSetResult(const QString& target, const QString& pluginId,
+	const QString& pluginName, const AutomatableModel* model,
+	const QList<AutomatableModel*>& models, float previous)
+{
+	QJsonObject result;
+	result.insert(QStringLiteral("target"), target);
+	result.insert(QStringLiteral("plugin"), pluginId);
+	result.insert(QStringLiteral("device_plugin"), pluginName);
+	result.insert(QStringLiteral("previous"), static_cast<double>(previous));
+	result.insert(QStringLiteral("parameter"),
+		controlParameterJson(model, indexOfModel(models, model)));
+	return ControlResult::success(result);
+}
+
 void registerParamGet(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -276,19 +291,23 @@ void registerParamSet(ControlRegistry& registry)
 			return booleanRefusal(model, value);
 		}
 		const float previous = model->value<float>();
+		// Cluster 2891: a write of the value the model already holds changes nothing, and the checkpoint
+		// below is a real journal step even then - AutomatableModel::setValue() would return at its own
+		// guard, but only AFTER the checkpoint was pushed. That step is a no-op the next control.undo
+		// consumes instead of the edit before it, so this call leaves neither a step nor a transaction
+		// (ControlRegistry.cpp's changedNothing records it as a call that changed nothing).
+		if (static_cast<float>(value) == previous)
+		{
+			model->setValue(static_cast<float>(value));
+			return parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
+		}
 		// The model is a JournallingObject, so the checkpoint is a real inverse
 		// for the engine's own undo stack (SPEC A16) - the same mechanism
 		// mixer.set_volume uses.
 		model->addJournalCheckPoint();
 		model->setValue(static_cast<float>(value));
 
-		QJsonObject result;
-		result.insert(QStringLiteral("target"), target.id);
-		result.insert(QStringLiteral("plugin"), pluginId);
-		result.insert(QStringLiteral("device_plugin"), pluginName);
-		result.insert(QStringLiteral("previous"), static_cast<double>(previous));
-		result.insert(QStringLiteral("parameter"),
-			controlParameterJson(model, indexOfModel(models, model)));
+		ControlResult success = parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
 
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("target"), target.id);
@@ -305,8 +324,8 @@ void registerParamSet(ControlRegistry& registry)
 		transaction.insert(QStringLiteral("reversible"), true);
 		transaction.insert(QStringLiteral("mechanism"),
 			QStringLiteral("ProjectJournal (parameter model checkpoint)"));
-		result.insert(QStringLiteral("__transaction"), transaction);
-		return ControlResult::success(result);
+		success.result.insert(QStringLiteral("__transaction"), transaction);
+		return success;
 	};
 	registry.registerCommand(cmd);
 }
