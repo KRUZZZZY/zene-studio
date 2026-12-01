@@ -41,6 +41,12 @@ const int TICKSPERBEAT = 480;
 //! The largest chunk body an SMF chunk can record: the chunk length field is 32 bits.
 const uint64_t SmfMaxChunkBody = 0xFFFFFFFFu;
 
+//! The widest gap between two events a delta time can record: a variable-length quantity is at
+//! most FOUR bytes, so 0x0FFFFFFF file ticks is all one delta may say. A wider gap has no encoding
+//! at all - five bytes is not a delta time - so the track is refused rather than written as one
+//! (the same distance the interchange writer refuses, SmfMaxDeltaTicks in SmfInterchange.h).
+const uint32_t SmfMaxDeltaTicks = 0x0FFFFFFFu;
+
 // Every writer below APPENDS to a growable byte vector. Nothing is written into a fixed-size buffer,
 // so a track is written whole up to the 32-bit SMF chunk length; a larger track is refused, never truncated.
 
@@ -283,18 +289,25 @@ class MIDITrack
 	}
 
 	//! Appends the events to out as delta-timed MIDI events, sorted by time (no end-of-track event).
-	inline void writeEventsToBuffer(vector<uint8_t> &out) const
+	//! False - and nothing appended - when a gap between two events is wider than a delta time can
+	//! say (SmfMaxDeltaTicks): a five-byte quantity is not a delta time, and a wrapped one moves
+	//! every event that follows it.
+	inline bool writeEventsToBuffer(vector<uint8_t> &out) const
 	{
 		vector<Event> _events = events;
 		std::sort(_events.begin(), _events.end());
+		vector<uint8_t> body;
 		uint32_t time_last = 0;
 		for (const Event &e : _events)
 		{
+			if (e.time - time_last > SmfMaxDeltaTicks) { return false; }
 			Event delta = e;
 			delta.time = e.time - time_last;
 			time_last = e.time;
-			delta.writeToBuffer(out);
+			delta.writeToBuffer(body);
 		}
+		out.insert(out.end(), body.begin(), body.end());
+		return true;
 	}
 
 	//! Appends one complete MTrk chunk: the events, then the end-of-track meta event.
@@ -304,7 +317,7 @@ class MIDITrack
 	inline bool writeToBuffer(vector<uint8_t> &out, uint64_t maxBody = SmfMaxChunkBody) const
 	{
 		vector<uint8_t> body;
-		writeEventsToBuffer(body);
+		if (!writeEventsToBuffer(body)) { return false; }
 		// end of track
 		body.push_back(0x00);
 		body.push_back(0xFF);
