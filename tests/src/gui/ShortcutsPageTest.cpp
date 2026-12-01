@@ -144,6 +144,31 @@ private slots:
 		QVERIFY(found);
 	}
 
+	//! gui-1201 B08: the page is a window of its own and a session's windows need not be decorated (a
+	//! tiling or kiosk desktop, and this product's own automation screen): Escape only reaches a window
+	//! that holds the keyboard, so the page ends itself from a control inside it - with rows shown and
+	//! with none, so the way out cannot come and go with the filter.
+	void thePageEndsItselfFromItsOwnCloseControl()
+	{
+		ShortcutsPage page(getGUI()->mainWindow()->menuBar(), getGUI()->mainWindow());
+		auto* close = page.findChild<QPushButton*>(QStringLiteral("closeShortcutsPage"));
+		QVERIFY2(close != nullptr, "the Keyboard Shortcuts page has no Close control");
+		QVERIFY2(!close->accessibleName().isEmpty(), "the Close control has no accessible name");
+		page.show();
+		QVERIFY(page.isVisible());
+		QVERIFY(close->isVisible());
+		page.setFilter(QStringLiteral("zzqqxx"));  // the empty list: nothing left to run
+		QCOMPARE(page.visibleRowCount(), 0);
+		QVERIFY(close->isEnabled());
+		QTest::mouseClick(close, Qt::LeftButton);
+		QVERIFY(!page.isVisible());
+		// Escape still ends it as well (QDialog's own): the control adds a way out, it takes none away.
+		page.show();
+		QVERIFY(page.isVisible());
+		QTest::keyClick(&page, Qt::Key_Escape);
+		QVERIFY(!page.isVisible());
+	}
+
 	//! Q050-202: the manual has setup guidance for the three supported readers and links the
 	//! honestly-marked workflow matrix.
 	void theManualNamesTheReadersAndLinksTheTestedWorkflowMatrix()

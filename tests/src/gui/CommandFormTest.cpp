@@ -1069,6 +1069,25 @@ private slots:
 		}
 		QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QStringLiteral(" | "))));
 	}
+
+	//! cluster gui-1201 (UX B08): the customizable Keyboard Shortcuts list - Project tools > Customise >
+	//! Keyboard Shortcuts, the CommandListDialog over CommandLists::shortcuts() - is a window of its own,
+	//! shown non-modally (showCommandList), and a session's windows need not be decorated (a tiling or kiosk
+	//! desktop, and this product's own automation screen), where Escape reaches only a window that already
+	//! holds the keyboard. So the list carries the control that closes it, in its own button row.
+	void theCustomizableShortcutsListEndsFromItsOwnCloseControl()
+	{
+		CommandListDialog dialog(CommandLists::shortcuts());
+		QCOMPARE(dialog.windowTitle(), QStringLiteral("Keyboard Shortcuts"));
+		auto* close = dialog.findChild<QPushButton*>(QStringLiteral("closeCommandList"));
+		QVERIFY2(close != nullptr, "the customizable Keyboard Shortcuts list has no in-dialog Close control");
+		QVERIFY2(!close->accessibleName().isEmpty(), "the Close control has no accessible name");
+		dialog.show();
+		QVERIFY(dialog.isVisible());
+		QVERIFY(close->isVisible());
+		QTest::mouseClick(close, Qt::LeftButton);
+		QVERIFY2(!dialog.isVisible(), "Close left the customizable Keyboard Shortcuts list open");
+	}
 };
 
 QTEST_MAIN(CommandFormTest)

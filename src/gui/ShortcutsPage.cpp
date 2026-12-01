@@ -26,6 +26,7 @@
 
 #include <algorithm>
 
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeySequence>
 #include <QLineEdit>
@@ -114,7 +115,19 @@ ShortcutsPage::ShortcutsPage(QMenuBar* bar, QWidget* parent) :
 		});
 	}
 	m_presets->setMenu(m_presetMenu);
-	layout->addWidget(m_presets, 0, Qt::AlignLeft);
+	// The page is a window of its own, and a session's windows need not be decorated (a tiling or kiosk
+	// desktop, and this product's own automation screen): Escape only reaches a window that already holds
+	// the keyboard, so the page carries its own way out beside the presets and cannot be left unclosable.
+	auto* close = new QPushButton(tr("Close"), this);
+	close->setObjectName(QStringLiteral("closeShortcutsPage"));
+	close->setAccessibleName(tr("Close the Keyboard Shortcuts page"));
+	close->setToolTip(tr("Close the Keyboard Shortcuts page; Escape does the same"));
+	connect(close, &QPushButton::clicked, this, &QDialog::close);
+	auto* controls = new QHBoxLayout;
+	controls->addWidget(m_presets);
+	controls->addStretch();
+	controls->addWidget(close);
+	layout->addLayout(controls);
 
 	// Theme 21: by task - the manual's sections in its order - and within a task by menu, as shortcutEntries orders.
 	std::stable_sort(m_entries.begin(), m_entries.end(), [](const PaletteEntry& a, const PaletteEntry& b) {
