@@ -144,6 +144,7 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-b-selected-t
 | 4b build with the fix | `cmake --build build --target zene CommandFormTest -j4` | 0 | `build-6-reapplied.log` |
 | 4b run with the fix | `cd build/tests && ctest -R '^CommandFormTest$' --output-on-failure` | **0** | `test-7-reapplied.log` |
 | 4b the case alone | `cd build/tests && ./CommandFormTest theSelectedTrackLoadFormReadsInWordsWithoutTheWireTerms` | **0** (3 passed) | `test-8-reapplied-case.log` |
+| the command id surface | `cd build/tests && ctest -R '^ControlCommandsSnapshot$' --output-on-failure` | **0** (1/1) | `test-9-snapshot.log` |
 | GUI harness (socket) | `cd <logs> && QT_QPA_PLATFORM=offscreen ZENE_TESTS_DIR=<wt>/tests python3 <logs>/gui-drive.py <wt>/build/zene <logs>/shots <wt>/tests` | **0** (5/5 checks ok) | `gui-1.log` |
 | Gates | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py .` | 0, `RESULT: PASS` (8 PASS, 0 FAIL) | `gates-1.log`, then `gates-2.log` after the registration line |
 
@@ -185,7 +186,8 @@ the seam gui-1129 and the Second Tool fix used.
 - **No collateral damage; old projects and saved data load exactly as before.** The diff is a menu entry and a
   displayed string on the GUI thread: no project file, config key, save/load path, schema or reversibility row
   changed, so every project and every saved setting is read and written as it was. The command id, its args and its
-  result are untouched, so `commands_snapshot.json` is byte-identical and `ControlCommandsSnapshot` is unaffected.
+  result are untouched, so `commands_snapshot.json` is byte-identical and `ControlCommandsSnapshot` still passes
+  (`test-9-snapshot.log`, EXIT=0, 1/1).
   Nothing added is a limit or a check, so no other caller can be rejected by it. `git status` after the commit lists
   nothing; the commit holds exactly five files (the two product files, the test, the registration list, this report).
   The forms that must keep their id still show it in this session's family run: `CommandFormTest` EXIT=0,
