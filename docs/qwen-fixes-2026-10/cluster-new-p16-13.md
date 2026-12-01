@@ -65,7 +65,8 @@ file-local helper `replayRecordedInverse()`:
 
 * reads the record the registry kept for the last command (`ControlRegistry::lastTransaction()`),
   asserts it is `command` → `control.undo`, **replays it through the registry with the record's own
-  op and args**, and asserts the reply names the same `undone_command` (CCN 6);
+  op and args**, and asserts the reply names the same `undone_command` (five branches, and the
+  complexity gate lists no new item in this file);
 * asserts the replay's effect on the notes, read back through `roll.get_state` — not taken from the
   reply: the apply's take is `{8@25}` and must return to `{12@100}`, the quantise's note moves
   13 → 12 and must return to tick 13;
@@ -85,7 +86,7 @@ so no draw is involved.
 | normal | `clipEditInversesAreReplayableUndo` — apply and quantise each produce a `control.undo`/`{}` record that replays and restores the take |
 | failure | the same test's RED form: a record whose args do not fit the inverse's schema is refused by the registry before any handler (`args: unexpected property 'clip'`, quoted above); the group's typed refusals stay covered by `refusalsAreTypedAndChangeNothing` |
 | exhaustion / bounds | the record now carries FEWER fields, so it is strictly smaller against `control::MaxTransactionBytes` (`docs/A16-REVERSIBILITY.md` §3); no limit was added, and `ReversibilityContractTest` + `ControlVerbInverseTest` pass |
-| reconfiguration | `control.set_undo_coalescing` / one-step granularity untouched: the fix records metadata only and does not touch `clip->addJournalCheckPoint()`; `UndoBounds`-class behaviour is unchanged |
+| reconfiguration | `control.set_undo_coalescing` / one-step granularity untouched: the fix records metadata only and does not touch `clip->addJournalCheckPoint()` or any coalescing code |
 | audio thread | nothing added on the audio thread: the handlers run through `ControlRegistry::runOnUiThread`, and the diff is one `QJsonObject` literal on the UI thread, with no allocation, lock, wait, I/O or signal on any render path |
 | platforms | only `QJsonDocument` / `QJsonObject` / existing test helpers; no Qt-6-only API, no POSIX paths, no `windows.h` names |
 
@@ -117,8 +118,10 @@ Logs: `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-13.r1/logs`.
 | 15 | **4b** `git apply …/logs/fix.patch` (restore) | 0 | — |
 | 16 | **4b** `cmake --build build --target zene ControlGrooveCommandsTest -j4` | 0 | `build-6-green-restored.log` |
 | 17 | **4b** `ctest -R '^ControlGrooveCommandsTest$' --output-on-failure` — **must pass** | **0** | `test-8-green-restored.log` |
-| 18 | `cmake --build build --target zene ControlGrooveCommandsTest -j4` after the last (comment-only) edit, + `ctest -R '^ControlGrooveCommandsTest$' --output-on-failure` | 0 / 0 | `build-7-final.log`, `test-9-final.log` |
+| 18 | `cmake --build build --target zene ControlGrooveCommandsTest -j4` after the last (comment-only) edit, chained with `ctest -R '^ControlGrooveCommandsTest$' --output-on-failure`; the test ran only if the build exited 0, and its own `EXIT=` is in the test log | build not logged separately / test 0 | `build-7-final.log`, `test-9-final.log` |
 | 19 | `cmake --build build --target zene ControlGrooveCommandsTest -j4` (no-op confirmation with its own `EXIT=`) | 0 | `build-8-final-noop.log` |
+| 20 | `cmake --build build --target ControlCommandsSnapshot -j4` — probe that FAILED, and not a product failure: that test is a script target with no build rule ("No rule to make target"), so it was run through ctest instead (row 21) | 2 | `build-9-snapshot.log` |
+| 21 | `ctest -R '^ControlCommandsSnapshot$' --output-on-failure` — the command-surface canary is unmoved by this fix | 0 | `test-11-snapshot.log` |
 
 Commands 11-17 are step 4b exactly as the procedure prescribes: the product hunk was reversed, the
 target rebuilt, and the new test FAILED (EXIT 8); the patch was re-applied, rebuilt, and the same
@@ -156,7 +159,8 @@ before the edit so the comparison is against this branch, not against memory.
   Reverted: `git apply -R …/fix.patch` EXIT 0 → rebuild EXIT 0 (`build-5-red-reverted.log`) →
   `ctest -R '^ControlGrooveCommandsTest$'` **EXIT 8** (`test-7-red-reverted.log`, assertion quoted
   above). Restored: `git apply …/fix.patch` EXIT 0 → rebuild EXIT 0
-  (`build-6-green-restored.log`) → **EXIT 0** (`test-8-green-restored.log`). Commands 11-19 above.
+  (`build-6-green-restored.log`) → **EXIT 0** (`test-8-green-restored.log`). Commands 11-17 above;
+  18-19 rebuild and re-run the committed content.
 * **The test is deterministic.** No sleeps, timers, threads or wall-clock values: it calls the
   registry synchronously on the test thread (`ControlRegistry::invoke` → `runOnUiThread` runs inline
   when the caller is the application thread), injects nothing that varies (no `seed`, no `random_*`,
@@ -185,11 +189,25 @@ before the edit so the comparison is against this branch, not against memory.
   defect present in the branch's HEAD and the fix in this commit. The "engine never replays the
   record" counter-argument is answered in "Verdict" with the code that makes it true and the
   published record it does not excuse.
+* **Every sibling command of the command file I changed**, one line each (the seven `groove.*` ids
+  from `commands_snapshot.json`):
+  * `groove.apply` — FIXED: records `control.undo` + `{}` and the test replays it.
+  * `groove.quantize` — FIXED: the same helper, the same record, the same test (second half).
+  * `groove.list` — read-only (`mutating == false`), records no transaction; not affected.
+  * `groove.extract` / `groove.set` / `groove.rename` / `groove.remove` — a different inverse family
+    in `src/core/ControlCommandsGroovePool.cpp`: a recorded ACTION checkpoint whose op is the
+    operation that puts the captured `<groove-pool>` element (or the previous template) back, so
+    their arguments are valid for the op they name. Untouched, and
+    `extractCapturesTheClipsFeel` / `poolEditsAreReversibleThroughTheRecordedAction` pass in
+    `test-6-family.log`.
+  * no `control.*` id changed: `control.undo`'s schema was not touched (`:532`), and no command was
+    added, so the command-surface canary is unmoved — measured, not assumed:
+    `ctest -R '^ControlCommandsSnapshot$'` PASSED, EXIT 0 (`test-11-snapshot.log`).
 * **Audio thread.** No code in this diff runs on the audio thread; the handlers are UI-thread
   registry handlers, and the change is one empty `QJsonObject` in the record plus deleted dead code.
   No allocation, free, lock, wait, log or emit was added to any process/render path.
 
-## Files in the commit
+## Files in the commits
 
 * `src/core/ControlCommandsGrooveEdit.cpp` — the fix (`grooveClipInverse` records `{}`; the two dead
   `target` objects removed; the contract comment says why).
