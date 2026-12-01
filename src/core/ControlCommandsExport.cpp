@@ -170,27 +170,40 @@ void registerExportSetDither(ControlRegistry& registry)
 		// engine does not journal, so the inverse is a recorded undo STEP on the
 		// engine's own stack - exactly the mechanism settings.set uses, and the
 		// reason the class below is true_inverse rather than "not reversible".
-		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setDitherMode(previous); },
-			[requested]() { ExportRenderSettings::setDitherMode(requested); });
-		ExportRenderSettings::setDitherMode(requested);
+		// A request for the mode already in force is a TRUE no-op: nothing
+		// changed, so nothing is recorded, exactly as meter.arm answers a
+		// repeated arm. Recording it anyway would advance the stack for nothing
+		// and - because ProjectJournal::addJournalAction clears the redo stack on
+		// every step it pushes - throw away a redo the caller had not used yet
+		// (cluster new-p9-36).
+		const bool changes = requested != previous;
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setDitherMode(previous); },
+				[requested]() { ExportRenderSettings::setDitherMode(requested); });
+			ExportRenderSettings::setDitherMode(requested);
+		}
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous != DitherMode::Off);
 		result.insert(QStringLiteral("previous_mode"), ditherModeName(previous));
 
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"value, exactly as this command sets the new one"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		if (changes)
+		{
+			QJsonObject transaction;
+			transaction.insert(QStringLiteral("before"),
+				QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
+					{QStringLiteral("args"),
+						QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
+			transaction.insert(QStringLiteral("reversible"), true);
+			transaction.insert(QStringLiteral("mechanism"),
+				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+					"value, exactly as this command sets the new one"));
+			result.insert(QStringLiteral("__transaction"), transaction);
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -240,31 +253,41 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 		}
 
 		const SrcQuality previous = ExportRenderSettings::srcQuality();
-		if (!ExportRenderSettings::setSrcQuality(parsed))
+		// The same true no-op rule as export.set_dither beside it: a request for
+		// the converter already selected changes nothing, so it records no undo
+		// step and reports no transaction (cluster new-p9-36).
+		const bool changes = parsed != previous;
+		if (changes && !ExportRenderSettings::setSrcQuality(parsed))
 		{
 			return ControlResult::failure(ControlErrorKind::Busy,
 				QStringLiteral("the requested SRC converter could not be created; the selection is still '%1'")
 					.arg(qualityWireName(previous)));
 		}
-		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setSrcQuality(previous); },
-			[parsed]() { ExportRenderSettings::setSrcQuality(parsed); });
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setSrcQuality(previous); },
+				[parsed]() { ExportRenderSettings::setSrcQuality(parsed); });
+		}
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), qualityWireName(previous));
 
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"converter selection, exactly as this command sets the new one"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		if (changes)
+		{
+			QJsonObject transaction;
+			transaction.insert(QStringLiteral("before"),
+				QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
+					{QStringLiteral("args"),
+						QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
+			transaction.insert(QStringLiteral("reversible"), true);
+			transaction.insert(QStringLiteral("mechanism"),
+				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+					"converter selection, exactly as this command sets the new one"));
+			result.insert(QStringLiteral("__transaction"), transaction);
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -308,27 +331,35 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 		// SPEC A16: one bounded scalar owned by a subsystem the engine does not
 		// journal, so the inverse is a recorded undo STEP on the engine's own
 		// stack - the mechanism export.set_dither and export.set_src_quality use
-		// beside it.
-		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setLoudnessReport(previous); },
-			[requested]() { ExportRenderSettings::setLoudnessReport(requested); });
-		ExportRenderSettings::setLoudnessReport(requested);
+		// beside it. A request holding the flag already in force changes nothing,
+		// so it records nothing (cluster new-p9-36).
+		const bool changes = requested != previous;
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setLoudnessReport(previous); },
+				[requested]() { ExportRenderSettings::setLoudnessReport(requested); });
+			ExportRenderSettings::setLoudnessReport(requested);
+		}
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous);
 
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("loudness_report"), previous}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("enabled"), previous}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"selection, exactly as this command sets the new one"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		if (changes)
+		{
+			QJsonObject transaction;
+			transaction.insert(QStringLiteral("before"),
+				QJsonObject{{QStringLiteral("loudness_report"), previous}});
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
+					{QStringLiteral("args"),
+						QJsonObject{{QStringLiteral("enabled"), previous}}}});
+			transaction.insert(QStringLiteral("reversible"), true);
+			transaction.insert(QStringLiteral("mechanism"),
+				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+					"selection, exactly as this command sets the new one"));
+			result.insert(QStringLiteral("__transaction"), transaction);
+		}
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
