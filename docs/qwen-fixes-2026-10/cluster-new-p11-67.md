@@ -73,7 +73,7 @@ Every command below was run in `/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects
 | Rebuild the restored tree | the same `cmake --build ...` into `<logs>/build-3-restored.log` | 0 |
 | Re-run the restored tree | the same `ctest -R ...` into `<logs>/test-3-restored.log` | 0 (`4/4`, `100% tests passed out of 4`) |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p11-67 > <logs>/gate-1-feature-check.log 2>&1; echo EXIT=$? >> <logs>/gate-1-feature-check.log` | 0; `RESULT: PASS` (fork-sources, all-sources-reproduce, no-upstream-regression, check-namespace, no-tautology, doc-figures PASS; complexity and file-length "no new item in your files") |
-| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p11-67 > <logs>/submit-1.log 2>&1; echo EXIT=$? >> <logs>/submit-1.log` | recorded in the `## Self-check` section, from the run in `submit-1.log` |
+| Pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p11-67 > <logs>/submit-1.log 2>&1; echo EXIT=$? >> <logs>/submit-1.log` | 0; `RESULT: PASS - submit` (commits on the branch, working tree clean, report, claim-only test closure, gates all PASS; the five ASK items are answered in `## Self-check`) |
 
 ## Files committed
 
