@@ -2966,6 +2966,7 @@ tests/src/core/McuSurfaceTest.cpp
 tests/src/core/MidiClockTest.cpp
 tests/src/core/MidiClockCaptureOutputTest.cpp
 tests/src/core/MidiClockSourceTest.cpp
+tests/src/core/MidiExportBoundsTest.h
 tests/src/core/MidiExportTest.cpp
 # MIDI export write-failure test: scoped POSIX file-size limit helper.
 tests/src/core/FileSizeLimitTestSupport.h

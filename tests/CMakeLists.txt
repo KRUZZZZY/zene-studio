@@ -7641,6 +7641,10 @@ endif()
 # Train 29: rerun the actual failed Gate 4 in non-writing mode alongside the
 # focused metric assertion and note-editor behavior tests.
 # Train 29 file-length splits: exercise the unchanged ratchet without writing its baseline.
+add_custom_target(FileLengthGate
+	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/file-length-gate.sh --check
+	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+	VERBATIM)
 add_test(NAME FileLengthGate
 	COMMAND bash ${CMAKE_SOURCE_DIR}/tests/file-length-gate.sh --check)
 set_tests_properties(FileLengthGate PROPERTIES
