@@ -106,7 +106,7 @@ ASampleClipAndSurvivesItsDeletion` (a drop adds exactly one clip).
 | Fixture measurement | the `wave`/`struct` block in §2, run in the shell | **0** — `peak=0.773895`, `two coherent copies sum to 1.547791` |
 | Reference measurement | the `struct.unpack` block in §2 over `tests/reference/mixer-ab-render.raw` | **0** — `max=4.811051 min=-4.789392 over=66%` |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py WT > LOGS/gate-1-baseline.log 2>&1; echo EXIT=$? >> LOGS/gate-1-baseline.log` | **0** — `RESULT: PASS`, all eight rows PASS |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py WT gui-1201-session-drag-a-sample-into-the-song-edit-005dcb217181 > LOGS/submit-check-1.log 2>&1; echo EXIT=$? >> LOGS/submit-check-1.log` | see `LOGS/submit-check-1.log` (run after this report was written) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py WT gui-1201-session-drag-a-sample-into-the-song-edit-005dcb217181 > LOGS/submit-check-2.log 2>&1; echo EXIT=$? >> LOGS/submit-check-2.log` | **0** — five PASS rows (`commits on the branch`, `working tree clean`, `report …`, `tests added or changed - claim-only closure`, `gates`), `RESULT: PASS - submit` |
 
 Product code changed by this cluster: **none**. The only added file is this report; there is therefore no
 red/green pair to show, which `submit_check.py` accepts explicitly for a FALSE-POSITIVE ("claim-only
