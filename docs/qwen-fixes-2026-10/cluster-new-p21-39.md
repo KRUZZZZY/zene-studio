@@ -117,10 +117,10 @@ product or test file was changed.
 | | `./probe-qt6` | RUN_EXIT=0 |
 | Qt 5 probe | `g++ -std=gnu++20 -fPIC <logs>/toint-probe.cpp -o probe-qt5 $(pkg-config --cflags --libs Qt5Core)` | COMPILE_EXIT=0 |
 | | `./probe-qt5` | RUN_EXIT=0 |
-| End-to-end 1 | `QT_QPA_PLATFORM=offscreen python3 <run>/tmp/probe-scale-define.py build/zene` | EXIT=0 |
-| End-to-end 2 | `QT_QPA_PLATFORM=offscreen python3 <run>/tmp/probe-scale-define-types.py build/zene` | EXIT=0 |
+| End-to-end 1 | `QT_QPA_PLATFORM=offscreen python3 <logs>/probe-scale-define.py build/zene` | EXIT=0 |
+| End-to-end 2 | `QT_QPA_PLATFORM=offscreen python3 <logs>/probe-scale-define-types.py build/zene` | EXIT=0 |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | EXIT=0 (see below) |
-| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-39` | see below |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p21-39` | EXIT=0, `RESULT: PASS - submit` (see below) |
 
 No build was run: no product source changed, so `build/zene` is the tree as checked out
 (`005dcb2171`). Step 4b (revert the product patch, rebuild, RED) does not apply to a not-real
@@ -146,6 +146,20 @@ RESULT: PASS
 ```
 
 The shell printed `EXIT=0` for that run (log `gates-1-feature-check.log`, unpiped exit code).
+
+| Command | Result |
+| --- | --- |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p21-39 new-p21-39` | log `gates-2-submit-check.log`, shell `EXIT=0`; every item PASS, `RESULT: PASS - submit` |
+
+```
+PRE-SUBMIT CHECK for new-p21-39
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p21-39.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+```
 
 ## Self-check
 
