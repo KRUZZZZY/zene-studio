@@ -236,6 +236,11 @@ private slots:
 private:
 	void watchModelLifetime(Model* model);
 
+	//! Set when the control disabled ITSELF because its bound model was destroyed, so that binding a
+	//! live model again can undo exactly that disable - never one the interface made (Qt's
+	//! Qt::WA_ForceDisabled, "explicitly disabled"). See setModel() and watchModelLifetime().
+	bool m_disabledByModelLoss = false;
+
 	InteractionType m_interaction = InteractionType::None;
 
 	DirectionOfManipulation m_directionOfManipulation;

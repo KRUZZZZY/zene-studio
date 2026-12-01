@@ -31,8 +31,12 @@
  *  it - the reason VcaStripViewTest skips its strip slot). */
 
 #include <QtTest>
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include "ControlRegistry.h"
@@ -42,6 +46,7 @@
 #include "FloatModelEditorBase.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
+#include "Knob.h"
 #include "MainWindow.h"
 #include "MixerView.h"
 #include "LocklessRingBuffer.h"
@@ -89,6 +94,18 @@ static QList<ColorChooser*> colorChoosers(const QWidget& parent)
 	}
 	return found;
 }
+
+//! One wheel notch over @a at, aimed at @a widget with QCoreApplication::sendEvent. Qt's own dispatch drops a
+//! mouse or wheel event aimed at a disabled widget (measured here: the model does not move), so the model's
+//! value is what says whether the control acted - the event's accepted flag does not.
+static void wheelNotch(QWidget* widget, const QPointF& at)
+{
+	QWheelEvent wheel{at, at, QPoint{}, QPoint{0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false};
+	QCoreApplication::sendEvent(widget, &wheel);
+}
+
+//! "yes"/"no" for the capture's text: the state read from the driven widget itself.
+static QString yesNo(bool value) { return value ? QStringLiteral("yes") : QStringLiteral("no"); }
 
 class VcaStripLifetimeTest : public QObject
 {
@@ -287,7 +304,156 @@ private slots:
 		QVERIFY(wheel.isAccepted());
 	}
 
+	//! Cluster new-p14-111: watchModelLifetime disables a control whose bound model is destroyed, and the
+	//! disable outlived the binding - setModel() with a live model left the control dead. The reported
+	//! sequence: bind, destroy the model, bind again. The control must be usable with the new model.
+	void aRebindingAModelReenablesTheEditor()
+	{
+		FloatModelEditorBase editor;
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(doomed);
+		QVERIFY(editor.isEnabled());
+		delete doomed;
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(!editor.isEnabled());
+
+		FloatModel replacement(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(&replacement);
+		QCOMPARE(editor.model(), &replacement);
+		QVERIFY(editor.isEnabled());
+		wheelNotch(&editor, QPointF{20., 100.});
+		QVERIFY2(replacement.value() > 0.5f, "a rebound control must take the wheel again");
+	}
+
+	//! Failure path: binding no model at all is not a reason to re-enable a control that has nothing to
+	//! drive - it stays disabled, exactly as after the model died.
+	void rebindingToNoModelKeepsTheEditorDisabled()
+	{
+		FloatModelEditorBase editor;
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(doomed);
+		delete doomed;
+		QVERIFY(!editor.isEnabled());
+		editor.setModel(nullptr);
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(!editor.isEnabled());
+	}
+
+	//! "Respecting any intended disabled state": a control its interface disabled stays disabled when a
+	//! model is bound after an earlier one died. The only disable this fix undoes is its own.
+	void anEditorItsOwnerDisabledStaysDisabledWhenAModelIsRebound()
+	{
+		FloatModelEditorBase editor;
+		editor.setEnabled(false);
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(doomed);
+		delete doomed;
+		FloatModel replacement(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(&replacement);
+		QCOMPARE(editor.model(), &replacement);
+		QVERIFY(!editor.isEnabled());
+	}
+
+	//! Reconfiguration path: the model bound in place of the dead one is watched in its turn, so its own
+	//! destruction disables the control again.
+	void aReboundEditorWatchesItsNewModel()
+	{
+		FloatModelEditorBase editor;
+		auto* first = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		editor.setModel(first);
+		delete first;
+		auto* second = new FloatModel(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(second);
+		QVERIFY(editor.isEnabled());
+		delete second;
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY(!editor.isEnabled());
+	}
+
+	//! The other path into setModel(): rebinding while the old model is still alive. ModelView::setModel()
+	//! drops the old model's connections, so its later death must not touch a control that holds another.
+	void rebindingToALiveModelKeepsTheEditorEnabled()
+	{
+		FloatModelEditorBase editor;
+		auto* first = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		FloatModel second(0.5f, 0.f, 2.f, 0.01f);
+		editor.setModel(first);
+		editor.setModel(&second);
+		QVERIFY(editor.isEnabled());
+		delete first;
+		QCOMPARE(editor.model(), &second);
+		QVERIFY(editor.isEnabled());
+	}
+
+	//! The GUI capture for this cluster: the product's own Knob (the class the volume, pan and plugin
+	//! controls use) driven through the reported sequence inside the real main window, so the product's
+	//! `window.screenshot` command renders what the interaction left behind. A Knob paints the same
+	//! enabled or not (Knob::paintEvent reads no enabled state), so the state is written beside it, read
+	//! from the widget itself. Writes cluster-new-p14-111-rebound-knob.png to $QWEN_CAPTURE_DIR, or to
+	//! the throwaway home when the run sets none.
+	void theReboundControlIsCapturedByTheScreenshotCommand()
+	{
+		MainWindow* main = getGUI()->mainWindow();
+		QVERIFY(main != nullptr);
+		main->show();
+
+		auto* panel = new QWidget(main);  // a child of the main window: window.screenshot renders it
+		panel->setAutoFillBackground(true);
+		panel->setGeometry(30, 64, 300, 120);
+		auto* layout = new QVBoxLayout(panel);
+		auto* knob = new Knob(KnobType::Small17, QStringLiteral("VOL"), panel);
+		auto* state = new QLabel(panel);
+		state->setWordWrap(true);
+		knob->setHintText(QStringLiteral("Volume:"), QStringLiteral("%"));
+		layout->addWidget(knob);
+		layout->addWidget(state);
+
+		auto* doomed = new FloatModel(1.f, 0.f, 2.f, 0.01f);
+		knob->setModel(doomed);
+		const bool enabledWithModel = knob->isEnabled();
+		delete doomed;  // the model dies: watchModelLifetime disables the knob
+		const bool enabledAfterLoss = knob->isEnabled();
+		FloatModel replacement(0.5f, 0.f, 2.f, 0.01f);
+		knob->setModel(&replacement);  // the rebind the finding reports
+		const bool enabledAfterRebind = knob->isEnabled();
+		wheelNotch(knob, QPointF{20., 20});
+		state->setText(QStringLiteral("enabled with a model: ") + yesNo(enabledWithModel)
+			+ QStringLiteral("\nafter its model died: ") + yesNo(enabledAfterLoss)
+			+ QStringLiteral("\nafter rebinding a live model: ") + yesNo(enabledAfterRebind)
+			+ QStringLiteral("\nwheel taken: ") + yesNo(replacement.value() > 0.5f)
+			+ QStringLiteral(" - value ") + QString::number(replacement.value()));
+		panel->show();
+		panel->raise();
+		QCoreApplication::processEvents();
+
+		const QString path = captureDir() + QStringLiteral("/cluster-new-p14-111-rebound-knob.png");
+		const ControlResult shot = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+		QVERIFY(QFileInfo::exists(path));
+		QVERIFY(QFileInfo(path).size() > 0);
+		qInfo() << "captured" << path << "enabled with a model" << enabledWithModel
+			<< "after model loss" << enabledAfterLoss << "after rebind" << enabledAfterRebind
+			<< "value after the wheel" << replacement.value();
+
+		QVERIFY(enabledWithModel);
+		QVERIFY(!enabledAfterLoss);
+		QVERIFY(enabledAfterRebind);
+		QVERIFY(replacement.value() > 0.5f);
+		delete panel;
+	}
+
 private:
+	//! Where the capture case writes its PNGs: $QWEN_CAPTURE_DIR when the run sets one, else the
+	//! throwaway home (tests/src/gui/InspectorAddInsertCaptureTest.cpp does the same).
+	QString captureDir()
+	{
+		QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { dir = m_home.filePath(QStringLiteral("capture")); }
+		QDir().mkpath(dir);
+		return dir;
+	}
+
 	QTemporaryDir m_home;
 };
 

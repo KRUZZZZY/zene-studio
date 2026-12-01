@@ -76,6 +76,13 @@ void FloatModelEditorBase::setModel(Model* model, bool isOldModelValid)
 {
 	FloatModelView::setModel(model, isOldModelValid);
 	watchModelLifetime(this->model());
+	// Rebinding: the disable watchModelLifetime applied when the previous model died is undone here, so
+	// the control works again. A disable the interface made was never recorded and is left in place.
+	if (this->model() != nullptr && m_disabledByModelLoss)
+	{
+		m_disabledByModelLoss = false;
+		setEnabled(true);
+	}
 }
 
 
@@ -83,7 +90,11 @@ void FloatModelEditorBase::watchModelLifetime(Model* boundModel)
 {
 	if (boundModel == nullptr) { return; }
 	QObject::connect(boundModel, &QObject::destroyed, this, [this] {
-		if (model() == nullptr) { setEnabled(false); }
+		if (model() != nullptr) { return; }
+		// Remembered before disabling: only a control this callback took out of use is brought back
+		// when a model is bound again (Qt::WA_ForceDisabled is the interface's own explicit disable).
+		m_disabledByModelLoss = !testAttribute(Qt::WA_ForceDisabled);
+		setEnabled(false);
 	});
 }
 
