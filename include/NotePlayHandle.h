@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "ArticulationEvents.h"
 #include "BasicFilters.h"
@@ -55,7 +56,13 @@ class LMMS_EXPORT NotePlayHandle : public PlayHandle, public Note
 {
 public:
 	void * m_pluginData;
-	std::unique_ptr<BasicFilters<>> m_filter;
+	//! The note's filter state, built in place on the first filtered period. It is not
+	//! heap-allocated: InstrumentSoundShaping::processAudioBuffer runs on the audio thread
+	//! and must not allocate (cluster new-p12-96).
+	std::optional<BasicFilters<>> m_filter;
+	//! The second stage of the double filter types, built in place with m_filter for the
+	//! same reason (BasicFilters::setFilterType would otherwise allocate it on that thread).
+	std::optional<BasicFilters<>> m_filterSubFilter;
 
 	// length of the declicking fade in
 	f_cnt_t m_fadeInLength;
