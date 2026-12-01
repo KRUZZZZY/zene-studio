@@ -99,9 +99,12 @@ All logs are in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p16-268.r1/logs
 2. `cd /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-268 && timeout 280 python3 /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-268.r1/logs/probe-empty-peaks.py build/zene > /home/kruzzzzy/.config/kads/zene/state/runs/new-p16-268.r1/logs/probe-empty-peaks.log 2>&1; echo EXIT=$?`
    -> `EXIT=0`, transcript above, `EMPTY SUCCESSES: []` (log: `probe-empty-peaks.log`).
 3. `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-268`
-   -> exit code and table in `gates-1.log` (step 5).
+   -> `EXIT=0`, `RESULT: PASS` - all eight gates PASS (fork-sources, all-sources-reproduce,
+   no-upstream-regression, check-namespace, no-tautology, doc-figures, complexity and file-length
+   both "no new item in your files"). Table in `gates-1.log`.
 4. `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p16-268 new-p16-268`
-   -> exit code and table in `submit-1.log` (step 8).
+   -> `EXIT=0`, `RESULT: PASS - submit`: no FAIL item, and the five ASK items are answered in the
+   `## Self-check` section below. Table in `submit-1.log`.
 
 ## Self-check
 
