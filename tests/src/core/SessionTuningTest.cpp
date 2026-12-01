@@ -1239,6 +1239,100 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QVERIFY(tuning->noteToFreq(0) > 0.0f);
 	}
 
+	//! {FIXTURES}/tuning/19-edo.scl of the 050/m0-train-57 sweep: the scale the
+	//! session had loaded when its keymap was refused.
+	QString writeNineteenEdoScl(QTemporaryDir& dir)
+	{
+		QStringList body{QStringLiteral("! 19-edo.scl"),
+			QStringLiteral("19 equal divisions of the octave"),
+			QStringLiteral("19")};
+		for (int degree = 1; degree <= 19; ++degree)
+		{
+			body.append(QString::number(degree * 1200.0 / 19.0, 'f', 5));
+		}
+		return writeScl(dir, QStringLiteral("19-edo.scl"), body);
+	}
+
+	//! The two .kbm files a zero size must NOT license: a header that stops
+	//! before its octave-degree line, and a size that is not a whole number.
+	QStringList refusedZeroSizeKeymaps(QTemporaryDir& dir)
+	{
+		return QStringList{
+			writeScl(dir, QStringLiteral("short-header.kbm"),
+				{QStringLiteral("0"), QStringLiteral("0"), QStringLiteral("127"),
+					QStringLiteral("60"), QStringLiteral("69"), QStringLiteral("440.0")}),
+			writeScl(dir, QStringLiteral("negative-size.kbm"),
+				{QStringLiteral("-1"), QStringLiteral("0"), QStringLiteral("127"),
+					QStringLiteral("60"), QStringLiteral("69"), QStringLiteral("440.0"),
+					QStringLiteral("0")})};
+	}
+
+	//! The sweep's middle-c.kbm is a VALID Scala keyboard map: a size of zero and
+	//! no mapping line, which is the format's own spelling of "no mapping" - the
+	//! Microtuner dialog's loader stops after the seven header fields for it and
+	//! Keymap::getDegree() reads an empty map as linear 1:1 (Keymap.cpp:78). The
+	//! parser wanted eight fields and then a POSITIVE size, so Edit > Session
+	//! Tuning > Load Keymap... refused a file the same rules accept everywhere
+	//! else. It loads now, the table is the linear reading of it, and a zero size
+	//! still licenses neither a truncated header nor a negative size.
+	void aZeroEntryKeymapLoadsAsALinearMapping()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString scalePath = writeNineteenEdoScl(dir);
+		QVERIFY2(!scalePath.isEmpty(), "the 19-edo .scl could not be written");
+		QVERIFY2(run(QStringLiteral("mts.load_scale"),
+			QJsonObject{{QStringLiteral("path"), scalePath}}).ok, "the 19-edo scale did not load");
+
+		// middle-c.kbm as the sweep writes it: seven header fields, no mapping.
+		const QString keymapPath = writeScl(dir, QStringLiteral("middle-c.kbm"),
+			{QStringLiteral("! middle-c.kbm"), QStringLiteral("0"),
+				QStringLiteral("0"), QStringLiteral("127"), QStringLiteral("60"),
+				QStringLiteral("69"), QStringLiteral("440.0"), QStringLiteral("0")});
+		QVERIFY2(!keymapPath.isEmpty(), "the middle-c .kbm could not be written");
+		const ControlResult loaded = run(QStringLiteral("mts.load_keymap"),
+			QJsonObject{{QStringLiteral("path"), keymapPath}});
+		QVERIFY2(loaded.ok, qPrintable(QStringLiteral("a zero-entry .kbm was refused: %1")
+			.arg(loaded.errorMessage)));
+		QCOMPARE(tuning->keymap()->getSize(), std::size_t{0});
+		QVERIFY2(tuning->isActive(), "loading a keymap must leave the .scl's activation alone");
+
+		// Linear 1:1 over the scale: the base note sounds at the 440 Hz the file
+		// states, and 19 keys up is exactly one octave up (19-edo).
+		QVERIFY2(closeTo(tuning->noteToFreq(69), 440.0),
+			qPrintable(QStringLiteral("the base note reads %1 Hz, not the file's 440")
+				.arg(tuning->noteToFreq(69))));
+		for (int key = 0; key + 19 < SessionTuning::TableSize; ++key)
+		{
+			const float low = tuning->noteToFreq(key);
+			const float high = tuning->noteToFreq(key + 19);
+			QVERIFY2(low > 0.0f && closeTo(high, 2.0 * low),
+				qPrintable(QStringLiteral("keys %1 and %2 do not read as a linear mapping "
+					"over 19-edo: %3 Hz then %4 Hz").arg(key).arg(key + 19).arg(low).arg(high)));
+		}
+
+		// The loosened header rule refuses neither of the two malformed files it
+		// could be mistaken for a licence for, and the standing table stays.
+		const QJsonObject before = snapshotState(run(QStringLiteral("mts.get_state")).result);
+		for (const QString& path : refusedZeroSizeKeymaps(dir))
+		{
+			QVERIFY2(!path.isEmpty(), "a refusal fixture could not be written");
+			const ControlResult refused = run(QStringLiteral("mts.load_keymap"),
+				QJsonObject{{QStringLiteral("path"), path}});
+			QVERIFY2(!refused.ok, qPrintable(QStringLiteral("'%1' was accepted").arg(path)));
+			QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		}
+		int mismatch = 0;
+		QVERIFY2(sameTable(before, snapshotState(run(QStringLiteral("mts.get_state")).result),
+			&mismatch), qPrintable(QStringLiteral("a refused keymap changed the table at key %1")
+				.arg(mismatch)));
+	}
+
 	//! Project keymap XML used to retain arbitrary integer key fields, so a
 	//! minimum middle_key overflowed key - middle_key during pitch mapping. The
 	//! XML loader applies the same MIDI bounds as the .kbm loader, and Keymap's
