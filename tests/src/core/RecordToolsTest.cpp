@@ -194,6 +194,12 @@ private slots:
 
 	void punchAtThePlayPosition();
 
+	//! Cluster new-p22-58: a punch-in ends at the song's end, which is the song's length in
+	//! bars times a bar plus one bar. Both operands fit an int and the product need not: a clip
+	//! that ends near the top of tick_t gives the song a bar count whose multiplication
+	//! overflows, so the clamp picked a negative end and the region came out one tick wide.
+	void punchInEndsAtTheSongEnd();
+
 	void aRouteTakesTheMasterOrAChannel();
 
 	//! Cluster new-p17-141: the tap table is read by the mixer workers and the render thread (channelAt(),
