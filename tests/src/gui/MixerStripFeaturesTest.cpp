@@ -35,6 +35,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QJsonArray>
 #include <QLabel>
 #include <QJsonDocument>
@@ -97,8 +98,8 @@ MixerChannelView* strip(int index) { return getGUI()->mixerView()->channelView(i
 
 int undoDepth() { return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(); }
 
-//! The action whose text is @a text under the submenus @a path of @a menu (each matched by its title), or nullptr.
-QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
+//! The submenu under @a menu at @a path (each element a menu title), or nullptr.
+QMenu* submenu(QMenu* menu, const QStringList& path)
 {
 	QMenu* at = menu;
 	for (const QString& title : path)
@@ -111,11 +112,38 @@ QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
 		if (next == nullptr) { return nullptr; }
 		at = next;
 	}
+	return at;
+}
+
+//! The text of every action of @a menu, mnemonics left out.
+QStringList labelsOf(const QMenu* menu)
+{
+	QStringList out;
+	for (const QAction* action : menu->actions()) { out.append(action->text().remove(QLatin1Char('&'))); }
+	return out;
+}
+
+//! The action whose text is @a text under the submenus @a path of @a menu (each matched by its title), or nullptr.
+QAction* findAction(QMenu* menu, const QStringList& path, const QString& text)
+{
+	QMenu* at = submenu(menu, path);
+	if (at == nullptr) { return nullptr; }
 	for (QAction* action : at->actions())
 	{
 		if (action->text().remove(QLatin1Char('&')).startsWith(text)) { return action; }
 	}
 	return nullptr;
+}
+
+//! Evidence for the menu's labels: with MIXER_MENU_PROOF_PNG set, the shown submenu is grabbed to that path.
+void saveMenuProof(QMenu* menu)
+{
+	const QString path = qEnvironmentVariable("MIXER_MENU_PROOF_PNG");
+	if (path.isEmpty()) { return; }
+	menu->popup(QPoint(0, 0));
+	QApplication::processEvents();
+	menu->grab().save(path, "PNG");
+	menu->close();
 }
 
 QString consoleOn(int index)
@@ -261,7 +289,7 @@ private slots:
 	{
 		QMenu menu(strip(1));
 		ShellCommandMenus::populateChannel(&menu, ch(1));
-		QAction* vu = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("vu"));
+		QAction* vu = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("Vu"));
 		QVERIFY(vu != nullptr);
 		vu->trigger();
 		QCOMPARE(stripmeters::mode(*Engine::mixer()->mixerChannel(1)), static_cast<int>(stripmeters::Mode::Vu));
@@ -288,13 +316,40 @@ private slots:
 		syncMixer();
 		QVERIFY2(strip(1)->meterInfo()->text().contains(QStringLiteral("VU 0.0")) || strip(1)->meterInfo()->text().contains(QStringLiteral("VU -0.0")),
 			qPrintable(strip(1)->meterInfo()->text()));
-		QAction* lufs = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("lufs"));
+		QAction* lufs = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")}, QStringLiteral("LUFS"));
 		QVERIFY(lufs != nullptr);
 		lufs->trigger();
 		QCOMPARE(run(QStringLiteral("mixer.strip_get"), {{QStringLiteral("channel"), ch(1)}}).result.value(QStringLiteral("meter_mode")).toString(),
 			QStringLiteral("lufs"));
 		syncMixer();
 		QVERIFY(strip(1)->meterInfo()->text().contains(QStringLiteral("LUFS")));
+	}
+
+	//! gui-1129: the strip menu's "Meter Mode" choices read in words, as the command form's own choice
+	//! box shows them (CommandFormFields.cpp:189 through choiceLabel), not as the raw enum key: "Pre fader",
+	//! never "pre_fader". The words still run the value they name.
+	void theStripMeterModeChoicesReadInWords()
+	{
+		const QString before = mixerviewoptions::meterModeOf(Engine::mixer()->mixerChannel(2));
+		QMenu menu(strip(2));
+		ShellCommandMenus::populateChannel(&menu, ch(2));
+		QMenu* modes = submenu(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")});
+		QVERIFY2(modes != nullptr, "the strip menu offers no Meter Mode submenu");
+		saveMenuProof(modes);
+		QCOMPARE(labelsOf(modes), (QStringList{QStringLiteral("Default"), QStringLiteral("Peak"), QStringLiteral("RMS"),
+			QStringLiteral("Pre fader"), QStringLiteral("Vu"), QStringLiteral("LUFS")}));
+		for (const QString& label : labelsOf(modes))
+		{
+			QVERIFY2(!label.contains(QLatin1Char('_')), qPrintable(QStringLiteral("a raw enum key is shown: ") + label));
+		}
+		QAction* preFader = findAction(&menu, {QStringLiteral("Strip"), QStringLiteral("Meter Mode")},
+			QStringLiteral("Pre fader"));
+		QVERIFY2(preFader != nullptr, "the pre-fader choice is not offered in words");
+		preFader->trigger();
+		QCOMPARE(stripmeters::mode(*Engine::mixer()->mixerChannel(2)), static_cast<int>(stripmeters::Mode::PreFader));
+		QCOMPARE(mixerviewoptions::meterModeOf(Engine::mixer()->mixerChannel(2)), QStringLiteral("pre_fader"));
+		QVERIFY(run(QStringLiteral("mixer.set_strip"),
+			{{QStringLiteral("channel"), ch(2)}, {QStringLiteral("meter_mode"), before}}).ok);
 	}
 
 	//! Q050-339: the track and channel menus show the stored delay in their entry and set it through their form.
