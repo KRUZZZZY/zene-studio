@@ -3516,6 +3516,7 @@ tests/src/gui/ExportProjectDialogReportTest.cpp
 tests/src/gui/ExportQualityControlsTest.cpp
 tests/src/gui/ExternalDeviceCardTest.cpp
 tests/src/gui/FeedbackModeActionTest.cpp
+tests/src/gui/FileBrowserPreviewTeardownTest.cpp
 tests/src/gui/FileRevealerTest.cpp
 tests/src/gui/FileSearchJobTest.cpp
 tests/src/gui/FolderSummaryLaneTest.cpp

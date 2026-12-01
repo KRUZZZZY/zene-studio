@@ -6342,3 +6342,5 @@ tests/src/gui/CommandFormTest.cpp	cluster gui-1201-session-b-selected-track-load
 include/PianoRoll.h	cluster new-p14-239: m_notesBeforePass is an unordered_set<int> so Replace-mode recording checks before-pass membership in O(1) per existing note.
 src/gui/editors/PianoRoll.cpp	cluster new-p14-239: notePassStart fills the unordered_set of before-pass note ids that replaceOverlapped now takes.
 tests/CMakeLists.txt	cluster new-p14-239: registers MidiTakeReplaceCostTest (headless Qt platform), the Replace-cost regression moved out of MidiTakeRecordTest.
+include/FileBrowser.h	cluster new-p21-165: FileBrowserTreeWidget's destructor is declared (it was `= default`) so a tree destroyed with a preview playing stops it, plus the LMMS_TESTING seam the regression test reads (stop-request counters, the handle setter).
+src/gui/FileBrowser.cpp	cluster new-p21-165: ~FileBrowserTreeWidget calls stopPreview(); stopPreview() guards a null Engine::audioEngine() (the engine is deleted before the GUI in a teardown that destroys the window last) and drops the handle without asking the deleted engine to remove it.

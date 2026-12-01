@@ -1610,6 +1610,9 @@ set(LMMS_TESTS
 	src/gui/BrowserDragUrlTest.cpp
 	# File search results queued for an older query are ignored by the current browser search.
 	src/gui/FileSearchJobTest.cpp
+	# cluster new-p21-165: a file browser tree destroyed with a preview playing stops it, and a tree
+	# torn down after the engine drops its handle instead of asking the deleted engine to remove it.
+	src/gui/FileBrowserPreviewTeardownTest.cpp
 	# File revealing uses xdg-open when the MIME query cannot find a directory handler.
 	src/gui/FileRevealerTest.cpp
 	# The song editor's Views menu: visibility sets applied, all tracks shown, saved, removed.
@@ -4593,6 +4596,7 @@ set_tests_properties(ExternalMidiDeviceTest ExternalDeviceCardTest PROPERTIES EN
 set_tests_properties(BrowserTagMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(BrowserDragUrlTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(FileSearchJobTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(FileBrowserPreviewTeardownTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VisibilitySetMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CaptureMidiMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ProjectContainerSaveAsGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
