@@ -16,7 +16,7 @@ Three separate statements sit inside the finding. One is true, the other two do 
 
 `ControlRegistry::recordTransactionOf` records an honest transaction when a handler supplies no payload (`src/core/ControlRegistry.cpp:585-605`): the class comes from the contract table, and for a true-inverse command whose call left a journal step the record is reversible and the mechanism names the step (`:594-597`). `control.transactions` publishes `command`, `class`, `before`, `inverse`, `reversible` and `mechanism` per record (`src/core/ControlTransactions.cpp:132-150`). The contract row is `R("track.midi_out", RC::TrueInverse, true, ..., "Track journal checkpoint", "")` (`src/core/ControlReversibilityTableDevices.cpp:273`).
 
-Measured against `build/zene` over its own control socket (`logs/measure-5.log`, script `logs/measure-midi-out-record.py`):
+Measured against `build/zene` over its own control socket (`logs/measure-5.log`, script `logs/measure-midi-out-record.py`). The three long lines are wrapped here for the page; the log has each on one line:
 
 ```
 mutation reply: {"id": 27, "ok": true, "result": {"channel": 3, "enabled": true, "ports": [], "track": "trk-9"}}
