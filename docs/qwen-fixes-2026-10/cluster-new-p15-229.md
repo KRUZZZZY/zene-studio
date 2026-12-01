@@ -46,9 +46,9 @@ deleted from `typeIconName` - and ran it: RED, `TEST_EXIT=8`, failing at `TrackI
 test's own message ("clearing the chosen icon left the Pattern header blank instead of its pattern glyph"), totals
 `8 passed, 1 failed`. I saved that deletion as a patch, reversed it with `git apply -R` (exit 0), rebuilt and reran:
 GREEN, `TEST_EXIT=0`; the direct binary run reports `Totals: 9 passed, 0 failed`. No product code is changed by this
-commit: `git diff --stat -- src/gui/TrackIcons.cpp` is empty and `git status` holds only the test file and this report.
-This is the step-4b procedure applied to the only product state that represents "without the fix", because there is no
-fix to revert.
+commit: `git diff -- src/` is empty and the commit carries only the test file and this report (working tree clean
+afterwards). This is the step-4b procedure applied to the only product state that represents "without the fix", because
+there is no fix to revert.
 
 ## Commands and exit codes
 
