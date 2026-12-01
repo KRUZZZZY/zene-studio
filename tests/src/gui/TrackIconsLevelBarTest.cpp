@@ -166,6 +166,26 @@ private slots:
 		QVERIFY2(button.icon().isNull(), "the icon just removed is still on the button");
 	}
 
+	//! The reported sequence on a Pattern track: choose an icon, clear it, and its type glyph is on the header again.
+	void clearingAPatternTracksChosenIconShowsItsTypeGlyphAgain()
+	{
+		Track* track = Track::create(Track::Type::Pattern, Engine::getSong());
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		QToolButton button;
+		std::string shown;
+		const QString name = shellicons::ids().value(0);
+		QVERIFY(!name.isEmpty());
+		TrackLooks::instance().setIcon(track->id(), name);
+		QVERIFY(applyTrackIcon(&button, track, &shown));
+		QVERIFY(!button.icon().isNull());
+		TrackLooks::instance().setIcon(track->id(), QString());
+		QVERIFY(!applyTrackIcon(&button, track, &shown));
+		QVERIFY(shown.empty());
+		QVERIFY2(sameGlyph(button.icon(), QIcon(embed::getIconPixmap("pattern_track"))),
+			"clearing the chosen icon left the Pattern header blank instead of its pattern glyph");
+	}
+
 	void repaintingTheHeadersTouchesEveryTrackLabelButton()
 	{
 		for (int i = 0; i < 3; ++i)
