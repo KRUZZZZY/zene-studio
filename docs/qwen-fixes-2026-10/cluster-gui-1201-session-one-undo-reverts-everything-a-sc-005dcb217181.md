@@ -38,8 +38,9 @@ evidence below is this session's, on this worktree's build.
   PatternStore with PatternTracks and PatternClips. - PatternTracks are used in the Song Editor."
   (`class PatternStore : public TrackContainer` at `include/PatternStore.h:64`.)
 - `docs/LUA-API-SURFACE.md:130` lists the binding as `class PatternStore: addInstrumentTrack` (the
-  `zene: patternStore` object at `:178`), not on `Song`. `docs/LUA-SCRIPT-DEVICES-DESIGN.md:82` describes
-  the same command as "an instrument row in the pattern store".
+  `zene: patternStore` object at `docs/LUA-API-SURFACE.md:178`), not on `Song`. The command's own
+  declaration says the same: `include/ScriptEngine.h:162` — `AddInstrumentTrack, //!< create an instrument
+  row in the pattern store`.
 - `tests/src/core/ScriptBindingsTest.cpp:322-331` already pins that meaning: `store.addInstrumentTrack()`
   then `engine->trackAt(0)`, i.e. pattern-store row 0.
 
