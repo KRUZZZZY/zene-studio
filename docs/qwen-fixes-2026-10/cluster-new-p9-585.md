@@ -104,6 +104,65 @@ python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/ga
 No build or `ctest` of the test suite was needed: no product or test file changed. `git status
 --porcelain` is empty in this tree apart from this report before it was committed.
 
+## Re-verification in a second session
+
+Every load-bearing fact above was re-checked from scratch in a second session on this branch before
+the report was committed again; the new logs are in the same folder (`build-2.log`, `nm-zene-2.log`,
+`nm-streambuf-2.log`, `probe-build-2.log`, `probe-run-2.log`, `gates-3.log`).
+
+```
+git hash-object src/3rdparty/ableton-link/asio/include/asio/basic_socket_streambuf.hpp
+   -> 5c940e8f2c5b62c53eef6decb7c599a44d743da1                          HASH_EXIT=0
+sed -n '29p' src/3rdparty/ableton-link/MANIFEST.tsv
+   -> asio/include/asio/basic_socket_streambuf.hpp\tchriskohlhoff/asio@8806a68…\
+      include/asio/basic_socket_streambuf.hpp\t5c940e8f2c5b62c53eef6decb7c599a44d743da1
+sed -n '280,340p' src/3rdparty/ableton-link/asio/include/asio/basic_socket_streambuf.hpp
+   -> underflow() unchanged: bufs(asio::buffer(get_buffer_) + putback_max) (:305-306),
+      setg(&get_buffer_[0], &get_buffer_[0] + putback_max, &get_buffer_[0] + putback_max + bytes)
+
+fff multi_grep  'ip::tcp', 'tcp::iostream', 'basic_socket_iostream', 'socket_streambuf'
+   over 'src/ !3rdparty/'      -> 0 matches
+   over 'plugins/ !CarlaBase/' -> 0 matches
+   over 'tests/'               -> only tests/upstream-modifications.txt:1521-1522 (registration)
+
+cmake --build build --target zene -j4 > build-2.log 2>&1
+   -> "Built target zene", nothing rebuilt, build/zene mtime unchanged   EXIT=0
+nm -C --defined-only build/zene > nm-zene-2.log 2>&1                      NM_EXIT=0  (49245 lines)
+sed -n '/asio/p' nm-zene-2.log | wc -l                                    -> 711 (control)
+sed -n '/socket_stream/p;/socket_iostream/p' nm-zene-2.log > nm-streambuf-2.log
+   -> 0 lines                                                            SED_EXIT=0
+
+g++ -std=c++20 -O1 -Wall -DASIO_STANDALONE=1 -DASIO_NO_TYPEID=1 \
+    -DASIO_VERSION_NAMESPACE=zene_link_asio_1_38_2 \
+    -I<worktree>/src/3rdparty/ableton-link/asio/include \
+    logs/probe/streambuf-probe.cpp -o $TMPDIR/.../streambuf-probe -pthread
+   -> PROBE_BUILD_EXIT=0   (src/3rdparty/ableton-link/asio/include/asio/version.hpp:
+                            "#define ASIO_VERSION 103802 // 1.38.2", matching the repo's defines at
+                            src/3rdparty/ableton-link/CMakeLists.txt:35-37)
+timeout 60 $TMPDIR/.../streambuf-probe > probe-run-2.log 2>&1              PROBE_RUN_EXIT=0
+
+python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > gates-3.log
+   -> every row PASS, "RESULT: PASS"                                      EXIT=0
+```
+
+The probe's second run reproduces the first run exactly:
+
+```
+first get area: consumed=504 last='J' gap=512 avail=0
+after refill: char='K' gap=9 avail=195
+unget #1 -> 75 'K': the expected character (expected the char just read 'K')
+unget #2 -> 0 '\u0000': a NUL that was never sent (expected the previous buffer's last char 'J')
+read after unget #2 -> 0 '\u0000': a NUL that was never sent
+sputbackc(previous buffer's last char) -> -1 (eof: refused, failbit would be set)
+```
+
+The vendoring contract's modification list was re-read too: `README.lmms:66-95` enumerates all four
+deliberate local modifications (two ESP32 port files, the asio `Context.hpp` stop/join fix, the
+Windows `ScanIpIfAddrs.hpp` fix), all under `link/include/ableton/`, and closes with "Every other
+file is a byte-identical copy" (`:94-95`); `README.lmms:58-60` is the byte-identity contract itself.
+Nothing under `asio/` is on that list, and `tests/upstream-modifications.txt:1522` registers this
+header as fork-ADDED vendoring, not as a change to inherited code.
+
 ## Self-check
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).**
