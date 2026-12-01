@@ -93,23 +93,54 @@ class Container(unittest.TestCase):
                                  "qCompress length prefix must equal payload size")
 
     def test_recompress_byte_identical(self):
-        """An unedited container is re-emitted byte-for-byte.
+        """The git round trip is byte-identical: `dump` then `compress` returns the file.
 
-        This is the property the git workflow needs — `gitattributes.sample`:
-        "byte-identical for unedited files" — and it is a property of the TOOL,
-        not of the zlib it happens to link.  Re-deflating the payload with the
-        local zlib cannot reproduce a file another zlib wrote (zlib-ng, on
-        CachyOS/Fedora/Nobara/openSUSE, emits a different but equally valid stream
-        at the same level), which is why the assertion is on the container-
-        preserving re-emission and not on `compress(decompress(f))`: measured on
-        this tree, the latter fails for 38 of 38 shipped demos while every one of
-        them is a container the DAW itself reads and writes.
+        That is the sequence the filters run on every checkout (`gitattributes.sample`
+        installs `clean = dump`, `smudge = compress`, and promises "byte-identical for
+        unedited files"), so it is the sequence this asserts — not
+        `compress(decompress(f))`, which re-deflates with the local zlib and is a
+        property of the MACHINE: zlib-ng (CachyOS/Fedora/Nobara/openSUSE) emits a
+        different but equally valid stream at the same level, and a stream written at
+        another level is reproduced by no other writer at all.  Before this fix the
+        round trip changed every one of these 38 files.
         """
         for f in CONTAINERS:
             raw = read(f)
             with self.subTest(f=rel(f)):
-                self.assertEqual(M.recompress(raw), raw,
-                                 "an unedited container must be preserved verbatim")
+                self.assertEqual(M.smudge_form(M.dump_bytes(f), f), raw,
+                                 "clean -> smudge must return the file byte for byte")
+
+    def test_smudge_recompresses_an_edited_document(self):
+        """The carried frame is used only while the document is unchanged.
+
+        A carrier restored over an edit would silently revert the edit at checkout,
+        which is the one failure a merge driver cannot see.  Editing the dumped
+        document must produce a container of the EDITED payload, and no frame text
+        may survive into it.
+        """
+        src = os.path.join(ROOT, "data", "projects", "shorties", "sv-DnB-Startup.mmpz")
+        raw = read(src)
+        dumped = M.dump_bytes(src)
+        edited = dumped.replace(b'bpm="175"', b'bpm="128"')
+        self.assertNotEqual(edited, dumped, "the fixture should carry bpm 175")
+        out = M.smudge_form(edited, "<edited>")
+        self.assertTrue(M.is_container(out))
+        payload = M.decompress(out)
+        self.assertIn(b'bpm="128"', payload)
+        self.assertNotIn(M.FRAME_TRAILER_PREFIX, payload,
+                         "the carrier must not survive into the project document")
+        self.assertNotEqual(out, raw, "an edit must not restore the original bytes")
+
+    def test_a_reproducible_container_carries_no_frame(self):
+        """A stream this build's zlib writes needs no carrier, so it stores none."""
+        xml = M.load_any(os.path.join(ROOT, "tests", "emptyproject.mmp"))
+        local = M.compress(xml)
+        self.assertEqual(M.frame_trailer(local, xml), b"",
+                         "a container compress(xml) reproduces needs no carrier")
+        self.assertEqual(M.split_frame_trailer(local), (local, None),
+                         "a plain document must read back unchanged")
+        self.assertEqual(M.smudge_form(local, "<local>"), local,
+                         "an already-framed container is validated and kept")
 
     def test_plain_xml_not_container(self):
         for f in PLAIN:
