@@ -6373,3 +6373,5 @@ src/gui/modals/ExportProjectDialog.cpp	new-p9-137 (2026-11-27): onFileFormatChan
 src/core/InstrumentLayers.cpp	cluster new-p12-97: basePlays reads the layer-0 zones before anything else, so a zone naming layer 0 gates the track's own instrument even when the rack holds no other layer - the state a layer removal leaves and a saved rack can carry.
 include/RemotePlugin.h	cluster new-p15-174: waitForMessage() counts its running waits in m_explicitWaitDepth (under m_commMutex) so pumpBeforeBuffer() stands down while a main-thread wait spins the event loop.
 src/core/RemotePlugin.cpp	cluster new-p15-174: pumpBeforeBuffer() returns without reading while a main-thread wait is active, so the deferred timer cannot take the IdInitDone (or other reply) the wait is blocked on.
+src/core/Mixer.cpp	new-p9-285: feedback sends snapshot after the post-fader inserts (postinserts::writeFeedback), and the route commits a baked flag with the snapshot so the receiver reads the fader as 1, like an ordinary post-fader send.
+include/Mixer.h	new-p9-285: MixerRoute::writeFeedback takes the baked flag; feedbackCommittedBaked() and its intermediate/committed members.

@@ -158,7 +158,8 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 {
 	const MixerChannel* from = route.sender();
 	if (!route.enabled() || from->m_muted.load(std::memory_order_relaxed)) { return {0.f, 0.f}; }
-	if (!route.preFader() && !route.feedback() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
+	// A feedback send carries the baked signal too (postinserts::writeFeedback).
+	if (!route.preFader() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
 	{
 		const float amount = route.amount()->value();
 		return {from->m_liveBakedPeakLeft.get() * amount, from->m_liveBakedPeakRight.get() * amount};
