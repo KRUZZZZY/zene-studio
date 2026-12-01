@@ -4277,3 +4277,4 @@ tests/control-accessible-shell.py
 tests/src/gui/ShellFloatButtonTest.cpp
 tests/src/gui/ShellSecondScreenTest.cpp
 docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.md
+tests/src/gui/AudioOutputNoticeTest.cpp

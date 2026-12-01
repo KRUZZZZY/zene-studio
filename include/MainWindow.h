@@ -35,6 +35,7 @@
 
 class QAction;
 class QDomElement;
+class QLabel;
 
 namespace lmms
 {
@@ -55,6 +56,11 @@ class MainWindow : public QMainWindow
 public:
 	//! The single-window shell (docs/UI-SHELL.md): its panels, views and layout.
 	Shell* shell() const { return m_shell; }
+	//! What the workspace says about an audio output nobody can hear (gui-1201, D-FRS4): empty
+	//! when \a runningDevice can be heard. The predicate is audio.test_tone's `audible`: a start
+	//! that failed, or the Dummy device - which is a VALID device, so the fallback warning in
+	//! finalize() is silent for it and this notice is the only thing the window says.
+	static QString audioOutputNotice(const QString& runningDevice, bool startFailed);
 	//! Show or hide a shell panel by id (ShellLayout::panels()); the visibility afterwards.
 	bool togglePanel(const QString& id);
 	//! Bring a panel into view - switching view if the current one does not offer it - and
@@ -231,6 +237,9 @@ private:
 
 	void finalize();
 
+	//! Puts audioOutputNotice() in the window's own status bar, once, when there is one to show.
+	void showAudioOutputNotice();
+
 	void toggleWindow( QWidget *window, bool forceShow = false );
 	//! View-menu actions for the floating windows (controller rack Ctrl+6, project notes
 	//! Ctrl+7, scales and keymaps), created once and owned by this window.
@@ -297,6 +306,8 @@ private:
 	QList<QAction*> m_floatingWindowActions;
 
 	ShellButton * m_metronomeToggle;
+
+	QLabel * m_audioOutputNotice = nullptr;
 
 	SessionState m_session;
 	
