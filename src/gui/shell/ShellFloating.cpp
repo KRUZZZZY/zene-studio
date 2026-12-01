@@ -43,6 +43,7 @@
 #include "ShellIcons.h"
 #include "ShellPanel.h"
 #include "ShellTearOff.h"
+#include "ToolWindowMemory.h"
 
 namespace lmms::gui
 {
@@ -257,7 +258,21 @@ bool Shell::detachPanel(const QString& id, QString* reason)
 	frame->show();
 	own->addAction(m_floatAction);  // the key docks it from its own window too
 	own->installEventFilter(new FloatWatcher(this, id, own));
-	own->setGeometry(asked.isValid() ? asked : QRect(at, floatSize(frame)));
+	// It opens where it was (or where a drag dropped it), fitted to the screen that shows that place: the bottom
+	// region's place leaves no room below the window (the mixer's dock sits 300 px above the bottom and its window
+	// needs 446), so a pop-out there put its lower controls below the screen until its header had been dragged up
+	// (review ux05 B09). Fitted the way a tool window's remembered place is (ToolWindowMemory.h): never larger
+	// than the screen and moved in as little as it takes, so a place that already leaves room is kept to the pixel.
+	// The size the panel's own controls need counts too: a layout grows a rect it cannot hold, and the grown window
+	// would hang off the screen again. The screen is the one that shows the place - a panel dragged to another
+	// monitor must open there, not be pulled back onto the shell's - and the shell's own screen for a plain
+	// pop-out (review round 2 of this cluster).
+	QRect wanted = asked.isValid() ? asked : QRect(at, floatSize(frame));
+	const QScreen* screen = asked.isValid() ? toolwindows::screenFor(QString(), wanted.center()) : this->screen();
+	const QRect area = screen != nullptr ? screen->availableGeometry() : QRect();
+	const QSize needed = own->minimumSizeHint();
+	wanted.setSize(wanted.size().expandedTo(area.isEmpty() ? needed : needed.boundedTo(area.size())));
+	own->setGeometry(toolwindows::fitted(wanted, area));
 	own->show();
 	syncFloatButton(id);
 	apply();

@@ -1343,6 +1343,10 @@ set(LMMS_TESTS
 	src/gui/ShellTest.cpp
 	# GUI sweep 050/m0-train-24 (cluster gui-1030-*): what a click on a panel's Pop out button and the View > Float or Dock Panel action do
 	src/gui/ShellFloatButtonTest.cpp
+	# cluster gui-1129-session-a-accessibility-knob-keyboard review round 2: a panel dragged onto a second monitor
+	# opens there (the pop-out fit selects the screen under the drop), while a bottom-region pop-out still fits the
+	# shell's own screen. Two offscreen screens, written by the test's own main() before QApplication.
+	src/gui/ShellSecondScreenTest.cpp
 	# 0.5.0 wave 3 themes 8/22: region tabs, footer/header overflow, the Tools home, personal vs project layouts
 	src/gui/ShellHomesTest.cpp
 	# The design tokens: every declared text/surface pair AA, the generated stylesheet AA, the

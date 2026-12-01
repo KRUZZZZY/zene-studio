@@ -3622,6 +3622,7 @@ tests/src/gui/SessionTuningMenuTest.cpp
 tests/src/gui/ShellFloatButtonTest.cpp
 tests/src/gui/ShellHomesTest.cpp
 tests/src/gui/ShellLayoutTest.cpp
+tests/src/gui/ShellSecondScreenTest.cpp
 tests/src/gui/ShellTest.cpp
 tests/src/gui/ShortcutsCommandsTest.cpp
 tests/src/gui/ShortcutsPageTest.cpp

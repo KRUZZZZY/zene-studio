@@ -4270,3 +4270,10 @@ docs/qwen-fixes-2026-10/cluster-gui-1129-session-safe-start-mode-after-a-crash-3
 tests/src/gui/NewProjectPromptTest.cpp
 tests/src/gui/AccessibleShellSizingTest.cpp
 tests/control-accessible-shell.py
+# cluster gui-1129-session-a-accessibility-knob-keyboard (2026-11): a shell panel popped out of the bottom region
+# kept its docked place with the window's lower controls below the screen - the pop-out is fitted to the screen
+# now, with the size its own layout needs (fork-NEW regression slot in an existing test); and (review round 2) a
+# panel dragged onto a second monitor opens there - the fit selects the screen under the drop (fork-NEW test).
+tests/src/gui/ShellFloatButtonTest.cpp
+tests/src/gui/ShellSecondScreenTest.cpp
+docs/qwen-fixes-2026-10/cluster-gui-1129-session-a-accessibility-knob-keyboard-b0-34b5e30a245f.md
