@@ -460,6 +460,40 @@ private slots:
 		QVERIFY(!read.result.value(QStringLiteral("has_metadata")).toBool());  // its CRC failed: not trusted
 	}
 
+	//! Project.xsd types `external` as an xs:boolean, whose whiteSpace facet is collapse: a padded
+	//! `external=" true "` IS `external="true"`. Comparing the raw attribute made every padded external
+	//! path an internal reference, so the container reported it as an entry it does not hold. The
+	//! reader's other booleans (flagAttribute) already collapse first; this one did not.
+	void whitespacePaddedExternalFileReferencesAreNotMissing()
+	{
+		QByteArray xml = m_projectXml;
+		xml.replace(QByteArray("</Project>"), QByteArray("<Resources>"
+			"<Audio><File path=\"audio/kept.wav\"/></Audio>"
+			"<Audio><File path=\"audio/gone.wav\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/spaced.wav\" external=\" true \"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/tabbed.wav\" external=\"\ttrue\n\"/></Audio>"
+			"<Audio><File path=\"https://example.invalid/one.wav\" external=\" 1 \"/></Audio>"
+			"<Audio><File path=\"media/padded-false.wav\" external=\" false \"/></Audio>"
+			"</Resources></Project>"));
+		const QString path = containerOf(QStringLiteral("padded-external.dawproject"),
+			{stored(QStringLiteral("project.xml"), xml), stored(QStringLiteral("audio/kept.wav"), QByteArray("RIFF")),
+			stored(QStringLiteral("media/padded-false.wav"), QByteArray("RIFF"))});
+
+		const ControlResult read = run(QStringLiteral("dawproject.read"), {{QStringLiteral("path"), path}});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		// A path the container really lacks is still reported, so the fix cannot be "report nothing".
+		const QStringList kinds = kindsOf(read.result.value(QStringLiteral("deviations")).toArray());
+		QCOMPARE(kinds, QStringList{QStringLiteral("missing_referenced_file|audio/gone.wav")});
+		// Two internal references (one present, one missing) plus the padded `external=" false "` one;
+		// the three external paths are not the reader's to find, whatever whitespace pads their boolean.
+		QCOMPARE(read.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+		// And the import agrees, since it reads the same container report.
+		const ControlResult imported = run(QStringLiteral("dawproject.import"), {{QStringLiteral("path"), path}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(kindsOf(imported.result.value(QStringLiteral("deviations")).toArray()), kinds);
+		QCOMPARE(imported.result.value(QStringLiteral("referenced_file_count")).toInt(), 3);
+	}
+
 	//! A damaged project.xml leaves nothing to import: a typed refusal that still lists every deviation.
 	void anUnusableProjectEntryRefusesAndListsEverything()
 	{
