@@ -13,7 +13,9 @@ through --control-socket and a child CLI process:
   - on a 5.1 master it renders a 6-channel WAVE_FORMAT_EXTENSIBLE file with mask 0x3F, and the reply
     says `channels` 6, `channel_layout` "5.1" (the render ran in the child CLI with --channels);
   - the CLI refuses `--channels surround` for FLAC (after loading: "Render refused"), for exportstems,
-    and an unknown mode, each with a non-zero exit and no output.
+    and an unknown mode, each with a non-zero exit, the reason on stderr and no output. Those three
+    children run with Qt's warning and critical log lines switched off: the refusal is the CLI's own
+    sentence, so it must arrive on stderr no matter what the toolchain's Qt message handler does.
 
 The PCM content of a surround export (each source on its own speaker) is measured in-process by
 SurroundExportTest; this driver is about the surfaces that reach it.
@@ -114,7 +116,17 @@ def check_header(out, expected, problems):
 
 
 def check_cli(instance, project, problems):
-    """The CLI's own refusals: a non-zero exit, the reason on stderr, no output file."""
+    """The CLI's own refusals: a non-zero exit, the reason on stderr, no output file.
+
+    The children run with Qt's warning and critical log lines switched OFF
+    (QT_LOGGING_RULES): a refusal is the CLI's own sentence to the operator, not a Qt log line,
+    so it must reach stderr whatever the toolchain's message handler does with a qWarning.
+    Qt applies the rules before either output route, so the check no longer depends on the
+    host: on Qt 6.12 a qWarning goes to the journal - and is lost - whenever stderr is not a
+    console, and `zene render -o out.wav --channels 9.1` then exited 1 with BOTH streams empty.
+    """
+    env = dict(instance.env())
+    env["QT_LOGGING_RULES"] = "default.critical=false;default.warning=false"
     cases = [
         (["render", project, "-f", "flac", "-o", os.path.join(instance.tmp, "cli.flac"), "--channels", "surround"],
          "Render refused", os.path.join(instance.tmp, "cli.flac")),
@@ -124,7 +136,7 @@ def check_cli(instance, project, problems):
          "--channels surround is for", os.path.join(instance.tmp, "stems")),
     ]
     for argv, reason, output in cases:
-        run = subprocess.run([instance.binary, "--config", instance.config_path] + argv, env=instance.env(),
+        run = subprocess.run([instance.binary, "--config", instance.config_path] + argv, env=env,
                              cwd=instance.tmp, capture_output=True, timeout=300)
         text = run.stderr.decode(errors="replace") + run.stdout.decode(errors="replace")
         if run.returncode == 0:
