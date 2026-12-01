@@ -71,9 +71,10 @@ function EXIT 0  ZENE_CONTROL_CHECK_RESULTS=1 ./MixerToolsTest anInstrumentTrack
 | Run the family | `cd build/tests && ctest -R MixerToolsTest --output-on-failure` | 0 | logs/test-1.log |
 | Run the exact case | `cd build/tests && ZENE_CONTROL_CHECK_RESULTS=1 ./MixerToolsTest anInstrumentTracksMidiGoesOut` | 0 | logs/test-2.log |
 | Measure the live record | `cd tests && QT_QPA_PLATFORM=offscreen python3 <logs>/measure-midi-out-record.py <worktree>/build/zene` | 0 | logs/measure-5.log (earlier runs: measure-1.log to measure-4.log) |
-| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | logs/gate-1.log, logs/gate-2.log |
+| Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | logs/gate-1.log (before the commit), logs/gate-2.log, logs/gate-3.log (final tree) |
+| Completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p20-20` | 0 | logs/submit-1.log, logs/submit-2.log (final tree) |
 
-Gate table (`logs/gate-2.log`): fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no new item in your files), file-length PASS (no new item in your files) - `RESULT: PASS`.
+Gate table (`logs/gate-3.log`, the committed tree): fork-sources PASS, all-sources-reproduce PASS, no-upstream-regression PASS, check-namespace PASS, no-tautology PASS, doc-figures PASS, complexity PASS (no new item in your files), file-length PASS (no new item in your files) - `RESULT: PASS`. The completion check reports `RESULT: PASS - submit` with no FAIL (`logs/submit-2.log`); its five ASK items are answered below.
 
 ## Self-check
 
