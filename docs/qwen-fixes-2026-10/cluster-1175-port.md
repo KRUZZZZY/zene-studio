@@ -33,7 +33,7 @@ The session moves with the restore, so a hand-applied inverse and `control.undo`
 | which session state a revision-0 restore puts back, guarded by the live sha, the revision-0 sha and the session's file name | `include/ControlSessionLedger.h:41` (`SessionState`), `:56` (`SessionSwitch`), `:85` (`SessionRestore`); `src/core/ControlSessionLedger.cpp:82` (`sessionSwitchFor`) |
 | `project.save` notes what it moved, or forgets the entry when it recorded no inverse | `src/core/ControlCommandsProjectFiles.cpp:283` → `src/core/ControlSessionLedger.cpp:131` (`noteSaveForRestore`) |
 | `project.restore_revision` plans the move BEFORE it touches files, enters it after the restore succeeded | `src/core/ControlCommandsProjectFiles.cpp:366`, `:378` → `src/core/ControlSessionLedger.cpp:138` (`planSessionRestore`), `:153` (`enterRestoredSession`) |
-| the restore's recorded undo/redo carry the session both ways (one journal step, unchanged) | `src/core/ControlCommandsProjectFiles.cpp:382` → `src/core/ControlRestoreSteps.cpp:85` (`recordRestoreSteps`), `:97`/`:119` (`leaveRestoredSession` / `enterRestoredSession` after a successful file move), `src/core/ControlSessionLedger.cpp:160` |
+| the restore's recorded undo/redo carry the session both ways (one journal step, unchanged) | `src/core/ControlCommandsProjectFiles.cpp:382` → `src/core/ControlRestoreSteps.cpp:85` (`recordRestoreSteps`), `:98`/`:122` (`leaveRestoredSession` / `enterRestoredSession` after a successful file move), `src/core/ControlSessionLedger.cpp:160` |
 | the modified flag is only ever SET by a session restore, never cleared | `src/core/ControlSessionLedger.cpp:110` (`applySessionState`) |
 | `project.restore_revision`'s `__transaction` moved out of the handler unchanged apart from the mechanism sentence | `src/core/ControlRestoreSteps.cpp:132` |
 
@@ -63,7 +63,7 @@ through the save-as test, which passes that guard.
 
 Audio thread: none of the changed code runs there. `project.save` /
 `project.restore_revision` are control commands (control thread); the ledger's mutex
-(`src/core/ControlSessionLedger.cpp:37-47`) is taken only from them and from
+(`src/core/ControlSessionLedger.cpp:45-48`) is taken only from them and from
 `Engine::getSong()`'s thread, never from a period. No Qt signal, no allocation in any
 process/render path.
 
