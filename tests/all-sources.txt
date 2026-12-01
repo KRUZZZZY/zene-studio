@@ -2837,6 +2837,7 @@ tests/src/core/AafImportTest.cpp
 tests/src/core/AbletonLinkAllocatorTest.cpp
 tests/src/core/AbletonLinkContextStopTest.cpp
 tests/src/core/AbletonLinkEsp32RunnerTest.cpp
+tests/src/core/AbletonLinkFdSetAdapterTest.cpp
 tests/src/core/AbletonLinkInteropTest.cpp
 tests/src/core/AbletonLinkSessionTest.cpp
 tests/src/core/AbletonLinkWorkDispatcherTest.cpp

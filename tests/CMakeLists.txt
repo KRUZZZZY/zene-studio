@@ -1938,6 +1938,10 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		src/core/AbletonLinkSessionTest.cpp
 		# The vendored asio allocators refuse a count whose byte size wraps (new-p15-163).
 		src/core/AbletonLinkAllocatorTest.cpp
+		# The vendored POSIX fd_set adapter restores its maximum descriptor on reset()
+		# (new-p20-100): a descriptor that left the set must not keep select()'s nfds
+		# high. Pure fd_set bookkeeping, no socket, may run beside the other tests.
+		src/core/AbletonLinkFdSetAdapterTest.cpp
 		# Zene's engine in a real Link session against a peer built from Link's own
 		# API (that test constructs ableton::Link itself, hence the link below).
 		src/core/AbletonLinkInteropTest.cpp
@@ -9332,6 +9336,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
 	target_link_libraries(AbletonLinkInteropTest PRIVATE ableton_link)
 	target_link_libraries(AbletonLinkAllocatorTest PRIVATE ableton_link)
+	# fd_set_adapter.hpp is asio's own header, so this test needs ableton_link's
+	# include directories and ASIO_STANDALONE definitions too.
+	target_link_libraries(AbletonLinkFdSetAdapterTest PRIVATE ableton_link)
 	# The ESP32 port's Context.hpp includes <freertos/...>; these host stand-ins
 	# provide it for this one test. Nothing else sees this directory.
 	target_link_libraries(AbletonLinkEsp32RunnerTest PRIVATE ableton_link)
