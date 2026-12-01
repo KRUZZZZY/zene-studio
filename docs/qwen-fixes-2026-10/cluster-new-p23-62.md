@@ -41,7 +41,7 @@ The guard is in `listen()` *before* the only call to `mayBindPath`:
 
 `return` at `:391`, and `mayBindPath(...)` is not called until `:408`. Windows never
 builds a `sockaddr_un` at all (`ControlServerWin32.cpp:314` is a named pipe;
-`ControlServerSocket.cpp:372` hands it to `listenWin32()` and returns).
+`ControlServerSocket.cpp:373` hands it to `listenWin32()` and returns).
 
 ### Why `size()` also covers the `strlen()` the probe uses
 
@@ -56,7 +56,7 @@ the guard passes and the copy overruns. The guard is the conservative of the two
 - `openBoundSocket` (`:65`), the bind half of the same pair: same check at `:70-74`
   (`nativePath.size() >= sizeof(address.sun_path)`), so the two agree.
 - `ControlServer::close()` reaches the path only through `m_path`, which `adoptListener()`
-  (`:426`) sets from the already-validated `path`.
+  (`:427`) sets from the already-validated `path`.
 - Windows sibling: `ControlServerWin32.cpp:336-341` refuses an over-long pipe name with
   the same `invalid_args` kind (there is no filesystem object and no `sun_path` there).
 - No other product file builds a `sockaddr_un`: within `src/`, only
