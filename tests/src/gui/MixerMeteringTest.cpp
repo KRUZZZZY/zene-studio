@@ -47,7 +47,9 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalSpy>
+#include <QWindow>
 
 #include "AccessibleWidgets.h"
 #include "AudioEngine.h"
@@ -74,7 +76,9 @@
 #include "PhaseScopeTap.h"
 #include "PhaseScopeView.h"
 #include "SampleFrame.h"
+#include "Shell.h"
 #include "ShellSelection.h"
+#include "SimpleTextFloat.h"
 #include "Song.h"
 #include "SongEditor.h"
 #include "Track.h"
@@ -1000,7 +1004,75 @@ private slots:
 		QCOMPARE(indicator->text(), QStringLiteral("-1.9"));
 	}
 
+	/*! Cluster gui-1129: the Mixer popped out into its own window, its Master fader dragged. The gain readout is the
+	 *  shared SimpleTextFloat; it must read the gain, change with the drag, and stack above the Mixer's window (not
+	 *  the main window it is parented to). With ZENE_TEXTFLOAT_SHOT_DIR set, the screen is written after the press
+	 *  and after the move (a real display grab: on a real platform, not offscreen). */
+	void draggingThePoppedOutMixerFaderShowsItsGainAboveTheMixer()
+	{
+		Shell* shell = getGUI()->mainWindow()->shell();
+		QVERIFY(shell->detachPanel(QStringLiteral("mixer")));
+		QWidget* popOut = shell->floatingWindow(QStringLiteral("mixer"));
+		QVERIFY(popOut != nullptr);
+		popOut->show();
+		placeOnScreenForShot(popOut);
+		syncMixer();
+		Fader* masterFader = getGUI()->mixerView()->channelView(0)->fader();
+		QVERIFY(masterFader->window() == popOut);
+
+		QTest::mousePress(masterFader, Qt::LeftButton, Qt::NoModifier, QPoint(masterFader->width() / 2, masterFader->height() / 4));
+		SimpleTextFloat* readout = visibleReadout();
+		QVERIFY(readout != nullptr);
+		QCOMPARE(readout->windowHandle()->transientParent(), popOut->windowHandle());
+		const QString atFirst = readout->findChild<QLabel*>()->text();
+		QVERIFY(atFirst.contains(QStringLiteral("dB")));
+		writeScreen(QStringLiteral("mixer-fader-drag-1.png"), popOut, readout);
+
+		QTest::mouseMove(masterFader, QPoint(masterFader->width() / 2, masterFader->height() * 3 / 4));
+		QVERIFY(readout->findChild<QLabel*>()->text() != atFirst);
+		writeScreen(QStringLiteral("mixer-fader-drag-2.png"), popOut, readout);
+
+		QTest::mouseRelease(masterFader, Qt::LeftButton, Qt::NoModifier, QPoint(masterFader->width() / 2, masterFader->height() * 3 / 4));
+		QVERIFY(!readout->isVisible());
+		QVERIFY(shell->attachPanel(QStringLiteral("mixer")));
+		syncMixer();
+	}
+
 private:
+	static SimpleTextFloat* visibleReadout()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
+	//! A screenshot run (a small real display, no window manager): the pop-out where its fader is on screen.
+	static void placeOnScreenForShot(QWidget* popOut)
+	{
+		if (qEnvironmentVariableIsEmpty("ZENE_TEXTFLOAT_SHOT_DIR")) { return; }
+		popOut->setGeometry(420, 40, 760, 920);
+		QApplication::processEvents();
+	}
+
+	//! The whole screen as the platform shows it (no compositing here); only when the run asks for it.
+	static void writeScreen(const QString& name, QWidget* popOut, QWidget* readout)
+	{
+		const QString dir = qEnvironmentVariable("ZENE_TEXTFLOAT_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		// Both windows must be on screen and painted before the platform is asked for its pixels.
+		QVERIFY(QTest::qWaitForWindowExposed(popOut));
+		QVERIFY(QTest::qWaitForWindowExposed(readout));
+		QGuiApplication::sync();
+		QCoreApplication::sendPostedEvents();
+		QApplication::processEvents();
+		const QPixmap screen = QGuiApplication::primaryScreen()->grabWindow(0);
+		QVERIFY(!screen.isNull());
+		QVERIFY(screen.save(dir + QLatin1Char('/') + name, "PNG"));
+	}
+
 	Fader* fader() const { return getGUI()->mixerView()->channelView(m_channel)->fader(); }
 
 	//! What the meter reads, by the mode the strips show.
