@@ -99,7 +99,17 @@ and no text, so the normal workspace is unchanged.
 | 27 | `ctest -R 'AudioOutputNoticeTest\|AudioOutputStatusBoxTest\|MainWindowTest'` (final, restored) | 0 | `test-10-restored-final.log` |
 | 28 | `cmake --build build --target MenuRefusalNoticeTest OnlineHelpNoticeTest SessionTuningMenuTest AccessibleShellSizingTest WindowSelectStartupTest ShellTest -j4` | 0 | `build-11-neighbourhood.log` |
 | 29 | `ctest -R 'MenuRefusalNoticeTest\|OnlineHelpNoticeTest\|SessionTuningMenuTest\|AccessibleShellSizingTest\|WindowSelectStartupTest\|ShellTest'` | 0 | `test-11-neighbourhood.log` |
-| 30 | `python3 .../feature_check.py <worktree>` (after the change) | 0 | `gates-1.log` |
+| 30 | `python3 .../feature_check.py <worktree>` (after the change, before the commit) | 0 | `gates-1.log` |
+| 31 | `python3 .../submit_check.py <worktree> <unit>` (after the commit) | **1** | `submit-check-1.log` |
+| 32 | `bash regen_all_sources.sh <out>` (the `all-sources.txt` header's own recipe) | 0 | `regen-all-sources.log` |
+| 33 | `python3 .../feature_check.py <worktree>` (with the regenerated manifest) | 0 | `gates-2.log` |
+
+Row 31 is the one FAIL this session had: `fork-sources` and `all-sources-reproduce` came back
+`exit 1` **after** the commit, because `tests/all-sources.txt` is derived from its header's recipe and
+the recipe only sees *tracked* files - the new test file was invisible to it while untracked. Row 32
+re-derives the list with that recipe: 3662 entries, one added
+(`tests/src/gui/AudioOutputNoticeTest.cpp`), none removed (`regen-all-sources.log`), and the gates are
+green again in row 33. The manifest change is committed with this report.
 
 RED (no fix): `test-1-red.log` - `FAIL!  : theWorkspaceSaysTheDummyOutputIsSilent() 'notice !=
 nullptr' returned FALSE. (the workspace says nothing about an audio output nobody can hear)`, and
