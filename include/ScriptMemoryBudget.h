@@ -99,14 +99,28 @@ struct ScriptMemoryState
 			return std::realloc(pointer, nsize);
 		}
 
-		const std::size_t held = pointer != nullptr ? osize : 0;
+		// The work is one call of resizeBlock(): the free path, the impossible
+		// size, the budget and the machine, in that order.
+		return resizeBlock(*memory, pointer, pointer != nullptr ? osize : 0, nsize);
+	}
+
+private:
+	//! One call of the allocator, charged against \a memory. \a held is the size
+	//! of the block \a pointer already stands for (0 when it is NULL).
+	/*! Split out of allocate() rather than written inline in it: the accounting
+	 *  is the half with the branches, and the complexity ratchet
+	 *  (tests/complexity-gate.sh) measures the function it lives in - growing
+	 *  allocate() itself is what the gate refuses. */
+	static void* resizeBlock(ScriptMemoryState& memory, void* pointer, std::size_t held,
+			std::size_t nsize)
+	{
 		if (nsize == 0)
 		{
 			// Lua freeing a block. Nothing is refused here: a budget that could
 			// not shrink would leak the very memory it bounds.
 			if (pointer != nullptr)
 			{
-				memory->live = memory->live > held ? memory->live - held : 0;
+				memory.live = memory.live > held ? memory.live - held : 0;
 				std::free(pointer);
 			}
 			return nullptr;
@@ -118,16 +132,16 @@ struct ScriptMemoryState
 			// for it, so it is a system allocation failure rather than a
 			// refusal: counted as one, and refused here, before realloc() is
 			// handed a size it is not defined to receive.
-			++memory->failed;
+			++memory.failed;
 			return nullptr;
 		}
 
-		if (nsize > held && memory->budget != 0 && memory->live + (nsize - held) > memory->budget)
+		if (nsize > held && memory.budget != 0 && memory.live + (nsize - held) > memory.budget)
 		{
 			// Refused. The block Lua already holds stays valid and stays
 			// counted, so the failure leaves the state consistent for the
 			// error path that unwinds it.
-			++memory->refused;
+			++memory.refused;
 			return nullptr;
 		}
 
@@ -139,16 +153,18 @@ struct ScriptMemoryState
 			// counter, NOT as a refusal - ScriptEngine's LUA_ERRMEM report reads
 			// the two apart, so a script is no longer told its budget was
 			// exhausted when the system was simply out of memory.
-			++memory->failed;
+			++memory.failed;
 			return nullptr;
 		}
-		memory->live = memory->live - held + nsize;
-		if (memory->live > memory->peak)
+		memory.live = memory.live - held + nsize;
+		if (memory.live > memory.peak)
 		{
-			memory->peak = memory->live;
+			memory.peak = memory.live;
 		}
 		return block;
 	}
+
+public:
 
 	//! Why a run failed with LUA_ERRMEM, in words: which bound was hit, what was
 	//! measured against it, and how many allocations were refused. Lua's own

@@ -22,13 +22,13 @@ A separate standalone program against the same header at `-O2` *does* return `NU
 (`scratch/probe-allocate-O2`, `failed=1`), which is why this is not reproducible outside the test
 binary: the answer depends on the code the optimiser emits around the call. That is the defect.
 
-## Fix (product code, 1 file, 26 added / 4 removed lines)
+## Fix (product code, 1 file)
 
-`ScriptMemoryState::allocate()` refuses a request above the largest object C can represent, before
-`realloc()` sees it, and counts it as a system allocation failure:
+The allocator refuses a request above the largest object C can represent, before `realloc()` sees it,
+and counts it as a system allocation failure:
 
 ```cpp
-if (nsize > MaxObjectSize)          // include/ScriptMemoryBudget.h:115
+if (nsize > MaxObjectSize)          // include/ScriptMemoryBudget.h:129
 {
     ++memory->failed;
     return nullptr;
@@ -42,6 +42,31 @@ still a free) and **before** the budget check, deliberately: no budget can make 
 `memoryErrorMessage()` and `ScriptEngine.cpp:152` then say. Placing it first also removes the
 `live + (nsize - held)` wrap-around for such sizes. `refused`/`live`/`peak` are untouched; Lua's own
 requests are far below the limit, so no working caller is affected.
+
+### Round 2 — the complexity ratchet (the sent-back item)
+
+Round 1 put the guard inline in `ScriptMemoryState::allocate`, which took that function from CCN 11
+to 12, and the pre-review check refused it (`RATCHET REGRESSION:
+lmms::ScriptMemoryState::allocate@94-151@include/ScriptMemoryBudget.h CCN rose 11 -> 12`). Reproduced
+here before touching it (`gate-1-complexity-before.log`, complexity gate exit **1**), then fixed by
+splitting the function instead of growing it, as the check asked:
+
+| Part | Where | Role |
+|---|---|---|
+| `allocate()` | `include/ScriptMemoryBudget.h:94-105` | the entry point `lua_newstate()` is given: the NULL-userData pass-through, then one call to `resizeBlock()` |
+| `resizeBlock()` (private, new) | `include/ScriptMemoryBudget.h:114-165` | the accounting half: free, impossible size, budget, machine — the branches that used to be in `allocate()` |
+
+No behaviour changed in the split: the free path, the budget test, the `realloc` call and the two
+counters are the same statements with `memory->` written as `memory.`, and `allocate()` passes
+exactly the `held` value the old line computed (`pointer != nullptr ? osize : 0`). The gate now
+reports `improved: lmms::ScriptMemoryState::allocate … is no longer over CCN 10` and exits **0**
+(`gate-2-complexity-after.log`); no new function is over CCN 10, so `resizeBlock()` is inside the
+same limit. The checker that sent round 1 back now passes:
+`kads_submit_extra.py --base 005dcb2171` → exit **0**, "weakening, registration and ratchet checks
+pass against base 005dcb2171" (`gates-2-submit-extra.log`).
+
+The baseline entry for `allocate` is now dead weight; it was left in
+`tests/complexity-baseline.tsv` because re-anchoring a baseline is not a fix's business.
 
 ## Regression tests
 
@@ -65,7 +90,7 @@ requests are far below the limit, so no working caller is affected.
 
 No skip, no weakened assertion, no existing test changed.
 
-## Commands and exit codes (copied from the logs in this run's log folder)
+## Commands and exit codes — round 1 (logs in `…/testfix-ScriptMemoryBudgetTest.r1/logs`)
 
 | Command | Exit | Log |
 |---|---:|---|
@@ -86,6 +111,25 @@ No skip, no weakened assertion, no existing test changed.
 | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — every row PASS | `gates-2.log` |
 | `cmake --build build --target tripleoscillator -j4` (see Self-check: the family test needs it) | 0 | `build-8-plugin.log` |
 | `ctest -R 'ScriptMemoryBudgetTest\|ScriptEngineTest\|ScriptBudgetActionTest'` | **0** — 3/3 passed (ScriptEngineTest, ScriptMemoryBudgetTest, ScriptBudgetActionTest) | `test-12-family-final.log` |
+
+## Commands and exit codes — round 2, the ratchet fix (logs in `…/testfix-ScriptMemoryBudgetTest.r2/logs`)
+
+| Command | Exit | Log |
+|---|---:|---|
+| `bash tests/complexity-gate.sh --check` (round 1's inline guard, reproduced) | **1** — `REGRESSION: lmms::ScriptMemoryState::allocate@94-151@include/ScriptMemoryBudget.h CCN rose 11 -> 12` | `gate-1-complexity-before.log` |
+| `bash tests/complexity-gate.sh --check` (after the split) | **0** — `improved: lmms::ScriptMemoryState::allocate … is no longer over CCN 10`, `PASS (check mode: no regressions)` | `gate-2-complexity-after.log` |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (split applied) | 0 | `build-1-green.log` |
+| `cd build/tests && ctest -R ScriptMemoryBudgetTest --output-on-failure` (split applied) | **0** — 100% passed | `test-1-green.log` |
+| `git diff 005dcb2171 -- include/ScriptMemoryBudget.h > logs/fix.patch` | 0 — 118 lines (the whole product change, base to this branch; round 1's `git diff` could be plain because the change was uncommitted, this round's is committed) | `fix.patch` |
+| `git apply -R logs/fix.patch` (product file back to the base) | 0 | |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (base header) | 0 | `build-2-revert.log` |
+| `cd build/tests && ctest -R ScriptMemoryBudgetTest --output-on-failure` (base header) | **8** — `Totals: 6 passed, 2 failed`; `:276` and `:311` | `test-2-revert.log` |
+| `git apply logs/fix.patch` | 0 | |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (fix restored) | 0 | `build-3-reapply.log` |
+| `cd build/tests && ctest -R ScriptMemoryBudgetTest --output-on-failure` (fix restored) | **0** — 100% passed | `test-3-reapply.log` |
+| `./ScriptMemoryBudgetTest` (per-slot, fix restored) | 0 — `Totals: 8 passed, 0 failed` | `test-4-reapply-slots.log` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — every row PASS | `gates-1-feature-check.log` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/kads_submit_extra.py --base 005dcb2171 --worktree <worktree>` | **0** — "weakening, registration and ratchet checks pass against base 005dcb2171" | `gates-2-submit-extra.log` |
 
 ## Self-check
 
@@ -108,6 +152,17 @@ No skip, no weakened assertion, no existing test changed.
   `lua_newstate`, Lua's own requests are far below `PTRDIFF_MAX`) and it reads the two counters apart
   through `memoryErrorMessage` (`src/core/ScriptEngine.cpp:152`); `recordRunMemory` reports
   `refused`, unchanged. `lmmsobjs` (which contains `ScriptEngine.cpp`) and `zene` were rebuilt.
+  The allocator itself is split so the fix does not move any complexity ratchet: `allocate()`
+  (`include/ScriptMemoryBudget.h:94-105`) is the entry point `lua_newstate()` is given and
+  `resizeBlock()` (`:114-165`, private) holds the accounting, both inside CCN 10
+  (`gate-2-complexity-after.log`). Round 1's inline guard measured 12 and was sent back.
+- **The round-1 send-back item (complexity ratchet).** It is gone, not argued with: the gate that
+  failed (`gate-1-complexity-before.log`, exit **1**, `CCN rose 11 -> 12`) passes
+  (`gate-2-complexity-after.log`, exit **0**), and the checker that produced the verdict passes
+  (`gates-2-submit-extra.log`, exit **0**). No baseline was re-anchored:
+  `git diff --name-only 005dcb2171..HEAD` lists `include/ScriptMemoryBudget.h`,
+  `tests/src/core/ScriptMemoryBudgetTest.cpp` and this report, and never
+  `tests/complexity-baseline.tsv` or any other gate file.
 - **No collateral damage.** No saved data, project format, command, undo record or limit is touched;
   the only new condition is a size above `PTRDIFF_MAX`, which no working caller passes (Lua's
   allocator requests are object-sized, and the already-refused 1 MiB + 1 case in the same test file
