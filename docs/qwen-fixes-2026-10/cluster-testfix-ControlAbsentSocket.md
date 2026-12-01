@@ -45,8 +45,8 @@ Three direct runs of the script reproduced the same single failure (`direct-defa
 
   | environment | app stderr lines | app's own messages | `Shutting down...` |
   |---|---|---|---|
-  | as the test inherits it | 10 | 0 (all 10 are ALSA/JACK) | absent (`probe-default-env-stderr.log`) |
-  | `QT_FORCE_STDERR_LOGGING=1` | 31 | 11 (`Lv2 plugin SUMMARY`, `plugin-scan:`, `QWidget::setMinimumSize`, …) | present (`probe-force-stderr-env-stderr.log`) |
+  | as the test inherits it | 10 | 0 (all 10 are the host audio stack: ALSA, JACK, PortAudio) | absent (`probe-default-env-stderr.log`) |
+  | `QT_FORCE_STDERR_LOGGING=1` | 31 | 11 (`Lv2 plugin SUMMARY`, `plugin-scan:`, `QWidget::setMinimumSize`, Qt's own deprecation warning, …) | present (`probe-force-stderr-env-stderr.log`) |
 
   Qt names this itself when the deprecated variable is used:
   `warning: Environment variable QT_LOGGING_TO_CONSOLE is deprecated, use QT_ASSUME_STDERR_HAS_CONSOLE and/or
