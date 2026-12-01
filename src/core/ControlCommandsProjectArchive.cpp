@@ -299,21 +299,27 @@ void registerProjectHashAssets(ControlRegistry& registry)
 // project.relink
 // ---------------------------------------------------------------------------
 
+/*! One half of a relink's recorded step: write \a bytes back to \a path. Journal
+ *  actions are `void`, so a write that fails is recorded with
+ *  recordActionRestoreFailure, and control.undo / control.redo refuse instead of
+ *  answering success over a project file that still holds the other revision. */
+void writeRelinkStep(const QString& path, const QByteArray& bytes, bool isUndo)
+{
+	ControlResult error;
+	if (controlWriteFileBytes(path, bytes, true, &error)) { return; }
+	recordActionRestoreFailure(QStringLiteral("the project file %1 was NOT %2 - %3")
+		.arg(path, isUndo ? QStringLiteral("restored") : QStringLiteral("re-relinked"),
+			error.errorMessage));
+}
+
 /*! The recorded inverse of a project-file rewrite: the revision the command
  *  replaced, put back byte for byte; the redo half re-writes what this command
  *  wrote, so a redo is the command again rather than a dropped step. */
 void recordProjectFileWrite(const QString& path, const QByteArray& previous,
 	const QByteArray& written)
 {
-	addUndoStep(
-		[path, previous]() {
-			ControlResult ignored;
-			controlWriteFileBytes(path, previous, true, &ignored);
-		},
-		[path, written]() {
-			ControlResult ignored;
-			controlWriteFileBytes(path, written, true, &ignored);
-		});
+	addUndoStep([path, previous]() { writeRelinkStep(path, previous, true); },
+		[path, written]() { writeRelinkStep(path, written, false); });
 }
 
 void registerProjectRelink(ControlRegistry& registry)
