@@ -60,6 +60,50 @@ QComboBox* comboNamed(QWidget& root, const QString& name)
 	return nullptr;
 }
 
+//! The form layout that holds the file format row: its first label names it.
+QFormLayout* formatSettingsLayout(QWidget& root)
+{
+	for (QFormLayout* candidate : root.findChildren<QFormLayout*>())
+	{
+		if (candidate->rowCount() == 0) { continue; }
+		const QLayoutItem* item = candidate->itemAt(0, QFormLayout::LabelRole);
+		const auto* label = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr;
+		if (label != nullptr && label->text() == QStringLiteral("File format:")) { return candidate; }
+	}
+	return nullptr;
+}
+
+//! The label of every row below the file format row, in order: the page the dialog shows.
+QStringList pageRows(QFormLayout& layout)
+{
+	QStringList labels;
+	for (auto row = 1; row < layout.rowCount(); ++row)
+	{
+		const QLayoutItem* item = layout.itemAt(row, QFormLayout::LabelRole);
+		const auto* label = item != nullptr ? qobject_cast<QLabel*>(item->widget()) : nullptr;
+		labels << (label != nullptr ? label->text() : QString());
+	}
+	return labels;
+}
+
+//! The rows ExportProjectDialog::onFileFormatChanged must show for a format, in order.
+QStringList expectedPageRows(ProjectRenderer::ExportFileFormat format)
+{
+	switch (format)
+	{
+	case ProjectRenderer::ExportFileFormat::Wave:
+		return {QStringLiteral("Sampling rate:"), QStringLiteral("Bit depth:"), QStringLiteral("Channels:")};
+	case ProjectRenderer::ExportFileFormat::Flac:
+		return {QStringLiteral("Sampling rate:"), QStringLiteral("Bit depth:"), QStringLiteral("Compression level:")};
+	case ProjectRenderer::ExportFileFormat::Ogg:
+		return {QStringLiteral("Sampling rate:"), QStringLiteral("Bit rate:")};
+	case ProjectRenderer::ExportFileFormat::MP3:
+		return {QStringLiteral("Stereo mode:"), QStringLiteral("Bit rate:")};
+	default:
+		return {};
+	}
+}
+
 } // namespace
 
 class ExportQualityControlsTest : public QObject
@@ -173,6 +217,42 @@ private slots:
 		QVERIFY(compressionLevel.isNull());
 	}
 
+	//! The page under the file format belongs to the SELECTED ITEM, not to the position it sits
+	//! at. The dialog lists the available encoders only (the constructor skips an unavailable
+	//! one) and each item carries its ProjectRenderer::ExportFileFormat in its item data, so a
+	//! skipped encoder leaves every format behind it at an index that no longer names its enum.
+	//! Every item is selected in turn and the whole page is read back: its labels, their order
+	//! and their count, so a page left standing by the previous selection fails as well. The
+	//! file-format list is then cut exactly as the constructor cuts it for an unavailable
+	//! encoder, and every item is selected again.
+	void theFormatPageFollowsTheItemDataNotItsPosition()
+	{
+		ExportProjectDialog dialog(QStringLiteral("/tmp/unused.wav"), ExportProjectDialog::Mode::ExportProject);
+		QFormLayout* layout = formatSettingsLayout(dialog);
+		QVERIFY2(layout != nullptr, "the dialog has no file-format settings layout");
+		auto* format = qobject_cast<QComboBox*>(layout->itemAt(0, QFormLayout::FieldRole)->widget());
+		QVERIFY2(format != nullptr, "the file-format row holds no combo box");
+		QVERIFY2(format->count() >= 2, "the dialog lists fewer encoders than the two unconditional ones");
+
+		verifyEveryFormatPage(dialog, layout, format, QStringLiteral("every encoder available"));
+
+		// An encoder this build links is dropped from the list: that is the widget state the
+		// constructor produces when the device is unavailable (it skips it, so the formats behind
+		// it move down one item). An optional encoder is preferred, and never the last item, so the
+		// formats after it really do shift; a build that offers neither drops the first item, and
+		// its successor then sits where it was carrying the next format. (With only the two
+		// unconditional encoders one item is left and the index cannot change again, so that
+		// configuration only exercises the loop above.)
+		const int ogg = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Ogg));
+		const int mp3 = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::MP3));
+		int skipped = 0;
+		if (ogg >= 0 && ogg + 1 < format->count()) { skipped = ogg; }
+		else if (mp3 >= 0 && mp3 + 1 < format->count()) { skipped = mp3; }
+		format->removeItem(skipped);
+
+		verifyEveryFormatPage(dialog, layout, format, QStringLiteral("an encoder unavailable"));
+	}
+
 	void shiftClicksStayWithinGraphSamples()
 	{
 		Graph graph(nullptr, Graph::Style::LinearNonCyclic, 20, 40);
@@ -213,6 +293,34 @@ private slots:
 		QCOMPARE(changes.size(), 1);
 		QCOMPARE(changes.constFirst().at(0).toInt(), last);
 		QCOMPARE(changes.constFirst().at(1).toInt(), last);
+	}
+
+private:
+	//! Selects every item of the format picker and checks the page is the one THAT ITEM carries.
+	//! The first item visited is the one after the current one, so every selection changes the
+	//! index and no page can survive from before the call. A failed check returns from this
+	//! helper; the test it was called from is already failed.
+	void verifyEveryFormatPage(ExportProjectDialog& dialog, QFormLayout* layout, QComboBox* format,
+		const QString& when)
+	{
+		const int count = format->count();
+		const int first = count > 0 ? (format->currentIndex() + 1) % count : 0;
+		for (int n = 0; n < count; ++n)
+		{
+			const int i = (first + n) % count;
+			format->setCurrentIndex(i);
+			const auto chosen = static_cast<ProjectRenderer::ExportFileFormat>(format->itemData(i).toInt());
+			const QStringList expected = expectedPageRows(chosen);
+			QVERIFY2(!expected.isEmpty(),
+				qPrintable(QStringLiteral("%1: item %2 carries no known format").arg(when).arg(i)));
+			QCOMPARE(static_cast<int>(dialog.exportFormat()), static_cast<int>(chosen));
+			const QStringList shown = pageRows(*layout);
+			QVERIFY2(shown == expected,
+				qPrintable(QStringLiteral("%1: item %2 carries format %3 but the page shows [%4], not [%5]")
+					.arg(when).arg(i).arg(static_cast<int>(chosen))
+					.arg(shown.join(QStringLiteral(", ")), expected.join(QStringLiteral(", ")))));
+			QCOMPARE(layout->rowCount(), 1 + int(expected.size()));
+		}
 	}
 };
 
