@@ -31,12 +31,17 @@ namespace lmms::gui::CommandLists
 
 ListSpec revisions()
 {
+	// include_current: the project as it is now is a row too - the entry the older ones are compared with.
 	ListSpec out = spec("Revisions", "revisions.list", "revisions",
 		{QStringLiteral("id"), QStringLiteral("source"), QStringLiteral("timestamp"), QStringLiteral("bytes")},
-		{{QStringLiteral("include_git"), true}});
+		{{QStringLiteral("include_git"), true}, {QStringLiteral("include_current"), true}});
 	out.summaryKeys = QStringList{QStringLiteral("file"), QStringLiteral("count")};
-	RowAction restore = act("Restore", "revisions.restore", {{QStringLiteral("id"), QStringLiteral("id")}});
+	// reload: the open session is brought back to the revision, not only the file on disk.
+	RowAction restore = act("Restore", "revisions.restore", {{QStringLiteral("id"), QStringLiteral("id")}},
+		{{QStringLiteral("reload"), true}});
 	restore.confirm = true;
+	restore.caution = QObject::tr("The open project is reloaded from this revision. Undo brings back the project "
+		"you have now, unsaved changes included.");
 	RowAction compare = act("Compare With Now", "revisions.compare", {{QStringLiteral("a"), QStringLiteral("id")}});
 	compare.showResult = true;
 	out.actions = {restore, compare};

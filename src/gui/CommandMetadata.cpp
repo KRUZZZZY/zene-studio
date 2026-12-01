@@ -39,6 +39,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "GuiApplication.h"
+#include "RevisionComparisonText.h"
 #include "ScriptCommandBridge.h"
 #include "UnattendedRun.h"
 
@@ -514,6 +515,8 @@ QString summaryValue(const QString& key, const QJsonValue& value)
 
 QString resultSummary(const QJsonObject& result, int maxLines)
 {
+	// A comparison of two revisions reads as a comparison, not as "Comparison: 10 value(s)".
+	if (isRevisionComparison(result)) { return revisionComparisonText(result, maxLines); }
 	QStringList lines;
 	bool truncated = false;
 	const auto add = [&](const QString& key, const QJsonValue& value) {
