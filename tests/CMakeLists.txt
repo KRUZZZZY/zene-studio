@@ -1677,6 +1677,9 @@ set(LMMS_TESTS
 	src/gui/CommandPaletteTest.cpp
 	# 0.5.0 W1: the schema-built command form, its dispatcher, choice menus and the list dialog.
 	src/gui/CommandFormTest.cpp
+	# gui-1129-session-c-track-delay-offset-v03: a command form the track header's More menu opens
+	# keeps the standard action chrome - the header's 14 px square-button rule must not reach it.
+	src/gui/TrackHeaderOwnedDialogTest.cpp
 	# M3.7: the mixer's VCA strip and the channel's VCA menu; Q050-171: the Groups list spec and the
 	# Clip menu's Move With Edit Group entry.
 	src/gui/VcaStripViewTest.cpp
@@ -4377,6 +4380,7 @@ set_tests_properties(MasteringChoicesGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLAT
 set_tests_properties(BrowserProjectMediaTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandPaletteTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(CommandFormTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(TrackHeaderOwnedDialogTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(VcaStripViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(RevisionsDocsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SessionGridViewTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

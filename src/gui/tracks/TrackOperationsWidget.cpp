@@ -108,6 +108,11 @@ TrackOperationsWidget::TrackOperationsWidget( TrackView * parent ) :
 	operationsLayout->setSpacing(2);
 
 	m_trackOps = new QPushButton(operationsWidget);
+	// The theme styles this header's square buttons BY NAME (zene.qss's #btn-track-ops and its
+	// friends): a rule scoped by this widget's class also caught every button in a window the
+	// header owns - the command form the Actions menu opens is parented to this widget - and drew
+	// its Run and Cancel 20 px wide (gui-1129-session-c-track-delay-offset-v03).
+	m_trackOps->setObjectName(QStringLiteral("btn-track-ops"));
 	m_trackOps->setFocusPolicy( Qt::NoFocus );
 	m_trackOps->setMenu( toMenu );
 	m_trackOps->setToolTip(tr("Actions"));
