@@ -152,6 +152,14 @@ row; the test file is registered in `tests/CMakeLists.txt:351`.
   (`sendFeedback()` mutates no project state), so undo is untouched; nothing new runs on the audio
   thread - the feedback write never did (it runs on the MIDI or GUI thread that calls it), and the
   added statement is a port-mode comparison, no allocation, free, lock, wait, log or signal.
+- **Not ALREADY-FIXED and not FALSE-POSITIVE.** ALREADY-FIXED does not apply: at the base commit the
+  unconditional `return true` was still there and the test above fails on it (`test-5-red-single.log`,
+  `EXIT=1`). FALSE-POSITIVE does not apply either: the declaration's contract said "handed to the
+  port's output path" (pre-fix `include/MidiController.h:97-107`), and the port's own code shows that
+  is exactly what does not happen when it is not output-enabled - `MidiPort::processOutEvent()`
+  increments only `outputEventsOffered` there and drops the event (`src/core/midi/MidiPort.cpp:202-206`,
+  with `outputEventsWritten` incremented only inside the gate at `:222-223`). The finding is real and is
+  now fixed.
 
 ## Other findings
 
