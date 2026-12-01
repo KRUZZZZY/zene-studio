@@ -53,7 +53,8 @@ Three facts, each from a command whose output is in the log folder.
    template emits nothing until it is used.
 
 3. **The reported trigger is half wrong, and the bytes handed back are not stale input.** A scratch
-   probe (built and run outside the tree, source not committed) drives a real loopback TCP pair
+   probe (source kept with the run logs as `probe/streambuf-probe.cpp`, built outside the tree with
+   the command below) drives a real loopback TCP pair
    through the vendored `basic_socket_streambuf<ip::tcp>`, drains the first 504-byte get area, reads
    one byte after the refill, and then ungets twice. `probe-run.log`:
 
