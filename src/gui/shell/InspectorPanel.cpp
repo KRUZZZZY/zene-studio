@@ -88,6 +88,29 @@ QLabel* caption(const QString& text, QWidget* parent)
 	return label;
 }
 
+//! A track's kind as a person reads it in the caption: "Instrument track", never the wire key trackTypeNameOf
+//! gives or the trk-<n> the commands take (ux heuristics T04: a name where a name belongs).
+QString trackKindCaption(Track::Type type)
+{
+	// A table indexed by the enum, like control::trackTypeNameOf: a name per type is data, not a branch.
+	static const char* const kinds[] = {QT_TRANSLATE_NOOP("QObject", "Instrument track"),
+		QT_TRANSLATE_NOOP("QObject", "Pattern track"), QT_TRANSLATE_NOOP("QObject", "Sample track"),
+		QT_TRANSLATE_NOOP("QObject", "Event track"), QT_TRANSLATE_NOOP("QObject", "Video track"),
+		QT_TRANSLATE_NOOP("QObject", "Automation track"), QT_TRANSLATE_NOOP("QObject", "Hidden automation track"),
+		QT_TRANSLATE_NOOP("QObject", "Folder track"), QT_TRANSLATE_NOOP("QObject", "Neutral track")};
+	static_assert(sizeof(kinds) / sizeof(kinds[0]) == static_cast<std::size_t>(Track::Type::Count),
+		"every Track::Type needs a caption");
+	const int index = static_cast<int>(type);
+	return index >= 0 && index < static_cast<int>(Track::Type::Count) ? QObject::tr(kinds[index]) : QObject::tr("Track");
+}
+
+//! What a mixer channel is, in words: the master, a bus, or a plain channel - never the ch-<n> it is addressed by.
+QString channelKindCaption(const MixerChannel* channel)
+{
+	if (channel->index() == 0) { return QObject::tr("Master channel"); }  // the master is index 0, as channelLabel() has it
+	return channel->isBus() ? QObject::tr("Bus channel") : QObject::tr("Mixer channel");
+}
+
 QLabel* sectionTitle(const QString& text, QWidget* parent)
 {
 	auto* label = new QLabel(text.toUpper(), parent);
@@ -334,7 +357,7 @@ QWidget* InspectorPanel::trackSection(Track* track)
 	});
 	nameRow->addWidget(m_name, 1);
 	column->addLayout(nameRow);
-	column->addWidget(caption(tr("%1 track - %2").arg(control::trackTypeNameOf(track->type()), control::trackIdOf(track)), section));
+	column->addWidget(caption(trackKindCaption(track->type()), section));
 	column->addWidget(trackControls(track, section));
 	// 0.5.0 L03 (ED-164): a track with take lanes shows them here, beside the track, not in a window.
 	if (!track->takeLanes().isEmpty()) { column->addWidget(new TakeLanesPanel(control::trackIdOf(track), section)); }
@@ -431,7 +454,7 @@ QWidget* InspectorPanel::channelSection(MixerChannel* channel, const QString& id
 	column->addWidget(titleBar(tr("Mixer channel"), section, [id](QMenu* menu) { ShellCommandMenus::populateChannel(menu, id); }));
 	m_channelName = channelNameField(channel, id, section);
 	column->addWidget(m_channelName);
-	column->addWidget(caption(tr("Mixer channel - %1").arg(id), section));
+	column->addWidget(caption(channelKindCaption(channel), section));
 	auto* row = new QHBoxLayout;
 	row->setSpacing(tokens::space::md);
 	auto* mute = new LedCheckBox(tr("Mute"), section);

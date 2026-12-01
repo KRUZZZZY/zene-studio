@@ -59,6 +59,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QMenu>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -146,6 +147,60 @@ T* childNamed(QWidget* parent, const QString& accessibleName)
 	}
 	return nullptr;
 }
+
+//! The caption a section draws beside its name field (named @a fieldRole): what the section shows, in words.
+QString sectionCaption(InspectorPanel& inspector, const QString& fieldRole)
+{
+	auto* field = childNamed<QLineEdit>(&inspector, fieldRole);
+	if (field == nullptr || field->parentWidget() == nullptr) { return QString(); }
+	for (const QLabel* label : field->parentWidget()->findChildren<QLabel*>(QStringLiteral("deviceCaption")))
+	{
+		if (label->isVisibleTo(&inspector)) { return label->text(); }
+	}
+	return QString();
+}
+
+//! True when @a caption shows an identifier where a person reads a name: a raw id (trk-2, ch-9) or a snake_case key.
+bool namesAnIdentifier(const QString& caption)
+{
+	static const QRegularExpression identifier(
+		QStringLiteral("\\b(?:trk|ch|clip|note|fx|inst)-\\d+\\b|\\b[a-z0-9]+_[a-z0-9_]+\\b"));
+	return identifier.match(caption).hasMatch();
+}
+
+//! @a track selected in a shown Inspector: the caption its track section draws.
+QString trackCaption(Track* track)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setTrack(track);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Track name"));
+}
+
+//! Mixer channel @a channel selected in a shown Inspector: the caption its channel section draws.
+QString channelCaption(const QString& channel)
+{
+	InspectorPanel inspector;
+	inspector.show();
+	ShellSelection::instance()->setChannel(channel);
+	inspector.rebuild();
+	QCoreApplication::processEvents();
+	return sectionCaption(inspector, QStringLiteral("Channel name"));
+}
+
+//! One track kind and the words its Inspector caption says (gui-1201: what a person reads, never a key).
+struct KindCaption
+{
+	Track::Type type;
+	const char* caption;
+};
+
+//! The kinds this build creates (Track::create leaves Type::Event and Type::Video out) and their caption.
+const KindCaption kTrackKindCaptions[] = {{Track::Type::Instrument, "Instrument track"},
+	{Track::Type::Sample, "Sample track"}, {Track::Type::Automation, "Automation track"},
+	{Track::Type::Folder, "Folder track"}, {Track::Type::Neutral, "Neutral track"}};
 
 //! Every parameter caption a card draws: a knob's label, a switch's text, a readout's caption and a
 //! menu cell's caption (the label whose buddy is its menu). The card's own captions - its subtitle,
@@ -457,6 +512,42 @@ private slots:
 		QCOMPARE(swatch->property("color").value<QColor>(), QColor(QStringLiteral("#00ff00")));
 		ShellSelection::instance()->setTrack(nullptr);
 		delete track;
+	}
+
+	/*! gui-1201 (GUI sweep 050/m0-train-57, the T04 first impression): the Inspector's track caption named
+	 *  the wire key and the raw id - "instrument track - trk-2" - where a person reads the kind in words. */
+	void theTrackCaptionNamesTheKindInWords()
+	{
+		for (const KindCaption& kind : kTrackKindCaptions)
+		{
+			auto* track = Track::create(kind.type, Engine::getSong());
+			QVERIFY2(track != nullptr, qPrintable(QStringLiteral("this build made no track for %1")
+				.arg(QString::fromLatin1(kind.caption))));
+			const QString caption = trackCaption(track);
+			QVERIFY2(!namesAnIdentifier(caption),
+				qPrintable(QStringLiteral("the track caption shows an identifier: ") + caption));
+			QCOMPARE(caption, QString::fromLatin1(kind.caption));
+			ShellSelection::instance()->setTrack(nullptr);
+			delete track;
+		}
+	}
+
+	//! ... and a channel's caption says which channel it is, not the ch-<n> the commands take.
+	void theChannelCaptionSaysWhatTheChannelIs()
+	{
+		const int index = Engine::mixer()->createChannel();
+		QVERIFY(index > 0);
+		MixerChannel* channel = Engine::mixer()->mixerChannel(index);
+		QVERIFY(channel != nullptr);
+		const QString caption = channelCaption(control::channelIdOf(channel));
+		QVERIFY2(!namesAnIdentifier(caption),
+			qPrintable(QStringLiteral("the channel caption shows an identifier: ") + caption));
+		QCOMPARE(caption, QStringLiteral("Mixer channel"));
+		channel->setIsBus(true);
+		QCOMPARE(channelCaption(control::channelIdOf(channel)), QStringLiteral("Bus channel"));
+		channel->setIsBus(false);
+		QCOMPARE(channelCaption(control::channelIdOf(Engine::mixer()->mixerChannel(0))), QStringLiteral("Master channel"));
+		ShellSelection::instance()->setChannel(QString());
 	}
 
 	/*! 0.5.0 W1: the track, clip, channel and project menus (the Inspector's More buttons, the
