@@ -80,6 +80,66 @@ QJsonObject exportSettingsJson()
 	return result;
 }
 
+/*! The A16 record of a REAL change to one of the three setters below, attached
+ *  to its reply under the private __transaction key. A request that changed
+ *  nothing attaches none, and that key is exactly what ControlRegistry's
+ *  changedNothing() reads to decide the call recorded no transaction at all
+ *  (cluster new-p9-36): recording one for a value the caller already had would
+ *  advance the undo stack for nothing and, because
+ *  ProjectJournal::addJournalAction clears the redo stack on every step it
+ *  pushes, throw away a redo nobody used.
+ */
+void attachDitherTransaction(QJsonObject* result, bool changes, DitherMode previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"value, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
+}
+
+void attachSrcQualityTransaction(QJsonObject* result, bool changes, SrcQuality previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"converter selection, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
+}
+
+void attachLoudnessTransaction(QJsonObject* result, bool changes, bool previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("loudness_report"), previous}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("enabled"), previous}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"selection, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
+}
+
 void registerExportGetSettings(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -188,22 +248,7 @@ void registerExportSetDither(ControlRegistry& registry)
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous != DitherMode::Off);
 		result.insert(QStringLiteral("previous_mode"), ditherModeName(previous));
-
-		if (changes)
-		{
-			QJsonObject transaction;
-			transaction.insert(QStringLiteral("before"),
-				QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
-			transaction.insert(QStringLiteral("inverse"),
-				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
-					{QStringLiteral("args"),
-						QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
-			transaction.insert(QStringLiteral("reversible"), true);
-			transaction.insert(QStringLiteral("mechanism"),
-				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-					"value, exactly as this command sets the new one"));
-			result.insert(QStringLiteral("__transaction"), transaction);
-		}
+		attachDitherTransaction(&result, changes, previous);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -272,22 +317,7 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), qualityWireName(previous));
-
-		if (changes)
-		{
-			QJsonObject transaction;
-			transaction.insert(QStringLiteral("before"),
-				QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
-			transaction.insert(QStringLiteral("inverse"),
-				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
-					{QStringLiteral("args"),
-						QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
-			transaction.insert(QStringLiteral("reversible"), true);
-			transaction.insert(QStringLiteral("mechanism"),
-				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-					"converter selection, exactly as this command sets the new one"));
-			result.insert(QStringLiteral("__transaction"), transaction);
-		}
+		attachSrcQualityTransaction(&result, changes, previous);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -344,22 +374,7 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous);
-
-		if (changes)
-		{
-			QJsonObject transaction;
-			transaction.insert(QStringLiteral("before"),
-				QJsonObject{{QStringLiteral("loudness_report"), previous}});
-			transaction.insert(QStringLiteral("inverse"),
-				QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
-					{QStringLiteral("args"),
-						QJsonObject{{QStringLiteral("enabled"), previous}}}});
-			transaction.insert(QStringLiteral("reversible"), true);
-			transaction.insert(QStringLiteral("mechanism"),
-				QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-					"selection, exactly as this command sets the new one"));
-			result.insert(QStringLiteral("__transaction"), transaction);
-		}
+		attachLoudnessTransaction(&result, changes, previous);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
