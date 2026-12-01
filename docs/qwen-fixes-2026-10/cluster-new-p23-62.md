@@ -107,8 +107,30 @@ single-call chain above.
 | `cmake --build build --target ControlServerDrainTest -j4` | 0 | `logs/build-1.log` |
 | `cd build/tests && ctest -R 'ControlServerDrainTest\|ControlSocketPathSafety' --output-on-failure` | 0 (2/2 passed) | `logs/test-2.log` |
 | `git log -S 'the control socket path is too long' --oneline -- src/core/ControlServerSocket.cpp src/core/ControlServer.cpp` | 0 | `logs/git-evidence-1.log` |
-| `python3 .../feature_check.py <worktree>` | see `## Self-check` | `logs/gates-1.log` |
-| `python3 .../submit_check.py <worktree> new-p23-62` | see `## Self-check` | `logs/submit-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 (`RESULT: PASS`) | `logs/gates-1.log` |
+| `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p23-62` | 0 (`RESULT: PASS - submit`) | `logs/submit-1.log` |
+
+The gates, verbatim from `logs/gates-1.log`:
+
+```
+feature-check kads-new-p23-62 (base 005dcb217, 1 changed files; logs in .../build/feature-check)
+  PASS  fork-sources            exit 0
+  PASS  all-sources-reproduce   exit 0
+  PASS  no-upstream-regression  exit 0
+  PASS  check-namespace         exit 0
+  PASS  no-tautology            exit 0
+  PASS  doc-figures             exit 0
+  PASS  complexity              no new item in your files
+  PASS  file-length             no new item in your files
+RESULT: PASS
+EXIT=0
+```
+
+And the completion check, verbatim from `logs/submit-1.log`: every mechanical row PASS
+(`commits on the branch`, `working tree clean`, `report ...`, `tests added or changed -
+claim-only closure: independent QA must verify its cited code/contract`, `gates
+(feature_check.py)`), `RESULT: PASS - submit`, EXIT=0. The five ASK items are answered
+below.
 
 ## Self-check
 
