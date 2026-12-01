@@ -6365,3 +6365,4 @@ tests/CMakeLists.txt	cluster new-p14-174: registers MidiClipLinkedTransposeTest 
 tests/all-sources.txt	cluster new-p14-174: adds the MidiClipLinkedTransposeTest source to the whole-tree manifest.
 tests/fork-sources.txt	cluster new-p14-174: adds the MidiClipLinkedTransposeTest source to the fork source manifest (fork-NEW).
 src/core/BounceInPlace.cpp	cluster new-p15-281 (2026-11-27): trimWav and wavFrameCount open the WAV through QFile and hand libsndfile the descriptor (sf_open_fd), as SampleDecoder does, instead of a toLocal8Bit() path, which on Windows loses characters outside the ANSI code page.
+plugins/LadspaEffect/LadspaEffect.cpp	cluster new-p23-135: audio ports map to ChannelIn/ChannelOut by LADSPA direction (isPortAudio + isPortInput/Output), matching LadspaManager::getPluginInputs/Outputs, instead of requiring IN/OUT in the port name.

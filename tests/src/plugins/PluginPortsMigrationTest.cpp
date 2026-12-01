@@ -939,6 +939,63 @@ private:
 	LADSPA_Descriptor m_failureDescriptor{};
 };
 
+//! Presents a real LADSPA plugin with every audio port renamed to a name that
+//! carries no "IN"/"OUT" direction hint (the plugin's behaviour is unchanged).
+class LadspaNeutralAudioPortNames
+{
+public:
+	explicit LadspaNeutralAudioPortNames(const ladspa_key_t& key)
+	{
+		auto* manager = Engine::getLADSPAManager();
+		m_description = manager->getDescription(key);
+		const LADSPA_Descriptor* descriptor = manager->getDescriptor(key);
+		if (m_description == nullptr || descriptor == nullptr)
+		{
+			m_description = nullptr;
+			return;
+		}
+
+		m_descriptor = *descriptor;
+		for (unsigned long port = 0; port < descriptor->PortCount; ++port)
+		{
+			const bool audio = LADSPA_IS_PORT_AUDIO(descriptor->PortDescriptors[port]);
+			const bool input = LADSPA_IS_PORT_INPUT(descriptor->PortDescriptors[port]);
+			m_names.push_back(!audio ? descriptor->PortNames[port] : input ? "Left" : "Right");
+		}
+		m_descriptor.PortNames = m_names.data();
+		m_originalFunction = m_description->descriptorFunction;
+		s_active = this;
+		m_description->descriptorFunction = descriptorForIndex;
+	}
+
+	~LadspaNeutralAudioPortNames()
+	{
+		if (m_description != nullptr && s_active == this)
+		{
+			m_description->descriptorFunction = m_originalFunction;
+			s_active = nullptr;
+		}
+	}
+
+	auto isValid() const -> bool { return m_description != nullptr && s_active == this; }
+
+private:
+	static auto descriptorForIndex(unsigned long index) -> const LADSPA_Descriptor*
+	{
+		if (s_active == nullptr || index != s_active->m_description->index)
+		{
+			return nullptr;
+		}
+		return &s_active->m_descriptor;
+	}
+
+	inline static LadspaNeutralAudioPortNames* s_active = nullptr;
+	LadspaManagerDescription* m_description = nullptr;
+	LADSPA_Descriptor_Function m_originalFunction = nullptr;
+	LADSPA_Descriptor m_descriptor{};
+	std::vector<const char*> m_names;
+};
+
 } // namespace lmms
 
 namespace lmms
@@ -1061,6 +1118,9 @@ private slots:
 	void ladspaEffectSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaControlDialogSurvivesFailedInstantiationsDuringSampleRateChange();
 	void ladspaEffectProcessLockTakesNoExclusiveMutex();
+#ifndef Q_OS_WIN // needs the plugin module loaded in the test host (see testHostCanLoadPluginModules)
+	void ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames();
+#endif
 	void ladspaEffectRejectsZeroInputPlugin();
 	void ladspaEffectRejectsOutputChannelOverflow();
 	void ladspaEffectRejectsMoreInputsThanTheEffectBus();
@@ -2214,6 +2274,69 @@ void PluginPortsMigrationTest::ladspaEffectProcessLockTakesNoExclusiveMutex()
 	QVERIFY2(second, "the audio path still takes an exclusive mutex: a second "
 		"claim from the same thread was refused");
 }
+
+#ifndef Q_OS_WIN // a Windows test host cannot load the plugin module: see testHostCanLoadPluginModules
+void PluginPortsMigrationTest::ladspaEffectProcessesAudioPortsWithoutDirectionInTheirNames()
+{
+	auto* lib = new QLibrary{QString::fromUtf8(PART_C_MIGRATED_ladspaeffect)};
+	lib->setLoadHints(QLibrary::PreventUnloadHint);
+	QVERIFY2(lib->load(), qPrintable(lib->errorString()));
+	m_libraries.push_back(lib);
+
+	auto entry = reinterpret_cast<MainFn>(lib->resolve("lmms_plugin_main"));
+	QVERIFY(entry != nullptr);
+	auto* descriptor = reinterpret_cast<const lmms::Plugin::Descriptor*>(
+		lib->resolve("ladspaeffect_plugin_descriptor"));
+	QVERIFY(descriptor != nullptr);
+
+	// amp is a mono plugin (port 0 gain, 1 audio in, 2 audio out). The manager
+	// counts one input channel from the port direction alone, so the effect must
+	// map the audio ports to mixer channels the same way, whatever they are named.
+	const auto& spec = partc::ladspaSpecs().front();
+	auto key = partc::ladspaKeyFor(descriptor, spec);
+	const lmms::ladspa_key_t managerKey{
+		key.attributes.value(QStringLiteral("file")),
+		key.attributes.value(QStringLiteral("plugin"))};
+	// Declared first so it outlives the effect, which keeps the descriptor pointer.
+	lmms::LadspaNeutralAudioPortNames neutralNames{managerKey};
+	QVERIFY(neutralNames.isValid());
+	auto effect = std::unique_ptr<lmms::LadspaEffect>{
+		static_cast<lmms::LadspaEffect*>(entry(nullptr, &key))};
+	QVERIFY(effect != nullptr);
+	QVERIFY(effect->isOkay());
+
+	QDomDocument doc;
+	QDomElement root = doc.createElement("effect");
+	root.setAttribute("on", 1);
+	root.setAttribute("wet", 1);
+	root.setAttribute("autoquit", 0);
+	QDomElement controls = effect->controls()->saveState(doc, root);
+	for (const char* portName : {"port00", "port10"}) // the two linked gain knobs
+	{
+		QDomElement port = controls.firstChildElement(QString::fromUtf8(portName));
+		if (port.isNull())
+		{
+			port = doc.createElement(QString::fromUtf8(portName));
+			controls.appendChild(port);
+		}
+		port.setAttribute(QStringLiteral("data"), QStringLiteral("6.0"));
+	}
+	effect->loadSettings(root);
+
+	constexpr lmms::f_cnt_t frames = 32;
+	std::vector<lmms::SampleFrame> data(frames, lmms::SampleFrame{0.25f, -0.25f});
+	lmms::SampleFrame* busPointers[partc::ChannelPairs] = {data.data()};
+	lmms::AudioBus bus{busPointers, partc::ChannelPairs, frames};
+	static_cast<lmms::Effect&>(*effect).processAudioBuffer(bus);
+
+	// +6 dB; the audio would stay at 0.25 if the ports were never mapped.
+	const float gain = std::pow(10.0f, 6.0f / 20.0f);
+	QVERIFY2(std::abs(data[frames - 1].left() - 0.25f * gain) < 1e-3f,
+		"audio ports without IN/OUT in their names were not processed");
+	QVERIFY2(std::abs(data[frames - 1].right() + 0.25f * gain) < 1e-3f,
+		"audio ports without IN/OUT in their names were not processed");
+}
+#endif
 
 void PluginPortsMigrationTest::ladspaEffectRejectsZeroInputPlugin()
 {
