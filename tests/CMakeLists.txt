@@ -2309,6 +2309,8 @@ list(APPEND LMMS_TESTS src/core/CrashReporterFramesTest.cpp)
 # and the header's Record/Stop buttons over the real application (gui). Registered late for the same
 # reason as the tests above: the negative control reads the high-numbered names out of `ctest -N`.
 list(APPEND LMMS_TESTS src/core/MidiTakeRecordTest.cpp src/gui/MidiTakeMenuTest.cpp)
+# new-p14-239: the Replace-mode commit cost bound, split out of MidiTakeRecordTest (file-length gate).
+list(APPEND LMMS_TESTS src/core/MidiTakeReplaceCostTest.cpp)
 # Q050-054.2: MIDI comping through the take lanes GUI.
 list(APPEND LMMS_TESTS src/gui/MidiCompLaneGuiTest.cpp)
 
@@ -10236,6 +10238,8 @@ endif()
 
 # Q050-054.1: both construct the real Engine (the second the real application) and need a Qt platform plug-in.
 set_tests_properties(MidiTakeRecordTest MidiTakeMenuTest MidiCompLaneGuiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# new-p14-239: constructs the real Engine like MidiTakeRecordTest.
+set_tests_properties(MidiTakeReplaceCostTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Qt 5 signal-overload portability (cluster ci-632a20737fe640fa, 2026-11-13). Qt 5 declares
 # QSpinBox::valueChanged twice (int and QString) and Qt 6 only once, so a bare
