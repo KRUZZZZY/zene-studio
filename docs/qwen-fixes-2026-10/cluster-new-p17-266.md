@@ -63,6 +63,7 @@ All line numbers are at HEAD `e7d694fc07` (base of this branch, `050/m0-train-59
 | 7 | from `build/tests`: `ctest -R '^(AudioEditingTest\|SlicerTPlayheadTest\|SlicerTSliceControlsTest\|SlicerTSampleSwapGuiTest\|SlicerTSliceDetectionTest\|SlicerTZoomTest\|SlicerTWaveformTest)$' --output-on-failure > logs/test-7-slicer-family-green.log 2>&1; echo EXIT=$?` | 0 | `test-7-slicer-family-green.log` — 7/7 passed |
 | 8 | from `build/tests`: `ctest -R '^SlicerTSliceControlsTest$' -V > logs/test-8-SlicerTSliceControlsTest-verbose.log 2>&1; echo EXIT=$?` | 0 | `test-8-SlicerTSliceControlsTest-verbose.log` — 7 passed, 0 skipped |
 | 9 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > logs/gates-1.log 2>&1; echo EXIT=$?` | 0 | `gates-1.log` — `RESULT: PASS` |
+| 10 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p17-266 > logs/submit-1.log 2>&1; echo EXIT=$?` | 0 | `submit-1.log` — `RESULT: PASS - submit`, no FAIL row |
 
 No product file changed, so: no new test was added (nothing to regress), no registration entry in
 `tests/fork-sources.txt` / `tests/upstream-modifications.txt`, no control command, no undo change, no
@@ -104,6 +105,13 @@ contract that shows it.* `plugins/SlicerT/SlicerT.cpp:744-752` (reader: `totalSl
 `slice_<i>` boundary attributes), `:697-701` (SlicerT's own writer, same convention), `:433-436`
 (`sliceCount()` = points − 1), and `src/core/ControlCommandsAudioSlice.cpp:187-191` (this writer,
 same convention).
+
+Completion check: `submit_check.py` returned `RESULT: PASS - submit` with EXIT 0
+(`logs/submit-1.log`), every mechanical row PASS; the five ASK items are answered above. Its
+"tests added or changed" row answered `claim-only closure: independent QA must verify its cited
+code/contract`: no product file and no test changed, because a false positive has nothing to
+regress, so the verdict rests on the code references above and on the existing tests run this
+session.
 
 ## Other findings
 
