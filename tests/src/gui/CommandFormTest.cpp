@@ -54,6 +54,7 @@
 #include "CommandFormFields.h"
 #include "CommandMetadata.h"
 #include "CommandListDialog.h"
+#include "CommandLists.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "ListTable.h"
@@ -128,11 +129,17 @@ void registerFakes()
 	add("formtest.fixed_only", {{QStringLiteral("track"), prop("string")}}, {QStringLiteral("track")},
 		[](const QJsonObject&) { ++g_fixedRuns; return ControlResult::success(); });
 	add("formtest.list", {}, {}, [](const QJsonObject&) {
-		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1}},
-			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2}}};
+		// gui-1201: beside the plain fields, a measured load as the sweep saw it (a float widened to a double), a
+		// whole percentage, a count and a plain number - the shapes the Track Manager's columns take.
+		const QJsonArray rows{QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}, {QStringLiteral("n"), 1},
+				{QStringLiteral("cpu_percent"), 0.1151963472366333}, {QStringLiteral("ratio"), 0.123456789},
+				{QStringLiteral("devices"), 3}},
+			QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}, {QStringLiteral("n"), 2},
+				{QStringLiteral("cpu_percent"), 1.0}, {QStringLiteral("ratio"), 0.5}, {QStringLiteral("devices"), 0}}};
 		const QJsonArray groups{QJsonObject{{QStringLiteral("id"), QStringLiteral("g")},
 			{QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("k"), 1}}, QJsonObject{{QStringLiteral("k"), 2}}}}}};
-		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2}});
+		return ControlResult::success({{QStringLiteral("rows"), rows}, {QStringLiteral("groups"), groups}, {QStringLiteral("total"), 2},
+			{QStringLiteral("engine_percent"), 0.1151963472366333}});
 	});
 	QJsonObject keys = prop("string");
 	keys.insert(QStringLiteral("format"), QStringLiteral("keys"));
@@ -170,6 +177,12 @@ bool underAdvanced(const QWidget* widget)
 CommandCall echo(QJsonObject fixed = {}, bool ask = true)
 {
 	return CommandCall{QStringLiteral("formtest.echo"), std::move(fixed), {}, QString(), ask};
+}
+
+//! @a percent as the "Label: value" line a reply's reading shows for a percentage field (cluster gui-1201).
+QString percentLine(double percent)
+{
+	return resultSummary({{QStringLiteral("engine_percent"), percent}});
 }
 
 //! The text of the form's about line, and of the id it keeps at the foot (theme 4).
@@ -823,6 +836,53 @@ private slots:
 		QVERIFY(menu.defaultAction() != nullptr && menu.defaultAction()->text() == QStringLiteral("Take"));
 		table->sortRows(-1);
 		QCOMPARE(table->item(0, 0)->text(), QStringLiteral("r1"));
+	}
+
+	//! cluster gui-1201 (UX T16): the Track Manager's CPU (%) column shows each track's load the way a person
+	//! reads a percentage - one decimal - instead of the round-trip digits of a measured float, which the sweep
+	//! saw as "0.1151963472366333". The columns are the product's own (CommandLists::trackManager, the spec the
+	//! Window menu's "Track Manager..." entry opens); the rows are the fake reply above.
+	void theTrackManagersCpuColumnReadsAsAPercentage()
+	{
+		ListSpec spec = CommandLists::trackManager();
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		const int cpu = spec.columns.indexOf(QStringLiteral("cpu_percent"));
+		const int devices = spec.columns.indexOf(QStringLiteral("devices"));
+		QVERIFY(cpu >= 0 && devices >= 0);
+		CommandListDialog dialog(spec);
+		QCOMPARE(dialog.row(0).value(QStringLiteral("cpu_percent")).toDouble(), 0.1151963472366333);
+		QCOMPARE(dialog.table()->item(0, cpu)->text(), QStringLiteral("0.1"));
+		QCOMPARE(dialog.table()->item(1, cpu)->text(), QStringLiteral("1.0"));
+		QCOMPARE(dialog.table()->item(0, devices)->text(), QStringLiteral("3"));  // a count keeps its whole reading
+	}
+
+	//! The reading itself, as every reply's "Label: value" lines show it: one decimal place, a whole percentage
+	//! keeping it, and no "-0" for a load that rounds to nothing.
+	void aPercentageReadsAtOneDecimalPlace()
+	{
+		QCOMPARE(percentLine(0.1151963472366333), QStringLiteral("Engine (%): 0.1 %"));
+		QCOMPARE(percentLine(1.0), QStringLiteral("Engine (%): 1.0 %"));
+		QCOMPARE(percentLine(42.46), QStringLiteral("Engine (%): 42.5 %"));
+		QCOMPARE(percentLine(-0.0), QStringLiteral("Engine (%): 0.0 %"));
+	}
+
+	//! Beside the rows and under them: a reply's percentage field reads the same way in the line above the list
+	//! as in the "Label: value" lines of the Results log, while a column that is not a percentage keeps
+	//! valueText's exact reading (a value typed into a form must not change on its way to the command).
+	void aListSummaryAndAPlainColumnKeepTheirOwnReading()
+	{
+		ListSpec spec;
+		spec.title = QStringLiteral("Tracks");
+		spec.listId = QStringLiteral("formtest.list");
+		spec.arrayKey = QStringLiteral("rows");
+		spec.columns = QStringList{QStringLiteral("id"), QStringLiteral("cpu_percent"), QStringLiteral("ratio")};
+		spec.summaryKeys = QStringList{QStringLiteral("engine_percent")};
+		CommandListDialog dialog(spec);
+		auto* summary = dialog.findChild<QLabel*>(QStringLiteral("commandListSummary"));
+		QVERIFY(summary != nullptr);
+		QVERIFY2(summary->text().endsWith(QStringLiteral("Engine (%): 0.1")), qPrintable(summary->text()));
+		QCOMPARE(dialog.table()->item(0, 2)->text(), QStringLiteral("0.123456789"));
 	}
 
 	//! cluster gui-1129 (UX T04): Edit Scene... opens the shared form with the scene's Follow Action

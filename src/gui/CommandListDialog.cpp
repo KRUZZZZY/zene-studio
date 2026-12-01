@@ -54,11 +54,18 @@ QString clipped(const QString& text)
 	return text.size() > MaxCellChars ? text.left(MaxCellChars - 1) + QStringLiteral("…") : text;
 }
 
-//! A cell as the table shows it: valueText's reading (a whole number in full - a size in bytes, a tick, never
-//! "1.23457e+06"; a list of plain values as "a, b"), cut at MaxCellChars.
-QString cellText(const QJsonValue& value)
+//! @a value as @a column reads it: a percentage in a column whose unit is "%" (the Track Manager's CPU (%)) at
+//! the precision a person reads it - never the round-trip digits of a measured float - and anything else as
+//! valueText reads it (a size in bytes in full, a list as "a, b").
+QString columnReading(const QString& column, const QJsonValue& value)
 {
-	return clipped(valueText(value));
+	return value.isDouble() && fieldUnit(column) == QStringLiteral("%") ? percentText(value.toDouble()) : valueText(value);
+}
+
+//! A cell as the table shows it: columnReading, cut at MaxCellChars.
+QString cellText(const QString& column, const QJsonValue& value)
+{
+	return clipped(columnReading(column, value));
 }
 
 //! What the "are you sure" question calls @a item: its name (or label, or path), else its first column.
@@ -69,7 +76,7 @@ QString rowName(const QJsonObject& item, const QStringList& columns)
 		const QString text = item.value(QLatin1String(field)).toString();
 		if (!text.isEmpty()) { return text; }
 	}
-	return columns.isEmpty() ? QString() : cellText(item.value(columns.first()));
+	return columns.isEmpty() ? QString() : cellText(columns.first(), item.value(columns.first()));
 }
 
 /*! Whether to ask before running @a id: when the list declares it, or (theme 4) when the command cannot be
@@ -200,7 +207,7 @@ void CommandListDialog::showSummary()
 		: tr("%1 of %n item(s) shown", "", static_cast<int>(m_rows.size())).arg(shown)};
 	for (const QString& key : m_spec.summaryKeys)
 	{
-		if (m_listed.contains(key)) { summary.append(QStringLiteral("%1: %2").arg(fieldLabel(key), cellText(m_listed.value(key)))); }
+		if (m_listed.contains(key)) { summary.append(QStringLiteral("%1: %2").arg(fieldLabel(key), cellText(key, m_listed.value(key)))); }
 	}
 	m_summary->setText(summary.join(QStringLiteral("   ")));
 }
@@ -226,7 +233,7 @@ void CommandListDialog::fill(const QJsonValue& kept)
 		ListRow row;
 		for (const QString& column : columns)
 		{
-			const QString text = valueText(item.value(column));
+			const QString text = columnReading(column, item.value(column));
 			row.cells.append(clipped(text));
 			row.tips.append(text.size() > MaxCellChars ? text : QString());  // a cut path or error stays readable
 		}

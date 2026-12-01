@@ -97,6 +97,10 @@ LMMS_EXPORT QString pathRoleText(PathRole role);
 LMMS_EXPORT QString choiceLabel(const QJsonValue& value);
 //! A value as a sentence-reader sees it (a whole number in full, a list as "a, b").
 LMMS_EXPORT QString valueText(const QJsonValue& value);
+//! A percentage as the interface reads one: one decimal place ("0.1", "42.5"), never the round-trip digits
+//! of a measured float ("0.1151963472366333"). The "%" a key's unit names is the caller's to add, so a
+//! column titled "CPU (%)" keeps it in the title.
+LMMS_EXPORT QString percentText(double percent);
 //! A command's result as lines of "Label: value" (at most @a maxLines, then "..."), the form's
 //! and the floating message's reading of it instead of raw JSON.
 LMMS_EXPORT QString resultSummary(const QJsonObject& result, int maxLines = 24);

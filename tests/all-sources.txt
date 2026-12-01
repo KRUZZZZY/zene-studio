@@ -3651,6 +3651,7 @@ tests/src/gui/TrackFolderMenuTest.cpp
 tests/src/gui/TrackGripContrastTest.cpp
 tests/src/gui/TrackHeaderOwnedDialogTest.cpp
 tests/src/gui/TrackIconsLevelBarTest.cpp
+tests/src/gui/TrackManagerCpuColumnCaptureTest.cpp
 tests/src/gui/TrackRenderMenuTest.cpp
 tests/src/gui/TrackRouteDropTest.cpp
 tests/src/gui/TrackViewDeferredLifetimeTest.cpp
