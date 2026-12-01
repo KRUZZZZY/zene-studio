@@ -106,6 +106,8 @@ Test matrix:
 | **4b GREEN** | `cd build/tests && ctest -R '^NoteShapeValidationTest$' --output-on-failure` > `test-6.log` | **0** (100% passed) |
 | family again | same six-test `ctest` > `test-7.log` | 0 (6/6) |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` > `gates-1.log` | 0 (`RESULT: PASS`) |
+| gates, re-run with this report in the tree | same command > `gates-2.log` | 0 (`RESULT: PASS`, 8/8 PASS) |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p19-9` > `submit-2.log` | 0 (`RESULT: PASS - submit`) |
 
 The RED failure, verbatim from `test-1.log` and `test-5.log`:
 
