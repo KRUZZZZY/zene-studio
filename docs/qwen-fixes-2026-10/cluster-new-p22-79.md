@@ -114,6 +114,8 @@ Logs in `/home/kruzzzzy/.config/kads/zene/state/runs/new-p22-79.r1/logs`.
 | ctest family | `cd build/tests && ctest -R 'SessionSubScene' --output-on-failure` | 0 | test-3.log: `100% tests passed out of 2` |
 | wider session regex | `cd build/tests && ctest -R 'SessionCommandArgs\|SessionTransitions\|SessionSubScene\|SessionGrid\|SessionLaunch' --output-on-failure` | 8 | test-4.log: `SessionSubSceneTest` passed; five binaries `Not Run` (not built in this tree); `ControlSessionTransitions` failed its audible-output checks - environmental, see Other findings |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | 0 | gate-feature-check-1.log: the table below |
+| gates (report added) | same command, after the report was written | 0 | gate-feature-check-2.log: identical table, `2 changed files`, `RESULT: PASS` |
+| pre-submit check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> new-p22-79` | 0 | submit-check-1.log: `RESULT: PASS - submit`, five `PASS` rows and five ASK items (answered in Self-check) |
 
 ## Gates
 
