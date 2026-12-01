@@ -34,7 +34,7 @@ All line numbers are at HEAD `e7d694fc07` (base of this branch, `050/m0-train-59
 5. The command's own count is the interval count, reported separately —
    `src/core/ControlCommandsAudioSlice.cpp:224`: `"slices" = frames.size() + 1`, the number of
    intervals between the written boundaries; pinned by
-   `tests/src/core/AudioEditingTest.cpp:341` (3 transients + lead-in ⇒ `slices` 5).
+   `tests/src/core/AudioEditingTest.cpp:341-342` (3 transients + lead-in ⇒ `slices` 5).
 6. Existing tests pin the contract, so the proposed change would turn them red:
    - `tests/src/plugins/SlicerTWaveformTest.cpp:47-51` sets `totalSlices` 3 with `slice_0..slice_2`
      and `:186` asserts `sliceCount() == 2` — three points, two slices. PASS this session.
@@ -77,7 +77,7 @@ not-real; the evidence is the code above plus the existing tests that pin the co
 session with their exit codes: `test-7-slicer-family-green.log` (EXIT 0, 7/7) and
 `test-5-AudioEditingTest-verbose.log` (EXIT 0, 15 passed, 0 skipped). The `AudioEditingTest` cases
 that would fail under the proposed change are `slicingStopsAtTheTrimmedSourceEnd`
-(`tests/src/core/AudioEditingTest.cpp:409-418`) and `slicingTransientsKeepsTheLeadIn` (`:341`).
+(`tests/src/core/AudioEditingTest.cpp:409-418`) and `slicingTransientsKeepsTheLeadIn` (`:342`).
 
 ASK: *The test is deterministic: no wall-clock timing, sleeps or races (name the seam or injected
 values it uses).* No new test. The two tests cited use injected fixtures only:
