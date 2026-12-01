@@ -319,6 +319,72 @@ void sendLocalMtsTuningDumpRequest(MTSClient* client)
 	MTS_ParseMIDIDataU(client, request, static_cast<int>(sizeof(request)));
 }
 
+//! An MTS tuning entry: a 7-bit semitone over a 14-bit fraction, so the packed
+//! value is 21 bits. 7F 7F 7F ("no change") packs to 0x1FFFFF; its neighbour
+//! 7F 7F 7E is the highest pitch the format can name, and must still be applied.
+constexpr int mtsNoChangeEntry = 0x1FFFFF;
+constexpr int mtsHighestEntry = 0x1FFFFE;
+
+//! A format 1 (bulk) tuning dump: 128 entries, every one the 21-bit \a packed
+//! value except the notes \a overrides names.
+std::vector<unsigned char> localMtsBulkTuningDump(int packed,
+	const std::vector<std::pair<int, int>>& overrides = {})
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x01, 0x00};
+	const QByteArray name = QByteArrayLiteral("Cluster 5090");
+	for (int character = 0; character < 16; ++character)
+	{
+		message.push_back(static_cast<unsigned char>(character < name.size()
+			? name.at(character) : 0));
+	}
+	for (int note = 0; note < 128; ++note)
+	{
+		int entry = packed;
+		for (const std::pair<int, int>& override : overrides)
+		{
+			if (override.first == note) { entry = override.second; }
+		}
+		message.push_back(static_cast<unsigned char>((entry >> 14) & 0x7F));
+		message.push_back(static_cast<unsigned char>((entry >> 7) & 0x7F));
+		message.push_back(static_cast<unsigned char>(entry & 0x7F));
+	}
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+//! A format 2 (single-note) tuning dump for \a note carrying the 21-bit \a packed.
+std::vector<unsigned char> localMtsSingleTuningDump(int note, int packed)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x02, 0x00, 0x01};
+	message.push_back(static_cast<unsigned char>(note & 0x7F));
+	message.push_back(static_cast<unsigned char>((packed >> 14) & 0x7F));
+	message.push_back(static_cast<unsigned char>((packed >> 7) & 0x7F));
+	message.push_back(static_cast<unsigned char>(packed & 0x7F));
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+void sendLocalMts(MTSClient* client, const std::vector<unsigned char>& message)
+{
+	MTS_ParseMIDIDataU(client, message.data(), static_cast<int>(message.size()));
+}
+
+//! The frequency of a MIDI note under 12-TET, which is what the client's local
+//! table holds until an MTS message moves it.
+double twelveTetFrequency(int note)
+{
+	return 440.0 * std::pow(2.0, (note - 69.0) / 12.0);
+}
+
+//! Same frequency to within a rounding error: "retained" means the table was
+//! left alone, not recomputed from a neighbouring entry.
+bool sameFrequency(double actual, double expected)
+{
+	return std::fabs(actual - expected) <= expected * 1e-12;
+}
+
 } // namespace
 
 class SessionTuningTest : public QObject
@@ -1452,6 +1518,95 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(MTS_GetMapSize(client.get()), static_cast<signed char>(12));
 		QCOMPARE(MTS_GetMapStartKey(client.get()), static_cast<signed char>(60));
 		QCOMPARE(MTS_NoteToFrequency(client.get(), 0, 0), frequency);
+	}
+
+	//! A bulk entry marked "no change" (7F 7F 7F, packed 0x1FFFFF) retains the
+	//! note's tuning. The parser compared the packed 21-bit value with 16383 (the
+	//! fraction mask), so every no-change entry retuned its note to semitone 127
+	//! plus a full-semitone fraction - MIDI 128's frequency (cluster 5090).
+	void localMtsBulkNoChangeEntryKeepsTheCurrentTuning()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		// Phase 1: note 60 moves to MIDI 69 (440 Hz); every other entry says
+		// "no change", which on a fresh table must leave 12-TET standing.
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsNoChangeEntry, {{60, 69 << 14}}));
+		const double moved = MTS_NoteToFrequency(client.get(), 60, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE bulk note60=%.4f Hz\n", moved);
+		QVERIFY2(sameFrequency(moved, 440.0),
+			qPrintable(QStringLiteral("a bulk entry with a real value did not retune note "
+				"60 to 440 Hz: got %1 Hz").arg(moved)));
+
+		const int untouched[] = {0, 61, 69, 126, 127};
+		for (const int note : untouched)
+		{
+			const double expected = twelveTetFrequency(note);
+			const double seen = MTS_NoteToFrequency(client.get(), static_cast<char>(note), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("a 'no change' bulk entry moved note %1: got "
+					"%2 Hz, the note was tuned to %3 Hz")
+					.arg(note).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)));
+		}
+
+		// Phase 2: "no change" retains the tuning a previous dump installed, so an
+		// all-no-change dump must leave note 60 at 440 Hz instead of resetting it.
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsNoChangeEntry));
+		const double retained = MTS_NoteToFrequency(client.get(), 60, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE bulk retained note60=%.4f Hz\n", retained);
+		QVERIFY2(sameFrequency(retained, 440.0),
+			qPrintable(QStringLiteral("an all-'no change' bulk dump did not retain the "
+				"previous tuning of note 60: got %1 Hz, expected 440 Hz")
+				.arg(retained, 0, 'f', 4)));
+	}
+
+	//! The same sentinel reaches updateTuning() through the single-note dump
+	//! (format 2): 7F 7F 7F in its frequency field must change nothing.
+	void localMtsSingleNoChangeEntryKeepsTheCurrentTuning()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		sendLocalMts(client.get(), localMtsSingleTuningDump(61, mtsNoChangeEntry));
+		const double seen = MTS_NoteToFrequency(client.get(), 61, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE single note61=%.4f Hz\n", seen);
+		QVERIFY2(sameFrequency(seen, twelveTetFrequency(61)),
+			qPrintable(QStringLiteral("a 'no change' single-note entry moved note 61: "
+				"got %1 Hz, expected %2 Hz")
+				.arg(seen, 0, 'f', 4).arg(twelveTetFrequency(61), 0, 'f', 4)));
+
+		// Note 127 is the one entry the old guard tried to exempt; 7F 7F 7F on it is
+		// 127|0x1FFFFF, never 16383, so it was retuned like every other sentinel.
+		sendLocalMts(client.get(), localMtsSingleTuningDump(127, mtsNoChangeEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 127, 0), twelveTetFrequency(127)),
+			qPrintable(QStringLiteral("a 'no change' single-note entry moved note 127")));
+
+		// The other path into updateTuning still applies a real value.
+		sendLocalMts(client.get(), localMtsSingleTuningDump(62, 60 << 14));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 62, 0), twelveTetFrequency(60)),
+			qPrintable(QStringLiteral("a single-note entry with a real value did not retune "
+				"note 62 to MIDI 60's frequency")));
+	}
+
+	//! 7F 7F 7E is the highest frequency the format can name, not the sentinel:
+	//! the fix must not swallow its neighbours.
+	void localMtsHighestTuningEntryIsStillApplied()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+		const double expected = 440.0 * std::pow(2.0, ((127.0 + 16382.0 / 16383.0) - 69.0) / 12.0);
+
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsHighestEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 60, 0), expected),
+			qPrintable(QStringLiteral("the highest bulk entry (7F 7F 7E) was not applied to "
+				"note 60: got %1 Hz, expected %2 Hz")
+				.arg(MTS_NoteToFrequency(client.get(), 60, 0), 0, 'f', 4)
+				.arg(expected, 0, 'f', 4)));
+
+		sendLocalMts(client.get(), localMtsSingleTuningDump(61, mtsHighestEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 61, 0), expected),
+			qPrintable(QStringLiteral("the highest single-note entry (7F 7F 7E) was not "
+				"applied to note 61")));
 	}
 
 	//! This box has no libMTS.so: arming is a typed REFUSAL that writes nothing
