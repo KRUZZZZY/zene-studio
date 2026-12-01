@@ -58,6 +58,7 @@
 #include "SampleTrack.h"
 #include "Song.h"
 #include "TakeLane.h"
+#include "VcaGroup.h"
 
 using namespace lmms;
 
@@ -133,6 +134,11 @@ private slots:
 	void aSlippedTakeKeepsItsSlipAcrossAnEdgeMove();
 
 	void oneCompChoiceOnSeveralTracks();
+
+	//! 'tracks' and 'group' are the two ways to name the set, and they are ALTERNATIVES: a call
+	//! naming both used to comp the UNION, so naming one track also edited every track of the
+	//! group's edit set - an edit wider than either alternative, with nothing in the reply saying so.
+	void aGroupedChoiceNamesOneSource();
 
 	void aLoopedTakeBecomesPasses();
 
