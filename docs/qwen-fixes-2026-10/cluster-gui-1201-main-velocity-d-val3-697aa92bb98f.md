@@ -225,23 +225,40 @@ A second, wider case, to show the same box with the longest note-lane name, driv
 
 ## Self-check
 
-- **The test fails without the fix and passes with it.** 4b above: `TEST_RED_EXIT=1` on the reversed patch
-  (`"Pressure" needs 49 px, the chooser draws 44`, `test-4-red-reverted.log`), `TEST_GREEN_EXIT=0` after re-applying it
-  (`test-5-green-reapplied.log`), each with its own rebuild (`BUILD_RED_EXIT=0`, `BUILD_GREEN_EXIT=0`). `fix.patch` holds
-  only the product file, so the test itself was identical in both runs.
-- **Deterministic.** No sleeps, timers or wall clock: style/metric calls on shown widgets plus one
-  `QCoreApplication::processEvents()` after each index change. No race: one thread (GUI), no timers involved in the
-  assertion.
-- **Cause and completeness.** The hard-coded 84 px is gone from the file (one `kLaneBoxWidth` floor remains, named and
-  commented); all three lane-change paths (`currentIndexChanged`, `setLane`, `setControllerLane` — the last one blocks
-  the box's signals) reach the fit through `stateChanged`; the two existing tests that read the chooser
-  (`NoteEditorTest::anyControllerNumberCanBeChosenFromTheLane`, `ControlNoteEditor`) still pass, as do the toolbar,
-  keyboard and shell-sizing tests.
-- **No collateral damage.** No format, project or saved-state field was touched, so old projects load as before. No
-  limit was added that could reject another caller: the width only ever grows to the name's own need. Undo is untouched
-  (one honest step per edit, no new step). No control command was added or changed.
-- **Registration and gates.** `feature_check.py` RESULT: PASS, exit 0 (table above). The two changed files are
-  registered as described under Registration; both list files still end with a newline.
-- **Realtime.** No process, render or play-handle code is in the diff; nothing on the audio thread allocates, locks,
-  waits or logs as a result.
-- **Not verified** is listed above (session-font numbers, accessible mode, long controller names).
+Answers to `submit_check.py`'s five ASK items for a fix, in its order:
+
+1. **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** 4b above:
+   `TEST_RED_EXIT=1` on the reversed patch (`"Pressure" needs 49 px, the chooser draws 44`,
+   `test-4-red-reverted.log`), `TEST_GREEN_EXIT=0` after re-applying it (`test-5-green-reapplied.log`), each with its
+   own rebuild (`BUILD_RED_EXIT=0`, `BUILD_GREEN_EXIT=0`). `fix.patch` holds only the product file, so the test itself
+   was identical in both runs.
+2. **The test is deterministic: no wall-clock timing, sleeps or races.** No sleeps, timers or wall clock: Qt style and
+   font-metric calls on widgets the fixture has already shown (`qWaitForWindowExposed`), plus one
+   `QCoreApplication::processEvents()` after each index change so the layout has settled (the same idiom the existing
+   test in this file uses at line 987). Nothing is threaded; the seam is the box's own geometry after its own signal
+   path ran, and the values checked are Qt's `SC_ComboBoxEditField` width against `QFontMetrics::horizontalAdvance` of
+   the name on screen.
+3. **The fix is at the cause and complete: every caller and sibling of what you changed was checked and stays
+   consistent.** The hard-coded 84 px is gone from the file (one `kLaneBoxWidth` floor remains, named and commented);
+   all three lane-change paths (`currentIndexChanged`, `setLane`, `setControllerLane` — the last one blocks the box's
+   signals) reach the fit through `stateChanged`; the other `QComboBox` user in this editor (`m_gridBox`, in the toolbar
+   row that sizes itself through `ShellOverflowRow`) is untouched, as is the toolbar's own width behaviour; the two
+   existing tests that read the chooser (`NoteEditorTest::anyControllerNumberCanBeChosenFromTheLane`,
+   `ControlNoteEditor`) still pass, as do the toolbar, keyboard, lane-readout and shell-sizing tests (the 8-test family
+   above).
+4. **No collateral damage: old projects and saved data still load as before, and any limit or check you added does not
+   hit other callers that legitimately exceed it.** No format, project or saved-state field was touched, so old projects
+   load as before; the only limit added is a *floor* (84 px), which cannot reject anything: the width only ever grows to
+   the name's own need. Undo is untouched (one honest step per edit, no new step). No control command was added or
+   changed, so `ControlCommandsSnapshot` is unaffected; the command the harness drives, `window.note_editor_set`, is
+   unchanged.
+5. **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract.** Not
+   applicable: the verdict is FIXED, and the code that shows the defect is quoted above
+   (`src/gui/noteeditor/NoteEditorToolbar.cpp:348` as filed — `m_laneBox->setFixedWidth(84)` — with the 40 px the
+   style's frame, padding and arrow take out of it).
+
+Also checked, from the completion list: **registration and gates** — `feature_check.py` RESULT: PASS, exit 0 (table
+above), and the two changed files are registered as described under Registration, both list files ending with a
+newline; **realtime** — no process, render or play-handle code is in the diff, so nothing on the audio thread
+allocates, locks, waits, logs or emits a signal as a result; **not verified** — the limits listed under "Not verified,
+and limits" above (session-font pixel numbers, accessible mode, the longest controller names).
