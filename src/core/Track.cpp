@@ -97,6 +97,10 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 	{ "visible", "1" },  // absent => visible
 	{ "autolanes", "0" }, // absent => this track's automation lanes are shown
 	{ "mixlink", "-1" }, // absent => no mixer channel was made for this track (Q050-212)
+	// Cluster new-p9-488: the two LOOKS. An empty fallback is a value the field
+	// does not have at all (no colour), never an empty string written to it.
+	{ "trackheight", "-1" }, // absent => never resized: the constructor's own value, which getHeight() reports as DEFAULT_TRACK_HEIGHT
+	{ "color", "" }, // absent => no colour of its own
 };
 
 //! Test seam for FrozenTakeHandoffTest; null in product use.
@@ -874,9 +878,25 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		loadFrozenTake(element);
 	}
 
-	if (element.hasAttribute("color"))
+	// Reset-on-absence for the colour (SPEC-ARCH-4 1.7 R6, the `color` row of
+	// TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track was
+	// coloured carries no attribute, so the restore takes the colour OFF the
+	// object instead of keeping the one it held. Not for a preset - a track
+	// preset writes `color` only when the track it was taken from had one, and
+	// loading a preset has always left the target track's own colour alone when
+	// the preset names none, the same exception the frozen take's reset takes
+	// above for Cluster 5412.
+	const QString storedColor = element.attribute( "color",
+		trackRestoreDefault( "color" ) );
+	if (!storedColor.isEmpty())
 	{
-		setColor(QColor{element.attribute("color")});
+		setColor(QColor{storedColor});
+	}
+	else if (!presetMode && m_color.has_value())
+	{
+		// Only when there is something to take off: setColor() emits
+		// colorChanged(), and a load into a fresh track has no colour to clear.
+		setColor(std::nullopt);
 	}
 
 	if (presetMode)
@@ -1006,11 +1026,17 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		unmuteFrozenClips(parseMutedClipsAttribute(element.attribute(QStringLiteral("frozenMuted"))), m_clips);
 	}
 
-	int storedHeight = element.attribute( "trackheight" ).toInt();
-	if( storedHeight >= MINIMAL_TRACK_HEIGHT )
-	{
-		m_height = storedHeight;
-	}
+	// Reset-on-absence for the height (SPEC-ARCH-4 1.7 R6, the `trackheight`
+	// row of TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track
+	// was resized carries no attribute, so the restore takes the resize back
+	// instead of keeping the height the object held. The default is the value
+	// the constructor installs, which getHeight() reports as
+	// DEFAULT_TRACK_HEIGHT and saveTrack() therefore writes no attribute for -
+	// a re-save of such a track gains no byte. A value below
+	// MINIMAL_TRACK_HEIGHT is one this build never writes; getHeight() reports
+	// it as that same default height.
+	m_height = element.attribute( "trackheight",
+		trackRestoreDefault( "trackheight" ) ).toInt();
 
 	// The folder relation and the visibility flag (docs/TRACK-FOLDER-DESIGN.md
 	// sections 4.3/4.4; owner items 3+20+21): both reset on absence - the rule

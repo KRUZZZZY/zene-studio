@@ -297,6 +297,43 @@ private slots:
 		removeAll(name);
 	}
 
+	//! (d2) RESET ON ABSENCE for the track's own LOOKS (cluster new-p9-488):
+	//! `color` and `trackheight` are attribute-valued rules of the same schema,
+	//! so an element that names neither - the checkpoint of a track saved before
+	//! it was coloured or resized - must take BOTH back off an object that
+	//! carries them. Otherwise one control.undo could never undo the first
+	//! colour or the first resize: the restore would keep the value it found.
+	//! The same element WITH both attributes still applies them, which is what
+	//! separates a reset from an unconditional clear.
+	void colourAndHeightResetOnAbsence()
+	{
+		const QString name = QStringLiteral("d2-looks");
+		Track* track = addTrack(Track::Type::Instrument, name);
+		QVERIFY(track != nullptr);
+		track->setColor(QColor(QStringLiteral("#3366cc")));
+		track->setHeight(96);
+		QCOMPARE(track->getHeight(), 96);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("track"));
+		element.setAttribute(QStringLiteral("type"), static_cast<int>(Track::Type::Instrument));
+		element.setAttribute(QStringLiteral("name"), name);
+		element.appendChild(doc.createElement(QStringLiteral("instrumenttrack")));
+		track->loadSettings(element);
+		QVERIFY2(!track->color().has_value(), "a track element with no color attribute is "
+			"uncoloured, whatever the object held before the call");
+		QCOMPARE(track->getHeight(), DEFAULT_TRACK_HEIGHT);
+
+		// The control: an element that names both still applies both.
+		element.setAttribute(QStringLiteral("color"), QStringLiteral("#cc4477"));
+		element.setAttribute(QStringLiteral("trackheight"), 72);
+		track->loadSettings(element);
+		QVERIFY(track->color().has_value());
+		QCOMPARE(track->color()->name(), QStringLiteral("#cc4477"));
+		QCOMPARE(track->getHeight(), 72);
+		removeAll(name);
+	}
+
 	//! (e) ROUTING MODE REALLY REWIRES THE AUDIO PATH: every child's own mixer
 	//! channel is the folder's, the folder's channel is a REGULAR channel (a bus
 	//! refuses instrument output outright, so a bus could not sum them), and
