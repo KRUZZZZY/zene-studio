@@ -160,6 +160,9 @@ FAIL!  : NoteShapeValidationTest::aNonFiniteFilterBoundIsRefusedNotClamped() 'tr
   exceeds a type's range is newly rejected. Everything outside the non-finite case is unchanged.
 - **Verdict evidence (not ALREADY-FIXED / FALSE-POSITIVE).** The verdict is REAL, shown above by the
   pre-fix code at `src/core/ControlCommandsNoteShape.cpp:278-279` and the failing run in `test-1.log`.
+- **Final confirmation after the last commit at the time of writing:** `feature_check.py` EXIT 0 with
+  8/8 PASS (`gates-3.log`), `submit_check.py` EXIT 0 with `RESULT: PASS - submit` (`submit-3.log`), and
+  `git status --short` empty (`status-3.log`).
 
 ## Other findings
 
