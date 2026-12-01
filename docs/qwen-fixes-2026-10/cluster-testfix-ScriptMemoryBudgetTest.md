@@ -1,0 +1,156 @@
+FIXED
+
+# cluster testfix-ScriptMemoryBudgetTest — the allocator handed `realloc()` a size no allocator may be asked for
+
+Finding (Luna patrol): base-green — `ScriptMemoryBudgetTest` fails on the fix base 050/m0-train-57
+(`aSystemAllocationFailureIsNotReportedAsBudgetExhaustion`: `allocate(impossible size)` does not
+return `nullptr`). Reproduced here before touching anything: `test-1.log`, `ctest -R
+ScriptMemoryBudgetTest` **exit 8**, failing at `tests/src/core/ScriptMemoryBudgetTest.cpp:265`.
+
+## Verdict: REAL — the test is right, the allocator's answer was left to the optimiser
+
+| Evidence | Where |
+|---|---|
+| The failing statement: `QVERIFY(ScriptMemoryState::allocate(&system, nullptr, 0, static_cast<std::size_t>(impossible)) == nullptr)` — `impossible` is `SIZE_MAX`, the budget is 0, so only the system can refuse | `tests/src/core/ScriptMemoryBudgetTest.cpp:265-266` (`:276` in this worktree after the added helper) |
+| The allocator hands any size straight to `realloc()`: `void* block = std::realloc(pointer, nsize);` | `include/ScriptMemoryBudget.h:112` at base `005dcb2171` |
+| The size is above `PTRDIFF_MAX`, where the request is undefined rather than refused — GCC says so itself: `error: argument 1 value '18446744073709551615' exceeds maximum object size 9223372036854775807 [-Werror=alloc-size-larger-than=]`, `note: in a call to built-in allocation function 'void* __builtin_malloc(long unsigned int)'` | `gcc-diag.log`, built against the base header (exit 1); the same error appeared in the real test build when the size was a plain constant (`build-5-revert.log`, first revert attempt, since overwritten by the refit) |
+| **In the failing binary the `realloc()` call is not there at all.** In the emitted assembly of `_ZN22ScriptMemoryBudgetTest55aSystemAllocationFailure...Ev.isra.0` (compiled with the real flags, `-O2 -g -DNDEBUG -Wall -Werror`) the only calls are QTest/QString: GCC loaded `impossible`, skipped the `nsize == 0` branch, took the success path (`live = nsize`) and returned an undefined pointer value, so `failed` was never counted | `scratch/test-O2.s` (`c++ -S` of the test TU with `compile_commands.json`'s flags), searched for `realloc`/`malloc`/`call` — no allocation call in the function |
+| The outcome is decided by the optimiser, not by the allocator: adding one diagnostic call to the test made GCC keep the call, and the same expression then returned `NULL` with `failed=1` (`DIAG nsize=18446744073709551615 direct_realloc=0x0 allocate=0x0 failed=1`) | `test-2-diag.log` |
+| The contract the test checks is the header's own: `failed` counts "allocations the SYSTEM refused … kept apart from `refused` because the two have different causes and a client can only act on one of them" | `include/ScriptMemoryBudget.h:60-66` at base |
+
+A separate standalone program against the same header at `-O2` *does* return `NULL`
+(`scratch/probe-allocate-O2`, `failed=1`), which is why this is not reproducible outside the test
+binary: the answer depends on the code the optimiser emits around the call. That is the defect.
+
+## Fix (product code, 1 file, 26 added / 4 removed lines)
+
+`ScriptMemoryState::allocate()` refuses a request above the largest object C can represent, before
+`realloc()` sees it, and counts it as a system allocation failure:
+
+```cpp
+if (nsize > MaxObjectSize)          // include/ScriptMemoryBudget.h:115
+{
+    ++memory->failed;
+    return nullptr;
+}
+```
+
+with `static constexpr std::size_t MaxObjectSize = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());`
+(`include/ScriptMemoryBudget.h:77`). The check sits after the free branch (a free of any size is
+still a free) and **before** the budget check, deliberately: no budget can make a size above
+`PTRDIFF_MAX` satisfiable, so it must not be reported as budget exhaustion — which is exactly what
+`memoryErrorMessage()` and `ScriptEngine.cpp:152` then say. Placing it first also removes the
+`live + (nsize - held)` wrap-around for such sizes. `refused`/`live`/`peak` are untouched; Lua's own
+requests are far below the limit, so no working caller is affected.
+
+## Regression tests
+
+`tests/src/core/ScriptMemoryBudgetTest.cpp`, run as ctest `ScriptMemoryBudgetTest` (test #434):
+
+- `aSystemAllocationFailureIsNotReportedAsBudgetExhaustion` (pre-existing, `:265`) — the case the
+  patrol reported; fails on the base, passes with the guard.
+- `anImpossibleSizeIsRefusedAsASystemFailure` (new, `:305`) — an impossible size **with a 1 MiB
+  budget in force** is refused, counted as `failed` (1), not as `refused` (0), charges nothing
+  (`live == 0`), and is not reported as budget exhaustion; then the same function's other door (a
+  held block asked to grow to that size) is refused and stays counted (`live == 64`). The size is
+  read through `impossibleSize()` (`:72`, a function-local `volatile`), so the request reaches the
+  allocator instead of being folded at compile time.
+
+  The budget is set on purpose. With the budget disabled, the unfixed code reaches `realloc()`,
+  which happens to return `nullptr` when the optimiser keeps the call — a test that then passes
+  without the fix would prove nothing (an earlier draft did exactly that: it is why the grow door is
+  asserted inside this method and not in a method of its own). With a budget in force the unfixed
+  code returns at the budget branch, so the two implementations differ in a way no optimiser can
+  erase: `budgeted.failed` 0 vs 1, `budgeted.refused` 1 vs 0 (`test-6-revert.log`).
+
+No skip, no weakened assertion, no existing test changed.
+
+## Commands and exit codes (copied from the logs in this run's log folder)
+
+| Command | Exit | Log |
+|---|---:|---|
+| `cmake --build build --target ScriptMemoryBudgetTest -j4` (base header) | 0 | `build-1.log` |
+| `cd build/tests && ctest -R ScriptMemoryBudgetTest --output-on-failure` (base header) | **8** — `FAIL! … 'ScriptMemoryState::allocate(&system, nullptr, 0, static_cast<std::size_t>(impossible)) == nullptr' returned FALSE`, `Loc: tests/src/core/ScriptMemoryBudgetTest.cpp(265)` | `test-1.log` |
+| `c++ -S` of the test TU with `compile_commands.json`'s flags (assembly evidence) | 0 | `scratch/test-O2.s` |
+| `c++ … -Wall -Werror` of a 3-line probe against the **base** header, same impossible size | **1** — `-Werror=alloc-size-larger-than=` for `include/ScriptMemoryBudget.h:112` | `gcc-diag.log` |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (fix applied) | 0 | `build-4-green.log`, `build-6-reapply.log` |
+| `ctest -R ScriptMemoryBudgetTest --output-on-failure` (fix applied) | **0** — 100% passed | `test-4-green.log`, `test-7-reapply.log` |
+| `./ScriptMemoryBudgetTest` (per-slot) | 0 — `Totals: 8 passed, 0 failed` | `test-8-reapply-slots.log` |
+| `git diff -- include/ScriptMemoryBudget.h > logs/fix.patch` | 0 — 57 lines | `fix.patch` |
+| `git apply -R logs/fix.patch` | 0 | |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (fix reverted) | 0 | `build-5-revert.log` |
+| `ctest -R ScriptMemoryBudgetTest --output-on-failure` (fix reverted) | **8** — `Actual (budgeted.failed): 0, Expected (quint64(1)): 1` at `:311` **and** the patrol's `:276` | `test-6-revert.log` |
+| `git apply logs/fix.patch` | 0 | |
+| `cmake --build build --target zene ScriptMemoryBudgetTest -j4` (fix restored) | 0 | `build-6-reapply.log` |
+| `ctest -R ScriptMemoryBudgetTest --output-on-failure` (fix restored) | **0** | `test-7-reapply.log` |
+| `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | **0** — every row PASS | `gates-2.log` |
+| `cmake --build build --target tripleoscillator -j4` (see Self-check: the family test needs it) | 0 | `build-8-plugin.log` |
+| `ctest -R 'ScriptMemoryBudgetTest\|ScriptEngineTest\|ScriptBudgetActionTest'` | **0** — 3/3 passed | `test-11-family-plugin.log` |
+
+## Self-check
+
+- **The regression test FAILS with the product change reverted and PASSES with it (exit codes).**
+  Reverted: `test-6-revert.log`, ctest exit **8** (`aSystemAllocationFailureIsNotReportedAsBudgetExhaustion`
+  `:276` and `anImpossibleSizeIsRefusedAsASystemFailure` `:311`). Restored: `test-7-reapply.log`,
+  ctest exit **0**; per-slot `test-8-reapply-slots.log`, `Totals: 8 passed, 0 failed`. The patch was
+  made and reversed with the commands and exit codes in the table above.
+- **Deterministic, no wall-clock timing, sleeps or races.** The test drives
+  `ScriptMemoryState::allocate()` directly with fixed values: a 1 MiB budget, a 64-byte block, and
+  `SIZE_MAX` read through `impossibleSize()` (a function-local `volatile`, the same device the
+  existing test uses so the request is not folded away). There is no timing, no thread, no sleep and
+  no I/O; the two runs differ only in the product code.
+- **The fix is at the cause and complete: every caller and sibling checked.** The function's four
+  doors are now: free (`nsize == 0`, unchanged), impossible size (new, counted `failed`), budget
+  refusal (unchanged, counted `refused`), `realloc` failure (unchanged, counted `failed`) — every
+  one returns `nullptr` with exactly one counter moved. The `nullptr` userData path
+  (`include/ScriptMemoryBudget.h:99`, plain `realloc` with no accounting) is a different contract
+  and stays as it is. The only caller is `ScriptWorker::run` (`src/core/ScriptEngine.cpp:106`,
+  `lua_newstate`, Lua's own requests are far below `PTRDIFF_MAX`) and it reads the two counters apart
+  through `memoryErrorMessage` (`src/core/ScriptEngine.cpp:152`); `recordRunMemory` reports
+  `refused`, unchanged. `lmmsobjs` (which contains `ScriptEngine.cpp`) and `zene` were rebuilt.
+- **No collateral damage.** No saved data, project format, command, undo record or limit is touched;
+  the only new condition is a size above `PTRDIFF_MAX`, which no working caller passes (Lua's
+  allocator requests are object-sized, and the already-refused 1 MiB + 1 case in the same test file
+  still takes the budget branch: `test-8-reapply-slots.log`). The family run
+  `ctest -R 'ScriptMemoryBudgetTest|ScriptEngineTest|ScriptBudgetActionTest'` is **0**, 3/3
+  (`test-11-family-plugin.log`). `ScriptEngineTest` first failed
+  (`testInstrumentParameterReadWrite`: `displayName()` "dummy" instead of "TripleOscillator");
+  `build/plugins/TripleOscillator/` held only `moc_TripleOscillator.cpp_parameters`, no plugin
+  binary, so the case could not load its instrument. Building `tripleoscillator`
+  (`build-8-plugin.log`, exit 0) made the same test pass with the fix in place — the failure was the
+  build tree, not this change.
+- **ALREADY-FIXED / FALSE-POSITIVE evidence.** Not applicable: the verdict is FIXED, and the
+  evidence that it was REAL is the table above (`include/ScriptMemoryBudget.h:112` at base,
+  `test-1.log`, `scratch/test-O2.s`, `gcc-diag.log`).
+- **Undo / control commands.** None added or changed; no undo step is written by this path (the
+  allocator runs on the script worker thread, `src/core/ScriptEngine.cpp:100-113`), so the
+  ControlCommandsSnapshot canary is unmoved and the complexity/file-length rows report "no new item
+  in your files".
+- **Registration.** No product file was added. The two changed files were already registered:
+  `include/ScriptMemoryBudget.h` at `tests/fork-sources.txt:1429` and
+  `tests/src/core/ScriptMemoryBudgetTest.cpp` at `tests/all-sources.txt:3324`; neither is an
+  inherited file, so `tests/upstream-modifications.txt` is untouched. The `fork-sources`,
+  `all-sources-reproduce` and `no-upstream-regression` gate rows pass (`gates-2.log`).
+- **Platforms.** `<limits>` and `std::numeric_limits<std::ptrdiff_t>::max()` are C++11 and available
+  on MSVC/Clang; no Qt-6-only API, no POSIX header, no `windows.h` name. `std::ptrdiff_t` is
+  `long long` on 64-bit MSVC, so `MaxObjectSize` is the same value there.
+- **Realtime.** Nothing added runs on the audio thread: the change is inside the Lua allocator, which
+  runs on the script worker thread (`ScriptEngineTest::testWorkerThreadNotAudioThread` passes).
+- **What is not verified here.** The assembly claim is one TU at one optimisation level, reproduced
+  with `-S` and the real flags (`scratch/test-O2.s`); a different GCC or `-O` level may choose to keep
+  the call, which is exactly why the fix does not depend on it. TSan does not run on this box, so the
+  thread reasoning is static.
+
+## Other findings
+
+- `ScriptMemoryState::stateRefusedMessage()` (`include/ScriptMemoryBudget.h:186`) still blames
+  the budget when `lua_newstate()` fails because the *system* refused the memory
+  (`src/core/ScriptEngine.cpp:107-113`): the same mistake `memoryErrorMessage()` was fixed for, one
+  door over. Not touched here — it is a different behaviour from the finding.
+- The pre-existing test's comment at `tests/src/core/ScriptMemoryBudgetTest.cpp:266-269` says the
+  size is "diagnosed at compile time rather than handed to realloc"; that is true of the warning but
+  not of the outcome (GCC deleted the call, which is the bug). Left as written because the case it
+  documents is the one the patrol reported.
+- `build/plugins/TripleOscillator` was not built in this worktree, which fails
+  `ScriptEngineTest::testInstrumentParameterReadWrite` for anyone running the `Script*` family
+  before `cmake --build build --target tripleoscillator` (evidence above).

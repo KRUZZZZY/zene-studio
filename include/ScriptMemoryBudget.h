@@ -39,6 +39,7 @@
 
 #include <cstdlib>
 #include <cstddef>
+#include <limits>
 
 namespace lmms
 {
@@ -59,11 +60,22 @@ struct ScriptMemoryState
 	quint64 peak = 0;    //!< high-water mark of live
 	quint64 budget = 0;  //!< the cap, in bytes; 0 disables it (C++ only)
 	quint64 refused = 0; //!< allocations refused because they would cross it
-	//! Allocations the SYSTEM refused (realloc returned null) with the budget
-	//! nowhere near reached. Kept apart from `refused` because the two have
-	//! different causes and a client can only act on one of them: raising the
-	//! budget does nothing for a machine that is out of memory.
+	//! Allocations the SYSTEM refused - realloc returned null, or the request
+	//! was a size no allocator may be asked for at all (above MaxObjectSize) -
+	//! with the budget nowhere near reached. Kept apart from `refused` because
+	//! the two have different causes and a client can only act on one of them:
+	//! raising the budget does nothing for a request the machine cannot
+	//! satisfy.
 	quint64 failed = 0;
+
+	//! The largest block C can represent (PTRDIFF_MAX), and so the largest size
+	//! an allocator may be asked for. A request above it is not merely refused
+	//! by the machine: handing it to realloc() is undefined, and GCC deletes the
+	//! call outright, so the caller would be handed whatever the optimiser left
+	//! behind - a pointer that is neither the block nor NULL - and no failure
+	//! would be counted for it.
+	static constexpr std::size_t MaxObjectSize =
+		static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
 
 	/*! \brief Lua's allocator: counts live bytes and REFUSES what would cross
 	 *  the budget.
@@ -97,6 +109,16 @@ struct ScriptMemoryState
 				memory->live = memory->live > held ? memory->live - held : 0;
 				std::free(pointer);
 			}
+			return nullptr;
+		}
+
+		if (nsize > MaxObjectSize)
+		{
+			// No budget can make this satisfiable and no allocator can be asked
+			// for it, so it is a system allocation failure rather than a
+			// refusal: counted as one, and refused here, before realloc() is
+			// handed a size it is not defined to receive.
+			++memory->failed;
 			return nullptr;
 		}
 

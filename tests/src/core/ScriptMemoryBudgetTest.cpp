@@ -64,6 +64,17 @@ const char* const MemoryHogSource =
 
 constexpr quint64 OneMiB = 1024ull * 1024ull;
 
+//! A size no allocator may be asked for, read through a volatile so the request
+//! reaches the allocator instead of being folded by the optimiser (a constant
+//! that size is diagnosed by -Walloc-size-larger-than, which is the refusal
+//! under test - and GCC deletes the realloc() call it cannot warn about, which
+//! is the undefined behaviour the allocator has to answer for itself).
+std::size_t impossibleSize()
+{
+	static volatile std::size_t impossible = std::numeric_limits<std::size_t>::max();
+	return impossible;
+}
+
 } // namespace
 
 class ScriptMemoryBudgetTest : public QObject
@@ -282,6 +293,41 @@ private slots:
 		QCOMPARE(budgeted.refused, quint64(1));
 		QVERIFY(budgeted.memoryErrorMessage(QStringLiteral("not enough memory"))
 			.contains(QStringLiteral("memory budget exceeded")));
+	}
+
+	//! A size no allocator may be asked for is refused by the allocator itself,
+	//! deterministically: above PTRDIFF_MAX, realloc()'s answer is undefined -
+	//! GCC deletes the call and hands back whatever the optimiser left behind -
+	//! so the accounting above it has to state this outcome instead of
+	//! inheriting it from the optimiser. It is a system allocation failure and
+	//! not a budget refusal even with a budget in force: no budget can make four
+	//! exabytes fit, so a client is not told to raise a budget it never reached.
+	void anImpossibleSizeIsRefusedAsASystemFailure()
+	{
+		ScriptMemoryState budgeted;
+		budgeted.budget = OneMiB;
+		QVERIFY2(ScriptMemoryState::allocate(&budgeted, nullptr, 0, impossibleSize()) == nullptr,
+			"a size above PTRDIFF_MAX was not refused");
+		QCOMPARE(budgeted.failed, quint64(1));
+		QCOMPARE(budgeted.refused, quint64(0));
+		QCOMPARE(budgeted.live, quint64(0));
+		QVERIFY2(!budgeted.memoryErrorMessage(QStringLiteral("not enough memory"))
+				.contains(QStringLiteral("memory budget exceeded")),
+			"an impossible size was reported as budget exhaustion");
+
+		// The same function's other door: a block the state already holds, asked
+		// to grow to an impossible size. A refusal is not a free - the block
+		// stays counted. Asserted here rather than in a method of its own: with
+		// no budget in force the refusal is what realloc() does anyway when the
+		// optimiser keeps the call, so on its own it does not tell the two
+		// implementations apart.
+		ScriptMemoryState held;
+		char* const block = static_cast<char*>(ScriptMemoryState::allocate(&held, nullptr, 0, 64));
+		QVERIFY2(block != nullptr, "a 64-byte block was refused");
+		QVERIFY2(ScriptMemoryState::allocate(&held, block, 64, impossibleSize()) == nullptr,
+			"growing a held block to an impossible size was not refused");
+		QCOMPARE(held.live, quint64(64));
+		ScriptMemoryState::allocate(&held, block, 64, 0);
 	}
 };
 
