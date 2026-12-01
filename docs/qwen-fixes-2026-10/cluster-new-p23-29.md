@@ -47,8 +47,8 @@ restored every captured flag and the previous active name.
 
 Because the behaviour is already correct, the test passes on the unmodified product tree - that is the point of
 the verdict. To show it can catch the defect the finding describes, the callee's emit was removed for one run
-(the patch is saved at
-`logs/sensitivity-emit-removed.patch`), and the test then failed on exactly the redo count.
+(the patch is saved at `logs/sensitivity-emit-removed.patch`, `git apply --check` against the committed tip
+exits 0), and the test then failed on exactly the redo count.
 
 ## Commands and exit codes (logs in /home/kruzzzzy/.config/kads/zene/state/runs/new-p23-29.r1/logs)
 
@@ -66,27 +66,41 @@ the verdict. To show it can catch the defect the finding describes, the callee's
 | 10 | `git apply -R logs/sensitivity-emit-removed.patch` (restores line 236) | - | 0 |
 | 11 | `cmake --build build --target TrackFolderTest -j4` | `build-5-emit-restored.log` | 0 |
 | 12 | `cd build/tests && ctest -R '^TrackFolderTest$' --output-on-failure` | `test-5-sensitivity-green.log` | 0 |
-| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-1.log` | 0 |
+| 13 | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` | `gate-2.log` | 0 |
+| 14 | `cmake --build build --target TrackFolderTest -j4` (strengthened variant) | `build-6-three-transitions.log` | 0 |
+| 15 | `cd build/tests && ctest -R '^TrackFolderTest$' --output-on-failure` (strengthened variant) | `test-6-three-transitions.log` | 0 |
+| 16 | `git apply logs/sensitivity-emit-removed.patch` + build + test (strengthened variant) | `build-7-red.log`, `test-7-red.log` | 0, **8** |
+| 17 | revert the strengthened variant, `git apply -R` the emit, build + test | `build-9-final.log`, `test-9-final.log` | 0, 0 |
+| 18 | `git apply logs/sensitivity-emit-removed.patch` + build + test (final tree) | `build-10-red-final.log`, `test-10-red-final.log` | 0, **8** |
+| 19 | `git apply -R logs/sensitivity-emit-removed.patch` (restore, `RESTORE_EXIT=0`) + build + test | `build-11-green-final.log`, `test-11-green-final.log` | 0, 0 |
 
 Run 2 failed on my own first draft: I asserted `song->activeVisibilitySet().isEmpty()` after the undo, but an
 earlier test in the class leaves `active="Shown"` behind, so the undo correctly restored that name instead. The
 test now captures `priorActive` and compares against it; no assertion was loosened beyond dropping that wrong
 assumption. The failure line was `tests/src/core/TrackFolderTest.cpp(1541)`.
 
-Run 9, the sensitivity run, fails as:
+The strengthened variant (rows 14-16) added counts for the apply and the undo as well. Its red run failed on the
+**apply** count first, because the removed emit is shared by every caller of `applyVisibilitySet`, so it could not
+show that the redo assertion is the one that catches this finding. It was reverted, the registration line was
+corrected to claim only the redo, and the final tree is the redo-only version proven in rows 17-19.
+
+Row 18, the sensitivity run against the final test, fails as:
 
 ```
 FAIL!  : TrackFolderTest::applyRedoEmitsVisibilityChanged() Compared values are not the same
    Actual   (visibilitySpy.count()): 0
    Expected (1)                    : 1
+   Loc: [../../tests/src/core/TrackFolderTest.cpp(1549)]
 ```
 
-and ctest's summary for that run is `0% tests passed, 1 tests failed out of 1` / `EXIT=8`. Run 12 is
-`100% tests passed out of 1` / `EXIT=0`, and `git status --short` shows only
-`tests/src/core/TrackFolderTest.cpp` and `tests/upstream-modifications.txt` modified after the restore - the
-product tree is byte-identical to the branch tip for `src/core/TrackContainerFolders.cpp`.
+`tests/src/core/TrackFolderTest.cpp:1549` is the redo's `QCOMPARE(visibilitySpy.count(), 1)`, and the file has no
+other `QCOMPARE`, so the failure is the redo assertion. ctest's summary for that run is
+`0% tests passed, 1 tests failed out of 1` / `EXIT=8`. Row 19 is `100% tests passed out of 1` / `EXIT=0`, and
+`git status --short` then shows only `tests/src/core/TrackFolderTest.cpp` and
+`tests/upstream-modifications.txt` modified - `src/core/TrackContainerFolders.cpp` is byte-identical to the
+branch tip.
 
-`gate-1.log` (saved unpiped with `echo EXIT=$?`):
+`gate-2.log` (saved unpiped with `echo EXIT=$?`):
 
 ```
   PASS  fork-sources            exit 0
@@ -104,7 +118,7 @@ EXIT=0
 ## Test matrix
 
 - **Normal path** - save a set, apply it, undo, redo: the test asserts the redo emits exactly one
-  `visibilityChanged` and that the applied flags and active name are in force (runs 6 and 12, EXIT 0).
+  `visibilityChanged` and that the applied flags and active name are in force (rows 4, 6, 17 and 19, EXIT 0).
 - **Failure path** - a redo whose set no longer exists: `applyVisibilitySet` returns false before touching any
   flag (`src/core/TrackContainerFolders.cpp:219-220`), so nothing changes and no notification is owed; the test
   does not exercise it because no state can go stale. Removing a set (`removeVisibilitySet`) does not touch the
@@ -124,9 +138,9 @@ EXIT=0
 
 - **The regression test FAILS with your product change reverted and PASSES with it (exit codes).** There is no
   product change to revert: the verdict is FALSE-POSITIVE. The equivalent experiment was run against the defect
-  the finding describes - the callee's emit removed - and the test failed (`test-4-sensitivity-red.log`,
-  `visibilitySpy.count()` 0 vs 1, EXIT=8); with line 236 restored it passes (`test-5-sensitivity-green.log`,
-  EXIT=0). See the table rows 7-12.
+  the finding describes - the callee's emit removed for one run - and the test failed on its redo assertion
+  (`test-10-red-final.log`, `visibilitySpy.count()` 0 vs 1, `TrackFolderTest.cpp(1549)`, EXIT=8); with line 236
+  restored it passes (`test-11-green-final.log`, EXIT=0). See the table rows 17-19.
 - **The test is deterministic: no wall-clock timing, sleeps or races.** `control.undo` and `control.redo` are
   invoked synchronously from the test thread, and `visibilityChanged` is connected with the default
   `Qt::AutoConnection`, which is a direct call in-thread, so the `QSignalSpy` sees every emission before the

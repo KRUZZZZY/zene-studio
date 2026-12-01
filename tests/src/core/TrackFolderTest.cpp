@@ -1544,7 +1544,8 @@ private slots:
 		visibilitySpy.clear();
 		QVERIFY2(invokeCommand(QStringLiteral("control.redo")),
 			qPrintable(QStringLiteral("redo failed")));
-		// exactly one signal: the view re-lays out once, not twice and not never
+		// exactly one signal on the redo: the view re-lays out once, not twice and
+		// not never - this is the assertion the reported missing emit would trip
 		QCOMPARE(visibilitySpy.count(), 1);
 		QVERIFY2(member->isVisible() && !other->isVisible()
 			&& song->activeVisibilitySet() == setName,
