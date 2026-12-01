@@ -151,6 +151,31 @@ private slots:
 		QVERIFY(subScenes().isEmpty());
 	}
 
+	//! A column is a whole number inside the grid, and a create that names anything else writes nothing.
+	//! QJsonValue::toInt() answers its DEFAULT for a non-whole number (Qt's documented contract), so
+	//! `tracks: [1.5]` is refused instead of being read as column 1 - and `1.0`, JSON's only spelling of
+	//! the whole number 1, is still column 1.
+	void aFractionalColumnIsRefusedNotTruncated()
+	{
+		const int before = subScenes().size();
+		const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+		const auto refused = [](const QJsonValue& column) {
+			return run(QStringLiteral("session.subscene_create"),
+				{{QStringLiteral("scene"), 0}, {QStringLiteral("tracks"), QJsonArray{column}}}).errorKind;
+		};
+		for (const double column : {1.5, -0.5, 1e30}) { QCOMPARE(refused(column), ControlErrorKind::InvalidArgs); }
+		QCOMPARE(refused(QStringLiteral("1")), ControlErrorKind::InvalidArgs);
+		QCOMPARE(subScenes().size(), before);  // no half-column became a real one
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+
+		const ControlResult whole = run(QStringLiteral("session.subscene_create"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("tracks"), QJsonArray{1.0}}});
+		QVERIFY2(whole.ok, qPrintable(whole.errorMessage));
+		QCOMPARE(whole.result.value(QStringLiteral("tracks")).toArray(), (QJsonArray{1}));
+		QVERIFY(run(QStringLiteral("session.subscene_delete"), {{QStringLiteral("subscene"), before}}).ok);
+		QCOMPARE(subScenes().size(), before);
+	}
+
 	//! A launch starts its columns only, each with the quantisation the scene launch gives it, and records nothing.
 	void aLaunchStartsOnlyItsColumnsWithTheScenesQuantisation()
 	{
