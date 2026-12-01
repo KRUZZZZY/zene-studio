@@ -84,6 +84,7 @@ LOG=/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-mixer-fader-d-v
 | 4b GREEN build | `cmake --build build --target zene MixerStripFeaturesTest -j4 > $LOG/build-8-green-restored.log 2>&1` | 0 |
 | 4b GREEN run | same two cases `> $LOG/test-9-green-restored.log 2>&1` | 0 (4 passed) |
 | gates | `FEATURE_CHECK_LOG_DIR=$LOG/feature-check-dry python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOG/gates-1-dry.log 2>&1` | 0 (`RESULT: PASS`, all eight rows PASS) |
+| gates, final tree | `python3 ~/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree> > $LOG/gates-3-final-headed.log 2>&1` | 0 (`RESULT: PASS`, seven changed files) |
 | GUI, the fader's own menu rendered | `cd build/tests && MIXER_MENU_PROOF_PNG=$LOG/gui/master-fader-menu.png ./MixerStripFeaturesTest theMasterFadersMenuWritesTheGainInTheUnitItsTooltipUses > $LOG/test-10-menu-proof.log 2>&1` | 0 |
 | GUI harness, real binary over the control socket | `cd tests && QT_QPA_PLATFORM=offscreen python3 $LOG/gui-drive.py ../build/zene $LOG/gui > $LOG/gui-drive-5.log 2>&1` | 0 |
 | family, final | same `ctest -R` family `> $LOG/test-13-family-final-2.log 2>&1` | 0 (8/8) |
