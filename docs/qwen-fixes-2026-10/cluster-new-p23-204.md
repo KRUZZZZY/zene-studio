@@ -110,6 +110,8 @@ run with its output redirected and `EXIT=$?` appended, never piped.
 | the introducing commit, both files | `git show 970085b6f3 -- plugins/GigPlayer/PatchesDialog.h plugins/GigPlayer/PatchesDialog.cpp` | `evidence-2.log` | 0 |
 | compile check of the two files named by the finding | `cmake --build /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-204/build --target gigplayer -j4` | `build-1.log` | 0 |
 | gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-204` | `gate-feature-1.log` | 0 |
+| commit of this report | `git add docs/qwen-fixes-2026-10/cluster-new-p23-204.md && git commit -m "docs(new-p23-204): FALSE-POSITIVE verdict ..."` | `commit-1.log` | 0 |
+| completion check | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py /home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/kads-new-p23-204 new-p23-204` | `submit-1.log` | 0 |
 
 `gate-feature-1.log` (base `005dcb217`, 0 changed files at the time):
 
@@ -128,6 +130,19 @@ EXIT=0
 
 `build-1.log` ends with `[100%] Built target gigplayer` / `EXIT=0`, so the file that holds the
 initialization compiles at HEAD.
+
+`submit-1.log`, the completion check on commit `f0fa67ca0e`, has no FAIL row:
+
+```
+PRE-SUBMIT CHECK for new-p23-204
+  PASS  commits on the branch
+  PASS  working tree clean
+  PASS  report docs/qwen-fixes-2026-10/cluster-new-p23-204.md
+  PASS  tests added or changed - claim-only closure: independent QA must verify its cited code/contract
+  PASS  gates (feature_check.py)
+RESULT: PASS - submit
+EXIT=0
+```
 
 ## Why there is no red/green pair
 
