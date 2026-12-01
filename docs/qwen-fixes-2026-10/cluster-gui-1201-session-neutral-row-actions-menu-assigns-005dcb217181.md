@@ -122,6 +122,10 @@ failed with `"QA Row"` vs `"TripleOscillator"`, the command case with `"Idea"` v
 5. **Realtime, undo and commands.** No audio-path code is touched (this is the UI/control-thread role switch), no
    command was added, and the undo step count stays one per switch (asserted by
    `HybridTrackInstrumentRoleTest::aSwitchIsOneUndoStepThatKeepsTheRow` and the new GUI case's undo walk).
+6. **If your verdict is ALREADY-FIXED or FALSE-POSITIVE: the code (file:line) or the intended contract that shows
+   it.** Not applicable this round - the verdict is FIXED. The shipped behaviour is
+   `src/core/ControlCommandsTrackRole.cpp:341` (`loadInstrument` runs, no rename after it) with the kept-role branch
+   at `:337`; round 1's contract evidence stays in its superseded commit for the record.
 
 ## Other findings
 
