@@ -254,6 +254,12 @@ public:
 
 	// ---- testmpe::ConsumerProbe ----
 	void setLogSeam( LogSeam seam ) override { m_logSeam.store( seam, std::memory_order_release ); }
+	QString logEvents() const override { return eventsText(); }
+	void clearLog() override
+	{
+		m_loggedEvents.store( 0, std::memory_order_release );
+		m_held.store( 0, std::memory_order_release );
+	}
 
 	int value( testmpe::Axis axis, int channel ) const override
 	{
@@ -290,17 +296,9 @@ public:
 	//! test thread after the blocks are rendered; loadSettings() of an element with a 'clearlog' attribute starts a new log.
 	void saveSettings( QDomDocument&, QDomElement& element ) override
 	{
-		QStringList events;
-		const int logged = std::min( m_loggedEvents.load( std::memory_order_acquire ), kLogCapacity );
-		for( int i = 0; i < logged; ++i )
-		{
-			const LoggedEvent& e = m_log[i];
-			events << ( e.type == MidiControlChange ? QStringLiteral( "c%1=%2" ).arg( e.first ).arg( e.second )
-				: e.type == MidiProgramChange ? QStringLiteral( "p%1" ).arg( e.first )
-				: QStringLiteral( "k%1" ).arg( e.first ) );
-		}
-		element.setAttribute( QStringLiteral( "events" ), events.join( QLatin1Char( ' ' ) ) );
+		element.setAttribute( QStringLiteral( "events" ), eventsText() );
 		// The frame offset in the period each logged event was handed in, and how many keys are down now.
+		const int logged = recordedEvents();
 		QStringList offsets;
 		for( int i = 0; i < logged; ++i ) { offsets << QString::number( m_log[i].offset ); }
 		element.setAttribute( QStringLiteral( "offsets" ), offsets.join( QLatin1Char( ' ' ) ) );
@@ -369,6 +367,28 @@ private:
 		if( slot < kLogCapacity ) { m_log[slot] = logged; }
 	}
 
+	//! How many events the log holds: the reserved count, cut at the end of the fixed array (two
+	//! deliveries that overlap can reserve past it, the array cannot grow).
+	int recordedEvents() const
+	{
+		return std::min( m_loggedEvents.load( std::memory_order_acquire ), kLogCapacity );
+	}
+
+	//! The log as the 'events' attribute reads it: "k60 p3 c32=127" - a key, a program, a controller=value.
+	QString eventsText() const
+	{
+		QStringList events;
+		const int logged = recordedEvents();
+		for( int i = 0; i < logged; ++i )
+		{
+			const LoggedEvent& e = m_log[i];
+			events << ( e.type == MidiControlChange ? QStringLiteral( "c%1=%2" ).arg( e.first ).arg( e.second )
+				: e.type == MidiProgramChange ? QStringLiteral( "p%1" ).arg( e.first )
+				: QStringLiteral( "k%1" ).arg( e.first ) );
+		}
+		return events.join( QLatin1Char( ' ' ) );
+	}
+
 	//! Note-ons minus note-offs: what the readback reports as 'held'.
 	void countHeld( const MidiEvent& event )
 	{
@@ -383,7 +403,7 @@ private:
 	int takeLogSlot()
 	{
 		const int slot = m_loggedEvents.fetch_add( 1, std::memory_order_relaxed );
-		if( const LogSeam seam = m_logSeam.load( std::memory_order_acquire ) ) { seam(); }
+		if( const LogSeam seam = m_logSeam.exchange( nullptr, std::memory_order_acq_rel ) ) { seam( *this ); }
 		return slot;
 	}
 
