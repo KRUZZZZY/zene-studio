@@ -3661,6 +3661,7 @@ tests/src/gui/VideoClipsGuiTest.cpp
 tests/src/gui/VisibilitySetMenuTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTest.cpp
 tests/src/gui/Warp/SampleClipWarpEditTestSupport.h
+tests/src/gui/Warp/SampleClipWarpRefusalTest.cpp
 tests/src/gui/WcagContrastTest.cpp
 tests/src/gui/WidePinRoutingGuiTest.cpp
 tests/src/gui/WindowSelectStartupTest.cpp
