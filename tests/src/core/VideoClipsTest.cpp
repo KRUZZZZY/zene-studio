@@ -29,7 +29,10 @@
  *    never shows another clip's picture: not when the play position jumps from one clip straight into the other,
  *    and not when a frame asked for one clip arrives after the play position moved to the other;
  *  - video.render_frames renders a range spanning both clips at the project's tempo: each image is the right
- *    clip's right second, and before, after and between the clips it is black.
+ *    clip's right second, and before, after and between the clips it is black;
+ *  - the video window asks a frame whose answer had no picture again at the same play position and window size
+ *    (after RetryMs, never at the follow timer's rate), so a file that becomes readable while the transport stands
+ *    still gets its picture without a seek or a resize.
  *  The two clips are told apart by colour: the first is red then blue, the second green then yellow (VideoTestClip.h).
  *  The lane's own add / move / seek paths are VideoClipsGuiTest. */
 
@@ -51,6 +54,7 @@
 #include "Engine.h"
 #include "Song.h"
 #include "VideoDecoder.h"
+#include "VideoReference.h"
 #include "VideoTestClip.h"
 #include "VideoWindow.h"
 
@@ -518,6 +522,56 @@ private slots:
 		QVERIFY(checked > 200);
 		QVERIFY(!run(QStringLiteral("video.render_frames"), {{QStringLiteral("from"), 10}, {QStringLiteral("to"), 10},
 			{QStringLiteral("out"), out}}).ok);  // an empty range is refused
+	}
+
+	//! Bug new-p17-196: an answer with no picture is no frame, so its position stays stale and the window asks for it
+	//! again while the play position and the window size stand still - a file that becomes readable again is picked
+	//! up without a seek or a resize - and it asks again only after RetryMs, so a file that stays unreadable is not
+	//! decoded at the follow timer's rate. No FFmpeg needed: a file that does not open answers with no picture, which
+	//! is exactly what the window has to retry; the clock is injected, so nothing here waits or races.
+	void aFailedFrameIsAskedForAgainAtTheSamePosition()
+	{
+		constexpr tick_t At = 29;  // 0.3 s in at 120 bpm, inside the clip, and it does not move until the seek below
+		VideoAttachment clip;
+		clip.path = m_dir.filePath(QStringLiteral("unreadable-then-readable.mkv"));  // never written: no open succeeds
+		clip.offset = 0;
+		clip.fps = videotest::Fps;
+		clip.duration = 60.0;
+		clip.width = videotest::Width;
+		clip.height = videotest::Height;
+		VideoReference::instance().setClips({clip});
+		QCOMPARE(VideoReference::instance().clips().size(), 1);
+
+		gui::VideoWindow window(nullptr);
+		window.resize(320, 202);
+		Song* song = Engine::getSong();
+		song->setPlayPos(At, Song::PlayMode::Song);
+		window.setClockForTest(1000);
+		window.follow();
+		QVERIFY2(window.awaitingFrame(), "the window did not ask for the frame of a new position");
+		// The answer has no picture (the file does not open): that position is not a frame the window has shown.
+		QTRY_VERIFY_WITH_TIMEOUT(!window.awaitingFrame(), 30000);
+		QVERIFY(!window.hasFrame());
+
+		// Exhaustion: the same position is asked again RetryMs later, not at the follow timer's rate.
+		window.setClockForTest(1000 + gui::VideoWindow::RetryMs - 1);
+		window.follow();
+		QVERIFY2(!window.awaitingFrame(), "the window asked again before the retry interval had passed");
+		window.setClockForTest(1000 + gui::VideoWindow::RetryMs);
+		window.follow();
+		QVERIFY2(window.awaitingFrame(), "the failed position was not asked for again at the same position and size");
+		QTRY_VERIFY_WITH_TIMEOUT(!window.awaitingFrame(), 30000);
+
+		// A new play position, then a new window size: each is asked for at once, never held back by the retry.
+		song->setPlayPos(At + 48, Song::PlayMode::Song);
+		window.follow();
+		QVERIFY2(window.awaitingFrame(), "a new play position waited for the retry interval");
+		QTRY_VERIFY_WITH_TIMEOUT(!window.awaitingFrame(), 30000);
+		window.resize(360, 222);
+		window.follow();
+		QVERIFY2(window.awaitingFrame(), "a new window size waited for the retry interval");
+		QTRY_VERIFY_WITH_TIMEOUT(!window.awaitingFrame(), 30000);
+		VideoReference::instance().setClips({});
 	}
 
 private:

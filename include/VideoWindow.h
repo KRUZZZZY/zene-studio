@@ -25,6 +25,7 @@
 #ifndef LMMS_GUI_VIDEO_WINDOW_H
 #define LMMS_GUI_VIDEO_WINDOW_H
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QString>
 #include <QWidget>
@@ -50,8 +51,10 @@ namespace gui
  *  behind, frames are dropped and the picture never lags the music. Outside the video's span it says so. With
  *  several clips (Q050-139/Q050-180.1) it follows the clip active at the play position; a frame of another clip is
  *  taken down the moment the play position leaves it, and an answer that arrives for a clip no longer active is
- *  dropped, so no stale picture shows before, after or between clips. The timer runs only while the window is
- *  shown. */
+ *  dropped, so no stale picture shows before, after or between clips. An answer that has no picture (the file did
+ *  not open, or nothing decoded) is no frame: that position stays stale, so the window asks for it again after
+ *  RetryMs - a file that becomes readable again is picked up without a seek or a resize, and one that stays
+ *  unreadable is not decoded at the timer's rate. The timer runs only while the window is shown. */
 class LMMS_EXPORT VideoWindow : public QWidget
 {
 	Q_OBJECT
@@ -69,6 +72,14 @@ public:
 	bool hasFrame() const { return !m_frame.isNull() && m_status.isEmpty(); }
 	//! One step of the timer (a test's way to drive it).
 	void follow();
+	//! How long after an answer that had no picture the window asks for that same position again, in milliseconds.
+	static constexpr int RetryMs = 500;
+	//! Whether a frame has been asked for and has not arrived yet (a test's way to see that follow() asked: the
+	//! answer comes from the pump's thread, so m_waiting is the only synchronous record of it).
+	bool awaitingFrame() const { return m_waiting; }
+	//! A test's way to time a retry without waiting: the window's clock reads @a ms from here on (its own monotonic
+	//! clock while this is never called).
+	void setClockForTest(qint64 ms) { m_clockForTest = ms; }
 
 protected:
 	void paintEvent(QPaintEvent* event) override;
@@ -86,11 +97,15 @@ private:
 	//! Whether the frame shown no longer fits @a seconds of @a video in this window's size.
 	bool stale(double seconds, const VideoAttachment& video) const;
 	void take(const QImage& image, double seconds);
+	//! The window's clock, in milliseconds (setClockForTest puts it at a fixed value).
+	qint64 nowMs() const { return m_clockForTest >= 0 ? m_clockForTest : m_clock.elapsed(); }
 
 	VideoFramePump* m_pump;
 	QTimer* m_timer;
 	QImage m_frame;
 	double m_frameAt = -1.0;
+	double m_failedAt = -1.0;  //!< the time of the last frame asked for whose answer had no picture
+	qint64 m_failedMs = 0;     //!< nowMs() when that answer came: the position is asked again RetryMs later
 	QString m_framePath;   //!< the file the frame shown (or asked for) came from
 	QString m_requestSource;  //!< the source (clip id and file) the last frame was asked for
 	QString m_frameSource;    //!< the source the frame shown came from
@@ -99,6 +114,8 @@ private:
 	QString m_timecode;
 	QString m_status;
 	bool m_waiting = false;  //!< a frame asked for and not yet arrived
+	QElapsedTimer m_clock;   //!< monotonic, for the retry of a failed frame
+	qint64 m_clockForTest = -1;
 };
 
 } // namespace gui
