@@ -724,6 +724,40 @@ private slots:
 		delete track;
 	}
 
+	//! Cluster new-p10-181: the composite switching A -> B -> A must put A's held value back on the
+	//! instrument: A's own "already sent" cache must not hide it after B moved the controller.
+	void controllerValueIsRestoredWhenTheCompReturnsToALane()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		auto* clipA = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		auto* clipB = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clipA != nullptr && clipB != nullptr);
+		for (MidiClip* clip : {clipA, clipB}) { clip->setAutoResize(false); clip->changeLength(TimePos(384)); }
+		clipA->setLaneIndex(0);
+		clipB->setLaneIndex(1);
+		clipA->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 64}});
+		clipB->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 100}});
+		TakeLaneModel& comp = track->takeLanes();
+		comp.addLane(); comp.addLane();
+		QVERIFY(comp.selectSegment(0, 96, 0));
+		QVERIFY(comp.selectSegment(96, 192, 1));
+		QVERIFY(comp.selectSegment(192, 384, 0));
+		MidiPort* port = track->midiPort();
+		port->setOutputChannel(6);
+		port->setMode(MidiPort::Mode::Output);
+		const quint64 written = port->outputEventsWritten();
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		track->play(TimePos(0), frames, 0, -1);    // A selected: A's 64 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 1);
+		track->play(TimePos(96), frames, 0, -1);   // B selected: B's 100 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 2);
+		track->play(TimePos(192), frames, 0, -1);  // A selected again: 64 must go out again
+		QCOMPARE(port->outputEventsWritten(), written + 3);
+		delete track;
+	}
+
 	//! Cluster 5080: the comp lookup follows the loop pass playing, not the note's first-pass position.
 	void loopedClipCompReadsThePassPlaying()
 	{
