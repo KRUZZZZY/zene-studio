@@ -11,8 +11,9 @@ row, proved by a test that fails without the product change and by the running b
 
 ## The defect, in the code and in the running app
 
-- `src/gui/ShortcutsPage.cpp:86-142` built the page: a filter line, a Presets button, the table, the
-  connections. Nothing in that constructor (and nothing anywhere else in the file) closes the window.
+- `src/gui/ShortcutsPage.cpp:87-155` builds the page: a filter line, a Presets button, the table, the
+  connections. Before this change (the same constructor at `:86-142`) nothing in it, and nothing
+  anywhere else in the file, closed the window.
 - `include/ShortcutsPage.h:55` shows the class is a plain `QDialog`, and neither the header
   (`:58-79`) nor the `.cpp` reimplements `keyPressEvent`, `reject`, `done` or `closeEvent`, so Escape
   is `QDialog`'s own - and Qt's Escape only fires in the dialog that owns the keyboard:
@@ -33,7 +34,7 @@ row, proved by a test that fails without the product change and by the running b
 
 ## The fix
 
-`src/gui/ShortcutsPage.cpp:118-132`: the Presets row becomes a controls row - Presets on the left, a
+`src/gui/ShortcutsPage.cpp:118-130`: the Presets row becomes a controls row - Presets on the left, a
 **Close** button on the right - and the button closes the page through `QDialog::close`:
 
 ```cpp
@@ -97,7 +98,7 @@ LOG = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-b-panel-scop
 
 | Step | Command | EXIT |
 | --- | --- | --- |
-| Reproduce, before any change | `cd $LOG && venv/bin/python gui-repro.py $LOG $WT > $LOG/gui-repro-drive.log 2>&1` (`page after Escape (pointer inside): still open`, `page after click + Escape: gone`) | 0 |
+| Reproduce, before any change | `cd $LOG && /home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/venv/bin/python gui-repro.py $LOG $WT > $LOG/gui-repro-drive.log 2>&1` (`page after Escape (pointer inside): still open`, `page after click + Escape: gone`) | 0 |
 | RED build | `cmake --build build --target ShortcutsPageTest -j4 > LOG/build-10-red.log 2>&1` | 0 |
 | RED run | `cd build/tests && ctest -R ShortcutsPageTest --output-on-failure > LOG/test-10-red.log 2>&1` - `FAIL! : ShortcutsPageTest::thePageEndsItselfFromItsOwnCloseControl() 'close != nullptr' returned FALSE. (the Keyboard Shortcuts page has no Close control)`, `Totals: 7 passed, 1 failed` | 8 |
 | GREEN build (page + app) | `cmake --build build --target ShortcutsPageTest zene -j4 > LOG/build-11-green.log 2>&1` | 0 |
@@ -111,7 +112,7 @@ LOG = `/home/kruzzzzy/.config/kads/zene/state/runs/gui-1201-session-b-panel-scop
 | 4b: restore it | `git apply LOG/fix.patch` | 0 |
 | 4b: rebuild restored | `cmake --build build --target ShortcutsPageTest zene -j4 > LOG/build-14-proof-green.log 2>&1` | 0 |
 | 4b: **GREEN again** | `cd build/tests && ctest -R 'Shortcuts\|AccessibilityWalk\|HelpAccess' --output-on-failure > LOG/test-16-proof-green.log 2>&1` - `100% tests passed out of 7` | 0 |
-| GUI harness | `cd $LOG && venv/bin/python gui-drive-own.py $LOG $WT drive 1132 278 > LOG/own-drive-close.log 2>&1` - `page window {'id': '0x20002f', 'title': 'Keyboard Shortcuts', 'x': 410, 'y': 220, 'w': 760, 'h': 480}`, then `page closed by its own Close control` | 0 |
+| GUI harness | `cd $LOG && /home/kruzzzzy/.local/share/zene-bunny-fix/ux-sweep/venv/bin/python gui-drive-own.py $LOG $WT drive 1132 278 > LOG/own-drive-close.log 2>&1` - `page window {'id': '0x20002f', 'title': 'Keyboard Shortcuts', 'x': 410, 'y': 220, 'w': 760, 'h': 480}`, then `page closed by its own Close control` | 0 |
 | Gates | `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py $WT > LOG/gates-1.log 2>&1` (unpiped) - 8/8 PASS, `RESULT: PASS` | 0 |
 
 ### The change under src/gui, driven through the real window
