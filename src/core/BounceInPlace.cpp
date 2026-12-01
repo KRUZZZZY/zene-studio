@@ -472,6 +472,19 @@ BounceInPlace::Result BounceInPlace::renderTracks(const std::vector<Track*>& tra
 	return result;
 }
 
+/*! Opens \a file (already named) through Qt and hands libsndfile the descriptor, never the path: on
+ *  Windows a toLocal8Bit() path loses what the ANSI code page cannot spell, so libsndfile could not
+ *  open a render Qt had written. As SampleDecoder does. \a file must outlive the returned handle.
+ */
+namespace
+{
+SNDFILE* openSoundFileForReading(QFile& file, SF_INFO* info)
+{
+	if (!file.open(QIODevice::ReadOnly)) { return nullptr; }
+	return sf_open_fd(file.handle(), SFM_READ, info, SF_FALSE);
+}
+} // namespace
+
 /*! Opens \a source for reading, seeks it to \a startFrame and reports in
  *  \a toWrite how many frames of the requested window the render actually has.
  *
@@ -480,10 +493,10 @@ BounceInPlace::Result BounceInPlace::renderTracks(const std::vector<Track*>& tra
  *  through framesWritten. Returns false with \a error set, having closed whatever
  *  it opened, when the range is empty or the source cannot be read or seeked.
  */
-bool openTrimWindow(const QString& source, qint64 startFrame, qint64 frameCount,
+bool openTrimWindow(QFile& source, qint64 startFrame, qint64 frameCount,
 		SNDFILE** in, SF_INFO* sourceInfo, qint64* toWrite, QString* error)
 {
-	*in = sf_open(source.toLocal8Bit().constData(), SFM_READ, sourceInfo);
+	*in = openSoundFileForReading(source, sourceInfo);
 	if (*in == nullptr)
 	{
 		*error = QStringLiteral("could not open the render for trimming");
@@ -544,10 +557,11 @@ bool BounceInPlace::trimWav(const QString& source, const QString& target,
 		return false;
 	}
 
+	QFile sourceFile(source); // outlives `in`, which reads through its descriptor
 	SF_INFO sourceInfo{};
 	SNDFILE* in = nullptr;
 	qint64 toWrite = 0;
-	if (!openTrimWindow(source, startFrame, frameCount, &in, &sourceInfo, &toWrite, error))
+	if (!openTrimWindow(sourceFile, startFrame, frameCount, &in, &sourceInfo, &toWrite, error))
 	{
 		return false;
 	}
@@ -566,8 +580,9 @@ bool BounceInPlace::trimWav(const QString& source, const QString& target,
 
 qint64 BounceInPlace::wavFrameCount(const QString& path)
 {
+	QFile source(path);
 	SF_INFO info{};
-	SNDFILE* file = sf_open(path.toLocal8Bit().constData(), SFM_READ, &info);
+	SNDFILE* file = openSoundFileForReading(source, &info);
 	if (file == nullptr) { return -1; }
 	sf_close(file);
 	return static_cast<qint64>(info.frames);

@@ -61,12 +61,52 @@
 #include "TempoMap.h"
 #include "Track.h"
 
+#if defined(__linux__)
+#include <dlfcn.h>
+// libsndfile's include directory is private to lmmsobjs, so <sndfile.h> is not reachable from a test source:
+// the two opaque types are forward-declared (C linkage carries no types, so the symbol still interposes).
+struct sf_private_tag;
+struct SF_INFO;
+namespace
+{
+//! While set, sf_open behaves like libsndfile's narrow-path entry point on Windows, where the name goes
+//! through the ANSI code page: a name with a byte outside ASCII arrives '?'-mangled and names no file.
+bool s_narrowPathLikeWindows = false;
+}
+// The test executable's definition interposes the shared libsndfile's for every caller in this process.
+extern "C" sf_private_tag* sf_open(const char* path, int mode, SF_INFO* info)
+{
+	using OpenFn = sf_private_tag* (*)(const char*, int, SF_INFO*);
+	static const auto real = reinterpret_cast<OpenFn>(dlsym(RTLD_NEXT, "sf_open"));
+	if (s_narrowPathLikeWindows)
+	{
+		for (const char* c = path; *c != '\0'; ++c)
+		{
+			if (static_cast<unsigned char>(*c) >= 0x80) { return nullptr; }
+		}
+	}
+	return real(path, mode, info);
+}
+#endif
+
 using namespace lmms;
 using namespace browserfixture;
 
 namespace
 {
 constexpr qint64 kFixtureFrames = 2048;
+
+//! Arms the narrow-path simulation above for its lifetime; a no-op where the real narrow API is exercised.
+struct NarrowPathLikeWindows
+{
+#if defined(__linux__)
+	NarrowPathLikeWindows() { s_narrowPathLikeWindows = true; }
+	~NarrowPathLikeWindows() { s_narrowPathLikeWindows = false; }
+#else
+	NarrowPathLikeWindows() {}
+	~NarrowPathLikeWindows() {}
+#endif
+};
 
 #ifndef _WIN32
 //! Caps the size of any file this process writes, and ignores the SIGXFSZ that crossing the cap would raise,
@@ -363,6 +403,27 @@ private slots:
 		QCOMPARE(BounceInPlace::wavFrameCount(target), qint64(1024));
 		// The source is untouched by a trim to somewhere else.
 		QCOMPARE(BounceInPlace::wavFrameCount(source), kFixtureFrames);
+	}
+
+	//! A path no single Windows ANSI code page covers (Greek, Japanese and Latin-1 together) still opens: the
+	//! frame count and the trim reach the file by its real name, not by a narrowed copy of it. On Linux a guard
+	//! simulates the Windows narrow path API (sf_open refuses any name with a non-ASCII byte) around the calls
+	//! under test; on Windows the real API is exercised.
+	void framesAndTrimOpenAPathOutsideAnyCodePage()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString src = QDir(dir.path()).filePath(QString::fromUtf8("render-Ωμέγα-日本語-ü.wav"));
+		QVERIFY(writeWave(src, WaveSpec()));
+		const NarrowPathLikeWindows narrowPath;
+		QCOMPARE(BounceInPlace::wavFrameCount(src), kFixtureFrames);
+
+		const QString target = QDir(dir.path()).filePath(QString::fromUtf8("trimmed-Ωμέγα-日本語.wav"));
+		qint64 written = -1;
+		QString error;
+		QVERIFY2(BounceInPlace::trimWav(src, target, 512, 1024, &written, &error), qPrintable(error));
+		QCOMPARE(written, qint64(1024));
+		QCOMPARE(BounceInPlace::wavFrameCount(target), qint64(1024));
 	}
 
 	/*! Trimming a file ONTO ITSELF: the source is opened for reading and the
